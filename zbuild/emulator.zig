@@ -9,7 +9,8 @@
 //!   the tests   the test binaries and one init that runs them (tests/emulator/init.zig)
 //!   the boot    the supervisor as the machine's first program, with a stand-in for the
 //!               deck program (tests/emulator/standin_deck.zig): what it says as it carries
-//!               out its plan and supervises
+//!               out its plan and supervises, and then, the power switch moved off, as it
+//!               stops its program and turns the machine off
 //!
 //! Only the kernel's `utility` variant is booted here; the `release` kernel of the same build
 //! is not exercised by this suite.
@@ -21,10 +22,10 @@ const std = @import("std");
 const sibling = @import("sibling.zig");
 
 /// What the supervisor says on the console, in this order, when it is the first program of
-/// the emulator's machine with the stand-in as its program and nothing else in the root:
-/// its plan carried out (the link's command is not there to run), what wakes its loop
-/// opened, and a service that cannot be run started again after its policy's first delay
-/// and then its second.
+/// the emulator's machine with the stand-in as its program and nothing else in the root,
+/// while the power switch is on: its plan carried out (the link's command is not there to
+/// run), what wakes its loop opened, and a service that cannot be run started again after
+/// its policy's first delay and then its second.
 const boot_says = [_][]const u8{
     "supervisor: cannot run ip",
     "supervisor: the loop wakes on child exits and the power switch's key",
@@ -33,8 +34,22 @@ const boot_says = [_][]const u8{
     "supervisor: udhcpc failed; restart in 1000 ms",
 };
 
-/// And what the program it started says, in its own time: that it runs.
-const boot_also = [_][]const u8{"standin: started"};
+/// What it says once the power switch has gone off: the program told to stop, its end as
+/// a stop that was asked for, and the kernel asked to power off.
+const boot_off_says = [_][]const u8{
+    "supervisor: the power switch is off: the program is told to stop",
+    "supervisor: deck exited with status 0",
+    "supervisor: stopped: the kernel is asked to power off",
+};
+
+/// And what others say, each in its own time: the program that it runs, and that it was
+/// told to stop; the kernel's link driver that it saw the switch on and then off.
+const boot_also = [_][]const u8{
+    "standin: started",
+    "standin: told to stop",
+    "the power switch is on",
+    "the power switch is off",
+};
 
 /// Makes `run_step` run `tests` on the emulator's machine and then boot `supervisor` there,
 /// and `compile_step` build everything those need and start nothing. `tests`, `supervisor`
@@ -76,6 +91,7 @@ pub fn suite(
     pack_boot.addPrefixedArtifactArg("usr/bin/deck=", standin);
     const run_boot = start(b, runner, boot_initramfs, wait);
     for (boot_says) |text| run_boot.addArgs(&.{ "--says", text });
+    for (boot_off_says) |text| run_boot.addArgs(&.{ "--off-says", text });
     for (boot_also) |text| run_boot.addArgs(&.{ "--also", text });
     // one start at a time: each takes a place of the lease
     run_boot.step.dependOn(&run_tests.step);

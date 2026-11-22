@@ -324,3 +324,20 @@ test "the program given up shows the diagnostic, and the machine stays up: the w
     try testing.expect(shown);
     try testing.expect(m.turn(at + 3600 * s, null, &.{}, false).begin.kick);
 }
+
+test "the power switch already off at the first turn: everything is started, then told to stop at once, and nothing is started again" {
+    // a machine whose controller's first reply has the switch off raises the key before
+    // anything runs. The turn's order stands: what is due is started, then the stop begins
+    var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    const first = m.turn(100 * s, null, &.{}, true);
+    for (0..m.loop.n) |i| try testing.expect(first.begin.due[i]);
+    try testing.expectEqual(Stop.Action.tell, first.end.action);
+    try testing.expectEqual(@as(?services.Signal, .term), first.end.signal);
+    try testing.expectEqual(@as(usize, 3), first.end.n_pids);
+    try testing.expect(m.said("the power switch is off: the program is told to stop"));
+    const next = m.turn(100 * s + 100 * ms, null, &.{}, true);
+    for (0..m.loop.n) |i| try testing.expect(!next.begin.due[i]);
+    // its program gone, the power-off
+    const off = m.turn(101 * s, null, &.{.{ .pid = m.pidOf("deck"), .how = .{ .exited = 0 } }}, true);
+    try testing.expectEqual(Stop.Action.power_off, off.end.action);
+}
