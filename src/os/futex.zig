@@ -16,4 +16,3 @@ pub fn wait(word: *const std.atomic.Value(u32), expected: u32, limit_ns: u64) vo
 pub fn wake(word: *const std.atomic.Value(u32)) void {
     _ = linux.futex_3arg(&word.raw, .{ .cmd = .WAKE, .private = true }, std.math.maxInt(i32));
 }
-
