@@ -2,14 +2,17 @@
 //! what ran there did what was expected. The one way anything built for the deck is run.
 //! Two kinds of start, by what it is given:
 //!
-//!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --initramfs FILE --wait SECONDS NAME...
-//!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --initramfs FILE --wait SECONDS
+//!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS NAME...
+//!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
 //!            --says TEXT... [--off-says TEXT...] [--also TEXT...]
 //!
 //! It boots the kernel kernel.lock names, with the emulator's device tree from the same
 //! build. The machine is started by the emulator project's command, which takes a place of
 //! the emulator's lease itself; `--wait` is how long it may queue for one, 0 to be refused
 //! at once.
+//!
+//! Each start has a run directory of its own, made in `--runs`: the machine's sockets, its
+//! console's log, and the chip's cells while it runs. A pass removes it; a failure keeps it.
 //!
 //! Every start has this program at the far end of the machine's power controller (the run
 //! directory's `power` socket), standing in for it: its reply says the power switch is on
@@ -31,7 +34,8 @@
 //!
 //! Everything else is a failure, never a pass and never a skip: a lease refused (exit status
 //! 75, with the holders' line), a machine that did not start, a kernel panic, a machine that
-//! reset and started again, the time limit, a binary with no result or another status, a
+//! reset and started again, a run directory whose path is too long for the machine's sockets,
+//! the time limit, a binary with no result or another status, a
 //! TEXT the console never held, a machine left on. The machine is stopped on every way out.
 //!
 //! A pass is one line: what ran, how long the lease and the machine took, on which kernel
@@ -67,6 +71,10 @@ const start_seconds = 60;
 /// own way from one to the other can be seconds on a busy host.
 const off_seconds = 30;
 
+/// What a run directory's path must be shorter than, in bytes: the emulator names the
+/// machine's sockets inside it, and a socket's path is at most 104. The emulator's own rule.
+const run_dir_limit = 80;
+
 /// The lease's refusal (sysexits' EX_TEMPFAIL), passed on as this program's own status.
 const refused_status = 75;
 
@@ -74,6 +82,8 @@ const Args = struct {
     lock: []const u8 = "",
     xzk: []const u8 = "",
     xz_emu: []const u8 = "",
+    /// The directory the run directories are made in.
+    runs: []const u8 = "",
     initramfs: []const u8 = "",
     wait: u32 = 0,
     /// The test binaries the tests' init is to run.
@@ -143,9 +153,13 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     facts.kernel = key;
     try say.print("kernel {s} ({s})\n", .{ key, variant });
 
-    // the run directory, under a short path: the machine's sockets are named inside it, and a
-    // socket's path is at most 104 bytes
-    const run_dir = try std.fmt.allocPrint(arena, "/tmp/zlktr-xz-test-{x}", .{@as(u64, @truncate(@as(u96, @bitCast(Io.Timestamp.now(io, .real).nanoseconds))))});
+    // the run directory, named by the time: refused before anything is made when its path is
+    // too long for the sockets the machine is to have inside it
+    const run_dir = try std.fmt.allocPrint(arena, "{s}/{x:0>16}", .{ args.runs, @as(u64, @truncate(@as(u96, @bitCast(Io.Timestamp.now(io, .real).nanoseconds)))) });
+    if (run_dir.len >= run_dir_limit) {
+        try say.print("test-deck: the run directory's path is {d} bytes, and the machine's sockets inside it need it under {d}: {s}\n", .{ run_dir.len, run_dir_limit, run_dir });
+        return 1;
+    }
     try cwd.createDirPath(io, run_dir);
     const console_path = try std.fs.path.join(arena, &.{ run_dir, "console.log" });
     const nand_path = try std.fs.path.join(arena, &.{ run_dir, "nand.img" });
@@ -539,6 +553,8 @@ fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.xzk = value;
         } else if (std.mem.eql(u8, arg, "--xz-emu")) {
             args.xz_emu = value;
+        } else if (std.mem.eql(u8, arg, "--runs")) {
+            args.runs = value;
         } else if (std.mem.eql(u8, arg, "--initramfs")) {
             args.initramfs = value;
         } else if (std.mem.eql(u8, arg, "--says")) {
@@ -555,7 +571,7 @@ fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     args.says = says.items;
     args.also = also.items;
     args.off_says = off_says.items;
-    if (args.lock.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.initramfs.len == 0) return error.Usage;
+    if (args.lock.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.runs.len == 0 or args.initramfs.len == 0) return error.Usage;
     // one kind of start or the other
     if ((args.names.len == 0) == (args.says.len == 0)) return error.Usage;
     return args;
