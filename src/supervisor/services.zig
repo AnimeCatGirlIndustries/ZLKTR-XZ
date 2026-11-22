@@ -94,7 +94,8 @@ fn signalName(n: u8) []const u8 {
 
 /// What a decision has to say and wants written: the lines for the log, how a process ended
 /// for its exit file, and the diagnostic. Filled by the machine, carried out by whoever
-/// performs the turn. Fixed room; what does not fit is left out.
+/// performs the turn. Fixed room: what does not fit is left out and counted, and whoever
+/// carries the report out says the count when it is not zero.
 pub const Report = struct {
     pub const max_lines = 20;
     pub const line_max = path_max + 64;
@@ -107,6 +108,8 @@ pub const Report = struct {
     n_files: usize = 0,
     diagnostic_text: [96]u8 = undefined,
     diagnostic_len: usize = 0,
+    /// Lines, file writes and diagnostics that did not fit, or were too long to hold.
+    left_out: usize = 0,
 
     pub const File = struct {
         path: [:0]const u8,
@@ -128,22 +131,26 @@ pub const Report = struct {
     }
 
     pub fn say(r: *Report, comptime fmt: []const u8, args: anytype) void {
-        if (r.n_lines == max_lines) return;
-        const text = std.fmt.bufPrint(&r.lines[r.n_lines], fmt, args) catch return;
+        if (r.n_lines == max_lines) return r.leaveOut();
+        const text = std.fmt.bufPrint(&r.lines[r.n_lines], fmt, args) catch return r.leaveOut();
         r.line_len[r.n_lines] = @intCast(text.len);
         r.n_lines += 1;
     }
 
     fn write(r: *Report, path: [:0]const u8, comptime fmt: []const u8, args: anytype) void {
-        if (r.n_files == max_files) return;
+        if (r.n_files == max_files) return r.leaveOut();
         const f = &r.files[r.n_files];
         f.path = path;
-        f.len = (std.fmt.bufPrint(&f.text, fmt, args) catch return).len;
+        f.len = (std.fmt.bufPrint(&f.text, fmt, args) catch return r.leaveOut()).len;
         r.n_files += 1;
     }
 
     fn show(r: *Report, comptime fmt: []const u8, args: anytype) void {
-        r.diagnostic_len = (std.fmt.bufPrint(&r.diagnostic_text, fmt, args) catch return).len;
+        r.diagnostic_len = (std.fmt.bufPrint(&r.diagnostic_text, fmt, args) catch return r.leaveOut()).len;
+    }
+
+    fn leaveOut(r: *Report) void {
+        r.left_out += 1;
     }
 };
 
@@ -528,4 +535,24 @@ test "a service with no arguments file is never given a file's arguments" {
     st.start(&it, .{ .args_text = "--play=x\n", .held = true }, 0);
     try testing.expectEqualStrings("--tone", st.first_arg);
     try testing.expect(it.state == .running); // nor held by a file it does not have
+}
+
+test "a report that is full counts what it leaves out, a line too long for it included" {
+    var report: Report = .{};
+    for (0..Report.max_lines) |i| report.say("line {d}", .{i});
+    try testing.expectEqual(@as(usize, 0), report.left_out);
+    report.say("one more", .{});
+    report.say("and another", .{});
+    try testing.expectEqual(Report.max_lines, report.n_lines);
+    try testing.expectEqual(@as(usize, 2), report.left_out);
+    try testing.expectEqualStrings("line 19", report.line(Report.max_lines - 1));
+
+    var other: Report = .{};
+    const long: [Report.line_max + 1]u8 = @splat('x');
+    other.say("{s}", .{&long});
+    try testing.expectEqual(@as(usize, 0), other.n_lines);
+    try testing.expectEqual(@as(usize, 1), other.left_out);
+    for (0..Report.max_files + 1) |_| other.write("/run/deck.exit", "exited", .{});
+    try testing.expectEqual(Report.max_files, other.n_files);
+    try testing.expectEqual(@as(usize, 2), other.left_out);
 }
