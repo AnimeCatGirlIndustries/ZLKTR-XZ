@@ -20,12 +20,18 @@ decisions and the work streams are in [docs/takeover/inventory.md](docs/takeover
 
 ```sh
 zig build fmt
-zig build            # everything and its tests compiled for the host and the deck
-zig build test
+zig build            # everything and its tests compiled for Linux on this processor and for the deck
+zig build test       # on Linux; on a Mac it refuses, and its test binaries are run in a Linux container
 ```
 
-and, for anything a deck thread runs, the tests in the deck's 32-bit build (`zig build
-test-deck -fqemu`, or the test binary run in an `linux/arm/v7` container).
+The programs are Linux only (Colin, 2026-11-22): there is no path for another system, no
+`is_linux` branch and no skipped test. On a Mac the tests are built by `zig build` and run in
+a `linux/arm64` container (`--security-opt seccomp=unconfined`, for io_uring).
+
+For anything a deck thread runs, the tests in the deck's 32-bit build as well. A
+`linux/arm/v7` container on this machine is qemu-user, which has no io_uring: a 32-bit test
+that needs the ring is unproven until it runs on the emulator's machine or the unit, and the
+hand-over says so (inventory, decision 11).
 
 ## How work reaches main
 
@@ -44,8 +50,9 @@ test-deck -fqemu`, or the test binary run in an `linux/arm/v7` container).
   layout of the inventory's section 9, not copied into xzii's.
 - **One consistent path through the project.** What only a test calls, every wrapper,
   legacy code and second code path is never carried over (Colin, 2026-11-22). The
-  inventory's section 6 lists what is not moved. Code built ahead of its caller moves with
-  the change that calls it, not before.
+  inventory's section 6 lists what is not moved. Code that had no caller in xzii's running
+  program moves with the change that calls it, not before; a bottom layer the program did
+  run may land ahead of the pieces above it.
 - What `zlktr-core` holds is imported, never brought over as a copy. A piece core is to
   take moves there first, through core's session.
 - A finding of core's review (R1 to R30) that touches the piece is done as the piece moves;
