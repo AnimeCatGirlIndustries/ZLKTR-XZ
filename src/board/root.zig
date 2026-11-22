@@ -2,7 +2,9 @@
 //! and who outranks whom among the real-time threads. One home, read by the deck program
 //! and by the supervisor; a number that only one program reads stays in that program.
 //!
-//! Each value is xzii's, with where xzii held it.
+//! Each value is xzii's, with where xzii held it. When the deck's own configuration moves
+//! here from xzii, a number that is already in this file is read from it, never written a
+//! second time there: the deck threads' and the timing thread's priorities are such.
 const std = @import("std");
 
 pub const cores = struct {
