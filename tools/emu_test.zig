@@ -9,10 +9,13 @@
 //! It boots the kernel kernel.lock names, with the emulator's device tree from the same
 //! build. The machine is started by the emulator project's command, which takes a place of
 //! the emulator's lease itself; `--wait` is how long it may queue for one, 0 to be refused
-//! at once.
+//! at once. A wait is never silent: when no place is free this program says so at once, with
+//! the holders as the lease names them and how long it will wait, and says again when it has
+//! its place.
 //!
 //! Each start has a run directory of its own, made in `--runs`: the machine's sockets, its
-//! console's log, and the chip's cells while it runs. A pass removes it; a failure keeps it.
+//! console's log, and the chip's cells while it runs. A pass removes it, and so does a start
+//! that got no place of the lease, which had no machine; any other failure keeps it.
 //!
 //! Every start has this program at the far end of the machine's power controller (the run
 //! directory's `power` socket), standing in for it: its reply says the power switch is on
@@ -32,14 +35,14 @@
 //! `--also` TEXT anywhere (what another process says in its own time). It passes when it
 //! holds them all, having started once, and the power is then off.
 //!
-//! Everything else is a failure, never a pass and never a skip: a lease refused (exit status
-//! 75, with the holders' line), a machine that did not start, a kernel panic, a machine that
+//! Everything else is a failure, never a pass and never a skip: no place of the lease within
+//! the wait (exit status 75, with the holders' line), a machine that did not start, a kernel panic, a machine that
 //! reset and started again, a run directory whose path is too long for the machine's sockets,
 //! the time limit, a binary with no result or another status, a
 //! TEXT the console never held, a machine left on. The machine is stopped on every way out.
 //!
-//! A pass is one line: what ran, how long the lease and the machine took, on which kernel
-//! and which emulator. A failure says what failed with what the console held, keeps the run
+//! A pass is one line (after the two of a wait, when it waited): what ran, how long the lease
+//! and the machine took, on which kernel and which emulator. A failure says what failed with what the console held, keeps the run
 //! directory and names its console log.
 const std = @import("std");
 const Io = std.Io;
@@ -77,6 +80,10 @@ const run_dir_limit = 80;
 
 /// The lease's refusal (sysexits' EX_TEMPFAIL), passed on as this program's own status.
 const refused_status = 75;
+
+/// What the lease's command begins its one line with when it starts to wait for a place; the
+/// rest of the line is the holders.
+const lease_waits = "waiting for emulator: ";
 
 const Args = struct {
     lock: []const u8 = "",
@@ -165,10 +172,12 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     const nand_path = try std.fs.path.join(arena, &.{ run_dir, "nand.img" });
     const machine_log = try std.fs.path.join(arena, &.{ run_dir, "machine.log" });
     // what is left behind, once the machine is stopped (the deferred steps below run before
-    // these): a run that passed leaves nothing; one that failed keeps its directory for its
+    // these): a run that passed leaves nothing, and neither does one refused its place, whose
+    // one log is in what this program says; one that failed keeps its directory for its
     // console's log, without the chip's cells, a quarter of a gibibyte that hold nothing
     var passed = false;
-    defer if (passed) cwd.deleteTree(io, run_dir) catch {};
+    var refused = false;
+    defer if (passed or refused) cwd.deleteTree(io, run_dir) catch {};
     try blankNand(io, nand_path);
     defer cwd.deleteFile(io, nand_path) catch {};
 
@@ -205,14 +214,24 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         waiting.join();
     }
 
-    // until the machine starts: it queues for its place first, and may be refused
+    // until the machine starts: it queues for its place first, which is said here as soon as
+    // the lease's command says it, and at the wait's end it is refused
     const start_limit: i96 = (@as(i96, args.wait) + start_seconds) * std.time.ns_per_s;
+    var queued = false;
     while (true) {
         if (cwd.access(io, console_path, .{})) |_| break else |_| {}
+        const said = cwd.readFileAlloc(io, machine_log, arena, .unlimited) catch "";
+        if (!queued) if (lineAfter(said, lease_waits)) |holders| {
+            queued = true;
+            std.debug.print("test-deck: no place of the emulator's lease is free; waiting up to {d} s for one: {s}\n", .{ args.wait, holders });
+        };
         if (waiter.gone.load(.acquire)) {
-            const said = cwd.readFileAlloc(io, machine_log, arena, .unlimited) catch "";
             if (waiter.status == refused_status) {
-                try say.print("test-deck: the emulator's lease has no place free; pass -Demulator-wait=SECONDS to queue for one:\n{s}", .{said});
+                refused = true;
+                if (args.wait == 0)
+                    try say.print("test-deck: no place of the emulator's lease is free, and -Demulator-wait=0 is to be refused at once:\n{s}", .{said})
+                else
+                    try say.print("test-deck: no place of the emulator's lease came free in {d} s:\n{s}", .{ args.wait, said });
                 return refused_status;
             }
             try say.print("test-deck: the machine did not start (status {d}):\n{s}", .{ waiter.status, said });
@@ -226,6 +245,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     }
     const started = Io.Timestamp.now(io, .awake);
     facts.lease_wait_ms = @divTrunc(asked.durationTo(started).nanoseconds, std.time.ns_per_ms);
+    if (queued) std.debug.print("test-deck: a place of the emulator's lease after {d} ms\n", .{facts.lease_wait_ms});
     facts.emulator = try qemuBuild(arena, io, run_dir);
     try say.print("lease wait {d} ms\nemulator build {s}\n", .{ facts.lease_wait_ms, facts.emulator });
 
@@ -473,6 +493,17 @@ fn resultOf(console: []const u8, name: []const u8) Result {
     return .{ .passed = false, .how = "no result on the console", .output = console[before..] };
 }
 
+/// The rest of the first line of `text` that begins with `prefix`, when a whole such line is
+/// there: one still being written is not yet a line.
+fn lineAfter(text: []const u8, prefix: []const u8) ?[]const u8 {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (lines.peek() == null) return null;
+        if (std.mem.cutPrefix(u8, line, prefix)) |rest| return rest;
+    }
+    return null;
+}
+
 /// The console's log so far, as lines ended by a line feed alone: a serial console ends each
 /// with a carriage return too.
 fn readConsole(arena: std.mem.Allocator, io: Io, path: []const u8) []const u8 {
@@ -626,6 +657,16 @@ test "what a first program is to say is found in order, each after the one befor
     // what is only to be there is found wherever it is, before what is in order or after
     try testing.expect(missingOf(console, &.{ "standin: started", "restart in 500 ms" }, &.{"cannot run ip"}) == null);
     try testing.expectEqualStrings("no such line", missingOf(console, &.{"cannot run ip"}, &.{"no such line"}).?);
+}
+
+test "the lease's wait is its command's own line, whole, with the holders after its first words" {
+    const holders = "slot 1: a, for b, since c, pid 1; slot 2: d, for e, since f, pid 2";
+    try testing.expectEqualStrings(holders, lineAfter("some warning\n" ++ lease_waits ++ holders ++ "\n", lease_waits).?);
+    // a line still being written is not passed on in part
+    try testing.expect(lineAfter(lease_waits ++ "slot 1: a, for", lease_waits) == null);
+    // the refusal's line at the wait's end is another line
+    try testing.expect(lineAfter("emulator is held: " ++ holders ++ "\n", lease_waits) == null);
+    try testing.expect(lineAfter("", lease_waits) == null);
 }
 
 test "the power controller's two replies: the switch in byte 27 and the check over the first 32 bytes, high byte first" {

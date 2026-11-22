@@ -36,8 +36,9 @@ deck thread or the supervisor runs, never as part of `test` or the default build
 is the one `kernel.lock` names.
 
 The lease has two places and other projects use them, sometimes for hours. A start that
-finds both taken is refused (status 75, the holders named); `-Demulator-wait=SECONDS` waits
-for a place instead.
+finds none free queues for one, first come first served, and says so at once with the
+holders named; after 120 s without one it is refused (status 75, the holders named).
+`-Demulator-wait=SECONDS` sets the wait, and 0 is refused at once.
 
 ## How work reaches main
 

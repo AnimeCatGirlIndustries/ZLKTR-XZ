@@ -58,7 +58,8 @@ const boot_also = [_][]const u8{
 /// Makes `run_step` run `tests` on the emulator's machine and then boot `supervisor` there,
 /// and `compile_step` build everything those need and start nothing. `tests`, `supervisor`
 /// and `os` are built for the deck. `wait` is how long a start may queue for a place of the
-/// emulator's lease, in seconds; 0 is refused at once when none is free.
+/// emulator's lease, in seconds, the runner saying that it waits; 0 is refused at once when
+/// none is free.
 pub fn suite(
     b: *std.Build,
     os: *std.Build.Module,
