@@ -8,6 +8,9 @@
 //!   sys         open, close, ioctl, read, write, a shared mapping, the monotonic clock
 //!   ioctl       request numbers in the encoding ARM uses
 //!   uring       the one wait of a thread's io_uring
+//!   mount       a file system put in its place
+//!   process     a child started; a child that ended taken in
+//!   power       everything written out; the machine turned off
 //!   signals     the handled signals as a descriptor
 //!   uevent      the kernel's device events
 //!   sched       a thread's name, core and class; memory locked in place
@@ -17,6 +20,9 @@
 pub const sys = @import("sys.zig");
 pub const ioctl = @import("ioctl.zig");
 pub const uring = @import("uring.zig");
+pub const mount = @import("mount.zig");
+pub const process = @import("process.zig");
+pub const power = @import("power.zig");
 pub const signals = @import("signals.zig");
 pub const uevent = @import("uevent.zig");
 pub const sched = @import("sched.zig");
@@ -28,6 +34,9 @@ test {
     _ = sys;
     _ = ioctl;
     _ = uring;
+    _ = mount;
+    _ = process;
+    _ = power;
     _ = signals;
     _ = uevent;
     _ = sched;

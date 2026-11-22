@@ -35,9 +35,9 @@ const mark = "zlktr-test: ";
 
 pub fn main() void {
     // the kernel's devices, and what a test may read of the system
-    _ = linux.mount("devtmpfs", "/dev", "devtmpfs", 0, 0);
-    _ = linux.mount("proc", "/proc", "proc", 0, 0);
-    _ = linux.mount("sysfs", "/sys", "sysfs", 0, 0);
+    _ = os.mount.mount("devtmpfs", "/dev", "devtmpfs", null);
+    _ = os.mount.mount("proc", "/proc", "proc", null);
+    _ = os.mount.mount("sysfs", "/sys", "sysfs", null);
     // the console, for this program and every test it starts
     if (os.sys.open("/dev/console", .{ .ACCMODE = .RDWR }, 0)) |console| {
         for (0..3) |fd| _ = linux.dup3(console, @intCast(fd), 0);
@@ -47,8 +47,8 @@ pub fn main() void {
     runAll();
     say("done", .{});
 
-    linux.sync();
-    _ = linux.reboot(.MAGIC1, .MAGIC2, .POWER_OFF, null);
+    os.power.sync();
+    _ = os.power.powerOff();
     // a machine that keeps its power (the emulator's does, until it is stopped) stays here:
     // the first program may never end
     while (true) {
@@ -78,21 +78,19 @@ fn runAll() void {
 fn runOne(name: []const u8) void {
     var path_buf: [256]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&path_buf, tests_dir ++ "/{s}", .{name}, 0) catch return say("{s} exit=name-too-long", .{name});
-    const pid = linux.fork();
-    if (os.sys.failed(pid)) return say("{s} exit=not-started", .{name});
-    if (pid == 0) {
-        const argv = [_:null]?[*:0]const u8{path.ptr};
-        const envp = [_:null]?[*:0]const u8{};
-        _ = linux.execve(path.ptr, &argv, &envp);
-        linux.exit_group(127);
+    const argv = [_:null]?[*:0]const u8{path.ptr};
+    const envp = [_:null]?[*:0]const u8{};
+    const pid = os.process.spawn(path.ptr, &argv, &envp) orelse return say("{s} exit=not-started", .{name});
+    // this is the first program: a child of anyone that was left behind ends up its own, and
+    // is taken in here on the way to the test's end
+    while (os.process.reap(.wait)) |ended| {
+        if (ended.pid != pid) continue;
+        return switch (ended.how) {
+            .exited => |status| say("{s} exit={d}", .{ name, status }),
+            .killed => |signal| say("{s} killed={d}", .{ name, signal }),
+        };
     }
-    var status: u32 = 0;
-    if (os.sys.failed(linux.wait4(@intCast(pid), @ptrCast(&status), 0, null))) return say("{s} exit=not-waited", .{name});
-    if (linux.W.IFEXITED(status)) {
-        say("{s} exit={d}", .{ name, linux.W.EXITSTATUS(status) });
-    } else {
-        say("{s} killed={d}", .{ name, status & 0x7f });
-    }
+    say("{s} exit=not-waited", .{name});
 }
 
 /// One marked line, in one write, begun on a line of its own whatever the console held.
