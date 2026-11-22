@@ -2,4 +2,5 @@
 //! One line a file.
 test {
     _ = @import("start_test.zig");
+    _ = @import("turn_test.zig");
 }
