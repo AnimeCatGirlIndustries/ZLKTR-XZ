@@ -1,0 +1,7 @@
+# The kernel the emulator's test machine boots (zig build test-deck): one build in the kernel
+# store, named by its key. The kernel is its own project, the fork of Linux at xz-linux
+# (branch xdj-xz/7.3); its store is read only through its command, `xzk path KEY VARIANT`,
+# which checks the variant against the build's manifest and says where it is. A build is
+# named by this key, never as "the latest".
+key = "02a7a410a17d406424d15baea39bbdf54875237d6c9bba2937f0f956392f3dc6"
+commit = "fb8f02b153b2e7044efb457986971a61475d2b0a"

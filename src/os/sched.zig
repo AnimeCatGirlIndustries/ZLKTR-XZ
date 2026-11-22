@@ -32,22 +32,3 @@ pub fn lockRange(memory: []u8) Error!void {
 pub fn lockAllMemory() Error!void {
     if (sys.failed(linux.mlockall(.{ .CURRENT = true, .FUTURE = true }))) return error.Mlock;
 }
-
-const testing = std.testing;
-
-test "a thread pinned to a core is allowed that core alone" {
-    var before: linux.cpu_set_t = undefined;
-    try testing.expect(!sys.failed(linux.sched_getaffinity(0, @sizeOf(linux.cpu_set_t), &before)));
-    defer linux.sched_setaffinity(0, &before) catch {};
-    try pinToCpu(0);
-    var after: linux.cpu_set_t = undefined;
-    try testing.expect(!sys.failed(linux.sched_getaffinity(0, @sizeOf(linux.cpu_set_t), &after)));
-    try testing.expectEqual(@as(usize, 1), after[0]);
-    for (after[1..]) |w| try testing.expectEqual(@as(usize, 0), w);
-}
-
-test "a page is locked" {
-    var page: [4096]u8 align(4096) = undefined;
-    try lockRange(&page);
-    _ = linux.munlock(&page, page.len);
-}

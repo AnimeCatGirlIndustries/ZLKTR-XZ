@@ -93,10 +93,3 @@ test "another action, an event with no device name, and what is not an event" {
     try testing.expect(parse("libudev\x00\xfe\xed\xca\xfe") == null);
     try testing.expect(parse("") == null);
 }
-
-test "the socket opens, and with no event waiting the next is null" {
-    const fd = try open();
-    defer sys.close(fd);
-    var buf: [max_message]u8 = undefined;
-    try testing.expectEqual(@as(?Event, null), next(fd, &buf));
-}

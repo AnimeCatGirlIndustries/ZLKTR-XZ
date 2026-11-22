@@ -1,0 +1,90 @@
+//! /init of the emulator's test machine: the first and only program the kernel starts from
+//! the test initramfs (zig build test-deck). It runs each test binary under /tests in turn,
+//! says how each ended on the console, says when all are done, and turns the machine off.
+//! There is no root image, no shell and no network: a kernel, this, and the tests.
+//!
+//! What it writes is what tools/emu_test.zig reads from the machine's console log, each on
+//! a line of its own, written in one write:
+//!
+//!   zlktr-test: start                     before the first binary
+//!   zlktr-test: <name> exit=<status>      the binary ended by itself
+//!   zlktr-test: <name> killed=<signal>    a signal ended it
+//!   zlktr-test: done                      every binary has been run
+//!
+//! A test binary's own output goes to the console too, so a failure is read there.
+const std = @import("std");
+const os = @import("os");
+
+const linux = std.os.linux;
+
+const tests_dir = "/tests";
+const mark = "zlktr-test: ";
+
+pub fn main() void {
+    // the kernel's devices, and what a test may read of the system
+    _ = linux.mount("devtmpfs", "/dev", "devtmpfs", 0, 0);
+    _ = linux.mount("proc", "/proc", "proc", 0, 0);
+    _ = linux.mount("sysfs", "/sys", "sysfs", 0, 0);
+    // the console, for this program and every test it starts
+    if (os.sys.open("/dev/console", .{ .ACCMODE = .RDWR }, 0)) |console| {
+        for (0..3) |fd| _ = linux.dup3(console, @intCast(fd), 0);
+    }
+
+    say("start", .{});
+    runAll();
+    say("done", .{});
+
+    linux.sync();
+    _ = linux.reboot(.MAGIC1, .MAGIC2, .POWER_OFF, null);
+    // a machine that keeps its power (the emulator's does, until it is stopped) stays here:
+    // the first program may never end
+    while (true) {
+        const hour: linux.timespec = .{ .sec = 3600, .nsec = 0 };
+        _ = linux.nanosleep(&hour, null);
+    }
+}
+
+/// Every file in /tests, one at a time, each to its end.
+fn runAll() void {
+    const dir = os.sys.open(tests_dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse return say("no " ++ tests_dir, .{});
+    defer os.sys.close(dir);
+    var entries: [4096]u8 align(@alignOf(linux.dirent64)) = undefined;
+    while (true) {
+        const got = linux.getdents64(dir, &entries, entries.len);
+        if (os.sys.failed(got) or got == 0) return;
+        var at: usize = 0;
+        while (at < got) {
+            const entry: *align(1) linux.dirent64 = @ptrCast(&entries[at]);
+            at += entry.reclen;
+            const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0);
+            if (name[0] != '.') runOne(name);
+        }
+    }
+}
+
+fn runOne(name: []const u8) void {
+    var path_buf: [256]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&path_buf, tests_dir ++ "/{s}", .{name}, 0) catch return say("{s} exit=name-too-long", .{name});
+    const pid = linux.fork();
+    if (os.sys.failed(pid)) return say("{s} exit=not-started", .{name});
+    if (pid == 0) {
+        const argv = [_:null]?[*:0]const u8{path.ptr};
+        const envp = [_:null]?[*:0]const u8{};
+        _ = linux.execve(path.ptr, &argv, &envp);
+        linux.exit_group(127);
+    }
+    var status: u32 = 0;
+    if (os.sys.failed(linux.wait4(@intCast(pid), @ptrCast(&status), 0, null))) return say("{s} exit=not-waited", .{name});
+    if (linux.W.IFEXITED(status)) {
+        say("{s} exit={d}", .{ name, linux.W.EXITSTATUS(status) });
+    } else {
+        say("{s} killed={d}", .{ name, status & 0x7f });
+    }
+}
+
+/// One marked line, in one write, begun on a line of its own whatever the console held.
+fn say(comptime fmt: []const u8, args: anytype) void {
+    var line: [320]u8 = undefined;
+    const text = std.fmt.bufPrint(&line, "\n" ++ mark ++ fmt ++ "\n", args) catch return;
+    _ = os.sys.write(1, text);
+}

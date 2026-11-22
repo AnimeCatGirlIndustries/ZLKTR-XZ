@@ -1,0 +1,35 @@
+//! The one way a test binary built for the host's processor is run: in a Linux container,
+//! on a machine that is Linux and on one that is not alike, so the tests meet the same
+//! system everywhere. It allows what the deck allows its program: io_uring (which Docker's
+//! default seccomp profile refuses) and a real-time class (CAP_SYS_NICE).
+const std = @import("std");
+
+/// The image the tests run in. They are static binaries: it gives a kernel's view and a
+/// shell, nothing they link.
+pub const image = "alpine:3.21";
+
+/// The longest one test binary may run, in seconds: a test that hangs fails.
+pub const limit_seconds = 120;
+
+/// One run of `tests`, each in turn, failing if any fails. The checkout is mounted read-only
+/// at its own path, so a test binary's path is the same inside as outside.
+pub fn run(b: *std.Build, target: std.Build.ResolvedTarget, tests: []const *std.Build.Step.Compile) *std.Build.Step.Run {
+    const platform = switch (target.result.cpu.arch) {
+        .aarch64 => "linux/arm64",
+        .x86_64 => "linux/amd64",
+        else => @panic("the test container is built for arm64 and amd64"),
+    };
+    const checkout = std.mem.trimEnd(u8, b.run(&.{ "git", "-C", b.root.root_dir.path orelse ".", "rev-parse", "--path-format=absolute", "--show-toplevel" }), "\n");
+    const each = b.fmt("for t in \"$@\"; do out=$(timeout {d} \"$t\" 2>&1) || {{ echo \"== ${{t##*/}}\" >&2; echo \"$out\" >&2; failed=1; }}; done; exit ${{failed:-0}}", .{limit_seconds});
+    const container = b.addSystemCommand(&.{
+        "docker",     "run",                                        "--rm",
+        "--platform", platform,                                     "--cap-add",
+        "SYS_NICE",   "--security-opt",                             "seccomp=unconfined",
+        "--volume",   b.fmt("{s}:{s}:ro", .{ checkout, checkout }), "--workdir",
+        checkout,     image,                                        "sh",
+        "-c",         each,                                         "sh",
+    });
+    for (tests) |t| container.addArtifactArg(t);
+    container.expectExitCode(0);
+    return container;
+}

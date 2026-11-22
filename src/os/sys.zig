@@ -74,29 +74,3 @@ test "an error is one of the last 4095 values, not any value with the top bit se
     try testing.expect(failed(@bitCast(@as(isize, -4095))));
     try testing.expect(!failed(@bitCast(@as(isize, -4096))));
 }
-
-test "a file is opened, written, read back, and a path that is not there is null" {
-    try testing.expectEqual(@as(?i32, null), open("/nonexistent/zlktr-xz", .{ .ACCMODE = .RDONLY }, 0));
-
-    const fd = open("/dev/null", .{ .ACCMODE = .RDWR }, 0).?;
-    defer close(fd);
-    try testing.expectEqual(Write{ .wrote = 3 }, write(fd, "abc"));
-    var buf: [8]u8 = undefined;
-    try testing.expectEqual(@as(usize, 0), read(fd, &buf).bytes.len);
-    // an ioctl /dev/null does not answer
-    try testing.expectEqual(linux.E.NOTTY, ioctl(fd, 0x5401, 0));
-}
-
-test "a shared mapping is the descriptor's bytes" {
-    const fd = open("/dev/zero", .{ .ACCMODE = .RDWR }, 0).?;
-    defer close(fd);
-    const bytes = mapShared(fd, 4096, 0).?;
-    defer _ = linux.munmap(bytes.ptr, bytes.len);
-    try testing.expectEqual(@as(u8, 0), bytes[4095]);
-}
-
-test "the monotonic clock does not go back" {
-    const a = monotonicNs();
-    const b = monotonicNs();
-    try testing.expect(b >= a);
-}

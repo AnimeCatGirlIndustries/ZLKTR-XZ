@@ -1,0 +1,349 @@
+//! Runs the deck's test binaries on the emulator's machine (zig build test-deck) and says
+//! whether every one passed. The one way a test built for the deck is run.
+//!
+//!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --initramfs FILE --report FILE
+//!            --wait SECONDS NAME...
+//!
+//! It boots the kernel kernel.lock names, with the emulator's device tree from the same
+//! build, on the test initramfs (tools/initramfs.zig), whose init (tests/emulator/init.zig)
+//! runs each binary and writes how it ended to the console. The machine is started by the
+//! emulator project's command, which takes a place of the emulator's lease itself; `--wait`
+//! is how long it may queue for one, 0 to be refused at once.
+//!
+//! It passes only when the console says every NAME ended with status 0 and that all were
+//! run. Everything else is a failure, never a pass and never a skip: a lease refused (exit
+//! status 75, with the holders' line), a machine that did not start, a kernel panic, the
+//! time limit, a binary with no result or another status. The machine is stopped on every
+//! way out. A failure keeps the run directory and names its console log; `--report` is
+//! written at every run.
+const std = @import("std");
+const Io = std.Io;
+
+/// The kernel store's variant the tests boot, and its files: the kernel, and the device
+/// tree of the emulator's machine.
+const variant = "utility";
+const kernel_file = "zImage";
+const tree_file = "imx6q-xdj-xz-emu.dtb";
+
+/// The emulator's NAND chip: 2048 blocks of 64 pages, each 2048 data and 64 spare bytes. A
+/// blank chip is all ones; the tests do not touch it, but the machine is not started
+/// without its cells.
+const nand_bytes = 2048 * 64 * (2048 + 64);
+
+/// What tests/emulator/init.zig begins each of its lines with.
+const mark = "zlktr-test: ";
+
+/// How long the machine may take from its start to the init's last line.
+const limit_seconds = 300;
+/// How long the emulator's command may take to start the machine once it has its place.
+const start_seconds = 60;
+
+/// The lease's refusal (sysexits' EX_TEMPFAIL), passed on as this program's own status.
+const refused_status = 75;
+
+const Args = struct {
+    lock: []const u8 = "",
+    xzk: []const u8 = "",
+    xz_emu: []const u8 = "",
+    initramfs: []const u8 = "",
+    report: []const u8 = "",
+    wait: u32 = 0,
+    names: []const []const u8 = &.{},
+};
+
+pub fn main(init: std.process.Init) !u8 {
+    const arena = init.arena.allocator();
+    const io = init.io;
+    const args = try parse(arena, try init.minimal.args.toSlice(arena));
+    const cwd = Io.Dir.cwd();
+
+    var report: std.Io.Writer.Allocating = .init(arena);
+    const say = &report.writer;
+    const status = run(arena, io, args, say) catch |e| failed: {
+        try say.print("test-deck: {t}\n", .{e});
+        break :failed 1;
+    };
+    try cwd.writeFile(io, .{ .sub_path = args.report, .data = report.written() });
+    if (status != 0) std.debug.print("{s}", .{report.written()});
+    return status;
+}
+
+fn run(arena: std.mem.Allocator, io: Io, args: Args, say: *std.Io.Writer) !u8 {
+    const cwd = Io.Dir.cwd();
+
+    // the kernel: the build kernel.lock names, found and checked by the kernel project's command
+    const key = try lockKey(arena, io, args.lock);
+    const found = try std.process.run(arena, io, .{ .argv = &.{ "uv", "run", "--quiet", "--project", args.xzk, "xzk", "path", key, variant } });
+    if (!found.term.success()) {
+        try say.print("test-deck: the kernel store has no checked build {s} ({s}):\n{s}", .{ key, variant, found.stderr });
+        return 1;
+    }
+    const kernel_dir = std.mem.trim(u8, found.stdout, " \n");
+    try say.print("kernel {s} ({s})\n", .{ key, variant });
+
+    // the run directory, under a short path: the machine's sockets are named inside it, and a
+    // socket's path is at most 104 bytes
+    const run_dir = try std.fmt.allocPrint(arena, "/tmp/zlktr-xz-test-{x}", .{@as(u64, @truncate(@as(u96, @bitCast(Io.Timestamp.now(io, .real).nanoseconds))))});
+    try cwd.createDirPath(io, run_dir);
+    const console_path = try std.fs.path.join(arena, &.{ run_dir, "console.log" });
+    const nand_path = try std.fs.path.join(arena, &.{ run_dir, "nand.img" });
+    const machine_log = try std.fs.path.join(arena, &.{ run_dir, "machine.log" });
+    // what is left behind, once the machine is stopped (the deferred steps below run before
+    // these): a run that passed leaves nothing; one that failed keeps its directory for its
+    // console's log, without the chip's cells, a quarter of a gibibyte that hold nothing
+    var passed = false;
+    defer if (passed) cwd.deleteTree(io, run_dir) catch {};
+    try blankNand(io, nand_path);
+    defer cwd.deleteFile(io, nand_path) catch {};
+
+    // the machine: what it and the lease's command say goes to a file, read if it fails
+    const log = try cwd.createFile(io, machine_log, .{});
+    defer log.close(io);
+    const wait_text = try std.fmt.allocPrint(arena, "{d}", .{args.wait});
+    const asked = Io.Timestamp.now(io, .awake);
+    var machine = try std.process.spawn(io, .{
+        .argv = &.{
+            args.xz_emu, "direct",
+            "--run",     run_dir,
+            "--kernel",  try std.fs.path.join(arena, &.{ kernel_dir, kernel_file }),
+            "--dtb",     try std.fs.path.join(arena, &.{ kernel_dir, tree_file }),
+            "--initrd",  args.initramfs,
+            "--nand",    nand_path,
+            "--wait",    wait_text,
+        },
+        .stdin = .ignore,
+        .stdout = .{ .file = log },
+        .stderr = .{ .file = log },
+    });
+    const machine_pid = machine.id.?;
+    var waiter: Waiter = .{ .machine = &machine, .io = io };
+    const waiting = try std.Thread.spawn(.{}, Waiter.wait, .{&waiter});
+    // on every way out the machine is stopped and seen to be gone, so no run keeps a place of
+    // the lease: by the emulator's own command, and by a signal to the machine itself if that
+    // command could not do it
+    defer {
+        if (!waiter.gone.load(.acquire)) {
+            const stopped = std.process.run(arena, io, .{ .argv = &.{ args.xz_emu, "stop", "--run", run_dir } }) catch null;
+            if (stopped == null or !stopped.?.term.success()) std.posix.kill(machine_pid, .TERM) catch {};
+        }
+        waiting.join();
+    }
+
+    // until the machine starts: it queues for its place first, and may be refused
+    const start_limit: i96 = (@as(i96, args.wait) + start_seconds) * std.time.ns_per_s;
+    while (true) {
+        if (cwd.access(io, console_path, .{})) |_| break else |_| {}
+        if (waiter.gone.load(.acquire)) {
+            const said = cwd.readFileAlloc(io, machine_log, arena, .unlimited) catch "";
+            if (waiter.status == refused_status) {
+                try say.print("test-deck: the emulator's lease has no place free; pass -Demulator-wait=SECONDS to queue for one:\n{s}", .{said});
+                return refused_status;
+            }
+            try say.print("test-deck: the machine did not start (status {d}):\n{s}", .{ waiter.status, said });
+            return 1;
+        }
+        if (asked.untilNow(io, .awake).nanoseconds > start_limit) {
+            try say.print("test-deck: no machine after {d} s (log: {s})\n", .{ @divTrunc(start_limit, std.time.ns_per_s), machine_log });
+            return 1;
+        }
+        try io.sleep(.fromMilliseconds(100), .awake);
+    }
+    const started = Io.Timestamp.now(io, .awake);
+    try say.print("lease wait {d} ms\n", .{@divTrunc(asked.durationTo(started).nanoseconds, std.time.ns_per_ms)});
+    try say.print("emulator build {s}\n", .{try qemuBuild(arena, io, run_dir)});
+
+    // until the init's last line
+    var console: []const u8 = "";
+    const outcome: enum { done, panic, limit, gone } = while (true) {
+        console = readConsole(arena, io, console_path);
+        if (std.mem.indexOf(u8, console, "\n" ++ mark ++ "done\n") != null) break .done;
+        if (std.mem.indexOf(u8, console, "Kernel panic") != null) break .panic;
+        if (waiter.gone.load(.acquire)) break .gone;
+        if (started.untilNow(io, .awake).nanoseconds > limit_seconds * std.time.ns_per_s) break .limit;
+        try io.sleep(.fromMilliseconds(100), .awake);
+    };
+    try say.print("machine ran {d} ms\n", .{@divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms)});
+
+    passed = outcome == .done;
+    switch (outcome) {
+        .done => {},
+        .panic => try say.print("test-deck: the kernel panicked\n", .{}),
+        .limit => try say.print("test-deck: not done after {d} s\n", .{limit_seconds}),
+        .gone => try say.print("test-deck: the machine stopped before the tests were done\n", .{}),
+    }
+    for (args.names) |name| {
+        const result = resultOf(console, name);
+        if (result.passed) {
+            try say.print("{s}: passed\n", .{name});
+        } else {
+            passed = false;
+            try say.print("{s}: FAILED ({s})\n{s}\n", .{ name, result.how, result.output });
+        }
+    }
+    if (passed) return 0;
+    try say.print("test-deck: the console's log is {s}\n", .{console_path});
+    return 1;
+}
+
+/// The machine's process, waited for on a thread of its own so that the run can watch the
+/// console and the clock meanwhile.
+const Waiter = struct {
+    machine: *std.process.Child,
+    io: Io,
+    gone: std.atomic.Value(bool) = .init(false),
+    /// Its exit status, or 255 when it did not end by itself. Read once `gone`.
+    status: u8 = 255,
+
+    fn wait(self: *Waiter) void {
+        if (self.machine.wait(self.io)) |term| switch (term) {
+            .exited => |code| self.status = code,
+            else => {},
+        } else |_| {}
+        self.gone.store(true, .release);
+    }
+};
+
+const Result = struct {
+    passed: bool,
+    /// The init's word for how the binary ended, or that it said none.
+    how: []const u8,
+    /// What the console held while the binary ran: its own output, for a failure.
+    output: []const u8,
+};
+
+/// What the console says of one binary. The init's lines are each on a line of their own;
+/// what lies between the line before a binary's and its own is what was written while it ran.
+fn resultOf(console: []const u8, name: []const u8) Result {
+    var before: usize = 0;
+    var from: usize = 0;
+    while (std.mem.indexOfPos(u8, console, from, "\n" ++ mark)) |at| {
+        const line_start = at + 1 + mark.len;
+        const line_end = std.mem.indexOfScalarPos(u8, console, line_start, '\n') orelse console.len;
+        const line = console[line_start..line_end];
+        if (std.mem.startsWith(u8, line, name) and line.len > name.len and line[name.len] == ' ') {
+            const how = line[name.len + 1 ..];
+            return .{ .passed = std.mem.eql(u8, how, "exit=0"), .how = how, .output = console[before..at] };
+        }
+        before = line_end;
+        from = line_end;
+    }
+    return .{ .passed = false, .how = "no result on the console", .output = console[before..] };
+}
+
+/// The console's log so far, as lines ended by a line feed alone: a serial console ends each
+/// with a carriage return too.
+fn readConsole(arena: std.mem.Allocator, io: Io, path: []const u8) []const u8 {
+    const raw = Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited) catch return "";
+    var kept: usize = 0;
+    for (raw) |byte| {
+        if (byte == '\r') continue;
+        raw[kept] = byte;
+        kept += 1;
+    }
+    return raw[0..kept];
+}
+
+/// The key in kernel.lock: its line `key = "<64 hexadecimal digits>"`.
+fn lockKey(arena: std.mem.Allocator, io: Io, path: []const u8) ![]const u8 {
+    const text = try Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited);
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        const value = std.mem.cutPrefix(u8, line, "key = \"") orelse continue;
+        const key = std.mem.trimEnd(u8, value, "\"");
+        if (key.len != 64) return error.KernelLockKey;
+        return key;
+    }
+    return error.KernelLockKey;
+}
+
+/// A blank chip: every cell one.
+fn blankNand(io: Io, path: []const u8) !void {
+    const file = try Io.Dir.cwd().createFile(io, path, .{});
+    defer file.close(io);
+    const ones: [1024 * 1024]u8 = @splat(0xff);
+    var written: u64 = 0;
+    while (written < nand_bytes) {
+        const part = @min(ones.len, nand_bytes - written);
+        try file.writeStreamingAll(io, ones[0..part]);
+        written += part;
+    }
+}
+
+/// The emulator build the machine ran on, as its machine.json names it: the emulator
+/// project's commit.
+fn qemuBuild(arena: std.mem.Allocator, io: Io, run_dir: []const u8) ![]const u8 {
+    const path = try std.fs.path.join(arena, &.{ run_dir, "machine.json" });
+    const text = Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited) catch return "unknown";
+    const Note = struct { qemu_build: ?struct { commit: []const u8 } = null };
+    const note = std.json.parseFromSliceLeaky(Note, arena, text, .{ .ignore_unknown_fields = true }) catch return "unknown";
+    return if (note.qemu_build) |build| build.commit else "unknown";
+}
+
+fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {
+    var args: Args = .{};
+    var names: std.ArrayList([]const u8) = .empty;
+    var i: usize = 1;
+    while (i < argv.len) : (i += 1) {
+        const arg = argv[i];
+        if (!std.mem.startsWith(u8, arg, "--")) {
+            try names.append(arena, arg);
+            continue;
+        }
+        i += 1;
+        if (i == argv.len) return error.Usage;
+        const value = argv[i];
+        if (std.mem.eql(u8, arg, "--lock")) {
+            args.lock = value;
+        } else if (std.mem.eql(u8, arg, "--xzk")) {
+            args.xzk = value;
+        } else if (std.mem.eql(u8, arg, "--xz-emu")) {
+            args.xz_emu = value;
+        } else if (std.mem.eql(u8, arg, "--initramfs")) {
+            args.initramfs = value;
+        } else if (std.mem.eql(u8, arg, "--report")) {
+            args.report = value;
+        } else if (std.mem.eql(u8, arg, "--wait")) {
+            args.wait = try std.fmt.parseInt(u32, value, 10);
+        } else return error.Usage;
+    }
+    args.names = names.items;
+    if (args.lock.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.initramfs.len == 0 or args.report.len == 0 or args.names.len == 0) return error.Usage;
+    return args;
+}
+
+const testing = std.testing;
+
+const sample =
+    \\[    1.9] Run /init as init process
+    \\
+    \\zlktr-test: start
+    \\1/2 a...OK
+    \\All 2 tests passed.
+    \\
+    \\zlktr-test: os exit=0
+    \\1/3 b...FAIL
+    \\
+    \\zlktr-test: os-system exit=1
+    \\
+    \\zlktr-test: deck killed=11
+    \\
+    \\zlktr-test: done
+    \\
+;
+
+test "a binary's result is its own line: status 0 passes, another status or a signal does not" {
+    try testing.expect(resultOf(sample, "os").passed);
+    const system = resultOf(sample, "os-system");
+    try testing.expect(!system.passed);
+    try testing.expectEqualStrings("exit=1", system.how);
+    try testing.expect(std.mem.indexOf(u8, system.output, "1/3 b...FAIL") != null);
+    try testing.expect(std.mem.indexOf(u8, system.output, "All 2 tests passed") == null);
+    // the first binary's output begins after the init's first line, not with the kernel's start
+    try testing.expect(std.mem.indexOf(u8, resultOf(sample, "os").output, "Run /init") == null);
+    try testing.expectEqualStrings("killed=11", resultOf(sample, "deck").how);
+}
+
+test "a binary the console says nothing of has not passed, and a name is not matched by a longer one" {
+    try testing.expect(!resultOf(sample, "missing").passed);
+    try testing.expect(!resultOf("\n" ++ mark ++ "os-system exit=0\n", "os").passed);
+}

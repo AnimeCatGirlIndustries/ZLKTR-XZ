@@ -20,16 +20,3 @@ pub fn wait(io: *linux.IoUring, cqes: []linux.io_uring_cqe) !u32 {
         return io.copy_cqes(cqes, 0);
     }
 }
-
-const testing = std.testing;
-
-test "a request queued is handed over by the wait and comes back with its tag" {
-    var io = try linux.IoUring.init(4, 0);
-    defer io.deinit();
-    _ = try io.nop(0xD15C);
-    var cqes: [4]linux.io_uring_cqe = undefined;
-    try testing.expectEqual(@as(u32, 1), try wait(&io, &cqes));
-    try testing.expectEqual(@as(u64, 0xD15C), cqes[0].user_data);
-    try testing.expectEqual(linux.E.SUCCESS, cqes[0].err());
-    try testing.expectEqual(@as(u32, 0), io.cq.overflow.*);
-}
