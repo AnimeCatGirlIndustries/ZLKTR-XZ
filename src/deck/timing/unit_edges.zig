@@ -6,9 +6,13 @@
 //! frames at every one. What the fit of the audio clock against the host clock is held to.
 //!
 //! Measured on 2026-11-21 by xzii's own probe (`ring-probe --edges=0,600`, built from xzii
-//! 73a800e8 and run from RAM), on the unit under xzii's image 183fea8d80d0, with the deck
-//! program held and the kernel's command line isolating core 3 (isolcpus=3 nohz_full=3
-//! irqaffinity=0-1). xzii records the whole measurement as
+//! 73a800e8 and run from RAM), on the unit, with the deck program held and the kernel's
+//! command line isolating core 3 (isolcpus=3 nohz_full=3 irqaffinity=0-1). By xzii's record
+//! it ran under image 183fea8d80d0. That image's kernel is the kernel store's build
+//! a6b8afad8f40c1eb0e2cba3cc79d6324440281f67ffbb00c9d1d2bbb97c694d6, variant utility, made
+//! from xz-linux 6a5842fffff1dfd8474f6b91f951feb3893f1b75 (the image catalog's bytes match
+//! that build's and no other's). The catalog says what the image is; that the unit was
+//! running it at the measurement rests on xzii's record alone. xzii records the whole measurement as
 //! docs/components/bench/reference/audio-clock-edges-2026-11-21.json. It is our probe's
 //! reading of time stamps: nothing of the deck's software or storage, no address, no serial.
 //! Not shown by it: the stamps' scatter with the decks rendering and a stick being read; the
