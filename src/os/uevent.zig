@@ -1,0 +1,102 @@
+//! The kernel's device events: a device added or removed, told on the uevent netlink
+//! socket. One descriptor in the ring; a message is one event.
+//!
+//! A message is the kernel's own text: `<action>@<devpath>`, then `KEY=value` strings, each
+//! ended by a zero byte. `parse` reads one; it is pure.
+const std = @import("std");
+const sys = @import("sys.zig");
+
+const linux = std.os.linux;
+
+/// The kernel's buffer for one event (UEVENT_BUFFER_SIZE): no message is longer.
+pub const max_message = 2048;
+
+/// The kernel's own multicast group for these events (the other is udev's).
+const kernel_group = 1;
+
+pub const Action = enum { add, remove, other };
+
+pub const Event = struct {
+    action: Action,
+    /// The device's place in the kernel's tree of devices, as the event's first line names
+    /// it; `SUBSYSTEM` and `DEVNAME`, empty when the event names none. They point into
+    /// the message.
+    devpath: []const u8,
+    subsystem: []const u8,
+    devname: []const u8,
+};
+
+/// One message as an event. Null when it is not the kernel's form.
+fn parse(message: []const u8) ?Event {
+    var parts = std.mem.splitScalar(u8, message, 0);
+    const head = parts.first();
+    const at = std.mem.indexOfScalar(u8, head, '@') orelse return null;
+    var event: Event = .{
+        .action = if (std.mem.eql(u8, head[0..at], "add")) .add else if (std.mem.eql(u8, head[0..at], "remove")) .remove else .other,
+        .devpath = head[at + 1 ..],
+        .subsystem = "",
+        .devname = "",
+    };
+    while (parts.next()) |part| {
+        if (value(part, "SUBSYSTEM=")) |v| event.subsystem = v;
+        if (value(part, "DEVNAME=")) |v| event.devname = v;
+    }
+    return event;
+}
+
+fn value(part: []const u8, key: []const u8) ?[]const u8 {
+    return if (std.mem.startsWith(u8, part, key)) part[key.len..] else null;
+}
+
+/// The socket the kernel's events arrive on: readable when one waits. Opened before the
+/// devices it tells of, so nothing that happens to them afterwards is missed.
+pub fn open() error{ UeventSocket, UeventBind }!i32 {
+    const rc = linux.socket(linux.AF.NETLINK, linux.SOCK.DGRAM | linux.SOCK.NONBLOCK | linux.SOCK.CLOEXEC, linux.NETLINK.KOBJECT_UEVENT);
+    if (sys.failed(rc)) return error.UeventSocket;
+    const fd: i32 = @intCast(rc);
+    errdefer sys.close(fd);
+    const address: linux.sockaddr.nl = .{ .pid = 0, .groups = kernel_group };
+    if (sys.failed(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.nl)))) return error.UeventBind;
+    return fd;
+}
+
+/// The next waiting event, or null when none waits. Its strings are valid until the next
+/// call with the same buffer. A message that is not the kernel's form is passed over.
+pub fn next(fd: i32, buf: *[max_message]u8) ?Event {
+    while (true) {
+        switch (sys.read(fd, buf)) {
+            .bytes => |got| if (parse(got)) |event| return event,
+            .err => |e| if (e != .INTR) return null,
+        }
+    }
+}
+
+const testing = std.testing;
+
+test "a node's add and remove are read from the kernel's text" {
+    const add = "add@/devices/virtual/misc/mcu-jog-l\x00ACTION=add\x00DEVPATH=/devices/virtual/misc/mcu-jog-l\x00SUBSYSTEM=misc\x00MAJOR=10\x00MINOR=122\x00DEVNAME=mcu-jog-l\x00SEQNUM=1203\x00";
+    const a = parse(add).?;
+    try testing.expectEqual(Action.add, a.action);
+    try testing.expectEqualStrings("misc", a.subsystem);
+    try testing.expectEqualStrings("mcu-jog-l", a.devname);
+    try testing.expectEqualStrings("/devices/virtual/misc/mcu-jog-l", a.devpath);
+
+    const r = parse("remove@/devices/virtual/misc/mcu-power\x00ACTION=remove\x00SUBSYSTEM=misc\x00DEVNAME=mcu-power\x00").?;
+    try testing.expectEqual(Action.remove, r.action);
+    try testing.expectEqualStrings("mcu-power", r.devname);
+}
+
+test "another action, an event with no device name, and what is not an event" {
+    const c = parse("change@/devices/platform/soc\x00ACTION=change\x00SUBSYSTEM=platform\x00").?;
+    try testing.expectEqual(Action.other, c.action);
+    try testing.expectEqualStrings("", c.devname);
+    try testing.expect(parse("libudev\x00\xfe\xed\xca\xfe") == null);
+    try testing.expect(parse("") == null);
+}
+
+test "the socket opens, and with no event waiting the next is null" {
+    const fd = try open();
+    defer sys.close(fd);
+    var buf: [max_message]u8 = undefined;
+    try testing.expectEqual(@as(?Event, null), next(fd, &buf));
+}

@@ -1,0 +1,34 @@
+//! The kernel as the programs call it: the one way each program here makes a system call.
+//! Linux only, and the kernel's own calls; no C library. A caller never calls the kernel
+//! itself where a function here does it. This file is the map: one line a file.
+//!
+//! Nothing here imports a program's numbers: a core, a priority or a ring's size is an
+//! argument.
+//!
+//!   sys         open, close, ioctl, read, write, a shared mapping, the monotonic clock
+//!   ioctl       request numbers in the encoding ARM uses
+//!   uring       the one wait of a thread's io_uring
+//!   signals     the handled signals as a descriptor
+//!   uevent      the kernel's device events
+//!   sched       a thread's core and class; memory locked in place
+//!   log         std.log's sink: the console, and a copy to the kernel's log
+//!   heartbeat   the deck program's beat to the supervisor
+pub const sys = @import("sys.zig");
+pub const ioctl = @import("ioctl.zig");
+pub const uring = @import("uring.zig");
+pub const signals = @import("signals.zig");
+pub const uevent = @import("uevent.zig");
+pub const sched = @import("sched.zig");
+pub const log = @import("log.zig");
+pub const heartbeat = @import("heartbeat.zig");
+
+test {
+    _ = sys;
+    _ = ioctl;
+    _ = uring;
+    _ = signals;
+    _ = uevent;
+    _ = sched;
+    _ = log;
+    _ = heartbeat;
+}
