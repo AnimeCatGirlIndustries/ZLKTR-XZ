@@ -9,7 +9,7 @@ test "a file system mounted on a directory is what is seen there, and what was t
     const under = dir ++ "/before";
     try testing.expect(!os.sys.failed(linux.mkdir(dir, 0o755)));
     os.sys.close(os.sys.open(under, .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644).?);
-    try testing.expectEqual(linux.E.SUCCESS, os.mount.mount("tmpfs", dir, "tmpfs", "size=64k,mode=0755"));
+    try testing.expectEqual(linux.E.SUCCESS, os.mount.mount("tmpfs", dir, "tmpfs", .{}, "size=64k,mode=0755"));
     // the directory's own file is under the mount now
     try testing.expectEqual(@as(?i32, null), os.sys.open(under, .{ .ACCMODE = .RDONLY }, 0));
     // and what is written there is the new file system's, with the size it was given
@@ -28,6 +28,25 @@ test "a file system mounted on a directory is what is seen there, and what was t
 }
 
 test "a file system the kernel does not have, or a place that is not there, is the kernel's error" {
-    try testing.expectEqual(linux.E.NODEV, os.mount.mount("none", "/tmp", "no-such-filesystem", null));
-    try testing.expectEqual(linux.E.NOENT, os.mount.mount("tmpfs", "/no/such/directory", "tmpfs", null));
+    try testing.expectEqual(linux.E.NODEV, os.mount.mount("none", "/tmp", "no-such-filesystem", .{}, null));
+    try testing.expectEqual(linux.E.NOENT, os.mount.mount("tmpfs", "/no/such/directory", "tmpfs", .{}, null));
+}
+
+test "a mount's flags are the kernel's: what is read-only cannot be written, with the type's own options beside them" {
+    const dir = "/tmp/os-mount-flags";
+    try testing.expect(!os.sys.failed(linux.mkdir(dir, 0o755)));
+    try testing.expectEqual(linux.E.SUCCESS, os.mount.mount("tmpfs", dir, "tmpfs", .{ .read_only = true, .nosuid = true, .nodev = true }, "mode=0755"));
+    try testing.expectEqual(@as(?i32, null), os.sys.open(dir ++ "/file", .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644));
+    // the kernel lists it as it was asked for
+    var mounts: [8192]u8 = undefined;
+    const text = os.sys.readFile("/proc/mounts", &mounts).whole;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    const line = while (lines.next()) |l| {
+        if (std.mem.indexOf(u8, l, " " ++ dir ++ " ") != null) break l;
+    } else return error.NotMounted;
+    try testing.expect(std.mem.indexOf(u8, line, " ro,") != null);
+    try testing.expect(std.mem.indexOf(u8, line, "nosuid") != null and std.mem.indexOf(u8, line, "nodev") != null);
+    try testing.expect(std.mem.indexOf(u8, line, "mode=755") != null);
+    // a flag's word given as the type's option is not one: the kernel refuses it
+    try testing.expectEqual(linux.E.INVAL, os.mount.mount("tmpfs", dir, "tmpfs", .{}, "nosuid"));
 }
