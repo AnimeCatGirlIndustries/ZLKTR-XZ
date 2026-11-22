@@ -6,13 +6,16 @@
 //!   relation    the audio clock against the host clock, fitted from the decks' period edges
 //!   timeline    a clock as a level: a tempo, and a beat at a time
 //!   midi        MIDI clock out: the time of each tick of a clock
+//!   report      what a deck tells the timing thread of its device's clock
 pub const Shape = @import("shape.zig").Shape;
 pub const relation = @import("relation.zig");
 pub const timeline = @import("timeline.zig");
 pub const midi = @import("midi.zig");
+pub const report = @import("report.zig");
 
 test {
     _ = relation;
     _ = timeline;
     _ = midi;
+    _ = report;
 }
