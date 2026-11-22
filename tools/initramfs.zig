@@ -4,13 +4,15 @@
 //!
 //!   initramfs OUT INIT TEST...
 //!
-//! A test's name in the archive is its file's name.
+//! A test's name in the archive is its file's name. `/tests.list` names them, one to a
+//! line, in the order they were given: the order the init runs them in.
 const std = @import("std");
 
 const directories = [_][]const u8{ "dev", "proc", "sys", "tmp", "run", "tests" };
 
 const directory_mode = 0o040755;
 const program_mode = 0o100755;
+const file_mode = 0o100644;
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -28,10 +30,15 @@ pub fn main(init: std.process.Init) !void {
     var archive: Archive = .{ .out = out };
     for (directories) |name| try archive.entry(name, directory_mode, "");
     try archive.entry("init", program_mode, try cwd.readFileAlloc(io, args[2], arena, .unlimited));
+    var list: std.ArrayList(u8) = .empty;
     for (args[3..]) |path| {
-        const name = try std.fmt.allocPrint(arena, "tests/{s}", .{std.fs.path.basename(path)});
+        const base = std.fs.path.basename(path);
+        const name = try std.fmt.allocPrint(arena, "tests/{s}", .{base});
         try archive.entry(name, program_mode, try cwd.readFileAlloc(io, path, arena, .unlimited));
+        try list.appendSlice(arena, base);
+        try list.append(arena, '\n');
     }
+    try archive.entry("tests.list", file_mode, list.items);
     try archive.entry("TRAILER!!!", 0, "");
     try out.flush();
 }

@@ -2,4 +2,5 @@
 //! with every right, and runs on the emulator alone. One line a file.
 test {
     _ = @import("mount_test.zig");
+    _ = @import("net_test.zig");
 }

@@ -7,4 +7,5 @@ test {
     _ = @import("sched_test.zig");
     _ = @import("futex_test.zig");
     _ = @import("process_test.zig");
+    _ = @import("read_file_test.zig");
 }

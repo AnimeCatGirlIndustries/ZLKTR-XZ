@@ -1,6 +1,7 @@
 //! /init of the emulator's test machine: the first and only program the kernel starts from
-//! the test initramfs (zig build test-deck). It runs each test binary under /tests in turn,
-//! says how each ended on the console, says when all are done, and turns the machine off.
+//! the test initramfs (zig build test-deck). It runs each test binary under /tests, in the
+//! order /tests.list names them, says how each ended on the console, says when all are
+//! done, and turns the machine off.
 //! There is no root image, no shell and no network: a kernel, this, and the tests.
 //!
 //! What it writes is what tools/emu_test.zig reads from the machine's console log, each on
@@ -31,6 +32,8 @@ const os = @import("os");
 const linux = std.os.linux;
 
 const tests_dir = "/tests";
+/// The tests' names, one to a line, in the order they are run (tools/initramfs.zig).
+const tests_list = "/tests.list";
 const mark = "zlktr-test: ";
 
 pub fn main() void {
@@ -47,7 +50,7 @@ pub fn main() void {
     runAll();
     say("done", .{});
 
-    os.power.sync();
+    linux.sync();
     _ = os.power.powerOff();
     // a machine that keeps its power (the emulator's does, until it is stopped) stays here:
     // the first program may never end
@@ -57,22 +60,15 @@ pub fn main() void {
     }
 }
 
-/// Every file in /tests, one at a time, each to its end.
+/// Every test the list names, in its order, one at a time, each to its end.
 fn runAll() void {
-    const dir = os.sys.open(tests_dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse return say("no " ++ tests_dir, .{});
-    defer os.sys.close(dir);
-    var entries: [4096]u8 align(@alignOf(linux.dirent64)) = undefined;
-    while (true) {
-        const got = linux.getdents64(dir, &entries, entries.len);
-        if (os.sys.failed(got) or got == 0) return;
-        var at: usize = 0;
-        while (at < got) {
-            const entry: *align(1) linux.dirent64 = @ptrCast(&entries[at]);
-            at += entry.reclen;
-            const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0);
-            if (name[0] != '.') runOne(name);
-        }
-    }
+    var list: [4096]u8 = undefined;
+    const names = switch (os.sys.readFile(tests_list, &list)) {
+        .whole => |text| text,
+        .too_long, .err => return say("no " ++ tests_list, .{}),
+    };
+    var lines = std.mem.tokenizeScalar(u8, names, '\n');
+    while (lines.next()) |name| runOne(name);
 }
 
 fn runOne(name: []const u8) void {

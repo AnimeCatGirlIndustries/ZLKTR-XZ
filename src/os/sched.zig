@@ -30,10 +30,10 @@ pub fn pinToCpu(cpu: u8) Error!void {
     if (sys.failed(linux.syscall3(.sched_setaffinity, 0, @sizeOf(linux.cpu_set_t), @intFromPtr(&set)))) return error.Affinity;
 }
 
-/// SCHED_FIFO at `priority` for the calling thread.
-pub fn setFifo(priority: i32) Error!void {
+/// SCHED_FIFO at `priority` for the thread whose number is `tid`; 0 is the calling thread.
+pub fn setFifo(tid: u32, priority: i32) Error!void {
     const param = linux.sched_param{ .priority = priority };
-    if (sys.failed(linux.sched_setscheduler(0, .{ .mode = .FIFO }, &param))) return error.Scheduler;
+    if (sys.failed(linux.sched_setscheduler(@intCast(tid), .{ .mode = .FIFO }, &param))) return error.Scheduler;
 }
 
 /// Lock a stretch of memory: every page of it is made present and stays in RAM. The call
