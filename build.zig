@@ -117,7 +117,7 @@ pub fn build(b: *std.Build) void {
     const deck_tests = tests.compile(b, .{ .os = deck_os, .deck = deck_library, .supervisor = deck_supervisor }, filters, .deck);
     const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
-    emulator.suite(b, deck_os, ofKind(b, null, deck_tests), emulator_wait, on_deck, on_deck_compile);
+    emulator.suite(b, deck_os, ofKind(b, null, deck_tests), deck_supervisor_installed, emulator_wait, on_deck, on_deck_compile);
     check.dependOn(on_deck_compile);
 
     // ---- format

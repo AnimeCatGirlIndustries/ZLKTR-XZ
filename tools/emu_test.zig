@@ -1,21 +1,33 @@
-//! Runs the deck's test binaries on the emulator's machine (zig build test-deck) and says
-//! whether every one passed. The one way a test built for the deck is run.
+//! Starts the emulator's machine once on an initramfs (zig build test-deck) and says whether
+//! what ran there did what was expected. The one way anything built for the deck is run.
+//! Two kinds of start, by what it is given:
 //!
 //!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --initramfs FILE --wait SECONDS NAME...
+//!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --initramfs FILE --wait SECONDS
+//!            --says TEXT... [--also TEXT...]
 //!
 //! It boots the kernel kernel.lock names, with the emulator's device tree from the same
-//! build, on the test initramfs (tools/initramfs.zig), whose init (tests/emulator/init.zig)
-//! runs each binary and writes how it ended to the console. The machine is started by the
-//! emulator project's command, which takes a place of the emulator's lease itself; `--wait`
-//! is how long it may queue for one, 0 to be refused at once.
+//! build. The machine is started by the emulator project's command, which takes a place of
+//! the emulator's lease itself; `--wait` is how long it may queue for one, 0 to be refused
+//! at once.
 //!
-//! It passes only when the console says every NAME ended with status 0 and that all were
-//! run, having started once, and the machine itself then says its power is off (asked over
-//! its monitor, the run directory's `qmp` socket). Everything else is a
-//! failure, never a pass and never a skip: a lease refused (exit status 75, with the
-//! holders' line), a machine that did not start, a kernel panic, a machine that reset and
-//! started again, the time limit, a binary with no result or another status, a machine left
-//! on. The machine is stopped on every way out.
+//! With NAMEs, the initramfs is the tests' (tools/initramfs.zig), whose init
+//! (tests/emulator/init.zig) runs each binary and writes how it ended to the console. It
+//! passes only when the console says every NAME ended with status 0 and that all were run,
+//! having started once, and the machine itself then says its power is off (asked over its
+//! monitor, the run directory's `qmp` socket).
+//!
+//! With `--says`, the initramfs's first program is the one under test (the supervisor). It
+//! passes when the console holds every `--says` TEXT, each after the one before, and every
+//! `--also` TEXT anywhere (what another process says in its own time), having started once.
+//! That is all it is held to: the machine is then stopped, since nothing here can move its
+//! power switch.
+//!
+//! Everything else is a failure, never a pass and never a skip: a lease refused (exit status
+//! 75, with the holders' line), a machine that did not start, a kernel panic, a machine that
+//! reset and started again, the time limit, a binary with no result or another status, a
+//! TEXT the console never held, a machine left on after the tests. The machine is stopped
+//! on every way out.
 //!
 //! A pass is one line: what ran, how long the lease and the machine took, on which kernel
 //! and which emulator. A failure says what failed with what the console held, keeps the run
@@ -37,7 +49,12 @@ const nand_bytes = 2048 * 64 * (2048 + 64);
 /// What tests/emulator/init.zig begins each of its lines with.
 const mark = "zlktr-test: ";
 
-/// How long the machine may take from its start to the init's last line.
+/// The kernel's first line at every start of the machine: more than one is a machine that
+/// reset.
+const kernel_starts = "Booting Linux on physical CPU";
+
+/// How long the machine may take from its start to the init's last line, or to the last
+/// text it is to say.
 const limit_seconds = 300;
 /// How long the emulator's command may take to start the machine once it has its place.
 const start_seconds = 60;
@@ -54,7 +71,12 @@ const Args = struct {
     xz_emu: []const u8 = "",
     initramfs: []const u8 = "",
     wait: u32 = 0,
+    /// The test binaries the tests' init is to run.
     names: []const []const u8 = &.{},
+    /// What the console is to hold, in order, when the first program is the one under test.
+    says: []const []const u8 = &.{},
+    /// What the console is to hold as well, wherever: another process's lines.
+    also: []const []const u8 = &.{},
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -69,7 +91,12 @@ pub fn main(init: std.process.Init) !u8 {
         break :failed 1;
     };
     if (status == 0) {
-        std.debug.print("test-deck: {d} test binaries passed on the emulator's machine in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s})\n", .{ args.names.len, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], variant, facts.emulator });
+        var what: [96]u8 = undefined;
+        const did = if (args.names.len != 0)
+            try std.fmt.bufPrint(&what, "{d} test binaries passed on the emulator's machine", .{args.names.len})
+        else
+            try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines", .{args.says.len});
+        std.debug.print("test-deck: {s} in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s})\n", .{ did, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], variant, facts.emulator });
     } else {
         std.debug.print("{s}", .{report.written()});
     }
@@ -185,12 +212,14 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     var console: []const u8 = "";
     var done_at: ?Io.Timestamp = null;
     const monitor = try std.fs.path.join(arena, &.{ run_dir, "qmp" });
-    const outcome: enum { off, left_on, no_monitor, panic, reset, limit, gone } = while (true) {
+    const outcome: enum { off, said, left_on, no_monitor, panic, reset, limit, gone } = while (true) {
         console = readConsole(arena, io, console_path);
         if (std.mem.indexOf(u8, console, "Kernel panic") != null) break .panic;
-        // the init says `start` once a start of the machine: twice is a machine that reset
-        if (std.mem.count(u8, console, "\n" ++ mark ++ "start\n") > 1) break .reset;
-        if (std.mem.indexOf(u8, console, "\n" ++ mark ++ "done\n") != null) {
+        // the kernel says so once a start of the machine: twice is a machine that reset
+        if (std.mem.count(u8, console, kernel_starts) > 1) break .reset;
+        // a first program under test: done when the console holds everything it is to say
+        if (args.says.len != 0 and missingOf(console, args.says, args.also) == null) break .said;
+        if (args.names.len != 0 and std.mem.indexOf(u8, console, "\n" ++ mark ++ "done\n") != null) {
             // the tests are done: the machine is asked whether its power controller has taken
             // the supply, which is the one thing its `shutdown` means
             const status = Qmp.ask(arena, io, monitor, Qmp.Status, "{\"execute\":\"query-status\"}") catch |e| {
@@ -208,9 +237,9 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     facts.machine_ms = @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
     try say.print("machine ran {d} ms\n", .{facts.machine_ms});
 
-    passed = outcome == .off;
+    passed = outcome == .off or outcome == .said;
     switch (outcome) {
-        .off => {},
+        .off, .said => {},
         .left_on => {
             // why: whether the kernel's last frame ever reached the power controller
             const frames = Qmp.ask(arena, io, monitor, i64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/mcu-power\",\"property\":\"last-frames\"}}") catch -1;
@@ -237,9 +266,27 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             try say.print("{s}: FAILED ({s})\n{s}\n", .{ name, result.how, result.output });
         }
     }
+    if (missingOf(console, args.says, args.also)) |text| {
+        passed = false;
+        // from the first program's first line on: what it did say
+        const from = std.mem.indexOf(u8, console, "Run /init as init process") orelse 0;
+        try say.print("test-deck: the console never said, after what came before it: {s}\n{s}\n", .{ text, console[from..] });
+    }
     if (passed) return 0;
     try say.print("test-deck: the console's log is {s}\n", .{console_path});
     return 1;
+}
+
+/// The first of `says` the console does not hold after the ones before it, or the first of
+/// `also` it does not hold at all; null when it holds them all.
+fn missingOf(console: []const u8, says: []const []const u8, also: []const []const u8) ?[]const u8 {
+    var from: usize = 0;
+    for (says) |text| {
+        const at = std.mem.indexOfPos(u8, console, from, text) orelse return text;
+        from = at + text.len;
+    }
+    for (also) |text| if (std.mem.indexOf(u8, console, text) == null) return text;
+    return null;
 }
 
 /// The machine's monitor: QEMU's own protocol on the run directory's `qmp` socket, the
@@ -387,6 +434,8 @@ fn qemuBuild(arena: std.mem.Allocator, io: Io, run_dir: []const u8) ![]const u8 
 fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     var args: Args = .{};
     var names: std.ArrayList([]const u8) = .empty;
+    var says: std.ArrayList([]const u8) = .empty;
+    var also: std.ArrayList([]const u8) = .empty;
     var i: usize = 1;
     while (i < argv.len) : (i += 1) {
         const arg = argv[i];
@@ -405,12 +454,20 @@ fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.xz_emu = value;
         } else if (std.mem.eql(u8, arg, "--initramfs")) {
             args.initramfs = value;
+        } else if (std.mem.eql(u8, arg, "--says")) {
+            try says.append(arena, value);
+        } else if (std.mem.eql(u8, arg, "--also")) {
+            try also.append(arena, value);
         } else if (std.mem.eql(u8, arg, "--wait")) {
             args.wait = try std.fmt.parseInt(u32, value, 10);
         } else return error.Usage;
     }
     args.names = names.items;
-    if (args.lock.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.initramfs.len == 0 or args.names.len == 0) return error.Usage;
+    args.says = says.items;
+    args.also = also.items;
+    if (args.lock.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.initramfs.len == 0) return error.Usage;
+    // one kind of start or the other
+    if ((args.names.len == 0) == (args.says.len == 0)) return error.Usage;
     return args;
 }
 
@@ -449,4 +506,18 @@ test "a binary's result is its own line: status 0 passes, another status or a si
 test "a binary the console says nothing of has not passed, and a name is not matched by a longer one" {
     try testing.expect(!resultOf(sample, "missing").passed);
     try testing.expect(!resultOf("\n" ++ mark ++ "os-system exit=0\n", "os").passed);
+}
+
+test "what a first program is to say is found in order, each after the one before; the first that is missing is named" {
+    const console = "a\nsupervisor: cannot run ip\nstandin: started\nsupervisor: udhcpc failed; restart in 500 ms\n";
+    try testing.expect(missingOf(console, &.{ "cannot run ip", "standin: started", "restart in 500 ms" }, &.{}) == null);
+    // there, but before what should come before it
+    try testing.expectEqualStrings("cannot run ip", missingOf(console, &.{ "standin: started", "cannot run ip" }, &.{}).?);
+    try testing.expectEqualStrings("restart in 1000 ms", missingOf(console, &.{ "standin: started", "restart in 1000 ms" }, &.{}).?);
+    // said once is not said twice
+    try testing.expectEqualStrings("standin: started", missingOf(console, &.{ "standin: started", "standin: started" }, &.{}).?);
+    try testing.expect(missingOf(console, &.{}, &.{}) == null);
+    // what is only to be there is found wherever it is, before what is in order or after
+    try testing.expect(missingOf(console, &.{ "standin: started", "restart in 500 ms" }, &.{"cannot run ip"}) == null);
+    try testing.expectEqualStrings("no such line", missingOf(console, &.{"cannot run ip"}, &.{"no such line"}).?);
 }

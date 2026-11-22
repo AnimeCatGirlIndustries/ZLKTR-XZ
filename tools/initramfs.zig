@@ -1,14 +1,14 @@
-//! Writes the emulator's test initramfs (zig build test-deck): a cpio archive in the kernel's
-//! "newc" form, uncompressed, holding /init, the test binaries under /tests, and the empty
-//! directories the init mounts on.
+//! Writes an initramfs for the emulator's machine (zig build test-deck): a cpio archive in
+//! the kernel's "newc" form, uncompressed.
 //!
-//!   initramfs OUT INIT TEST...
+//!   initramfs OUT ENTRY...
 //!
-//! A test's name in the archive is its file's name. `/tests.list` names them, one to a
-//! line, in the order they were given: the order the init runs them in.
+//! An ENTRY is `PATH=FILE`, the program FILE at PATH in the archive, or `PATH:=TEXT`, a file
+//! at PATH holding TEXT. The directories the first program mounts on (dev, proc, sys, tmp,
+//! run) are always there, and so is every directory an entry's path lies in.
 const std = @import("std");
 
-const directories = [_][]const u8{ "dev", "proc", "sys", "tmp", "run", "tests" };
+const mount_points = [_][]const u8{ "dev", "proc", "sys", "tmp", "run" };
 
 const directory_mode = 0o040755;
 const program_mode = 0o100755;
@@ -27,28 +27,44 @@ pub fn main(init: std.process.Init) !void {
     var file_writer = file.writer(io, &buffer);
     const out = &file_writer.interface;
 
-    var archive: Archive = .{ .out = out };
-    for (directories) |name| try archive.entry(name, directory_mode, "");
-    try archive.entry("init", program_mode, try cwd.readFileAlloc(io, args[2], arena, .unlimited));
-    var list: std.ArrayList(u8) = .empty;
-    for (args[3..]) |path| {
-        const base = std.fs.path.basename(path);
-        const name = try std.fmt.allocPrint(arena, "tests/{s}", .{base});
-        try archive.entry(name, program_mode, try cwd.readFileAlloc(io, path, arena, .unlimited));
-        try list.appendSlice(arena, base);
-        try list.append(arena, '\n');
+    var archive: Archive = .{ .out = out, .arena = arena };
+    for (mount_points) |name| try archive.directory(name);
+    for (args[2..]) |entry| {
+        if (std.mem.indexOf(u8, entry, ":=")) |at| {
+            try archive.parents(entry[0..at]);
+            try archive.entry(entry[0..at], file_mode, entry[at + 2 ..]);
+        } else if (std.mem.indexOfScalar(u8, entry, '=')) |at| {
+            try archive.parents(entry[0..at]);
+            try archive.entry(entry[0..at], program_mode, try cwd.readFileAlloc(io, entry[at + 1 ..], arena, .unlimited));
+        } else return error.Usage;
     }
-    try archive.entry("tests.list", file_mode, list.items);
     try archive.entry("TRAILER!!!", 0, "");
     try out.flush();
 }
 
 const Archive = struct {
     out: *std.Io.Writer,
+    arena: std.mem.Allocator,
     /// Bytes written, for the padding to four.
     written: usize = 0,
     /// Each entry its own inode number: the kernel takes two entries of one number for links.
     inode: u32 = 1,
+    /// The directories already in the archive.
+    made: std.ArrayList([]const u8) = .empty,
+
+    /// Every directory `path` lies in, outermost first, each once.
+    fn parents(self: *Archive, path: []const u8) !void {
+        var at: usize = 0;
+        while (std.mem.indexOfScalarPos(u8, path, at, '/')) |slash| : (at = slash + 1) {
+            try self.directory(path[0..slash]);
+        }
+    }
+
+    fn directory(self: *Archive, name: []const u8) !void {
+        for (self.made.items) |have| if (std.mem.eql(u8, have, name)) return;
+        try self.made.append(self.arena, name);
+        try self.entry(name, directory_mode, "");
+    }
 
     fn entry(self: *Archive, name: []const u8, mode: u32, data: []const u8) !void {
         // "070701", then thirteen fields of eight hexadecimal digits: inode, mode, uid, gid,
