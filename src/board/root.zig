@@ -36,3 +36,15 @@ comptime {
     std.debug.assert(fifo.deck_thread > fifo.timing_thread);
     std.debug.assert(fifo.timing_thread > fifo.kernel_interrupt_threads);
 }
+
+/// The decks: the surface has two, each with a jog, a TEMPO slider and a stream of its own.
+/// One type for which deck is meant, wherever one is.
+pub const Deck = enum(u1) { left, right };
+pub const decks = std.enums.values(Deck).len;
+
+/// The control surface's microcontrollers and the links to them.
+pub const links = @import("links.zig");
+
+test {
+    _ = links;
+}

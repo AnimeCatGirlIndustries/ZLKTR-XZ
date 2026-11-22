@@ -1,0 +1,107 @@
+//! The five microcontrollers of the control surface and the links to them: the power
+//! controller, the panel, the mixer and the two jogs. Each is a node of the kernel's link
+//! driver; a read gives one reply of the microcontroller's, a write is one frame to it.
+//!
+//! The authority for every number here is the driver's own table: xz-linux,
+//! xz/docs/mculink/spec/README.md, "The table of kinds" and "Device tree". The driver is
+//! what runs, so where this table and that one differ this one is wrong. It is here, and
+//! not in the deck program, because the emulator's runner speaks for the far end of the
+//! links and must agree with the program without being made of it.
+const std = @import("std");
+
+pub const Id = enum(u3) {
+    power,
+    panel,
+    mixer,
+    jog_l,
+    jog_r,
+};
+
+pub const count = std.enums.values(Id).len;
+
+/// When the driver transfers with a microcontroller.
+pub const Pacing = enum {
+    /// Every 2 ms from binding, whatever the device does.
+    polled,
+    /// While the device asserts its ready line, at least 1 ms apart.
+    gated,
+};
+
+pub const Link = struct {
+    id: Id,
+    /// The device's name in the device tree, which a log and a count are named by.
+    label: []const u8,
+    /// Its node.
+    node: [:0]const u8,
+    /// Bytes in a reply: what one read's frame holds.
+    read: u16,
+    /// Bytes in a frame written to it.
+    write: u16,
+    pacing: Pacing,
+};
+
+pub const table = [count]Link{
+    .{ .id = .power, .label = "power", .node = "/dev/mcu-power", .read = 36, .write = 116, .pacing = .polled },
+    .{ .id = .panel, .label = "panel", .node = "/dev/mcu-panel", .read = 20, .write = 20, .pacing = .polled },
+    .{ .id = .mixer, .label = "mixer", .node = "/dev/mcu-mixer", .read = 56, .write = 96, .pacing = .gated },
+    .{ .id = .jog_l, .label = "jog-l", .node = "/dev/mcu-jog-l", .read = 24, .write = 148, .pacing = .gated },
+    .{ .id = .jog_r, .label = "jog-r", .node = "/dev/mcu-jog-r", .read = 24, .write = 148, .pacing = .gated },
+};
+
+comptime {
+    for (table, 0..) |link, i| std.debug.assert(@backingInt(link.id) == i);
+}
+
+pub fn of(id: Id) Link {
+    return table[@backingInt(id)];
+}
+
+/// The longest reply of any link.
+pub const max_read = blk: {
+    var m: u16 = 0;
+    for (table) |link| m = @max(m, link.read);
+    break :blk m;
+};
+
+/// How every frame ends, either way: the check over all the bytes before it, high byte
+/// first, then two zero bytes.
+pub const check_len = 2;
+pub const tail_len = check_len + 2;
+
+/// The check of a frame's bytes: CRC-16/X-25 (reflected polynomial 0x8408, initial value
+/// and final XOR 0xFFFF).
+pub fn check(bytes: []const u8) u16 {
+    return std.hash.crc.@"CRC-16/IBM-SDLC".hash(bytes);
+}
+
+/// Whether a whole frame carries the check of its own bytes.
+pub fn checked(frame: []const u8) bool {
+    if (frame.len < tail_len) return false;
+    const covered = frame.len - tail_len;
+    return check(frame[0..covered]) == std.mem.readInt(u16, frame[covered..][0..check_len], .big);
+}
+
+const testing = std.testing;
+
+test "the check is CRC-16/X-25" {
+    try testing.expectEqual(@as(u16, 0x906e), check("123456789"));
+}
+
+test "the bytes each reply's check covers are the driver's table's" {
+    // xz-linux, the table of kinds: 0 to 31, 0 to 15, 0 to 51, 0 to 19
+    const covered = [count]usize{ 32, 16, 52, 20, 20 };
+    for (table, covered) |link, n| try testing.expectEqual(n, link.read - tail_len);
+    try testing.expectEqual(@as(u16, 56), max_read);
+}
+
+test "a frame is checked whole: its check, a changed byte, a frame too short to hold one" {
+    var frame: [of(.jog_l).read]u8 = @splat(0);
+    frame[10] = 0x7a;
+    const covered = frame.len - tail_len;
+    try testing.expect(!checked(&frame));
+    std.mem.writeInt(u16, frame[covered..][0..check_len], check(frame[0..covered]), .big);
+    try testing.expect(checked(&frame));
+    frame[3] ^= 1;
+    try testing.expect(!checked(&frame));
+    try testing.expect(!checked(frame[0..3]));
+}

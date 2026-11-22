@@ -5,14 +5,17 @@
 //!   core        zlktr-core, the data and state every zlktr program shares
 //!   Thread      the frame every real-time thread is started in
 //!   timing      musical time: the clocks there are, and what follows them
+//!   links       the links to the control surface's microcontrollers, and what comes in over them
 pub const core = @import("zlktr_core");
 pub const Thread = @import("app/Thread.zig");
 pub const timing = @import("timing/root.zig");
+pub const links = @import("links/root.zig");
 
 test {
     _ = core;
     _ = Thread;
     _ = timing;
+    _ = links;
 }
 
 test "zlktr-core is the module this build found" {
