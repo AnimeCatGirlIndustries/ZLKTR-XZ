@@ -52,3 +52,8 @@ pub fn reap(how: enum { wait, look }) ?Ended {
         if (linux.W.IFSIGNALED(status)) return .{ .pid = @intCast(rc), .how = .{ .killed = @intCast(@backingInt(linux.W.TERMSIG(status))) } };
     }
 }
+
+/// Send the process `pid` the signal `signal`. The kernel's error: SUCCESS when it was sent.
+pub fn signal(pid: u32, sig: linux.SIG) linux.E {
+    return linux.errno(linux.kill(@intCast(pid), sig));
+}
