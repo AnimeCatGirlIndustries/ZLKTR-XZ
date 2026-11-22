@@ -51,7 +51,11 @@ pub fn deck(b: *std.Build, library: *std.Build.Module, strip: bool) *std.Build.S
 }
 
 /// The supervisor, PID 1: over the kernel's calls and the board's numbers. On the deck all of
-/// it, those two modules included, is built as a tool is: small, stripped, one thread.
+/// it, those two modules included, is stripped and has one thread, and keeps the safety
+/// checks on as every build for the deck does: a fault in the first program is then a
+/// named stop and a watchdog reset, not undefined behaviour. That costs size (xzii's
+/// supervisor was 80 KB without the checks and 285 KB with them); the root image has about
+/// 3 MB of room, and size is looked at as a whole when that runs short (Colin, 2026-11-22).
 pub fn supervisor(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, for_deck: bool) *std.Build.Step.Compile {
     const main = toolModule(b, "src/supervisor/main.zig", target, optimize, for_deck);
     main.addImport("os", toolModule(b, "src/os/root.zig", target, optimize, for_deck));
@@ -74,7 +78,7 @@ pub const tools = [_]Tool{
     .{ .name = "mtd-block-write", .source = "src/recovery/mtd.zig" },
 };
 
-/// How a tool is built for the deck: smallest, symbols stripped, one thread.
+/// How a recovery tool is built for the deck: smallest, symbols stripped, one thread.
 pub const tool_deck_optimize: std.builtin.OptimizeMode = .ReleaseSmall;
 
 pub fn tool(b: *std.Build, t: Tool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, for_deck: bool) *std.Build.Step.Compile {
