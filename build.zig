@@ -18,8 +18,13 @@
 //!   zig build test            pure and system, on the host's processor: the everyday check
 //!   zig build test-pure       the tests that need nothing of the kernel
 //!   zig build test-system     the tests that call the kernel
+//!   zig build test-deck       every test, built for the deck (32-bit), on the emulator's
+//!                             machine: only when asked for. It takes a place of the
+//!                             emulator's lease (-Demulator-wait=SECONDS to queue for one)
+//!                             and says what it did in .zig-cache/test-deck-report.txt
 //!
-//! A host suite runs in the test container (zbuild/container.zig) and needs Docker.
+//! A host suite runs in the test container (zbuild/container.zig) and needs Docker. Neither
+//! `zig build` nor `zig build test` starts the emulator.
 //!
 //! What is installed, under the prefix (zig-out/ unless --prefix says otherwise):
 //!
@@ -31,6 +36,7 @@ const target = @import("zbuild/target.zig");
 const program = @import("zbuild/program.zig");
 const tests = @import("zbuild/tests.zig");
 const container = @import("zbuild/container.zig");
+const emulator = @import("zbuild/emulator.zig");
 
 pub fn build(b: *std.Build) void {
     const host = target.host(b);
@@ -85,13 +91,27 @@ pub fn build(b: *std.Build) void {
         const suite_compile = b.step(b.fmt("test-{t}-compile", .{kind}), b.fmt("Compile the {t} tests for the host's processor", .{kind}));
         suite.dependOn(&container.run(b, host, of_kind).step);
         for (of_kind) |t| suite_compile.dependOn(&t.step);
+        if (kind == .pure) {
+            // and the emulator runner's own, which run where it does: on this machine
+            const runner_tests = emulator.runnerTests(b);
+            suite.dependOn(&b.addRunArtifact(runner_tests).step);
+            suite_compile.dependOn(&runner_tests.step);
+        }
         all.dependOn(suite);
         all_compile.dependOn(suite_compile);
     }
     check.dependOn(all_compile);
 
+    // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
+    const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (0: refused at once when none is free)") orelse 0;
+    const deck_tests = tests.compile(b, .{ .os = deck_os, .deck = deck_library }, filters);
+    const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
+    const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
+    emulator.suite(b, deck_os, &deck_tests, emulator_wait, on_deck, on_deck_compile);
+    check.dependOn(on_deck_compile);
+
     // ---- format
-    const fmt = b.addFmt(.{ .paths = &.{ b.path("build.zig"), b.path("build.zig.zon"), b.path("zbuild"), b.path("src"), b.path("tests") }, .check = true });
+    const fmt = b.addFmt(.{ .paths = &.{ b.path("build.zig"), b.path("build.zig.zon"), b.path("zbuild"), b.path("src"), b.path("tests"), b.path("tools") }, .check = true });
     b.step("fmt", "Check the sources' format (zig fmt --check)").dependOn(&fmt.step);
 
     // ---- the default: everything compiles, and what a root image takes is installed
