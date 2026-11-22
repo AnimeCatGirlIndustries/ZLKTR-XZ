@@ -3,10 +3,13 @@
 //! from xzii one reviewed piece at a time.
 //!
 //!   core        zlktr-core, the data and state every zlktr program shares
+//!   Thread      the frame every real-time thread is started in
 pub const core = @import("zlktr_core");
+pub const Thread = @import("app/Thread.zig");
 
 test {
     _ = core;
+    _ = Thread;
 }
 
 test "zlktr-core is the module this build found" {
