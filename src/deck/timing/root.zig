@@ -7,15 +7,18 @@
 //!   timeline    a clock as a level: a tempo, and a beat at a time
 //!   midi        MIDI clock out: the time of each tick of a clock
 //!   report      what a deck tells the timing thread of its device's clock
+//!   link_policy the Link session as a clock, and when it is set from one of ours
 pub const Shape = @import("shape.zig").Shape;
 pub const relation = @import("relation.zig");
 pub const timeline = @import("timeline.zig");
 pub const midi = @import("midi.zig");
 pub const report = @import("report.zig");
+pub const link_policy = @import("link_policy.zig");
 
 test {
     _ = relation;
     _ = timeline;
     _ = midi;
     _ = report;
+    _ = link_policy;
 }
