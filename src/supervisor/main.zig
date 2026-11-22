@@ -14,6 +14,7 @@
 //!   plan        the duties as data: each plan's list of steps, and the loop's numbers
 //!   services    a supervised process as a machine: when it is started, what its exit means
 //!   loop        a turn of the loop as two decisions: the kick, the exits, the stop, the sleep
+//!   start       the start's steps carried out against the kernel
 pub const backoff = @import("backoff.zig");
 pub const watchdog = @import("watchdog.zig");
 pub const wake = @import("wake.zig");
@@ -24,6 +25,7 @@ pub const irq = @import("irq.zig");
 pub const plan = @import("plan.zig");
 pub const services = @import("services.zig");
 pub const loop = @import("loop.zig");
+pub const start = @import("start.zig");
 
 pub fn main() void {}
 
@@ -38,4 +40,5 @@ test {
     _ = plan;
     _ = services;
     _ = loop;
+    _ = start;
 }

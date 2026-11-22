@@ -50,17 +50,38 @@ pub fn deck(b: *std.Build, library: *std.Build.Module, strip: bool) *std.Build.S
     });
 }
 
-/// The supervisor, PID 1: over the kernel's calls and the board's numbers. On the deck all of
-/// it, those two modules included, is stripped and has one thread, and keeps the safety
-/// checks on as every build for the deck does: a fault in the first program is then a
+/// The board's numbers that more than one program reads (src/board/), for one target and mode.
+pub fn board(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("src/board/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+}
+
+/// The supervisor's module, PID 1: over the kernel's calls and the board's numbers, the same
+/// two modules the deck program is made of. `strip` is for the build that is installed on
+/// the deck; the tests are made of an instance with its symbols, since this compiler stops
+/// (0.17.1) on a test whose imported module is stripped when the test is not. On the deck
+/// it keeps the safety checks on as every build for the deck does: a fault in the first program is then a
 /// named stop and a watchdog reset, not undefined behaviour. That costs size (xzii's
 /// supervisor was 80 KB without the checks and 285 KB with them); the root image has about
 /// 3 MB of room, and size is looked at as a whole when that runs short (Colin, 2026-11-22).
-pub fn supervisor(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, for_deck: bool) *std.Build.Step.Compile {
-    const main = toolModule(b, "src/supervisor/main.zig", target, optimize, for_deck);
-    main.addImport("os", toolModule(b, "src/os/root.zig", target, optimize, for_deck));
-    main.addImport("board", toolModule(b, "src/board/root.zig", target, optimize, for_deck));
-    return b.addExecutable(.{ .name = "supervisor", .root_module = main });
+pub fn supervisorModule(b: *std.Build, os_module: *std.Build.Module, board_module: *std.Build.Module, strip: bool) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("src/supervisor/main.zig"),
+        .target = os_module.resolved_target,
+        .optimize = os_module.optimize,
+        .strip = if (strip) true else null,
+        .imports = &.{
+            .{ .name = "os", .module = os_module },
+            .{ .name = "board", .module = board_module },
+        },
+    });
+}
+
+pub fn supervisor(b: *std.Build, module: *std.Build.Module) *std.Build.Step.Compile {
+    return b.addExecutable(.{ .name = "supervisor", .root_module = module });
 }
 
 /// A system tool: one root file and no library of ours. On the deck it is small, stripped

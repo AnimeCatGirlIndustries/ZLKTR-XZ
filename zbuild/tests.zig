@@ -56,6 +56,7 @@ pub const specs = [_]Spec{
     .{ .name = "os-system", .kind = .system, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
     .{ .name = "deck-system", .kind = .system, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{.deck} } } },
     .{ .name = "os-machine", .kind = .machine, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
+    .{ .name = "supervisor-machine", .kind = .machine, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take
     .{ .name = "os-watchdog", .kind = .machine, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },
