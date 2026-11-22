@@ -2,12 +2,17 @@
 //! map: one line a file. Every file here is pure: what it is told goes in as values and what
 //! it decides comes out as values; the timing thread that runs them is the runtime's.
 //!
+//!   shape       the sizes timing is made for, declared once
+//!   relation    the audio clock against the host clock, fitted from the decks' period edges
 //!   timeline    a clock as a level: a tempo, and a beat at a time
 //!   midi        MIDI clock out: the time of each tick of a clock
+pub const Shape = @import("shape.zig").Shape;
+pub const relation = @import("relation.zig");
 pub const timeline = @import("timeline.zig");
 pub const midi = @import("midi.zig");
 
 test {
+    _ = relation;
     _ = timeline;
     _ = midi;
 }
