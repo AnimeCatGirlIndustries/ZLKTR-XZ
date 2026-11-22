@@ -5,6 +5,14 @@
 //! The machine boots the kernel kernel.lock names on a test initramfs made here: the test
 //! binaries and one init that runs them (tests/emulator/init.zig). No root image, no
 //! network. tools/emu_test.zig starts it, reads its console and stops it.
+//!
+//! Only the kernel's `utility` variant is booted here; the `release` kernel of the same build
+//! is not exercised by this suite.
+//!
+//! A suite that passed is not run again while what it was made of is unchanged: the test
+//! binaries and the init, kernel.lock, the runner, and the emulator's QEMU build. A change to
+//! the emulator's launcher or to the lease's project does not run it again, so a pass kept
+//! from before is no proof against a new one of those.
 const std = @import("std");
 const sibling = @import("sibling.zig");
 

@@ -1,5 +1,5 @@
-//! A thread's core and scheduling class, and memory locked in place. Which core and which
-//! priority are the caller's: nothing here knows the board.
+//! A thread's name, core and scheduling class, and memory locked in place. Which core and
+//! which priority are the caller's: nothing here knows the board.
 const std = @import("std");
 const sys = @import("sys.zig");
 
@@ -7,13 +7,27 @@ const linux = std.os.linux;
 
 pub const Error = error{ Affinity, Scheduler, Mlock };
 
+/// The kernel keeps 16 bytes for a thread's name (`comm`), the last a zero.
+pub const max_name = 15;
+
+/// Name the calling thread, as `ps` and `/proc` show it. At most `max_name` bytes.
+pub fn nameThread(name: []const u8) void {
+    std.debug.assert(name.len <= max_name);
+    var z: [max_name + 1]u8 = @splat(0);
+    @memcpy(z[0..name.len], name);
+    _ = linux.prctl(@backingInt(linux.PR.SET_NAME), @intFromPtr(&z), 0, 0, 0);
+}
+
 /// Pin the calling thread to one core.
 pub fn pinToCpu(cpu: u8) Error!void {
     var set: linux.cpu_set_t = std.mem.zeroes(linux.cpu_set_t);
     const word = cpu / @bitSizeOf(usize);
     const bit: std.math.Log2Int(usize) = @intCast(cpu % @bitSizeOf(usize));
     set[word] |= @as(usize, 1) << bit;
-    linux.sched_setaffinity(0, &set) catch return error.Affinity;
+    // the call itself, its result read as every other is: the standard library's wrapper
+    // takes a refusal for a fault of its own and, in a debug build, prints a trace of the
+    // stack, which a thread's small stack does not hold
+    if (sys.failed(linux.syscall3(.sched_setaffinity, 0, @sizeOf(linux.cpu_set_t), @intFromPtr(&set)))) return error.Affinity;
 }
 
 /// SCHED_FIFO at `priority` for the calling thread.

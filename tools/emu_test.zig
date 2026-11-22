@@ -72,13 +72,24 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, say: *std.Io.Writer) !u8 {
     const cwd = Io.Dir.cwd();
 
     // the kernel: the build kernel.lock names, found and checked by the kernel project's command
-    const key = try lockKey(arena, io, args.lock);
+    const key = try lockValue(arena, io, args.lock, "key");
+    if (key.len != 64) return error.KernelLockKey;
     const found = try std.process.run(arena, io, .{ .argv = &.{ "uv", "run", "--quiet", "--project", args.xzk, "xzk", "path", key, variant } });
     if (!found.term.success()) {
         try say.print("test-deck: the kernel store has no checked build {s} ({s}):\n{s}", .{ key, variant, found.stderr });
         return 1;
     }
     const kernel_dir = std.mem.trim(u8, found.stdout, " \n");
+    // `xzk path` checks the build against its own manifest, here and now, which is why it is
+    // asked at every run and its answer never kept. It does not know what kernel.lock says
+    // the build was made from: that is checked here, so the lock's `commit` is true or the
+    // run fails
+    const lock_commit = try lockValue(arena, io, args.lock, "commit");
+    const built_from = try manifestCommit(arena, io, kernel_dir);
+    if (!std.mem.eql(u8, lock_commit, built_from)) {
+        try say.print("test-deck: kernel.lock says commit {s}; the build {s} was made from {s}\n", .{ lock_commit, key, built_from });
+        return 1;
+    }
     try say.print("kernel {s} ({s})\n", .{ key, variant });
 
     // the run directory, under a short path: the machine's sockets are named inside it, and a
@@ -171,6 +182,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, say: *std.Io.Writer) !u8 {
         .limit => try say.print("test-deck: not done after {d} s\n", .{limit_seconds}),
         .gone => try say.print("test-deck: the machine stopped before the tests were done\n", .{}),
     }
+    // by this program's own list of what was packed, never by what the machine says it ran:
+    // an init that found no tests, or fewer, says `done` and still fails here
     for (args.names) |name| {
         const result = resultOf(console, name);
         if (result.passed) {
@@ -243,17 +256,25 @@ fn readConsole(arena: std.mem.Allocator, io: Io, path: []const u8) []const u8 {
     return raw[0..kept];
 }
 
-/// The key in kernel.lock: its line `key = "<64 hexadecimal digits>"`.
-fn lockKey(arena: std.mem.Allocator, io: Io, path: []const u8) ![]const u8 {
+/// A value of kernel.lock: its line `<name> = "<value>"`.
+fn lockValue(arena: std.mem.Allocator, io: Io, path: []const u8, comptime name: []const u8) ![]const u8 {
     const text = try Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited);
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |line| {
-        const value = std.mem.cutPrefix(u8, line, "key = \"") orelse continue;
-        const key = std.mem.trimEnd(u8, value, "\"");
-        if (key.len != 64) return error.KernelLockKey;
-        return key;
+        const value = std.mem.cutPrefix(u8, line, name ++ " = \"") orelse continue;
+        return std.mem.trimEnd(u8, value, "\"");
     }
-    return error.KernelLockKey;
+    return error.KernelLockValue;
+}
+
+/// The commit a build in the kernel store was made from: `source.commit` of the manifest in
+/// the build's directory, which is the variant's parent.
+fn manifestCommit(arena: std.mem.Allocator, io: Io, variant_dir: []const u8) ![]const u8 {
+    const path = try std.fs.path.join(arena, &.{ std.fs.path.dirname(variant_dir) orelse return error.KernelManifest, "manifest.json" });
+    const text = try Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited);
+    const Manifest = struct { source: struct { commit: []const u8 } };
+    const manifest = std.json.parseFromSliceLeaky(Manifest, arena, text, .{ .ignore_unknown_fields = true }) catch return error.KernelManifest;
+    return manifest.source.commit;
 }
 
 /// A blank chip: every cell one.
@@ -270,13 +291,14 @@ fn blankNand(io: Io, path: []const u8) !void {
 }
 
 /// The emulator build the machine ran on, as its machine.json names it: the emulator
-/// project's commit.
+/// project's commit, and the QEMU program made from it by the start of its SHA-256.
 fn qemuBuild(arena: std.mem.Allocator, io: Io, run_dir: []const u8) ![]const u8 {
     const path = try std.fs.path.join(arena, &.{ run_dir, "machine.json" });
     const text = Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited) catch return "unknown";
-    const Note = struct { qemu_build: ?struct { commit: []const u8 } = null };
+    const Note = struct { qemu_sha256: []const u8 = "", qemu_build: ?struct { commit: []const u8 } = null };
     const note = std.json.parseFromSliceLeaky(Note, arena, text, .{ .ignore_unknown_fields = true }) catch return "unknown";
-    return if (note.qemu_build) |build| build.commit else "unknown";
+    const commit = if (note.qemu_build) |build| build.commit else "unknown";
+    return std.fmt.allocPrint(arena, "{s} (QEMU {s})", .{ commit, note.qemu_sha256[0..@min(12, note.qemu_sha256.len)] });
 }
 
 fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {

@@ -41,6 +41,7 @@ pub const specs = [_]Spec{
     .{ .name = "os", .kind = .pure, .root = .{ .module = .os } },
     .{ .name = "deck", .kind = .pure, .root = .{ .module = .deck } },
     .{ .name = "os-system", .kind = .system, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
+    .{ .name = "deck-system", .kind = .system, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{.deck} } } },
 };
 
 /// The modules for one target and mode.

@@ -1,0 +1,104 @@
+//! The thread frame on a real kernel: a thread put on a core, in a real-time class, waited
+//! for, stopped. The tests run where SCHED_FIFO may be taken, as on the deck. A test's
+//! thread runs on the machine's last core at the lowest real-time priority and sleeps
+//! between turns, so it never holds a core from the test that waits for it.
+const std = @import("std");
+const Thread = @import("deck").Thread;
+
+const linux = std.os.linux;
+const testing = std.testing;
+
+const priority = 1;
+const stack_bytes = 64 * 1024;
+const limit_ns = 5 * std.time.ns_per_s;
+
+fn spec(fifo: i32, cpu: u8) Thread.Spec {
+    return .{ .name = "frame-test", .cpu = cpu, .priority = fifo, .stack_bytes = stack_bytes };
+}
+
+fn lastCpu() u8 {
+    return @intCast((std.Thread.getCpuCount() catch 1) - 1);
+}
+
+const Probe = struct {
+    turns: u32 = 0,
+    /// What the body does before its turns: says it is in place, ends at once, or neither.
+    start: enum { in_place, fails, never_in_place } = .in_place,
+    /// What the setup saw: whether it ran, and whether the body had yet.
+    set_up: bool = false,
+    turns_at_setup: u32 = 1,
+
+    fn setup(self: *Probe) void {
+        self.set_up = true;
+        self.turns_at_setup = self.turns;
+    }
+
+    fn body(self: *Probe, thread: *Thread) Thread.Ended {
+        switch (self.start) {
+            .in_place => thread.inPlace(),
+            .fails => return .failed,
+            .never_in_place => {},
+        }
+        while (!thread.stopAsked()) {
+            self.turns += 1;
+            const ms: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
+            _ = linux.nanosleep(&ms, null);
+        }
+        return .requested;
+    }
+};
+
+test "a thread is put on its core and in its class, is in place, stops when asked and says so" {
+    var probe: Probe = .{};
+    var thread: Thread = .init(spec(priority, lastCpu()));
+    try testing.expectEqual(Thread.State.not_started, thread.current());
+    try thread.start(Probe, &probe, Probe.setup, Probe.body);
+    try testing.expectEqual(Thread.Placed.in_place, thread.awaitInPlace(limit_ns));
+    thread.askToStop();
+    thread.join();
+    try testing.expectEqual(Thread.State{ .ended = .requested }, thread.current());
+    // the setup ran on the new thread, before the body
+    try testing.expect(probe.set_up);
+    try testing.expectEqual(@as(u32, 0), probe.turns_at_setup);
+}
+
+test "a body that ends before it is in place is told to the starter as ended, not waited out" {
+    var probe: Probe = .{ .start = .fails };
+    var thread: Thread = .init(spec(priority, lastCpu()));
+    try thread.start(Probe, &probe, null, Probe.body);
+    try testing.expectEqual(Thread.Placed{ .ended = .body }, thread.awaitInPlace(limit_ns));
+    thread.join();
+    try testing.expectEqual(@as(u32, 0), probe.turns);
+}
+
+test "a thread that cannot be put in its class ends with that fault; its setup ran and its body did not" {
+    // priority 0 is not a SCHED_FIFO priority: refused whoever asks
+    var probe: Probe = .{};
+    var thread: Thread = .init(spec(0, lastCpu()));
+    try thread.start(Probe, &probe, Probe.setup, Probe.body);
+    try testing.expectEqual(Thread.Placed{ .ended = .scheduler }, thread.awaitInPlace(limit_ns));
+    thread.join();
+    try testing.expect(probe.set_up);
+    try testing.expectEqual(@as(u32, 0), probe.turns);
+}
+
+test "a thread that cannot be put on its core ends with that fault before its setup" {
+    // no machine these run on has a core numbered 255
+    var probe: Probe = .{};
+    var thread: Thread = .init(spec(priority, 255));
+    try thread.start(Probe, &probe, Probe.setup, Probe.body);
+    try testing.expectEqual(Thread.Placed{ .ended = .affinity }, thread.awaitInPlace(limit_ns));
+    thread.join();
+    try testing.expect(!probe.set_up);
+}
+
+test "the wait gives up at its limit while the thread is still starting" {
+    var probe: Probe = .{ .start = .never_in_place };
+    var thread: Thread = .init(spec(priority, lastCpu()));
+    try thread.start(Probe, &probe, null, Probe.body);
+    try testing.expectEqual(Thread.Placed.late, thread.awaitInPlace(20 * std.time.ns_per_ms));
+    try testing.expectEqual(Thread.State.starting, thread.current());
+    thread.askToStop();
+    thread.join();
+    try testing.expectEqual(Thread.State{ .ended = .requested }, thread.current());
+}

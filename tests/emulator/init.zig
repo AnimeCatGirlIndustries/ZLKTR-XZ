@@ -12,6 +12,19 @@
 //!   zlktr-test: done                      every binary has been run
 //!
 //! A test binary's own output goes to the console too, so a failure is read there.
+//!
+//! What it relies on in the kernel's command line, which is the emulator tree's own
+//! `/chosen/bootargs` (`console=ttymxc0,115200 loglevel=7 isolcpus=3 nohz_full=3
+//! irqaffinity=0-1 dev emu rdinit=/init`). The words are a seam with the kernel project: they
+//! change on both sides together.
+//!
+//!   rdinit=/init          this program is what the kernel runs; there is no other
+//!   loglevel=7            every kernel message is on the console too, which is why a line
+//!                         of this program's begins on a line of its own
+//!   isolcpus=3 nohz_full=3 irqaffinity=0-1
+//!                         as on the deck, core 3 is kept from the scheduler, has no tick
+//!                         and takes no device interrupt: a test that pins a thread there
+//!                         or times something there meets that
 const std = @import("std");
 const os = @import("os");
 

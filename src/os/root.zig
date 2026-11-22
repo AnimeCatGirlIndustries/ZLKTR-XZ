@@ -10,7 +10,8 @@
 //!   uring       the one wait of a thread's io_uring
 //!   signals     the handled signals as a descriptor
 //!   uevent      the kernel's device events
-//!   sched       a thread's core and class; memory locked in place
+//!   sched       a thread's name, core and class; memory locked in place
+//!   futex       a word one thread sleeps on until another changes it
 //!   log         std.log's sink: the console, and a copy to the kernel's log
 //!   heartbeat   the deck program's beat to the supervisor
 pub const sys = @import("sys.zig");
@@ -19,6 +20,7 @@ pub const uring = @import("uring.zig");
 pub const signals = @import("signals.zig");
 pub const uevent = @import("uevent.zig");
 pub const sched = @import("sched.zig");
+pub const futex = @import("futex.zig");
 pub const log = @import("log.zig");
 pub const heartbeat = @import("heartbeat.zig");
 
@@ -29,6 +31,7 @@ test {
     _ = signals;
     _ = uevent;
     _ = sched;
+    _ = futex;
     _ = log;
     _ = heartbeat;
 }

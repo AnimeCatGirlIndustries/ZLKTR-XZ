@@ -1,0 +1,4 @@
+//! The system tests of the deck program: each calls the kernel. One line a file.
+test {
+    _ = @import("thread_test.zig");
+}
