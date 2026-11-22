@@ -38,9 +38,9 @@ const mark = "zlktr-test: ";
 
 pub fn main() void {
     // the kernel's devices, and what a test may read of the system
-    _ = os.mount.mount("devtmpfs", "/dev", "devtmpfs", null);
-    _ = os.mount.mount("proc", "/proc", "proc", null);
-    _ = os.mount.mount("sysfs", "/sys", "sysfs", null);
+    _ = os.mount.mount("devtmpfs", "/dev", "devtmpfs", .{}, null);
+    _ = os.mount.mount("proc", "/proc", "proc", .{}, null);
+    _ = os.mount.mount("sysfs", "/sys", "sysfs", .{}, null);
     // the console, for this program and every test it starts
     if (os.sys.open("/dev/console", .{ .ACCMODE = .RDWR }, 0)) |console| {
         for (0..3) |fd| _ = linux.dup3(console, @intCast(fd), 0);

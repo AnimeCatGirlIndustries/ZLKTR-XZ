@@ -16,6 +16,7 @@
 //! cgroups.zig).
 const std = @import("std");
 const board = @import("board");
+const os = @import("os");
 const cmdline = @import("cmdline.zig");
 
 pub const Kind = enum { release, utility, recovery };
@@ -42,7 +43,9 @@ pub const Mount = struct {
     source: [:0]const u8,
     target: [:0]const u8,
     fstype: [:0]const u8,
-    options: []const u8 = "",
+    flags: os.mount.Flags = .{},
+    /// The type's own options.
+    data: ?[:0]const u8 = null,
 };
 
 /// A value written to a file of the kernel's.
@@ -160,12 +163,12 @@ const switch_input = "xdj-xz power switch";
 const system = [_]Mount{
     .{ .source = "sysfs", .target = "/sys", .fstype = "sysfs" },
     .{ .source = "devtmpfs", .target = "/dev", .fstype = "devtmpfs" },
-    .{ .source = "tmpfs", .target = "/run", .fstype = "tmpfs", .options = "mode=0755,nosuid,nodev" },
-    .{ .source = "tmpfs", .target = "/tmp", .fstype = "tmpfs", .options = "size=32m" },
+    .{ .source = "tmpfs", .target = "/run", .fstype = "tmpfs", .flags = .{ .nosuid = true, .nodev = true }, .data = "mode=0755" },
+    .{ .source = "tmpfs", .target = "/tmp", .fstype = "tmpfs", .data = "size=32m" },
     .{ .source = "cgroup2", .target = "/sys/fs/cgroup", .fstype = "cgroup2" },
 };
 /// The program's scratch space: the plans that have a program.
-const cache: Mount = .{ .source = "tmpfs", .target = "/mnt/cache", .fstype = "tmpfs", .options = "size=64m,mode=0755" };
+const cache: Mount = .{ .source = "tmpfs", .target = "/mnt/cache", .fstype = "tmpfs", .data = "size=64m,mode=0755" };
 /// The release kernel has no debugfs; the utility kernel's holds the link counters.
 const debugfs: Mount = .{ .source = "debugfs", .target = "/sys/kernel/debug", .fstype = "debugfs" };
 
@@ -501,4 +504,19 @@ test "the numbers the loop runs by are every plan's" {
         try testing.expectEqualStrings("/run/stick/", plan.sticks_dir);
         try testing.expectEqualStrings("xdj-xz power switch", plan.steps[first(plan, .open_wakes).?].open_wakes);
     }
+}
+
+test "/run takes no device and no program with its owner's rights; the sizes are the plan's" {
+    for (kinds) |kind| for (either) |emulator| {
+        for (of(kind, emulator).steps) |step| switch (step) {
+            .mount => |m| {
+                const is_run = std.mem.eql(u8, m.target, "/run");
+                try testing.expectEqual(os.mount.Flags{ .nosuid = is_run, .nodev = is_run }, m.flags);
+                if (is_run) try testing.expectEqualStrings("mode=0755", m.data.?);
+                if (std.mem.eql(u8, m.target, "/tmp")) try testing.expectEqualStrings("size=32m", m.data.?);
+                if (std.mem.eql(u8, m.target, "/mnt/cache")) try testing.expectEqualStrings("size=64m,mode=0755", m.data.?);
+            },
+            else => {},
+        };
+    };
 }
