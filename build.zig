@@ -70,8 +70,14 @@ pub fn build(b: *std.Build) void {
     run.addPassthruArgs();
     b.step("run", "Run the deck program on this machine (pass -- its arguments)").dependOn(&run.step);
 
-    // ---- the system tools
+    // ---- the supervisor and the recovery tools
     const install_tools = b.step("tools", "Install the supervisor and the recovery tools");
+    const host_supervisor = program.supervisor(b, host, host_optimize, false);
+    const deck_supervisor = program.supervisor(b, deck, program.tool_deck_optimize, true);
+    check.dependOn(&host_supervisor.step);
+    install_tools.dependOn(&b.addInstallArtifact(deck_supervisor, .{
+        .dest_dir = .{ .override = .{ .custom = "sbin" } },
+    }).step);
     for (program.tools) |t| {
         const on_deck = program.tool(b, t, deck, program.tool_deck_optimize, true);
         check.dependOn(&program.tool(b, t, host, host_optimize, false).step);
@@ -82,7 +88,7 @@ pub fn build(b: *std.Build) void {
     }
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
-    const host_tests = tests.compile(b, .{ .os = host_os, .deck = host_library }, filters);
+    const host_tests = tests.compile(b, .{ .os = host_os, .deck = host_library, .supervisor = host_supervisor.root_module }, filters);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
     const all_compile = b.step("test-compile", "Compile the pure and the system tests for the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
@@ -104,7 +110,7 @@ pub fn build(b: *std.Build) void {
 
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (0: refused at once when none is free)") orelse 0;
-    const deck_tests = tests.compile(b, .{ .os = deck_os, .deck = deck_library }, filters);
+    const deck_tests = tests.compile(b, .{ .os = deck_os, .deck = deck_library, .supervisor = deck_supervisor.root_module }, filters);
     const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
     emulator.suite(b, deck_os, &deck_tests, emulator_wait, on_deck, on_deck_compile);
