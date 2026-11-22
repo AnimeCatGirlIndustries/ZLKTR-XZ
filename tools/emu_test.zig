@@ -4,30 +4,35 @@
 //!
 //!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --initramfs FILE --wait SECONDS NAME...
 //!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --initramfs FILE --wait SECONDS
-//!            --says TEXT... [--also TEXT...]
+//!            --says TEXT... [--off-says TEXT...] [--also TEXT...]
 //!
 //! It boots the kernel kernel.lock names, with the emulator's device tree from the same
 //! build. The machine is started by the emulator project's command, which takes a place of
 //! the emulator's lease itself; `--wait` is how long it may queue for one, 0 to be refused
 //! at once.
 //!
+//! Every start has this program at the far end of the machine's power controller (the run
+//! directory's `power` socket), standing in for it: its reply says the power switch is on
+//! from the start, and off once what the start is for has been said. The machine's first
+//! program then turns the machine off, and the machine itself is asked whether its power is
+//! off (over its monitor, the run directory's `qmp` socket).
+//!
 //! With NAMEs, the initramfs is the tests' (tools/initramfs.zig), whose init
 //! (tests/emulator/init.zig) runs each binary and writes how it ended to the console. It
 //! passes only when the console says every NAME ended with status 0 and that all were run,
-//! having started once, and the machine itself then says its power is off (asked over its
-//! monitor, the run directory's `qmp` socket).
+//! having started once, and the power is then off. The switch goes off at the init's last
+//! line.
 //!
-//! With `--says`, the initramfs's first program is the one under test (the supervisor). It
-//! passes when the console holds every `--says` TEXT, each after the one before, and every
-//! `--also` TEXT anywhere (what another process says in its own time), having started once.
-//! That is all it is held to: the machine is then stopped, since nothing here can move its
-//! power switch.
+//! With `--says`, the initramfs's first program is the one under test (the supervisor). The
+//! console is to hold every `--says` TEXT, each after the one before; then the switch goes
+//! off, and the console is to hold every `--off-says` TEXT after those, in order; and every
+//! `--also` TEXT anywhere (what another process says in its own time). It passes when it
+//! holds them all, having started once, and the power is then off.
 //!
 //! Everything else is a failure, never a pass and never a skip: a lease refused (exit status
 //! 75, with the holders' line), a machine that did not start, a kernel panic, a machine that
 //! reset and started again, the time limit, a binary with no result or another status, a
-//! TEXT the console never held, a machine left on after the tests. The machine is stopped
-//! on every way out.
+//! TEXT the console never held, a machine left on. The machine is stopped on every way out.
 //!
 //! A pass is one line: what ran, how long the lease and the machine took, on which kernel
 //! and which emulator. A failure says what failed with what the console held, keeps the run
@@ -75,6 +80,8 @@ const Args = struct {
     names: []const []const u8 = &.{},
     /// What the console is to hold, in order, when the first program is the one under test.
     says: []const []const u8 = &.{},
+    /// What it is to hold after those, in order, once the power switch has gone off.
+    off_says: []const []const u8 = &.{},
     /// What the console is to hold as well, wherever: another process's lines.
     also: []const []const u8 = &.{},
 };
@@ -95,7 +102,7 @@ pub fn main(init: std.process.Init) !u8 {
         const did = if (args.names.len != 0)
             try std.fmt.bufPrint(&what, "{d} test binaries passed on the emulator's machine", .{args.names.len})
         else
-            try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines", .{args.says.len});
+            try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines and turned the machine off at its switch", .{args.says.len + args.off_says.len + args.also.len});
         std.debug.print("test-deck: {s} in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s})\n", .{ did, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], variant, facts.emulator });
     } else {
         std.debug.print("{s}", .{report.written()});
@@ -208,20 +215,33 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     facts.emulator = try qemuBuild(arena, io, run_dir);
     try say.print("lease wait {d} ms\nemulator build {s}\n", .{ facts.lease_wait_ms, facts.emulator });
 
-    // until the init's last line, and then until the power goes
+    // the power controller's far end: the switch on from the start
+    var power = Power.connect(io, try std.fs.path.join(arena, &.{ run_dir, "power" })) catch |e| {
+        try say.print("test-deck: the machine's power controller could not be reached ({t})\n", .{e});
+        return 1;
+    };
+    defer power.close();
+    try power.stand(&Power.reply(.on));
+
+    // until what the start is for has been said; then the switch off, and until the power goes
     var console: []const u8 = "";
     var done_at: ?Io.Timestamp = null;
     const monitor = try std.fs.path.join(arena, &.{ run_dir, "qmp" });
-    const outcome: enum { off, said, left_on, no_monitor, panic, reset, limit, gone } = while (true) {
+    const outcome: enum { off, left_on, no_monitor, panic, reset, limit, gone } = while (true) {
         console = readConsole(arena, io, console_path);
         if (std.mem.indexOf(u8, console, "Kernel panic") != null) break .panic;
         // the kernel says so once a start of the machine: twice is a machine that reset
         if (std.mem.count(u8, console, kernel_starts) > 1) break .reset;
-        // a first program under test: done when the console holds everything it is to say
-        if (args.says.len != 0 and missingOf(console, args.says, args.also) == null) break .said;
-        if (args.names.len != 0 and std.mem.indexOf(u8, console, "\n" ++ mark ++ "done\n") != null) {
-            // the tests are done: the machine is asked whether its power controller has taken
-            // the supply, which is the one thing its `shutdown` means
+        const said = if (args.names.len != 0)
+            std.mem.indexOf(u8, console, "\n" ++ mark ++ "done\n") != null
+        else
+            missingOf(console, args.says, &.{}) == null;
+        if (said) {
+            // The switch goes off, and stays off: the kernel sends the controller its last
+            // frame until the supply goes, and the controller lets it go only while its
+            // reply has the switch off. Then the machine is asked whether its power
+            // controller has taken the supply, which is the one thing its `shutdown` means.
+            if (done_at == null) try power.stand(&Power.reply(.off));
             const status = Qmp.ask(arena, io, monitor, Qmp.Status, "{\"execute\":\"query-status\"}") catch |e| {
                 try say.print("test-deck: the machine's monitor could not be asked whether the power is off ({t})\n", .{e});
                 break .no_monitor;
@@ -237,13 +257,13 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     facts.machine_ms = @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
     try say.print("machine ran {d} ms\n", .{facts.machine_ms});
 
-    passed = outcome == .off or outcome == .said;
+    passed = outcome == .off;
     switch (outcome) {
-        .off, .said => {},
+        .off => {},
         .left_on => {
             // why: whether the kernel's last frame ever reached the power controller
             const frames = Qmp.ask(arena, io, monitor, i64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/mcu-power\",\"property\":\"last-frames\"}}") catch -1;
-            try say.print("test-deck: the tests were done and the machine was not powered off within {d} s: {s}\n", .{ off_seconds, switch (frames) {
+            try say.print("test-deck: the power switch went off and the machine was not powered off within {d} s: {s}\n", .{ off_seconds, switch (frames) {
                 -1 => "and its monitor does not say how many last frames the power controller got",
                 0 => "the power controller got no last frame (the kernel was not asked to power off, or did not get that far)",
                 else => "the power controller got the last frame and kept the supply (its switch read on)",
@@ -266,7 +286,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             try say.print("{s}: FAILED ({s})\n{s}\n", .{ name, result.how, result.output });
         }
     }
-    if (missingOf(console, args.says, args.also)) |text| {
+    const all_said = try std.mem.concat(arena, []const u8, &.{ args.says, args.off_says });
+    if (missingOf(console, all_said, args.also)) |text| {
         passed = false;
         // from the first program's first line on: what it did say
         const from = std.mem.indexOf(u8, console, "Run /init as init process") orelse 0;
@@ -276,6 +297,71 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     try say.print("test-deck: the console's log is {s}\n", .{console_path});
     return 1;
 }
+
+/// This program at the far end of the machine's power controller: the run directory's
+/// `power` socket. The emulator's model answers the kernel's link driver with whatever
+/// reply was last written here whole; this program writes the two a controller has for its
+/// switch.
+const Power = struct {
+    io: Io,
+    stream: Io.net.Stream,
+    discarding: std.Thread,
+
+    /// A reply is 36 bytes: the switch in byte 27 (any value but 0 is on; the unit's
+    /// controller sends 1), a check over bytes 0 to 31 in bytes 32 and 33, high byte first,
+    /// and two bytes nobody reads. The kernel's driver drops a reply whose check fails,
+    /// which is why a machine with nobody here reads its switch as unknown.
+    const reply_bytes = 36;
+    const switch_byte = 27;
+    const checked_bytes = 32;
+
+    fn reply(level: enum { on, off }) [reply_bytes]u8 {
+        var bytes: [reply_bytes]u8 = @splat(0);
+        bytes[switch_byte] = @intFromBool(level == .on);
+        std.mem.writeInt(u16, bytes[checked_bytes..][0..2], check(bytes[0..checked_bytes]), .big);
+        return bytes;
+    }
+
+    /// CRC-16/X-25: the polynomial 0x1021 reflected (0x8408), begun at 0xffff, complemented.
+    fn check(bytes: []const u8) u16 {
+        var crc: u16 = 0xffff;
+        for (bytes) |byte| {
+            crc ^= byte;
+            for (0..8) |_| crc = if (crc & 1 != 0) (crc >> 1) ^ 0x8408 else crc >> 1;
+        }
+        return ~crc;
+    }
+
+    fn connect(io: Io, socket: []const u8) !Power {
+        const address = try Io.net.UnixAddress.init(socket);
+        const stream = try address.connect(io);
+        // What the kernel sends the controller arrives here whenever it changes. It is read
+        // and thrown away, so the socket never fills and holds the machine up.
+        const discarding = try std.Thread.spawn(.{}, discard, .{ io, stream });
+        return .{ .io = io, .stream = stream, .discarding = discarding };
+    }
+
+    /// The reply from now on: written whole in one write, which is when the model takes it.
+    fn stand(p: *Power, bytes: *const [reply_bytes]u8) !void {
+        var none: [0]u8 = undefined;
+        var writer = p.stream.writer(p.io, &none);
+        try writer.interface.writeAll(bytes);
+        try writer.interface.flush();
+    }
+
+    fn close(p: *Power) void {
+        p.stream.shutdown(p.io, .both) catch {};
+        p.discarding.join();
+        p.stream.close(p.io);
+    }
+
+    fn discard(io: Io, stream: Io.net.Stream) void {
+        var buf: [256]u8 = undefined;
+        var reader = stream.reader(io, &buf);
+        // to the socket's end: when the machine goes, or this end is shut
+        _ = reader.interface.discardRemaining() catch {};
+    }
+};
 
 /// The first of `says` the console does not hold after the ones before it, or the first of
 /// `also` it does not hold at all; null when it holds them all.
@@ -436,6 +522,7 @@ fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     var names: std.ArrayList([]const u8) = .empty;
     var says: std.ArrayList([]const u8) = .empty;
     var also: std.ArrayList([]const u8) = .empty;
+    var off_says: std.ArrayList([]const u8) = .empty;
     var i: usize = 1;
     while (i < argv.len) : (i += 1) {
         const arg = argv[i];
@@ -456,6 +543,8 @@ fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.initramfs = value;
         } else if (std.mem.eql(u8, arg, "--says")) {
             try says.append(arena, value);
+        } else if (std.mem.eql(u8, arg, "--off-says")) {
+            try off_says.append(arena, value);
         } else if (std.mem.eql(u8, arg, "--also")) {
             try also.append(arena, value);
         } else if (std.mem.eql(u8, arg, "--wait")) {
@@ -465,6 +554,7 @@ fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     args.names = names.items;
     args.says = says.items;
     args.also = also.items;
+    args.off_says = off_says.items;
     if (args.lock.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.initramfs.len == 0) return error.Usage;
     // one kind of start or the other
     if ((args.names.len == 0) == (args.says.len == 0)) return error.Usage;
@@ -520,4 +610,18 @@ test "what a first program is to say is found in order, each after the one befor
     // what is only to be there is found wherever it is, before what is in order or after
     try testing.expect(missingOf(console, &.{ "standin: started", "restart in 500 ms" }, &.{"cannot run ip"}) == null);
     try testing.expectEqualStrings("no such line", missingOf(console, &.{"cannot run ip"}, &.{"no such line"}).?);
+}
+
+test "the power controller's two replies: the switch in byte 27 and the check over the first 32 bytes, high byte first" {
+    // as the emulator's and the kernel's projects each worked them out from the link's spec
+    var on: [Power.reply_bytes]u8 = undefined;
+    var off: [Power.reply_bytes]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&on, "0000000000000000000000000000000000000000000000000000000100000000c6340000");
+    _ = try std.fmt.hexToBytes(&off, "0000000000000000000000000000000000000000000000000000000000000000cd700000");
+    try testing.expectEqualSlices(u8, &on, &Power.reply(.on));
+    try testing.expectEqualSlices(u8, &off, &Power.reply(.off));
+    // the check of 32 zero bytes, which is why a reply of all zeros is no reply
+    try testing.expectEqual(@as(u16, 0xcd70), Power.check(&@as([32]u8, @splat(0))));
+    // CRC-16/X-25's own check value
+    try testing.expectEqual(@as(u16, 0x906e), Power.check("123456789"));
 }
