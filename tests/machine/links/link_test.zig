@@ -20,6 +20,10 @@ const Link = deck.links.Link;
 const Reader = deck.links.Reader;
 const State = deck.links.record.State;
 
+/// Long enough to see that a link is silent: ten of a polled link's exchanges (2 ms each), twenty
+/// of the shortest a gated link may make (1 ms apart).
+const quiet_ms = 20;
+
 fn sleepMs(ms: u64) void {
     const t: linux.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * std.time.ns_per_ms) };
     _ = linux.nanosleep(&t, null);
@@ -31,7 +35,7 @@ fn await(link: *Link, ms: u64) Reader.Next {
     while (true) {
         const got = link.next();
         if (got != .nothing or os.sys.monotonicNs() >= until) return got;
-        sleepMs(2);
+        sleepMs(1);
     }
 }
 
@@ -50,7 +54,7 @@ test "the power controller's node: an open is told the state, then the present r
     // once, the one that was waiting from before the open
     var replies: u32 = 0;
     while (true) {
-        switch (await(&link, 200)) {
+        switch (await(&link, quiet_ms)) {
             .record => |r| {
                 try testing.expectEqual(@as(usize, board.links.of(.power).read), r.frame.bytes.len);
                 try testing.expect(board.links.checked(r.frame.bytes));
@@ -66,7 +70,7 @@ test "the power controller's node: an open is told the state, then the present r
     try testing.expectEqual(@as(u32, 0), link.reader.malformed);
     try testing.expectEqual(@as(u32, 0), link.reader.unknown);
     // a device at rest: the reply is polled every 2 ms and told only when it changes
-    try testing.expectEqual(Reader.Next.nothing, await(&link, 100));
+    try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
 }
 
 test "the outputs call: nothing asked since the driver bound, then up, then down" {
@@ -102,7 +106,7 @@ test "a polled device whose reply fails the check, and gated devices that never 
         try testing.expect(link.open());
         defer link.close();
         try expectAnswering(&link);
-        try testing.expectEqual(Reader.Next.nothing, await(&link, 100));
+        try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
         try testing.expectEqual(@as(u32, 0), link.reader.frames);
     }
 }
@@ -154,15 +158,15 @@ test "a device unbound under its reader: the link is gone and closed; bound agai
     var tries: u32 = 0;
     while (link.open()) : (tries += 1) {
         link.close();
-        try testing.expect(tries < 100);
-        sleepMs(10);
+        try testing.expect(tries < 1000);
+        sleepMs(1);
     }
 
     try tell("/sys/bus/spi/drivers/mculink/bind", name);
     tries = 0;
     while (!link.open()) : (tries += 1) {
-        try testing.expect(tries < 200);
-        sleepMs(10);
+        try testing.expect(tries < 2000);
+        sleepMs(1);
     }
     try expectAnswering(&link);
 
