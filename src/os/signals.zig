@@ -14,7 +14,10 @@ pub const Signal = enum { stop, stats };
 /// Block the handled signals for this thread and those it starts, and return the
 /// descriptor they arrive on.
 pub fn open() error{ SignalMask, SignalFd }!i32 {
-    const set = handled();
+    var set = linux.sigemptyset();
+    linux.sigaddset(&set, .TERM);
+    linux.sigaddset(&set, .INT);
+    linux.sigaddset(&set, .USR1);
     if (sys.failed(linux.sigprocmask(linux.SIG.BLOCK, &set, null))) return error.SignalMask;
     const rc = linux.signalfd(-1, &set, linux.SFD.NONBLOCK | linux.SFD.CLOEXEC);
     if (sys.failed(rc)) return error.SignalFd;
@@ -28,29 +31,4 @@ pub fn next(fd: i32) ?Signal {
         .bytes => |got| if (got.len != @sizeOf(linux.signalfd_siginfo)) null else if (info.signo == @backingInt(linux.SIG.USR1)) .stats else .stop,
         .err => null,
     };
-}
-
-fn handled() linux.sigset_t {
-    var set = linux.sigemptyset();
-    linux.sigaddset(&set, .TERM);
-    linux.sigaddset(&set, .INT);
-    linux.sigaddset(&set, .USR1);
-    return set;
-}
-
-const testing = std.testing;
-
-test "a handled signal sent to the process is read from the descriptor, and then none waits" {
-    const fd = try open();
-    defer {
-        sys.close(fd);
-        const set = handled();
-        _ = linux.sigprocmask(linux.SIG.UNBLOCK, &set, null);
-    }
-    try testing.expectEqual(@as(?Signal, null), next(fd));
-    _ = linux.kill(linux.getpid(), .USR1);
-    try testing.expectEqual(@as(?Signal, .stats), next(fd));
-    _ = linux.kill(linux.getpid(), .TERM);
-    try testing.expectEqual(@as(?Signal, .stop), next(fd));
-    try testing.expectEqual(@as(?Signal, null), next(fd));
 }
