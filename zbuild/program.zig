@@ -50,6 +50,15 @@ pub fn deck(b: *std.Build, library: *std.Build.Module, strip: bool) *std.Build.S
     });
 }
 
+/// The supervisor, PID 1: over the kernel's calls and the board's numbers. On the deck all of
+/// it, those two modules included, is built as a tool is: small, stripped, one thread.
+pub fn supervisor(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, for_deck: bool) *std.Build.Step.Compile {
+    const main = toolModule(b, "src/supervisor/main.zig", target, optimize, for_deck);
+    main.addImport("os", toolModule(b, "src/os/root.zig", target, optimize, for_deck));
+    main.addImport("board", toolModule(b, "src/board/root.zig", target, optimize, for_deck));
+    return b.addExecutable(.{ .name = "supervisor", .root_module = main });
+}
+
 /// A system tool: one root file and no library of ours. On the deck it is small, stripped
 /// and single-threaded, and lives in the root image's `/sbin`.
 pub const Tool = struct {
@@ -60,8 +69,6 @@ pub const Tool = struct {
 };
 
 pub const tools = [_]Tool{
-    // PID 1: brings the system up and runs the deck program
-    .{ .name = "supervisor", .source = "src/supervisor/main.zig" },
     // the recovery image's two tools
     .{ .name = "recovery-reboot", .source = "src/recovery/reboot.zig" },
     .{ .name = "mtd-block-write", .source = "src/recovery/mtd.zig" },
@@ -71,14 +78,15 @@ pub const tools = [_]Tool{
 pub const tool_deck_optimize: std.builtin.OptimizeMode = .ReleaseSmall;
 
 pub fn tool(b: *std.Build, t: Tool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, for_deck: bool) *std.Build.Step.Compile {
-    return b.addExecutable(.{
-        .name = t.name,
-        .root_module = b.createModule(.{
-            .root_source_file = b.path(t.source),
-            .target = target,
-            .optimize = optimize,
-            .strip = if (for_deck) true else null,
-            .single_threaded = if (for_deck) true else null,
-        }),
+    return b.addExecutable(.{ .name = t.name, .root_module = toolModule(b, t.source, target, optimize, for_deck) });
+}
+
+fn toolModule(b: *std.Build, source: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, for_deck: bool) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path(source),
+        .target = target,
+        .optimize = optimize,
+        .strip = if (for_deck) true else null,
+        .single_threaded = if (for_deck) true else null,
     });
 }
