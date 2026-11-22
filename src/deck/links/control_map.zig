@@ -1,0 +1,330 @@
+//! The control map: which bytes of which microcontroller's reply are which control, as one
+//! table, and the one decoder that reads it. A reply carries the state of every control on
+//! its microcontroller, so a reply is a level: the decoder compares each with the link's
+//! last good one and says what changed, and after a gap it says every control as it stands
+//! instead of trusting an edge.
+//!
+//! The rows are our own findings on the unit, one control moved at a time while the link
+//! was recorded, except where a row says otherwise. Their record, with what each is not yet
+//! known to do, is xzii's docs/boards/xdj-xz/panel-protocol.md, "Fields with evidence".
+//! Offsets are in the order the kernel's link driver hands a reply over in.
+//!
+//! Pure: no I/O, no allocation.
+const std = @import("std");
+const board = @import("board");
+const record = @import("record.zig");
+
+const links = board.links;
+
+/// A control something acts on. A row of the map that no control is bound to yet has no
+/// case here (NOT-MOVED.md says what brings each).
+pub const Control = union(enum) {
+    /// A deck's TEMPO slider: 14 bits used, larger towards the top.
+    tempo: board.Deck,
+    /// The browse encoder: a counter around 0x8000.
+    browse,
+};
+
+pub const Field = union(enum) {
+    /// One or more bits of a byte: 1 when any is set.
+    bits: u8,
+    byte,
+    /// 16 bits, high byte first.
+    word,
+
+    fn len(self: Field) usize {
+        return switch (self) {
+            .bits, .byte => 1,
+            .word => 2,
+        };
+    }
+};
+
+/// What a row's value is to the decoder.
+pub const Reads = union(enum) {
+    /// A change of it is told.
+    control: Control,
+    /// A deck's jog counter, a period that is smaller as the platter turns faster: kept,
+    /// and told to nobody until the deck threads read the jogs.
+    jog_period: board.Deck,
+    /// Known, and bound to nothing: a change of it is not a change the map does not know.
+    charted,
+};
+
+pub const Row = struct {
+    link: links.Id,
+    offset: u8,
+    field: Field,
+    reads: Reads,
+};
+
+/// The one place a control's position is declared. A row's comment is its name in the
+/// record of evidence and how it is known: validated (seen and confirmed on the unit in
+/// repeated runs), candidate (seen in one run), or published (from the vendor's published
+/// source only, never seen by us).
+pub const map = [_]Row{
+    // Left TEMPO slider, Right TEMPO slider: validated
+    .{ .link = .power, .offset = 2, .field = .word, .reads = .{ .control = .{ .tempo = .left } } },
+    .{ .link = .power, .offset = 14, .field = .word, .reads = .{ .control = .{ .tempo = .right } } },
+    // DECK QUANTIZE button, 1 while pressed: validated
+    .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x80 }, .reads = .charted },
+    // Browse rotation: candidate
+    .{ .link = .mixer, .offset = 20, .field = .word, .reads = .{ .control = .browse } },
+    // CH1 volume fader off its bottom stop, 0 at the bottom and 1 above it: validated
+    .{ .link = .mixer, .offset = 24, .field = .byte, .reads = .charted },
+    // CH2 volume fader off its bottom stop: candidate
+    .{ .link = .mixer, .offset = 25, .field = .byte, .reads = .charted },
+    // Jog period: published (the vendor's jog test, subucom_jogtest_rdy.c)
+    .{ .link = .jog_l, .offset = 10, .field = .word, .reads = .{ .jog_period = .left } },
+    .{ .link = .jog_r, .offset = 10, .field = .word, .reads = .{ .jog_period = .right } },
+};
+
+/// The bytes of a link's reply before its check.
+fn covered(id: links.Id) usize {
+    return links.of(id).read - links.tail_len;
+}
+
+const max_covered = links.max_read - links.tail_len;
+
+/// The most controls one link has: the most changes one reply can tell.
+pub const max_changes = blk: {
+    var most: usize = 0;
+    for (links.table) |link| {
+        var n: usize = 0;
+        for (map) |row| {
+            if (row.link == link.id and row.reads == .control) n += 1;
+        }
+        most = @max(most, n);
+    }
+    break :blk most;
+};
+
+/// Per link, the bits of each byte some row reads: a change outside them is uncharted.
+const charted = blk: {
+    var known: [links.count][max_covered]u8 = @splat(@splat(0));
+    for (map) |row| {
+        const end = row.offset + row.field.len();
+        std.debug.assert(end <= covered(row.link));
+        const mask: u8 = switch (row.field) {
+            .bits => |m| m,
+            .byte, .word => 0xff,
+        };
+        for (row.offset..end) |i| known[@backingInt(row.link)][i] |= mask;
+    }
+    break :blk known;
+};
+
+fn read(row: Row, frame: []const u8) u16 {
+    return switch (row.field) {
+        .bits => |mask| @intFromBool(frame[row.offset] & mask != 0),
+        .byte => frame[row.offset],
+        .word => std.mem.readInt(u16, frame[row.offset..][0..2], .big),
+    };
+}
+
+pub const Change = struct {
+    control: Control,
+    value: u16,
+    /// When the reply changed to this.
+    t_ns: u64,
+    /// True when this is the control as it stands, not a change seen: the link's first
+    /// reply, or the first after replies were lost.
+    level: bool,
+};
+
+pub const Decoder = struct {
+    last: [links.count][max_covered]u8 = @splat(@splat(0)),
+    /// The number each link's next reply should carry, once one was decoded.
+    next: [links.count]?u32 = @splat(null),
+    /// Replies whose check passed, and failed, per link.
+    ok: [links.count]u32 = @splat(0),
+    bad_check: [links.count]u32 = @splat(0),
+    /// Replies in which a bit no row reads differed from the reply before.
+    uncharted: u32 = 0,
+    /// Each deck's jog period as last read; 0 before its link's first reply.
+    jog_period: [board.decks]u16 = @splat(0),
+
+    /// One reply of `id`: the controls it changed, written to `out`. A reply that fails its
+    /// check changes nothing, and the link's last good one stands.
+    pub fn feed(self: *Decoder, id: links.Id, frame: record.Frame, out: *[max_changes]Change) []const Change {
+        const l = @backingInt(id);
+        if (frame.bytes.len != links.of(id).read or !links.checked(frame.bytes)) {
+            self.bad_check[l] += 1;
+            return out[0..0];
+        }
+        self.ok[l] += 1;
+        const n = covered(id);
+        const last = self.last[l][0..n];
+        const now = frame.bytes[0..n];
+        const level = if (self.next[l]) |expected| frame.seq != expected else true;
+        self.next[l] = frame.seq +% 1;
+
+        var count: usize = 0;
+        for (map) |row| {
+            if (row.link != id) continue;
+            const value = read(row, now);
+            switch (row.reads) {
+                .control => |control| if (level or value != read(row, last)) {
+                    out[count] = .{ .control = control, .value = value, .t_ns = frame.t_ns, .level = level };
+                    count += 1;
+                },
+                .jog_period => |deck| self.jog_period[@backingInt(deck)] = value,
+                .charted => {},
+            }
+        }
+        if (!level) {
+            for (last, now, charted[l][0..n]) |a, b, known| {
+                if ((a ^ b) & ~known != 0) {
+                    self.uncharted += 1;
+                    break;
+                }
+            }
+        }
+        @memcpy(last, now);
+        return out[0..count];
+    }
+};
+
+const testing = std.testing;
+
+/// A reply of `id` that is all zeros but what `set` writes, with its check.
+fn reply(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(id).read]u8 {
+    var frame: [links.of(id).read]u8 = @splat(0);
+    for (set) |s| frame[s[0]] = s[1];
+    const n = covered(id);
+    std.mem.writeInt(u16, frame[n..][0..2], links.check(frame[0..n]), .big);
+    return frame;
+}
+
+/// Three replies of the unit's power controller, with the left TEMPO slider where it was
+/// first seen, at its lowest and at its highest (8156, 20, 16354 as the capture's own
+/// analysis read them). Recorded on the unit under the stock software on 2026-11-13 by
+/// xzii's panel capture harness, one slider moved while the stock program's reads of the
+/// link were traced: bus traffic, nothing of the deck's software or storage. They are the
+/// samples `first_observed`, `observed_minimum` and `observed_maximum` of the first run in
+/// xzii's docs/components/bench/reference/panel-tempo-fixtures.json at bfd982e7, and are
+/// kept in that file's byte order, so that they can be compared with it: the stock
+/// program's, in which each group of four bytes is the wire's reversed.
+const unit_first = "dc1f000000009f1f00000000000000000000f01e00000000010000000000000100007b7c";
+const unit_lowest = "1400000000009f1f00000000000000000000f01e000000000100000000000001000046af";
+const unit_highest = "e23f000000009f1f00000000000000000000f01e00000000010000000000000100000481";
+
+/// A recorded reply in the wire's order.
+fn onTheWire(comptime hex: []const u8) [hex.len / 2]u8 {
+    var bytes: [hex.len / 2]u8 = undefined;
+    _ = std.fmt.hexToBytes(&bytes, hex) catch unreachable;
+    var i: usize = 0;
+    while (i + 4 <= bytes.len) : (i += 4) std.mem.reverse(u8, bytes[i..][0..4]);
+    return bytes;
+}
+
+test "the unit's power replies pass the check and give the left tempo slider" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    const power = @backingInt(links.Id.power);
+    const first = onTheWire(unit_first);
+    try testing.expect(links.checked(&first));
+    const levels = d.feed(.power, .{ .t_ns = 5, .seq = 40, .bytes = &first }, &out);
+    // the link's first reply: both sliders as they stand
+    try testing.expectEqual(@as(usize, 2), levels.len);
+    try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 8156, .t_ns = 5, .level = true }, levels[0]);
+    try testing.expectEqual(Control{ .tempo = .right }, levels[1].control);
+
+    const lowest = onTheWire(unit_lowest);
+    const moved = d.feed(.power, .{ .t_ns = 6, .seq = 41, .bytes = &lowest }, &out);
+    try testing.expectEqual(@as(usize, 1), moved.len);
+    try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 20, .t_ns = 6, .level = false }, moved[0]);
+
+    const highest = onTheWire(unit_highest);
+    try testing.expectEqual(@as(u16, 16354), d.feed(.power, .{ .t_ns = 7, .seq = 42, .bytes = &highest }, &out)[0].value);
+    try testing.expectEqual(@as(u32, 3), d.ok[power]);
+    try testing.expectEqual(@as(u32, 0), d.uncharted);
+}
+
+test "a reply that repeats tells nothing; a reply after a gap tells levels" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    const first = onTheWire(unit_first);
+    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &first }, &out);
+    try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &first }, &out).len);
+    // seq 2 was never read: nothing is known of what happened between
+    const after = d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = &first }, &out);
+    try testing.expectEqual(@as(usize, 2), after.len);
+    try testing.expect(after[0].level and after[1].level);
+}
+
+test "a reply that fails its check changes nothing" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    const power = @backingInt(links.Id.power);
+    const first = onTheWire(unit_first);
+    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &first }, &out);
+    var bad = onTheWire(unit_lowest);
+    bad[3] ^= 1;
+    try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &bad }, &out).len);
+    try testing.expectEqual(@as(u32, 1), d.bad_check[power]);
+    // the good reply that follows is compared with the last good one, and seq 1 counts as lost
+    const lowest = onTheWire(unit_lowest);
+    const next = d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &lowest }, &out);
+    try testing.expectEqual(@as(u16, 20), next[0].value);
+    try testing.expect(next[0].level);
+    // a reply that is not this link's length is no good reply either
+    try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = lowest[0..33] }, &out).len);
+    try testing.expectEqual(@as(u32, 2), d.bad_check[power]);
+}
+
+test "the browse encoder is told; a byte the map knows and binds to nothing is not uncharted; any other is" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    var f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 24, 1 } });
+    const levels = d.feed(.mixer, .{ .t_ns = 0, .seq = 0, .bytes = &f }, &out);
+    try testing.expectEqual(@as(usize, 1), levels.len);
+    try testing.expectEqual(Change{ .control = .browse, .value = 0x8000, .t_ns = 0, .level = true }, levels[0]);
+
+    // the browse encoder a step on
+    f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 21, 1 }, .{ 24, 1 } });
+    const turned = d.feed(.mixer, .{ .t_ns = 1, .seq = 1, .bytes = &f }, &out);
+    try testing.expectEqual(Change{ .control = .browse, .value = 0x8001, .t_ns = 1, .level = false }, turned[0]);
+
+    // quantize pressed and a channel fader down to its stop: known bytes, no control
+    f = reply(.mixer, &.{ .{ 17, 0x80 }, .{ 20, 0x80 }, .{ 21, 1 }, .{ 24, 0 } });
+    try testing.expectEqual(@as(usize, 0), d.feed(.mixer, .{ .t_ns = 2, .seq = 2, .bytes = &f }, &out).len);
+    try testing.expectEqual(@as(u32, 0), d.uncharted);
+
+    // bit 0 of the quantize button's byte belongs to no row
+    f = reply(.mixer, &.{ .{ 17, 0x81 }, .{ 20, 0x80 }, .{ 21, 1 } });
+    try testing.expectEqual(@as(usize, 0), d.feed(.mixer, .{ .t_ns = 3, .seq = 3, .bytes = &f }, &out).len);
+    try testing.expectEqual(@as(u32, 1), d.uncharted);
+}
+
+test "a jog's reply sets its deck's period and tells nothing" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    // 289 as two bytes, high first
+    const l = reply(.jog_l, &.{ .{ 10, 0x01 }, .{ 11, 0x21 } });
+    try testing.expectEqual(@as(usize, 0), d.feed(.jog_l, .{ .t_ns = 77, .seq = 0, .bytes = &l }, &out).len);
+    try testing.expectEqual([board.decks]u16{ 289, 0 }, d.jog_period);
+    var r = reply(.jog_r, &.{.{ 11, 150 }});
+    _ = d.feed(.jog_r, .{ .t_ns = 1, .seq = 0, .bytes = &r }, &out);
+    try testing.expectEqual([board.decks]u16{ 289, 150 }, d.jog_period);
+    // a counter that moved after the check was taken
+    r[10] ^= 1;
+    _ = d.feed(.jog_r, .{ .t_ns = 2, .seq = 1, .bytes = &r }, &out);
+    try testing.expectEqual(@as(u16, 150), d.jog_period[1]);
+    try testing.expectEqual(@as(u32, 1), d.bad_check[@backingInt(links.Id.jog_r)]);
+    try testing.expectEqual(@as(u32, 1), d.ok[@backingInt(links.Id.jog_l)]);
+    try testing.expectEqual(@as(u32, 1), d.ok[@backingInt(links.Id.jog_r)]);
+}
+
+test "every row lies inside its link's checked bytes and no two rows of a link overlap" {
+    for (map, 0..) |a, i| {
+        try testing.expect(a.offset + a.field.len() <= covered(a.link));
+        for (map[i + 1 ..]) |b| {
+            if (a.link != b.link) continue;
+            const apart = a.offset + a.field.len() <= b.offset or b.offset + b.field.len() <= a.offset;
+            try testing.expect(apart);
+        }
+    }
+    // the power controller's two sliders
+    try testing.expectEqual(@as(usize, 2), max_changes);
+}

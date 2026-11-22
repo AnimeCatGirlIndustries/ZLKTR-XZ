@@ -17,12 +17,12 @@ comments, without tests.
 | The check, written twice | `input/panel.zig:10-20`, `input/outframe.zig:87-94` | `board.links.check`, once |
 | A deck's index, `2` and `u1` written where each was needed | `input/panel.zig:22-25` (`jog.decks`) | `board.Deck`, `board.decks` (zlktr-core's review, R10) |
 | One read as a record | `input/mcu.zig:83-131, 278-320` (`parse`) | `record.zig`: a function of the bytes that counts nothing; a state is `answering` or `not_answering` with its reason (R19) |
+| The control map and its decoder, and the jog links' decoder over it | `input/controls.zig:15-75, 86-212`, `input/panel.zig:26-55` | `control_map.zig`: one decoder. `Control` is a union over `board.Deck` (R10). A row says what its value is to the decoder: a control, a deck's jog period, or a known byte bound to nothing |
 
 ## Coming, with a later branch of this stream
 
 | What | Where in xzii | Size | Its tests in xzii | Comes with |
 |---|---|---|---|---|
-| The control map and its decoder | `input/controls.zig:15-75, 86-212`, `input/panel.zig:26-55` | 190 | 6 | the next branch. `Control` becomes a union over `board.Deck` (R10); the two decoders become one |
 | Touch: the event, the report, the board's line to the panel's pixels, the smoother | `input/touch.zig` | 120 | 6 | the branch after. The board's touch facts go to `src/board/` |
 | Reading a node and owning it: open, the next record, a node that has gone, the outputs call on the power controller's node | `input/mcu.zig:21-28, 133-276` | 150 | 2 ("a gap in the sequence is frames lost", "the outputs calls are the link driver's request numbers") | after touch, over `src/os/`. Reading is split from owning: a reader a thread can hold on a descriptor lent to it, a link that owns its node (R19: no `fd = -1`, no `borrowed`) |
 | The frame written to a link at each open | `input/outframe.zig`, `input/mcu.zig:166-192` (`open`, `writeIdle`) | 110 | 3 | last, once the link exists. See "What a link is sent" |
@@ -35,9 +35,11 @@ comments, without tests.
 | `Link.adopt` and `borrowed` | `input/mcu.zig:152-154, 194-199, 233-236` | 12 | | a link read on a descriptor another thread opened: the mixer's, lent to the timing thread | replaced, not moved: the thread that is lent a descriptor holds a reader and no link. The loan itself is the runtime's (xzii `runtime/Panel.zig`, `Loan`; `runtime/MixerSource.zig`) |
 | `Reason.none` | `input/mcu.zig:104` | 1 | | the reason of a device that is answering | replaced: a device that is answering has no reason |
 | The counts kept inside `parse` (`frames`, `lost`, `malformed`, `unknown`) | `input/mcu.zig:136-149` | 12 | "a gap in the sequence is frames lost" | what the stats print of each link | they move with the reader, which counts what `record.parse` says |
+| The cases `ch1_fader_up`, `ch2_fader_up` and `deck_quantize` of `Control` | `input/controls.zig:21-24` | 3 | "a button is a bit, a fader's stop a byte…" | a channel fader off its bottom stop; the DECK QUANTIZE button | a binding that acts on each: xzii's controller bound none of the three (`ui/Controller.zig:66-70`). Their rows are in the map as known bytes, so that a change of one is not counted as a change the map does not know; a row gets its control in the change that binds it. xzii's controller counted a change it had no binding for (`unbound`, `ui/Controller.zig:154`), and nothing read the count |
+| The cases `jog_period_1`, `jog_period_2` of `Control` | `input/controls.zig:25-27` | 3 | in `panel.zig`'s one test | a jog's period told as a change | a reader of the change: xzii's controller bound neither, and only the stats read the period the decoder kept. The decoder keeps it here too. The jogs are to be read by the deck threads (xzii's task `deck.jog-path`), and the case comes with that |
 | `stampCrc` | `input/controls.zig:127-130` | 4 | used by four | a frame given its check | never: only tests and `panel_probe` called it. A test that needs a checked frame makes one in its own block; the frame written at an open is stamped where it is written |
 | `Row.standing` and `Standing` | `input/controls.zig:45-47, 55` | 4 | | how a row of the map is known: seen and confirmed on the unit, seen once, or from the vendor's published source only | never as a field: no code read it. Each row says its standing in its comment; the evidence is xzii's `docs/boards/xdj-xz/panel-protocol.md` |
-| `panel.Decoder` as a second decoder | `input/panel.zig:26-55` | 30 | 1 | the jog links' counts and each deck's jog period, copied out of the map's decoder | never as a wrapper: the one decoder keeps them |
+| `panel.Decoder` as a second decoder, and its sums `jog_ok`, `jog_bad_crc` | `input/panel.zig:26-55` | 30 | 1 | the jog links' counts and each deck's jog period, copied out of the map's decoder at every reply | never as a wrapper: the one decoder keeps the period and each link's counts, and the stats add the two jog links' when they print `jog.ok` and `jog.bad_crc` |
 | `panel_probe` | `panel_probe.zig` | | | the links read and shown from a shell | the probes (the takeover's stream I) |
 
 ## What a link is sent
