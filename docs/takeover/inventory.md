@@ -349,9 +349,9 @@ with its owner, through the coordinator:
 | The program's process is named `deck` (`pidof deck`), also when `/run/deck.path` names a development binary | xzii-services (`xs load`, `xs deck`) |
 | The application cgroup is `/sys/fs/cgroup/rt`, with `cgroup.freeze`, `cgroup.kill` and `cgroup.events` writable; a deck task's `/proc/PID/cgroup` is exactly `0::/rt`; the supervisor and SSH are outside it | xzii-services |
 | Removable media mount under `/run/stick/` (vfat, exfat, hfsplus) | xzii-services: `xs load --stop-deck` unmounts them after the freeze |
-| SIGTERM to `deck` ends it, and the utility plan restarts the program from `/run/deck.path`, each restart counted by its policy | xzii-services |
+| SIGTERM to `deck` ends it with status 0 (the program catches it), which is a stop asked for: restarted from `/run/deck.path` after 500 ms and not counted. Only a signal that kills it outright counts | xzii-services, which relies on the restart and not on the count |
 | `/run/deck.path` (the only `/run/deck.*` file its tools use); `/run/deck.args` and `/run/deck.hold` kept with it, in the utility plan only | xzii-services' program delivery |
-| The command line carries `xzii.image=`, `xzii.source=` and `xzii.utility.mac=`; kexec carries `xzii.utility.mac` over | xzii-services, the loader |
+| The command line carries `xzii.image=`, `xzii.source=` and `xzii.utility.mac=`; kexec carries `xzii.utility.mac` over. Nothing of ours reads or writes them: the line is the tree's and the loader's. `xzii.utility.mac`'s reader is xzii-services' shim for the stock image, which takes the address from it after a kexec; were the word ever missing, the environment partition's `ethaddr` is the other source | xzii-services, the loader |
 | The plan words `dev`, `emu`, `recovery` and `rdinit=/init` in the trees' `/chosen/bootargs` | xz-linux |
 | The supervisor's log lines read `<level>: supervisor: <text>`; a reader matches from `supervisor: ` | our own harness to come; nothing of xzii-services reads them |
 
