@@ -21,7 +21,8 @@
 //!   zig build test-deck       every test, the machine tests with them, built for the deck
 //!                             (32-bit), on the emulator's machine: only when asked for,
 //!                             and run every time it is asked. It takes a place of the
-//!                             emulator's lease (-Demulator-wait=SECONDS to queue for one)
+//!                             emulator's lease, queueing up to -Demulator-wait=SECONDS
+//!                             (120; 0 to be refused at once) and saying so when it does,
 //!                             and says what it did in one line
 //!
 //! A host suite runs in the test container (zbuild/container.zig) and needs Docker. Neither
@@ -113,7 +114,7 @@ pub fn build(b: *std.Build) void {
     check.dependOn(all_compile);
 
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
-    const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (0: refused at once when none is free)") orelse 0;
+    const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (default 120; 0: refused at once when none is free)") orelse 120;
     const deck_tests = tests.compile(b, .{ .os = deck_os, .deck = deck_library, .supervisor = deck_supervisor }, filters, .deck);
     const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");

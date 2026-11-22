@@ -6,6 +6,10 @@
 //! here, with no root image and no network. tools/emu_test.zig starts each, reads its
 //! console and stops it.
 //!
+//! Each start's run directory is made beside the projects, in `.run/zlktr-xz/`: on the
+//! projects' own disk, and under a path short enough for the machine's sockets from the main
+//! checkout and from a worktree alike, which a path inside a worktree is not.
+//!
 //!   the tests   the test binaries and one init that runs them (tests/emulator/init.zig)
 //!   the boot    the supervisor as the machine's first program, with a stand-in for the
 //!               deck program (tests/emulator/standin_deck.zig): what it says as it carries
@@ -54,7 +58,8 @@ const boot_also = [_][]const u8{
 /// Makes `run_step` run `tests` on the emulator's machine and then boot `supervisor` there,
 /// and `compile_step` build everything those need and start nothing. `tests`, `supervisor`
 /// and `os` are built for the deck. `wait` is how long a start may queue for a place of the
-/// emulator's lease, in seconds; 0 is refused at once when none is free.
+/// emulator's lease, in seconds, the runner saying that it waits; 0 is refused at once when
+/// none is free.
 pub fn suite(
     b: *std.Build,
     os: *std.Build.Module,
@@ -110,6 +115,7 @@ fn start(b: *std.Build, runner: *std.Build.Step.Compile, initramfs: std.Build.La
     run.addFileArg(b.path("kernel.lock"));
     run.addArgs(&.{ "--xzk", b.pathJoin(&.{ sibling.project(b, "xz-linux"), "xz" }) });
     run.addArgs(&.{ "--xz-emu", b.pathJoin(&.{ sibling.project(b, "xz-emu"), ".venv", "bin", "xz-emu" }) });
+    run.addArgs(&.{ "--runs", b.pathJoin(&.{ sibling.directory(b), ".run", "zlktr-xz" }) });
     run.addArg("--initramfs");
     run.addFileArg(initramfs);
     run.addArgs(&.{ "--wait", b.fmt("{d}", .{wait}) });
