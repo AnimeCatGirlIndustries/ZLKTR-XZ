@@ -340,6 +340,21 @@ The project's own name is baked in at 167 places in 54 files. Most are prose and
 | the kernel command line's `xzii.image=` and `xzii.source=` (`supervisor/src/main.zig:318`, `images/identity.py:3`) | xzii-services, xz-uboot |
 | `XZII_HOLDER`, `XZII_SERVICES`, the directory `xzii-services` | xzii-services |
 
+What a running image is assumed to be by other projects' tools. Each changes only together
+with its owner, through the coordinator:
+
+| Assumption | Who relies on it |
+|---|---|
+| PID 1 is `/sbin/supervisor` (`readlink /proc/1/exe`) | xzii-services: quiesce and kexec decide by it whether a deck can be restarted under them |
+| The program's process is named `deck` (`pidof deck`), also when `/run/deck.path` names a development binary | xzii-services (`xs load`, `xs deck`) |
+| The application cgroup is `/sys/fs/cgroup/rt`, with `cgroup.freeze`, `cgroup.kill` and `cgroup.events` writable; a deck task's `/proc/PID/cgroup` is exactly `0::/rt`; the supervisor and SSH are outside it | xzii-services |
+| Removable media mount under `/run/stick/` (vfat, exfat, hfsplus) | xzii-services: `xs load --stop-deck` unmounts them after the freeze |
+| SIGTERM to `deck` ends it, and the utility plan restarts the program from `/run/deck.path`, each restart counted by its policy | xzii-services |
+| `/run/deck.path` (the only `/run/deck.*` file its tools use); `/run/deck.args` and `/run/deck.hold` kept with it, in the utility plan only | xzii-services' program delivery |
+| The command line carries `xzii.image=`, `xzii.source=` and `xzii.utility.mac=`; kexec carries `xzii.utility.mac` over | xzii-services, the loader |
+| The plan words `dev`, `emu`, `recovery` and `rdinit=/init` in the trees' `/chosen/bootargs` | xz-linux |
+| The supervisor's log lines read `<level>: supervisor: <text>`; a reader matches from `supervisor: ` | our own harness to come; nothing of xzii-services reads them |
+
 Also baked: package `.deck`, module `deck`, the binary `deck`, `/etc/deck.conf`,
 `/run/deck.*`, compose project `xzii`, `pyproject` name `xzii`.
 
