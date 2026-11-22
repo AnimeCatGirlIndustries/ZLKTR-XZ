@@ -39,15 +39,16 @@ those moves left behind.
 
 ## 2. Winding xzii down
 
-Asked of "xzii - Orchestrator" by message on 2026-11-22: no new tasks, in-flight work landed
-or parked committed, a ledger per position, a verdict on each unmerged branch, the final
-hash of `main`. **No reply yet.** Nothing in xzii was touched.
+Asked of "xzii - Orchestrator" on 2026-11-22; Colin confirmed the wind-down to it directly.
+Every position is told: no new claims, nothing more merged, work in flight parked and
+committed on its branch, leases released, kept machines stopped. **xzii's `main` is final at
+`bfd982e7`.** The ledger per position is still to come. Nothing in xzii was touched from here.
 
 State as measured:
 
 - `main` at `bfd982e7`, clean, no remote, no stash entries.
 - 165 local branches, 21 not merged into `main`; about 30 worktrees under
-  `.claude/worktrees/`, most locked, most showing one uncommitted or untracked path.
+  `.claude/worktrees/`, most locked. All are clean but two (checked after the wind-down): `fe-kernel-fit` (branch `kernel-build-lease`, dead: one deleted path) and `jog-display-capture` (three changed paths, among them `docs/boards/xdj-xz/panel-protocol.md`). The per-position ledger is [ledger.md](ledger.md).
 - zlktr-core is **not** imported on `main` (`build.zig.zon` has no dependencies; verified).
   The wiring is on branch `ninep-server` (`5144fdca`).
 - The review's bugs R1, R2, R3 are **not** fixed on `main` (R1 verified at
@@ -66,20 +67,57 @@ Tasks marked active in `status.toml`:
 | Mixer | `deck.mixer-thread` |
 | Timing | `deck.timing-link-adapter` |
 
-Branches not merged into `main` (ahead / behind):
+Branches not merged into `main`, with the Orchestrator's verdicts (an owner may correct one
+in its report):
 
-| Branch | +/- | Holds | To settle |
+| Branch | Owner | Verdict | Holds |
 |---|---|---|---|
-| `disk-path-fixes` | 2 / 15 | R1, R2, R3 fixed | parked in xzii; fixed here (decision 1) |
-| `ninep-server` | 3 / 15 | zlktr-core wired as module `zlktr_core`; `deck/remote/server.zig` stand-in | parked in xzii; its `zbuild/core.zig` is carried by stream A (decision 1) |
-| `migrate-tags` | 4 / 15 | `deck/library/tags.zig` deleted for core's (M2, first piece); on top of `ninep-server` | parked in xzii; here the copy is simply never brought over |
-| `ninep-poc` | 6 / 15 | the 9P server thread behind `--remote`, a stand-in tree | carry or park |
-| `timing-midi-in` | 3 / 15 | MIDI clock in on USB-A, ports by direction | carry or park |
-| `timing-peers` | 4 / 15 | two-machine emulator cases; on top of `timing-midi-in` | carry or park |
-| `kernel-no-stock-a` | 1 / 29 | `kernel.lock` to a kernel without stock loader A | owner's call |
-| `package-no-format` | 1 / 33 | `xs package` is FIT-only | owner's call |
-| `outputs-after-ready`, `mcu-fresh-frame-on-main`, `trial-deck2-own-core`, `fit-handover-try`, `mixer-thread-body`, `kernel-build-lease` | 1 to 7 / 459 to 753 | two to three days old, far behind | probably dead or superseded; the Orchestrator to say |
-| `stock-base-profile-wip`, `deck-synth-layer`, `deck-synth-settle`, `kernel-usb-a-hub`, `bench-flip-readiness`, `mculink-kinds-table`, `review-hardening-plan` | 1 to 12 / 1,177 to 1,685 | a week old | the two synth branches are named as live in the resynthesis notes; the rest probably dead |
+| `disk-path-fixes` | Library/Disk | reference | R1, R2, R3 fixed (`9637ddfa`) |
+| `ninep-server`, `ninep-poc` | 9P Streaming | reference | zlktr-core wired in; the 9P server's thread behind `--remote` |
+| `migrate-tags` | Library/Disk | reference | `deck/library/tags.zig` deleted for core's (M2, first piece) |
+| `timing-midi-in`, `timing-peers` | Timing | reference | MIDI clock in on USB-A; cases on two machines over the emulator's wire |
+| `kernel-no-stock-a` | the kernel session | carry the key | `kernel.lock` at key `02a7a410`, stock loader A gone from the kernel |
+| `package-no-format` | Orchestrator | reference | packaging with no format field |
+| `outputs-after-ready` | Mixer | a trial | the one-second unmute wait; Colin's listening decides |
+| `trial-deck2-own-core` | Audio/Deck | a trial, not for main | layout data for the decks-a-core decision |
+| `deck-synth-layer`, `deck-synth-settle` | Resynthesis | reference | its plan deletes them at step 1 |
+| `mixer-thread-body` | Mixer | superseded | `MixerThread.zig` gave way to `MixerSource`. Its fix `b84728fe` (a read that gives nothing is the node ended) is already on `main` under another commit: `deck/input/mcu.zig:251-260` (verified) |
+| `mcu-fresh-frame-on-main` | Audio/Deck | held | nothing on the unit showed the mixer needs it |
+| `fit-handover-try`, `kernel-build-lease`, `stock-base-profile-wip`, `kernel-usb-a-hub`, `mculink-kinds-table`, `bench-flip-readiness`, `review-hardening-plan` | | dead | throwaway, obsolete, or moved to xzii-services and xz-linux |
+
+Also from the Orchestrator, not in the docs or core's review:
+
+- Every merge in xzii conflicted on the generated `docs/status` pages. Generated pages are
+  not tracked in zlktr-xz.
+- `tools/build/stamps.py` is heavy for what it guards.
+- The CI/CD position is archived and holds nothing.
+- A known open bug for the move: the recovery image's SSH server goes silent about 3 boots
+  in 290 (the loader session's evidence, with Runtime/Supervisor); the emulator session's
+  guess is a 132 s outbound time-out in the guest. Stream H takes it.
+
+### What was measured on the emulator during the move
+
+- The emulator's machine models the watchdog (`imx2+ watchdog`, with magic close): armed and
+  kicked it stays up; left open and unkicked it resets within the timeout; closed with the
+  magic character it is disarmed; closed without it the machine resets about every 2 s. A
+  reset boots straight back into the test init, so a second start line on the console is the
+  runner's sign of one. The watchdog is therefore proven on the emulator, not left to the unit
+  (stream H, kernel `02a7a410`, QEMU `9428c0655582`).
+
+### What each sibling project handed over
+
+Told to this session by each project's own session on 2026-11-22; each project's documents
+are the source, and these are the pointers.
+
+| Project | What zlktr-xz starts from |
+|---|---|
+| xzii-services (`docs/packaging.md`) | Once its removal of stock loader A lands: an `xs package` spec is TOML with `schema = 2` and the keys `profile`, `target`, `kernel_release`, `provenance` and `[inputs.kernel\|dtb\|initrd\|system_map]` (a path and a sha256 each); no `format` key (every package is a FIT) and no `bootargs` key (the command line is the input tree's `/chosen/bootargs`). `xs` is called directly from its `.venv/bin`, never through `uv run` |
+| xz-emu (`README.md`) | `xz-emu` with the verbs `build`, `status`, `direct`, `boot`, `stop`; every start under the `emulator` lease (two places, `--sole` for a whole check). QEMU build `9428c0655582` in place (it adds the USB MIDI device's `ways`: `both`, `out`, `in`; build `c4746a022eba` is skipped, it crashed on any plug of that device). Available: the touch controller, a pluggable USB MIDI device, `--wire` (two machines on one wire), `--pcap`, `--sound-rate`. A change to a verb, option, exit status, file or `machine.json` field is told here before it lands. Waiting on our word, both left as they are: the USB-A hub's two ports; removing `direct` once our check starts machines through `boot` |
+| xz-linux (`xz/docs`, its `AGENTS.md`) | The kernel to take: key `02a7a410a17d406424d15baea39bbdf54875237d6c9bba2937f0f956392f3dc6`, commit `fb8f02b153b2`: xzii's final kernel with stock loader A's support removed. Variants `release`, `utility`, `recovery`. Its whole emulator check on xzii's parked branch `kernel-no-stock-a`: 400 pass, 0 fail. **The release kernel has never booted anywhere.** Taken from the store at `/Volumes/PMD/build/kernel` by `xzk path` or `xzk require KEY VARIANT`, never by "latest"; a variant must have `CONFIG_IO_URING=y` and `CONFIG_SIGNALFD=y`. Seams: the command line's plan words (`dev`, `emu`, `recovery`, `rdinit=/init`) in the trees' `/chosen/bootargs`, changed on both sides together; the link driver's `/dev/mcu-*` records and ioctls; what the loader hands over. A kernel change reaches us as a lock bump with one passing whole emulator check. Open there: the outputs click when opened within about 5 s of the kernel's start; the link's write side is designed, not built; three kernel tasks for timing |
+
+What this leaves open here: zlktr-xz has no `kernel.lock`, no packaging and no emulator check
+yet. xzii's check (`tests/e2e/emulator/`, 47 cases) is frozen with xzii; what replaces it is
+stream I's, and until it exists nothing here can prove a kernel bump.
 
 ## 3. Components and their dependencies
 
@@ -165,6 +203,7 @@ Found by these audits beyond the review:
 | `counters.zig` reads `disk.saved.value` directly, past the seqlock | `runtime/counters.zig:116` |
 | `etnaviv/Device.zig:38` has the same `fd = -1` sentinel as R19's | |
 | The same loan enum twice and the same borrower bookkeeping twice | `Midi.zig:19-29` and `Panel.zig:29-41`; `MixerSource.zig:167-175,245-253` and `MidiPorts.zig:39-41,90-98` |
+| The core split is spelt three ways: `board.cores.audio`, the kernel's command line (`isolcpus=3`), and the supervisor's cgroup cpu sets (`"2-3"` for the real-time group, `"0-1"` for the rest). The strings are kept as xzii's; they are made from `board` once the UI core has a reader there (found by stream H) | `src/supervisor/plan.zig` on branch `supervisor-plan` |
 | A second deck count, `panel.jog.decks = 2`, sizing arrays | `input/panel.zig:24`, `runtime/Panel.zig:117` |
 | The literal `4294967296.0` in six places redoing `units`' conversions | `timing/units.zig:66`, `coordinator.zig:614`, `beatgrid.zig:126`, `Disk.zig:928`, `ui/beats.zig:137`, `model/grid.zig:55-56` |
 | The 3D-only program finds its GPU card by asking for a 2D core | `display/Screen.zig:149` (`Device.openWith2d`) |
@@ -377,8 +416,10 @@ build.zig  build.zig.zon        zlktr_core found as xzii's ninep-server does it,
 src/
   os/                           built: sys, ioctl, uring (one wait over std's IoUring), sched, signals,
                                 uevent, log, heartbeat. Its own module, for the deck and the supervisor
+  board/                        the machine's numbers both programs read: cores, the real-time ladder;
+                                its own module, as os/ is (arrives with stream H)
   deck/                         the program
-    main.zig  Options.zig  config.zig  board.zig
+    main.zig  Options.zig  config.zig
     app/       start, stop, Exit, Arena, Thread (the frame), stats
     threads/   deck/  timing/  disk/  io/  Loan.zig
     engine/    control, machine, lane, engine, sizes, track
@@ -437,8 +478,10 @@ Dependency direction: core, then `os`, then `arena` and `codec`, then `reader`, 
 | 7 | Names shared with other projects: `XZII/` on a drive, `xzii.image=`, `XZII_*` | Keep until each owner agrees a change; core O9 is already yours |
 | 8 | Whether the supervisor is in this repository | Yes, as a second program: it shares the `/run/deck.*` contract and the e2e |
 | 9 | Which docs come over: the rule book and specs as they are, or rewritten against the new layout | Carry the rule book; specs move with their code, cut to what is built |
-| 11 | Where the deck's 32-bit tests run. An `arm/v7` container on the development machine is qemu-user, with no io_uring, and xzii's skip-if-no-ring guards are not carried | Open. Stream B recommends the emulator's machine as `test-deck`'s one way, under the emulator lease; until it exists, a 32-bit test that needs the ring is reported unproven |
+| 11 | Where the deck's 32-bit tests run. An `arm/v7` container on the development machine is qemu-user, with no io_uring, and xzii's skip-if-no-ring guards are not carried | **Decided, Colin, 2026-11-22 (in stream B's session, relayed): in the emulator, as their one way.** No qemu-user, no skip. They are their own suite, run when asked: the everyday build and the default tests never wait for an emulator. The build gets named test suites after RAMBO's `build.zig`, so a session runs only the suite it touches. How it runs, from the emulator session: `xz-emu direct` on the utility kernel and root with a blank NAND image, the static binary copied and run over the machine's SSH, its status from ssh; 10 to 15 s from holding a lease place to SSH answering. It needs a kernel with io_uring (key `02a7a410` has it in every variant) and a root image, neither of which this repository has yet |
 | 12 | Whether the programs run anywhere but Linux | **Decided, Colin, 2026-11-22 (in stream B's session, relayed): Linux only.** xzii's `is_linux` branches and the guards that skip a test are not carried; the build's host target is Linux on the native processor, and on a Mac the tests run in a Linux container |
+| 13 | Whether the supervisor, PID 1, is built with safety checks | **Decided, Colin, 2026-11-22 (in stream H's session, relayed): it keeps them.** ReleaseSafe, still stripped and single-threaded: a bug is a named panic and a watchdog reset, not undefined behaviour. The cost, measured on xzii's supervisor for the deck: 285,424 bytes against 80,304. His rule with it: there is about 3 MB of room uncompressed, and size is looked at as a whole when the root image actually runs short, not piece by piece before then |
+| 14 | Whether the supervisor brings the network link up itself by ioctl, in place of `ip link set` | Open, proposed by stream H: it would remove the supervisor's one hard need for a shell tool at start. Left as xzii's commands for the move, since it changes what the supervisor does |
 | 10 | Already waiting on you in xzii and core, and blocking structure here: deck kinds D1 to D7; the container (core O10); a `u32` for hot frames (O33); runtime D3 to D13; fonts | |
 
 ## 11. Work streams for the development sessions
@@ -449,7 +492,7 @@ A first cut, in dependency order. Each is a session's scope; decisions 1, 2 and 
 |---|---|---|---|
 | A | Skeleton and build | `build.zig` for every program under `src/<program>/`, core wired, containers, `tests/` shape, the docs check | nothing |
 | B | `os/`, the thread frame, core's `rt` | `platform/`, `Thread.zig`, `Mailbox` deleted; R12, R19, R25 | A |
-| C | Disk and streaming | `stream/` split, `Disk.zig` split and put on the frame; R2, R3, R7, R11, R17, R27 | B; core steps 7, 9, 10 |
+| C | Disk and streaming | `stream/` split, `Disk.zig` split and put on the frame; R2, R3, R7, R11, R17, R27. The frame (`src/deck/app/Thread.zig`) takes real-time threads only, since only tests used xzii's normal class; the disk thread runs in the default class, so that class returns here, as a case of `Spec`, in the change that starts the disk thread | B; core steps 7, 9, 10 |
 | D | Engine | R15, R20, R23, R24, R4, R5 | decision 3; deck kinds |
 | E | Timing | units from core, coordinator split, the inert parts wired or cut; R9, R18 | B |
 | F | Links and control | `input/`, `Panel`, `MixerSource`, `Midi*`, one `Loan`; R10, R19, R21, R22 | B |

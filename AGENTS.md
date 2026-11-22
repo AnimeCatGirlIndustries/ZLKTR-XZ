@@ -20,18 +20,20 @@ decisions and the work streams are in [docs/takeover/inventory.md](docs/takeover
 
 ```sh
 zig build fmt
-zig build            # everything and its tests compiled for Linux on this processor and for the deck
-zig build test       # on Linux; on a Mac it refuses, and its test binaries are run in a Linux container
+zig build                              # everything and every suite compiled, for Linux here and for the deck
+zig build test                         # the pure and system suites, in a Linux container (needs Docker); seconds
+XZII_HOLDER='<your session>' zig build test-deck   # every suite built for the deck, on the emulator's machine
 ```
 
-The programs are Linux only (Colin, 2026-11-22): there is no path for another system, no
-`is_linux` branch and no skipped test. On a Mac the tests are built by `zig build` and run in
-a `linux/arm64` container (`--security-opt seccomp=unconfined`, for io_uring).
+The programs are Linux only (Colin, 2026-11-22): no path for another system, no `is_linux`
+branch, no skipped test. A test is `pure` (beside its code), `system` (`tests/system/`, needs
+a real kernel) or `machine` (`tests/machine/`, the emulator only); the kind is decided by
+where the file is, and the catalog is `zbuild/tests.zig`. `-Dtest-filter=TEXT` narrows a run.
 
-For anything a deck thread runs, the tests in the deck's 32-bit build as well. A
-`linux/arm/v7` container on this machine is qemu-user, which has no io_uring: a 32-bit test
-that needs the ring is unproven until it runs on the emulator's machine or the unit, and the
-hand-over says so (inventory, decision 11).
+`test-deck` is the one way a test built for the deck runs: on xz-emu's 32-bit machine, taking
+one place of the `emulator` lease for a few seconds. It is run when asked, for anything a
+deck thread or the supervisor runs, never as part of `test` or the default build. Its kernel
+is the one `kernel.lock` names.
 
 ## How work reaches main
 
@@ -40,7 +42,8 @@ hand-over says so (inventory, decision 11).
    into another checkout's working tree.
 3. Hand the branch to the coordinator by message: what it holds, what ran with exit
    statuses, what did not run, what is unproven on the unit. The coordinator reviews, runs
-   the checks and merges; nobody else commits on `main`.
+   the checks and merges; nobody else commits on `main`. A branch that passes review and
+   the checks is merged without asking Colin (his word, 2026-11-22).
 4. Nothing is written in another project's tree, xzii's included. A change another project
    needs is asked of its owner by message.
 
