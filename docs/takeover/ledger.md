@@ -27,13 +27,11 @@ past what "Ran" says.
 | `package-no-format` `de22698d` | Orchestrator | the package spec without `format` | | |
 | `bench/jog-display-capture` `3442764a` | UI/Interaction | an earlier draft of main's `346e1284`, the jog display's records. What main lacks: the evidence write-up (240x240 artwork JPEGs rebuilt byte for byte from two stock track loads; a generated 561-byte artwork seen on the right deck's jog, which shows custom artwork, not a whole-LCD framebuffer) and `unit_capture/jog_display/probe.zig`, a bounded sender under the stock software that plays 148-byte frames to the jog driver | | committed unmerged on Colin's word |
 
-In zlktr-core, from xzii's positions, as corrected by core's session: the tags reader, the
-9P codec, CPace and the plan9port vectors are on core's `main`. The Serato decoders, the
-config codec (`c7773cd`), `ninep-machine` and `ninep-stat` are merged, with core's review
-and the desktop's specs, on core's branch `worktree-bridge-cse_01EgJTEEG3qtsJ7DBk8j4Qep` at
-`7d5f572`, which core's session has verified (every target; 97 of 97 in the deck's 32-bit
-build) and which fast-forwards from core's `main`. Core's `main` takes it on Colin's word in
-core's session. Until then zlktr-xz builds against a core without those pieces.
+In zlktr-core: core's `main` is at `bf5644d` (2026-11-22) and holds the tags reader, the 9P
+codec, CPace, the plan9port vectors, the Serato decoders, the config codec, `ninep-machine`
+and `ninep-stat`, its review of xzii, and the desktop's shared specs. Core merges a verified
+branch without waiting on Colin. zlktr-xz builds and passes against it (checked at
+`b195640`). xzii's parked `ninep-poc` builds against core's main as it stands.
 
 ## Tasks left active
 
