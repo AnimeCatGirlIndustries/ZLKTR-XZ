@@ -4,10 +4,13 @@
 //!
 //!   record      one read of a link's node: a reply, or the device's state
 //!   control_map which bytes of which reply are which control, and the decoder that reads them
+//!   touch       the touch controller's events as reports, and a report as a pixel of the panel
 pub const record = @import("record.zig");
 pub const control_map = @import("control_map.zig");
+pub const touch = @import("touch.zig");
 
 test {
     _ = record;
     _ = control_map;
+    _ = touch;
 }

@@ -1,0 +1,46 @@
+//! The deck program's own numbers: what the machine is where only this program reads it,
+//! and the choices this program makes. A number the supervisor reads too is the board's
+//! (src/board/) and is read from there, never written again here. Each value says where it
+//! is from; a choice says that it is one.
+//!
+//! It starts with what has moved from xzii and has a reader here, and grows as pieces move.
+
+/// The panel: its pixels (the stock device tree's LDB-WVGA mode; xzii deck/board.zig:89-91).
+pub const panel = struct {
+    pub const width = 800;
+    pub const height = 480;
+};
+
+/// The touch controller as the program reads it (xzii deck/board.zig:102-109).
+pub const touch = struct {
+    /// The name of the kernel's input device for it, as /sys/class/input/<node>/device/name
+    /// gives it: the kernel's tsc2007 driver's.
+    pub const name = "TSC2007 Touchscreen";
+
+    /// The line from the controller's raw 12-bit X and Y to the panel's pixels, on each
+    /// axis `pixel = at_zero + per_raw * raw`. Raw X runs from high at the left to low at
+    /// the right, raw Y from low at the top to high at the bottom.
+    ///
+    /// Our measurement, 2026-11-14, on one unit: the owner pressed the middle of five
+    /// places on the screen whose pixels were known, and the raw values read for each were
+    /// fitted; a fingertip on a place some tens of pixels wide, so good to about 8 pixels.
+    /// A fit with both raw axes in each pixel axis moves nothing by more than a pixel: no
+    /// rotation or shear. Under our kernel the raw values for the same places are the same.
+    /// The record is xzii's docs/components/bench/reference/touch-calibration-2026-11-14.json
+    /// (`fit`).
+    pub const x_at_zero: f32 = 799.3;
+    pub const x_per_raw: f32 = -0.20062;
+    pub const y_at_zero: f32 = -12.7;
+    pub const y_per_raw: f32 = 0.12107;
+
+    /// The greatest pressure the driver reports: the device tree's limit on the touch's
+    /// resistance (`ti,max-rt` of the touch controller's node in xz-linux's tree), which
+    /// the driver reports less the resistance it read. A report at it is a reading taken
+    /// with the plates already apart, not a press.
+    pub const pressure_max: u16 = 3300;
+
+    /// A choice: the points of a touch averaged into one. A finger held still spreads over
+    /// tens of pixels and the driver neither filters nor averages. A first value, to
+    /// measure (xzii deck/config.zig:215-217, `ui.touch_smoothing`).
+    pub const smoothing = 4;
+};
