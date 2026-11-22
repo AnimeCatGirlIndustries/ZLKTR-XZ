@@ -38,6 +38,39 @@ pub fn read(fd: i32, buf: []u8) Read {
     return if (failed(rc)) .{ .err = linux.errno(rc) } else .{ .bytes = buf[0..rc] };
 }
 
+pub const ReadFile = union(enum) {
+    /// All of the file, a part of the buffer.
+    whole: []u8,
+    /// The file holds more than the buffer: nothing of it is given, since a part taken for
+    /// the whole is worse than none.
+    too_long,
+    /// It could not be opened or read: the kernel's error.
+    err: linux.E,
+};
+
+/// Read the whole of the file at `path` into `buf`.
+pub fn readFile(path: [*:0]const u8, buf: []u8) ReadFile {
+    const opened = linux.openat(linux.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (failed(opened)) return .{ .err = linux.errno(opened) };
+    const fd: i32 = @intCast(opened);
+    defer close(fd);
+    var got: usize = 0;
+    while (true) {
+        // one byte more than the buffer is asked for at its end, to tell a file that fits
+        // from one that goes on
+        var more: [1]u8 = undefined;
+        const into: []u8 = if (got < buf.len) buf[got..] else &more;
+        switch (read(fd, into)) {
+            .err => |e| return .{ .err = e },
+            .bytes => |bytes| {
+                if (bytes.len == 0) return .{ .whole = buf[0..got] };
+                if (got == buf.len) return .too_long;
+                got += bytes.len;
+            },
+        }
+    }
+}
+
 pub const Write = union(enum) { wrote: usize, err: linux.E };
 
 /// Write `bytes` in one call: the count written, or the kernel's error.

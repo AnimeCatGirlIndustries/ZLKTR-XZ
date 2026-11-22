@@ -110,7 +110,7 @@ pub fn start(
             os.sched.nameThread(thread.spec.name);
             os.sched.pinToCpu(thread.spec.cpu) catch return thread.end(.affinity);
             if (setup) |f| f(ctx);
-            os.sched.setFifo(thread.spec.priority) catch return thread.end(.scheduler);
+            os.sched.setFifo(0, thread.spec.priority) catch return thread.end(.scheduler);
             thread.end(switch (body(ctx, thread)) {
                 .requested => .requested,
                 .failed => .body,

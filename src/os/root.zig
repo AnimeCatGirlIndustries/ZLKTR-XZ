@@ -5,13 +5,16 @@
 //! Nothing here imports a program's numbers: a core, a priority or a ring's size is an
 //! argument.
 //!
-//!   sys         open, close, ioctl, read, write, a shared mapping, the monotonic clock
+//!   sys         open, close, ioctl, read, write, a whole file read, a shared mapping, the
+//!               monotonic clock
 //!   ioctl       request numbers in the encoding ARM uses
 //!   uring       the one wait of a thread's io_uring
 //!   mount       a file system put in its place
 //!   process     a child started; a child that ended taken in
-//!   power       everything written out; the machine turned off
+//!   power       the machine turned off
 //!   signals     the handled signals as a descriptor
+//!   watchdog    the hardware watchdog: armed by its opening, kicked
+//!   net         a network interface's hardware address
 //!   uevent      the kernel's device events
 //!   sched       a thread's name, core and class; memory locked in place
 //!   futex       a word one thread sleeps on until another changes it
@@ -24,6 +27,8 @@ pub const mount = @import("mount.zig");
 pub const process = @import("process.zig");
 pub const power = @import("power.zig");
 pub const signals = @import("signals.zig");
+pub const watchdog = @import("watchdog.zig");
+pub const net = @import("net.zig");
 pub const uevent = @import("uevent.zig");
 pub const sched = @import("sched.zig");
 pub const futex = @import("futex.zig");
@@ -38,6 +43,8 @@ test {
     _ = process;
     _ = power;
     _ = signals;
+    _ = watchdog;
+    _ = net;
     _ = uevent;
     _ = sched;
     _ = futex;

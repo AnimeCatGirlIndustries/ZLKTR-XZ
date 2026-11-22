@@ -49,3 +49,24 @@ test "a page is locked" {
     try sched.lockRange(&page);
     _ = linux.munlock(&page, page.len);
 }
+
+test "a thread is put in the real-time class by its number, the caller's being 0" {
+    const Policy = struct {
+        fn of(tid: i32) u32 {
+            return @intCast(linux.syscall1(.sched_getscheduler, @as(u32, @bitCast(tid))) & 0xff);
+        }
+    };
+    const fifo = 1;
+    const before = Policy.of(0);
+    defer {
+        const param = linux.sched_param{ .priority = 0 };
+        _ = linux.sched_setscheduler(0, @bitCast(@as(u32, before)), &param);
+    }
+    try sched.setFifo(0, 1);
+    try testing.expectEqual(@as(u32, fifo), Policy.of(0));
+    // and by its own number, as another thread's would be given
+    try sched.setFifo(@intCast(linux.gettid()), 2);
+    try testing.expectEqual(@as(u32, fifo), Policy.of(linux.gettid()));
+    // a priority that is not one of the class's is refused
+    try testing.expectError(error.Scheduler, sched.setFifo(0, 0));
+}
