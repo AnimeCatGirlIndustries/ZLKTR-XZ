@@ -1,0 +1,70 @@
+# zlktr-xz: instructions for a session working here
+
+Our own software for the Pioneer DJ XDJ-XZ: the deck program, the supervisor and the
+recovery tools, each under `src/<program>/`. It takes over `../xzii`, which is wound down
+and kept as the read-only record. The move is a migration with a refactor: a piece moves
+here at a time, restructured as it arrives. What was found in xzii, the target layout, the
+decisions and the work streams are in [docs/takeover/inventory.md](docs/takeover/inventory.md).
+
+## The stack, to confirm before acting
+
+| Question | Claim | How to confirm |
+|---|---|---|
+| Who am I | one session among several; the coordinator is the session named `zlktr-xz` | `ListAgents` |
+| Repository and checkout | the main checkout is `/Volumes/PMD/Projects/zlktr-xz`, on `main`, and belongs to the coordinator; every other session works in its own worktree under `.claude/worktrees/` on a branch | `git rev-parse --show-toplevel --abbrev-ref HEAD` |
+| Language | Zig 0.17.1 (`~/.local/bin/zig`); Python through uv only | `zig version` |
+| Shared library | `../zlktr-core`, found by `zbuild/core.zig`: `-Dzlktr-core=PATH`, by default beside the main checkout | `zig build` |
+| Exclusive resources | none yet. The emulator and the unit, when a stream needs them, are leases of `xzii-services` (`xs lease`), as xzii's `AGENTS.md` describes | `xs lease status` |
+
+## Before a change is handed over
+
+```sh
+zig build fmt
+zig build            # everything and its tests compiled for the host and the deck
+zig build test
+```
+
+and, for anything a deck thread runs, the tests in the deck's 32-bit build (`zig build
+test-deck -fqemu`, or the test binary run in an `linux/arm/v7` container).
+
+## How work reaches main
+
+1. A stream's session works on a branch cut from `main`, in its own worktree.
+2. Stage by path. Never `git add -A` or `commit -a`, never `git stash pop`, never write
+   into another checkout's working tree.
+3. Hand the branch to the coordinator by message: what it holds, what ran with exit
+   statuses, what did not run, what is unproven on the unit. The coordinator reviews, runs
+   the checks and merges; nobody else commits on `main`.
+4. Nothing is written in another project's tree, xzii's included. A change another project
+   needs is asked of its owner by message.
+
+## How a piece moves from xzii
+
+- One piece at a time, small enough to review, with its tests. It is rewritten into the
+  layout of the inventory's section 9, not copied into xzii's.
+- **One consistent path through the project.** What only a test calls, every wrapper,
+  legacy code and second code path is never carried over (Colin, 2026-11-22). The
+  inventory's section 6 lists what is not moved. Code built ahead of its caller moves with
+  the change that calls it, not before.
+- What `zlktr-core` holds is imported, never brought over as a copy. A piece core is to
+  take moves there first, through core's session.
+- A finding of core's review (R1 to R30) that touches the piece is done as the piece moves;
+  the hand-over names which.
+- The engine (`engine/lane.zig`, `engine/machine.zig`; R15, R20, R23, R24) waits for Colin's
+  word.
+- A published number (an exit status, a counter's value, a stored enum's case) is retired,
+  never renumbered.
+- A name the inventory's section 7 lists as colliding takes its proposed name as it moves.
+
+## Never in a commit or a message
+
+The unit's Ethernet address or serial number, or any host's address. Anything taken from a
+deck's own software or storage. A model's name.
+
+## How a session talks and acts
+
+- Answer first. A blocker is one line: what blocks the step and what unblocks it.
+- What Colin has decided is not asked again, and is not reported back as his to decide.
+- A workaround is a reason to stop and ask Colin whether there is a direct way.
+- A fact is written in one place and linked from the others; documents say what is true now.
+- Scratch goes in the worktree's untracked `.tmp/`.
