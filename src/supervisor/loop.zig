@@ -1,0 +1,326 @@
+//! The loop, as a machine: what the supervisor decides at each turn. A turn is two
+//! decisions with the starts between them, and this file holds no effect of its own:
+//!
+//!   begin   given the time, the program's last beat and the children that exited: whether
+//!           the watchdog is kicked, what each exit means, and which processes are due
+//!   (whoever performs the turn starts what is due: `Supervised.launch`, then `ran`)
+//!   end     given the power switch: whether the stop begins or goes on, who is signalled,
+//!           and how long the loop may sleep
+//!
+//! The loop turns when a child exits, when the power switch's key moves, and when the clock
+//! says something is due.
+const std = @import("std");
+const backoff = @import("backoff.zig");
+const services = @import("services.zig");
+const wake = @import("wake.zig");
+const Plan = @import("plan.zig").Plan;
+const Stop = @import("stop.zig").Stop;
+const Watchdog = @import("watchdog.zig").Watchdog;
+
+const Supervised = services.Supervised;
+const Report = services.Report;
+
+/// The most processes a plan may have supervised.
+pub const max_supervised = 8;
+
+pub const Loop = struct {
+    items: [max_supervised]Supervised = undefined,
+    n: usize = 0,
+    watchdog: Watchdog,
+    stop: Stop = .running,
+    kick_period: u64,
+
+    /// The loop of a plan: its services and its program, none started yet.
+    pub fn init(plan: Plan) Loop {
+        var l: Loop = .{
+            .watchdog = .{ .timeout = plan.watchdog_timeout_s * backoff.s },
+            .kick_period = plan.kick_period_ms * backoff.ms,
+        };
+        for (plan.steps) |step| switch (step) {
+            .service, .program => |sv| {
+                l.items[l.n] = .{ .service = sv, .is_program = step == .program };
+                l.n += 1;
+            },
+            else => {},
+        };
+        return l;
+    }
+
+    pub const Begin = struct {
+        /// Kick the watchdog. False only when the running program's heartbeat has stalled.
+        kick: bool,
+        /// Which of `items` are to be started now.
+        due: [max_supervised]bool,
+    };
+
+    /// The first half of a turn. `beat` is the time of the program's heartbeat, when it has
+    /// one; `exits` are the children reaped since the last turn.
+    pub fn begin(l: *Loop, now: u64, beat: ?u64, exits: []const services.Exit, report: *Report) Begin {
+        if (beat) |at| l.watchdog.beat(at);
+        // while the program is being stopped its heartbeat means nothing; one that is not
+        // running has not hung
+        const kick = l.stop != .running or l.watchdog.shouldKick(l.programRunningSince(), now);
+        if (!kick) report.say("program heartbeat stalled: watchdog not kicked", .{});
+        const switching_off = l.stop != .running;
+        for (exits) |exit| {
+            for (l.items[0..l.n]) |*it| if (it.exited(exit, now, switching_off, report)) break;
+        }
+        var due: [max_supervised]bool = @splat(false);
+        // the machine switching off: what exits stays down, and nothing is started
+        if (!switching_off) for (l.items[0..l.n], 0..) |*it, i| {
+            // a run that goes on forgets its old exits
+            if (it.state == .running) it.policy.onHealthy(now);
+            due[i] = it.due(now);
+        };
+        return .{ .kick = kick, .due = due };
+    }
+
+    pub const End = struct {
+        action: Stop.Action,
+        /// What `pids[0..n_pids]` are sent, when the action signals: every running process
+        /// is asked to stop; the program alone is ended.
+        signal: ?services.Signal = null,
+        pids: [max_supervised]u32 = undefined,
+        n_pids: usize = 0,
+        /// The loop sleeps until then, unless a child or the power switch wakes it.
+        sleep_until: u64,
+    };
+
+    /// The second half of a turn, after what was due has been started. `switch_off` is the
+    /// power switch's level.
+    pub fn end(l: *Loop, now: u64, switch_off: bool, report: *Report) End {
+        var out: End = .{ .action = l.stop.step(l.stop == .running and switch_off, l.programRunning(), now), .sleep_until = 0 };
+        switch (out.action) {
+            .none => {},
+            .tell => {
+                report.say("the power switch is off: the program is told to stop", .{});
+                out.signal = .term;
+                for (l.items[0..l.n]) |*it| switch (it.state) {
+                    .running => |pid| {
+                        out.pids[out.n_pids] = pid;
+                        out.n_pids += 1;
+                    },
+                    // from here nothing restarts
+                    .pending, .held => it.state = .stopped,
+                    .stopped, .failed => {},
+                };
+            },
+            .end => {
+                report.say("the program did not exit in time: ended", .{});
+                out.signal = .kill;
+                for (l.items[0..l.n]) |it| if (it.is_program) switch (it.state) {
+                    .running => |pid| {
+                        out.pids[out.n_pids] = pid;
+                        out.n_pids += 1;
+                    },
+                    else => {},
+                };
+            },
+            .power_off => report.say("stopped: the kernel is asked to power off", .{}),
+        }
+        var next: ?u64 = l.stop.nextDue();
+        for (l.items[0..l.n]) |it| switch (it.state) {
+            .pending => |at| next = if (next) |n| @min(n, at) else at,
+            else => {},
+        };
+        out.sleep_until = wake.deadline(now, l.kick_period, &.{next});
+        return out;
+    }
+
+    /// When the program's present run was started; null when it is not running. The run the
+    /// watchdog's gate judges.
+    fn programRunningSince(l: *const Loop) ?u64 {
+        for (l.items[0..l.n]) |it| if (it.is_program and it.state == .running) return it.started;
+        return null;
+    }
+
+    fn programRunning(l: *const Loop) bool {
+        return l.programRunningSince() != null;
+    }
+};
+
+const testing = std.testing;
+const plans = @import("plan.zig");
+const s = backoff.s;
+const ms = backoff.ms;
+
+/// What the performer of a turn does between the two halves, with nothing found for any
+/// start and process numbers counted from 1.
+const Machine = struct {
+    loop: Loop,
+    report: Report = .{},
+    pids: u32 = 0,
+
+    fn turn(m: *Machine, now: u64, beat: ?u64, exits: []const services.Exit, switch_off: bool) struct { begin: Loop.Begin, end: Loop.End } {
+        m.report = .{};
+        const begun = m.loop.begin(now, beat, exits, &m.report);
+        var args: services.FileArgs = .{};
+        for (m.loop.items[0..m.loop.n], 0..) |*it, i| {
+            if (!begun.due[i]) continue;
+            switch (it.launch(.{}, &args, &m.report)) {
+                .held => {},
+                .start => {
+                    m.pids += 1;
+                    it.ran(m.pids, now);
+                },
+            }
+        }
+        return .{ .begin = begun, .end = m.loop.end(now, switch_off, &m.report) };
+    }
+
+    fn said(m: *const Machine, text: []const u8) bool {
+        for (0..m.report.n_lines) |i| if (std.mem.eql(u8, m.report.line(i), text)) return true;
+        return false;
+    }
+
+    fn pidOf(m: *const Machine, name: []const u8) u32 {
+        for (m.loop.items[0..m.loop.n]) |it| if (std.mem.eql(u8, it.service.name, name)) return it.state.running;
+        unreachable;
+    }
+};
+
+test "every plan's processes fit, the program marked; the first turn starts them all and kicks" {
+    for (std.enums.values(plans.Kind)) |kind| {
+        var m: Machine = .{ .loop = .init(plans.of(kind, false)) };
+        const expected: usize = switch (kind) {
+            .release => 3,
+            .utility => 5,
+            .recovery => 4,
+        };
+        try testing.expectEqual(expected, m.loop.n);
+        const t = m.turn(100 * s, null, &.{}, false);
+        try testing.expect(t.begin.kick);
+        for (m.loop.items[0..m.loop.n], 0..) |it, i| {
+            try testing.expect(t.begin.due[i]);
+            try testing.expect(it.state == .running);
+            try testing.expectEqual(std.mem.eql(u8, it.service.name, "deck"), it.is_program);
+        }
+        try testing.expectEqual(Stop.Action.none, t.end.action);
+        // nothing is due by the clock: one kick period
+        try testing.expectEqual(@as(u64, 102 * s), t.end.sleep_until);
+        // and at the next turn nothing is due at all
+        const again = m.turn(102 * s, null, &.{}, false);
+        for (0..m.loop.n) |i| try testing.expect(!again.begin.due[i]);
+    }
+}
+
+test "the watchdog is kicked while the running program beats, not when its heartbeat stalls, and again once it is not running" {
+    var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    const t0: u64 = 500 * s;
+    _ = m.turn(t0, null, &.{}, false);
+    try testing.expect(m.turn(t0 + 9 * s, null, &.{}, false).begin.kick); // its grace
+    const stalled = m.turn(t0 + 11 * s, null, &.{}, false);
+    try testing.expect(!stalled.begin.kick);
+    try testing.expect(m.said("program heartbeat stalled: watchdog not kicked"));
+    try testing.expect(m.turn(t0 + 12 * s, t0 + 12 * s, &.{}, false).begin.kick); // it beat
+    try testing.expect(!m.turn(t0 + 23 * s, t0 + 12 * s, &.{}, false).begin.kick);
+    // it exits: waiting to be restarted is no hang. The gate is asked before the exit is
+    // taken in, so the kicks go on from the turn after
+    _ = m.turn(t0 + 24 * s, t0 + 12 * s, &.{.{ .pid = m.pidOf("deck"), .how = .{ .exited = 1 } }}, false);
+    try testing.expect(m.said("deck failed; restart in 500 ms"));
+    try testing.expect(m.turn(t0 + 24 * s + 100 * ms, t0 + 12 * s, &.{}, false).begin.kick);
+}
+
+test "a process that exited is started again when its delay is over, and the loop sleeps until then" {
+    var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    const t0: u64 = 1000 * s;
+    _ = m.turn(t0, null, &.{}, false);
+    const exit = m.turn(t0 + 1 * s, t0 + 1 * s, &.{.{ .pid = m.pidOf("udhcpc"), .how = .{ .exited = 1 } }}, false);
+    try testing.expect(m.said("udhcpc exited with status 1"));
+    try testing.expectEqual(@as(u64, t0 + 1 * s + 500 * ms), exit.end.sleep_until);
+    const early = m.turn(t0 + 1 * s + 100 * ms, t0 + 1 * s, &.{}, false);
+    try testing.expect(!early.begin.due[0]);
+    const due = m.turn(t0 + 1 * s + 500 * ms, t0 + 1 * s, &.{}, false);
+    try testing.expect(due.begin.due[0]);
+    try testing.expect(m.loop.items[0].state == .running);
+    try testing.expectEqual(@as(u64, t0 + 3 * s + 500 * ms), due.end.sleep_until);
+}
+
+test "the power switch off: every running process is told once, the program's exit is the power-off, and nothing is started again" {
+    var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    const t0: u64 = 1000 * s;
+    _ = m.turn(t0, null, &.{}, false);
+    const deck = m.pidOf("deck");
+    const told = m.turn(t0 + 5 * s, t0 + 5 * s, &.{}, true);
+    try testing.expectEqual(Stop.Action.tell, told.end.action);
+    try testing.expectEqual(@as(?services.Signal, .term), told.end.signal);
+    try testing.expectEqual(@as(usize, 3), told.end.n_pids);
+    try testing.expect(m.said("the power switch is off: the program is told to stop"));
+    // the stop's deadline is what the loop next waits for by the clock, inside a kick period
+    try testing.expectEqual(@as(u64, t0 + 7 * s), told.end.sleep_until);
+    // a service exits meanwhile: it stays down, and the heartbeat no longer gates the kick
+    const waiting = m.turn(t0 + 6 * s, t0 + 5 * s, &.{.{ .pid = m.pidOf("udhcpc"), .how = .{ .exited = 0 } }}, true);
+    try testing.expectEqual(Stop.Action.none, waiting.end.action);
+    try testing.expect(waiting.end.signal == null);
+    try testing.expect(m.loop.items[0].state == .stopped);
+    for (0..m.loop.n) |i| try testing.expect(!waiting.begin.due[i]);
+    // long past the heartbeat's limit, and still kicked
+    try testing.expect(m.turn(t0 + 16 * s, t0 + 5 * s, &.{}, true).begin.kick);
+    // the program exits: the power-off
+    var n: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    _ = n.turn(t0, null, &.{}, false);
+    _ = n.turn(t0 + 5 * s, t0 + 5 * s, &.{}, true);
+    const off = n.turn(t0 + 8 * s, t0 + 5 * s, &.{.{ .pid = deck, .how = .{ .exited = 0 } }}, false);
+    try testing.expectEqual(Stop.Action.power_off, off.end.action);
+    try testing.expect(n.said("deck exited with status 0"));
+    try testing.expect(n.said("stopped: the kernel is asked to power off"));
+    try testing.expect(off.end.signal == null);
+    for (0..n.loop.n) |i| try testing.expect(!off.begin.due[i]);
+}
+
+test "a program that does not exit is ended at the deadline, it alone, and the watchdog is kicked to the end" {
+    var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    const t0: u64 = 1000 * s;
+    _ = m.turn(t0, null, &.{}, false);
+    const deck = m.pidOf("deck");
+    _ = m.turn(t0 + 1 * s, t0 + 1 * s, &.{}, true);
+    // no beat since the switch: the stop does not wait on the heartbeat
+    const late = m.turn(t0 + 12 * s, t0 + 1 * s, &.{}, true);
+    try testing.expect(late.begin.kick);
+    try testing.expectEqual(Stop.Action.none, late.end.action);
+    const ended = m.turn(t0 + 13 * s, t0 + 1 * s, &.{}, true);
+    try testing.expectEqual(Stop.Action.end, ended.end.action);
+    try testing.expectEqual(@as(?services.Signal, .kill), ended.end.signal);
+    try testing.expectEqual(@as(usize, 1), ended.end.n_pids);
+    try testing.expectEqual(deck, ended.end.pids[0]);
+    try testing.expect(m.said("the program did not exit in time: ended"));
+    // and the power-off does not wait for it for ever
+    try testing.expectEqual(@as(u64, t0 + 14 * s), ended.end.sleep_until);
+    try testing.expectEqual(Stop.Action.power_off, m.turn(t0 + 14 * s, t0 + 1 * s, &.{}, true).end.action);
+}
+
+test "with the power switch on nothing is signalled and nothing stops" {
+    var m: Machine = .{ .loop = .init(plans.of(.utility, true)) };
+    for (0..5) |i| {
+        const t = m.turn((100 + 2 * i) * s, (100 + 2 * i) * s, &.{}, false);
+        try testing.expectEqual(Stop.Action.none, t.end.action);
+        try testing.expect(t.end.signal == null and t.begin.kick);
+    }
+    try testing.expectEqual(@as(usize, 0), m.report.n_lines);
+}
+
+test "recovery has no program: the switch is the power-off at once, and the watchdog is always kicked" {
+    var m: Machine = .{ .loop = .init(plans.of(.recovery, false)) };
+    try testing.expect(m.turn(100 * s, null, &.{}, false).begin.kick);
+    try testing.expect(m.turn(10_000 * s, null, &.{}, false).begin.kick);
+    try testing.expectEqual(Stop.Action.power_off, m.turn(10_002 * s, null, &.{}, true).end.action);
+}
+
+test "the program given up shows the diagnostic, and the machine stays up: the watchdog is kicked" {
+    var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    var at: u64 = 1000 * s;
+    _ = m.turn(at, null, &.{}, false);
+    var shown = false;
+    for (0..5) |_| {
+        _ = m.turn(at, at, &.{.{ .pid = m.pidOf("deck"), .how = .{ .killed = 11 } }}, false);
+        if (m.report.diagnostic()) |text| {
+            try testing.expectEqualStrings("deck failed repeatedly", text);
+            shown = true;
+            break;
+        }
+        at += 9 * s;
+        _ = m.turn(at, at, &.{}, false);
+    }
+    try testing.expect(shown);
+    try testing.expect(m.turn(at + 3600 * s, null, &.{}, false).begin.kick);
+}

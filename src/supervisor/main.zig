@@ -12,6 +12,8 @@
 //!   identity    the unit's Ethernet address and serial number, from the loader's environment
 //!   irq         the audio interrupt and its thread, by name
 //!   plan        the duties as data: each plan's list of steps, and the loop's numbers
+//!   services    a supervised process as a machine: when it is started, what its exit means
+//!   loop        a turn of the loop as two decisions: the kick, the exits, the stop, the sleep
 pub const backoff = @import("backoff.zig");
 pub const watchdog = @import("watchdog.zig");
 pub const wake = @import("wake.zig");
@@ -20,6 +22,8 @@ pub const cmdline = @import("cmdline.zig");
 pub const identity = @import("identity.zig");
 pub const irq = @import("irq.zig");
 pub const plan = @import("plan.zig");
+pub const services = @import("services.zig");
+pub const loop = @import("loop.zig");
 
 pub fn main() void {}
 
@@ -32,4 +36,6 @@ test {
     _ = identity;
     _ = irq;
     _ = plan;
+    _ = services;
+    _ = loop;
 }
