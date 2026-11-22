@@ -3,14 +3,20 @@
 //! the board's (`board.links`); what was left in xzii is in NOT-MOVED.md.
 //!
 //!   record      one read of a link's node: a reply, or the device's state
+//!   Reader      the reading of a node: each read a record, and what is counted of them
+//!   Link        a node owned: opened, read through its reader, closed; the outputs call
 //!   control_map which bytes of which reply are which control, and the decoder that reads them
 //!   touch       the touch controller's events as reports, and a report as a pixel of the panel
 pub const record = @import("record.zig");
+pub const Reader = @import("Reader.zig");
+pub const Link = @import("Link.zig");
 pub const control_map = @import("control_map.zig");
 pub const touch = @import("touch.zig");
 
 test {
     _ = record;
+    _ = Reader;
+    _ = Link;
     _ = control_map;
     _ = touch;
 }
