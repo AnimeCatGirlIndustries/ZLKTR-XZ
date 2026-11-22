@@ -9,8 +9,9 @@
 //! emulator project's command, which takes a place of the emulator's lease itself; `--wait`
 //! is how long it may queue for one, 0 to be refused at once.
 //!
-//! It passes only when the console says every NAME ended with status 0, that all were run,
-//! and that the machine was then powered off, having started once. Everything else is a
+//! It passes only when the console says every NAME ended with status 0 and that all were
+//! run, having started once, and the machine itself then says its power is off (asked over
+//! its monitor, the run directory's `qmp` socket). Everything else is a
 //! failure, never a pass and never a skip: a lease refused (exit status 75, with the
 //! holders' line), a machine that did not start, a kernel panic, a machine that reset and
 //! started again, the time limit, a binary with no result or another status, a machine left
@@ -40,13 +41,9 @@ const mark = "zlktr-test: ";
 const limit_seconds = 300;
 /// How long the emulator's command may take to start the machine once it has its place.
 const start_seconds = 60;
-/// How long the machine may take from the init's last line to its power going.
-const off_seconds = 10;
-
-/// The last thing the kernel says before the power goes: the link driver's line as it hands
-/// the power controller its last frame. The words are the kernel project's (xz-linux); they
-/// change on both sides together.
-const powered_off = "power-off: the last frame is going to the power controller";
+/// How long the machine may take from the init's last line to its power going: the guest's
+/// own way from one to the other can be seconds on a busy host.
+const off_seconds = 30;
 
 /// The lease's refusal (sysexits' EX_TEMPFAIL), passed on as this program's own status.
 const refused_status = 75;
@@ -187,13 +184,20 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // until the init's last line, and then until the power goes
     var console: []const u8 = "";
     var done_at: ?Io.Timestamp = null;
-    const outcome: enum { off, left_on, panic, reset, limit, gone } = while (true) {
+    const monitor = try std.fs.path.join(arena, &.{ run_dir, "qmp" });
+    const outcome: enum { off, left_on, no_monitor, panic, reset, limit, gone } = while (true) {
         console = readConsole(arena, io, console_path);
         if (std.mem.indexOf(u8, console, "Kernel panic") != null) break .panic;
         // the init says `start` once a start of the machine: twice is a machine that reset
         if (std.mem.count(u8, console, "\n" ++ mark ++ "start\n") > 1) break .reset;
-        if (std.mem.indexOf(u8, console, "\n" ++ mark ++ "done\n")) |done| {
-            if (std.mem.indexOfPos(u8, console, done, powered_off) != null) break .off;
+        if (std.mem.indexOf(u8, console, "\n" ++ mark ++ "done\n") != null) {
+            // the tests are done: the machine is asked whether its power controller has taken
+            // the supply, which is the one thing its `shutdown` means
+            const status = Qmp.ask(arena, io, monitor, Qmp.Status, "{\"execute\":\"query-status\"}") catch |e| {
+                try say.print("test-deck: the machine's monitor could not be asked whether the power is off ({t})\n", .{e});
+                break .no_monitor;
+            };
+            if (std.mem.eql(u8, status.status, "shutdown")) break .off;
             if (done_at == null) done_at = Io.Timestamp.now(io, .awake);
             if (done_at.?.untilNow(io, .awake).nanoseconds > off_seconds * std.time.ns_per_s) break .left_on;
         }
@@ -207,7 +211,16 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     passed = outcome == .off;
     switch (outcome) {
         .off => {},
-        .left_on => try say.print("test-deck: the tests were done and the machine was not powered off within {d} s\n", .{off_seconds}),
+        .left_on => {
+            // why: whether the kernel's last frame ever reached the power controller
+            const frames = Qmp.ask(arena, io, monitor, i64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/mcu-power\",\"property\":\"last-frames\"}}") catch -1;
+            try say.print("test-deck: the tests were done and the machine was not powered off within {d} s: {s}\n", .{ off_seconds, switch (frames) {
+                -1 => "and its monitor does not say how many last frames the power controller got",
+                0 => "the power controller got no last frame (the kernel was not asked to power off, or did not get that far)",
+                else => "the power controller got the last frame and kept the supply (its switch read on)",
+            } });
+        },
+        .no_monitor => {},
         .panic => try say.print("test-deck: the kernel panicked\n", .{}),
         .reset => try say.print("test-deck: the machine reset and started again\n", .{}),
         .limit => try say.print("test-deck: not done after {d} s\n", .{limit_seconds}),
@@ -228,6 +241,45 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     try say.print("test-deck: the console's log is {s}\n", .{console_path});
     return 1;
 }
+
+/// The machine's monitor: QEMU's own protocol on the run directory's `qmp` socket, the
+/// emulator project's interface for what the machine says of itself. It takes one client at
+/// a time, so each question is a connection of its own: the greeting, the capabilities, the
+/// command, its answer.
+const Qmp = struct {
+    /// `query-status`: `shutdown` once the power controller has taken the supply. Nothing
+    /// else on this machine raises a shutdown.
+    const Status = struct { status: []const u8 };
+
+    fn ask(arena: std.mem.Allocator, io: Io, socket: []const u8, comptime Answer: type, command: []const u8) !Answer {
+        const address = try Io.net.UnixAddress.init(socket);
+        const stream = try address.connect(io);
+        defer stream.close(io);
+        var in: [4096]u8 = undefined;
+        var out: [256]u8 = undefined;
+        var reader = stream.reader(io, &in);
+        var writer = stream.writer(io, &out);
+        _ = try reader.interface.takeDelimiterInclusive('\n');
+        try writer.interface.writeAll("{\"execute\":\"qmp_capabilities\"}\n");
+        try writer.interface.flush();
+        _ = try answer(&reader.interface);
+        try writer.interface.writeAll(command);
+        try writer.interface.writeAll("\n");
+        try writer.interface.flush();
+        const line = try arena.dupe(u8, try answer(&reader.interface));
+        const parsed = try std.json.parseFromSliceLeaky(struct { @"return": Answer }, arena, line, .{ .ignore_unknown_fields = true });
+        return parsed.@"return";
+    }
+
+    /// The next line that answers a command: what the machine says unasked (an event) is
+    /// passed over.
+    fn answer(reader: *std.Io.Reader) ![]const u8 {
+        while (true) {
+            const line = try reader.takeDelimiterInclusive('\n');
+            if (std.mem.indexOf(u8, line, "\"event\"") == null) return line;
+        }
+    }
+};
 
 /// The machine's process, waited for on a thread of its own so that the run can watch the
 /// console and the clock meanwhile.
