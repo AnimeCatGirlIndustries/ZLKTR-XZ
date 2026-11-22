@@ -268,7 +268,7 @@ One thing under several names, or one name for several things:
 | Name | Problem | Proposed |
 |---|---|---|
 | the I/O thread | `deck-io` in the spec, "UI thread", "I/O thread", `Ui.zig`; no thread name is ever set | one name, set as the thread's own |
-| `Ring` | `platform/Ring.zig` is io_uring; core's `rt.Ring` is the queue, which here is `Mailbox.Spsc` | `Uring` |
+| `Ring` | `platform/Ring.zig` is io_uring; core's `rt.Ring` is the queue, which here is `Mailbox.Spsc` | done: no wrapper type; callers use `std.os.linux.IoUring`, and `os/uring.zig` holds the one wait |
 | `panel` | the LCD (`board.panel_hz`, display-probe) and the control surface (`input/panel.zig`, `runtime/Panel.zig`, `panel_probe`) | `links` for the surface |
 | `link` | Ableton Link, the MCU links, the audio links | qualify each |
 | `Disk` | `stream/disk.zig` (the machine) and `runtime/Disk.zig` (the thread) | machine and thread named as such |
@@ -375,9 +375,10 @@ answers the same need.
 ```
 build.zig  build.zig.zon        zlktr_core found as xzii's ninep-server does it, below
 src/
+  os/                           built: sys, ioctl, uring (one wait over std's IoUring), sched, signals,
+                                uevent, log, heartbeat. Its own module, for the deck and the supervisor
   deck/                         the program
     main.zig  Options.zig  config.zig  board.zig
-    os/        sys, ioctl, Uring, sched, signals, uevent, log, heartbeat   imports nothing above it
     app/       start, stop, Exit, Arena, Thread (the frame), stats
     threads/   deck/  timing/  disk/  io/  Loan.zig
     engine/    control, machine, lane, engine, sizes, track
@@ -436,6 +437,8 @@ Dependency direction: core, then `os`, then `arena` and `codec`, then `reader`, 
 | 7 | Names shared with other projects: `XZII/` on a drive, `xzii.image=`, `XZII_*` | Keep until each owner agrees a change; core O9 is already yours |
 | 8 | Whether the supervisor is in this repository | Yes, as a second program: it shares the `/run/deck.*` contract and the e2e |
 | 9 | Which docs come over: the rule book and specs as they are, or rewritten against the new layout | Carry the rule book; specs move with their code, cut to what is built |
+| 11 | Where the deck's 32-bit tests run. An `arm/v7` container on the development machine is qemu-user, with no io_uring, and xzii's skip-if-no-ring guards are not carried | Open. Stream B recommends the emulator's machine as `test-deck`'s one way, under the emulator lease; until it exists, a 32-bit test that needs the ring is reported unproven |
+| 12 | Whether the programs run anywhere but Linux | **Decided, Colin, 2026-11-22 (in stream B's session, relayed): Linux only.** xzii's `is_linux` branches and the guards that skip a test are not carried; the build's host target is Linux on the native processor, and on a Mac the tests run in a Linux container |
 | 10 | Already waiting on you in xzii and core, and blocking structure here: deck kinds D1 to D7; the container (core O10); a `u32` for hot frames (O33); runtime D3 to D13; fonts | |
 
 ## 11. Work streams for the development sessions
