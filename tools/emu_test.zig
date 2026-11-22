@@ -1,8 +1,7 @@
 //! Runs the deck's test binaries on the emulator's machine (zig build test-deck) and says
 //! whether every one passed. The one way a test built for the deck is run.
 //!
-//!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --initramfs FILE --report FILE
-//!            --wait SECONDS NAME...
+//!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --initramfs FILE --wait SECONDS NAME...
 //!
 //! It boots the kernel kernel.lock names, with the emulator's device tree from the same
 //! build, on the test initramfs (tools/initramfs.zig), whose init (tests/emulator/init.zig)
@@ -10,12 +9,16 @@
 //! emulator project's command, which takes a place of the emulator's lease itself; `--wait`
 //! is how long it may queue for one, 0 to be refused at once.
 //!
-//! It passes only when the console says every NAME ended with status 0 and that all were
-//! run. Everything else is a failure, never a pass and never a skip: a lease refused (exit
-//! status 75, with the holders' line), a machine that did not start, a kernel panic, the
-//! time limit, a binary with no result or another status. The machine is stopped on every
-//! way out. A failure keeps the run directory and names its console log; `--report` is
-//! written at every run.
+//! It passes only when the console says every NAME ended with status 0, that all were run,
+//! and that the machine was then powered off, having started once. Everything else is a
+//! failure, never a pass and never a skip: a lease refused (exit status 75, with the
+//! holders' line), a machine that did not start, a kernel panic, a machine that reset and
+//! started again, the time limit, a binary with no result or another status, a machine left
+//! on. The machine is stopped on every way out.
+//!
+//! A pass is one line: what ran, how long the lease and the machine took, on which kernel
+//! and which emulator. A failure says what failed with what the console held, keeps the run
+//! directory and names its console log.
 const std = @import("std");
 const Io = std.Io;
 
@@ -37,6 +40,13 @@ const mark = "zlktr-test: ";
 const limit_seconds = 300;
 /// How long the emulator's command may take to start the machine once it has its place.
 const start_seconds = 60;
+/// How long the machine may take from the init's last line to its power going.
+const off_seconds = 10;
+
+/// The last thing the kernel says before the power goes: the link driver's line as it hands
+/// the power controller its last frame. The words are the kernel project's (xz-linux); they
+/// change on both sides together.
+const powered_off = "power-off: the last frame is going to the power controller";
 
 /// The lease's refusal (sysexits' EX_TEMPFAIL), passed on as this program's own status.
 const refused_status = 75;
@@ -46,7 +56,6 @@ const Args = struct {
     xzk: []const u8 = "",
     xz_emu: []const u8 = "",
     initramfs: []const u8 = "",
-    report: []const u8 = "",
     wait: u32 = 0,
     names: []const []const u8 = &.{},
 };
@@ -55,20 +64,30 @@ pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const io = init.io;
     const args = try parse(arena, try init.minimal.args.toSlice(arena));
-    const cwd = Io.Dir.cwd();
-
     var report: std.Io.Writer.Allocating = .init(arena);
     const say = &report.writer;
-    const status = run(arena, io, args, say) catch |e| failed: {
+    var facts: Facts = .{};
+    const status = run(arena, io, args, &facts, say) catch |e| failed: {
         try say.print("test-deck: {t}\n", .{e});
         break :failed 1;
     };
-    try cwd.writeFile(io, .{ .sub_path = args.report, .data = report.written() });
-    if (status != 0) std.debug.print("{s}", .{report.written()});
+    if (status == 0) {
+        std.debug.print("test-deck: {d} test binaries passed on the emulator's machine in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s})\n", .{ args.names.len, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], variant, facts.emulator });
+    } else {
+        std.debug.print("{s}", .{report.written()});
+    }
     return status;
 }
 
-fn run(arena: std.mem.Allocator, io: Io, args: Args, say: *std.Io.Writer) !u8 {
+/// What a run found out of itself on the way, for the line a pass is.
+const Facts = struct {
+    kernel: []const u8 = "",
+    emulator: []const u8 = "",
+    lease_wait_ms: i96 = 0,
+    machine_ms: i96 = 0,
+};
+
+fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io.Writer) !u8 {
     const cwd = Io.Dir.cwd();
 
     // the kernel: the build kernel.lock names, found and checked by the kernel project's command
@@ -90,6 +109,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, say: *std.Io.Writer) !u8 {
         try say.print("test-deck: kernel.lock says commit {s}; the build {s} was made from {s}\n", .{ lock_commit, key, built_from });
         return 1;
     }
+    facts.kernel = key;
     try say.print("kernel {s} ({s})\n", .{ key, variant });
 
     // the run directory, under a short path: the machine's sockets are named inside it, and a
@@ -160,25 +180,36 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, say: *std.Io.Writer) !u8 {
         try io.sleep(.fromMilliseconds(100), .awake);
     }
     const started = Io.Timestamp.now(io, .awake);
-    try say.print("lease wait {d} ms\n", .{@divTrunc(asked.durationTo(started).nanoseconds, std.time.ns_per_ms)});
-    try say.print("emulator build {s}\n", .{try qemuBuild(arena, io, run_dir)});
+    facts.lease_wait_ms = @divTrunc(asked.durationTo(started).nanoseconds, std.time.ns_per_ms);
+    facts.emulator = try qemuBuild(arena, io, run_dir);
+    try say.print("lease wait {d} ms\nemulator build {s}\n", .{ facts.lease_wait_ms, facts.emulator });
 
-    // until the init's last line
+    // until the init's last line, and then until the power goes
     var console: []const u8 = "";
-    const outcome: enum { done, panic, limit, gone } = while (true) {
+    var done_at: ?Io.Timestamp = null;
+    const outcome: enum { off, left_on, panic, reset, limit, gone } = while (true) {
         console = readConsole(arena, io, console_path);
-        if (std.mem.indexOf(u8, console, "\n" ++ mark ++ "done\n") != null) break .done;
         if (std.mem.indexOf(u8, console, "Kernel panic") != null) break .panic;
+        // the init says `start` once a start of the machine: twice is a machine that reset
+        if (std.mem.count(u8, console, "\n" ++ mark ++ "start\n") > 1) break .reset;
+        if (std.mem.indexOf(u8, console, "\n" ++ mark ++ "done\n")) |done| {
+            if (std.mem.indexOfPos(u8, console, done, powered_off) != null) break .off;
+            if (done_at == null) done_at = Io.Timestamp.now(io, .awake);
+            if (done_at.?.untilNow(io, .awake).nanoseconds > off_seconds * std.time.ns_per_s) break .left_on;
+        }
         if (waiter.gone.load(.acquire)) break .gone;
         if (started.untilNow(io, .awake).nanoseconds > limit_seconds * std.time.ns_per_s) break .limit;
-        try io.sleep(.fromMilliseconds(100), .awake);
+        try io.sleep(.fromMilliseconds(50), .awake);
     };
-    try say.print("machine ran {d} ms\n", .{@divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms)});
+    facts.machine_ms = @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
+    try say.print("machine ran {d} ms\n", .{facts.machine_ms});
 
-    passed = outcome == .done;
+    passed = outcome == .off;
     switch (outcome) {
-        .done => {},
+        .off => {},
+        .left_on => try say.print("test-deck: the tests were done and the machine was not powered off within {d} s\n", .{off_seconds}),
         .panic => try say.print("test-deck: the kernel panicked\n", .{}),
+        .reset => try say.print("test-deck: the machine reset and started again\n", .{}),
         .limit => try say.print("test-deck: not done after {d} s\n", .{limit_seconds}),
         .gone => try say.print("test-deck: the machine stopped before the tests were done\n", .{}),
     }
@@ -322,14 +353,12 @@ fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.xz_emu = value;
         } else if (std.mem.eql(u8, arg, "--initramfs")) {
             args.initramfs = value;
-        } else if (std.mem.eql(u8, arg, "--report")) {
-            args.report = value;
         } else if (std.mem.eql(u8, arg, "--wait")) {
             args.wait = try std.fmt.parseInt(u32, value, 10);
         } else return error.Usage;
     }
     args.names = names.items;
-    if (args.lock.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.initramfs.len == 0 or args.report.len == 0 or args.names.len == 0) return error.Usage;
+    if (args.lock.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.initramfs.len == 0 or args.names.len == 0) return error.Usage;
     return args;
 }
 

@@ -18,10 +18,11 @@
 //!   zig build test            pure and system, on the host's processor: the everyday check
 //!   zig build test-pure       the tests that need nothing of the kernel
 //!   zig build test-system     the tests that call the kernel
-//!   zig build test-deck       every test, built for the deck (32-bit), on the emulator's
-//!                             machine: only when asked for. It takes a place of the
+//!   zig build test-deck       every test, the machine tests with them, built for the deck
+//!                             (32-bit), on the emulator's machine: only when asked for,
+//!                             and run every time it is asked. It takes a place of the
 //!                             emulator's lease (-Demulator-wait=SECONDS to queue for one)
-//!                             and says what it did in .zig-cache/test-deck-report.txt
+//!                             and says what it did in one line
 //!
 //! A host suite runs in the test container (zbuild/container.zig) and needs Docker. Neither
 //! `zig build` nor `zig build test` starts the emulator.
@@ -88,11 +89,12 @@ pub fn build(b: *std.Build) void {
     }
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
-    const host_tests = tests.compile(b, .{ .os = host_os, .deck = host_library, .supervisor = host_supervisor.root_module }, filters);
+    const host_tests = tests.compile(b, .{ .os = host_os, .deck = host_library, .supervisor = host_supervisor.root_module }, filters, .host);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
     const all_compile = b.step("test-compile", "Compile the pure and the system tests for the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
-        const of_kind = ofKind(b, kind, &host_tests);
+        if (!kind.onHost()) continue;
+        const of_kind = ofKind(b, kind, host_tests);
         const suite = b.step(b.fmt("test-{t}", .{kind}), b.fmt("Run the {t} tests on the host's processor", .{kind}));
         const suite_compile = b.step(b.fmt("test-{t}-compile", .{kind}), b.fmt("Compile the {t} tests for the host's processor", .{kind}));
         suite.dependOn(&container.run(b, host, of_kind).step);
@@ -110,10 +112,10 @@ pub fn build(b: *std.Build) void {
 
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (0: refused at once when none is free)") orelse 0;
-    const deck_tests = tests.compile(b, .{ .os = deck_os, .deck = deck_library, .supervisor = deck_supervisor.root_module }, filters);
+    const deck_tests = tests.compile(b, .{ .os = deck_os, .deck = deck_library, .supervisor = deck_supervisor.root_module }, filters, .deck);
     const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
-    emulator.suite(b, deck_os, &deck_tests, emulator_wait, on_deck, on_deck_compile);
+    emulator.suite(b, deck_os, ofKind(b, null, deck_tests), emulator_wait, on_deck, on_deck_compile);
     check.dependOn(on_deck_compile);
 
     // ---- format
@@ -126,11 +128,11 @@ pub fn build(b: *std.Build) void {
     b.default_step.dependOn(check);
 }
 
-/// The test binaries of one kind, from one target's.
-fn ofKind(b: *std.Build, kind: tests.Kind, compiled: []const *std.Build.Step.Compile) []const *std.Build.Step.Compile {
+/// The test binaries of one kind, or of every kind, from one target's.
+fn ofKind(b: *std.Build, kind: ?tests.Kind, compiled: []const tests.Compiled) []const *std.Build.Step.Compile {
     var chosen: std.ArrayList(*std.Build.Step.Compile) = .empty;
-    for (tests.specs, compiled) |spec, t| {
-        if (spec.kind == kind) chosen.append(b.allocator, t) catch @panic("OOM");
+    for (compiled) |c| {
+        if (kind == null or c.spec.kind == kind.?) chosen.append(b.allocator, c.binary) catch @panic("OOM");
     }
     return chosen.items;
 }
