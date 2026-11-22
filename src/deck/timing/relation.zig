@@ -151,7 +151,12 @@ pub fn Relation(comptime shape: Shape) type {
 
 const testing = std.testing;
 
-const TestRelation = Relation(.{ .streams = 2, .clock_window = 2048, .clock_lock_edges = 64, .clock_reject_ns = 500_000 });
+/// A shape for a test of the relation: the fit's four numbers, and the rest as any deck's.
+fn testShape(streams: usize, window: usize) Shape {
+    return .{ .streams = streams, .clock_window = window, .clock_lock_edges = 64, .clock_reject_ns = 500_000, .midi_ports = 1, .tempo_default = 120_000_000, .quantum_default = 4, .quantum_max = 16 };
+}
+
+const TestRelation = Relation(testShape(2, 2048));
 
 /// A stream of the unit's kind: 44,100.4 frames a second by the host clock, a period of
 /// 128 frames, each edge stamped up to 100 us late by a fixed sequence.
@@ -251,7 +256,7 @@ test "an edge stamped a period late is left out; a line every edge is off is beg
 
 test "the unit's own edges: none left out, the unit's rate, each next edge on the line" {
     const unit = @import("unit_edges.zig");
-    var r: Relation(.{ .streams = 1, .clock_window = 512, .clock_lock_edges = 64, .clock_reject_ns = 500_000 }) = .{};
+    var r: Relation(testShape(1, 512)) = .{};
     var edge: Edge = .{ .frames = unit.first_frames, .ns = unit.first_ns };
     try testing.expectEqual(Outcome.restarted, r.update(0, 1, edge));
     var worst_ns: u64 = 0;
