@@ -35,6 +35,10 @@ one place of the `emulator` lease for a few seconds. It is run when asked, for a
 deck thread or the supervisor runs, never as part of `test` or the default build. Its kernel
 is the one `kernel.lock` names.
 
+The lease has two places and other projects use them, sometimes for hours. A start that
+finds both taken is refused (status 75, the holders named); `-Demulator-wait=SECONDS` waits
+for a place instead.
+
 ## How work reaches main
 
 1. A stream's session works on a branch cut from `main`, in its own worktree.
