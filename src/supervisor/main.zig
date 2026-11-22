@@ -11,6 +11,7 @@
 //!   cmdline     the kernel's command line: a key's value, and whether the audio core is isolated
 //!   identity    the unit's Ethernet address and serial number, from the loader's environment
 //!   irq         the audio interrupt and its thread, by name
+//!   plan        the duties as data: each plan's list of steps, and the loop's numbers
 pub const backoff = @import("backoff.zig");
 pub const watchdog = @import("watchdog.zig");
 pub const wake = @import("wake.zig");
@@ -18,6 +19,7 @@ pub const stop = @import("stop.zig");
 pub const cmdline = @import("cmdline.zig");
 pub const identity = @import("identity.zig");
 pub const irq = @import("irq.zig");
+pub const plan = @import("plan.zig");
 
 pub fn main() void {}
 
@@ -29,4 +31,5 @@ test {
     _ = cmdline;
     _ = identity;
     _ = irq;
+    _ = plan;
 }
