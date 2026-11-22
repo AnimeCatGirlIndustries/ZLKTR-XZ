@@ -73,7 +73,7 @@ pub fn build(b: *std.Build) void {
     // ---- the supervisor and the recovery tools
     const install_tools = b.step("tools", "Install the supervisor and the recovery tools");
     const host_supervisor = program.supervisor(b, host, host_optimize, false);
-    const deck_supervisor = program.supervisor(b, deck, program.tool_deck_optimize, true);
+    const deck_supervisor = program.supervisor(b, deck, target.deck_optimize, true);
     check.dependOn(&host_supervisor.step);
     install_tools.dependOn(&b.addInstallArtifact(deck_supervisor, .{
         .dest_dir = .{ .override = .{ .custom = "sbin" } },
