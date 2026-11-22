@@ -1,0 +1,33 @@
+const std = @import("std");
+const os = @import("os");
+
+const linux = std.os.linux;
+const testing = std.testing;
+
+test "a file system mounted on a directory is what is seen there, and what was there is not" {
+    const dir = "/tmp/os-mount-test";
+    const under = dir ++ "/before";
+    try testing.expect(!os.sys.failed(linux.mkdir(dir, 0o755)));
+    os.sys.close(os.sys.open(under, .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644).?);
+    try testing.expectEqual(linux.E.SUCCESS, os.mount.mount("tmpfs", dir, "tmpfs", "size=64k,mode=0755"));
+    // the directory's own file is under the mount now
+    try testing.expectEqual(@as(?i32, null), os.sys.open(under, .{ .ACCMODE = .RDONLY }, 0));
+    // and what is written there is the new file system's, with the size it was given
+    const fd = os.sys.open(dir ++ "/after", .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644).?;
+    defer os.sys.close(fd);
+    const block: [4096]u8 = @splat(0x5a);
+    var wrote: usize = 0;
+    for (0..32) |_| switch (os.sys.write(fd, &block)) {
+        .wrote => |n| wrote += n,
+        .err => |e| {
+            try testing.expectEqual(linux.E.NOSPC, e);
+            break;
+        },
+    };
+    try testing.expect(wrote > 0 and wrote <= 64 * 1024);
+}
+
+test "a file system the kernel does not have, or a place that is not there, is the kernel's error" {
+    try testing.expectEqual(linux.E.NODEV, os.mount.mount("none", "/tmp", "no-such-filesystem", null));
+    try testing.expectEqual(linux.E.NOENT, os.mount.mount("tmpfs", "/no/such/directory", "tmpfs", null));
+}

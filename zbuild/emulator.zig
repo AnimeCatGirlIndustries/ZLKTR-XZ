@@ -9,10 +9,9 @@
 //! Only the kernel's `utility` variant is booted here; the `release` kernel of the same build
 //! is not exercised by this suite.
 //!
-//! A suite that passed is not run again while what it was made of is unchanged: the test
-//! binaries and the init, kernel.lock, the runner, and the emulator's QEMU build. A change to
-//! the emulator's launcher or to the lease's project does not run it again, so a pass kept
-//! from before is no proof against a new one of those.
+//! It runs every time it is asked for, and says what it did in one line: a pass is always
+//! of this checkout on the emulator and the kernel as they are now, never one kept from
+//! before.
 const std = @import("std");
 const sibling = @import("sibling.zig");
 
@@ -46,12 +45,10 @@ pub fn suite(b: *std.Build, os: *std.Build.Module, tests: []const *std.Build.Ste
     run.addArgs(&.{ "--xz-emu", b.pathJoin(&.{ emulator, ".venv", "bin", "xz-emu" }) });
     run.addArg("--initramfs");
     run.addFileArg(initramfs);
-    run.addArgs(&.{ "--report", report });
     run.addArgs(&.{ "--wait", b.fmt("{d}", .{wait}) });
     for (tests) |t| run.addArg(t.name);
-    // a new build of the emulator is a reason to run again
-    run.addFileInput(.{ .cwd_relative = b.pathJoin(&.{ emulator, "build", "qemu", "build.json" }) });
-    run.expectExitCode(0);
+    // its own output is the report, and it is never a pass kept from an earlier run
+    run.stdio = .inherit;
 
     run_step.dependOn(&run.step);
     compile_step.dependOn(&pack.step);
@@ -63,10 +60,6 @@ pub fn suite(b: *std.Build, os: *std.Build.Module, tests: []const *std.Build.Ste
 pub fn runnerTests(b: *std.Build) *std.Build.Step.Compile {
     return b.addTest(.{ .name = "emu_test", .root_module = tool(b, "emu_test", "tools/emu_test.zig").root_module });
 }
-
-/// What the last run said: each binary's result, the wait for the lease, the machine's time,
-/// the kernel and the emulator build. Written at every run, in the checkout's cache.
-pub const report = ".zig-cache/test-deck-report.txt";
 
 fn tool(b: *std.Build, name: []const u8, source: []const u8) *std.Build.Step.Compile {
     return b.addExecutable(.{
