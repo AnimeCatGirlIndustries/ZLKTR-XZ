@@ -33,7 +33,7 @@ pub const Loop = struct {
     /// The loop of a plan: its services and its program, none started yet.
     pub fn init(plan: Plan) Loop {
         var l: Loop = .{
-            .watchdog = .{ .timeout = plan.watchdog_timeout_s * backoff.s },
+            .watchdog = .{ .timeout = plan.heartbeat_limit_s * backoff.s },
             .kick_period = plan.kick_period_ms * backoff.ms,
         };
         for (plan.steps) |step| switch (step) {

@@ -120,8 +120,10 @@ pub const Step = union(enum) {
 
 pub const Plan = struct {
     steps: []const Step,
-    /// The program's heartbeat may be this old before the watchdog is no longer kicked.
-    watchdog_timeout_s: u64 = 10,
+    /// The program's heartbeat may be this old before the watchdog is no longer kicked. It is
+    /// not the hardware watchdog's own period, which this program never sets: that is the
+    /// driver's (60 s as the emulator's machine reads it), and runs on after the kicks stop.
+    heartbeat_limit_s: u64 = 10,
     /// The longest the loop sleeps: the watchdog is kicked, and the heartbeat's age and the
     /// power switch's level are read, at least this often. Well inside the watchdog's own
     /// period (the kernel driver's 60 s) and a fifth of the heartbeat's limit.
@@ -498,7 +500,7 @@ test "no plan mounts anything kept on the NAND, and none runs anything that part
 test "the numbers the loop runs by are every plan's" {
     for (kinds) |kind| {
         const plan = of(kind, false);
-        try testing.expectEqual(@as(u64, 10), plan.watchdog_timeout_s);
+        try testing.expectEqual(@as(u64, 10), plan.heartbeat_limit_s);
         try testing.expectEqual(@as(u64, 2000), plan.kick_period_ms);
         try testing.expectEqualStrings("/sys/class/misc/mcu-power/switch", plan.switch_level);
         try testing.expectEqualStrings("/run/stick/", plan.sticks_dir);
