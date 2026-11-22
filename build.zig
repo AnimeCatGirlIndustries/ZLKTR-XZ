@@ -5,12 +5,13 @@
 //!
 //!   zig build                 everything compiled for the host and the deck; the deck's
 //!                             programs installed under the prefix (below)
-//!   zig build test            the tests on this host
+//!   zig build test            the tests on this machine, which must be Linux (else run it
+//!                             in a Linux container)
 //!   zig build test-deck       the tests in the deck's 32-bit build (pass -fqemu off the deck)
 //!   zig build check           everything and its tests compiled for the host and the deck,
 //!                             nothing installed
 //!   zig build fmt             zig fmt --check over the sources
-//!   zig build run -- ARGS     the deck program on this host
+//!   zig build run -- ARGS     the deck program on this machine (Linux)
 //!   zig build deck            the deck program's two builds, installed
 //!   zig build tools           the supervisor and the recovery tools, installed
 //!
@@ -26,7 +27,7 @@ const target = @import("zbuild/target.zig");
 const program = @import("zbuild/program.zig");
 
 pub fn build(b: *std.Build) void {
-    const host = b.standardTargetOptions(.{});
+    const host = target.host(b);
     const host_optimize = b.standardOptimizeOption(.{});
     const deck = target.deck(b);
 
@@ -34,9 +35,15 @@ pub fn build(b: *std.Build) void {
     const deck_tests = b.step("test-deck", "Run the tests in the deck's 32-bit build (pass -fqemu off the deck)");
     const check = b.step("check", "Compile everything and its tests for the host and the deck");
 
+    // ---- the kernel as the programs call it: one module per target
+    const host_os = program.os(b, host, host_optimize);
+    const deck_os = program.os(b, deck, target.deck_optimize);
+    addTests(b, host_os, tests, check);
+    addTests(b, deck_os, deck_tests, check);
+
     // ---- the deck program: one library per target, shared by every build made from it
-    const host_library = program.deckLibrary(b, host, host_optimize);
-    const deck_library = program.deckLibrary(b, deck, target.deck_optimize);
+    const host_library = program.deckLibrary(b, host, host_optimize, host_os);
+    const deck_library = program.deckLibrary(b, deck, target.deck_optimize, deck_os);
 
     const host_deck = program.deck(b, host_library, false);
     const deck_test_build = program.deck(b, deck_library, false);
