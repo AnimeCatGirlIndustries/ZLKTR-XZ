@@ -17,14 +17,15 @@ pub fn os(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
 }
 
 /// The deck program's library for one target and mode: every subsystem, importable by the
-/// program, its tests, the probes and the measurement program.
+/// program, its tests, the probes and the measurement program. It is made over the kernel's
+/// calls and the board's numbers, the two modules the supervisor is made of too.
 ///
 /// It is made once per target and shared by every build made from it. What differs between
 /// the deck's two builds (stripped or not) belongs to the executable, never to the library,
 /// so that one library serves both. Zig compiles a program's Zig source once per executable
 /// whatever is shared; what sharing saves is the C the library links. When SQLite and the
 /// Link SDK arrive, each is compiled once per target and not once per build.
-pub fn deckLibrary(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, os_module: *std.Build.Module) *std.Build.Module {
+pub fn deckLibrary(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("src/deck/root.zig"),
         .target = target,
@@ -32,6 +33,7 @@ pub fn deckLibrary(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
         .imports = &.{
             .{ .name = "zlktr_core", .module = core.module(b, target, optimize) },
             .{ .name = "os", .module = os_module },
+            .{ .name = "board", .module = board_module },
         },
     });
 }

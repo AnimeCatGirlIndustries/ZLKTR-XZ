@@ -33,7 +33,7 @@ pub const Kind = enum {
 };
 
 /// The modules a test can be made of or import, by the name a test imports them by.
-pub const Import = enum { os, deck, supervisor };
+pub const Import = enum { os, board, deck, supervisor };
 
 pub const Root = union(enum) {
     /// A module's own tests: the module is the test's root.
@@ -51,6 +51,7 @@ pub const Spec = struct {
 
 pub const specs = [_]Spec{
     .{ .name = "os", .kind = .pure, .root = .{ .module = .os } },
+    .{ .name = "board", .kind = .pure, .root = .{ .module = .board } },
     .{ .name = "deck", .kind = .pure, .root = .{ .module = .deck } },
     .{ .name = "supervisor", .kind = .pure, .root = .{ .module = .supervisor } },
     .{ .name = "os-system", .kind = .system, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
@@ -69,12 +70,14 @@ comptime {
 /// The modules for one target and mode.
 pub const Modules = struct {
     os: *std.Build.Module,
+    board: *std.Build.Module,
     deck: *std.Build.Module,
     supervisor: *std.Build.Module,
 
     fn of(self: Modules, import: Import) *std.Build.Module {
         return switch (import) {
             .os => self.os,
+            .board => self.board,
             .deck => self.deck,
             .supervisor => self.supervisor,
         };
