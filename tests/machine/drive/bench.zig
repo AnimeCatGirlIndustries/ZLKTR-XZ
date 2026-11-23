@@ -121,6 +121,8 @@ var pages: ?[]u8 = null;
 pub const Running = struct {
     shared: Disk.Shared,
     disk: Disk,
+    /// Each deck's report, where a deck's thread publishes it: here a case does.
+    reports: [board.decks]deck.core.rt.Published(deck.engine.Report),
 
     /// The arena the thread fills.
     pub fn arena(_: *Running) *deck.arena.Deck {
@@ -131,6 +133,8 @@ pub const Running = struct {
         if (pages == null) pages = os.sys.mapAnonymous(deck.arena.Deck.memory_bytes).?;
         tracks.init(pages.?);
         try self.shared.init();
+        self.reports = @splat(.{});
+        for (&self.shared.report, &self.reports) |*where, *report| where.* = report;
         self.disk.init(&self.shared, &tracks);
         try self.disk.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.disk.thread.awaitInPlace(5 * std.time.ns_per_s));

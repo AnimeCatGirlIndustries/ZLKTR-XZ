@@ -9,8 +9,8 @@
 //!
 //! What it is for today is one goal: a WAV on a drive, loaded and played. So the order of
 //! reading is the simplest that is honest: the whole track is wanted, the page at the
-//! playhead first, then on to the track's end, then back to its start; within the lane's
-//! reservation, and spare beyond it. The windows at a track's points, the write rule and
+//! playhead first, then on to the track's end, then from its start on to the playhead, so
+//! that a file is read the way it lies; within the lane's reservation, and spare beyond it. The windows at a track's points, the write rule and
 //! the rest of the plan's residency are not here
 //! (docs/components/deck/notes/files-plan.md).
 const std = @import("std");
@@ -95,6 +95,11 @@ const Lane = struct {
     playhead: u32 = 0,
     /// Samples a conversion made beyond full scale and held to it.
     clipped: u32 = 0,
+    /// When the load was asked, the bytes of pages read for it, and whether the whole track
+    /// has been said to be resident: what the log says of how fast a drive fills a lane.
+    asked_ns: u64 = 0,
+    read_bytes: u64 = 0,
+    whole: bool = false,
     overview: Overview = .{},
     chunk: [config.load.chunk_bytes]u8 = undefined,
 };
@@ -155,6 +160,7 @@ pub fn request(self: *Loader, asked: request_module.Request) void {
                 return;
             };
             lane.state = .finding;
+            lane.asked_ns = os.sys.monotonicNs();
             self.say(l, .{ .loading = .{ .request = r.request } });
         },
         .unload => |r| self.unload(lane_module.of(r.deck, 0)),
@@ -263,9 +269,12 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
         },
         .page => switch (result) {
             .read => |n| self.make(l, n),
-            else => {
+            else => |answer| {
                 // nothing of a failed read is kept: the page is given back and asked again
-                if (lane.fill) |fill| _ = self.arena.abandon(fill.ticket);
+                if (lane.fill) |fill| {
+                    log.warn("lane {d}: page {d} not read ({t}), try {d} of {d}", .{ l, fill.ticket.track_page, if (answer == .failed) answer.failed else .refused, lane.failures + 1, config.load.read_tries });
+                    _ = self.arena.abandon(fill.ticket);
+                }
                 lane.fill = null;
                 lane.failures += 1;
                 if (lane.failures >= config.load.read_tries) {
@@ -307,6 +316,8 @@ fn parse(self: *Loader, l: u8) void {
     lane.playhead = 0;
     lane.failures = 0;
     lane.clipped = 0;
+    lane.read_bytes = 0;
+    lane.whole = false;
     self.arena.setPlayhead(l, 0);
     lane.overview.begin(lane.loaded, frames);
     self.overviews[l].publish(&lane.overview.view);
@@ -352,12 +363,13 @@ fn make(self: *Loader, l: u8, got: u32) void {
     if (lane.overview.page(fill.ticket.track_page, self.pcm[0..here])) self.overviews[l].publish(&lane.overview.view);
     _ = self.arena.publish(fill.ticket);
     lane.failures = 0;
+    lane.read_bytes += got;
     if (lane.state == .filling) {
         const need = @min(lane.pages - lane.playhead, config.load.ready_pages);
         if (self.arena.residentFrom(l, lane.playhead, .forwards, need) >= need) {
             lane.state = .ready;
             self.say(l, .{ .ready = self.track(lane) });
-            log.info("lane {d}: ready", .{l});
+            log.info("lane {d}: ready {d} ms after it was asked, {d} pages made of {d} bytes", .{ l, (os.sys.monotonicNs() - lane.asked_ns) / std.time.ns_per_ms, need, lane.read_bytes });
         }
     }
 }
@@ -438,24 +450,34 @@ fn deadline() u64 {
 }
 
 /// Take the page a lane wants most, in the arena: the first that is not resident from its
-/// playhead on, or failing one there, back from it.
+/// playhead on, or failing one there, the first from the track's start.
 fn take(self: *Loader, l: u8) void {
     const lane = &self.lane[l];
     const p = lane.playhead;
     const ahead = self.arena.residentFrom(l, p, .forwards, lane.pages - p);
     const want: u32 = if (p + ahead < lane.pages) p + ahead else behind: {
-        if (p == 0) return;
-        const back = self.arena.residentFrom(l, p - 1, .backwards, p);
-        // the whole track is resident
-        if (back == p) return;
-        break :behind p - 1 - back;
+        const from_start = self.arena.residentFrom(l, 0, .forwards, p);
+        if (from_start == p) {
+            // the whole track is resident
+            if (!lane.whole) said: {
+                lane.whole = true;
+                const ms = (os.sys.monotonicNs() - lane.asked_ns) / std.time.ns_per_ms;
+                if (ms == 0) break :said;
+                log.info("lane {d}: the whole track resident {d} ms after it was asked: {d} bytes read, {d} kB/s", .{ l, ms, lane.read_bytes, lane.read_bytes / ms });
+            }
+            return;
+        }
+        break :behind from_start;
     };
     const ticket = switch (self.arena.take(l, want, .guaranteed)) {
         .fresh => |ticket| ticket,
         // being made already, or as many are being made as may be: asked again later
         .held, .filling, .later, .none => return,
-        // the lane has every page it reserved: one beyond is had while there is room,
-        // and when there is none a page far behind the playhead is let go for it
+        // the lane has every page it reserved: one beyond is had while one is free or
+        // another lane holds more beyond its share. When neither, a page far behind the
+        // playhead is demoted; the next turn's guaranteed take then gives up the lane's own
+        // spare page farthest from the playhead, that one or one further off (the arena's
+        // `giveUp`: a spare take never gives up the asker's own page)
         .over_reservation => switch (self.arena.take(l, want, .spare)) {
             .fresh => |ticket| ticket,
             .held, .filling, .later, .over_reservation => return,
@@ -472,8 +494,8 @@ fn take(self: *Loader, l: u8) void {
 }
 
 /// A track longer than its lane may hold: the guaranteed page farthest behind the
-/// playhead, beyond what is kept behind it, is made spare, so that the next page ahead
-/// can be had.
+/// playhead, beyond what is kept behind it, is made spare, so that the lane's next
+/// guaranteed take is within its reservation and may give up a spare page of its own.
 fn letGoBehind(self: *Loader, l: u8) void {
     const lane = &self.lane[l];
     const keep_from = lane.playhead -| config.load.behind_pages;
