@@ -122,13 +122,18 @@ pub const specs = [_]Spec{
     .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 8, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
     .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },
     // after links-machine, whose cases are of links nothing has yet answered on. Its budget
-    // holds the charting probe's case (1.3 s of waits on the runner and the probe) and the
-    // sound's cases, which play two seconds to the card and sit out a held clock: about
-    // 4,600 ms for the sound (2026-11-23, the host's load 6 to 12). The controls thread's
-    // case waits for the tenth second since the kernel's start, when the outputs come up:
+    // holds the charting probe's case (1.3 s of waits on the runner and the probe). The
+    // controls thread's case waits for the tenth second since the kernel's start, when the
+    // outputs come up:
     // run alone, soon after the start, that is up to seven seconds of waiting; in the
     // whole set the tenth second has passed before this binary begins
     .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
+    // a deck's device on the card, the runner listening at the far end of its links: its
+    // cases play two and a half seconds of sound and sit out a held clock and an underrun:
+    // about 4,300 ms when nothing stalls (three runs of its start less the boot, 2026-11-23,
+    // the host's load 10 to 16: not a quiet host); a case plays on until it has a run of
+    // blocks with no stall in it, so a loaded host makes it longer
+    .{ .name = "deck-machine", .kind = .machine, .area = .deck, .budget_s = 20, .root = .{ .file = .{ .path = "tests/machine/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
     .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 60, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },

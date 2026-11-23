@@ -3,10 +3,10 @@
 ## Purpose
 
 A deck's blocks written to the kernel's PCM device. This file specifies what is built,
-under `src/deck/audio/`: the kernel's PCM interface as data (`pcm.zig`) and a block as the
-device's words (`words.zig`). Both are pure and nothing in the program calls them yet. The
-device opened and written with them, and the deck's thread that writes it, are not built:
-they are [the deck thread's plan](../notes/deck-thread-plan.md)'s DS4 and DS5.
+under `src/deck/audio/`: the kernel's PCM interface as data (`pcm.zig`), a block as the
+device's words (`words.zig`), and one deck's device owned (`Output.zig`). Nothing in the
+program calls them yet: the deck's thread that writes a device is
+[the deck thread's plan](../notes/deck-thread-plan.md)'s DS5.
 
 The program speaks the kernel's interface itself and links no sound library.
 
@@ -15,9 +15,10 @@ The program speaks the kernel's interface itself and links no sound library.
 ### The card
 
 The authority is xz-linux `xz/docs/audio/spec/README.md`, "The card". What is written
-against here: 44,100 Hz, two channels, frames interleaved, each sample 24 bits in the low
-three bytes of a 32-bit word (`S24_LE`), and nothing else; any period from 8 frames, at
-least two a buffer; a period's end stamped on `CLOCK_MONOTONIC`.
+against here: found by its id, `ALPHATHETAD810`; device 0 deck 1's playback, device 1 deck
+2's; 44,100 Hz, two channels, frames interleaved, each sample 24 bits in the low three
+bytes of a 32-bit word (`S24_LE`), and nothing else; any period from 8 frames, at least
+two a buffer; a period's end stamped on `CLOCK_MONOTONIC`.
 
 ### `pcm`: the kernel's records and requests
 
@@ -33,9 +34,6 @@ record from `include/sound/pcm.h`, `snd_pcm_status64`).
 | `edge(status)` | the last period's end, as the frames the device had taken and when; null on a stream that is not running or has ended no period |
 | `request` | the numbers of the four requests: `hw_params`, `sw_params`, `status`, `prepare` |
 
-A block is handed over by a plain write of its bytes to the device's file, so there is no
-record for it.
-
 ### `words`: a block as the device takes it
 
 `words.make(out, block, from, to)`: `out`, 128 frames of two 32-bit words, from `block`,
@@ -43,12 +41,26 @@ record for it.
 from `from` at the block's first frame towards `to`, which the next block's first frame
 has. Returns how many samples were beyond full scale and were held to it.
 
+### `Output`: one deck's device
+
+| Call | Does | Says |
+|---|---|---|
+| `open(deck)` | finds the card by its id, opens the deck's device never waiting, asks for the deck's stream (`config.audio.periods` blocks a buffer), prepares it | the device, or why not: no card of that id; the device not there or held; the stream, the period or the stream's settings not taken; not prepared |
+| `write(block)` | one block, as a plain write of its bytes; never waits | `done`; `underrun`; `suspended`; `no_room`; or the kernel's error |
+| `prepare()` | the device ready to be written from a new stream's first frame; its counts begin again | the same |
+| `status()` | one call: the stream's state, its number and its last period's end (`timing.Report`), the frames written, the room | the status, or the kernel's error |
+| `close()` | | |
+
+`fd`, the device's descriptor, is what a deck's thread waits on in its ring: ready for
+writing when there is room for a block, and at once, with an error, when the stream has
+underrun or been suspended.
+
 ## Behaviour
 
 ### What a device is asked for
 
 Exactly the period, never "at least": a block and a period are one thing to everything
-after the open, so a device that settles on another period is refused by the caller, by
+after the open, so a device that settles on another period is refused at the open, by
 name. The buffer's size is the kernel's to work out from the period and the count of
 periods, and is read back.
 
@@ -72,43 +84,69 @@ periods, and is read back.
 | The sign | carried through the word's top byte |
 | The level | 1 and 1 everywhere but where the program is switched off, which is the one fade there is (xzii's decision, kept: every other edge is a cut on the frame) |
 
+### What the device says
+
+| Said | When | Then |
+|---|---|---|
+| `underrun` | a write to a stream whose buffer ran empty and which the kernel stopped; every write until it is prepared | `prepare`: a new stream |
+| `suspended` | a write to a stream the card's driver suspended: no period ended for 8 to 12 periods. On the unit that is a link whose clock is away. On the emulator's machine it is also a machine that stood still that long with the clock running | `prepare`: a new stream, which is suspended again while the clock is truly away |
+| `no_room` | a write the buffer had no room for whole. Nothing waits; what did fit is counted as written | a deck's thread writes only when the device said it was ready, so this is a fault to count |
+
+A stream's frames are counted from its prepare: `written` by this file, and the frames the
+device has taken by the kernel, which counts them round a boundary (2^30 for a buffer of
+256 frames on the deck, under seven hours) that `status` unwinds.
+
+### What lies beside a stream's edge
+
+Seen at the far end of the emulator's card, and to be expected of the unit's, since it is
+how a ring of periods played by DMA behaves: when a stream is written no more, or the
+machine stands still, the device plays its buffer round again, whole frames in order,
+until the kernel sees the underrun at a period's end and stops it. So the last frames a
+link is sent before a stop are not the last that were written. A reader of the far end's
+frames judges a tone only as far as its first broken cycle (the test runner does).
+
 ## Limits and budgets
 
-`words.make` is a hot path: one pass over 128 frames, two multiplies and one conversion a
-sample, no allocation, no call into the kernel, nothing shared. What it costs on the unit
-is **not measured**; xzii's conversion, which did less, took 25 us a block there.
+`words.make`, `write` and `status` are a deck's hot path: one pass over 128 frames, one
+write and one request, no allocation, nothing shared, and no call that waits. `open` and
+`prepare` may wait on the card and are never in a turn that is to be short. What any of it
+costs on the unit is **not measured**; xzii's conversion, which did less, took 25 us a
+block there.
 
 The records' sizes and the requests' numbers are asserted at compile time for the machine
 being built for: 604, 104 and 128 bytes on the deck for the three records.
 
 ## How it is checked
 
-Pure tests beside the code, in the `deck` test binary.
-
-| Checks | |
+| Kind | Checks |
 |---|---|
-| The records and requests | at compile time, for the deck and for the machine the pure tests also run on |
-| What a device is asked for | one access, one format, the four numbers each as one whole number, all else open, what the header reserves zero |
-| What it settled on | read from a record made as the kernel hands it back; a period or a buffer still a range is not settled |
-| How a stream is run | each setting of the table above |
-| A period's end | from a running stream that has taken frames; from no other state, and not before the first period |
-| The words | 24-bit samples put in an arena's page and read back as a deck reads them reach the device as themselves, the ends of the range among them; a sample between two words goes to the nearer; beyond full scale held and counted; not a number silent and counted; a moving level a straight line, two blocks of it meeting |
+| At compile time | the records and requests, for the deck and for the machine the pure tests also run on |
+| Pure, in the `deck` binary | what a device is asked for; what it settled on; how a stream is run; a period's end; the words (the arena's 24-bit samples back as themselves, the nearer word, clips, what is not a number, a moving level); the kernel's errors as what the device said; the count unwound from its boundary |
+| Machine, `deck-machine` (`tests/machine/deck/`), the runner at the far end of the links | a device found, opened and prepared, and a second open of it refused; a 1 kHz tone written to deck 1's device heard at link 1 to within half a hertz at its level on both channels, with the device's own account of how far it is; deck 2's device at link 2 with a tone a tenth up; a write with no room; a stream left to run empty, refused until prepared, then a new stream; a link's clock held, the stream suspended, and playing again once the clock runs and it is prepared |
+
+No machine case says that no underrun or suspension happened: the emulator's machine
+stands still for tens of milliseconds, more on a loaded host. A case that plays prepares
+over both and plays on, and the runner judges a take in the stretches between them.
 
 ## Decisions
 
 | Decision | Because |
 |---|---|
 | No sound library; the kernel's interface spoken directly | xzii's, kept: the program is static and has no C library |
+| Two periods a buffer (Colin, 2026-11-23: "2 was was thought to be adequate, I agree. Let make sure this works, and we can adjust.") | 5.8 ms from a block written to heard at the most. Whether it holds on the unit under this program is to be shown (the plan's DM3) |
 | The period asked as one number | a device at another period broke xzii's arithmetic after the open; refused at the open, it cannot |
 | A stream starts full | the emulator's machine can stand still for tens of milliseconds, and the unit's first turns are its coldest: starting with the whole buffer between the device and an underrun costs nothing, since the thread fills it at once either way |
-| A block written by a plain write | one call, no record, and the same refusal and the same errors as the request that hands frames over |
-| The stamps' clock set in the stream's record | one call fewer at every open |
+| A block written by a plain write | one call, no record, and the same refusal and the same errors as the request that hands frames over. Shown on the emulator |
+| The stamps' clock set in the stream's record | one call fewer at every open. Shown on the emulator |
+| The device never waits, and says when it has no room | the thread's one wait is its ring's |
+| The device decides nothing | what follows an underrun or a suspension is the thread's phase, a pure function tested without a device |
 | The record sizes checked at compile time | the deck's layout is not the test machine's; a test that ran only where the tests run would not see the deck's |
 
 ## Gaps
 
 | Gap | |
 |---|---|
-| Nothing opens a device or writes one | the plan's DS4, DS5 |
-| Never run against the card, on the emulator or the unit | the same |
-| The conversion's cost on the unit | the plan's DM1 |
+| Nothing in the program opens a device | the plan's DS5 |
+| Never run on the unit: the plain write, the stamps' clock by the stream's record, two periods | the plan's DS9, DM3 |
+| An open that fails does not say whether the device was missing or held | `os.sys.open` gives no error; told apart when something needs to |
+| What a block's conversion, write and status cost on the unit | the plan's DM1, DM4 |

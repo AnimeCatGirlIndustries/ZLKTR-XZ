@@ -177,6 +177,19 @@ pub const audio = struct {
     /// both links with no underrun (xzii docs/components/deck/spec/audio.md, Gaps); the
     /// kernel's card takes any period from 8 frames.
     pub const block_frames = 128;
+
+    /// The id of the sound card the decks play through, as the kernel names it
+    /// (/sys/class/sound/card<n>/id): the card is found by it and never by its number
+    /// (xz-linux xz/docs/audio/spec/README.md, "The card").
+    pub const card = "ALPHATHETAD810";
+
+    /// The blocks a deck's device holds, its periods a buffer: 256 frames, 5.8 ms between
+    /// a block written and heard at the most. Colin, 2026-11-23: "2 was was thought to be
+    /// adequate, I agree. Let make sure this works, and we can adjust." The card takes two
+    /// or more, and the stock software runs two. Not yet shown to hold on the unit under
+    /// this program: xzii's two held for minutes with four lanes and underran with eight
+    /// (docs/components/deck/notes/deck-thread-plan.md, DQ3 and DM3).
+    pub const periods = 2;
 };
 
 /// The audio arena, the deck's cache of audio (src/deck/arena/).
