@@ -10,7 +10,8 @@
 //!
 //!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
 //!   --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...] [--also TEXT...]
-//!   [--ends restart --on-again-at TEXT]
+//!   [--ends restart --on-again-at TEXT] [--never TEXT...]
+//!   [--ssh-key FILE ((--ssh | --ssh-tty) COMMAND --ssh-says TEXT)...]
 //!
 //! `--limit` is how long the machine may take from its start to the last thing it is to say:
 //! for the tests, the boot and every binary's budget (zbuild/tests.zig).
@@ -61,7 +62,15 @@
 //! console is to hold every `--says` TEXT, each after the one before; then the switch goes
 //! off, and the console is to hold every `--off-says` TEXT after those, in order; and every
 //! `--also` TEXT anywhere (what another process says in its own time). It passes when it
-//! holds them all, having started once, and the power is then off.
+//! holds them all, having started once, and the power is then off. A `--never` TEXT is one
+//! the console may not hold at all.
+//!
+//! With `--ssh-key`, the machine is also asked over SSH, as root with that private key, once
+//! every `--says` TEXT has been said and before the switch goes off: each COMMAND is run
+//! there (`--ssh-tty`: with a terminal asked for) and what it writes, less the space around
+//! it, is to be its `--ssh-says` TEXT exactly. The machine's SSH port is the one the
+//! emulator forwards to this host's loopback (its `machine.json`). The server is waited for;
+//! a command it runs is not tried twice.
 //!
 //! Everything else is a failure, never a pass and never a skip, and of one of two kinds. A
 //! machine that was not there to test: the emulator did not start it, a far end or the monitor
@@ -131,6 +140,12 @@ const fell_over_status = 69;
 /// Beside the run directories: a line a start that fell over.
 const fell_over_log = "fell-over.log";
 
+/// How long the machine's SSH server is waited for, from the first command's first try.
+const ssh_ready_seconds = 30;
+/// What `ssh` ends with when it could not reach or log in to the server: its own failure,
+/// never a command's status.
+const ssh_failed_status = 255;
+
 /// What the lease's command begins its one line with when it starts to wait for a place; the
 /// rest of the line is the holders.
 const lease_waits = "waiting for emulator: ";
@@ -165,6 +180,19 @@ const Args = struct {
     off_says: []const []const u8 = &.{},
     /// What the console is to hold as well, wherever: another process's lines.
     also: []const []const u8 = &.{},
+    /// What the console may not hold.
+    never: []const []const u8 = &.{},
+    /// The private key the machine is asked with over SSH, and what it is asked.
+    ssh_key: []const u8 = "",
+    ssh: []const Asked = &.{},
+
+    /// A command run on the machine over SSH and what it is to write.
+    const Asked = struct {
+        command: []const u8,
+        /// Whether a terminal is asked for, as a person's login does.
+        terminal: bool,
+        says: ?[]const u8 = null,
+    };
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -202,11 +230,13 @@ pub fn main(init: std.process.Init) !u8 {
             std.debug.print("{s}test-deck: that machine was not there to test ({s}); nothing of ours ran, its directory is kept ({s}), and the start is made once more\n", .{ report.written(), facts.fell_over, facts.run_dir });
         };
         if (status == 0) {
-            var what: [200]u8 = undefined;
+            var what: [256]u8 = undefined;
             const did = if (args.names.len != 0)
                 try std.fmt.bufPrint(&what, "{d} test binaries passed on the emulator's machine", .{args.names.len})
             else if (args.ends == .restart)
                 try std.fmt.bufPrint(&what, "{d} expected lines were said, the kernel was asked to power off with the switch on, and the machine restarted", .{args.says.len + args.off_says.len + args.also.len})
+            else if (args.ssh.len != 0)
+                try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines, the machine answered all {d} questions over SSH, and it was turned off at its switch", .{ args.says.len + args.off_says.len + args.also.len, args.ssh.len })
             else
                 try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines and turned the machine off at its switch", .{args.says.len + args.off_says.len + args.also.len});
             const after = if (first_fell.len == 0) "" else try std.fmt.allocPrint(arena, "; after one start that fell over: {s}", .{first_fell});
@@ -447,6 +477,9 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     var bad_mark: []const u8 = "";
     const monitor = try std.fs.path.join(arena, &.{ run_dir, "qmp" });
     var on_again = false;
+    // what the machine was asked over SSH and did not answer as it was to
+    var asked_over_ssh = false;
+    var ssh_wrong: std.Io.Writer.Allocating = .init(arena);
     const in_order = try std.mem.concat(arena, []const u8, &.{ args.says, args.off_says });
     const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark } = watch: while (true) {
         try console_log.more(arena, io);
@@ -487,6 +520,11 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         else
             missingOf(console, args.says, &.{}) == null;
         if (said) {
+            // first, while the machine is up and the switch on, what it is asked over SSH
+            if (args.ssh.len != 0 and !asked_over_ssh) {
+                asked_over_ssh = true;
+                try askOverSsh(arena, io, args, run_dir, &ssh_wrong.writer);
+            }
             // The switch goes off, and stays off: the kernel sends the controller its last
             // frame until the supply goes, and the controller lets it go only while its
             // reply has the switch off. Then the machine is asked whether its power
@@ -570,6 +608,19 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             try say.print("test-deck: to run {s} again alone: {s}\n", .{ name, try again(arena, &.{area}, failedCase(result.output)) });
         }
     }
+    if (ssh_wrong.written().len != 0) {
+        passed = false;
+        try say.print("{s}", .{ssh_wrong.written()});
+    }
+    if (args.ssh.len != 0 and !asked_over_ssh) {
+        passed = false;
+        try say.print("test-deck: the machine was never asked over SSH: it did not say what comes before\n", .{});
+    }
+    for (args.never) |text| if (std.mem.indexOf(u8, console, text) != null) {
+        passed = false;
+        const from = std.mem.indexOf(u8, console, first_program) orelse 0;
+        try say.print("test-deck: the console said what it may not: {s}\n{s}\n", .{ text, console[from..] });
+    };
     if (missingOf(console, in_order, args.also)) |text| {
         passed = false;
         // from the first program's first line on: what it did say
@@ -581,6 +632,78 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // a failure of the start itself, not of a binary that was named above with its own line
     if (!binary_failed) try say.print("test-deck: to run this start again alone: {s}\n", .{try again(arena, if (args.names.len != 0) args.name_areas else &.{args.area}, null)});
     return 1;
+}
+
+/// Ask the machine each of the start's questions over SSH, and write what was wrong with
+/// an answer to `wrong`: nothing when every command wrote what it was to.
+fn askOverSsh(arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8, wrong: *std.Io.Writer) !void {
+    const port = sshPort(arena, io, run_dir) catch |e| {
+        try wrong.print("test-deck: the machine's SSH port is not in its machine.json ({t})\n", .{e});
+        return;
+    };
+    const began = Io.Timestamp.now(io, .awake);
+    for (args.ssh, 0..) |asked, i| {
+        const answer = while (true) {
+            const got = try ranWithInput(arena, io, &.{
+                "ssh",                          "-F",
+                "/dev/null",                    "-i",
+                args.ssh_key,                   "-p",
+                port,                           "-o",
+                "BatchMode=yes",                "-o",
+                "IdentitiesOnly=yes",           "-o",
+                "IdentityAgent=none",           "-o",
+                "StrictHostKeyChecking=no",     "-o",
+                "UserKnownHostsFile=/dev/null", "-o",
+                "LogLevel=ERROR",               "-o",
+                "ConnectTimeout=5",             "-o",
+                "ServerAliveInterval=2",        "-o",
+                "ServerAliveCountMax=3",        if (asked.terminal) "-tt" else "-T",
+                "root@localhost",               asked.command,
+            });
+            // only the first is waited for: once the server has answered, it is there
+            const unreachable_yet = got.term == .exited and got.term.exited == ssh_failed_status;
+            if (i == 0 and unreachable_yet and began.untilNow(io, .awake).nanoseconds < ssh_ready_seconds * std.time.ns_per_s) {
+                try io.sleep(.fromMilliseconds(250), .awake);
+                continue;
+            }
+            break got;
+        };
+        const wrote = std.mem.trim(u8, answer.stdout, " \r\n\t");
+        if (answer.term == .exited and answer.term.exited == 0 and std.mem.eql(u8, wrote, asked.says.?)) continue;
+        // ssh's status is the command's, or its own 255; a signal's end has none
+        const status: i32 = if (answer.term == .exited) answer.term.exited else -1;
+        try wrong.print("test-deck: over SSH, `{s}` was to write `{s}` and wrote `{s}` (status {d}){s}{s}\n", .{
+            asked.command,                            asked.says.?,                               wrote, status,
+            if (answer.stderr.len != 0) ": " else "", std.mem.trim(u8, answer.stderr, " \r\n\t"),
+        });
+        // a server that cannot be reached answers nothing else either
+        if (answer.term == .exited and answer.term.exited == ssh_failed_status) return;
+    }
+}
+
+/// A command run to its end with its standard input left open and empty, and what it wrote.
+/// `ssh` with a terminal asked for passes the end of its own input on, and the far side
+/// then ends the command before it has written anything: so its input is a pipe nothing is
+/// written to, closed when the command has ended.
+fn ranWithInput(arena: std.mem.Allocator, io: Io, argv: []const []const u8) !std.process.RunResult {
+    var child = try std.process.spawn(io, .{ .argv = argv, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
+    defer child.kill(io);
+    // one after the other: what ssh says of itself is a line or two, far less than a pipe holds
+    var buffer: [4096]u8 = undefined;
+    var out = child.stdout.?.readerStreaming(io, &buffer);
+    const stdout = try out.interface.allocRemaining(arena, .unlimited);
+    var err = child.stderr.?.readerStreaming(io, &buffer);
+    const stderr = try err.interface.allocRemaining(arena, .unlimited);
+    return .{ .term = try child.wait(io), .stdout = stdout, .stderr = stderr };
+}
+
+/// The port on this host's loopback that the emulator forwards to the machine's SSH server,
+/// as its machine.json names it.
+fn sshPort(arena: std.mem.Allocator, io: Io, run_dir: []const u8) ![]const u8 {
+    const path = try std.fs.path.join(arena, &.{ run_dir, "machine.json" });
+    const text = try Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited);
+    const note = try std.json.parseFromSliceLeaky(struct { ssh_port: u16 }, arena, text, .{ .ignore_unknown_fields = true });
+    return std.fmt.allocPrint(arena, "{d}", .{note.ssh_port});
 }
 
 /// This program at the far end of one link: the run directory's socket of that link's name,
@@ -959,6 +1082,8 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     var says: std.ArrayList([]const u8) = .empty;
     var also: std.ArrayList([]const u8) = .empty;
     var off_says: std.ArrayList([]const u8) = .empty;
+    var never: std.ArrayList([]const u8) = .empty;
+    var ssh: std.ArrayList(Args.Asked) = .empty;
     var i: usize = 0;
     while (i < argv.len) : (i += 1) {
         const arg = argv[i];
@@ -998,6 +1123,16 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             try off_says.append(arena, value);
         } else if (std.mem.eql(u8, arg, "--also")) {
             try also.append(arena, value);
+        } else if (std.mem.eql(u8, arg, "--never")) {
+            try never.append(arena, value);
+        } else if (std.mem.eql(u8, arg, "--ssh-key")) {
+            args.ssh_key = value;
+        } else if (std.mem.eql(u8, arg, "--ssh") or std.mem.eql(u8, arg, "--ssh-tty")) {
+            try ssh.append(arena, .{ .command = value, .terminal = std.mem.eql(u8, arg, "--ssh-tty") });
+        } else if (std.mem.eql(u8, arg, "--ssh-says")) {
+            // what the command named just before it is to write
+            if (ssh.items.len == 0 or ssh.items[ssh.items.len - 1].says != null) return error.Usage;
+            ssh.items[ssh.items.len - 1].says = value;
         } else if (std.mem.eql(u8, arg, "--wait")) {
             args.wait = try std.fmt.parseInt(u32, value, 10);
         } else if (std.mem.eql(u8, arg, "--limit")) {
@@ -1009,12 +1144,19 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     args.says = says.items;
     args.also = also.items;
     args.off_says = off_says.items;
+    args.never = never.items;
+    args.ssh = ssh.items;
     // a group that only says something has nothing else in it
     if (args.say.len != 0) return if (argv.len == 2) args else error.Usage;
     if (args.lock.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.runs.len == 0 or args.initramfs.len == 0) return error.Usage;
     if (args.covers.len == 0 or args.area.len == 0 or args.limit == 0) return error.Usage;
     // one kind of start or the other
     if ((args.names.len == 0) == (args.says.len == 0)) return error.Usage;
+    // a machine is asked over SSH with a key, each command with what it is to write, and
+    // only in a start whose first program is the one under test
+    if ((args.ssh_key.len != 0) != (args.ssh.len != 0)) return error.Usage;
+    for (args.ssh) |asked| if (asked.says == null) return error.Usage;
+    if (args.names.len != 0 and (args.ssh.len != 0 or args.never.len != 0)) return error.Usage;
     // a restart is a first program's start, and is told when the switch comes back on
     if ((args.ends == .restart) != (args.on_again_at.len != 0)) return error.Usage;
     if (args.ends == .restart and args.names.len != 0) return error.Usage;
@@ -1088,6 +1230,29 @@ test "a command line that does not say what it covers, or whose area a binary is
     const restart = try parse(arena, &(first ++ [_][]const u8{ "--ends", "restart", "--on-again-at", "a" }));
     try testing.expect(restart[0].ends == .restart);
     try testing.expectEqualStrings("a", restart[0].on_again_at);
+}
+
+test "what a machine is asked over SSH: a key, and each command with what it is to write; never without both" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const first = [_][]const u8{"emu_test"} ++ common ++ [_][]const u8{ "--covers", "c", "--area", "root", "--says", "a" };
+    const starts = try parse(arena, &(first ++ [_][]const u8{ "--never", "n", "--ssh-key", "k", "--ssh", "readlink /proc/1/exe", "--ssh-says", "/sbin/supervisor", "--ssh-tty", "tty", "--ssh-says", "/dev/pts/0" }));
+    try testing.expectEqualStrings("n", starts[0].never[0]);
+    try testing.expectEqualStrings("k", starts[0].ssh_key);
+    try testing.expectEqual(@as(usize, 2), starts[0].ssh.len);
+    try testing.expectEqualStrings("readlink /proc/1/exe", starts[0].ssh[0].command);
+    try testing.expectEqualStrings("/sbin/supervisor", starts[0].ssh[0].says.?);
+    try testing.expect(!starts[0].ssh[0].terminal and starts[0].ssh[1].terminal);
+    // a command with nothing it is to write, two things it is to write, something to write
+    // and no command; a key with no command and a command with no key; and the tests' start
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ssh-key", "k", "--ssh", "x" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ssh-key", "k", "--ssh", "x", "--ssh-says", "y", "--ssh-says", "z" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ssh-key", "k", "--ssh-says", "y" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ssh-key", "k" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ssh", "x", "--ssh-says", "y" })));
+    const tests = [_][]const u8{"emu_test"} ++ common ++ [_][]const u8{ "--covers", "c", "--area", "os", "os" };
+    try testing.expectError(error.Usage, parse(arena, &(tests ++ [_][]const u8{ "--never", "n" })));
 }
 
 test "a start that fell over is one line: when, why, who held it, what it was of, where it is" {

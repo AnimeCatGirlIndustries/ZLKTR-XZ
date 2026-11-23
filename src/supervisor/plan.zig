@@ -67,7 +67,8 @@ pub const Identity = struct {
     /// The MTD partition's name, and how many environment sectors it has room for.
     partition: []const u8,
     sectors: u8,
-    interface: []const u8,
+    /// The interface's name, or `ethernet`.
+    interface: [:0]const u8,
     /// Holds the identity, or the one line `missing <why>` when there is none.
     record: []const u8,
 };
@@ -102,10 +103,14 @@ pub const Step = union(enum) {
     /// Open the kernel's log for this program's lines.
     open_log,
     audio_interrupt: AudioInterrupt,
+    /// Find the Ethernet interface: the one the kernel's driver of this name runs. From
+    /// here `ethernet`, wherever a later step has it, is that interface's name.
+    find_ethernet: []const u8,
     identity: Identity,
-    /// Bring the network interface of this name up. Its address is another's to get: the
-    /// DHCP client's and the link-local one's, which do not bring their interface up.
-    link_up: []const u8,
+    /// Bring the network interface of this name (or `ethernet`) up. Its address is
+    /// another's to get: the DHCP client's and the link-local one's, which do not bring
+    /// their interface up.
+    link_up: [:0]const u8,
     /// A device node the program expects: waited for a few seconds, and said to be missing
     /// when it has not appeared.
     expect: [:0]const u8,
@@ -170,6 +175,10 @@ const system = [_]Mount{
 };
 /// The program's scratch space: the plans that have a program.
 const cache: Mount = .{ .source = "tmpfs", .target = "/mnt/cache", .fstype = "tmpfs", .data = "size=64m,mode=0755" };
+/// The pseudo-terminals an SSH login is given: the plans that have the SSH server. The
+/// kernel mounts nothing for an initramfs, and without this a login that asks for a
+/// terminal is refused one.
+const terminals: Mount = .{ .source = "devpts", .target = "/dev/pts", .fstype = "devpts", .data = "mode=0600" };
 /// The release kernel has no debugfs; the utility kernel's holds the link counters.
 const debugfs: Mount = .{ .source = "debugfs", .target = "/sys/kernel/debug", .fstype = "debugfs" };
 
@@ -207,13 +216,34 @@ const groups = [_]Group{
 /// One frequency policy covers all four cores. An emulated machine has none to set.
 const governor: Write = .{ .path = "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor", .value = "performance" };
 
-const identity: Identity = .{ .partition = "env", .sectors = 8, .interface = "eth0", .record = "/run/deck.identity" };
+/// The Ethernet interface, where a step or a service's argument names it. The kernel names
+/// interfaces in the order their drivers come up, so the name is not the plan's to know: on
+/// the unit there is one, the SoC's own controller, and it is `eth0`; an emulated machine
+/// has that one too, with nothing at its far end, and beside it the virtio card its network
+/// is on, and which of the two is `eth0` is the kernel's choice (the kernel project,
+/// 2026-11-22). So a plan says which interface by what runs it (`find_ethernet`), the start
+/// finds its name once, and this word stands for it in the steps after and in every
+/// service's arguments. It is no interface's name: where none was found it is passed on as
+/// it is, and what is given it says so.
+pub const ethernet = "@ethernet";
+
+/// The kernel's driver of the interface the network is on: the SoC's Ethernet controller
+/// on the unit, the emulator's virtio card on an emulated machine.
+fn ethernetDriver(emulator: bool) []const u8 {
+    return if (emulator) "virtio_net" else "fec";
+}
+
+/// The name the deck asks its address by, sent to the DHCP server: how a unit is found on
+/// a network (the packaging project's tools look for it).
+pub const hostname = "xdj-xz";
+
+const identity: Identity = .{ .partition = "env", .sectors = 8, .interface = ethernet, .record = "/run/deck.identity" };
 
 /// The interfaces brought up, in this order: the loopback, which the kernel creates down,
 /// and the Ethernet, which BusyBox's DHCP client does not bring up itself. The supervisor
 /// does it by its own call: standing the network up is its job (Colin, 2026-11-22), and no
 /// `ip` need be in the image for it.
-const interfaces = [_][]const u8{ "lo", identity.interface };
+const interfaces = [_][:0]const u8{ "lo", identity.interface };
 
 /// The nodes of the microcontroller links.
 const power_node = "/dev/mcu-power";
@@ -222,8 +252,8 @@ const program_nodes = [_][:0]const u8{ power_node, "/dev/mcu-panel", "/dev/mcu-m
 // The global address by DHCP (BusyBox's client, in the foreground), and beside it an IPv4
 // link-local one, so a deck on a cable with no DHCP server still has an address (Link's
 // discovery needs one); each script touches only its own addresses.
-const dhcp: Service = .{ .name = "udhcpc", .path = "/sbin/udhcpc", .args = &.{ "-f", "-i", "eth0", "-s", "/usr/share/deck/udhcpc.script" }, .cgroup = "io" };
-const link_local: Service = .{ .name = "zcip", .path = "/sbin/zcip", .args = &.{ "-f", "eth0", "/usr/share/deck/zcip.script" }, .cgroup = "io" };
+const dhcp: Service = .{ .name = "udhcpc", .path = "/sbin/udhcpc", .args = &.{ "-f", "-i", ethernet, "-x", "hostname:" ++ hostname, "-s", "/usr/share/deck/udhcpc.script" }, .cgroup = "io" };
+const link_local: Service = .{ .name = "zcip", .path = "/sbin/zcip", .args = &.{ "-f", ethernet, "/usr/share/deck/zcip.script" }, .cgroup = "io" };
 /// Key-only SSH as root.
 const dropbear: Service = .{ .name = "dropbear", .path = "/usr/sbin/dropbear", .args = &.{ "-F", "-E", "-s", "-g", "-R" }, .cgroup = "system" };
 /// A root shell on the serial console, for a machine that is off the network. Whoever holds
@@ -239,7 +269,7 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
         // the pseudo file systems (devtmpfs gives /dev); nothing from the NAND
         for (system) |m| list = list ++ [_]Step{.{ .mount = m }};
         if (has_program) list = list ++ [_]Step{.{ .mount = cache }};
-        if (has_tools) list = list ++ [_]Step{.{ .mount = debugfs }};
+        if (has_tools) list = list ++ [_]Step{ .{ .mount = terminals }, .{ .mount = debugfs } };
         // armed as soon as /dev exists: a loader that started the watchdog resets the machine
         // if nothing kicks it within its period, and the rest of the start can take seconds
         list = list ++ [_]Step{.watchdog};
@@ -261,7 +291,9 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
         // the SDMA controller's interrupt: one a period, the deck threads' wake
         if (has_program) list = list ++ [_]Step{.{ .audio_interrupt = .{ .name = "20ec000.dma-controller", .cpu = board.cores.audio, .priority = board.fifo.audio_interrupt } }};
 
-        // the unit's identity, before anything uses the network; then the link
+        // which interface the network is on; the unit's identity, before anything uses
+        // the network; then the link
+        list = list ++ [_]Step{.{ .find_ethernet = ethernetDriver(emulator) }};
         list = list ++ [_]Step{.{ .identity = identity }};
         for (interfaces) |name| list = list ++ [_]Step{.{ .link_up = name }};
         if (has_program) {
@@ -355,10 +387,13 @@ test "every plan opens the watchdog right after its mounts, before anything that
     };
 }
 
-test "every plan: the identity, then the interfaces brought up, then what wakes the loop, then the first service" {
+test "every plan: the Ethernet interface found, the identity, then the interfaces brought up, then what wakes the loop, then the first service" {
     for (kinds) |kind| for (either) |emulator| {
         const plan = of(kind, emulator);
         const id = first(plan, .identity).?;
+        // found by what runs it, just before the first step that names it
+        try testing.expectEqual(id - 1, first(plan, .find_ethernet).?);
+        try testing.expectEqualStrings(if (emulator) "virtio_net" else "fec", plan.steps[id - 1].find_ethernet);
         const up = first(plan, .link_up).?;
         const wakes = first(plan, .open_wakes).?;
         const service = first(plan, .service).?;
@@ -366,7 +401,7 @@ test "every plan: the identity, then the interfaces brought up, then what wakes 
         // the loopback, then the interface the identity's address was given to, and no other
         try testing.expectEqual(last(plan, .link_up).?, up + 1);
         try testing.expectEqualStrings("lo", plan.steps[up].link_up);
-        try testing.expectEqualStrings("eth0", plan.steps[up + 1].link_up);
+        try testing.expectEqualStrings(ethernet, plan.steps[up + 1].link_up);
         try testing.expectEqualStrings(plan.steps[id].identity.interface, plan.steps[up + 1].link_up);
         // the kernel's log is opened after the write that lifts its limit on user lines
         try testing.expect(writes(plan, "/proc/sys/kernel/printk_devkmsg", "on\n"));
@@ -374,41 +409,54 @@ test "every plan: the identity, then the interfaces brought up, then what wakes 
     };
 }
 
-test "every plan starts the network: DHCP with the deck's script and a link-local address beside it" {
+test "every plan starts the network on the Ethernet interface: DHCP under the deck's name with the deck's script, and a link-local address beside it" {
     for (kinds) |kind| for (either) |emulator| {
         const plan = of(kind, emulator);
         const client = started(plan, "udhcpc").?;
         try testing.expectEqualStrings("/sbin/udhcpc", client.path);
-        try testing.expectEqualStrings("/usr/share/deck/udhcpc.script", client.args[4]);
+        try testing.expectEqualStrings(ethernet, client.args[2]);
+        try testing.expectEqualStrings("hostname:xdj-xz", client.args[4]);
+        try testing.expectEqualStrings("/usr/share/deck/udhcpc.script", client.args[6]);
         try testing.expectEqualStrings("io", client.cgroup);
-        try testing.expectEqualStrings("/usr/share/deck/zcip.script", started(plan, "zcip").?.args[2]);
+        const link_local_client = started(plan, "zcip").?;
+        try testing.expectEqualStrings(ethernet, link_local_client.args[1]);
+        try testing.expectEqualStrings("/usr/share/deck/zcip.script", link_local_client.args[2]);
+        // no step and no argument names an interface the kernel numbered
+        for (plan.steps) |step| switch (step) {
+            .service, .program => |s| for (s.args) |arg| try testing.expect(!std.mem.startsWith(u8, arg, "eth")),
+            .link_up => |name| try testing.expect(!std.mem.startsWith(u8, name, "eth")),
+            .identity => |id| try testing.expect(!std.mem.startsWith(u8, id.interface, "eth")),
+            else => {},
+        };
     };
 }
 
-test "the release plan has no SSH, no shell, no debugfs and none of the files that steer the program" {
+test "the release plan has no SSH, no terminals for it, no shell, no debugfs and none of the files that steer the program" {
     for (either) |emulator| {
         const plan = of(.release, emulator);
         try testing.expect(started(plan, "dropbear") == null);
         try testing.expect(started(plan, "getty") == null);
         try testing.expect(!mounts(plan, "debugfs"));
+        try testing.expect(!mounts(plan, "devpts"));
         const program = started(plan, "deck").?;
         try testing.expect(program.args_file == null and program.path_file == null and program.hold_file == null);
         try testing.expectEqualStrings(program_exit_path, program.exit_file.?);
     }
 }
 
-test "the utility plan is the release plan with SSH, the serial shell, debugfs and the program's three files" {
+test "the utility plan is the release plan with SSH and its terminals, the serial shell, debugfs and the program's three files" {
     for (either) |emulator| {
         const plan = of(.utility, emulator);
         try testing.expect(started(plan, "dropbear") != null);
         try testing.expectEqualStrings("system", started(plan, "getty").?.cgroup);
         try testing.expect(mounts(plan, "debugfs"));
+        try testing.expect(mounts(plan, "devpts"));
         const program = started(plan, "deck").?;
         try testing.expectEqualStrings("/run/deck.args", program.args_file.?);
         try testing.expectEqualStrings("/run/deck.path", program.path_file.?);
         try testing.expectEqualStrings("/run/deck.hold", program.hold_file.?);
-        // what the two add, and nothing else: the mount, the two services
-        try testing.expectEqual(of(.release, emulator).steps.len + 3, plan.steps.len);
+        // what the two add, and nothing else: the two mounts, the two services
+        try testing.expectEqual(of(.release, emulator).steps.len + 4, plan.steps.len);
     }
 }
 
@@ -419,7 +467,7 @@ test "recovery starts the network, SSH and the shell, and has no program, no aud
         try testing.expect(first(plan, .program) == null);
         try testing.expect(first(plan, .audio_interrupt) == null);
         try testing.expect(first(plan, .check_isolation) == null);
-        try testing.expect(mounts(plan, "debugfs"));
+        try testing.expect(mounts(plan, "debugfs") and mounts(plan, "devpts"));
         for (plan.steps) |step| switch (step) {
             .mount => |m| try testing.expect(!std.mem.eql(u8, m.target, "/mnt/cache")),
             else => {},
@@ -516,6 +564,7 @@ test "/run takes no device and no program with its owner's rights; the sizes are
                 if (is_run) try testing.expectEqualStrings("mode=0755", m.data.?);
                 if (std.mem.eql(u8, m.target, "/tmp")) try testing.expectEqualStrings("size=32m", m.data.?);
                 if (std.mem.eql(u8, m.target, "/mnt/cache")) try testing.expectEqualStrings("size=64m,mode=0755", m.data.?);
+                if (std.mem.eql(u8, m.target, "/dev/pts")) try testing.expectEqualStrings("mode=0600", m.data.?);
             },
             else => {},
         };

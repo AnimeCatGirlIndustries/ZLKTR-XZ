@@ -5,6 +5,16 @@
 //!
 //! It starts with what has moved from xzii and has a reader here, and grows as pieces move.
 
+/// The program's beat to the supervisor (src/deck/app/lifecycle.zig).
+pub const heartbeat = struct {
+    /// A choice: the time between two beats. xzii's program beat every 60 frames of the
+    /// panel (deck/config.zig:386, `heartbeat_frames`), which at the panel's 16.24 ms a
+    /// frame is 974 ms; with no frame to count yet, the same to the second. The supervisor
+    /// stops kicking the watchdog when the beat is 10 s old (src/supervisor/plan.zig,
+    /// `heartbeat_limit_s`): ten beats may be missed before it does.
+    pub const period_ms = 1000;
+};
+
 /// The panel: its pixels (the stock device tree's LDB-WVGA mode; xzii deck/board.zig:89-91).
 pub const panel = struct {
     pub const width = 800;

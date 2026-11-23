@@ -1,0 +1,94 @@
+//! The deck program's life, from its start to its end: it says it has started, beats to the
+//! supervisor on a period, and ends when it is told to stop. Its one wait is here: a ring
+//! over the descriptor its signals arrive on and a timer for the next beat.
+//!
+//! There are no threads yet, no audio and no display: what joins them moves in from xzii
+//! with them, and each takes its place between the start and the stop here.
+const std = @import("std");
+const os = @import("os");
+const config = @import("../config.zig");
+
+const linux = std.os.linux;
+const log = std.log.scoped(.deck);
+
+/// The program's exit status: 0 for a requested stop, otherwise the class of what failed.
+/// The supervisor reads it. The numbers are published and are xzii's
+/// (deck/runtime/Runtime.zig:58-68), where the whole list is: usage 2, display 3, audio 4
+/// and stop_incomplete 8 are not here because nothing in this program can end with them
+/// yet. Each comes back with its number when its cause does; none is ever given another.
+pub const Exit = enum(u8) {
+    /// It was told to stop, and did.
+    stopped = 0,
+    /// The kernel refused what every kernel of ours gives: the signals as a descriptor.
+    internal = 1,
+    /// The ring the program waits in could not be set up, or its wait failed.
+    event_ring = 7,
+};
+
+/// The signals that tell the program to stop: the supervisor's (TERM), and a terminal's
+/// (INT) when it is run by hand.
+const stops = [_]linux.SIG{ .TERM, .INT };
+
+/// What is queued at once: the poll of the signals' descriptor and the beat's timer.
+const ring_entries = 4;
+
+const Tag = enum(u64) { signal, timer };
+
+/// Run until told to stop: how the program ends.
+pub fn run() Exit {
+    // blocked before anything else, so that a stop sent at any moment from here is read
+    // from the descriptor and never ends the program by itself
+    const told = os.signals.open(&stops) catch |e| {
+        log.err("the signals cannot be read from a descriptor ({t})", .{e});
+        return .internal;
+    };
+    defer os.sys.close(told);
+    var io = linux.IoUring.init(ring_entries, 0) catch |e| {
+        log.err("io_uring cannot be set up ({t})", .{e});
+        return .event_ring;
+    };
+    defer io.deinit();
+
+    log.info("started: a beat every {d} ms", .{config.heartbeat.period_ms});
+    const period: linux.kernel_timespec = .{ .sec = config.heartbeat.period_ms / 1000, .nsec = (config.heartbeat.period_ms % 1000) * std.time.ns_per_ms };
+    // whether the poll of the signals, and the timer of the next beat, are queued
+    var polling = false;
+    var timing = false;
+    while (true) {
+        if (!polling) {
+            const poll = io.get_sqe() catch return .event_ring;
+            poll.prep_poll_add(told, linux.POLL.IN);
+            poll.user_data = @backingInt(Tag.signal);
+            polling = true;
+        }
+        if (!timing) {
+            // the beat, at the start and then each time its timer has run out
+            os.heartbeat.touch();
+            const timer = io.get_sqe() catch return .event_ring;
+            timer.prep_timeout(&period, 0, 0);
+            timer.user_data = @backingInt(Tag.timer);
+            timing = true;
+        }
+        var cqes: [ring_entries]linux.io_uring_cqe = undefined;
+        const n = os.uring.wait(&io, &cqes) catch |e| {
+            log.err("the wait failed ({t})", .{e});
+            return .event_ring;
+        };
+        for (cqes[0..n]) |cqe| switch (@as(Tag, @fromBackingInt(cqe.user_data))) {
+            .signal => {
+                polling = false;
+                if (os.signals.next(told)) |signal| {
+                    log.info("told to stop ({t}): ending with status {d}", .{ signal, @backingInt(Exit.stopped) });
+                    return .stopped;
+                }
+            },
+            .timer => timing = false,
+        };
+    }
+}
+
+test "the published statuses keep their numbers" {
+    try std.testing.expectEqual(@as(u8, 0), @backingInt(Exit.stopped));
+    try std.testing.expectEqual(@as(u8, 1), @backingInt(Exit.internal));
+    try std.testing.expectEqual(@as(u8, 7), @backingInt(Exit.event_ring));
+}

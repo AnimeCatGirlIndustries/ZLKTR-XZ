@@ -37,8 +37,9 @@ pub const Kind = enum {
 };
 
 /// What part of the tree a test binary is of, and so which a run on the emulator can be
-/// narrowed to. `boot` and `restart` have no binary: each is a start of the machine with the
-/// supervisor as its first program (zbuild/emulator.zig).
+/// narrowed to. `boot`, `restart` and `root` have no binary: each is a start of the machine
+/// with the supervisor as its first program (zbuild/emulator.zig), `root` from the utility
+/// root image.
 pub const Area = enum {
     os,
     board,
@@ -48,6 +49,7 @@ pub const Area = enum {
     far,
     boot,
     restart,
+    root,
 
     /// The areas named `-Dtest-area`: every one when none is named. Null when a name is no area.
     pub fn chosen(names: []const []const u8) ?std.EnumSet(Area) {
@@ -93,14 +95,16 @@ pub const Spec = struct {
 // 108; os-machine 57 to 59; supervisor-machine 2,246 to 2,344 (it waits for a program's
 // restarts); links-machine 615 to 630 (the driver's 500 ms time-out is in it); far-machine 163
 // to 169 (and it waits on the runner, which looks at the console every 10 ms); os-watchdog
-// 3,029 to 3,039 (it sits out the watchdog's hand-back).
+// 3,029 to 3,039 (it sits out the watchdog's hand-back). Since the deck program's life is
+// run in deck-system, which waits out one of its beats, that one took 1,088 (one run, the
+// same day); supervisor-machine waits out a beat too, half a second more than it did.
 pub const specs = [_]Spec{
     .{ .name = "os", .kind = .pure, .area = .os, .budget_s = 2, .root = .{ .module = .os } },
     .{ .name = "board", .kind = .pure, .area = .board, .budget_s = 2, .root = .{ .module = .board } },
     .{ .name = "deck", .kind = .pure, .area = .deck, .budget_s = 15, .root = .{ .module = .deck } },
     .{ .name = "supervisor", .kind = .pure, .area = .supervisor, .budget_s = 2, .root = .{ .module = .supervisor } },
     .{ .name = "os-system", .kind = .system, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
-    .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{.deck} } } },
+    .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 6, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .deck } } } },
     .{ .name = "os-machine", .kind = .machine, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
     .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 8, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
     .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },
@@ -116,7 +120,7 @@ comptime {
     // an area with no binary is a start of its own; every other has one, so that naming it
     // runs something
     for (std.enums.values(Area)) |area| {
-        if (area == .boot or area == .restart) continue;
+        if (area == .boot or area == .restart or area == .root) continue;
         const has = for (specs) |spec| {
             if (spec.area == area) break true;
         } else false;

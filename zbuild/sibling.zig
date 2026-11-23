@@ -6,6 +6,14 @@ const std = @import("std");
 
 /// The directory the projects lie in, found once a build.
 var found: ?[]const u8 = null;
+var main: ?[]const u8 = null;
+
+/// The main checkout of this project, whichever checkout the build is run in: where what
+/// is kept for every checkout and never tracked lies (`.env/`).
+pub fn mainCheckout(b: *std.Build) []const u8 {
+    _ = directory(b);
+    return main.?;
+}
 
 /// The checkout of the project named `name`.
 pub fn project(b: *std.Build, name: []const u8) []const u8 {
@@ -20,6 +28,7 @@ pub fn directory(b: *std.Build) []const u8 {
         const common = b.run(&.{ "git", "-C", b.root.root_dir.path orelse ".", "rev-parse", "--path-format=absolute", "--git-common-dir" });
         const main_checkout = std.fs.path.dirname(std.mem.trimEnd(u8, common, "\n")) orelse @panic("git's common directory has no parent");
         const projects = std.fs.path.dirname(main_checkout) orelse @panic("the main checkout has no parent");
+        main = main_checkout;
         found = projects;
         break :beside projects;
     };

@@ -38,8 +38,8 @@ pub fn deckLibrary(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
     });
 }
 
-/// The deck program over its library.
-pub fn deck(b: *std.Build, library: *std.Build.Module, strip: bool) *std.Build.Step.Compile {
+/// The deck program over its library, and over the kernel's calls for where its lines go.
+pub fn deck(b: *std.Build, library: *std.Build.Module, os_module: *std.Build.Module, strip: bool) *std.Build.Step.Compile {
     return b.addExecutable(.{
         .name = "deck",
         .root_module = b.createModule(.{
@@ -47,7 +47,7 @@ pub fn deck(b: *std.Build, library: *std.Build.Module, strip: bool) *std.Build.S
             .target = library.resolved_target,
             .optimize = library.optimize,
             .strip = strip,
-            .imports = &.{.{ .name = "deck", .module = library }},
+            .imports = &.{ .{ .name = "deck", .module = library }, .{ .name = "os", .module = os_module } },
         }),
     });
 }
