@@ -20,7 +20,7 @@ pub const max_reaped = 16;
 pub fn reap(out: *[max_reaped]services.Exit) []const services.Exit {
     var n: usize = 0;
     while (n < out.len) : (n += 1) {
-        const ended = os.process.reap(.look) orelse break;
+        const ended = os.process.reap() orelse break;
         out[n] = .{ .pid = ended.pid, .how = switch (ended.how) {
             .exited => |status| .{ .exited = status },
             .killed => |by| .{ .killed = by },

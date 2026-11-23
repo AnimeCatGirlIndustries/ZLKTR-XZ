@@ -28,5 +28,5 @@ test "a child that ended is a signal on the descriptor, and the child is there t
         if (signals.next(fd)) |signal| break signal;
     } else null;
     try testing.expectEqual(@as(?linux.SIG, .CHLD), got);
-    try testing.expectEqual(pid, os.process.reap(.look).?.pid);
+    try testing.expectEqual(pid, os.process.reap().?.pid);
 }

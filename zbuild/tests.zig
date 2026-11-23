@@ -80,24 +80,35 @@ pub const Spec = struct {
     name: []const u8,
     kind: Kind,
     area: Area,
+    /// The seconds it may take on the emulator's machine before the tests' init ends it: a few
+    /// times what it takes there on a quiet host, so that a busy host does not fail it and a
+    /// hang costs seconds. A test that needs longer says why here, or is made cheaper.
+    budget_s: u32,
     root: Root,
 };
 
+// Budgets: what each took on the emulator on 2026-11-22 (kernel 4a89c671, two runs), in
+// milliseconds, and a few times that. os 38 to 42; deck 1,949 to 4,200 (the sinc tests'
+// arithmetic under emulation); supervisor 105 to 111; os-system 121 to 146; deck-system 95 to
+// 108; os-machine 57 to 59; supervisor-machine 2,246 to 2,344 (it waits for a program's
+// restarts); links-machine 615 to 630 (the driver's 500 ms time-out is in it); far-machine 163
+// to 169 (and it waits on the runner, which looks at the console every 10 ms); os-watchdog
+// 3,029 to 3,039 (it sits out the watchdog's hand-back).
 pub const specs = [_]Spec{
-    .{ .name = "os", .kind = .pure, .area = .os, .root = .{ .module = .os } },
-    .{ .name = "board", .kind = .pure, .area = .board, .root = .{ .module = .board } },
-    .{ .name = "deck", .kind = .pure, .area = .deck, .root = .{ .module = .deck } },
-    .{ .name = "supervisor", .kind = .pure, .area = .supervisor, .root = .{ .module = .supervisor } },
-    .{ .name = "os-system", .kind = .system, .area = .os, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
-    .{ .name = "deck-system", .kind = .system, .area = .deck, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{.deck} } } },
-    .{ .name = "os-machine", .kind = .machine, .area = .os, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
-    .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
-    .{ .name = "links-machine", .kind = .machine, .area = .links, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },
+    .{ .name = "os", .kind = .pure, .area = .os, .budget_s = 2, .root = .{ .module = .os } },
+    .{ .name = "board", .kind = .pure, .area = .board, .budget_s = 2, .root = .{ .module = .board } },
+    .{ .name = "deck", .kind = .pure, .area = .deck, .budget_s = 15, .root = .{ .module = .deck } },
+    .{ .name = "supervisor", .kind = .pure, .area = .supervisor, .budget_s = 2, .root = .{ .module = .supervisor } },
+    .{ .name = "os-system", .kind = .system, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
+    .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{.deck} } } },
+    .{ .name = "os-machine", .kind = .machine, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
+    .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 8, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
+    .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },
     // after links-machine, whose cases are of links nothing has yet answered on
-    .{ .name = "far-machine", .kind = .machine, .area = .far, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck } } } },
+    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 5, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck } } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take
-    .{ .name = "os-watchdog", .kind = .machine, .area = .os, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },
+    .{ .name = "os-watchdog", .kind = .machine, .area = .os, .budget_s = 10, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },
 };
 
 comptime {

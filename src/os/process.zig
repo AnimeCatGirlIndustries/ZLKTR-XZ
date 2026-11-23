@@ -38,13 +38,13 @@ pub const Ended = struct {
     };
 };
 
-/// One child that has ended, taken in so that the kernel forgets it. `.wait` sleeps until
-/// one has; `.look` answers at once. Null when no child has ended (`.look`), or when there
-/// is no child at all.
-pub fn reap(how: enum { wait, look }) ?Ended {
+/// One child that has ended, taken in so that the kernel forgets it. It answers at once: null
+/// when no child has ended, or when there is no child at all. A caller that waits for one
+/// looks again in its own time, with its own limit.
+pub fn reap() ?Ended {
     while (true) {
         var status: u32 = 0;
-        const rc = linux.wait4(-1, @ptrCast(&status), if (how == .look) linux.W.NOHANG else 0, null);
+        const rc = linux.wait4(-1, @ptrCast(&status), linux.W.NOHANG, null);
         if (linux.errno(rc) == .INTR) continue;
         if (sys.failed(rc) or rc == 0) return null;
         // a child that was only stopped has not ended
