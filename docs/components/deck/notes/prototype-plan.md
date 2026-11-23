@@ -245,7 +245,7 @@ core's first level cache: 32 KiB, which the two deck threads take turns in.
 |---|---|---|---|
 | A deck's hot part: position, step, the loop in force, transport, wheel, the track's length, the handle of its audio | 448 bytes over four separated stretches (R23) | 64 bytes at most, together, with nothing another thread reads in it | every block |
 | The cue point and what else is a point | 336 bytes inside the lane | apart, in core's points; read on a press | a press |
-| `engine.Report` | a snapshot of 864 bytes, copied three times a frame (R26) | 64 bytes at most; read in place by the scene | written a block, read a frame |
+| `engine.Report` | a snapshot of 864 bytes, copied three times a frame (R26) | 96 bytes at most, asserted, read in place: the deck thread's plan's figure ([deck-thread-plan.md](deck-thread-plan.md), the data model), which stands. This plan first said 64; what its readers ask of it (the tempo, later the loop) does not fit | written a block, read a frame |
 | `engine.Command` | 80 to 128 bytes; a load carried 376 more (R22, R26) | 16 bytes; a ring of 64 is 1 KiB | a press |
 | The sinc kernel's table | | 8 KiB, one constant for both decks (built) | every frame |
 | A block's source, on the stack | a 256-frame window refilled each block (R24) | two spans: 2.5 KiB at a step up to 1, 18 KiB at 8 (the sinc spec) | every block |
