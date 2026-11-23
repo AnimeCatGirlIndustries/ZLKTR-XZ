@@ -124,12 +124,8 @@ pub fn powerOff(sticks_dir: []const u8) void {
 /// Unmount every file system mounted under `dir` (the second field of /proc/mounts).
 pub fn unmountUnder(dir: []const u8) void {
     var text: [4096]u8 = undefined;
-    var lines = std.mem.splitScalar(u8, start.readText("/proc/mounts", &text), '\n');
-    while (lines.next()) |line| {
-        var words = std.mem.splitScalar(u8, line, ' ');
-        _ = words.next() orelse continue;
-        const target = words.next() orelse continue;
-        if (!std.mem.startsWith(u8, target, dir)) continue;
+    var mounted = os.mount.under(start.readText("/proc/mounts", &text), dir);
+    while (mounted.next()) |target| {
         var buf: [192]u8 = undefined;
         const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{target}, 0) catch continue;
         const e = os.mount.unmount(z);

@@ -138,6 +138,23 @@ first sector, the helper thread's mount and unmount) is the plan's next piece (T
 | An answer names its device | what a first sector held is applied only to the device still in hand |
 | The unmount is said once | at `quiet`, which whoever holds the files says when the drive's ops have come back and its files are closed |
 
+### The helper thread
+
+`src/deck/disk/Mounter.zig`: the thread that makes the calls the kernel gives a ring no
+request for, so that the disk thread never waits in one. `deck-mount`, in the default
+class (`Thread.Class.default`, which arrives with it) on the program's core
+(`board.cores.program`). One asker; it is asked through a ring and answers through
+another, and the asker's ring wakes on a counter (`answered`).
+
+| Asked | Does | Answers |
+|---|---|---|
+| `sweep` | unmounts whatever is mounted under the sticks' directory (`board.usb.sticks_dir`): a program that ended without its stop left it | `swept`: how many were unmounted, how many would not be |
+| `mount { socket, name }` | makes the socket's directory (`/run/stick/1`, `/run/stick/2`), mounts the block device there as exFAT with `nosuid`, `nodev`, `noexec`, `noatime`, and opens its root | `mounted`: the root's descriptor, the asker's to give to `files` and to close; none when it was not mounted |
+| `unmount socket` | unmounts it, asked again every `config.disk.unmount_again_ms` while the kernel answers busy, for `config.disk.unmount_within_ms` at the most. Nothing mounted there is the same end | `unmounted`: made, or refused to the end of its tries |
+
+A helper in a call that does not come back holds the next mount and unmount, and nothing
+else. Reading a directory's entries will be its third call, with the listing.
+
 ## Limits and budgets
 
 The table of flights, the files' table and a `Statx` an op in flight are inside the
@@ -164,6 +181,13 @@ pulled); an eject pulled before its unmount; the program stopping; a pull or a s
 mounting, with the mount made and not made; a stick plugged before the last is let go; one
 that waited and was pulled; a drive that will not unmount, tried again before the next
 stick; more devices than can wait, counted.
+
+Machine, `tests/machine/drive/mounter_test.zig`: the helper mounts the runner's stick for
+its socket and hands over its root, under which a file is made; an unmount asked while
+that file is held is refused after the whole of its tries and the drive is still mounted;
+with the file and the root closed it is unmounted, and asked again answers the same; a
+stick a program before left mounted is swept, and a second sweep finds nothing; a block
+device the kernel will not mount is answered with no root.
 
 System, `tests/system/deck/files_test.zig`, on a real ring against files the test makes in
 a directory of its own, which stands for a drive's root: a file opened with its length,

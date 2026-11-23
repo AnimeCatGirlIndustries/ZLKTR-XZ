@@ -13,7 +13,7 @@ const stack_bytes = 64 * 1024;
 const limit_ns = 5 * std.time.ns_per_s;
 
 fn spec(fifo: i32, cpu: u8) Thread.Spec {
-    return .{ .name = "frame-test", .cpu = cpu, .priority = fifo, .stack_bytes = stack_bytes };
+    return .{ .name = "frame-test", .cpu = cpu, .class = .{ .fifo = fifo }, .stack_bytes = stack_bytes };
 }
 
 fn lastCpu() u8 {
@@ -101,4 +101,54 @@ test "the wait gives up at its limit while the thread is still starting" {
     thread.askToStop();
     thread.join();
     try testing.expectEqual(Thread.State{ .ended = .requested }, thread.current());
+}
+
+/// A body that says which class the kernel has its thread in, then waits to be stopped.
+const Classed = struct {
+    policy: ?usize = null,
+
+    fn body(self: *Classed, thread: *Thread) Thread.Ended {
+        self.policy = linux.syscall1(.sched_getscheduler, 0);
+        thread.inPlace();
+        while (!thread.stopAsked()) {
+            const ms: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
+            _ = linux.nanosleep(&ms, null);
+        }
+        return .requested;
+    }
+};
+
+test "a thread with no deadline is in the default class, whatever class started it" {
+    // started from a thread in a real-time class: a thread starts in its maker's, and the
+    // frame puts it in its own
+    const Starter = struct {
+        seen: ?usize = null,
+        maker: ?usize = null,
+
+        fn body(self: *@This(), thread: *Thread) Thread.Ended {
+            self.maker = linux.syscall1(.sched_getscheduler, 0);
+            var classed: Classed = .{};
+            var inner: Thread = .init(.{ .name = "frame-default", .cpu = lastCpu(), .class = .default, .stack_bytes = stack_bytes });
+            inner.start(Classed, &classed, null, Classed.body) catch return .failed;
+            if (inner.awaitInPlace(limit_ns) != .in_place) return .failed;
+            self.seen = classed.policy;
+            inner.askToStop();
+            inner.join();
+            thread.inPlace();
+            while (!thread.stopAsked()) {
+                const ms: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
+                _ = linux.nanosleep(&ms, null);
+            }
+            return .requested;
+        }
+    };
+    var starter: Starter = .{};
+    var outer: Thread = .init(spec(priority, lastCpu()));
+    try outer.start(Starter, &starter, null, Starter.body);
+    try testing.expectEqual(Thread.Placed.in_place, outer.awaitInPlace(limit_ns));
+    outer.askToStop();
+    outer.join();
+    // the maker was in the first-in-first-out class (1), the thread it made is in the default (0)
+    try testing.expectEqual(@as(?usize, 1), starter.maker);
+    try testing.expectEqual(@as(?usize, 0), starter.seen);
 }

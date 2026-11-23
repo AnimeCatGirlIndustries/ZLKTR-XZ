@@ -24,6 +24,11 @@ pub const Socket = enum(u1) {
 
 pub const sockets = std.enums.values(Socket).len;
 
+/// Where a drive in a socket is mounted: a directory of its own under this one. The deck
+/// program mounts there, the supervisor unmounts whatever is there before a power-off, and
+/// the packaging project's tools take a mount there for a stick's (the inventory, section 7).
+pub const sticks_dir = "/run/stick/";
+
 /// The kernel's name for the hub both sockets are behind: a directory of
 /// /sys/bus/usb/devices, and the element before a socket's in a device's path.
 pub const hub = "1-1";

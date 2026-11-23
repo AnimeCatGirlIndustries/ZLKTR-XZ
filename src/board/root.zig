@@ -13,6 +13,11 @@ pub const cores = struct {
     /// interrupt on it (xzii deck/board.zig:101, `cpu.audio`; supervisor/src/plan.zig:118,
     /// `audio_cpu`).
     pub const audio: u8 = 3;
+
+    /// The core every other thread of the deck program runs on: the controls, the drawing,
+    /// the disk thread and its helper (xzii deck/board.zig:101, `cpu.ui`). The supervisor's
+    /// group for the program is these two cores and no other.
+    pub const program: u8 = 2;
 };
 
 /// SCHED_FIFO priorities, highest first. The order is what matters, and is asserted below.
