@@ -381,8 +381,17 @@ still reads. And the playhead followed: an eight-second WAV loaded from the stic
 to 200,000 bytes a second, read from the stick and not from the kernel's cache; a report of
 another load moves nothing; this load's report at page 70 has that page resident within
 five seconds while page 50 is not; at the stick's own rate again, every column of the
-overview finishes and the pages between and the last are resident. Broken on purpose (a
-page's read begun one frame late; the loader ignoring every report), each case failed.
+overview finishes and the pages between and the last are resident. And a read that
+fails: the runner's stick made to fail the reads of the disk that hold the sector where
+page 70's bytes begin (found by the kernel's FIBMAP and the partition's start), and the
+playhead moved there. With enough failed reads for one of the loader's reads to fail (one
+read of a page through the kernel's cache is about seven of the disk's: its read ahead,
+then the page's read and the five times the disk driver asks an aborted command again),
+the page is asked again, the lane stays ready and every page is the file's; with more
+than its tries can outlast, the lane says `gone` and what was resident still reads, the
+drive itself still present. A read the kernel cuts short part of the way is asked on by
+`Files`, and is not a failure. Broken on purpose (a page's read begun one frame late; the
+loader ignoring every report; one try a page), each case failed.
 
 System, `tests/system/os/sys_test.zig`: memory of the program's own is zeros until
 written, holds what is written, and a size no address space holds is refused.
@@ -437,7 +446,8 @@ closed, and with it closed the mount point is unmounted.
 | The order pages are made in is the simplest: from the playhead on, then from the track's start. The plan's windows at a track's points and its write rule are not built, and nothing is kept nearest behind the playhead for a deck played backwards |
 | A track longer than its lane's share of the arena (about 17 minutes) is loaded by letting pages far behind the playhead go: written, and never run by a test |
 | A deck's playhead is followed only once the program sets `Shared.report`; the machine case publishes the report itself |
-| A page's read that fails and is asked again is written and run by no test: the runner's stick can be slowed and pulled, not made to answer a read with an error. A cancel's effect on a read the stick holds up is the plan's V2, unknown, so a deadline is not a way to make one fail |
+| A cancel's effect on a read the stick holds up is the plan's V2, unknown: a read given up for its deadline may not come back until the stick answers |
+| A read that fails on the emulator is an aborted command, which the kernel asks again five times; a stick's own failures may be another error, asked again or not, and are not shown |
 | The helper's stale answer (a name found for a load since let go) is dropped by its lane's count: written, and not run by a test |
 | The overview's three bands are 0: only `peak` is made |
 | The arena's memory is mapped and not locked |

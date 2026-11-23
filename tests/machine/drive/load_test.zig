@@ -326,3 +326,110 @@ test "pages are made from where the deck's report says its playhead is: moved fa
     far.stickPull(.port_1);
     _ = try bench.awaitState(shared, .port_1, .absent);
 }
+
+/// The sector of a mounted drive's disk, from the disk's start, that holds a file's byte at
+/// `offset`: the file system's block for it (the kernel's FIBMAP), in the partition the
+/// drive is, whose start the kernel says.
+fn sectorOf(drive: []const u8, comptime path: [*:0]const u8, offset: u64) !u64 {
+    const fd = os.sys.open(path, .{ .ACCMODE = .RDONLY }, 0) orelse return error.TestUnexpectedResult;
+    defer os.sys.close(fd);
+    var block_bytes: c_int = 0;
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.ioctl(fd, 2, @intFromPtr(&block_bytes))));
+    const size: u64 = @intCast(block_bytes);
+    var block: c_int = @intCast(offset / size);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.ioctl(fd, 1, @intFromPtr(&block))));
+    try testing.expect(block != 0);
+    var where: [64]u8 = undefined;
+    const start_path = try std.fmt.bufPrintSentinel(&where, "/sys/class/block/{s}/start", .{drive}, 0);
+    var text: [32]u8 = undefined;
+    const start = try std.fmt.parseInt(u64, std.mem.trim(u8, os.sys.readFile(start_path, &text).whole, "\n"), 10);
+    return start + (@as(u64, @intCast(block)) * size + offset % size) / 512;
+}
+
+/// Where a 16-bit stereo WAV of `makeWav`'s keeps a page's first frame.
+fn pageAt(page: u64) u64 {
+    return 44 + page * 4096 * 4;
+}
+
+/// Failed reads of the disk that make one read of a page fail, when they hold the sector
+/// the read begins at: the kernel's read ahead, which it does not ask again, then the read
+/// of that page of its cache and the five times its disk driver asks an aborted command
+/// again (the emulator's disk answers a failed read as one: the emulator project's word,
+/// measured with a plain read on 2026-11-23, which 6 failed reads did not fail and 8 did).
+/// A read that fails part of the way is asked on by `Files` and is not a failure.
+const reads_a_failure = 7;
+
+test "a page's read that fails is asked again, and the load goes on; reads that fail every time a page is asked leave the track gone, what is resident still reading" {
+    var running: bench.Running = undefined;
+    try running.begin();
+    defer running.end();
+    const shared = &running.shared;
+    const right = lane.of(.right, 0);
+    const arena = running.arena();
+    const path = "/run/stick/2/a long tone.wav";
+
+    far.stickPlug(.port_2);
+    errdefer far.stickPull(.port_2);
+    const drive = (try bench.awaitState(shared, .port_2, .present)).present;
+    try putFile(path, makeWav(&file_bytes, 44_100, long_frames));
+    const at_70 = try sectorOf(drive.slice(), path, pageAt(70));
+
+    // read from the stick, slowly, so that page 70 is far from read when it is ready
+    try forgetFiles();
+    far.stickSlow(.port_2, 200_000, 0);
+    far.sleepMs(500);
+    try ask(shared, .{ .load = .{ .deck = .right, .request = 11 } });
+    const ready = (try awaitLane(shared, right, .ready, 11)).ready;
+    try testing.expect(!resident(arena, ready.loaded, 70));
+
+    // the playhead moved to page 70, whose first sector fails enough reads for its read to
+    // fail once and not twice: it is asked again, and the track follows to its end
+    far.stickFail(.port_2, at_70, reads_a_failure + 3);
+    // the runner acts on a mark in its own time, and says nothing back
+    far.sleepMs(500);
+    running.reports[1].publish(&reportAt(ready.loaded, long_frames, 70 * 4096));
+    far.stickSlow(.port_2, 0, 0);
+    const by = os.sys.monotonicNs() + within_ns;
+    var overview: deck.waveform.Overview = undefined;
+    while (os.sys.monotonicNs() < by) {
+        if (shared.overview[right].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
+        far.sleepMs(5);
+    }
+    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    try testing.expectEqual(Said.ready, std.meta.activeTag(saidOf(shared, right).?));
+    for (0..87) |page| {
+        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, @intCast(page * 4096), heard[0..1]));
+        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(page * 4096)) * 256)) * deck.arena.sample.scale, heard[0][0]);
+    }
+
+    // loaded again, slowly; then page 70's first sector fails every read the loader's tries
+    // make: the lane says its track is gone, and what was resident still reads
+    try ask(shared, .{ .unload = .{ .deck = .right } });
+    _ = try awaitLane(shared, right, .empty, null);
+    try forgetFiles();
+    far.stickSlow(.port_2, 200_000, 0);
+    far.sleepMs(500);
+    try ask(shared, .{ .load = .{ .deck = .right, .request = 12 } });
+    const again = (try awaitLane(shared, right, .ready, 12)).ready;
+    far.stickFail(.port_2, at_70, 64);
+    far.sleepMs(500);
+    running.reports[1].publish(&reportAt(again.loaded, long_frames, 70 * 4096));
+    far.stickSlow(.port_2, 0, 0);
+    const gone = (try awaitLane(shared, right, .gone, 12)).gone;
+    try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, gone.loaded, 0, &heard));
+    try testing.expect(!resident(arena, again.loaded, 70));
+    // the drive itself is still there: it is the track that is not read from
+    try testing.expectEqual(std.meta.Tag(deck.disk.volume.State).present, std.meta.activeTag(bench.said(shared, .port_2).?));
+
+    // the stick put back as it was: pulled, which takes its failing reads with it, plugged
+    // again, the file taken away
+    try ask(shared, .{ .unload = .{ .deck = .right } });
+    _ = try awaitLane(shared, right, .empty, null);
+    far.stickPull(.port_2);
+    _ = try bench.awaitState(shared, .port_2, .absent);
+    far.stickPlug(.port_2);
+    _ = try bench.awaitState(shared, .port_2, .present);
+    try takeFile(path);
+    far.stickPull(.port_2);
+    _ = try bench.awaitState(shared, .port_2, .absent);
+}
