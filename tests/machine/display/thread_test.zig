@@ -150,4 +150,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     var said: Draw.Said = undefined;
     try testing.expect(shared.said.read(&said) != null);
     try testing.expectEqual(@as(u32, 0), said.dropped);
+    // each part of a frame was timed: something, and less than a second
+    for ([_]u32{ said.times.paint_us, said.times.submit_us, said.times.commit_us, said.times.shown_us }) |us| try testing.expect(us > 0 and us < std.time.us_per_s);
+    std.debug.print("the longest: painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us\n", .{ said.times.paint_us, said.times.submit_us, said.times.commit_us, said.times.shown_us });
 }

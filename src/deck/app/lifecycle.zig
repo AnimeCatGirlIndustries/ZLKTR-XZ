@@ -224,6 +224,8 @@ pub fn run() Exit {
     var reports: [board.decks]u32 = @splat(0);
     var counts: [board.decks]u32 = @splat(0);
     var first = true;
+    // what the draw thread had said when it was last said in the log
+    var drawn: Draw.Said = .{};
     while (true) {
         if (!polling) {
             const poll = io.get_sqe() catch return .event_ring;
@@ -262,6 +264,7 @@ pub fn run() Exit {
                 log.err("the draw thread has ended by itself: {s}", .{drawing.cause()});
                 return .display;
             }
+            sayDrawn(&drawn);
             if (going or first) os.heartbeat.touch() else log.warn("a deck has said nothing for a beat: no beat", .{});
             first = false;
             const timer = io.get_sqe() catch return .event_ring;
@@ -285,6 +288,22 @@ pub fn run() Exit {
             .timer => timing = false,
         };
     }
+}
+
+/// Say what the draw thread has counted and timed, when a count of trouble or a longest time
+/// has moved since it was last said: quiet once the frames go as they should. The longest
+/// times are what the unit's readings of the frame are taken from (the plan's N1 to N3).
+fn sayDrawn(last: *Draw.Said) void {
+    var now: Draw.Said = undefined;
+    if (draw_shared.said.read(&now) == null) return;
+    const moved = now.repeated != last.repeated or now.late != last.late or now.busy != last.busy or
+        now.missed != last.missed or now.dropped != last.dropped or !std.meta.eql(now.times, last.times);
+    if (!moved) return;
+    last.* = now;
+    log.info("draw: frames {d}, refreshes repeated {d}, periods late {d}, frames refused {d}, reads missed {d}, commands dropped {d}; the longest: painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us", .{
+        now.frames,         now.repeated,        now.late,            now.busy,           now.missed, now.dropped,
+        now.times.paint_us, now.times.submit_us, now.times.commit_us, now.times.shown_us,
+    });
 }
 
 /// Say what a deck has counted, when a count has moved since it was last said: what went
