@@ -142,6 +142,25 @@ over both and plays on, and the runner judges a take in the stretches between th
 | The device decides nothing | what follows an underrun or a suspension is the thread's phase, a pure function tested without a device |
 | The record sizes checked at compile time | the deck's layout is not the test machine's; a test that ran only where the tests run would not see the deck's |
 
+### Two periods on the emulator
+
+Measured 2026-11-23, the whole program run 20 s on the emulator's machine with both decks
+writing silence, each line one run, the counts each deck's:
+
+| The program | Periods | Underruns a deck in 20 s | The host's load |
+|---|---|---|---|
+| without the draw thread | 2 | 19 to 35 | 13 to 14 |
+| with it | 2 | 30 to 406 | 7 to 12 |
+| with it | 4 | 0 to 17 | 11 |
+
+No turn of an empty deck is the work of a millisecond; the turns over budget are the
+emulator's machine standing still, 5 to 80 ms at a time. The draw thread's frames, which the
+emulator's 3D core makes on the host, multiply those stalls five- to tenfold whatever the
+host's load, and two periods (5.8 ms) cannot ride them out. So on the emulator the program
+underruns at two periods, and that says nothing of the unit, where the 3D core is the
+chip's and the draw thread is on another core: the unit's ten minutes (the plan's DM3)
+decide the number.
+
 ## Gaps
 
 | Gap | |
