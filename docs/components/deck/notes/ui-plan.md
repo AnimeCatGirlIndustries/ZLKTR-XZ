@@ -98,7 +98,7 @@ Every command carries an ink and a cover:
 | | Is | Why |
 |---|---|---|
 | Ink | an index into the palette the driver was given, 8 bits | a command is smaller; a driver chooses its own pixel format; roles stay data (L10) |
-| Cover | how much of the ink, 0 to 255 | Colin on the assets: "We need an alpha channel on everything too." A palette's colour has alpha, and a command has its own on top |
+| Cover | how much of the ink, 0 to 255 | Colin on the assets: "We need an alpha channel on everything too." A palette's colour has alpha, and a command has its own on top. The palette's colour is core's type, not one made here: `units.Rgba`, 0xAARRGGBB with 255 opaque, which core adds when Colin agrees to its O46 (core's session, 2026-11-22). A command's cover is the deck's own and is never stored |
 
 A line is not a primitive. xzii's `line` (one row tall, at a height between two rows, lit
 over both in proportion) is exactly two fills, one row each, with covers that sum to the
@@ -341,6 +341,6 @@ reaching a target) is U1 to U8.
 |---|---|---|
 | Z1 | "We need to make sure we are not pricing": is that "blocking"? | read as blocking, and planned so |
 | Z2 | Which drivers "many backend drivers" means: another device's GPU, a window on the desktop, a browser, something else. And whether any is built now, against Q8's "no second display" | none now: one driver, a contract held by the build and the conformance cases, the next driver when its device exists. The answer changes U1 only in which targets the library is compiled for |
-| Z3 | Where the library lives: here as `src/draw/`, or in zlktr-core from the start | here, held to core's rules so it can move unchanged. Core's own rule is that it holds what more than one program uses, and today one does |
+| Z3 | Where the library lives: here as `src/draw/`, or in zlktr-core from the start | here, held to core's rules so it can move unchanged. Core's own rule is that it holds what more than one program uses, and today one does. The coordinator and core's session agree (2026-11-22): core knows of no second program that would draw with it, and nothing of its rules needs it inside core |
 | Z4 | "No CPU renderer anywhere, tests included", now that more than one driver is in view | kept. A driver is tested on its own device by the conformance cases. A driver that draws on the CPU exists only if a product's display needs one, and is never the test of another |
-| Z5 | "An alpha channel on everything": a palette's colour with alpha, and a cover on every command | yes to both; N3 says what it costs |
+| Z5 | "An alpha channel on everything": a palette's colour with alpha, and a cover on every command | yes to both; N3 says what it costs. The stored half, a palette's colour with alpha, is put to him by core as its O46 |
