@@ -57,6 +57,13 @@ pub fn stickSlow(socket: board.usb.Socket, read_bytes_a_second: u64, write_bytes
     say("stick slow {d} {d} {d}", .{ port(socket), read_bytes_a_second, write_bytes_a_second });
 }
 
+/// The next `reads` reads of the socket's stick that hold its `sector` (of 512 bytes, from
+/// the disk's start) answer an I/O error; other reads, and those after, are answered.
+/// Reads of the disk: the machine's kernel asks a failed read again, and reads ahead.
+pub fn stickFail(socket: board.usb.Socket, sector: u64, reads: u16) void {
+    say("stick fail {d} {d} {d}", .{ port(socket), sector, reads });
+}
+
 /// The run fails unless, at its end, the socket's stick has been pulled and what is on it
 /// is a clean exFAT volume by the reference checker.
 pub fn stickClean(socket: board.usb.Socket) void {

@@ -982,6 +982,12 @@ fn powerReply(level: enum { on, off }) [links.of(.power).read]u8 {
 ///                                    the write sized for the stall wanted, well under the
 ///                                    30 s at which the kernel resets a disk that has not
 ///                                    answered (the emulator project's measurements)
+///   zlktr-far: stick fail PORT S N   the next N reads of that stick's disk that hold its
+///                                    sector S (of 512 bytes, from the disk's start, its
+///                                    partition table's included) answer an I/O error;
+///                                    other reads, and those after, are answered. N counts
+///                                    the disk's reads: the machine's kernel asks a failed
+///                                    read again, and reads ahead
 ///   zlktr-far: stick clean PORT      the run fails unless, at its end, that stick has
 ///                                    been pulled and its volume is clean
 ///   zlktr-far: sound clock LINK stop the clock of the sound path's link LINK, 1 or 2 (deck
@@ -1072,6 +1078,11 @@ const Mark = union(enum) {
                 const read = try number(u64, words.next() orelse return error.Malformed, std.math.maxInt(i64));
                 const write = try number(u64, words.next() orelse return error.Malformed, std.math.maxInt(i64));
                 break :slow .{ .slow = .{ .read = read, .write = write } };
+            } else if (std.mem.eql(u8, what, "fail")) fail: {
+                const sector = try number(u64, words.next() orelse return error.Malformed, std.math.maxInt(i64));
+                const reads = try number(u16, words.next() orelse return error.Malformed, Stick.fail_most);
+                if (reads == 0) return error.Malformed;
+                break :fail .{ .fail = .{ .sector = sector, .reads = reads } };
             } else return error.Malformed;
             if (words.next() != null) return error.Malformed;
             return .{ .stick = .{ .port = port, .act = act } };
@@ -1121,14 +1132,23 @@ const Stick = struct {
     plugged: bool = false,
     /// A test said it must be clean at the run's end.
     to_be_clean: bool = false,
+    /// Reads go through a node that answers some of them with an error: one a test asked
+    /// for since the stick was plugged.
+    failing: bool = false,
 
     const Act = union(enum) {
         plug,
         pull,
         /// Bytes a second, 0 for no limit.
         slow: struct { read: u64, write: u64 },
+        /// Reads of the disk that hold a sector, to answer with an error from now.
+        fail: struct { sector: u64, reads: u16 },
         clean,
     };
+
+    /// The most reads a test may ask to fail at once: a rule each, and each looked at on
+    /// every read of the stick while it is there.
+    const fail_most = 64;
 
     /// How long the machine may take to let go of a pulled stick's block device.
     const let_go_ms = 5000;
@@ -1148,7 +1168,12 @@ const Stick = struct {
                     stick.image = copy;
                 }
                 if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"object-add\",\"arguments\":{{\"qom-type\":\"throttle-group\",\"id\":\"stick{d}-throttle\"}}}}", .{n}))) |why| return why;
-                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"throttle\",\"node-name\":\"stick{d}\",\"throttle-group\":\"stick{d}-throttle\",\"file\":{{\"driver\":\"raw\",\"file\":{{\"driver\":\"file\",\"filename\":\"{s}\"}}}}}}}}", .{ n, n, stick.image.? }))) |why| return why;
+                // three nodes, each named, so that a failing one can be put between the
+                // format and the file: the image's file, its format, the throttle the
+                // device reads through
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"file\",\"node-name\":\"stick{d}-file\",\"filename\":\"{s}\"}}}}", .{ n, stick.image.? }))) |why| return why;
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-file\"}}}}", .{ n, n }))) |why| return why;
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"throttle\",\"node-name\":\"stick{d}\",\"throttle-group\":\"stick{d}-throttle\",\"file\":\"stick{d}-fmt\"}}}}", .{ n, n, n }))) |why| return why;
                 if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"device_add\",\"arguments\":{{\"driver\":\"usb-storage\",\"bus\":\"usb-bus.1\",\"port\":\"1.{d}\",\"drive\":\"stick{d}\",\"id\":\"stick{d}-device\",\"removable\":true}}}}", .{ n, n, n }))) |why| return why;
                 stick.plugged = true;
             },
@@ -1163,6 +1188,13 @@ const Stick = struct {
                     if (asked.untilNow(io, .awake).nanoseconds > let_go_ms * std.time.ns_per_ms) return try std.fmt.allocPrint(arena, "the machine did not let go of the pulled stick within {d} ms: {s}", .{ let_go_ms, why });
                     try io.sleep(.fromMilliseconds(look_ms), .awake);
                 }
+                // then the nodes under it, each added on its own, from the top down
+                if (try stick.del(arena, io, monitor, "-fmt")) |why| return why;
+                if (stick.failing) {
+                    if (try stick.del(arena, io, monitor, "-failing")) |why| return why;
+                    stick.failing = false;
+                }
+                if (try stick.del(arena, io, monitor, "-file")) |why| return why;
                 if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"object-del\",\"arguments\":{{\"id\":\"stick{d}-throttle\"}}}}", .{n}))) |why| return why;
                 stick.plugged = false;
             },
@@ -1170,12 +1202,45 @@ const Stick = struct {
                 if (!stick.plugged) return "no stick is in that port";
                 if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-set\",\"arguments\":{{\"path\":\"/objects/stick{d}-throttle\",\"property\":\"limits\",\"value\":{{\"bps-total\":0,\"bps-read\":{d},\"bps-write\":{d},\"iops-total\":0,\"iops-read\":0,\"iops-write\":0}}}}}}", .{ n, rate.read, rate.write }))) |why| return why;
             },
+            .fail => |fail| {
+                if (!stick.plugged) return "no stick is in that port";
+                // a failing node asked for before, spent or not, is taken out first: the
+                // format reads the file again, and the old node goes. A blkdebug node's
+                // rules are its own from its making: a new count is a new node
+                if (stick.failing) {
+                    if (try stick.reopen(arena, io, monitor, "file")) |why| return why;
+                    if (try stick.del(arena, io, monitor, "-failing")) |why| return why;
+                    stick.failing = false;
+                }
+                // blkdebug between the format and the file, where the format's reads reach
+                // it as events: a rule a read that holds the sector, each spent on the read
+                // it answers, after which reads pass through to the file unchanged. EIO,
+                // which the emulator's disk gives the machine as an aborted command (the
+                // emulator project's word)
+                var rules: std.ArrayList(u8) = .empty;
+                for (0..fail.reads) |i| try rules.print(arena, "{s}{{\"event\":\"read_aio\",\"errno\":5,\"sector\":{d},\"once\":true}}", .{ if (i == 0) "" else ",", fail.sector });
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"blkdebug\",\"node-name\":\"stick{d}-failing\",\"image\":\"stick{d}-file\",\"inject-error\":[{s}]}}}}", .{ n, n, rules.items }))) |why| return why;
+                stick.failing = true;
+                if (try stick.reopen(arena, io, monitor, "failing")) |why| return why;
+            },
             .clean => {
                 if (stick.image == null) return "no stick has been in that port";
                 stick.to_be_clean = true;
             },
         }
         return null;
+    }
+
+    /// The format's node reading through another of the stick's nodes, `file` (the image)
+    /// or `failing`, while the machine has the stick: it only drains what is in flight.
+    fn reopen(stick: *const Stick, arena: std.mem.Allocator, io: Io, monitor: []const u8, child: []const u8) !?[]const u8 {
+        const n = stick.port;
+        return Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-reopen\",\"arguments\":{{\"options\":[{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-{s}\"}}]}}}}", .{ n, n, child }));
+    }
+
+    /// One of the stick's nodes taken away: the one named by its suffix.
+    fn del(stick: *const Stick, arena: std.mem.Allocator, io: Io, monitor: []const u8, suffix: []const u8) !?[]const u8 {
+        return Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-del\",\"arguments\":{{\"node-name\":\"stick{d}{s}\"}}}}", .{ stick.port, suffix }));
     }
 
     /// Why the stick is not clean at the run's end, or null when it is: pulled, and its
@@ -2218,7 +2283,7 @@ test "what a test asks of the far ends: a reply, a frame to have been sent, a to
     try testing.expectEqual(Mark.Touch.up, (try Mark.parse(arena, "touch up")).touch);
 }
 
-test "what a test asks of a stick: plugged, pulled, slowed and to be clean, in port 1 or 2" {
+test "what a test asks of a stick: plugged, pulled, slowed, made to fail reads and to be clean, in port 1 or 2" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -2232,6 +2297,11 @@ test "what a test asks of a stick: plugged, pulled, slowed and to be clean, in p
     // a write held to 16 KiB a second, reads left alone
     const slow = (try Mark.parse(arena, "stick slow 1 0 16384")).stick;
     try testing.expectEqual(Stick.Act{ .slow = .{ .read = 0, .write = 16384 } }, slow.act);
+    // the next three reads of the stick in port 2 that hold its sector 4096 fail
+    const fail = (try Mark.parse(arena, "stick fail 2 4096 3")).stick;
+    try testing.expectEqual(@as(u8, 2), fail.port);
+    try testing.expectEqual(Stick.Act{ .fail = .{ .sector = 4096, .reads = 3 } }, fail.act);
+    try testing.expectEqual(Stick.Act{ .fail = .{ .sector = 0, .reads = Stick.fail_most } }, (try Mark.parse(arena, "stick fail 1 0 64")).stick.act);
     for ([_][]const u8{
         "stick",
         "stick plug",
@@ -2246,6 +2316,13 @@ test "what a test asks of a stick: plugged, pulled, slowed and to be clean, in p
         "stick slow 1 100",
         "stick slow 1 100 200 300",
         "stick slow 1 -1 0",
+        // a count of reads, at least one and no more than may be asked
+        "stick fail 1",
+        "stick fail 1 4096",
+        "stick fail 1 4096 0",
+        "stick fail 1 4096 65",
+        "stick fail 1 -1 3",
+        "stick fail 1 4096 2 3",
         "stick clean",
     }) |text| try testing.expectError(error.Malformed, Mark.parse(arena, text));
 }

@@ -268,21 +268,28 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
             else => self.reject(l, .read_failed),
         },
         .page => switch (result) {
+            // short only at the file's end: `Files` asks on after a short read
             .read => |n| self.make(l, n),
-            else => |answer| {
-                // nothing of a failed read is kept: the page is given back and asked again
-                if (lane.fill) |fill| {
-                    log.warn("lane {d}: page {d} not read ({t}), try {d} of {d}", .{ l, fill.ticket.track_page, if (answer == .failed) answer.failed else .refused, lane.failures + 1, config.load.read_tries });
-                    _ = self.arena.abandon(fill.ticket);
-                }
-                lane.fill = null;
-                lane.failures += 1;
-                if (lane.failures >= config.load.read_tries) {
-                    log.err("lane {d}: {d} reads of a page failed one after another", .{ l, lane.failures });
-                    self.lost(l);
-                }
-            },
+            .failed => |fault| self.pageFailed(l, fault),
+            .opened, .wrote, .ok => self.pageFailed(l, .refused),
         },
+    }
+}
+
+/// A page's read failed: nothing of it is kept, the page is given back and asked again;
+/// after `config.load.read_tries` one after another, the lane's drive is not read from.
+fn pageFailed(self: *Loader, l: u8, why: files.op.Fault) void {
+    const lane = &self.lane[l];
+    if (lane.fill) |fill| {
+        log.warn("lane {d}: page {d} not read ({t}), try {d} of {d}", .{ l, fill.ticket.track_page, why, lane.failures + 1, config.load.read_tries });
+        _ = self.arena.abandon(fill.ticket);
+    }
+    lane.fill = null;
+    lane.failures += 1;
+    // the drive's condition, not the program's: a warning
+    if (lane.failures >= config.load.read_tries) {
+        log.warn("lane {d}: {d} reads of a page failed one after another", .{ l, lane.failures });
+        self.lost(l);
     }
 }
 
