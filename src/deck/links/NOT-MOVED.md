@@ -2,9 +2,9 @@
 
 xzii's `deck/input/` is 1,135 lines in five files: `mcu.zig` (407), `controls.zig` (300),
 `panel.zig` (93), `outframe.zig` (137) and `touch.zig` (198). All five ran in xzii's program.
-They move a piece at a time, restructured; this file is the map of what has not moved, and
-of what never will. A links branch that brings something over removes its row; one that
-leaves something new behind adds one.
+They have moved, restructured; this file is the map of where each went, of what did not
+move and what would bring it, and of what never will. A links branch that brings something
+over removes its row; one that leaves something new behind adds one.
 
 Paths are in `../xzii` at its last `main`, `bfd982e7`. Sizes are lines of code with their
 comments, without tests.
@@ -20,12 +20,7 @@ comments, without tests.
 | The control map and its decoder, and the jog links' decoder over it | `input/controls.zig:15-75, 86-212`, `input/panel.zig:26-55` | `control_map.zig`: one decoder. `Control` is a union over `board.Deck` (R10). A row says what its value is to the decoder: a control, a deck's jog period, or a known byte bound to nothing |
 | Touch: the event, the report and its decoder, the line to the panel's pixels, the smoother | `input/touch.zig` | `touch.zig`, as it was. Its numbers (the device's name, the line, the pressure limit, the smoothing, the panel's pixels) are the deck's own, in `src/deck/config.zig`: xzii's `board.zig:89-91, 102-109` and `config.zig:215-217` |
 | Reading a node and owning it: open, the next record, a node that has gone, the outputs call on the power controller's node | `input/mcu.zig:21-28, 133-165, 206-276` | `Reader.zig` and `Link.zig`: reading split from owning. A reader holds the counts and no descriptor; a link owns its node as a descriptor it has or has not (R19: no `fd = -1`, no `borrowed`). `outputsState` is `outputsAsked` |
-
-## Coming, with a later branch of this stream
-
-| What | Where in xzii | Size | Its tests in xzii | Comes with |
-|---|---|---|---|---|
-| The frame written to a link at each open | `input/outframe.zig`, `input/mcu.zig:166-192` (`open`, `writeIdle`) | 110 | 3 | last, once the link exists. See "What a link is sent" |
+| The frame written to a link at each open | `input/outframe.zig`, `input/mcu.zig:166-192` (`open`, `writeIdle`) | `idle_frames.zig`, and `Link.open` writes it. The four recorded frames are xzii's, byte for byte. `writeLen` is the board's table's; the second `crc16` is `board.links.check`; `idleAtOpen` is `idle_frames.of` giving none for the power controller. A write refused because the frame before still waits is counted and no longer logged as an error: the frame that stands is an idle frame too |
 
 ## Not moved
 
@@ -63,8 +58,8 @@ To leave the program for the driver, decided by Colin on 2026-11-19 and not yet 
 jogs' frames carry, and every written frame's check. The driver is then to stamp both on
 each frame it sends, and later a mapped ring replaces the write. The content of a frame
 stays the program's. Until the locked kernel has it, the frame written at an open carries
-the program's counter and check as xzii's did (`outframe.counterAt`, `Link.counter`,
-`outframe.idleFrame`), and that code goes in the change that takes the kernel's.
+the program's counter and check as xzii's did (`idle_frames.counterAt`, `Link.counter`,
+the stamp in `idle_frames.of`), and that code goes in the change that takes the kernel's.
 
 ## Published names that are not here yet
 
