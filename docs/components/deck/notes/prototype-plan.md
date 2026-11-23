@@ -372,6 +372,8 @@ Who imports whom: core, then `os`; `arena` and `codec` on those; `reader` on the
 
 ## The sitting
 
+How it is taken, and the one list for it: xzii-services `docs/stock-capture.md`, "The sitting" (its branch `sitting` at `5385eb44`, landing after its stock-A changes). This plan's takes are its part A, each taken twice, as A1 to A15; take 16, the tempo slider, is folded into its B3; the PLAY takes also serve the stock-image note's play-press window. Parts B and C are the other projects' windows. xzii-services schedules it with Colin once the capture-root image is rebuilt and has booted once on the emulator.
+
 P0, with Colin at the unit. What is certain is what to take: the table below. How it is
 taken is xzii-services' to say, to schedule with him and to drive in its own session: it
 owns everything that reaches the unit, the stock image, the stock captures and the `unit`
