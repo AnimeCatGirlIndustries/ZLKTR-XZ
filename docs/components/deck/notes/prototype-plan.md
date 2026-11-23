@@ -91,7 +91,7 @@ another pipeline draws the same primitives.
 | Controls (xzii's I/O thread) | default, core 2 | a link's node, the touch device, a device event, an answer | nothing: it is where input enters | the controller's view: what is shown, which row is chosen | a fixed number of records a wake; no call that waits |
 | Draw | default, core 2 | the frame shown | nothing | nothing: its counts go to the stats | one frame: one list built, one hand-over to the GPU, which may wait |
 | Disk | default, core 2 | a read done, a request, a device event | `library.Request` | a page of rows; each deck's track facts; the waveform tables | not a hot path: it may wait on a stick. Nothing waits on it |
-| Remote, after the basics | default, core 2 | its socket | the same `library.Request`, for a library on the network | the same | as the disk's |
+| Remote | none of its own for reading | | | | Decided, Colin, 2026-11-22 (the files plan's Y2): a library on another device is read by the disk thread, a drive and a 9P peer on its one ring, with a helper thread for the calls that wait (mount, unmount, a directory's entries). See [files-plan.md](files-plan.md). Where the deck as a server runs is decided when that is built |
 
 Drawing is on a thread of its own (Q5, answered). The timing thread is left out of the
 prototype and is planned work (Q7, answered): a deck's `timing.Report` is published from
