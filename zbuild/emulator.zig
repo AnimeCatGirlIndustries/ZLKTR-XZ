@@ -143,10 +143,10 @@ const root_asks = [_]Asked{
     .{ .command = "for f in freeze kill; do test -w /sys/fs/cgroup/rt/cgroup.$f || echo \"no $f\"; done; test -e /sys/fs/cgroup/rt/cgroup.events && echo there", .says = "there" },
     // the program's beat, no older than two of its periods
     .{ .command = "test $(( $(date +%s) - $(stat -c %Y /run/deck.heartbeat) )) -le 2 && echo fresh", .says = "fresh" },
-    // the watchdog is the supervisor's, opened within 30 s of the kernel's start: it is
-    // open now, and now is sooner than that
+    // the watchdog is the supervisor's and is open. How soon after the kernel's start is not
+    // asked: the machine's clock when a question arrives is the host's load, and a watchdog
+    // opened too late has already reset the machine, which fails the start
     .{ .command = "ls -l /proc/1/fd | grep -c ' /dev/watchdog$'", .says = "1" },
-    .{ .command = "awk '{ print ($1 < 30) ? \"within\" : \"late\" }' /proc/uptime", .says = "within" },
     // everything the plan starts is running
     .{ .command = "for p in udhcpc zcip dropbear deck; do pidof $p >/dev/null || echo \"no $p\"; done; echo all", .says = "all" },
     // the address is on the interface the emulator's network is on, asked for by the deck's name

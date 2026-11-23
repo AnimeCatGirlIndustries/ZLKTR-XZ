@@ -77,12 +77,18 @@ leaves it out for one a deck thread, the supervisor or the kernel meets.
 | Code a deck thread or the supervisor runs; a system or a machine test | `fmt`, `build`, `test`, and the areas it touches on the emulator | the same |
 | The supervisor's plan or its loop | the above and the area `boot` | the same |
 | The supervisor's stop (`stop.zig`, and what `turn.zig` does to power off) | the above and the areas `boot` and `restart` | the same |
-| `src/os/`, `src/board/`, the runner (`tools/emu_test.zig`), the build (`build.zig`, `zbuild/`), `tests/emulator/` | `fmt`, `build`, `test`, the whole `test-deck` | the whole `test-deck` |
+| `src/os/`, `src/board/`, the runner (`tools/emu_test.zig`), the build (`build.zig`, `zbuild/`), `tests/emulator/` | `fmt`, `build`, `test`, and the areas of what was changed and added, named in the hand-over | the whole `test-deck` |
 | The root image: `zbuild/root.zig`, `image/`, `tools/root_image.zig` | `fmt`, `build`, `test`, the area `root`, and `zig build root` once | the same |
-| `kernel.lock` | the whole `test-deck`, which has the area `restart` for what the kernel does when a power-off leaves the supply on | the same |
+| `kernel.lock` | moved by the coordinator alone | the whole `test-deck`, which has the area `restart` for what the kernel does when a power-off leaves the supply on |
 
 The session runs its areas once and gives the pass lines in its hand-over; the coordinator
-runs them on the merged tree. A deliberate break of a new test, to see it bite, is run
+runs them on the merged tree. The whole set is the coordinator's alone, one at a time
+(2026-11-23): with several sessions each running it the host was loaded past what the
+emulator's time can stand, and budgets were met that a quiet host passes in a quarter of
+them. Branches that are waiting are gathered and checked together, and `main` moves only to
+a tree that passed. The emulator's time is the host's: a budget met while the host's load
+(`uptime`, the first figure) is above 12 says nothing of the test; it is run again narrowed
+when the host is quieter, and the hand-over says both runs. A deliberate break of a new test, to see it bite, is run
 narrowed to its area and its case.
 
 | Path | Areas |
