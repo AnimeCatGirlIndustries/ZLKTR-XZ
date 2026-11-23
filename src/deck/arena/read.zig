@@ -5,7 +5,7 @@
 //! (zlktr-core's review, R24; the sinc plan's C4).
 //!
 //! A hot path. For each page the run touches it makes one read of that page (arena.zig:
-//! the lane's entry, the page's generation, the copy, the generation again, the entry
+//! the lane's entry, the page's generation, the copy, the entry again, the generation
 //! again), one attempt. A page that is not there, is being filled, or changed hands under
 //! the copy is silence in the run, all of its part of it: nothing of a failed copy is
 //! used. It never waits, allocates nothing and makes no call into the kernel.
