@@ -112,6 +112,12 @@
 //! TEXT the console never held, a machine left on, a marked line that is malformed, a frame a
 //! link was to be sent and was not. The machine is stopped on every way out.
 //!
+//! Everything read of the console is read of it put back together (`Mended`): the console
+//! is one wire the kernel and the programs both write, and a kernel line that falls inside
+//! one of a program's lines is taken out and given a line of its own before anything is
+//! looked for. The log on disk is as the port sent it. How many lines were put back together
+//! is said in the start's line, each time it is not none.
+//!
 //! A pass is one line (after the two of a wait, when it waited): what ran, how long the lease
 //! and the machine took, on which kernel and which emulator. A failure says what failed with what the console held, keeps the run
 //! directory and names its console log.
@@ -273,7 +279,9 @@ pub fn main(init: std.process.Init) !u8 {
                 try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines, the machine answered all {d} questions over SSH, and it was turned off at its switch", .{ args.says.len + args.off_says.len + args.also.len, args.ssh.len })
             else
                 try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines and turned the machine off at its switch", .{args.says.len + args.off_says.len + args.also.len});
-            const after = if (first_fell.len == 0) "" else try std.fmt.allocPrint(arena, "; after one start that fell over: {s}", .{first_fell});
+            const fell = if (first_fell.len == 0) "" else try std.fmt.allocPrint(arena, "; after one start that fell over: {s}", .{first_fell});
+            // said every time it happens, so that how often the console breaks a line is seen
+            const after = if (facts.mended == 0) fell else try std.fmt.allocPrint(arena, "{s}; {d} of the console's lines had a kernel line inside and were put back together", .{ fell, facts.mended });
             std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], variant, facts.emulator, after });
             continue;
         }
@@ -362,6 +370,9 @@ const Facts = struct {
     lease_wait_ms: i96 = 0,
     machine_ms: i96 = 0,
     run_dir: []const u8 = "",
+    /// How many of the programs' lines on the console had a kernel line taken out of them
+    /// (`Mended`).
+    mended: u32 = 0,
     /// Why the machine was not there to test, when it was not.
     fell_over: []const u8 = "",
 };
@@ -532,7 +543,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     const in_order = try std.mem.concat(arena, []const u8, &.{ args.says, args.off_says });
     const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark, no_stick, no_sound } = watch: while (true) {
         try console_log.more(arena, io);
-        console = console_log.text.items;
+        console = console_log.mended.text.items;
         while (nextMark(console, &marks_at)) |text| {
             const asked_for = Mark.parse(arena, text) catch |e| switch (e) {
                 error.OutOfMemory => return e,
@@ -623,6 +634,12 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         if (started.untilNow(io, .awake).nanoseconds > @as(i96, args.limit) * std.time.ns_per_s) break .limit;
         try io.sleep(.fromMilliseconds(look_ms), .awake);
     };
+    // the machine is done: what the console held back of a last line is taken in
+    try console_log.more(arena, io);
+    try console_log.mended.finish(arena);
+    console = console_log.mended.text.items;
+    facts.mended = console_log.mended.count;
+    if (facts.mended != 0) try say.print("{d} of the console's lines had a kernel line inside and were put back together\n", .{facts.mended});
     facts.machine_ms = @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
     try say.print("machine ran {d} ms\n", .{facts.machine_ms});
 
@@ -1558,13 +1575,13 @@ fn lineAfter(text: []const u8, prefix: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The machine's console log, read as it grows, as lines ended by a line feed alone: a
-/// serial console ends each with a carriage return too.
+/// The machine's console log, read as it grows and put back together (`Mended`): what is
+/// looked for is looked for in `text`, never in the file's raw bytes.
 const Console = struct {
     file: Io.File,
     /// Bytes of the file read so far.
     read: u64 = 0,
-    text: std.ArrayList(u8) = .empty,
+    mended: Mended = .{},
 
     fn open(io: Io, path: []const u8) !Console {
         return .{ .file = try Io.Dir.cwd().openFile(io, path, .{}) };
@@ -1580,11 +1597,105 @@ const Console = struct {
         while (true) {
             const n = c.file.readPositionalAll(io, &buf, c.read) catch return;
             c.read += n;
-            for (buf[0..n]) |byte| {
-                if (byte != '\r') try c.text.append(arena, byte);
-            }
+            try c.mended.feed(arena, buf[0..n]);
             if (n < buf.len) return;
         }
+    }
+};
+
+/// The console as its writers wrote it: the kernel's lines each on a line of their own, and
+/// the programs' lines whole. The console is one wire with two writers. A program's line
+/// reaches the port in pieces (its text, then its line's end; a long one in more), and the
+/// kernel writes a line of its own whole, under the port's lock, wherever it falls: between
+/// two pieces of a program's line when it falls there. Seen on run
+/// .run/zlktr-xz/18ea98f318638470, whose console held
+///
+///   zlktr-far: stick plug 1[   19.470020] sd 0:0:0:0: [sda] Synchronize Cache(10) failed: ...
+///
+/// with the mark's own line end after it: a mark that could not be read, and a run failed
+/// for it, about once in fifteen runs of the drive's cases, which make the kernel talk (a
+/// stick pulled) as they write their next mark.
+///
+/// What it rests on: a kernel line always begins with its time stamp, in exactly this
+/// shape: `[`, spaces, digits, a point, six digits, `]` (the kernel's CONFIG_PRINTK_TIME,
+/// which the consoles here have), and is always whole. So where that shape begins inside a
+/// line, what is before it is a piece of a program's line, the rest of the line is the
+/// kernel's, and the program's line goes on in the line after. The kernel's line is given
+/// a line of its own, before the program's; the program's pieces are joined. A line with
+/// no such shape inside it comes out as it went in.
+///
+/// Lines are ended by a line feed alone: a serial console's carriage returns are dropped.
+/// A last line with no end yet is held back until its end arrives, or `finish`.
+const Mended = struct {
+    /// The console as put back together: whole lines only.
+    text: std.ArrayList(u8) = .empty,
+    /// The raw line being read, to its line feed.
+    line: std.ArrayList(u8) = .empty,
+    /// The pieces of a program's line before a kernel line that fell inside it, waiting
+    /// for the line's rest.
+    held: std.ArrayList(u8) = .empty,
+    /// How many of the programs' lines had a kernel line taken out of them.
+    count: u32 = 0,
+
+    fn feed(m: *Mended, arena: std.mem.Allocator, bytes: []const u8) !void {
+        for (bytes) |byte| switch (byte) {
+            '\r' => {},
+            '\n' => {
+                try m.take(arena, m.line.items);
+                m.line.clearRetainingCapacity();
+            },
+            else => try m.line.append(arena, byte),
+        };
+    }
+
+    /// The machine has stopped: what was held back is its last line, as far as it got.
+    fn finish(m: *Mended, arena: std.mem.Allocator) !void {
+        if (m.held.items.len == 0 and m.line.items.len == 0) return;
+        try m.take(arena, m.line.items);
+        m.line.clearRetainingCapacity();
+        if (m.held.items.len != 0) {
+            try m.text.appendSlice(arena, m.held.items);
+            try m.text.append(arena, '\n');
+            m.held.clearRetainingCapacity();
+        }
+    }
+
+    /// One raw line, without its end.
+    fn take(m: *Mended, arena: std.mem.Allocator, raw: []const u8) !void {
+        if (stampIn(raw)) |at| {
+            // the kernel's line, on a line of its own; what is before it is a program's
+            if (at != 0) {
+                if (m.held.items.len == 0) m.count += 1;
+                try m.held.appendSlice(arena, raw[0..at]);
+            }
+            try m.text.appendSlice(arena, raw[at..]);
+            try m.text.append(arena, '\n');
+            return;
+        }
+        // a program's line, or the rest of one: joined to what was held of it
+        try m.text.appendSlice(arena, m.held.items);
+        m.held.clearRetainingCapacity();
+        try m.text.appendSlice(arena, raw);
+        try m.text.append(arena, '\n');
+    }
+
+    /// Where a kernel line begins in a raw line: the first place its time stamp's exact
+    /// shape is, or null when it is nowhere in the line.
+    fn stampIn(raw: []const u8) ?usize {
+        var from: usize = 0;
+        while (std.mem.indexOfScalarPos(u8, raw, from, '[')) |open| : (from = open + 1) {
+            var i = open + 1;
+            while (i < raw.len and raw[i] == ' ') i += 1;
+            const whole = i;
+            while (i < raw.len and std.ascii.isDigit(raw[i])) i += 1;
+            if (i == whole or i >= raw.len or raw[i] != '.') continue;
+            i += 1;
+            const part = i;
+            while (i < raw.len and std.ascii.isDigit(raw[i])) i += 1;
+            if (i - part != 6 or i >= raw.len or raw[i] != ']') continue;
+            return open;
+        }
+        return null;
     }
 };
 
@@ -2188,6 +2299,96 @@ test "a marked line that is anything else is malformed" {
         "touch +1 0 300",
         "touch 1_0 0 300",
     }) |text| try testing.expectError(error.Malformed, Mark.parse(arena, text));
+}
+
+/// The console put back together, from raw bytes fed in these pieces.
+fn mendedOf(arena: std.mem.Allocator, pieces: []const []const u8) !Mended {
+    var m: Mended = .{};
+    for (pieces) |piece| try m.feed(arena, piece);
+    return m;
+}
+
+test "a kernel line that fell between a mark's text and its line end is taken out, and the mark is whole: the run that showed it" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // the console's bytes of run 18ea98f318638470 around its line 348, as the port sent them
+    const raw = "\r\nzlktr-far: stick clean 2\r\n[   19.467875] sd 0:0:0:0: [sda] Synchronizing SCSI cache\r\n" ++
+        "\r\nzlktr-far: stick plug 1[   19.470020] sd 0:0:0:0: [sda] Synchronize Cache(10) failed: Result: hostbyte=0x01 driverbyte=DRIVER_OK\r\n" ++
+        "\r\n\r\nzlktr-far: stick plug 2\r\n";
+    const m = try mendedOf(arena, &.{raw});
+    try testing.expectEqualStrings(
+        "\nzlktr-far: stick clean 2\n[   19.467875] sd 0:0:0:0: [sda] Synchronizing SCSI cache\n" ++
+            "\n[   19.470020] sd 0:0:0:0: [sda] Synchronize Cache(10) failed: Result: hostbyte=0x01 driverbyte=DRIVER_OK\n" ++
+            "zlktr-far: stick plug 1\n\nzlktr-far: stick plug 2\n",
+        m.text.items,
+    );
+    try testing.expectEqual(@as(u32, 1), m.count);
+    // and every mark is read from it, in the order they were written
+    var at: usize = 0;
+    try testing.expectEqualStrings("stick clean 2", nextMark(m.text.items, &at).?);
+    try testing.expectEqualStrings("stick plug 1", nextMark(m.text.items, &at).?);
+    try testing.expectEqualStrings("stick plug 2", nextMark(m.text.items, &at).?);
+    try testing.expectEqual(@as(?[]const u8, null), nextMark(m.text.items, &at));
+}
+
+test "a line broken in its middle, and by two kernel lines, is joined; the kernel's lines each get a line of their own" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // a long mark sent in three pieces, a kernel line after the first and another after the second
+    const m = try mendedOf(arena, &.{"zlktr-far: reply panel 0011[    7.000001] usb 1-1.1: USB disconnect\r\n2233[    7.000002] sd 0:0:0:0: gone\r\n4455\r\nafter\r\n"});
+    try testing.expectEqualStrings("[    7.000001] usb 1-1.1: USB disconnect\n[    7.000002] sd 0:0:0:0: gone\nzlktr-far: reply panel 001122334455\nafter\n", m.text.items);
+    // one of our lines was broken, however many times
+    try testing.expectEqual(@as(u32, 1), m.count);
+}
+
+test "a line that only looks broken comes out as it went in" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const lines =
+        // a kernel line by itself, with brackets of its own after its stamp
+        "[    1.234567] sd 0:0:0:0: [sda] 65536 512-byte logical blocks: (33.6 MB/32.0 MiB)\n" ++
+        // the programs' own lines that carry brackets and numbers
+        "[disk] (warn): /run/stick/1 is still busy after 1000 ms: not unmounted\n" ++
+        "info: supervisor: the Ethernet interface is eth0 [fec]\n" ++
+        "14/21 files_test.test.a file is opened with its length...OK\n" ++
+        "slices differ. first difference occurs at index 123456 (0x1E240)\n" ++
+        // a bracketed number that is not a time stamp: too few digits after the point, none
+        // before it, no point, no closing bracket
+        "took [   12.5] ms\n" ++ "at [.123456] here\n" ++ "row [   19470020] of it\n" ++ "open [   19.470020 and no end\n" ++
+        "\n";
+    const m = try mendedOf(arena, &.{lines});
+    try testing.expectEqualStrings(lines, m.text.items);
+    try testing.expectEqual(@as(u32, 0), m.count);
+}
+
+test "a last line with no end yet is held back; fed a byte at a time the console is the same; carriage returns are dropped" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var m = try mendedOf(arena, &.{ "one\r\ntw", "o\r\nthr" });
+    try testing.expectEqualStrings("one\ntwo\n", m.text.items);
+    // the machine stopped: what there was of the last line is its last line
+    try m.finish(arena);
+    try testing.expectEqualStrings("one\ntwo\nthr\n", m.text.items);
+    // nothing more to give
+    try m.finish(arena);
+    try testing.expectEqualStrings("one\ntwo\nthr\n", m.text.items);
+
+    // a broken line whose rest never came is still said, at the end
+    var cut = try mendedOf(arena, &.{"zlktr-test: done[   30.000000] reboot: Power down\r\n"});
+    try testing.expectEqualStrings("[   30.000000] reboot: Power down\n", cut.text.items);
+    try cut.finish(arena);
+    try testing.expectEqualStrings("[   30.000000] reboot: Power down\nzlktr-test: done\n", cut.text.items);
+
+    const raw = "a[    2.000000] k\r\nb\r\n[    3.000000] alone\r\nc\r\n";
+    const whole = try mendedOf(arena, &.{raw});
+    var by_byte: Mended = .{};
+    for (raw) |byte| try by_byte.feed(arena, &.{byte});
+    try testing.expectEqualStrings(whole.text.items, by_byte.text.items);
+    try testing.expectEqualStrings("[    2.000000] k\nab\n[    3.000000] alone\nc\n", whole.text.items);
 }
 
 test "the far ends' marks are found a whole line at a time, each once, among the console's other lines" {
