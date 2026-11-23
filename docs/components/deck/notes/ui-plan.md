@@ -206,12 +206,18 @@ worked from the limits' period and blanking, in nanoseconds as whole numbers.
 ### What the scene reads
 
 Named here, and the engine's to define (P3); nothing below is a type of this plan's.
+`engine.Report` does not exist and P3 has no holder yet: a session for the deck thread is
+to start, and what the scene reads of a deck is agreed with it and with the sinc session in
+the same words (the coordinator, 2026-11-22). What exists under it is a block's result,
+`engine.block.Made`, which a report will be made from; the first row says which of the
+scene's needs it already answers.
 
-| From | The scene needs |
-|---|---|
-| A deck's report, read in place (R26) | whether a track is held, and its transport; the position and the step as the sinc engine's whole numbers; the track's length; the loop in force; when the report was made, on the monotonic clock, so the deck is drawn where it will be when its row is lit; which stems are held, muted and starved |
-| The disk thread | a track's name; its waveform table and its grid (R27's last clause); a page of the library's rows |
-| The controller | which view is shown; the row chosen; the arrangement in force |
+| From | The scene needs | Today |
+|---|---|---|
+| A deck's report, read in place (R26) | the position where the next block starts, and whether the track ended; which stems missed frames | in `Made`: `at`, `ended`, `starved` |
+| | whether a track is held, and its transport; the step; the track's length; the loop in force; which stems are held and muted; when the report was made, on the monotonic clock, so the deck is drawn where it will be when its row is lit | the deck's state, not a block's: P3's |
+| The disk thread | a track's name; its waveform table and its grid (R27's last clause); a page of the library's rows; what of a track is resident, if the screen is to show it | each a value the disk thread publishes (the files session's). The draw thread never calls into the arena: its `residentFrom` and `lookup` are the disk thread's alone (the arena's session, 2026-11-22) |
+| The controller | which view is shown; the row chosen; the arrangement in force | U8 |
 
 A position is moved on to the frame's time in whole numbers; xzii's `positionAt` did it in
 `f64`. The header's numbers are written without float formatting.
@@ -318,6 +324,12 @@ AGENTS.md by U6.
 | U8 | `control/`: the view, the targets, a touch to an action; the controller's view published | pure tests on `step`; a machine case, a touch set on the emulator reaching a target | U5; the controls thread (P14) for the machine case |
 | U9 | The browser's view: a page of rows drawn, the chosen row marked | pure tests | the library's first form (Q2) |
 | U10 | On the unit: N1 to N4 read from the program's counts; the picture seen | a sitting, scheduled by the services session | the image on the unit |
+
+Two things the coordinator asks before a branch of these (2026-11-22): it is told before a
+branch touches `build.zig` or `zbuild/` (U1's module is a row in AGENTS.md's table of paths
+and a spec in the test catalog, in the branch that adds it), and it is sent the runner
+change U6 wants before it is made, since the files session changes the runner and the
+catalog for a stick and the two are put in order.
 
 U1 to U4 need nothing from another session and are the first work. U5 waits only on the
 report's types. M2 of the prototype plan (a screen: the two decks' view drawn, a touch
