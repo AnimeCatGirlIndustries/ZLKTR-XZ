@@ -65,6 +65,31 @@ and `zig build test-deck` on the branch merged with main, then merge it.
 | xzii-services | the capture sitting under the stock software (PLAY, CUE, a jog's touch, LOAD and the browse press have no charted bytes): needs the stock capture image rebuilt, one emulator boot, then Colin at the unit |
 | xz-linux | nothing in flight; a kernel change reaches us as a lock bump with the whole `test-deck` |
 
+## What audio out is written against
+
+From the kernel's audio session, 2026-11-22, for whoever takes audio out (the prototype
+plan's P2; unowned). The authority is xz-linux `xz/docs/audio/spec/README.md` ("The card",
+"A link whose clock has stopped", "The wake from the device"); the kernel `kernel.lock`
+names has all of it.
+
+- The card is found by its id, `ALPHATHETAD810`, never by number. Device 0 is deck 1's
+  playback; device 1 is deck 2's playback and the DSP's record output as capture. 44,100 Hz,
+  S24_LE (a 32-bit word holding 24 bits; a captured word's top byte is zero, so the sign is
+  bit 23), 2 channels, and nothing else: anything else is refused at `hw_params`. Any period
+  from 8 frames, at least 2 a buffer; the pointer moves once a period; time stamps are
+  CLOCK_MONOTONIC.
+- Faults the program handles: an underrun is EPIPE and PREPARE recovers. A link whose clock
+  has stopped is the driver's to say: after 8 periods with no period interrupt the stream is
+  SUSPENDED, poll gives POLLERR, a write gives ESTRPIPE, PREPARE brings it back, and it is
+  suspended again 8 periods later while the clock is away. The deck has no time-out of its
+  own on the wait. xzii's program did this and it was shown on the unit (xzii
+  `docs/components/deck/spec/audio.md`, Faults and "On the unit").
+- On the emulator: the machine has the real card (the SSIs, the audio mux and SDMA
+  modelled), so frames can be counted at the far end; the QMP properties `clock-1` and
+  `clock-2` on `/machine/sound` stop and restart a link's clock.
+- The audio interrupt is on core 3, above the deck threads, placed by the supervisor at its
+  start (`src/board/`, `src/supervisor/`).
+
 ## Waiting on Colin
 
 | Question | Where it is written |
