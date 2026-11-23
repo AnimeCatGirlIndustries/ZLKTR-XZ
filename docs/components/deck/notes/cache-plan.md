@@ -21,7 +21,7 @@ zlktr-core's review, `C` and `S` the [sinc plan](sinc-plan.md)'s, `P` and `Q` th
 |---|---|
 | Is the caching engine ported | It was not: nothing of xzii's `deck/stream/` was in this repository. Its first piece is built since: the pool, a page's life and a deck's read of a page ([spec](../spec/arena.md); B1) |
 | Frames as 32 bits, not 64 | Decided (zlktr-core's O33; R30), and done where code exists: the sinc engine's position holds a frame in 32 bits. The arena does not exist, so it is done there as it is built: every count of frames and of pages in it is 32 bits, and a track too long for that is refused at the load (B1) |
-| The width and the double read | Not fixed: the code they are in has not moved. Which two faults he means is asked (A1); every candidate is on this plan's list and is done in the rebuild whichever he means ([what was found](#what-was-found-in-xziis-arena): W1, W6, W7, W8) |
+| The width and the double read | Every fault those words could mean is done in what is built: frames and pages as 32 bits (W8) and the read through core's fences where a torn copy could pass (W1), in the pool; a page's one format, 24 bits (W7); the read in one pass with no window (W6). Which two he means is still asked (A1), so that the tests name them |
 
 ## What this covers, and where it stops
 
@@ -263,8 +263,8 @@ Each is a branch handed to the coordinator with what ran.
 |---|---|---|---|
 | B0 | Asked of zlktr-core: the two fences of `rt.Published` as a type of their own, so a part of a value can be read through them | core's tests | **done**: `rt.Generation`, on core's main at `063595d`, with the rule for a table that names what a generation guards |
 | B1 | `arena.zig`: the tables and the pool, a page's life, a deck's read of one page | the pool's tests, the page's life, the read against the writer; two threads | **built**: [spec/arena.md](../spec/arena.md) |
-| B2 | `read.zig`: a run of a lane's frames across pages as `f32`; `config.arena` and the page's size | the run's tests | B1, B3 |
-| B3 | `sample.zig`: the page's format, 24 bits: frames into a page, a page's frames out as `f32` | pure tests | |
+| B2 | `read.zig`: a run of a lane's frames across pages as `f32`; the walk of residency; `config.arena` and the deck's arena at its sizes | the run's tests | **built** |
+| B3 | `sample.zig`: the page's format, 24 bits: frames into a page, a page's frames out as `f32` | pure tests | **built** |
 | B4 | `convert.zig`: a page from a file at another rate | the conversion's tests | B3; with the sinc session, whose plan's step 7 this is |
 | B5 | The track's life as one test; the spec, `spec/arena.md` | the test | B2, B4 |
 
