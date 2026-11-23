@@ -191,6 +191,7 @@ What another thread reaches is `Disk.Shared`, placed once by the program:
 | `drive[socket]` | each socket's drive, an `rt.Published(volume.State)` | the disk thread publishes; anyone reads, with one attempt |
 | `lane[lane.of(deck, stem)]` | what each lane says, an `rt.Published(lane.Said)` | the same |
 | `overview[lane.of(deck, stem)]` | each lane's overview, an `rt.Published(waveform.Overview)` | the same |
+| `detail[lane.of(deck, stem)]` | each lane's detail rows around its deck's playhead, an `rt.Published(waveform.Detail)` | the same |
 | `requests` | the ring of `Request` | the controls thread alone pushes, then adds to `wake` (`os.sys.signal`) |
 | `report[deck]` | where each deck's `rt.Published(engine.Report)` is, or none | set by the program before the thread starts; the disk thread reads it, one attempt a tick |
 | `wake` | the counter the thread's ring wakes on | anyone adds |
@@ -251,9 +252,12 @@ has changed but what it says.
 
 A page is made in one pass (`make`): the bytes read are the file's frames a page needs
 (`convert.needs`, `wav.Info.bytesOf`), read into the lane's chunk and never into the page;
-unpacked (`wav.unpack`); made into the page the arena gave (`convert.make`); the page's
-frames taken for the overview (`sample.load`, `Builder.page`), which is published when
-more columns are finished from the start; then the page is published. A page whose frames
+unpacked (`wav.unpack`); made into the page the arena gave (`convert.make`); its frames
+read back (`sample.load`); the page published; then its part of the overview and the
+detail rows taken (`Builder.page`), the overview published when more columns are finished
+from the start. The page goes first, so whoever sees a column or a row finished finds
+the page's frames: the other way round, a reader of an overview just finished could find
+its last page not yet resident (seen once on the emulator, 2026-11-23). A page whose frames
 the file does not hold, having ended short of its header's word, is silence there.
 
 Which page is next: the first not resident from the playhead's page to the track's end,
@@ -263,8 +267,14 @@ pages; past the reservation as a spare one, while a page is free or another lane
 more beyond its share (a spare take never gives up the asker's own page). When neither,
 the guaranteed page farthest behind the playhead, beyond `config.load.behind_pages` of
 it, is demoted: the next guaranteed take is then within the reservation, and gives up the
-lane's own spare page farthest from the playhead. The playhead's page is where the deck's report says it is, when the report
-is of this load.
+lane's own spare page farthest from the playhead. The playhead's page is where the deck's
+report says it is, when the report is of this load.
+
+The lane's detail rows (`waveform.detail`, below) are made in the same pass as the
+overview, from each page as it is made. When the deck's report moves the window, the rows
+it gains are made at once from the pages of the window already resident (`arena.read`), and
+the rest as their pages are made. A gone track's window still follows its playhead, made
+from what is resident. What changed is published once a turn.
 
 | When | The lane |
 |---|---|
@@ -313,6 +323,17 @@ absolute sample of either channel among the column's frames, 0 to 255) and the t
 order, it says when more columns are finished from the start. A column that spans pages is
 finished when each has been seen; a column that covers no frame (a track with fewer frames
 than columns) is silence, and finished.
+
+`src/deck/waveform/detail.zig`: a lane's detail rows around its deck's playhead, the
+shape agreed with the screen's session. A row is zlktr-core's detail row, a hundredth of
+a second (441 of the arena's frames, whatever the file's rate). `Detail` is what is
+published: the load it is of, `first` (the track's row the window starts at), which of its
+`config.waveform.detail_rows` (1,024) rows are made, and a `Column` a row, `peak` as the
+overview's. `Builder` is the disk thread's: given a page's frames, it makes the rows of the
+window in that page; a row across two pages is made when both are seen (`wants` says
+whether a page still has a part to give). Given the playhead's row (`follow`), it moves the
+window when the playhead has left its middle half, to have it at its middle, keeping the
+rows in both windows; rows past the track's end are silence, and made.
 
 ## Limits and budgets
 
@@ -381,7 +402,14 @@ still reads. And the playhead followed: an eight-second WAV loaded from the stic
 to 200,000 bytes a second, read from the stick and not from the kernel's cache; a report of
 another load moves nothing; this load's report at page 70 has that page resident within
 five seconds while page 50 is not; at the stick's own rate again, every column of the
-overview finishes and the pages between and the last are resident. And a read that
+overview finishes and the pages between and the last are resident. The detail rows of the
+same case: page 70's row (650) is inside the window from row 0, which stays; at the track's
+end every row of it is made, each the largest sample of the file's frames in its hundredth
+of a second, and those past row 800 silent; a report at row 790 moves the window to start
+at row 278, and back at the start moves it back, each time every row made at once from the
+resident pages (the move to all made within 17.3 ms of the report, a tick of 20 ms
+included, the host's load at 22; one run). Broken on purpose (the rows not made again after
+a move), the case failed with 746 of 1,024 rows made. And a read that
 fails: the runner's stick made to fail the reads of the disk that hold the sector where
 page 70's bytes begin (found by the kernel's FIBMAP and the partition's start), and the
 playhead moved there. With enough failed reads for one of the loader's reads to fail (one
@@ -449,7 +477,7 @@ closed, and with it closed the mount point is unmounted.
 | A cancel's effect on a read the stick holds up is the plan's V2, unknown: a read given up for its deadline may not come back until the stick answers |
 | A read that fails on the emulator is an aborted command, which the kernel asks again five times; a stick's own failures may be another error, asked again or not, and are not shown |
 | The helper's stale answer (a name found for a load since let go) is dropped by its lane's count: written, and not run by a test |
-| The overview's three bands are 0: only `peak` is made |
+| The overview's and the detail rows' three bands are 0: only `peak` is made |
 | The arena's memory is mapped and not locked |
 | Every number of `config.load` is a first value: none is measured on the unit |
 | A check that is in flight when the thread stops leaves its node's descriptor to the program's end |

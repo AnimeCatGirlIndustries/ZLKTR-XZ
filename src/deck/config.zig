@@ -348,6 +348,16 @@ pub const files = struct {
     pub const open = 8;
 };
 
+/// What is drawn of a track's audio (src/deck/waveform/).
+pub const waveform = struct {
+    /// Rows of a lane's detail window, each a hundredth of a second: the screen's lane shows
+    /// about 120 rows behind the playhead and 304 ahead of it, and the window moves when
+    /// the playhead leaves its middle half, so a quarter of it, 256 rows, is the least
+    /// either side; with room for a frame and a jump (the screen's session, 2026-11-23).
+    /// About ten seconds; 4 KiB of columns a lane.
+    pub const detail_rows = 1024;
+};
+
 /// The loader: a track read from a drive into the arena (src/deck/disk/Loader.zig).
 pub const load = struct {
     /// Bytes of a file read at once for one page of the arena: the file's frames a page

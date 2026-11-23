@@ -1,6 +1,6 @@
 //! A lane's load, from the request to a track the deck can play: which file, its header,
 //! the lane committed in the arena, its pages read and made in order from the playhead,
-//! its overview, and what the lane says of itself. The disk thread's: every function here
+//! its overview and its detail rows around the playhead, and what the lane says of itself. The disk thread's: every function here
 //! is called on that thread, which hands it each request, each op's result and the
 //! helper's answers, and calls `turn` once a turn of its own.
 //!
@@ -23,6 +23,7 @@ const files = @import("../files/root.zig");
 const arena_module = @import("../arena/root.zig");
 const wav = @import("../codec/wav.zig");
 const waveform = @import("../waveform/overview.zig");
+const detail = @import("../waveform/detail.zig");
 const engine = @import("../engine/root.zig");
 const io = @import("io.zig");
 const lane_module = @import("lane.zig");
@@ -44,6 +45,7 @@ const page_frames = arena_module.read.pageFrames(Arena);
 
 const Window = files.Window(.{ .bytes = config.load.window_bytes, .stretches = config.load.window_reads });
 const Overview = waveform.Builder(Arena.max_track_pages, page_frames);
+const Rows = detail.Builder(config.waveform.detail_rows, detail.row_frames, page_frames);
 
 /// The most of a file's frames one page needs: what a chunk holds of the shallowest file.
 const source_frames = config.load.chunk_bytes / wav.Depth.s16.frameBytes();
@@ -101,6 +103,10 @@ const Lane = struct {
     read_bytes: u64 = 0,
     whole: bool = false,
     overview: Overview = .{},
+    /// The detail rows around the playhead, and whether they changed since they were last
+    /// published.
+    rows: Rows = .{},
+    rows_changed: bool = false,
     chunk: [config.load.chunk_bytes]u8 = undefined,
 };
 
@@ -112,6 +118,7 @@ drives: *const [sockets]volume.Drive,
 /// What each lane says, and its overview: published here.
 said: *[lanes]rt.Published(Said),
 overviews: *[lanes]rt.Published(waveform.Overview),
+details: *[lanes]rt.Published(detail.Detail),
 lane: [lanes]Lane = @splat(.{}),
 /// Which lane's finding of a name each socket's helper call is for, and under which
 /// count of that lane's: an answer for a load since let go is not the next load's.
@@ -124,11 +131,12 @@ staging: [source_frames][2]i32 = undefined,
 pcm: [page_frames][2]f32 = undefined,
 
 /// Make the loader's value, in place. Every lane says it is empty.
-pub fn init(self: *Loader, arena: *Arena, all: *io.Files, mounter: *Mounter, drives: *const [sockets]volume.Drive, said: *[lanes]rt.Published(Said), overviews: *[lanes]rt.Published(waveform.Overview)) void {
-    self.* = .{ .arena = arena, .all = all, .mounter = mounter, .drives = drives, .said = said, .overviews = overviews };
+pub fn init(self: *Loader, arena: *Arena, all: *io.Files, mounter: *Mounter, drives: *const [sockets]volume.Drive, said: *[lanes]rt.Published(Said), overviews: *[lanes]rt.Published(waveform.Overview), details: *[lanes]rt.Published(detail.Detail)) void {
+    self.* = .{ .arena = arena, .all = all, .mounter = mounter, .drives = drives, .said = said, .overviews = overviews, .details = details };
     for (0..lanes) |l| {
         self.say(@intCast(l), .empty);
         self.overviews[l].publish(&self.lane[l].overview.view);
+        self.details[l].publish(&self.lane[l].rows.view);
     }
 }
 
@@ -186,6 +194,9 @@ fn unload(self: *Loader, l: u8) void {
     lane.file = null;
     lane.overview.clear();
     self.overviews[l].publish(&lane.overview.view);
+    lane.rows.clear();
+    lane.rows_changed = false;
+    self.details[l].publish(&lane.rows.view);
     lane.state = .empty;
     self.say(l, .empty);
 }
@@ -328,6 +339,9 @@ fn parse(self: *Loader, l: u8) void {
     self.arena.setPlayhead(l, 0);
     lane.overview.begin(lane.loaded, frames);
     self.overviews[l].publish(&lane.overview.view);
+    lane.rows.begin(lane.loaded, frames);
+    lane.rows_changed = false;
+    self.details[l].publish(&lane.rows.view);
     lane.state = .filling;
     log.info("lane {d}: {s}: {d} frames at {d} Hz, {d} bits: {d} pages", .{ l, lane.path[0..lane.path_len], info.frames, info.rate, @as(u32, if (info.depth == .s16) 16 else 24), pages });
 }
@@ -354,7 +368,7 @@ fn refuse(self: *Loader, l: u8, why: core.Refusal) void {
 }
 
 /// A page's bytes have been read: the file's frames out of them, the page made of those,
-/// its part of the overview taken, and the page published.
+/// the page published, then its part of the overview and the rows taken.
 fn make(self: *Loader, l: u8, got: u32) void {
     const lane = &self.lane[l];
     const fill = lane.fill orelse return;
@@ -367,8 +381,10 @@ fn make(self: *Loader, l: u8, got: u32) void {
     lane.clipped +|= made.clipped;
     const here = @min(page_frames, lane.frames - fill.ticket.track_page * page_frames);
     arena_module.sample.load(self.pcm[0..here], page, 0);
-    if (lane.overview.page(fill.ticket.track_page, self.pcm[0..here])) self.overviews[l].publish(&lane.overview.view);
+    // the page first: whoever reads the overview or the rows finished finds its frames
     _ = self.arena.publish(fill.ticket);
+    if (lane.overview.page(fill.ticket.track_page, self.pcm[0..here])) self.overviews[l].publish(&lane.overview.view);
+    if (lane.rows.page(fill.ticket.track_page, self.pcm[0..here])) lane.rows_changed = true;
     lane.failures = 0;
     lane.read_bytes += got;
     if (lane.state == .filling) {
@@ -382,7 +398,7 @@ fn make(self: *Loader, l: u8, got: u32) void {
 }
 
 /// Where each deck's playhead is, from what the decks publish: a lane's wanted pages are
-/// those nearest it.
+/// those nearest it, and its detail rows are those around it.
 pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engine.Report)) void {
     for (std.enums.values(board.Deck)) |deck| {
         const published = reports[@backingInt(deck)] orelse continue;
@@ -391,10 +407,17 @@ pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engi
         if (published.read(&report) == null) continue;
         const l = lane_module.of(deck, 0);
         const lane = &self.lane[l];
-        if (lane.state != .filling and lane.state != .ready) continue;
+        if (lane.state != .filling and lane.state != .ready and lane.state != .gone) continue;
         // a playhead of another load is not this lane's
         const of = report.of orelse continue;
         if (@as(u32, @bitCast(of)) != @as(u32, @bitCast(lane.loaded))) continue;
+        // the rows follow it whatever is still read: a gone track's are made from what is
+        // resident
+        if (lane.rows.follow(report.at.frame / detail.row_frames)) {
+            self.remake(l);
+            lane.rows_changed = true;
+        }
+        if (lane.state == .gone) continue;
         const page = @min(report.at.frame / page_frames, lane.pages - 1);
         if (page == lane.playhead) continue;
         lane.playhead = page;
@@ -405,6 +428,11 @@ pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engi
 /// What each lane does next, when nothing of it is in flight: the helper asked, an op
 /// handed over, a page taken.
 pub fn turn(self: *Loader) !void {
+    // rows made since the last turn, published once
+    for (&self.lane, 0..) |*lane, l| if (lane.rows_changed) {
+        lane.rows_changed = false;
+        self.details[l].publish(&lane.rows.view);
+    };
     // files to let go of
     for (&self.closes) |*pending| {
         const file = pending.* orelse continue;
@@ -449,6 +477,22 @@ pub fn turn(self: *Loader) !void {
             .full => {},
             .refused => |fault| self.done(l, lane.epoch, next.what, .{ .failed = fault }),
         }
+    }
+}
+
+/// The window of a lane's rows has moved: its rows not made are made from the pages of
+/// the window that are resident. One that is not is made when it is.
+fn remake(self: *Loader, l: u8) void {
+    const lane = &self.lane[l];
+    const window_first = lane.rows.view.first * detail.row_frames;
+    if (window_first >= lane.frames) return;
+    const window_end = @min(@as(u64, lane.rows.view.first + config.waveform.detail_rows) * detail.row_frames, lane.frames);
+    var p = window_first / page_frames;
+    while (@as(u64, p) * page_frames < window_end) : (p += 1) {
+        if (!lane.rows.wants(p)) continue;
+        const n = @min(page_frames, lane.frames - p * page_frames);
+        if (arena_module.read.run(Arena, self.arena, lane.loaded, p * page_frames, self.pcm[0..n]) != 0) continue;
+        _ = lane.rows.page(p, self.pcm[0..n]);
     }
 }
 

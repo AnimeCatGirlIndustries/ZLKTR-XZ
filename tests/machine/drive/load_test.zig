@@ -110,6 +110,44 @@ fn reportAt(of: deck.arena.Loaded, frames: u32, frame: u32) deck.engine.Report {
     return .{ .clock = .{}, .written = 0, .at = .{ .frame = frame }, .step = 0, .of = of, .frames = frames, .tempo = 0, .transport = .stopped, .starved = 0, .phase = .running };
 }
 
+const Rows = struct {
+    const View = deck.waveform.Detail;
+    const count = View.count;
+    const row_frames = deck.waveform.detail.row_frames;
+};
+
+/// Wait until a lane's detail window is of this load, starts at `first` and has every row
+/// made; the window last read.
+fn awaitRows(shared: *Disk.Shared, l: u8, of: deck.arena.Loaded, first: u32) !Rows.View {
+    const until = os.sys.monotonicNs() + within_ns;
+    var view: Rows.View = undefined;
+    var seen = false;
+    while (os.sys.monotonicNs() < until) {
+        if (shared.detail[l].read(&view) != null) {
+            seen = true;
+            if (view.of != null and @as(u32, @bitCast(view.of.?)) == @as(u32, @bitCast(of)) and view.first == first and view.made.count() == Rows.count) return view;
+        }
+        far.sleepMs(5);
+    }
+    if (seen) std.debug.print("detail of lane {d}: wanted from row {d} all made, last from {d} with {d} made\n", .{ l, first, view.first, view.made.count() });
+    return error.TestUnexpectedResult;
+}
+
+/// Every row of a window before the track's `track_rows`
+/// says the largest sample of the tone's frames in it, as the arena holds them; past the
+/// track's end, silence.
+fn expectRows(view: *const Rows.View, track_rows: u32) !void {
+    for (0..Rows.count) |i| {
+        const row: u32 = view.first + @as(u32, @intCast(i));
+        var peak: f32 = 0;
+        if (row < track_rows) for (row * Rows.row_frames..(row + 1) * Rows.row_frames) |f| {
+            peak = @max(peak, @abs(@as(f32, @floatFromInt(@as(i32, sampleOf(f)) * 256)) * deck.arena.sample.scale));
+        };
+        const level: u8 = @intFromFloat(@min(255.0, peak * 256.0));
+        try testing.expectEqual(level, view.columns[i].peak);
+    }
+}
+
 /// Take a file the test put away again, and have the drive hold that.
 fn takeFile(comptime path: [*:0]const u8) !void {
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.unlink(path)));
@@ -319,6 +357,21 @@ test "pages are made from where the deck's report says its playhead is: moved fa
     try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
     try testing.expect(resident(arena, ready.loaded, 50));
     try testing.expect(resident(arena, ready.loaded, 86));
+
+    // the detail rows: page 70's row, 650, is in the middle half of the window from row 0,
+    // which stayed; its rows were made as the pages were, and those past the track's end,
+    // row 800, are made and silent
+    var rows = try awaitRows(shared, left, ready.loaded, 0);
+    try expectRows(&rows, 800);
+    // the playhead at row 790: the window moves to have it at its middle, and the rows it
+    // gains are made at once from the pages already resident
+    running.reports[0].publish(&reportAt(ready.loaded, long_frames, 790 * Rows.row_frames));
+    rows = try awaitRows(shared, left, ready.loaded, 790 - Rows.count / 2);
+    try expectRows(&rows, 800);
+    // and back at the start
+    running.reports[0].publish(&reportAt(ready.loaded, long_frames, 0));
+    rows = try awaitRows(shared, left, ready.loaded, 0);
+    try expectRows(&rows, 800);
 
     try ask(shared, .{ .unload = .{ .deck = .left } });
     _ = try awaitLane(shared, left, .empty, null);

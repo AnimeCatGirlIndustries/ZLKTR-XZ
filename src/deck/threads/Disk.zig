@@ -23,6 +23,7 @@ const files = @import("../files/root.zig");
 const arena = @import("../arena/root.zig");
 const engine = @import("../engine/root.zig");
 const waveform = @import("../waveform/overview.zig");
+const detail = @import("../waveform/detail.zig");
 const drive = @import("../disk/drive.zig");
 const volume = @import("../disk/volume.zig");
 const lane = @import("../disk/lane.zig");
@@ -48,6 +49,8 @@ pub const Shared = struct {
     /// What each lane says of the track it holds, and that track's overview.
     lane: [Loader.lanes]rt.Published(lane.Said) = @splat(.{}),
     overview: [Loader.lanes]rt.Published(waveform.Overview) = @splat(.{}),
+    /// Each lane's detail rows around its deck's playhead.
+    detail: [Loader.lanes]rt.Published(detail.Detail) = @splat(.{}),
     /// What the thread is asked: the controls thread pushes, then adds to `wake`.
     requests: asking.Ring = .{},
     /// Each deck's report, where its thread publishes one: the thread reads the playhead
@@ -166,7 +169,7 @@ fn run(self: *Disk, thread: *Thread) !void {
     defer self.mounter.stop();
     // what a program before this one left mounted is taken away before anything is mounted
     _ = self.mounter.ask(.sweep);
-    self.loader.init(self.tracks, &all, &self.mounter, &self.drives, &self.shared.lane, &self.shared.overview);
+    self.loader.init(self.tracks, &all, &self.mounter, &self.drives, &self.shared.lane, &self.shared.overview, &self.shared.detail);
 
     for (std.enums.values(Socket)) |socket| self.shared.drive[@backingInt(socket)].publish(&self.drives[@backingInt(socket)].state);
     // every block device there is, said again: a stick already in is met as one plugged now
