@@ -168,7 +168,7 @@ what is built, and the first is taken up only if N2 or the look on the unit asks
 | Way | Is | Cost |
 |---|---|---|
 | The worst case is cheap enough to pay every time | a row is its 4-byte `Column` in a texture one texel wide, and the bar is drawn from the value by the fragment shader. A jump on sixteen lanes is 31 KB, not 495 | the bar needs a compare, or a source's modifier and a saturated result, in the fragment shader. The stand-in refuses every opcode but NOP, MOV, ADD, MUL and TEXLD: it is model work for the emulator's session and a measurement of the arithmetic on the unit before a case can stand on it |
-| The worst case is capped | xzii's way, inside the subset: rows made on the CPU into the one texture, at the rectangle's own width, at most a stated number of rows a source a frame; the rest show as not yet read and arrive over the next frames | a jump is seen to fill in over a few frames. A row at a lane's full width is up to 1,120 bytes where xzii's was 64, so the cap is what holds the frame, and it is set from N2 |
+| The worst case is capped | xzii's way, inside the subset: rows made on the CPU into the one texture, at the rectangle's own width, at most a stated number of rows a source a frame; the rest show as not yet read and arrive over the next frames | a jump is seen to fill in over a few frames. A row at a lane's full width is up to 1,072 bytes (536 pixels of two) where xzii's was 64, so the cap is what holds the frame, and it is set from N2 |
 
 ### What a driver is
 
