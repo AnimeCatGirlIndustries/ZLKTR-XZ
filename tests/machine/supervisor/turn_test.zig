@@ -74,7 +74,7 @@ test "a program is started in its service's cgroup, named for its file, and is t
     try testing.expectEqualStrings("0::/\n", start.readText("/proc/self/cgroup", &buf));
 
     _ = linux.unlink(os.heartbeat.beat_path);
-    const pid = turn.spawn(deck, program, &.{"--tone"}).?;
+    const pid = turn.spawn(deck, program, &.{}).?;
     try testing.expect(becomes(pid, "deck"));
     try testing.expectEqualStrings("0::/rt\n", textOf("/proc/{d}/cgroup", pid, &buf));
     // what freezes and ends the application as one is there to be written

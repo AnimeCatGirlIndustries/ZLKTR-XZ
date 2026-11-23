@@ -123,8 +123,12 @@ pub const specs = [_]Spec{
     .{ .name = "os-system", .kind = .system, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
     .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 6, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .deck } } } },
     .{ .name = "os-machine", .kind = .machine, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
-    .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 8, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
-    .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },
+    // its turn cases start the deck program four times, and the program now starts its
+    // threads whole (its memory locked, both decks' devices prepared, the controls' links
+    // opened) and stops them with a fade: 5,040 to 6,533 ms at the host's load 11 to 17,
+    // over 8 s at 19 (2026-11-23)
+    .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
+    .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // after links-machine, whose cases are of links nothing has yet answered on. Its budget
     // holds the charting probe's case (1.3 s of waits on the runner and the probe). The
     // controls thread's case waits for the tenth second since the kernel's start, when the

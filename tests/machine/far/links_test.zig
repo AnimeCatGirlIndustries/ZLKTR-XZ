@@ -2,9 +2,9 @@
 //! record, a changed one is told and a repeated one is not, a reply that fails its check is
 //! not told, and what the program wrote a link is what the link was sent.
 //!
-//! These run after tests/machine/links/ on the same machine: the panel has been opened
-//! before, the mixer is left not answering there and is not touched here, and the left jog
-//! is opened here for the first time.
+//! These run on a machine where links have been opened before (by tests/machine/links/ and
+//! by the deck program the supervisor's cases start): the left jog's case binds its device
+//! again first (`far.rebound`), so that its open is the first since the driver bound.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -107,6 +107,7 @@ test "the power controller: a slider moved at its far end is a change of that de
 }
 
 test "the left jog's first open: each reply sent is a frame, in order; one that fails its check is not told; the idle frame is what it was sent" {
+    try far.rebound(.jog_l);
     var link = Link.init(.jog_l);
     try testing.expect(link.open());
     defer link.close();
