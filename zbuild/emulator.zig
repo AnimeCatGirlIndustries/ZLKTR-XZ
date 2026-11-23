@@ -253,6 +253,10 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         if (s.areas.contains(.deck)) {
             run.addArgs(&.{ "--sound", "yes" });
         }
+        // the machine's picture, which the display's cases ask the runner for
+        if (s.areas.contains(.display)) {
+            run.addArgs(&.{ "--picture", "yes" });
+        }
         var area: ?catalog.Area = null;
         for (s.tests) |t| {
             if (!s.areas.contains(t.spec.area)) continue;

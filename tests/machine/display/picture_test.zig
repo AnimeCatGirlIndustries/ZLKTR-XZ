@@ -1,0 +1,150 @@
+//! What a display must make of each thing a list can ask for, shown by the picture: the
+//! emulator's machine scans out what the 3D core's stand-in drew, the test runner takes it,
+//! and each case states the pixels it must hold. The pixels are worked from the list by
+//! rule, here; nothing draws the frame a second way.
+//!
+//! The cases are of the contract, not of this display: a list made in the test, with a
+//! face and colours made in the test, and what any display must then show. They state only
+//! what is whole: an ink at the whole of its cover, a glyph's pixel covered or not. A part
+//! of a cover is blended by the core's own rounding, which these cases do not yet state.
+//!
+//! How a case and the runner keep in step: the runner acts on what a test asks in the
+//! order it was asked. A case asks for the picture and its pixels and then for a touch on
+//! the panel; when the touch arrives, the picture has been taken, and the case may draw
+//! again. No case waits for a length of time.
+//!
+//! The runner also reads what the 3D core's stand-in refused, at the run's end, and fails
+//! the run unless it refused nothing: a refused draw is not done, and might leave these
+//! pixels as they were.
+const std = @import("std");
+const os = @import("os");
+const deck = @import("deck");
+const draw = @import("draw");
+const far = @import("far");
+
+const linux = std.os.linux;
+const testing = std.testing;
+const Display = deck.display.xdj_xz.Display;
+const Colour = deck.core.units.Colour;
+const Step = @import("step.zig");
+
+/// The inks of these cases: black, red, green, white.
+const black: draw.Ink = 0;
+const red: draw.Ink = 1;
+const green: draw.Ink = 2;
+const white: draw.Ink = 3;
+const colours = [_]Colour{ .rgb(0, 0, 0), .rgb(255, 0, 0), .rgb(0, 255, 0), .rgb(255, 255, 255) };
+const rgb = [_]u24{ 0x000000, 0xFF0000, 0x00FF00, 0xFFFFFF };
+
+/// A face of two glyphs, four pixels square, side by side in a page of 16 by 16. `L` is
+/// its left column and its bottom row; `B` is every pixel. A line is four pixels, all above
+/// the baseline; the pen moves six.
+const page_w = 16;
+const page_h = 16;
+const coverage: [page_w * page_h]u8 = made: {
+    var out: [page_w * page_h]u8 = @splat(0);
+    for (0..4) |y| {
+        out[y * page_w + 0] = 255;
+        for (0..4) |x| {
+            if (y == 3) out[y * page_w + x] = 255;
+            out[y * page_w + 4 + x] = 255;
+        }
+    }
+    break :made out;
+};
+const face: draw.Face = made: {
+    var f: draw.Face = .{ .ascent = 4, .descent = 0, .box = 'B', .glyphs = @splat(.none) };
+    f.glyphs['L'] = .{ .x = 0, .y = 0, .w = 4, .h = 4, .left = 0, .top = 4, .advance = 6 };
+    f.glyphs['B'] = .{ .x = 4, .y = 0, .w = 4, .h = 4, .left = 0, .top = 4, .advance = 6 };
+    break :made f;
+};
+const page: draw.text.Page = .{ .width = page_w, .height = page_h, .coverage = &coverage };
+
+const List = draw.List(.{ .commands = 16, .glyphs = 16 });
+const whole = draw.cmd.whole;
+const screen: draw.Rect = .{ .x = 0, .y = 0, .w = deck.config.panel.width, .h = deck.config.panel.height };
+
+/// The display's next frame shown, waited for.
+fn awaitShown(display: *Display) !void {
+    var fds = [1]linux.pollfd{.{ .fd = display.fd(), .events = linux.POLL.IN, .revents = 0 }};
+    const until = os.sys.monotonicNs() + 2 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) {
+        if (os.sys.failed(linux.poll(&fds, 1, 100))) continue;
+        if (fds[0].revents & linux.POLL.IN != 0 and display.shown() != null) return;
+    }
+    return error.FrameNotShown;
+}
+
+/// Draw `list`, wait until it is on the panel, and have its picture taken.
+fn pictureOf(display: *Display, list: *const List) !void {
+    try testing.expectEqual(draw.display.Drawn.queued, try display.draw(list));
+    try awaitShown(display);
+    far.picture();
+}
+
+test "a picture of each thing a list asks for holds what the list says" {
+    var step = try Step.open();
+    defer step.close();
+    var display = try Display.open(&face, page, &colours);
+    defer display.close();
+    var list: List = .empty;
+
+    // the first frame, shown with the mode set: the whole screen in one ink
+    list.fill(screen, red, whole);
+    try display.show(&list);
+    far.picture();
+    for ([_][2]u16{ .{ 0, 0 }, .{ 799, 0 }, .{ 0, 479 }, .{ 799, 479 }, .{ 400, 240 } }) |at| far.pixel(at[0], at[1], rgb[red]);
+    try step.caughtUp();
+
+    // a fill is its rectangle and nothing outside it: every corner, and the pixel past each
+    list.reset();
+    list.fill(screen, black, whole);
+    list.fill(.{ .x = 100, .y = 50, .w = 200, .h = 100 }, green, whole);
+    try pictureOf(&display, &list);
+    for ([_][2]u16{ .{ 100, 50 }, .{ 299, 50 }, .{ 100, 149 }, .{ 299, 149 }, .{ 200, 100 } }) |at| far.pixel(at[0], at[1], rgb[green]);
+    for ([_][2]u16{ .{ 99, 50 }, .{ 100, 49 }, .{ 300, 50 }, .{ 299, 49 }, .{ 99, 149 }, .{ 100, 150 }, .{ 300, 149 }, .{ 299, 150 } }) |at| far.pixel(at[0], at[1], rgb[black]);
+    try step.caughtUp();
+
+    // commands are drawn in the list's order: what comes later lies over what came before,
+    // whatever their inks, and a fill off the picture's edge is the part that is on it
+    list.reset();
+    list.fill(screen, black, whole);
+    list.fill(.{ .x = 100, .y = 100, .w = 100, .h = 100 }, red, whole);
+    list.fill(.{ .x = 150, .y = 150, .w = 100, .h = 100 }, green, whole);
+    list.fill(.{ .x = 180, .y = 180, .w = 10, .h = 10 }, red, whole);
+    list.fill(.{ .x = -50, .y = 400, .w = 100, .h = 200 }, white, whole);
+    try pictureOf(&display, &list);
+    far.pixel(125, 125, rgb[red]);
+    far.pixel(175, 175, rgb[green]);
+    far.pixel(185, 185, rgb[red]);
+    far.pixel(225, 225, rgb[green]);
+    far.pixel(0, 400, rgb[white]);
+    far.pixel(49, 479, rgb[white]);
+    far.pixel(50, 479, rgb[black]);
+    far.pixel(0, 399, rgb[black]);
+    try step.caughtUp();
+
+    // a glyph is its own bitmap at its place, in the command's ink: a covered pixel the
+    // ink, an uncovered one what was there. `L` at 200, 300 and `B` six pixels on
+    list.reset();
+    list.fill(screen, black, whole);
+    list.text(&face, 200, 300, "LB", 800, white, whole);
+    try pictureOf(&display, &list);
+    // L: its left column and its bottom row, and nothing else of its four by four
+    for ([_][2]u16{ .{ 200, 300 }, .{ 200, 301 }, .{ 200, 302 }, .{ 200, 303 }, .{ 201, 303 }, .{ 203, 303 } }) |at| far.pixel(at[0], at[1], rgb[white]);
+    for ([_][2]u16{ .{ 201, 300 }, .{ 203, 300 }, .{ 201, 302 }, .{ 203, 302 } }) |at| far.pixel(at[0], at[1], rgb[black]);
+    // between the two, and round them: untouched
+    for ([_][2]u16{ .{ 204, 300 }, .{ 205, 303 }, .{ 199, 300 }, .{ 200, 299 }, .{ 200, 304 }, .{ 210, 300 }, .{ 206, 304 } }) |at| far.pixel(at[0], at[1], rgb[black]);
+    // B: every pixel of its four by four, from 206
+    for ([_][2]u16{ .{ 206, 300 }, .{ 209, 300 }, .{ 206, 303 }, .{ 209, 303 }, .{ 207, 301 } }) |at| far.pixel(at[0], at[1], rgb[white]);
+    try step.caughtUp();
+
+    // a line on a row is that row alone, across its width
+    list.reset();
+    list.fill(screen, black, whole);
+    list.line(120, 560, 360 * 256, green, whole);
+    try pictureOf(&display, &list);
+    for ([_][2]u16{ .{ 120, 360 }, .{ 679, 360 }, .{ 400, 360 } }) |at| far.pixel(at[0], at[1], rgb[green]);
+    for ([_][2]u16{ .{ 119, 360 }, .{ 680, 360 }, .{ 400, 359 }, .{ 400, 361 } }) |at| far.pixel(at[0], at[1], rgb[black]);
+    try step.caughtUp();
+}

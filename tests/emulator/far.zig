@@ -111,6 +111,18 @@ pub fn soundTone(deck: board.Deck, frames: u32, tone: Tone) void {
     sleepMs(take_settle_ms);
 }
 
+/// The machine's picture is taken now: what its display scans out. Said only once the
+/// frame wanted has been shown; the pixels said after it are of this picture.
+pub fn picture() void {
+    say("picture", .{});
+}
+
+/// The run fails unless the pixel at `x`, `y` of the last picture taken is `colour`, red in
+/// its highest byte.
+pub fn pixel(x: u16, y: u16, colour: u24) void {
+    say("pixel {d} {d} {x:0>6}", .{ x, y, colour });
+}
+
 pub fn sleepMs(ms: u64) void {
     const t: linux.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * std.time.ns_per_ms) };
     _ = linux.nanosleep(&t, null);
