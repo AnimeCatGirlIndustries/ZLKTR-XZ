@@ -5,10 +5,10 @@
 A track's frames become a block of output frames at the deck's speed: forwards or
 backwards, from a stop to the greatest step, pitch following speed. The same engine is
 what a file at another rate is converted with, once, as it is loaded into the cache. This
-file specifies what is built: the kernel
-(`src/deck/dsp/`) and the resampler (`src/deck/sinc/`), which nothing in the program calls
-yet. The deck that calls it, the audio it reads and the decisions still open are in
-[the plan](../notes/sinc-plan.md), part B.
+file specifies what is built: the kernel (`src/deck/dsp/`) and the resampler
+(`src/deck/sinc/`). Two things call it: the arena's conversion of a file at another rate
+([the arena](arena.md#a-page-from-a-file)) and the deck's block ([the engine](engine.md)).
+The decisions still open are in [the plan](../notes/sinc-plan.md).
 
 ## Interfaces
 
@@ -20,7 +20,7 @@ yet. The deck that calls it, the audio it reads and the decisions still open are
 | Step | source frames an output frame, signed, in 2^-32 of a frame. `unit` (2^32) is the source as recorded; negative is reverse. For a deck it is its speed; for the loader converting a file, the file's rate over the output's | `sinc/position.zig` |
 | Loop | a held loop: the frames from `in` up to, not including, `out` | `sinc/position.zig` |
 | Span | a run of a track's frames: `count` of them from `first` | `sinc/reach.zig` |
-| Reach | how far the kernel reads either side of a place: round frame n, frames n - reach + 1 to n + reach | `dsp/kernel.zig`, `Stretch` |
+| Reach | how far the kernel reads either side of a place: `below` frames at and below the place's frame and `above` above it (round frame n: n - below + 1 to n + above). The same both ways, but on whole frames ([a speed of 1](#a-speed-of-1)) | `dsp/kernel.zig`, `Stretch` |
 
 ### The calls
 
@@ -33,6 +33,7 @@ it changes is its result.
 | `spans(at, step, loop, frames, out_frames)` | which frames of a track of `frames` a block of `out_frames` reads: `before`, and `after` when a held loop's seam is crossed |
 | `resample(out, source, at, step, loop, frames)` | fills `out` from `source`, which is the frames `spans` named for the same arguments and `out.len`. Returns `Result` |
 | `spanFrames(out_frames)` | the most frames a span holds: the room a caller keeps for each of the two |
+| `pass(out_frames, at, step, loop, frames)` | a block that reads nothing: the walk `resample` would make, and the same `Result`. For a block that is to be silence while its position moves |
 
 | `Source` | |
 |---|---|
@@ -127,7 +128,11 @@ not read; neither span is ever longer than `spanFrames`.
 ### A speed of 1
 
 At a step of `unit` either way from a whole frame the block is the track's frames, value
-for value, by the kernel's own zeros: no second path makes it.
+for value, by the kernel's own zeros: no second path makes it. A walk that begins on a
+whole frame at that step stays on whole frames (a loop's ends are whole), where every tap
+but the frame's own is one of those zeros; so there the kernel is laid to read the frame
+alone (`Stretch.whole`), and the spans are the block's own frames and no other: 128 for a
+block, not 159. A test holds it to the whole kernel, value for value.
 
 ## Limits and budgets
 
@@ -136,9 +141,9 @@ for value, by the kernel's own zeros: no second path makes it.
 | Work | Bound | At a step up to 1 | At 4 | At 8 |
 |---|---|---|---|---|
 | Output frames | `out.len` | 128 | 128 | 128 |
-| Source frames read an output frame | twice the reach | 32 | 128 | 128 |
+| Source frames read an output frame | twice the reach; one at a step of exactly 1 on a whole frame | 32 | 128 | 128 |
 | Multiply-adds a block | frames times that times two channels | 8,192 | 32,768 | 32,768 |
-| Frames a span | `(out.len - 1) * step + 2 * reach`; `spanFrames` at the greatest | 159 | 636 | 1,144 |
+| Frames a span | `(out.len - 1) * step + 2 * reach`; `spanFrames` at the greatest; 128 at a step of exactly 1 on a whole frame | 159 | 636 | 1,144 |
 | Spans | 2 | | | |
 | Divisions | three a call for the stretch (one of floats, above a step of 1); one a frame at most, and only where a step is longer than a held loop | | | |
 
@@ -163,7 +168,7 @@ its test.
 | `dsp/kernel.zig` | the table is 1 at its centre and 0 on every other whole frame; the reach at steps of 1, 2, 48,000 over 44,100, 4 and past the limit; a place on a frame gives that frame; a level passes within 0.0002 at any place between frames and any stretch; frames the source does not hold are silence |
 | `sinc/position.zig` | a position as one number; the wrap both ways, further past than a loop is long; a walk forwards, in reverse, round a loop, off either end; the rule of the two ends; no wrap-round at the top of 32 bits of frames, and a loop that ends there wraps |
 | `sinc/reach.zig` | one span with no seam to cross; cut to the track; two spans across a seam, both ways; a loop shorter than the block's travel; a block from past an end; a seam at the top of 32 bits of frames, and a travel further than a number holds |
-| `sinc/resample.zig` | a step of 1 gives the track's frames, forwards and in reverse; a loop plays round; either end ends the block, on its last step too; at rest past an end a block further off makes nothing and a block back plays from the nearest frame; a step of 0; a step past the greatest is held; a block cut into two calls is the same block; over 1,500 blocks of noise at fifteen speeds with five kinds of loop, some begun past an end, a source holding only the spans gives the same block as one holding the whole track, and the walk is the rule worked in wide whole numbers; 75 runs of 32 frames against the kernel's own formula worked directly; tones |
+| `sinc/resample.zig` | a step of 1 gives the track's frames, forwards and in reverse, reading the block's own frames and no other; a block that reads nothing walks as one that reads; a loop plays round; either end ends the block, on its last step too; at rest past an end a block further off makes nothing and a block back plays from the nearest frame; a step of 0; a step past the greatest is held; a block cut into two calls is the same block; over 1,500 blocks of noise at fifteen speeds with five kinds of loop, some begun past an end, a source holding only the spans gives the same block as one holding the whole track, and the walk is the rule worked in wide whole numbers; 75 runs of 32 frames against the kernel's own formula worked directly; tones |
 
 Run once and not kept (2026-11-22): the coordinator's reviewer's own differential test, 19.4
 million cases (17.9 million of them every loop, step and place on tracks up to 12 frames):
@@ -205,6 +210,6 @@ machine when they were written (2026-11-22), levels against the source's tone:
 | Nothing calls it: there is no deck, arena or output here yet | the plan's part B; streams C and D |
 | A block's cost on the unit is not measured, at any step. The plan's figures are estimates from the counts | a measuring program and the unit (the plan's step 5) |
 | Every number of `config.sinc` is a proposal; the taps are the number to build on, not yet heard | S1, S2 |
-| Coming back to a step of exactly `unit` between two frames stays between them; a step of 0 gives a constant, not silence; a block that clips at the link is not counted. Each is the caller's, and undecided | S3, S4, S5 |
+| Coming back to a step of exactly `unit` between two frames stays between them (S3, open). A step of 0 gives a constant here; the deck's block makes a still deck silent ([the engine](engine.md)). A block that clips at the link is not counted (S5): the output's | S3, S5 |
 | Not heard: no ear has been put to it, on recorded music or on the unit | the plan's step 8 |
 | The inner loop is plain code with the safety checks on: a bounds check for each table read and each source frame | measured first |

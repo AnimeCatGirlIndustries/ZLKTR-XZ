@@ -17,15 +17,17 @@ plan's part B ([its plan](../notes/sinc-plan.md)).
 | Term | Is | Defined in |
 |---|---|---|
 | Set | what a track deck plays: one or more stems of one item, with one position, one step and one loop for all of them. A stereo file is a set of one | the prototype plan, A set of stems |
-| Stem | one of a set's streams of audio: the lane of the arena it is in, its level, whether it is muted. 8 bytes, asserted | `block.Stem` |
+| Stem | one of a set's streams of audio: its level, and the load of a lane of the arena its audio is in (`arena.Loaded`, which the disk thread gives the deck with the track). 8 bytes, asserted | `block.Stem` |
+| Mutes | a bit a stem, by its place in the set: a muted stem adds nothing and is not read; its audio and its place are kept | the call's `muted` |
 | Block | `config.audio.block_frames` output frames, stereo, as `f32`: 128, 2.9 ms | `block.block_frames` |
 | Still | a deck whose step is smaller than `block.still`: one frame in `config.deck.still_below` output frames | `block.still` |
 
 ### The call
 
-`block.make(A, arena, out, stems, at, step, loop, frames)`: makes `out`, a deck's block,
-from `stems`, whose audio is in `arena` (an arena of type `A`): a set `frames` long, walked
-from `at` (a `sinc.Position`) by `step` (a `sinc.Step`), round `loop` if one is held. It
+`block.make(A, arena, out, stems, muted, at, step, loop, frames)`: makes `out`, a deck's
+block, from `stems`, whose audio is in `arena` (an arena of type `A`), less those `muted`:
+a set `frames` long, walked from `at` (a `sinc.Position`) by `step` (a `sinc.Step`), round
+`loop` if one is held. It
 holds nothing between calls and writes nothing but `out`: the position, the step and the
 loop are the caller's, and what it found is what it returns.
 
@@ -46,7 +48,7 @@ loop are the caller's, and what it found is what it returns.
 | `config.audio.block_frames` | 128 | a choice: xzii's block, which the unit took on both links |
 | `config.deck.still_below` | 1,024 | a first value, to tune by ear. Colin, 2026-11-22, of a speed of 0: "we can tun this as some slow speed stuff wil be wanted, but silence and a certain thresh hold works. we can tune later." At a thousandth of its speed the top of the band, 20 kHz, comes out at 20 Hz |
 | `config.deck.stems` | 1 | a choice: a stereo file, until a set of stems is loaded. The call takes a slice, and its tests make a set of two |
-| `block.stems_max` | 8 | the bits of `starved` |
+| `block.stems_max` | 8 | the bits of the mutes and of `starved` |
 
 ## Behaviour
 
@@ -70,7 +72,10 @@ out is the track's frames at the stems' levels. There is no second path for it.
 ### What is not resident
 
 A page of the arena that is not there, is being filled, or changes hands under the read is
-silence for its part of a run, all of it ([the arena](arena.md#a-run)). The block plays on:
+silence for its part of a run, all of it; and a stem whose load of its lane is over (the
+lane was unloaded, whatever it holds since) is silence for the whole run, every frame
+counted ([the arena](arena.md#a-run)). No order of commands between threads is relied on
+for it. The block plays on:
 its position moves by the walk, whatever was read. Whether a deck waits for its audio is
 the caller's, from `missing` and `starved`.
 
@@ -111,7 +116,7 @@ frames for two lanes. Every track is noise made in the test and placed as a load
 | One stem at a level of 1 | the block is the sinc engine's block of the whole track held as floats, value for value: seven steps either way, with no loop, a long one and one shorter than a block's travel, from four places including both ends of the track; and `Made` is what the sinc engine returned |
 | A speed of 1 | with one page of a track resident, a block from that page's first frame forwards, and from its last in reverse, is its frames with nothing missing; between two frames the same block misses the fifteen frames it reaches into the page before |
 | A set of two | the block is the sinc engine's block of the two tracks summed at their levels; with one muted, the other alone; a muted stem whose audio is gone is not counted; every stem muted is silence with the position moved |
-| What is not resident | one stem missing a page: silence there in the sum, the frames asked counted, its bit set, the position where it would have been; nothing resident: silence, every frame of each stem counted |
+| What is not resident | one stem missing a page: silence there in the sum, the frames asked counted, its bit set, the position where it would have been; nothing resident: silence, every frame of each stem counted; a stem's lane loaded with another track: silence, and nothing of the new track |
 | Still | just under the step: silence and the block's travel taken, both ways; at the step: sound; at 0: silence and the position where it was |
 | The ends | a step past the greatest held and said; the track's end ends the block; a length past the arena's longest track is cut to it |
 
@@ -125,13 +130,14 @@ frames for two lanes. Every track is noise made in the test and placed as a load
 | The block returns what it found and holds nothing | zlktr-core's review, R20: the deck's thread publishes |
 | One run a stem on its way into the sum, for one stem as for eight | one loop; a set of one pays one extra pass over at most 1,144 frames. To measure before it is made cleverer |
 | The arena's type is a parameter | its tests make a small arena |
+| A stem names a load of a lane, not a lane (agreed with the arena's session, 2026-11-22) | a deck still holding a track that has been unloaded is given nothing of what the lane holds next, with no order between three threads to keep. 32 bits, so a stem stays 8 bytes |
+| The mutes are a bit a stem, beside the stems | as `starved` is; a stem is then its level and its audio and nothing else |
 
 ## Gaps
 
 | Gap | |
 |---|---|
 | Nothing calls it: no deck thread, no state, no output | the prototype plan's P2, P3 |
-| Which load of a lane a stem's audio belongs to is not said. A read begun before a lane is unloaded and loaded again is given the new track's page as good | to settle with the arena's session: the arena keeping the load in the handle a deck is given, or the deck discarding across its own load |
 | Coming back to a step of exactly one frame between two frames stays between them, and the filter runs from then on | the sinc plan's S3, the owner's |
 | A sample beyond full scale is not counted here | the output's conversion, the sinc plan's S5 |
 | The wheel: a step that moves inside a block | the prototype plan's P5; the sinc plan's S6 |

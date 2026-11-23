@@ -260,8 +260,8 @@ convert once on load."
 |---|---|---|---|
 | S1 | The kernel: taps and stop band | the table above; cost is the taps | 32 taps, 80 dB. **Colin, 2026-11-22: "32 is probable also fine."** Taken as the number to build on; heard on the unit against 64 before it is called settled |
 | S2 | The greatest speed, and what happens above it | the wheel is uncharted (G5). The cache holds one rate (S7), so the step is the deck's speed and the bound is the same for every file | a step of 8; above it the deck moves at that step and the blocks are counted. Set again from the wheel's fastest spin when the control map's sitting charts it |
-| S3 | Coming back to a speed of exactly 1 with the position between two frames (G1) | staying there filters every frame after; moving onto the frame is a cut of less than half a frame, 11 us | the position goes to the nearest whole frame at the edge of the first block at exactly 1, forwards: the one place the engine moves a position, stated once |
-| S4 | A speed of 0 (G7) | a constant on the outputs, or nothing | silence at exactly 0; any other speed, however slow, is rendered as it is. Heard on the unit |
+| S3 | Coming back to a speed of exactly 1 with the position between two frames (G1) | staying there filters every frame after; moving onto the frame is a cut of less than half a frame, 11 us | the position goes to the nearest whole frame at the edge of the first block at exactly 1, forwards: the one place the engine moves a position, stated once. **Open.** Asked of Colin, 2026-11-22; his reply was about the cache's pages and not this ("this reminded me of buffer overlap offset, depending on incrementing co drecementizg will select the page, that way you never land on the edge"), and is with the arena's session as its question. Until he answers the block does nothing: the position stays between frames |
+| S4 | A speed of 0 (G7) | a constant on the outputs, or nothing | **Decided, Colin, 2026-11-22: "we can tun this as some slow speed stuff wil be wanted, but silence and a certain thresh hold works. we can tune later."** A deck slower than a step that is a number of the configuration makes silence, its position still moving; any speed above it is rendered. Built in the block (`config.deck.still_below`, a first value of a thousandth of the deck's speed, to tune by ear) |
 | S5 | Overshoot (G4) | the mixer's DSP is after the link; a limiter is a shaping nobody asked for | clipped samples counted where the block is converted, and no more, until it is heard; headroom at the link is the alternative, and changes the level the mixer is given |
 | S6 | A speed that moves inside a block (G6) | nothing calls for it until the wheel is read | the tempo and a followed clock: one speed a block, as today. The wheel: a straight ramp from the last block's speed to this one's, decided with the jog path; `resample` takes the ramp in the change that first calls it with one, not before |
 | S7 | Which rates load, and where they are converted | the links carry 44,100 Hz only | **Decided, Colin, 2026-11-22: files at other sample rates play, converted to 44,100 once, on load into the cache, by this same engine** ([his words](#a-file-at-another-rate-converted-once-on-load)). Which rates is still the proposal: the four in C1, any other refused by name |
@@ -279,13 +279,14 @@ spec's change.
 | 3 | `dsp/window.zig`, `dsp/kernel.zig`: the table at compile time | pure tests; the table adds under two seconds to a build | **built** |
 | 4 | `sinc/position.zig`, `sinc/reach.zig`, `sinc/resample.zig` | pure tests on the host and on the deck's build | **built** |
 | 5 | The cost on the unit: a measuring program under `src/measure/` that times a block at each speed, as xzii's `measure engine` did | readings on the unit, mean and worst; the numbers in the spec | 4; the unit's lease and Colin's word |
-| 6 | The sum and the track deck's block; the copy at exactly 1; the report | pure tests; a system test with the arena | 4; stream C's arena; S8, D3; S5 |
+| 6 | The sum and the track deck's block; the copy at exactly 1; the report | pure tests on a small arena | **built**: `src/deck/engine/block.zig`, [its spec](../spec/engine.md); S3 open; S5 is the output's |
 | 7 | Files at other rates, converted on load: the loader's call of `resample` and a page's exact place, with stream C | a pure test from a page's index to its frames; a system test from a file's header to the cache | stream C's loader; C1 |
 | 8 | On the unit: heard at speeds off 1, under the wheel, with a 48,000 Hz file | Colin's ear; the counters | 6; the jog path; the unit |
 | 9 | The seam to resynthesis: which engine is in force | the deck-kinds plan's step 5 | stream K; D4 to D6 |
 
-Steps 2 to 4 are built, on the proposed numbers, and nothing calls them yet. Step 6 is the
-first that waits on another stream.
+Steps 2 to 4 and 6 are built, on the proposed numbers. The resampler's callers are the
+arena's conversion and the block; nothing calls the block yet: the deck's thread and its
+state are the prototype plan's P2 and P3.
 
 ## Not in this plan
 
