@@ -51,9 +51,6 @@ pub const Mount = struct {
 /// A value written to a file of the kernel's.
 pub const Write = struct { path: []const u8, value: []const u8 };
 
-/// A program run once, to its end.
-pub const Command = struct { program: []const u8, args: []const [:0]const u8 };
-
 /// The interrupt that wakes the deck threads: its thread is put in a real-time class above
 /// theirs, then the interrupt on their core.
 pub const AudioInterrupt = struct {
@@ -106,7 +103,9 @@ pub const Step = union(enum) {
     open_log,
     audio_interrupt: AudioInterrupt,
     identity: Identity,
-    command: Command,
+    /// Bring the network interface of this name up. Its address is another's to get: the
+    /// DHCP client's and the link-local one's, which do not bring their interface up.
+    link_up: []const u8,
     /// A device node the program expects: waited for a few seconds, and said to be missing
     /// when it has not appeared.
     expect: [:0]const u8,
@@ -210,12 +209,11 @@ const governor: Write = .{ .path = "/sys/devices/system/cpu/cpufreq/policy0/scal
 
 const identity: Identity = .{ .partition = "env", .sectors = 8, .interface = "eth0", .record = "/run/deck.identity" };
 
-/// The loopback interface, which the kernel creates down, and the Ethernet: BusyBox's DHCP
-/// client does not bring its interface up itself.
-const link_up = [_]Command{
-    .{ .program = "ip", .args = &.{ "link", "set", "dev", "lo", "up" } },
-    .{ .program = "ip", .args = &.{ "link", "set", "dev", "eth0", "up" } },
-};
+/// The interfaces brought up, in this order: the loopback, which the kernel creates down,
+/// and the Ethernet, which BusyBox's DHCP client does not bring up itself. The supervisor
+/// does it by its own call: standing the network up is its job (Colin, 2026-11-22), and no
+/// `ip` need be in the image for it.
+const interfaces = [_][]const u8{ "lo", identity.interface };
 
 /// The nodes of the microcontroller links.
 const power_node = "/dev/mcu-power";
@@ -265,7 +263,7 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
 
         // the unit's identity, before anything uses the network; then the link
         list = list ++ [_]Step{.{ .identity = identity }};
-        for (link_up) |c| list = list ++ [_]Step{.{ .command = c }};
+        for (interfaces) |name| list = list ++ [_]Step{.{ .link_up = name }};
         if (has_program) {
             for (program_nodes) |node| list = list ++ [_]Step{.{ .expect = node }};
         } else {
@@ -357,17 +355,19 @@ test "every plan opens the watchdog right after its mounts, before anything that
     };
 }
 
-test "every plan: the identity, then the link brought up, then what wakes the loop, then the first service" {
+test "every plan: the identity, then the interfaces brought up, then what wakes the loop, then the first service" {
     for (kinds) |kind| for (either) |emulator| {
         const plan = of(kind, emulator);
         const id = first(plan, .identity).?;
-        const up = first(plan, .command).?;
+        const up = first(plan, .link_up).?;
         const wakes = first(plan, .open_wakes).?;
         const service = first(plan, .service).?;
         try testing.expect(id < up and up < wakes and wakes < service);
-        try testing.expectEqual(last(plan, .command).? + 0, up + 1); // lo, then eth0
-        try testing.expectEqualStrings("lo", plan.steps[up].command.args[3]);
-        try testing.expectEqualStrings("eth0", plan.steps[up + 1].command.args[3]);
+        // the loopback, then the interface the identity's address was given to, and no other
+        try testing.expectEqual(last(plan, .link_up).?, up + 1);
+        try testing.expectEqualStrings("lo", plan.steps[up].link_up);
+        try testing.expectEqualStrings("eth0", plan.steps[up + 1].link_up);
+        try testing.expectEqualStrings(plan.steps[id].identity.interface, plan.steps[up + 1].link_up);
         // the kernel's log is opened after the write that lifts its limit on user lines
         try testing.expect(writes(plan, "/proc/sys/kernel/printk_devkmsg", "on\n"));
         try testing.expectEqualStrings("/proc/sys/kernel/printk_devkmsg", plan.steps[first(plan, .open_log).? - 1].write.path);
@@ -484,14 +484,13 @@ test "the cgroup tree: its controllers first, then four cores split and one giga
     try testing.expect(writes(plan, "/sys/fs/cgroup/system/memory.max", "96M"));
 }
 
-test "no plan mounts anything kept on the NAND, and none runs anything that partitions or formats" {
+test "no plan mounts anything kept on the NAND" {
     for (kinds) |kind| for (either) |emulator| {
         for (of(kind, emulator).steps) |step| switch (step) {
             .mount => |m| {
                 try testing.expect(!std.mem.startsWith(u8, m.source, "ubi"));
                 try testing.expect(!std.mem.eql(u8, m.fstype, "ubifs") and !std.mem.eql(u8, m.fstype, "jffs2"));
             },
-            .command => |c| try testing.expectEqualStrings("ip", c.program),
             else => {},
         };
     };

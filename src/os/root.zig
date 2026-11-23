@@ -14,7 +14,7 @@
 //!   power       the machine turned off
 //!   signals     the handled signals as a descriptor
 //!   watchdog    the hardware watchdog: armed by its opening, kicked
-//!   net         a network interface's hardware address
+//!   net         a network interface: its hardware address, and bringing it up
 //!   uevent      the kernel's device events
 //!   sched       a thread's name, core and class; memory locked in place
 //!   futex       a word one thread sleeps on until another changes it

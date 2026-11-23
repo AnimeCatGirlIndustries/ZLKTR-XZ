@@ -19,9 +19,8 @@ const log = std.log.scoped(.supervisor);
 /// The longest path this program makes up.
 const path_max = 192;
 
-/// Where a program named without a directory is looked for, in order, and what a started
-/// program is told of it: the first program starts with no environment of its own.
-const path_dirs = [_][]const u8{ "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin" };
+/// What a started program is told of where programs are: the first program starts with no
+/// environment of its own.
 pub const environment = [_:null]?[*:0]const u8{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"};
 
 /// A file system mounted, its directory made first. The kernel's error.
@@ -121,32 +120,14 @@ pub fn applyIdentity(source: plan.Identity) identity.Result {
     return result;
 }
 
-/// A program run once, to its end. True when it ended with status 0. One named without a
-/// directory is looked for in `path_dirs`.
-pub fn run(c: plan.Command) bool {
-    var buf: [path_max]u8 = undefined;
-    const path = findProgram(c.program, &buf) orelse {
-        log.warn("cannot run {s}", .{c.program});
-        log.warn("{s} failed", .{c.program});
-        return false;
-    };
-    var argv: [max_command_args + 2:null]?[*:0]const u8 = @splat(null);
-    argv[0] = path.ptr;
-    for (c.args[0..@min(c.args.len, max_command_args)], 1..) |arg, i| argv[i] = arg.ptr;
-    const ok = if (os.process.spawn(path.ptr, &argv, &environment)) |pid| ended: {
-        // nothing else of ours runs yet: a child taken in here that is not this one was
-        // somebody's left behind
-        while (os.process.reap(.wait)) |child| {
-            if (child.pid == pid) break :ended child.how == .exited and child.how.exited == 0;
-        }
-        break :ended false;
-    } else false;
-    if (!ok) log.warn("{s} failed", .{c.program});
-    return ok;
+/// Bring a network interface up. False, and said, when the kernel refuses: the services
+/// that get it an address then find it down and say so themselves.
+pub fn linkUp(interface: []const u8) bool {
+    const e = os.net.bringUp(interface);
+    if (e == .SUCCESS) return true;
+    log.warn("{s} was not brought up: {t}", .{ interface, e });
+    return false;
 }
-
-/// The most arguments a command of a plan has.
-const max_command_args = 14;
 
 /// A device node the program expects: waited for up to `limit_ns` (devices are found by
 /// the kernel in their own time). False, and a line in the log, when it has not appeared;
@@ -204,19 +185,6 @@ pub fn findTask(name: []const u8) ?u32 {
             if (std.mem.eql(u8, std.mem.trimEnd(u8, readText(file, &comm), "\n"), name)) return number;
         }
     }
-}
-
-/// The path of the program `name`: itself when it names a directory, else the first of
-/// `path_dirs` that holds a file of that name this process may run.
-fn findProgram(name: []const u8, buf: *[path_max]u8) ?[:0]const u8 {
-    if (std.mem.indexOfScalar(u8, name, '/') != null) {
-        return std.fmt.bufPrintSentinel(buf, "{s}", .{name}, 0) catch null;
-    }
-    for (path_dirs) |dir| {
-        const path = std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ dir, name }, 0) catch continue;
-        if (isExecutable(path)) return path;
-    }
-    return null;
 }
 
 /// `mkdir -p`.
