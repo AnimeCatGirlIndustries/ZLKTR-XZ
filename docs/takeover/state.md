@@ -19,7 +19,7 @@ in a conversation. `main` at the time of writing is the commit that adds this fi
 
 `zig build`, `zig build test` (in a Linux container; needs Docker Desktop running) and
 `zig build test-deck` (three starts on xz-emu's machine: 11 test binaries, the supervisor's
-boot and switch-off, the restart) all passed on `a113e8e`, the last code merge.
+boot and switch-off, the restart) all pass on main as of the merge of `runner-no-nand`.
 
 | Stream | State |
 |---|---|
@@ -34,16 +34,14 @@ boot and switch-off, the restart) all passed on `a113e8e`, the last code merge.
 
 `kernel.lock` is at `4a89c671` (a power-off with the supply left on restarts the machine).
 
-## One branch not merged
+## Nothing is unmerged
 
-`test-budgets` (`04f71a5`, two commits on `a113e8e`; worktree
-`.claude/worktrees/bridge-cse_01EgJTEHK6UTrgTTMSnMFVCv`): a time budget for every test
-binary, a hung binary ended and the next run, a machine that was not there to test tried
-once more and logged to `<projects>/.run/zlktr-xz/fell-over.log`, status 69. Reviewed by
-reading. Ran on it: `zig build fmt` 0, `zig build` 0, the runner's own tests, and the whole
-`test-deck` 0. **Not run: `zig build test`**, because Docker Desktop went down with the
-machine's desktop session at 19:55. To finish: start Docker Desktop, run `zig build test`
-and `zig build test-deck` on the branch merged with main, then merge it.
+As of 2026-11-22, after the restart: `test-budgets` (a time budget a test binary, a hung one
+ended and the next run, a machine that was not there to test tried once and logged) and
+`runner-no-nand` (the runner gives the machine no NAND image) are merged, each with
+`zig build fmt`, `zig build`, `zig build test` and the whole `zig build test-deck` passing on
+the merged tree, on xz-emu's QEMU `ef945dfdee3b` (the faithful power controller). No
+development session of this project is running.
 
 ## What was in flight, by session, and where it stopped
 
@@ -59,7 +57,7 @@ and `zig build test-deck` on the branch merged with main, then merge it.
 
 | Project | What |
 |---|---|
-| xz-emu | the faithful power controller (committed, not built); `--nand` optional on `direct`; a model of the unit's USB hub (two ports, `1-1.1`, `1-1.2`, high speed), asked for by this project. Each is announced with a build id; run our whole `test-deck` on it before relying on it |
+| xz-emu | done and in place: the faithful power controller (QEMU `ef945dfdee3b`) and `--nand` optional on `direct`. Still to come: a model of the unit's USB hub (two ports, `1-1.1`, `1-1.2`, high speed), asked for by this project. Each is announced with a build id; run our whole `test-deck` on it before relying on it |
 | xz-uboot | `xzboot nand-image --out IMG [--env name=value]`, written, landing with its batch: for the test that the supervisor finds and applies an identity. Its campaigns will lease a place a machine start from the next one |
 | zlktr-core | the schema module (the database); distinct unit types (R9) in one commit, announced before it lands since signatures change. This project answers for the deck in core's shared specs (`docs/review-shared-specs.md` there) |
 | xzii-services | the capture sitting under the stock software (PLAY, CUE, a jog's touch, LOAD and the browse press have no charted bytes): needs the stock capture image rebuilt, one emulator boot, then Colin at the unit |
