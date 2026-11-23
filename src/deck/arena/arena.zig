@@ -1083,7 +1083,17 @@ test "through a long run of loads, fills left under way, demotions, hand-backs a
     small(&a);
     var prng = std.Random.DefaultPrng.init(0x61_72_65_6e_61);
     const r = prng.random();
-    // tickets the disk thread holds, some of them stale by the time they come back
+    // The tickets the disk thread holds for reads that have not come back, some of them
+    // stale by the time they do. Every draw is 32 bits or fewer, so the host and the deck
+    // run the same sequence.
+    const Reads = struct {
+        /// A fill comes back, finished or failed: whether its ticket was stale by then.
+        fn back(arena: *Small, ticket: Ticket, finished: bool) bool {
+            if (!finished) return arena.abandon(ticket) == .stale;
+            if (arena.bytes(ticket)) |memory| @memset(memory, ticket.lane);
+            return arena.publish(ticket) == .stale;
+        }
+    };
     var held: [8]?Ticket = @splat(null);
     var stale_seen: u32 = 0;
     for (0..20_000) |_| {
@@ -1095,22 +1105,22 @@ test "through a long run of loads, fills left under way, demotions, hand-backs a
             2, 3 => a.demote(l, track_page),
             4 => a.setPlayhead(l, track_page),
             5, 6, 7, 8, 9 => {
-                // a fill comes back: finished, or failed
-                const slot = &held[r.uintLessThan(usize, held.len)];
+                const slot = &held[r.uintLessThan(u32, held.len)];
                 if (slot.*) |ticket| {
-                    const given = if (r.uintLessThan(u8, 8) == 0) a.abandon(ticket) else given: {
-                        if (a.bytes(ticket)) |memory| @memset(memory, ticket.lane);
-                        break :given a.publish(ticket);
-                    };
-                    stale_seen += @intFromBool(given == .stale);
+                    stale_seen += @intFromBool(Reads.back(&a, ticket, r.uintLessThan(u8, 8) != 0));
                     slot.* = null;
                 }
             },
             else => switch (a.take(l, track_page, if (r.boolean()) .guaranteed else .spare)) {
                 .fresh => |ticket| {
+                    // kept in the first place free; with none free (the others all stale
+                    // by now), the first read held comes back to make room
                     const slot = for (&held) |*h| {
                         if (h.* == null) break h;
-                    } else unreachable;
+                    } else first: {
+                        stale_seen += @intFromBool(Reads.back(&a, held[0].?, true));
+                        break :first &held[0];
+                    };
                     slot.* = ticket;
                 },
                 .held, .filling, .none, .later, .over_reservation => {},
