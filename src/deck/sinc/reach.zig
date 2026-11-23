@@ -5,8 +5,9 @@
 //! span, or two. Neither is longer than a block's travel and the kernel's reach on both
 //! sides, whatever the loop and however the step moves.
 //!
-//! Pure. It is found by making the block's walk once with nothing read: the same walk
-//! `resample` makes, so every place read is under a span that was named.
+//! Pure. The block's walk is made once, here: the place of each of its frames is kept, and
+//! the spans are the frames under the kernel at those places. What reads the track reads at
+//! the places kept, so every place read is under a span that was named.
 const std = @import("std");
 const position = @import("position.zig");
 
@@ -69,29 +70,54 @@ const Hull = struct {
     }
 };
 
-/// The spans a block of `out_frames` reads from a track of `frames`, walked from `at` at a
-/// step that moves from `from` to `to`, round `loop` if one is held, under a kernel that
-/// reads `below` frames at and below a place's frame and `above` above it (round frame n:
-/// n - below + 1 to n + above).
-pub fn spans(at: Position, from: Step, to: Step, below: u32, above: u32, loop: ?Loop, frames: u32, out_frames: u32) Spans {
-    var walk = position.Walk.begin(at, position.heading(from, to), loop, frames);
-    var ramp = position.Ramp.of(from, to, out_frames);
+/// A block's walk, made: what `walk` found.
+pub const Walked = struct {
+    /// The frames the block reads.
+    spans: Spans,
+    /// Where the next block starts; where the position rests, when `ended`.
+    at: Position,
+    /// The places made: fewer than were asked for when an end of the track was reached.
+    made: u32,
+    /// The walk ran off an end of the track.
+    ended: bool,
+};
+
+/// Make a block's walk, once: `places[k]` is where output frame k is read (as
+/// `Position.fixed`), for a block of `places.len` frames of a track of `frames`, walked
+/// from `at` at a step that moves from `from` to `to`, round `loop` if one is held. The
+/// spans are for a kernel that reads `below` frames at and below a place's frame and
+/// `above` above it (round frame n: n - below + 1 to n + above).
+pub fn walk(places: []u64, at: Position, from: Step, to: Step, below: u32, above: u32, loop: ?Loop, frames: u32) Walked {
+    var going = position.Walk.begin(at, position.heading(from, to), loop, frames);
+    var ramp = position.Ramp.of(from, to, places.len);
     var stretch: [2]Hull = .{ .{}, .{} };
     var in: u1 = 0;
     var made: u32 = 0;
-    while (made < out_frames and !walk.ended) : (made += 1) {
-        const frame: u32 = @intCast(walk.at >> 32);
+    while (made < places.len and !going.ended) : (made += 1) {
+        places[made] = going.at;
+        const frame: u32 = @intCast(going.at >> 32);
         // round a seam the walk lands away from where it was: in the stretch it is
         // nearer, or the second when that has not been begun and it is not in the first
-        if (walk.wrapped) in = if (stretch[0].away(frame) <= stretch[1].away(frame) and (stretch[1].any or stretch[0].away(frame) == 0)) 0 else 1;
+        if (going.wrapped) in = if (stretch[0].away(frame) <= stretch[1].away(frame) and (stretch[1].any or stretch[0].away(frame) == 0)) 0 else 1;
         stretch[in].add(frame);
-        walk.advance(ramp.next());
+        going.advance(ramp.next());
     }
-    return .{ .before = stretch[0].span(below, above, frames), .after = stretch[1].span(below, above, frames) };
+    return .{
+        .spans = .{ .before = stretch[0].span(below, above, frames), .after = stretch[1].span(below, above, frames) },
+        .at = Position.of(going.at),
+        .made = made,
+        .ended = going.ended,
+    };
 }
 
 const testing = std.testing;
 const unit = position.unit;
+
+/// The spans of a block's walk, for a block of up to 128 frames.
+fn spans(at: Position, from: Step, to: Step, below: u32, above: u32, loop: ?Loop, frames: u32, out_frames: u32) Spans {
+    var places: [128]u64 = undefined;
+    return walk(places[0..out_frames], at, from, to, below, above, loop, frames).spans;
+}
 
 test "a block with no seam to cross reads one span: its travel and the reach on both sides" {
     // as recorded, 128 frames from frame 1000 under a kernel reaching 16: frames 985 to 1143
@@ -184,4 +210,19 @@ test "a seam at the top of 32 bits of frames: the frames after it are all named"
             try testing.expect(@as(u64, side.first) + side.count <= frames);
         }
     }
+}
+
+test "a walk is made once: the place of each frame, how many were made, and where the next block starts" {
+    var places: [6]u64 = undefined;
+    // forwards by a frame and a half from frame 100
+    var w = walk(&places, .{ .frame = 100 }, unit + unit / 2, unit + unit / 2, 16, 16, null, 1000);
+    try testing.expectEqual(@as(u32, 6), w.made);
+    try testing.expectEqual(Position{ .frame = 109 }, w.at);
+    for (places, 0..) |place, k| try testing.expectEqual((Position{ .frame = 100 }).fixed() + k * @as(u64, @intCast(unit + unit / 2)), place);
+    // round a loop: 102, 103, then 100 again
+    w = walk(&places, .{ .frame = 102 }, unit, unit, 16, 16, .{ .in = 100, .out = 104 }, 1000);
+    try testing.expectEqual([6]u64{ 102 << 32, 103 << 32, 100 << 32, 101 << 32, 102 << 32, 103 << 32 }, places);
+    // off the end of the track: three places made, and it is said
+    w = walk(&places, .{ .frame = 997 }, unit, unit, 16, 16, null, 1000);
+    try testing.expectEqual(Walked{ .spans = .{ .before = .{ .first = 997 - 15, .count = 15 + 3 } }, .at = .{ .frame = 1000 }, .made = 3, .ended = true }, w);
 }

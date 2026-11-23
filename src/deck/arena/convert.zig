@@ -112,8 +112,11 @@ fn converted(comptime page_frames: u32, page: []u8, source: []const [2]i32, name
     var made: Made = .{};
     var done: u32 = 0;
     while (done < page_frames) : (done += block) {
-        const at = placeOf(first + done, file_rate);
-        const span = spanOf(first + done, file_rate, file_frames);
+        // the block's walk, made once: where each of its frames is read, and which of the
+        // file's frames that takes
+        var places: [block]u64 = undefined;
+        const walked = sinc.resample.walk(&places, placeOf(first + done, file_rate), step, step, null, file_frames);
+        const span = walked.spans.before;
         // the block's source frames, as the resampler reads them. A block past the file's
         // end reads none, and its span names no place
         const from = if (span.count == 0) 0 else span.first - named.first;
@@ -122,7 +125,7 @@ fn converted(comptime page_frames: u32, page: []u8, source: []const [2]i32, name
             f.* = .{ @as(f32, @floatFromInt(s[0])) * sample.scale, @as(f32, @floatFromInt(s[1])) * sample.scale };
         }
         var out: [block][2]f32 = undefined;
-        _ = sinc.resample.resample(&out, .{ .spans = .{ .before = span }, .before = floats[0..span.count], .after = &.{} }, at, step, step, null, file_frames);
+        sinc.resample.fill(&out, .{ .before = floats[0..span.count], .after = &.{} }, &places, walked);
         var stored: [block][2]i32 = undefined;
         for (&stored, out) |*s, o| s.* = .{ rounded(o[0], &made), rounded(o[1], &made) };
         sample.put(page, done, &stored);
@@ -142,9 +145,10 @@ fn placeOf(frame: u64, file_rate: u32) Position {
 
 /// The file's frames one block reads, from arena frame `frame` on.
 fn spanOf(frame: u64, file_rate: u32, file_frames: u32) sinc.reach.Span {
-    const s = sinc.resample.spans(placeOf(frame, file_rate), stepOf(file_rate), stepOf(file_rate), null, file_frames, block);
-    std.debug.assert(s.before.count <= block_source);
-    return s.before;
+    var places: [block]u64 = undefined;
+    const walked = sinc.resample.walk(&places, placeOf(frame, file_rate), stepOf(file_rate), stepOf(file_rate), null, file_frames);
+    std.debug.assert(walked.spans.before.count <= block_source);
+    return walked.spans.before;
 }
 
 /// A converted sample as it is stored: the nearest of 24 bits, held to full scale and

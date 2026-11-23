@@ -25,25 +25,26 @@ The decisions still open are in [the plan](../notes/sinc-plan.md).
 ### The calls
 
 `src/deck/sinc/resample.zig`. No call holds state: what it reads is its arguments and what
-it changes is its result.
+it changes is its result. A block is two calls: its walk, then, when the caller has
+fetched what the walk named, its fill.
 
 | Call | Does |
 |---|---|
 | `held(step)` | the step a block is made at: `step`, or the greatest that way when it is greater. A caller that counts the blocks so held compares the two |
-| `spans(at, from, to, loop, frames, out_frames)` | which frames of a track of `frames` a block of `out_frames` reads: `before`, and `after` when the walk goes round a held loop's seam |
-| `resample(out, source, at, from, to, loop, frames)` | fills `out` from `source`, which is the frames `spans` named for the same arguments and `out.len`, at a step that moves in a straight line from `from` to `to` ([a step that moves](#a-step-that-moves)). Returns `Result` |
+| `walk(places, at, from, to, loop, frames)` | a block's walk, made once: `places[k]` is where output frame k is read, for a block of `places.len` frames of a track of `frames`, at a step that moves in a straight line from `from` to `to` ([a step that moves](#a-step-that-moves)). Returns `Walked`. A block that is to be silence while its position moves needs nothing more |
+| `fill(out, source, places, walked)` | fills `out`, the block whose walk was made into `places`, from `source`: the frames of the spans that walk named. Each frame is read at its place; what the walk did not make is silence |
 | `spanFrames(out_frames)` | the most frames a span holds: the room a caller keeps for each of the two |
-| `pass(out_frames, at, from, to, loop, frames)` | a block that reads nothing: the walk `resample` would make, and the same `Result`. For a block that is to be silence while its position moves |
 
 | `Source` | |
 |---|---|
-| `spans` | what `spans` returned |
 | `before`, `after` | each span's frames in order, as stereo `f32`. A frame the caller cannot hand over (not resident) is handed as silence; counting it is the caller's |
 
-| `Result` | |
+| `Walked` | |
 |---|---|
+| `spans` | the frames the block reads: `before`, and `after` when the walk goes round a held loop's seam. What `fill`'s source is to hold |
+| `stretch`, `frames` | how the kernel is laid for the block, and the track's length: `fill`'s |
 | `at` | where the next block starts. When `ended`: where the position rests, past the end it ran off ([the ends](#the-ends-of-a-track)) |
-| `made` | output frames made from the track; fewer than `out.len` when an end of the track was reached, and the rest of `out` is silence |
+| `made` | output frames made from the track; fewer than `places.len` when an end of the track was reached, and the rest of the block is silence |
 | `ended` | the position ran off an end of the track, in this block or on its last step |
 
 ### The numbers
@@ -133,14 +134,14 @@ the end. An empty track has nothing either way.
 goes round a held loop's seam, and a step that moves in a line turns round once at most. So
 the places of a block lie in two stretches of the track at most: `before`, where the walk
 begins, which is all that is read when it does not go round a seam; and `after`. They are
-found by making the block's walk once with nothing read, the same walk `resample` makes:
+found as the block's walk is made (`reach.walk`), which is made once and its places kept:
 each place the walk lands on after going round a seam joins the stretch it is nearer (the
 second, when that has not been begun and the place is not in the first), and every other
 place stays in the stretch of the one before. Each span is the lowest to the highest frame
 under the kernel in its stretch, cut to the track.
 
-`resample` reads each frame from the span that holds every frame under its kernel
-(`Spans.of`): `before` when it does, else `after`. The two may overlap and are never joined.
+`fill` reads each frame, at the place the walk kept for it, from the span that holds every
+frame under its kernel (`Spans.of`): `before` when it does, else `after`. The two may overlap and are never joined.
 Neither is ever longer than `spanFrames`, whatever the loop and however the step moves: a
 loop shorter than a block's travel, a hand that turns round on a seam, a walk that begins
 past a loop's end and turns into it.
@@ -156,7 +157,7 @@ block, not 159. A test holds it to the whole kernel, value for value.
 
 ## Limits and budgets
 
-`resample` is a hot path. Its bound, as counts, for a block of 128 at the proposed numbers:
+`walk` and `fill` are a hot path. Its bound, as counts, for a block of 128 at the proposed numbers:
 
 | Work | Bound | At a step up to 1 | At 4 | At 8 |
 |---|---|---|---|---|
@@ -166,7 +167,7 @@ block, not 159. A test holds it to the whole kernel, value for value.
 | Frames a span | `(out.len - 1) * step + 2 * reach`; `spanFrames` at the greatest; 128 at a step of exactly 1 on a whole frame | 159 | 636 | 1,144 |
 | Spans | 2 | | | |
 | Divisions | three a call for the stretch (one of floats, above a step of 1) and one for the line of a step that moves; one a frame at most, and only where a step is longer than a held loop | | | |
-| The walk | made twice a block: once with nothing read, for the spans, and once reading. 128 steps each | | | |
+| The walk | made once a block: 128 steps of whole numbers, their places kept (1 KiB, the caller's) and read back by `fill` | | | |
 
 | Rule | How it is met |
 |---|---|
@@ -220,7 +221,7 @@ machine when they were written (2026-11-22), levels against the source's tone:
 | The kernel's cutoff is on half the rate, its zeros on the whole frames | a speed of 1 is then the file's frames by the same arithmetic as any other speed. What it costs is the top of the band: see the plan's table |
 | One table and one loop for every speed | one way; a second loop for steps up to 1 waits on a reading that shows it is needed |
 | A step moves in a straight line across a block (Colin, 2026-11-23, choosing it over one speed a block: "Line across the block: within each block the speed moves in a straight line from the last block's speed to the new one, so pitch under a hand or during a spin-down changes continuously"; and before it, "it needs to be smooth, this is what's going to drive scratching, spin downs, etc.") | a speed that changes 344 times a second in steps is a staircase of pitch under a hand |
-| The spans are found by making the walk, not worked in closed form | with a step that moves and may turn round, the walk itself is the one statement of where a block goes; made once with nothing read, what is named is what is read. 128 steps of whole numbers a block |
+| The spans are found by making the walk, not worked in closed form, and the walk is made once | with a step that moves and may turn round, the walk itself is the one statement of where a block goes. Its places are kept and the block is filled from them, so what is named and what is read are the same places and not the same sums made twice (Colin, 2026-11-23: "why are we walking twice") |
 | The spans are never joined | a frame is read from the span that holds what its kernel reads, so neither span is longer than a block's travel and the reach, whatever the loop |
 | A file at another rate is converted to the output's once, as it is loaded into the cache, by this same engine (Colin, 2026-11-22: "we'll use the same engine, but convert once on load") | the cache, the windows, the waveform and the deck see one rate, and a deck at a speed of 1 copies frames whatever the file was. The loader that calls it is stream C's, not built |
 | The numbers are in `src/deck/config.zig` and the code reads them there (Colin, 2026-11-22: AGENTS.md, the program's numbers) | no test makes the kernel at another size |

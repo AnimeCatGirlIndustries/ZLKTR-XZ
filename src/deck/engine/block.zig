@@ -9,9 +9,11 @@
 //!
 //! A hot path. Its work a block has a bound made of counts: for each sounding stem, a run
 //! of the arena's frames for each of the block's two spans, each no longer than
-//! `span_frames`, and those frames added once; then one `resample`. It allocates nothing,
+//! `span_frames`, and those frames added once; then the sinc engine's kernel at each of
+//! the block's places. The block's walk is made once. It allocates nothing,
 //! waits for nothing and makes no call into the kernel. Its working memory is its own
-//! stack: three spans of `f32` frames, 27 KiB at the deck's numbers, whatever the step.
+//! stack: three spans of `f32` frames and the block's 128 places, 28 KiB at the deck's
+//! numbers, whatever the step.
 const std = @import("std");
 const config = @import("../config.zig");
 const sinc = @import("../sinc/root.zig");
@@ -120,17 +122,20 @@ pub fn make(comptime A: type, arena: *A, out: *[block_frames][2]f32, stems: []co
     var sounding: u8 = 0;
     for (0..set.len) |index| sounding |= @as(u8, 1) << @intCast(index);
     sounding &= ~muted;
+    // the block's walk, made once: where each frame is read, what that takes of the track,
+    // and where the deck is after it
+    var places: [block_frames]u64 = undefined;
+    const walked = resample.walk(&places, start, first, last, loop, track);
+    made.at = walked.at;
+    made.made = walked.made;
+    made.ended = walked.ended;
     if (made.still or sounding == 0) {
-        // nothing to hear: the position moves and nothing is read
+        // nothing to hear: the position has moved and nothing is read
         @memset(out, .{ 0, 0 });
-        const walked = resample.pass(block_frames, start, first, last, loop, track);
-        made.at = walked.at;
-        made.made = walked.made;
-        made.ended = walked.ended;
         return made;
     }
 
-    const spans = resample.spans(start, first, last, loop, track, block_frames);
+    const spans = walked.spans;
     // the sum, one run for each span; and one stem's run on its way into it
     var sum: [2][span_frames][2]f32 = undefined;
     var one: [span_frames][2]f32 = undefined;
@@ -155,10 +160,7 @@ pub fn make(comptime A: type, arena: *A, out: *[block_frames][2]f32, stems: []co
         }
     }
 
-    const result = resample.resample(out, .{ .spans = spans, .before = before, .after = after }, start, first, last, loop, track);
-    made.at = result.at;
-    made.made = result.made;
-    made.ended = result.ended;
+    resample.fill(out, .{ .before = before, .after = after }, &places, walked);
     return made;
 }
 
@@ -202,9 +204,19 @@ fn floats(track: []const [2]i32) [track_frames][2]f32 {
 }
 
 /// The block the sinc engine makes of a whole track held as floats: what `make` is held to.
-fn straight(out: *[block_frames][2]f32, track: *const [track_frames][2]f32, at: Position, step: Step, loop: ?Loop) resample.Result {
+fn straight(out: *[block_frames][2]f32, track: *const [track_frames][2]f32, at: Position, step: Step, loop: ?Loop) resample.Walked {
+    return moving(out, track, at, step, step, loop);
+}
+
+/// The same for a step that moves: the walk, and the block filled from a source that holds
+/// the whole track for both spans.
+fn moving(out: *[block_frames][2]f32, track: *const [track_frames][2]f32, at: Position, from: Step, to: Step, loop: ?Loop) resample.Walked {
+    var places: [block_frames]u64 = undefined;
+    var walked = resample.walk(&places, at, from, to, loop, track_frames);
     const all: sinc.reach.Span = .{ .first = 0, .count = track_frames };
-    return resample.resample(out, .{ .spans = .{ .before = all, .after = all }, .before = track, .after = track }, at, step, step, loop, track_frames);
+    walked.spans = .{ .before = all, .after = all };
+    resample.fill(out, .{ .before = track, .after = track }, &places, walked);
+    return walked;
 }
 
 /// A block at a step that does not move.
@@ -339,7 +351,8 @@ test "audio that is not resident is silence in the sum and counted, by stem; the
     const result = straight(&want, &mixed, at, stepOf(1.5), null);
     try testing.expectEqualSlices([2]f32, &want, &out);
     try testing.expectEqual(result.at, made.at);
-    const asked = resample.spans(at, stepOf(1.5), stepOf(1.5), null, track_frames, block_frames).before;
+    var places: [block_frames]u64 = undefined;
+    const asked = resample.walk(&places, at, stepOf(1.5), stepOf(1.5), null, track_frames).spans.before;
     try testing.expectEqual(asked.count, made.missing);
     try testing.expectEqual(@as(u8, 0b10), made.starved);
     // nothing of the set resident at all: silence, every frame asked of each stem counted
@@ -448,7 +461,6 @@ test "a step that moves inside the block: the sinc engine's block at the same tw
     place(&a, 0, &file, 0, 16);
     const track = floats(&file);
     const stems = [_]Stem{.{ .of = a.loaded(0) }};
-    const all: sinc.reach.Span = .{ .first = 0, .count = track_frames };
     const moves = [_][2]f64{ .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1.06 }, .{ 0.5, -0.5 }, .{ -1, 1 }, .{ 8, 2 }, .{ 1, 20 } };
     for (moves) |move| {
         for ([_]?Loop{ null, .{ .in = 1990, .out = 2010 }, .{ .in = 1000, .out = 2040 } }) |loop| {
@@ -456,7 +468,7 @@ test "a step that moves inside the block: the sinc engine's block at the same tw
             var out: [block_frames][2]f32 = undefined;
             var want: [block_frames][2]f32 = undefined;
             const made = make(Small, &a, &out, &stems, 0, at, stepOf(move[0]), stepOf(move[1]), loop, track_frames);
-            const result = resample.resample(&want, .{ .spans = .{ .before = all, .after = all }, .before = &track, .after = &track }, at, stepOf(move[0]), stepOf(move[1]), loop, track_frames);
+            const result = moving(&want, &track, at, stepOf(move[0]), stepOf(move[1]), loop);
             try testing.expectEqualSlices([2]f32, &want, &out);
             try testing.expectEqual(Made{ .at = result.at, .made = result.made, .ended = result.ended, .held = move[1] > 8, .still = false, .missing = 0, .starved = 0 }, made);
         }
