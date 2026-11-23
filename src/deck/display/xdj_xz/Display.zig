@@ -128,6 +128,13 @@ pub fn close(self: *Display) void {
     self.* = undefined;
 }
 
+/// One frame of the panel's mode, in nanoseconds: its total size over its pixel clock.
+pub fn periodNs(self: *const Display) u64 {
+    const mode = &self.card.mode;
+    // the clock is in kHz: pixels a frame over thousands of pixels a second
+    return @as(u64, mode.htotal) * mode.vtotal * std.time.ns_per_ms / mode.clock;
+}
+
 /// The descriptor that is readable when a frame has been shown: what the thread that draws
 /// waits on, with whatever else it waits on.
 pub fn fd(self: *const Display) i32 {

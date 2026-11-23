@@ -50,6 +50,15 @@ pub const display = struct {
     /// Bytes read from the card at once: room for several flips' events (xzii
     /// deck/config.zig:383, `display.event_bytes`).
     pub const event_bytes = 256;
+    /// Frames' periods a frame is given to be shown before the draw thread's wait is
+    /// counted as late, and how many such waits in a row are a display that has stopped:
+    /// about two seconds (xzii deck/config.zig:375-376, `display.watchdog_frames` and
+    /// `late_limit`).
+    pub const watch_frames = 2;
+    pub const late_limit = 64;
+    /// A choice: the draw thread's stack. It holds a frame's list and what it read, a
+    /// few kilobytes; the display's own storage is the thread's value, not its stack.
+    pub const stack_bytes = 64 * 1024;
 };
 
 /// The touch controller as the program reads it (xzii deck/board.zig:102-109).
