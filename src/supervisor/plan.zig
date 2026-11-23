@@ -103,9 +103,10 @@ pub const Step = union(enum) {
     /// Open the kernel's log for this program's lines.
     open_log,
     audio_interrupt: AudioInterrupt,
-    /// Find the Ethernet interface: the one the kernel's driver of this name runs. From
-    /// here `ethernet`, wherever a later step has it, is that interface's name.
-    find_ethernet: []const u8,
+    /// Find the Ethernet interface: the one run by the first of these kernel drivers that
+    /// runs any. From here `ethernet`, wherever a later step has it, is that interface's
+    /// name.
+    find_ethernet: []const []const u8,
     identity: Identity,
     /// Bring the network interface of this name (or `ethernet`) up. Its address is
     /// another's to get: the DHCP client's and the link-local one's, which do not bring
@@ -227,11 +228,17 @@ const governor: Write = .{ .path = "/sys/devices/system/cpu/cpufreq/policy0/scal
 /// it is, and what is given it says so.
 pub const ethernet = "@ethernet";
 
-/// The kernel's driver of the interface the network is on: the SoC's Ethernet controller
-/// on the unit, the emulator's virtio card on an emulated machine.
-fn ethernetDriver(emulator: bool) []const u8 {
-    return if (emulator) "virtio_net" else "fec";
-}
+/// The kernel's drivers of the interface the network may be on, the first that runs one
+/// being it. The SoC's Ethernet controller (`fec`) is the unit's one interface, and the
+/// emulated machine's too when it is started the unit's way, through the loader. Started
+/// directly, the emulator adds a virtio card and puts the network on that, the SoC's
+/// controller there having nothing at its far end; so a virtio card, where there is one,
+/// comes first. Which machine this is cannot be told from the command line's words: the
+/// same `emu` is on both of the emulator's starts (the kernel project and the loader
+/// project, 2026-11-22, after the first image booted through the loader found no network).
+/// The virtio entry goes when the emulator's direct start puts its network on the SoC's
+/// controller as the loader's start does.
+const ethernet_drivers = [_][]const u8{ "virtio_net", "fec" };
 
 /// The name the deck asks its address by, sent to the DHCP server: how a unit is found on
 /// a network (the packaging project's tools look for it).
@@ -293,7 +300,7 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
 
         // which interface the network is on; the unit's identity, before anything uses
         // the network; then the link
-        list = list ++ [_]Step{.{ .find_ethernet = ethernetDriver(emulator) }};
+        list = list ++ [_]Step{.{ .find_ethernet = &ethernet_drivers }};
         list = list ++ [_]Step{.{ .identity = identity }};
         for (interfaces) |name| list = list ++ [_]Step{.{ .link_up = name }};
         if (has_program) {
@@ -393,7 +400,12 @@ test "every plan: the Ethernet interface found, the identity, then the interface
         const id = first(plan, .identity).?;
         // found by what runs it, just before the first step that names it
         try testing.expectEqual(id - 1, first(plan, .find_ethernet).?);
-        try testing.expectEqualStrings(if (emulator) "virtio_net" else "fec", plan.steps[id - 1].find_ethernet);
+        // the same drivers in the same order whatever the command line says: a virtio card
+        // where there is one, else the SoC's own controller
+        const drivers = plan.steps[id - 1].find_ethernet;
+        try testing.expectEqual(@as(usize, 2), drivers.len);
+        try testing.expectEqualStrings("virtio_net", drivers[0]);
+        try testing.expectEqualStrings("fec", drivers[1]);
         const up = first(plan, .link_up).?;
         const wakes = first(plan, .open_wakes).?;
         const service = first(plan, .service).?;
