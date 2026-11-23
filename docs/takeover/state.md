@@ -18,14 +18,14 @@ in a conversation. `main` at the time of writing is the commit that adds this fi
 ## What is on main and works
 
 `zig build`, `zig build test` (in a Linux container; needs Docker Desktop running) and
-`zig build test-deck` (three starts on xz-emu's machine: 11 test binaries, the supervisor's
-boot and switch-off, the restart) all pass on main as of the merge of `runner-no-nand`.
+`zig build test-deck` (four starts on xz-emu's machine: 11 test binaries, the supervisor's
+boot and switch-off, the restart, the root image) all pass on main as of the merge of `runner-no-nand`.
 
 | Stream | State |
 |---|---|
 | A, build and tests | done: one build over `src/<program>/`, suites by kind and by area, `-Dtest-area` to rerun what failed |
 | B, `src/os/` and the thread frame | done |
-| H, the supervisor | done as a program booted as PID 1 on the emulator; brings its links up itself. Not started: root images, recovery tools |
+| H, the supervisor and the root | the supervisor done; the deck program has its lifecycle (started, a beat a second, a requested stop ending 0; nothing else yet); a utility root image is built as data (`zig build root`, `zbuild/root.zig`: pinned Alpine packages, our two programs, the owner's key from the untracked `.env/authorized_keys`), booted on the emulator and asked over SSH (the area `root`), and published to `/Volumes/PMD/build/root/<sha256>/` for xzii-services to package as a FIT (`zig build root-publish`). The first published: `b9f1d2b6…` from `7ac4f92`. Not started: the release and recovery roots, the recovery tools |
 | E, timing | the pure part done. Not started: the timing thread, the Link adapter |
 | F, links and the control surface's input | done, proven on the emulator from node to far end |
 | S, the sinc engine | part A (the kernel and the resampler) done and reviewed. Part B (wiring, the wheel to a speed) not started |
@@ -87,6 +87,22 @@ names has all of it.
   `clock-2` on `/machine/sound` stop and restart a link's clock.
 - The audio interrupt is on core 3, above the deck threads, placed by the supervisor at its
   start (`src/board/`, `src/supervisor/`).
+
+## The image on its way to the unit
+
+Colin's priority (2026-11-22, relayed by the kernel's session): a new zlktr FIT image,
+booted, with the application's lifecycle in place and no graphics. The root is published
+(above). Next, not ours: xzii-services packages it with kernel `a24a39f1` utility as
+`zlktr-utility-emu-<id>` and `zlktr-utility-<id>`, boots the first on the emulator through
+the loader's route, records a check, and selects the second for the unit's TFTP boot on
+Colin's word; he power-cycles; the present image stays in the catalog. Unproven until
+then: this exact image booted anywhere; DHCP on the unit's own Ethernet controller; the
+hostname on the wire; `xs load` and `xs deck` against it.
+
+Known and left: the supervisor's emulator plan still passes `--tone` to the deck program,
+which reads no arguments (it goes, or comes back with the audio work); the build reads
+zlktr-core's working tree live, so a half-finished edit there can break a build here for a
+moment.
 
 ## Waiting on Colin
 
