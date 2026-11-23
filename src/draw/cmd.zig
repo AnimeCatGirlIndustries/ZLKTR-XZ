@@ -1,8 +1,8 @@
 //! A draw command: one thing a display is asked to draw, as plain data of one fixed size
 //! with no pointer and no float. A list of them is a frame (list.zig).
 //!
-//! There are three things to draw: a filled rectangle, a run of placed glyphs and a whole
-//! track's waveform down a strip. A command takes an ink, which is an index into the
+//! There are three things to draw: a filled rectangle, a run of placed glyphs and a
+//! waveform down a strip, the whole track or scrolling past a place. A command takes an ink, which is an index into the
 //! palette the display was given, and a cover, which is how much of that ink is laid over
 //! what is already there. What a command looks like is said here and where it is made,
 //! never left to a display: every display draws the same picture from the same list.
@@ -39,6 +39,12 @@ pub const Op = enum(u8) {
     /// what each pixel row is), in the ink: a pixel a row lights is the ink at the row's
     /// cover, under the command's. `source` says which of the frame's waveforms.
     wave_whole = 2,
+    /// A track's detail rows scrolling down the rectangle, one a pixel row, time running up
+    /// the picture: what comes later is above. `arg` is the place at the rectangle's top
+    /// edge (wave.zig says what each pixel row is); `source` which of the frame's waveforms.
+    wave_up = 3,
+    /// The same with time running down the picture.
+    wave_down = 4,
 };
 
 pub const Cmd = extern struct {
@@ -48,10 +54,26 @@ pub const Cmd = extern struct {
     /// `wave_whole`: which of the frame's waveforms it draws. 0 for any other command.
     source: u8,
     rect: Rect,
-    /// `glyphs`: the run's first glyph in the list's store of placed glyphs, and how many.
-    /// 0 for a fill.
-    first: u16,
-    count: u16,
+    /// `glyphs`: the run's first glyph in the list's store of placed glyphs in its low half,
+    /// and how many in its high (`run`). A scrolling waveform: the place in the track at
+    /// the rectangle's top edge, in 256ths of a row, signed (`place`). Otherwise 0.
+    arg: u32,
+
+    pub const Run = struct { first: u16, count: u16 };
+
+    /// A `glyphs` command's run.
+    pub fn run(c: Cmd) Run {
+        return .{ .first = @truncate(c.arg), .count = @truncate(c.arg >> 16) };
+    }
+
+    pub fn ofRun(r: Run) u32 {
+        return @as(u32, r.count) << 16 | r.first;
+    }
+
+    /// A scrolling waveform's place at its top edge.
+    pub fn place(c: Cmd) i32 {
+        return @bitCast(c.arg);
+    }
 };
 
 comptime {
@@ -72,6 +94,8 @@ test "the cases keep their numbers" {
     try testing.expectEqual(@as(u8, 0), @backingInt(Op.fill));
     try testing.expectEqual(@as(u8, 1), @backingInt(Op.glyphs));
     try testing.expectEqual(@as(u8, 2), @backingInt(Op.wave_whole));
+    try testing.expectEqual(@as(u8, 3), @backingInt(Op.wave_up));
+    try testing.expectEqual(@as(u8, 4), @backingInt(Op.wave_down));
 }
 
 test "a part of a cover: the whole of either leaves the other, and none of either leaves none" {

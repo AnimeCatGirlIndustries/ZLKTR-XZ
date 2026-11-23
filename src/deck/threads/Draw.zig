@@ -25,6 +25,7 @@ const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
 const scene = @import("../scene/root.zig");
 const waveform = @import("../waveform/overview.zig");
+const detail = @import("../waveform/detail.zig");
 const Display = @import("../display/root.zig").xdj_xz.Display;
 
 const linux = std.os.linux;
@@ -41,10 +42,11 @@ pub const Deck = struct {
 };
 
 /// What the thread is handed of the disk thread: each lane's state, and the overview of the
-/// track it holds, as it publishes them.
+/// track it holds and its rows about the playhead, as it publishes them.
 pub const Disk = struct {
     lanes: *[lane_count]rt.Published(loader.lane.Said),
     overviews: *[lane_count]rt.Published(waveform.Overview),
+    details: *[lane_count]rt.Published(detail.Detail),
 
     /// The arena's lanes: a stem of a deck each.
     pub const lane_count = board.decks * config.deck.stems;
@@ -90,6 +92,10 @@ lanes: [board.decks]loader.lane.Said = @splat(.empty),
 overviews: [board.decks][2]waveform.Overview = @splat(@splat(.{})),
 overview_now: [board.decks]u1 = @splat(0),
 overview_generation: [board.decks]u32 = @splat(0),
+/// Each deck's lane's rows about its playhead, read as the overview is.
+details: [board.decks][2]detail.Detail = @splat(@splat(.{})),
+detail_now: [board.decks]u1 = @splat(0),
+detail_generation: [board.decks]u32 = @splat(0),
 pace: draw.pace.State = .{},
 /// Why the body ended by itself: set before it returns, so read once the thread's state
 /// says it has ended.
@@ -134,7 +140,7 @@ fn run(self: *Draw, thread: *Thread) !void {
     const display = &self.display;
 
     var list: scene.decks.List = .empty;
-    var waves: [board.decks]draw.wave.Whole = undefined;
+    var waves: [scene.decks.sources]draw.wave.Source = undefined;
     self.frame(&list, &waves);
     try display.show(&list, &waves);
     self.publish(display);
@@ -194,7 +200,7 @@ fn run(self: *Draw, thread: *Thread) !void {
 /// The frame as things stand: each deck's report, its lane's state and its overview read
 /// once, and the screen built from what was last read whole; the frame's waveforms, by the
 /// deck's number, into `waves`.
-fn frame(self: *Draw, list: *scene.decks.List, waves: *[board.decks]draw.wave.Whole) void {
+fn frame(self: *Draw, list: *scene.decks.List, waves: *[scene.decks.sources]draw.wave.Source) void {
     var decks: [board.decks]scene.decks.Deck = undefined;
     for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, self.decks) |which, *shown, *report, *said, deck| {
         var read_report: engine.Report = undefined;
@@ -207,8 +213,10 @@ fn frame(self: *Draw, list: *scene.decks.List, waves: *[board.decks]draw.wave.Wh
             said.* = read_said;
         } else if (of_lane.generation() != 0) self.missed +%= 1;
         const overview = self.overviewOf(which);
-        waves[@backingInt(which)] = .{ .filled = overview.filled, .columns = &overview.columns };
-        shown.* = if (report.*) |*r| scene.decks.of(r, said, overview.of) else .{};
+        waves[scene.decks.overviewSource(which)] = .{ .whole = .{ .filled = overview.filled, .columns = &overview.columns } };
+        const rows = self.detailOf(which);
+        waves[scene.decks.scrollSource(which)] = .{ .window = .{ .first = rows.first, .columns = &rows.columns, .made = &rows.made.masks } };
+        shown.* = if (report.*) |*r| scene.decks.of(r, said, overview.of, rows.of) else .{};
     }
     scene.decks.build(list, &decks);
     self.dropped +%= list.dropped;
@@ -243,6 +251,21 @@ fn overviewOf(self: *Draw, which: board.Deck) *const waveform.Overview {
         } else self.missed +%= 1;
     }
     return &self.overviews[d][self.overview_now[d]];
+}
+
+/// A deck's lane's rows about its playhead as last read whole, read as the overview is.
+fn detailOf(self: *Draw, which: board.Deck) *const detail.Detail {
+    const d = @backingInt(which);
+    const published = &self.disk.details[loader.lane.of(which, 0)];
+    const generation = published.generation();
+    if (generation != self.detail_generation[d]) {
+        const into = self.detail_now[d] +% 1;
+        if (published.read(&self.details[d][into])) |read| {
+            self.detail_now[d] = into;
+            self.detail_generation[d] = read;
+        } else self.missed +%= 1;
+    }
+    return &self.details[d][self.detail_now[d]];
 }
 
 fn publish(self: *Draw, display: *const Display) void {

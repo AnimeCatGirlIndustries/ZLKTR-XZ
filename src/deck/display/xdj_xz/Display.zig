@@ -149,7 +149,7 @@ pub fn fd(self: *const Display) i32 {
 
 /// The first frame: `list` drawn into the first buffer and waited for, then the panel's
 /// mode set on it. Called once, last in the program's start; it waits.
-pub fn show(self: *Display, list: anytype, waves: []const draw_.wave.Whole) Error!void {
+pub fn show(self: *Display, list: anytype, waves: []const draw_.wave.Source) Error!void {
     const fence = try self.submit(0, list, waves);
     defer os.sys.close(fence);
     var fds = [1]linux.pollfd{.{ .fd = fence, .events = linux.POLL.IN, .revents = 0 }};
@@ -162,7 +162,7 @@ pub fn show(self: *Display, list: anytype, waves: []const draw_.wave.Whole) Erro
 
 /// A frame: `list` drawn and a flip to it asked for. It does not wait. `busy` when the
 /// frame before has not been shown yet: nothing is drawn, and the count says so.
-pub fn draw(self: *Display, list: anytype, waves: []const draw_.wave.Whole) Error!draw_.display.Drawn {
+pub fn draw(self: *Display, list: anytype, waves: []const draw_.wave.Source) Error!draw_.display.Drawn {
     if (self.card.queued != null) {
         self.busy += 1;
         return .busy;
@@ -190,7 +190,7 @@ pub fn repeated(self: *const Display) u64 {
 /// `list` painted into the panel's buffer `index`, with the frame's waveforms: the draws,
 /// then the resolve of the target into the buffer, submitted. The fence that signals when the core has done it;
 /// the caller closes it.
-fn submit(self: *Display, index: u8, list: anytype, waves: []const draw_.wave.Whole) Error!i32 {
+fn submit(self: *Display, index: u8, list: anytype, waves: []const draw_.wave.Source) Error!i32 {
     const List = @TypeOf(list.*);
     comptime {
         // a list this display cannot draw whole is a program that does not build

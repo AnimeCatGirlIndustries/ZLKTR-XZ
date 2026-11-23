@@ -25,6 +25,7 @@ const Loaded = deck.arena.Loaded;
 var reports: [board.decks]rt.Published(engine.Report) = @splat(.{});
 var lanes: [Draw.Disk.lane_count]rt.Published(lane.Said) = @splat(.{});
 var overviews: [Draw.Disk.lane_count]rt.Published(deck.waveform.Overview) = @splat(.{});
+var details: [Draw.Disk.lane_count]rt.Published(deck.waveform.Detail) = @splat(.{});
 var shared: Draw.Shared = .{};
 var thread: Draw = undefined;
 
@@ -64,8 +65,14 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     var overview: deck.waveform.Overview = .{ .of = first, .filled = deck.waveform.overview.columns };
     for (&overview.columns) |*c| c.* = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
     overviews[left].publish(&overview);
+    // and its rows about the playhead: a window from the track's start, the first 300 rows
+    // made and loud, the rest not made
+    var rows: deck.waveform.Detail = .{ .of = first, .first = 0 };
+    for (rows.columns[0..300]) |*c| c.* = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
+    for (0..300) |r| rows.made.set(r);
+    details[left].publish(&rows);
 
-    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes, .overviews = &overviews });
+    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes, .overviews = &overviews, .details = &details });
     try thread.start();
     defer if (thread.thread.current() != .ended) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -109,6 +116,24 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(130, 57, position);
     far.pixel(130, 58, overview_ink);
     far.pixel(670, 300, 0x101010);
+    // the left deck's lane, 142 to 397 under the band, time running up: at the playhead's
+    // line (row 360) the track's start; above it rows 1 to 299, made, full bars in the
+    // lane's colour, up to the picture's row 61; rows 300 to 305 above that, not made, the
+    // faint band; below the line the time before the track, nothing; the line white
+    const lane_ink = 0x43A047;
+    far.pixel(142, 359, lane_ink);
+    far.pixel(397, 100, lane_ink);
+    far.pixel(270, 61, lane_ink);
+    // the faint band: the lane's colour at 48 of 255 over the background, by the core's
+    // rounding as the emulator's session gave it: (67 * 48 + 16 * 207 + 127) / 255 = 26,
+    // (160 * 48 + 16 * 207 + 127) / 255 = 43, (71 * 48 + 16 * 207 + 127) / 255 = 26
+    far.pixel(270, 56, 0x1A2B1A);
+    far.pixel(270, 60, 0x1A2B1A);
+    far.pixel(270, 360, 0xFFFFFF);
+    far.pixel(270, 362, 0x101010);
+    far.pixel(270, 479, 0x101010);
+    far.pixel(141, 200, 0x101010);
+    far.pixel(398, 200, 0x101010);
     try step.caughtUp();
 
     // the lane is loading another track: the deck still plays the first, whose name the

@@ -35,6 +35,13 @@ pub const screen = struct {
     /// The height of the mark at the playhead's place on that strip (xzii
     /// deck/config.zig:404, `ui.marker_height`).
     pub const marker_height = 2;
+    /// Pixels between a deck's lanes' area and what is beside it (xzii deck/config.zig:403,
+    /// `ui.lane_margin`).
+    pub const lane_margin = 2;
+    /// The playhead's row, in pixels from the top of the lanes' area: three quarters down,
+    /// so more of what is coming shows than of what has played, with time running up (xzii
+    /// deck/ui/layout.zig, `playhead_row.default`).
+    pub const playhead_row = 304;
 };
 
 /// The display's card, as the program asks the kernel for it.
