@@ -120,18 +120,24 @@ pub const specs = [_]Spec{
     // the charting probe's lines (src/probes/links-chart/): of the links' area, whose replies it says
     .{ .name = "links-chart", .kind = .pure, .area = .links, .budget_s = 2, .root = .{ .module = .links_chart } },
     .{ .name = "os-system", .kind = .system, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
-    .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 6, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .deck } } } },
+    .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 6, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .deck } } } },
     .{ .name = "os-machine", .kind = .machine, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
     .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 8, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
     .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },
     // after links-machine, whose cases are of links nothing has yet answered on. Its budget
-    // holds the charting probe's case (1.3 s of waits on the runner and the probe) and the
-    // sound's cases, which play two seconds to the card and sit out a held clock: about
-    // 4,600 ms for the sound (2026-11-23, the host's load 6 to 12). The controls thread's
-    // case waits for the tenth second since the kernel's start, when the outputs come up:
+    // holds the charting probe's case (1.3 s of waits on the runner and the probe). The
+    // controls thread's case waits for the tenth second since the kernel's start, when the
+    // outputs come up:
     // run alone, soon after the start, that is up to seven seconds of waiting; in the
     // whole set the tenth second has passed before this binary begins
     .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
+    // a deck's device on the card, the runner listening at the far end of its links: its
+    // cases play sound to the card and sit out held clocks and an underrun, the device's
+    // own and a deck's thread's: about 11 s when nothing stalls (four runs of the area less
+    // its other binaries and the boot, 2026-11-23, the host's load 4); a case plays on
+    // until it has a run of
+    // blocks with no stall in it, so a loaded host makes it longer
+    .{ .name = "deck-machine", .kind = .machine, .area = .deck, .budget_s = 45, .root = .{ .file = .{ .path = "tests/machine/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
     .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 60, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
@@ -142,7 +148,7 @@ pub const specs = [_]Spec{
     // the arena's filling and the float arithmetic the emulator is slow at
     .{ .name = "measure-machine", .kind = .machine, .area = .deck, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/measure/root.zig", .imports = &.{.os} } } },
     // the display's card on the machine's display unit: found, its mode set
-    .{ .name = "display-machine", .kind = .machine, .area = .display, .budget_s = 5, .root = .{ .file = .{ .path = "tests/machine/display/root.zig", .imports = &.{ .os, .board, .deck } } } },
+    .{ .name = "display-machine", .kind = .machine, .area = .display, .budget_s = 5, .root = .{ .file = .{ .path = "tests/machine/display/root.zig", .imports = &.{ .os, .board, .draw, .deck } } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take
     .{ .name = "os-watchdog", .kind = .machine, .area = .os, .budget_s = 10, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },

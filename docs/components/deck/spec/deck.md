@@ -41,7 +41,7 @@ by the deck's thread alone; 64 bytes at most, asserted.
 
 ### What a deck says
 
-`report.Report`, 72 bytes, made once a block by `report.of` from the deck after the block
+`report.Report`, 72 bytes, made once a turn by `report.of` from the deck as it stands, what its last block was
 and what the thread knows of its device.
 
 | Field | Is |
@@ -57,7 +57,9 @@ and what the thread knows of its device.
 
 `report.Counts`: a deck's cuts by kind (a start, a stop, a track taken from under a
 playing deck, a track's end), blocks that moved the position onto a whole frame, blocks
-whose step was held, and blocks and frames that were not resident.
+whose step was held, blocks and frames that were not resident; and what its thread counts
+of the device and of itself: clipped samples, underruns, suspensions, blocks with no room,
+turns over budget and the longest turn.
 
 ## Behaviour
 
@@ -142,7 +144,7 @@ an arena of 256-frame pages.
 
 | Gap | |
 |---|---|
-| Nothing holds a deck, sends it a command or publishes its report | the plan's DS5 |
+| The program does not start a deck's thread yet ([the thread](deck-thread.md)) | the plan's next step |
 | CUE, a held button, loops, the wheel and a step that moves inside a block | each with what sends it |
 | A set of more than one stem: `load` names one lane | with stems |
 | Not heard | |

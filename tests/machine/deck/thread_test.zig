@@ -1,0 +1,287 @@
+//! A deck's thread on the machine, started as the program will start it, with the test in
+//! the two places other threads have: it puts a track in the arena, as the disk thread
+//! will, and sends the deck its commands on its ring, as the controls thread does. The
+//! runner listens at the far end of the deck's link.
+//!
+//! The arena is one of a few pages, so that a test can fill it; the thread, the device, the
+//! block and the sinc engine are the program's own.
+//!
+//! The emulator's machine stands still for tens of milliseconds, more on a loaded host,
+//! and then the card underruns or its driver suspends the stream. So no case says that
+//! neither happened, and none waits for a time: each waits for what the deck says of
+//! itself, and a take is judged over a run of blocks the deck's own counts say no stall
+//! fell in.
+const std = @import("std");
+const os = @import("os");
+const board = @import("board");
+const deck = @import("deck");
+const far = @import("far");
+
+const testing = std.testing;
+const engine = deck.engine;
+const arena = deck.arena;
+const words = deck.audio.words;
+const rate = deck.config.arena.rate;
+
+/// An arena of 64 pages of 4,096 frames, one lane: a track of up to six seconds.
+const page_frames = 4096;
+const Small = arena.Arena(.{ .pages = 64, .page_bytes = page_frames * arena.sample.frame_bytes, .lanes = 1, .max_track_pages = 64, .filling = 1 });
+const DeckThread = deck.threads.deck.Of(Small);
+
+const track_frames = 64 * page_frames;
+/// The track's tone: 1 kHz at half of full scale, on both channels.
+const tone_hertz = 1000;
+const tone_level = 4_194_304;
+
+/// Each deck's arena's memory.
+var memory: [board.decks][Small.memory_bytes]u8 = undefined;
+
+/// How long a deck is given to say something: only what a machine that stalls under a busy
+/// host needs. What is waited for is what the deck says, never the time.
+const patience_ns = 20 * std.time.ns_per_s;
+
+/// A deck's thread with what its starter places for it, and the test at both its ends.
+const Running = struct {
+    cache: Small = undefined,
+    shared: deck.threads.deck.Shared = .{},
+    thread: DeckThread = undefined,
+    report: engine.Report = undefined,
+    counts: engine.report.Counts = .{},
+
+    fn begin(self: *Running, which: board.Deck) !void {
+        self.cache.init(&memory[@backingInt(which)]);
+        self.thread.init(which, &self.shared, &self.cache);
+        try self.thread.start();
+        try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    }
+
+    /// What the disk thread does for a track: every page of a 1 kHz tone placed in lane 0.
+    /// The load to send the deck with it.
+    fn place(self: *Running) engine.command.Load {
+        var page: u32 = 0;
+        var frames: [page_frames][2]i32 = undefined;
+        while (page < track_frames / page_frames) : (page += 1) {
+            for (&frames, 0..) |*f, i| {
+                const n: f64 = @floatFromInt(@as(u64, page) * page_frames + i);
+                const value: i32 = @intFromFloat(@round(tone_level * @sin(2 * std.math.pi * tone_hertz * n / rate)));
+                f.* = .{ value, value };
+            }
+            const ticket = self.cache.take(0, page, .spare).fresh;
+            arena.sample.store(self.cache.bytes(ticket).?, &frames);
+            std.debug.assert(self.cache.publish(ticket) == .done);
+        }
+        return .{ .of = self.cache.loaded(0), .frames = track_frames };
+    }
+
+    fn send(self: *Running, command: engine.Command) !void {
+        try testing.expect(self.shared.commands.push(&command));
+    }
+
+    /// The deck's report and counts as they now stand: a read that met a write keeps the
+    /// one before.
+    fn look(self: *Running) void {
+        var report: engine.Report = undefined;
+        if (self.shared.report.read(&report) != null) self.report = report;
+        var counts: engine.report.Counts = undefined;
+        if (self.shared.counts.read(&counts) != null) self.counts = counts;
+    }
+
+    /// Wait until the deck's report is one `is` holds for.
+    fn until(self: *Running, comptime is: fn (*const engine.Report) bool, what: []const u8) !void {
+        const limit = os.sys.monotonicNs() + patience_ns;
+        while (true) {
+            self.look();
+            if (self.shared.report.generation() != 0 and is(&self.report)) return;
+            if (os.sys.monotonicNs() > limit) {
+                std.debug.print("the deck never said {s}: its report is {any}, its counts {any}\n", .{ what, self.report, self.counts });
+                return error.TestUnexpectedResult;
+            }
+            far.sleepMs(2);
+        }
+    }
+
+    /// The stalls the deck has counted: an underrun, a suspension, a block with no room.
+    fn stalls(self: *const Running) u32 {
+        return self.counts.underruns +% self.counts.suspensions +% self.counts.no_room;
+    }
+
+    /// Wait until the device has been written `frames` frames in one stream with no stall
+    /// counted and the deck running throughout: a stretch the far end can judge, gathered
+    /// over as long as it takes.
+    fn cleanRun(self: *Running, frames: u64) !void {
+        const limit = os.sys.monotonicNs() + patience_ns;
+        self.look();
+        var stream = self.report.clock.stream;
+        var from = self.report.written;
+        var stalled = self.stalls();
+        while (true) {
+            far.sleepMs(2);
+            self.look();
+            if (self.report.clock.stream != stream or self.stalls() != stalled or self.report.phase != .running or self.report.written < from) {
+                stream = self.report.clock.stream;
+                from = self.report.written;
+                stalled = self.stalls();
+            } else if (self.report.written - from >= frames) return;
+            if (os.sys.monotonicNs() > limit) {
+                std.debug.print("the deck never wrote {d} frames with no stall: its report is {any}, its counts {any}\n", .{ frames, self.report, self.counts });
+                return error.TestUnexpectedResult;
+            }
+        }
+    }
+
+    /// Stop the thread as the program does, and say how it ended.
+    fn end(self: *Running) deck.Thread.State {
+        self.thread.stop();
+        self.look();
+        return self.thread.thread.current();
+    }
+};
+
+fn written(report: *const engine.Report) bool {
+    return report.written != 0;
+}
+
+fn playing(report: *const engine.Report) bool {
+    return report.transport == .playing and report.step != 0 and report.phase == .running;
+}
+
+fn stopped(report: *const engine.Report) bool {
+    return report.transport == .stopped and report.step == 0;
+}
+
+fn suspended(report: *const engine.Report) bool {
+    return report.phase == .suspended;
+}
+
+fn running(report: *const engine.Report) bool {
+    return report.phase == .running;
+}
+
+/// A quarter of a second with no stall, and the half of it the far end is to find: what
+/// the card plays beside a stream's edge is not judged.
+const clean_frames = rate / 4;
+const judged_frames = clean_frames / 2;
+
+/// The track's tone as the far end is to find it at a tempo, in parts a million: its pitch
+/// to within half a hertz, its greatest sample within three hundredths of its level (the
+/// sinc engine's kernel moves a tone's level a little off the track's own speed).
+fn heard(tempo_ppm: i32) far.Tone {
+    return .{
+        .millihertz = @intCast(@divTrunc(@as(i64, tone_hertz) * 1000 * (1_000_000 + tempo_ppm), 1_000_000)),
+        .within = 500,
+        .low = tone_level - tone_level * 3 / 100,
+        .high = tone_level + tone_level * 3 / 100,
+    };
+}
+
+test "an empty deck's thread writes its link silence, a block a period, and says where its device is; stopped, it fades and is done" {
+    var run: Running = .{};
+    try run.begin(.left);
+    far.soundTake(.left);
+    try run.until(written, "that it had written a block");
+    try run.cleanRun(clean_frames);
+    // an empty deck: no load, stopped, a step of nothing, and a device that runs
+    try testing.expectEqual(@as(?arena.Loaded, null), run.report.of);
+    try testing.expectEqual(engine.deck.Transport.stopped, run.report.transport);
+    try testing.expectEqual(@as(i64, 0), run.report.step);
+    try testing.expectEqual(engine.report.Phase.running, run.report.phase);
+    try testing.expect(run.report.clock.edge_frames <= run.report.written);
+    far.soundSilence(.left, judged_frames);
+    // told to stop: it ends as asked, and its last report says done
+    try testing.expectEqual(deck.Thread.State{ .ended = .requested }, run.end());
+    try testing.expectEqual(engine.report.Phase.done, run.report.phase);
+    // nothing was cut and nothing clipped in a deck that made no sound
+    try testing.expectEqual(@as(u32, 0), run.counts.starts + run.counts.clipped + run.counts.starved);
+}
+
+test "a track in the arena, loaded and played, is heard at its pitch; the tempo moves the pitch; PLAY again pauses it where it was" {
+    var run: Running = .{};
+    try run.begin(.left);
+    try run.send(.{ .load = run.place() });
+    try run.send(.{ .press = .play });
+    try run.until(playing, "that it was playing");
+    try testing.expectEqual(@as(?arena.Loaded, run.cache.loaded(0)), run.report.of);
+    try testing.expectEqual(@as(u32, track_frames), run.report.frames);
+    // at the track's own speed: 1 kHz, at its level
+    far.soundTake(.left);
+    try run.cleanRun(clean_frames);
+    try testing.expectEqual(engine.deck.stepOf(0), run.report.step);
+    far.soundTone(.left, judged_frames, heard(0));
+    // the tempo 8% up: 1,080 Hz
+    try run.send(.{ .tempo = 80_000 });
+    far.sleepMs(100);
+    far.soundTake(.left);
+    try run.cleanRun(clean_frames);
+    try testing.expectEqual(engine.deck.stepOf(80_000), run.report.step);
+    try testing.expectEqual(@as(i32, 80_000), run.report.tempo);
+    far.soundTone(.left, judged_frames, heard(80_000));
+    // 8% down: 920 Hz
+    try run.send(.{ .tempo = -80_000 });
+    far.sleepMs(100);
+    far.soundTake(.left);
+    try run.cleanRun(clean_frames);
+    far.soundTone(.left, judged_frames, heard(-80_000));
+    // PLAY again: paused, silent, the playhead where it was
+    try run.send(.{ .press = .play });
+    try run.until(stopped, "that it had stopped");
+    const paused_at = run.report.at;
+    far.sleepMs(100);
+    far.soundTake(.left);
+    try run.cleanRun(clean_frames);
+    try testing.expectEqual(paused_at, run.report.at);
+    far.soundSilence(.left, judged_frames);
+    // and PLAY once more: on from there
+    try run.send(.{ .press = .play });
+    try run.until(playing, "that it was playing again");
+    try testing.expect(run.report.at.frame >= paused_at.frame);
+    // every sample of it was resident, and each cut was counted by its kind
+    try testing.expectEqual(deck.Thread.State{ .ended = .requested }, run.end());
+    try testing.expectEqual(@as(u32, 2), run.counts.starts);
+    try testing.expectEqual(@as(u32, 1), run.counts.stops);
+    try testing.expectEqual(@as(u32, 0), run.counts.starved);
+    try testing.expectEqual(@as(u32, 0), run.counts.clipped);
+}
+
+test "a link whose clock is held: the deck says it is suspended and holds its place; the clock back, it runs and plays on" {
+    var run: Running = .{};
+    try run.begin(.left);
+    try run.send(.{ .load = run.place() });
+    try run.send(.{ .press = .play });
+    try run.until(playing, "that it was playing");
+    far.soundClock(.left, .stop);
+    try run.until(suspended, "that its stream was suspended");
+    // held: tried again and again, never running, and the deck's place does not move
+    const held_at = run.report.at;
+    far.sleepMs(200);
+    run.look();
+    try testing.expect(run.report.phase == .suspended or run.report.phase == .trying);
+    try testing.expectEqual(held_at, run.report.at);
+    try testing.expect(run.counts.suspensions != 0);
+    // the clock back: running, and the track goes on from where it was held
+    far.soundClock(.left, .run);
+    try run.until(running, "that it was running again");
+    far.soundTake(.left);
+    try run.cleanRun(clean_frames);
+    try testing.expect(run.report.at.frame > held_at.frame);
+    far.soundTone(.left, judged_frames, heard(0));
+    try testing.expectEqual(deck.Thread.State{ .ended = .requested }, run.end());
+}
+
+test "both decks' threads at once, each on its own link: deck 2 plays while deck 1 is silent" {
+    var left: Running = .{};
+    var right: Running = .{};
+    try left.begin(.left);
+    try right.begin(.right);
+    try right.send(.{ .load = right.place() });
+    try right.send(.{ .tempo = 80_000 });
+    try right.send(.{ .press = .play });
+    try right.until(playing, "that it was playing");
+    far.soundTake(.left);
+    far.soundTake(.right);
+    try left.cleanRun(clean_frames);
+    try right.cleanRun(clean_frames);
+    far.soundSilence(.left, judged_frames);
+    far.soundTone(.right, judged_frames, heard(80_000));
+    try testing.expectEqual(deck.Thread.State{ .ended = .requested }, right.end());
+    try testing.expectEqual(deck.Thread.State{ .ended = .requested }, left.end());
+}

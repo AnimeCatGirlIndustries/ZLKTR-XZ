@@ -1,0 +1,205 @@
+//! The XDJ-XZ's display: a list of draw commands made into a picture on its panel by its
+//! 3D core. It is the display's card, the graphics cores' card, the buffers between them
+//! and the painter, joined; it meets `draw.display`'s contract, checked below.
+//!
+//! Everything it ever holds is taken in `open`: the panel's three buffers, the target the
+//! core draws into, the vertices, the atlas with the face's page in it. `show` draws the
+//! first frame, waits for it and sets the panel's mode on it, so the panel goes from what
+//! it showed before straight to the first frame; it is called once, at the start, and may
+//! wait. After it, `draw` is a frame: the list painted, the stream submitted, a flip asked
+//! for with the stream's fence. It waits for nothing: the kernel waits for the core and
+//! flips at the next refresh, and `shown` says when that was, once the card's descriptor
+//! (`fd`) is readable. A frame is drawn only when the one before has been shown, so no
+//! frame is drawn that cannot be shown and nothing the core still reads is written.
+//! xzii deck/display/Screen.zig.
+const std = @import("std");
+const os = @import("os");
+const draw_ = @import("draw");
+const core = @import("zlktr_core");
+const config = @import("../../config.zig");
+const drm = @import("drm.zig");
+const Card = @import("kms/Card.zig");
+const Gpu = @import("etnaviv/Gpu.zig");
+const etnaviv = @import("etnaviv/uapi.zig");
+const Stream = @import("vivante/Stream.zig");
+const Painter = @import("Painter.zig");
+
+const Colour = core.units.Colour;
+const Display = @This();
+const linux = std.os.linux;
+const log = std.log.scoped(.display);
+
+pub const limits: draw_.display.Limits = .{
+    .width = config.panel.width,
+    .height = config.panel.height,
+    .commands = Painter.max_commands,
+    .glyphs = Painter.max_glyphs,
+    .inks = inks_most,
+    .page_width = Painter.page_w,
+    .page_height = Painter.page_h,
+};
+
+comptime {
+    draw_.display.check(Display);
+}
+
+/// The most inks a palette gives a colour to.
+const inks_most = 16;
+
+/// The buffers a stream names, by their place in the submit's table: the drawn target,
+/// the vertices and the atlas, then the three the panel scans out.
+const target_index = 0;
+const vertices_index = 1;
+const atlas_index = 2;
+const first_scan_out = 3;
+const buffers = first_scan_out + Card.buffer_count;
+
+/// How long the first frame's drawing may take: the core wakes for it.
+const first_frame_ms = 1000;
+
+card: Card,
+gpu: Gpu,
+/// The graphics cores' card's handle of each buffer.
+handles: [buffers]u32,
+target: Stream.Target,
+vertices: []u32,
+/// The face whose page the atlas holds: the caller's, and it outlives the display.
+face: *const draw_.Face,
+palette: [inks_most]Colour,
+inks: u16,
+words: [Painter.stream_words]u32 = undefined,
+relocs: [Painter.stream_relocs]Stream.Reloc = undefined,
+/// Frames given to the core, and frames not drawn because the one before was not shown yet.
+frames: u32 = 0,
+busy: u32 = 0,
+
+pub const Error = Card.Error || Gpu.Error || error{
+    /// A buffer of the display's card could not be handed to the graphics cores'.
+    ExportRefused,
+    /// The first frame was not drawn in the time it is given.
+    FirstFrameNotDrawn,
+    /// The panel's mode is not one the core's resolve engine takes whole.
+    ModeNotResolved,
+};
+
+/// Take the display: both cards, every buffer, the atlas written with `page`, `palette`'s
+/// colour for each ink. Nothing is shown: the panel keeps what it showed until `show`.
+pub fn open(face: *const draw_.Face, page: draw_.text.Page, palette: []const Colour) Error!Display {
+    std.debug.assert(palette.len <= inks_most);
+    var card = try Card.open();
+    errdefer card.close();
+    var gpu = try Gpu.open();
+    errdefer gpu.close();
+
+    const target: Stream.Target = .{ .index = target_index, .width = card.mode.hdisplay, .height = card.mode.vdisplay };
+    var handles: [buffers]u32 = undefined;
+    handles[target_index] = try gpu.newBuffer(target.bytes());
+    handles[vertices_index] = try gpu.newBuffer(Painter.vertex_bytes);
+    handles[atlas_index] = try gpu.newBuffer(Painter.atlas_bytes);
+    // the panel scans out the display's card's buffers, and the core resolves into them:
+    // the graphics cores' own cannot be scanned out
+    for (handles[first_scan_out..], card.buffers) |*handle, b| {
+        const exported = drm.exportBuffer(card.fd, b.handle) orelse return error.ExportRefused;
+        defer os.sys.close(exported);
+        handle.* = try gpu.import(exported);
+    }
+    const vertices = std.mem.bytesAsSlice(u32, @as([]align(4) u8, @alignCast(try gpu.map(handles[vertices_index], Painter.vertex_bytes))));
+    const atlas = std.mem.bytesAsSlice(u16, @as([]align(2) u8, @alignCast(try gpu.map(handles[atlas_index], Painter.atlas_bytes))));
+    Painter.load(atlas, page);
+
+    var colours: [inks_most]Colour = @splat(.rgb(0, 0, 0));
+    @memcpy(colours[0..palette.len], palette);
+    return .{
+        .card = card,
+        .gpu = gpu,
+        .handles = handles,
+        .target = target,
+        .vertices = vertices,
+        .face = face,
+        .palette = colours,
+        .inks = @intCast(palette.len),
+    };
+}
+
+/// Give the display back: both cards, and with them every buffer.
+pub fn close(self: *Display) void {
+    self.gpu.close();
+    self.card.close();
+    self.* = undefined;
+}
+
+/// The descriptor that is readable when a frame has been shown: what the thread that draws
+/// waits on, with whatever else it waits on.
+pub fn fd(self: *const Display) i32 {
+    return self.card.fd;
+}
+
+/// The first frame: `list` drawn into the first buffer and waited for, then the panel's
+/// mode set on it. Called once, last in the program's start; it waits.
+pub fn show(self: *Display, list: anytype) Error!void {
+    const fence = try self.submit(0, list);
+    defer os.sys.close(fence);
+    var fds = [1]linux.pollfd{.{ .fd = fence, .events = linux.POLL.IN, .revents = 0 }};
+    const ready = linux.poll(&fds, 1, first_frame_ms);
+    if (os.sys.failed(ready) or ready != 1) return error.FirstFrameNotDrawn;
+    try self.card.modeSet();
+    self.frames += 1;
+    log.info("the first frame is on the panel, with the mode set", .{});
+}
+
+/// A frame: `list` drawn and a flip to it asked for. It does not wait. `busy` when the
+/// frame before has not been shown yet: nothing is drawn, and the count says so.
+pub fn draw(self: *Display, list: anytype) Error!draw_.display.Drawn {
+    if (self.card.queued != null) {
+        self.busy += 1;
+        return .busy;
+    }
+    const index = self.card.drawIndex();
+    const fence = try self.submit(index, list);
+    defer os.sys.close(fence);
+    try self.card.flip(index, fence);
+    self.frames += 1;
+    return .queued;
+}
+
+/// A frame was shown, if the card says so: when, and the panel's count of refreshes then.
+/// Called when the card's descriptor is readable.
+pub fn shown(self: *Display) ?draw_.display.Shown {
+    if (!self.card.events()) return null;
+    return .{ .at_ns = self.card.last_flip_ns.?, .count = self.card.last_sequence.? };
+}
+
+/// Refreshes on which the panel showed a frame again because the next was not ready.
+pub fn repeated(self: *const Display) u64 {
+    return self.card.repeated;
+}
+
+/// `list` painted into the panel's buffer `index`: the draws, then the resolve of the
+/// target into the buffer, submitted. The fence that signals when the core has done it;
+/// the caller closes it.
+fn submit(self: *Display, index: u8, list: anytype) Error!i32 {
+    const List = @TypeOf(list.*);
+    comptime {
+        // a list this display cannot draw whole is a program that does not build
+        std.debug.assert(List.commands <= limits.commands and List.glyphs <= limits.glyphs);
+    }
+    var stream = Stream.init(&self.words, &self.relocs);
+    _ = Painter.paint(list.items(), list.placed(), self.face, self.palette[0..self.inks], self.vertices, &stream, .{
+        .target = self.target,
+        .vertices = vertices_index,
+        .atlas = atlas_index,
+    });
+    // the resolve engine takes a width in sixteens and a height in eights
+    if (self.target.width % 16 != 0 or self.target.height % 8 != 0) return error.ModeNotResolved;
+    stream.resolveTarget(self.target, .{
+        .index = first_scan_out + @as(u32, index),
+        .stride_bytes = self.card.buffers[index].pitch,
+        .width = self.target.width,
+        .height = self.target.height,
+        .format = .xrgb8888,
+    });
+    var bos: [buffers]etnaviv.SubmitBo = undefined;
+    var relocs: [Painter.stream_relocs]etnaviv.SubmitReloc = undefined;
+    const tables = try Gpu.prepare(&stream, &self.handles, &bos, &relocs);
+    return self.gpu.submit(stream.items(), tables);
+}

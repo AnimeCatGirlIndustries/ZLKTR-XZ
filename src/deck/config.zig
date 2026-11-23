@@ -111,6 +111,10 @@ pub const deck = struct {
     /// 2 ms, so a slider gives two tempos a block.
     pub const command_ring = 64;
 
+    /// A choice: the commands a deck's thread takes in a turn; the rest wait a block.
+    /// A turn's work has a bound, and four turns empty the ring.
+    pub const commands_a_turn = 16;
+
     /// A choice: the greatest tempo either way, in parts a million of the track's own
     /// speed. A tempo is held to it before it is made a step, so that arithmetic has a
     /// bound whatever was sent; at it a deck is stopped, or at twice its speed. The TEMPO
@@ -147,8 +151,13 @@ pub const control = struct {
     /// A choice: how long after the kernel's start the analogue outputs are brought up, in
     /// milliseconds. Released at 0.7 s and at 2.7 s they gave a clipping transient, at
     /// 4.9 s a mild click, at about 10 s they were clean; the cause is not known (xzii's
-    /// trials on the unit, in docs/components/deck/notes/deck-thread-plan.md, DI22). A
-    /// first value, proposed there and not yet answered by the owner (its DQ5).
+    /// trials on the unit, in docs/components/deck/notes/deck-thread-plan.md, DI22).
+    ///
+    /// A stand-in, and said to be one: when the outputs may come up is the kernel's to get
+    /// right, in its link driver (Colin, 2026-11-23, of who brings them up and when:
+    /// "kernel ultimately does, driver specifically."). Until the driver does, the program
+    /// keeps this wait; it goes, with the rule that reads it, in the change that takes the
+    /// kernel's.
     pub const outputs_after_ms = 10_000;
 
     /// A choice: the controls thread's tick, in milliseconds: how often it looks at the
@@ -177,6 +186,44 @@ pub const audio = struct {
     /// both links with no underrun (xzii docs/components/deck/spec/audio.md, Gaps); the
     /// kernel's card takes any period from 8 frames.
     pub const block_frames = 128;
+
+    /// The id of the sound card the decks play through, as the kernel names it
+    /// (/sys/class/sound/card<n>/id): the card is found by it and never by its number
+    /// (xz-linux xz/docs/audio/spec/README.md, "The card").
+    pub const card = "ALPHATHETAD810";
+
+    /// The blocks a deck's device holds, its periods a buffer: 256 frames, 5.8 ms between
+    /// a block written and heard at the most. Colin, 2026-11-23: "2 was was thought to be
+    /// adequate, I agree. Let make sure this works, and we can adjust." The card takes two
+    /// or more, and the stock software runs two. Not yet shown to hold on the unit under
+    /// this program: xzii's two held for minutes with four lanes and underran with eight
+    /// (docs/components/deck/notes/deck-thread-plan.md, DQ3 and DM3).
+    pub const periods = 2;
+
+    /// A choice: the blocks a deck fades over when the program is told to stop, 100 ms:
+    /// the one fade there is. xzii's (deck/runtime/DeckThread.zig:235 there).
+    pub const fade_blocks = 35;
+
+    /// A choice: how long a deck's thread waits, with a stream the card's driver has
+    /// suspended, before it prepares the device again, in milliseconds. The driver
+    /// suspends a stream that ended no period for eight of them, 23 ms: a link whose
+    /// clock is away, and on the emulator a machine that stood still as long, which is
+    /// over by the time the thread runs again. So the wait is short: about the driver's
+    /// own. xzii waited a second, and played again within half a second of a clock's
+    /// return on the unit (its audio spec); a first value.
+    pub const retry_ms = 20;
+
+    /// A choice: what a deck's turn may take, from its thread's wake to its report
+    /// published, in microseconds: a turn over it is counted. Both decks' turns fall in
+    /// one period of 2,902 us on one core, so two at this are 2,000 us and leave 900 for
+    /// their wakes. A first value: nothing of this program's is timed on the unit yet
+    /// (docs/components/deck/notes/deck-thread-plan.md, The budget and DM1).
+    pub const turn_budget_us = 1000;
+
+    /// A deck thread's stack: xzii's (deck/config.zig:348 there). A block's working
+    /// memory is 28 KiB of it (src/deck/engine/block.zig); the rest is to be held against
+    /// the high-water mark measured on the unit.
+    pub const stack_bytes = 256 * 1024;
 };
 
 /// The audio arena, the deck's cache of audio (src/deck/arena/).

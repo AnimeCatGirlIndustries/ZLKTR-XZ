@@ -1,0 +1,204 @@
+//! What a deck's thread is at with its device, as one union and two functions (zlktr-core's
+//! review, R16): what a turn is to do in a state, and the state after what the device said
+//! to it. Pure: the thread's body does what `turn` names and hands `after` what came of
+//! it, and decides nothing itself.
+//!
+//!   running    a block of the deck a period
+//!   suspended  the card's driver suspended the stream (its link has no clock, or the
+//!              machine stood still for eight periods, which the driver cannot tell from
+//!              it): nothing is written, the deck's position holds, and after a wait of
+//!              `config.audio.retry_ms` the device is prepared again
+//!   trying     prepared again: silence is written, the deck still held, until a period of
+//!              the new stream has ended, which is the clock seen running
+//!   fading     asked to stop: the deck's last blocks, each quieter, then the device's
+//!              buffer of silence, so that what the card plays once the stream is written
+//!              no more is silence
+//!   done       the thread returns: it was asked to stop
+//!   failed     the thread returns: the device said what it cannot go on from
+const std = @import("std");
+const config = @import("../config.zig");
+const report = @import("../engine/report.zig");
+const Output = @import("../audio/Output.zig");
+
+/// A stop's blocks: the fade, then the device's buffer of silence.
+pub const stop_blocks: u16 = config.audio.fade_blocks + config.audio.periods;
+
+pub const State = union(report.Phase) {
+    running,
+    suspended,
+    trying,
+    /// Blocks of the stop still to be written.
+    fading: u16,
+    done,
+    failed,
+};
+
+/// What a state waits on before its turn.
+pub const Waits = enum {
+    /// The device, ready for a block: a period at the most, or the driver's eight to
+    /// twelve when a link's clock stops under it.
+    device,
+    /// `config.audio.retry_ms`.
+    timer,
+    /// Nothing: the thread returns.
+    nothing,
+};
+
+pub fn waits(state: State) Waits {
+    return switch (state) {
+        .running, .trying, .fading => .device,
+        .suspended => .timer,
+        .done, .failed => .nothing,
+    };
+}
+
+/// What a turn does.
+pub const Turn = union(enum) {
+    /// The deck's block is made and written, at a level that moves from `from` to `to`.
+    block: struct { from: f32, to: f32 },
+    /// A block of silence is written; the deck is not moved.
+    silence,
+    /// Nothing is written: the device is prepared.
+    prepare,
+    /// The thread returns.
+    end,
+};
+
+/// The level of the fade with `left` of its blocks still to be written: 1 before the
+/// first, 0 after the last.
+fn level(left: u16) f32 {
+    return @as(f32, @floatFromInt(left)) / config.audio.fade_blocks;
+}
+
+/// The state a turn is made in, and what the turn does. A stop asked is taken here, at a
+/// turn's start: a deck that is heard fades; one that is not is done.
+pub fn turn(state: State, stop_asked: bool) struct { State, Turn } {
+    const now: State = if (!stop_asked) state else switch (state) {
+        .running => .{ .fading = stop_blocks },
+        .suspended, .trying => .done,
+        .fading, .done, .failed => state,
+    };
+    return .{ now, switch (now) {
+        .running => .{ .block = .{ .from = 1, .to = 1 } },
+        .suspended => .prepare,
+        .trying => .silence,
+        .fading => |left| if (left > config.audio.periods)
+            .{ .block = .{ .from = level(left - config.audio.periods), .to = level(left - config.audio.periods - 1) } }
+        else
+            .silence,
+        .done, .failed => .end,
+    } };
+}
+
+/// The state after a turn: `said` is what the device said to the turn's write, or to its
+/// prepare; `edge` is whether the device then showed a period of its stream ended.
+pub fn after(state: State, said: Output.Said, edge: bool) State {
+    return switch (said) {
+        .done => switch (state) {
+            .running => .running,
+            // prepared: silence until the clock is seen running
+            .suspended => .trying,
+            .trying => if (edge) .running else .trying,
+            .fading => |left| if (left > 1) .{ .fading = left - 1 } else .done,
+            .done, .failed => state,
+        },
+        // suspended while it was heard or was trying; a prepare that was refused the same
+        // way is tried again after the wait. A stop under way has nothing more to be heard
+        .suspended => switch (state) {
+            .running, .suspended, .trying => .suspended,
+            .fading, .done => .done,
+            .failed => .failed,
+        },
+        // a block the device had no room for is a block lost: the state stands
+        .no_room => state,
+        // an underrun the body could not prepare over, and anything else
+        .underrun, .failed => .failed,
+    };
+}
+
+const testing = std.testing;
+
+test "a stop is the fade's blocks and the device's buffer of silence" {
+    try testing.expectEqual(@as(u16, config.audio.fade_blocks + config.audio.periods), stop_blocks);
+}
+
+test "running: a block at its level a turn, for as long as the device takes it" {
+    const state, const does = turn(.running, false);
+    try testing.expectEqual(State.running, state);
+    try testing.expectEqual(Turn{ .block = .{ .from = 1, .to = 1 } }, does);
+    try testing.expectEqual(Waits.device, waits(state));
+    try testing.expectEqual(State.running, after(.running, .done, true));
+    try testing.expectEqual(State.running, after(.running, .done, false));
+    // a block with no room is lost, and the deck plays on
+    try testing.expectEqual(State.running, after(.running, .no_room, false));
+}
+
+test "a stream the driver suspends: nothing written while the wait runs, then prepared, then silence until a period ends" {
+    try testing.expectEqual(State.suspended, after(.running, .suspended, false));
+    try testing.expectEqual(Waits.timer, waits(.suspended));
+    const state, const does = turn(.suspended, false);
+    try testing.expectEqual(State.suspended, state);
+    try testing.expectEqual(Turn.prepare, does);
+    // prepared: trying. A prepare refused as suspended is tried again after the wait
+    try testing.expectEqual(State.trying, after(.suspended, .done, false));
+    try testing.expectEqual(State.suspended, after(.suspended, .suspended, false));
+    // trying: silence, on the device's own wake, until its stream has an edge
+    try testing.expectEqual(Waits.device, waits(.trying));
+    try testing.expectEqual(Turn.silence, turn(.trying, false)[1]);
+    try testing.expectEqual(State.trying, after(.trying, .done, false));
+    try testing.expectEqual(State.running, after(.trying, .done, true));
+    // the clock still away: suspended again, from trying as from running
+    try testing.expectEqual(State.suspended, after(.trying, .suspended, false));
+}
+
+test "a stop asked of a deck that is heard: the fade from the next block, each block quieter, then silence, then done" {
+    var state, var does = turn(.running, true);
+    try testing.expectEqual(State{ .fading = stop_blocks }, state);
+    // the first block begins at the deck's level and the last of the fade ends at nothing
+    try testing.expectEqual(@as(f32, 1), does.block.from);
+    var last_to: f32 = 1;
+    var blocks: u32 = 0;
+    var silent: u32 = 0;
+    while (state != .done) {
+        switch (does) {
+            .block => |b| {
+                // each block begins where the one before ended, and ends lower
+                try testing.expectEqual(last_to, b.from);
+                try testing.expect(b.to < b.from);
+                last_to = b.to;
+                blocks += 1;
+                try testing.expectEqual(@as(u32, 0), silent);
+            },
+            .silence => silent += 1,
+            .prepare, .end => return error.TestUnexpectedResult,
+        }
+        try testing.expectEqual(Waits.device, waits(state));
+        state = after(state, .done, true);
+        // asked again every turn, as the thread's frame says it: nothing begins again
+        state, does = turn(state, true);
+    }
+    try testing.expectEqual(@as(f32, 0), last_to);
+    try testing.expectEqual(@as(u32, config.audio.fade_blocks), blocks);
+    try testing.expectEqual(@as(u32, config.audio.periods), silent);
+    try testing.expectEqual(Turn.end, does);
+    try testing.expectEqual(Waits.nothing, waits(state));
+}
+
+test "a stop asked of a deck that is not heard is done at once; a stream suspended under a fade ends it" {
+    try testing.expectEqual(State.done, turn(.suspended, true)[0]);
+    try testing.expectEqual(Turn.end, turn(.suspended, true)[1]);
+    try testing.expectEqual(State.done, turn(.trying, true)[0]);
+    try testing.expectEqual(State.done, after(.{ .fading = 20 }, .suspended, false));
+    // a block of the fade with no room is written again next turn: the fade does not skip
+    try testing.expectEqual(State{ .fading = 20 }, after(.{ .fading = 20 }, .no_room, false));
+}
+
+test "what the device says that a deck cannot go on from ends the thread as failed, from any state" {
+    for ([_]State{ .running, .suspended, .trying, .{ .fading = 3 } }) |state| {
+        try testing.expectEqual(State.failed, after(state, .{ .failed = .NODEV }, false));
+        try testing.expectEqual(State.failed, after(state, .underrun, false));
+    }
+    try testing.expectEqual(Turn.end, turn(.failed, false)[1]);
+    try testing.expectEqual(State.failed, turn(.failed, true)[0]);
+    try testing.expectEqual(Waits.nothing, waits(.failed));
+}
