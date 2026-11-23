@@ -1,72 +1,86 @@
 # Where zlktr-xz stands: for whoever picks it up
 
-Written 2026-11-22 before the development machine was restarted and its sessions archived
-(Colin's word). Everything a successor needs is on `main` or named here; nothing lives only
-in a conversation. `main` at the time of writing is the commit that adds this file.
+Brought up to date 2026-11-23, at the merge of `arena-notes`. Everything a successor needs
+is on `main` or named here; nothing lives only in a conversation.
 
 ## Read first
 
 | For | Read |
 |---|---|
 | The rules | [AGENTS.md](../../AGENTS.md): how work reaches main, what a change needs before it is merged, test data, config |
-| What xzii was, the target layout, every decision (1 to 21) and each stream's state | [inventory.md](inventory.md) |
+| What xzii was, the target layout, every decision (1 to 21) | [inventory.md](inventory.md) |
 | What xzii's positions left, and what is unproven on the unit | [ledger.md](ledger.md) |
-| The prototype Colin wants, its findings, steps and his answers | [../components/deck/notes/prototype-plan.md](../components/deck/notes/prototype-plan.md) |
-| The sinc engine: plan and spec | [../components/deck/notes/sinc-plan.md](../components/deck/notes/sinc-plan.md), [../components/deck/spec/sinc.md](../components/deck/spec/sinc.md) |
+| The prototype Colin wants, its thread table, steps (P0 to P5) and his answers | [prototype-plan.md](../components/deck/notes/prototype-plan.md) |
+| The sinc engine and the deck's block | [sinc-plan.md](../components/deck/notes/sinc-plan.md), [spec/sinc.md](../components/deck/spec/sinc.md), [spec/engine.md](../components/deck/spec/engine.md) |
+| The arena (the cache of audio pages) | [cache-plan.md](../components/deck/notes/cache-plan.md), [spec/arena.md](../components/deck/spec/arena.md) |
+| Files, the drive, the disk thread, the load, a 9P source | [files-plan.md](../components/deck/notes/files-plan.md), [spec/files.md](../components/deck/spec/files.md) |
+| Drawing, the scene, the display, the screen's half of the controller | [ui-plan.md](../components/deck/notes/ui-plan.md) |
 | What stayed in xzii and what brings it back | `src/deck/timing/NOT-MOVED.md`, `src/deck/links/NOT-MOVED.md` |
 
 ## What is on main and works
 
-`zig build`, `zig build test` (in a Linux container; needs Docker Desktop running) and
-`zig build test-deck` (four starts on xz-emu's machine: 11 test binaries, the supervisor's
-boot and switch-off, the restart, the root image) all pass on main as of the merge of `runner-no-nand`.
+`zig build fmt`, `zig build` and `zig build test` pass on main. The whole `zig build
+test-deck` does **not**: the area `drive` (the stick's machine test, merged with
+`runner-stick`) passes alone and fails in the whole set, repeatably, with "no block device
+was added in 1-1.2 within 15 s". Every other area and the three other starts pass. The file
+layer's session is fixing it on the branch `drive-whole-set`; its merge is completed only
+after the whole set has passed three times running. Kept failed runs are under
+`<projects>/.run/zlktr-xz/`. Since then a merge is made with `git merge --no-ff --no-commit`,
+the checks run on the merged tree, and only then committed.
 
 | Stream | State |
 |---|---|
-| A, build and tests | done: one build over `src/<program>/`, suites by kind and by area, `-Dtest-area` to rerun what failed |
+| A, build and tests | done: one build over `src/<program>/`, suites by kind and by area, budgets, `-Dtest-area` to rerun what failed |
 | B, `src/os/` and the thread frame | done |
-| H, the supervisor and the root | the supervisor done; the deck program has its lifecycle (started, a beat a second, a requested stop ending 0; nothing else yet); a utility root image is built as data (`zig build root`, `zbuild/root.zig`: pinned Alpine packages, our two programs, the owner's key from the untracked `.env/authorized_keys`), booted on the emulator and asked over SSH (the area `root`), and published to `/Volumes/PMD/build/root/<sha256>/` for xzii-services to package as a FIT (`zig build root-publish`). The first published: `b9f1d2b6…` from `7ac4f92`. Not started: the release and recovery roots, the recovery tools |
-| E, timing | the pure part done. Not started: the timing thread, the Link adapter |
+| H, the supervisor and the root | the supervisor done, and it stands the network up (the Ethernet interface is the first present of the drivers `virtio_net`, `fec`); the deck program has its lifecycle only (started, a beat a second, a requested stop ending 0); the utility root image is built, booted on the emulator and published (below). Not started: the release and recovery roots, the recovery tools |
+| E, timing | the pure part done. Not started: the timing thread (not in the prototype, Colin's Q7, but nothing may shut it out), the Link adapter |
 | F, links and the control surface's input | done, proven on the emulator from node to far end |
-| S, the sinc engine | part A (the kernel and the resampler) done and reviewed. Part B (wiring, the wheel to a speed) not started |
-| C, disk and streaming | not started; unblocked on core's side; a brief for its plan was given (below) |
-| The engine, audio out, the runtime that joins the threads, scene and display, the 9P link, root images | not started, owned by nobody |
+| S, the sinc engine | done and independently reviewed: the kernel, the resampler, and the deck's block (`src/deck/engine/block.zig`, a pure function from a set's stems, a position, a step and a loop to 128 frames and a report). Decided: S3 (the whole-frame start at a speed of exactly 1), S4 (still below a threshold in config). To measure on the unit first: the block's 27 KiB of stack |
+| The arena | done and independently reviewed twice (the second clean): the pool, a page's life, a deck's read of a run across pages, pages as 24-bit stereo, the conversion to 44,100 Hz at the load, a load's handle `Loaded`. The lock-free read is core's `rt.Generation.endNamed` |
+| C, files and the disk | in progress: an act on a file as an op on a ring (`files-op`, T1) and the emulator's stick with the area `drive` (T2) are merged. Not built: the disk thread, the loader, so nothing puts a track in the arena in the running program |
+| The deck thread, audio out, the deck's state (P1, P2, P3, P5) | a session started 2026-11-23, plan first; nothing built |
+| Drawing, scene, display | a plan, merged as notes; nothing built |
+| The 9P client | in zlktr-core, by a session of its own |
 
-`kernel.lock` is at `a24a39f1` (xz-linux `d798e81d`): a power-off with the supply left on restarts the machine, and the emulator's tree has the deck's USB-A hub on. xz-emu's build in place is QEMU `e412e597c3ca`, with the hub's model: a device plugged over the monitor with bus `usb-bus.1` and port `1.1` or `1.2` appears as `1-1.1` or `1-1.2` at high speed, a stick and a MIDI device together. The whole set passes on both.
+`kernel.lock` is at `a24a39f1` (xz-linux `d798e81d`). It moves only on the kernel session's
+own hand-over of a key (AGENTS.md). xz-emu's build in place is QEMU `e412e597c3ca`, with the
+hub's model: a device plugged over the monitor with bus `usb-bus.1` and port `1.1` or `1.2`
+appears as `1-1.1` or `1-1.2`.
 
-## Nothing is unmerged
+## Unmerged
 
-As of 2026-11-22, after the restart: `test-budgets` (a time budget a test binary, a hung one
-ended and the next run, a machine that was not there to test tried once and logged) and
-`runner-no-nand` (the runner gives the machine no NAND image) are merged, each with
-`zig build fmt`, `zig build`, `zig build test` and the whole `zig build test-deck` passing on
-the merged tree, on xz-emu's QEMU `ef945dfdee3b` (the faithful power controller). No
-development session of this project is running.
+`drive-whole-set` (the file layer's session, the fix above), in progress. Nothing else.
 
-## What was in flight, by session, and where it stopped
+## The sessions, 2026-11-23
 
-| Session | Stopped at |
-|---|---|
-| Coordinator (the main checkout) | everything merged; this file |
-| Development (streams A to F, H) | archived; all of its work is merged. Next was stream C, plan first. Its brief: only what xzii's running program reached moves; the disk thread goes on the thread frame; files at another rate converted to 44,100 Hz by the disk thread with sinc's `resample`; stored positions through core's `units.framesAt`; first runnable thing a WAV on an emulated stick read into the arena and checked by a machine test, with no engine |
-| Sinc engine | part A merged. Waiting on Colin: S1's remaining numbers, S2 to S6, S8 |
-| Prototype plan | merged; its P0 (a sitting at the unit) is the services session's to schedule |
-| Machine setup | done: the runner's blank NAND image is gone (`runner-no-nand`, merged). Nothing owed |
+| Session | Holds | Where it is |
+|---|---|---|
+| Coordinator (the main checkout) | reviews, the checks, merges, `docs/takeover/` | this file |
+| Sinc engine build and design | `src/deck/dsp/`, `src/deck/sinc/`, `src/deck/engine/block.zig` | all merged; waits on what the deck thread needs of the block |
+| Prototype refactoring and architecture plan | `src/deck/arena/`, the prototype plan | all merged; has asked Colin which of P3, P2, P1 it takes next |
+| Filesystem and cache abstraction layer | `src/deck/files/`, `src/deck/disk/`, the runner's stick | fixing `drive` in the whole set; then the disk thread and the loader |
+| UI port development plan | the UI plan | notes merged; waits on Colin's Z1 to Z5 |
+| Deck thread architecture and performance | the deck thread, audio out, the deck's state | writing its plan (`notes/`, a branch handed over); who holds P3 is to be settled between it, the prototype plan's session and Colin |
+| 9p protocol development plan | the 9P client, in zlktr-core | not this repository's |
+
+Beside this project and answering questions: `emu` (the emulator), `linux` and "Linux
+kernel audio drivers" (the kernel and its card), `xzii-services` (leases, packaging, the
+unit), `zlktr-core`, `uboot`, "Development machine setup".
 
 ## Waiting on other projects
 
 | Project | What |
 |---|---|
-| xz-emu | done and in place: the faithful power controller (QEMU `ef945dfdee3b`) and `--nand` optional on `direct`. The hub's model is in place too (above). A third lease place is on trial, to be measured by the emulator session before anyone counts on it |
-| xz-uboot | `xzboot nand-image --out IMG [--env name=value]`, written, landing with its batch: for the test that the supervisor finds and applies an identity. Its campaigns will lease a place a machine start from the next one |
-| zlktr-core | the schema module (the database); distinct unit types (R9) in one commit, announced before it lands since signatures change. This project answers for the deck in core's shared specs (`docs/review-shared-specs.md` there) |
-| xzii-services | the capture sitting under the stock software (PLAY, CUE, a jog's touch, LOAD and the browse press have no charted bytes): needs the stock capture image rebuilt, one emulator boot, then Colin at the unit |
-| xz-linux | nothing in flight; a kernel change reaches us as a lock bump with the whole `test-deck` |
+| xz-emu | `direct` with the network on the board's own Ethernet controller: when it lands, the whole set is run and `virtio_net` leaves the supervisor's list of drivers. A third lease place is on trial, not to be counted on |
+| xz-uboot | `xzboot nand-image --out IMG [--env name=value]`, for the test that the supervisor finds and applies an identity |
+| zlktr-core | the 9P client; the schema module (the database); distinct unit types (R9), announced before it lands since signatures change |
+| xzii-services | the unit's boot of the zlktr image (below); the capture sitting under the stock software (the prototype plan's P0) |
+| xz-linux | nothing in flight; a kernel change reaches us as its session's hand-over of a key, a lock bump and the whole `test-deck` |
 
 ## What audio out is written against
 
-From the kernel's audio session, 2026-11-22, for whoever takes audio out (the prototype
-plan's P2; unowned). The authority is xz-linux `xz/docs/audio/spec/README.md` ("The card",
+From the kernel's audio session, 2026-11-22, for audio out (the prototype
+plan's P2; the deck thread's session). The authority is xz-linux `xz/docs/audio/spec/README.md` ("The card",
 "A link whose clock has stopped", "The wake from the device"); the kernel `kernel.lock`
 names has all of it.
 
@@ -91,18 +105,20 @@ names has all of it.
 ## The image on its way to the unit
 
 Colin's priority (2026-11-22, relayed by the kernel's session): a new zlktr FIT image,
-booted, with the application's lifecycle in place and no graphics. The root is published
-(above). Next, not ours: xzii-services packages it with kernel `a24a39f1` utility as
-`zlktr-utility-emu-<id>` and `zlktr-utility-<id>`, boots the first on the emulator through
-the loader's route, records a check, and selects the second for the unit's TFTP boot on
-Colin's word; he power-cycles; the present image stays in the catalog. Unproven until
-then: this exact image booted anywhere; DHCP on the unit's own Ethernet controller; the
-hostname on the wire; `xs load` and `xs deck` against it.
+booted, with the application's lifecycle in place and no graphics. The root published is
+`f798abe8…` (from `f84c2cf`, 1,515,784 bytes), under `/Volumes/PMD/build/root/<sha256>/`.
+xzii-services packaged it with kernel `a24a39f1` as `zlktr-utility-emu-919ca6d1bbc9`, which
+booted on the emulator through the loader's route with its address by DHCP, and as
+`zlktr-utility-1f4041c987e6`, which is selected for the unit's TFTP boot. It waits on
+Colin's power cycle of the unit; the services session reports what it sees. Unproven until
+then: this image on the unit; DHCP on the unit's own Ethernet controller; the hostname on
+the wire; `xs load` and `xs deck` against it. Nothing of the audio path has run on the unit
+under zlktr-xz.
 
-Known and left: the supervisor's emulator plan still passes `--tone` to the deck program,
-which reads no arguments (it goes, or comes back with the audio work); the build reads
-zlktr-core's working tree live, so a half-finished edit there can break a build here for a
-moment.
+Known and left: the root has no `hostname` applet (added at the next change to the root);
+the supervisor's emulator plan still passes `--tone` to the deck program, which reads no
+arguments (it goes, or comes back with the audio work); the build reads zlktr-core's working
+tree live, so a half-finished edit there can break a build here for a moment.
 
 ## Waiting on Colin
 
@@ -110,17 +126,18 @@ moment.
 |---|---|
 | How long a hung deck program may hang before the machine resets (70.4 s measured; a short watchdog period would make it about 15 s) | inventory, decision 15 |
 | Whether DHCP becomes the supervisor's own client or stays the `udhcpc` service it starts | inventory, decision 14 |
-| Whether the four idle frames the program writes at a link's open, copied from what the stock software sent, may stay (their known parts are labelled; the rest cannot be made from names) | `src/deck/links/idle_frames.zig` |
+| Whether the four idle frames the program writes at a link's open, copied from what the stock software sent, may stay; the mixer's settings frozen in its idle frame | `src/deck/links/idle_frames.zig` |
 | What "build images" he wants streamlined: the unit's root images, or the containers used to build and test | not written elsewhere |
-| How many sessions on the unowned work (runtime and audio out; the engine; scene and display; control) | prototype plan, Steps |
+| Who takes the deck's state (P3): the deck thread's session or the prototype plan's; and what the prototype plan's session takes next | prototype plan, Steps |
+| The arena's A1 (a page's width and the double read where pages overlap) | cache plan |
+| The UI plan's Z1 to Z5 | UI plan |
+| Names: the `zlktr.` prefix (recommended), the drive's directory, the services' rename; the answer goes to the kernel's session | asked by the kernel's session |
 | The library's first form | prototype plan, Q2; he is taking it to a session of its own |
-| Whether xzii's built-ahead features move ahead of their callers (they do not, today) | AGENTS.md, How a piece moves |
 | The Zig compiler fault: filed by him, or by a session from which account | [zig-strip-inline-issue-draft.md](zig-strip-inline-issue-draft.md), not posted |
-| The sinc engine's S1 to S6, S8; the mixer's settings frozen in its idle frame | sinc plan; `idle_frames.zig` |
+| The sinc engine's remaining questions (S1's numbers, S2, S5, S6, S8) | sinc plan |
 
 ## The development machine
 
-On 2026-11-22 at 19:55 the desktop session ended and Docker Desktop with it; the directory
-service was failing (`id colin`: no such user), which refused ssh, so nothing reached the
-unit. Colin restarts the machine. After it: Docker Desktop must be running for
-`zig build test`; `xs lease status` should show the emulator free before a `test-deck`.
+Docker Desktop must be running for `zig build test`, the root image and the stick's image;
+`xs lease status` shows who holds the emulator's places before a `test-deck`. Timing on the
+emulator follows the host's load: a slow run is first the host's, not the test's.
