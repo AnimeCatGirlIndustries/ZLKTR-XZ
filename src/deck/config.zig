@@ -29,6 +29,12 @@ pub const screen = struct {
     /// The height of the band at the top of each deck's half that names its track: three
     /// lines of text (xzii deck/config.zig:401, `ui.header_height`).
     pub const header_height = 56;
+    /// The width of the strip along a deck's outer edge that shows the whole track (xzii
+    /// deck/config.zig:402, `ui.overview_width`).
+    pub const overview_width = 20;
+    /// The height of the mark at the playhead's place on that strip (xzii
+    /// deck/config.zig:404, `ui.marker_height`).
+    pub const marker_height = 2;
 };
 
 /// The display's card, as the program asks the kernel for it.

@@ -80,9 +80,9 @@ fn awaitShown(display: *Display) !void {
 /// twice: a flip's event can come a refresh before the panel has taken the buffer (the
 /// display's card says how), so one event does not say the frame is what is scanned out;
 /// the second flip's does, whichever frame's end the first answered.
-fn pictureOf(display: *Display, list: *const List) !void {
+fn pictureOf(display: *Display, list: *const List, waves: []const draw.wave.Whole) !void {
     for (0..2) |_| {
-        try testing.expectEqual(draw.display.Drawn.queued, try display.draw(list));
+        try testing.expectEqual(draw.display.Drawn.queued, try display.draw(list, waves));
         try awaitShown(display);
     }
     far.picture();
@@ -97,7 +97,7 @@ test "a picture of each thing a list asks for holds what the list says" {
 
     // the first frame, shown with the mode set: the whole screen in one ink
     list.fill(screen, red, whole);
-    try display.show(&list);
+    try display.show(&list, &.{});
     far.picture();
     for ([_][2]u16{ .{ 0, 0 }, .{ 799, 0 }, .{ 0, 479 }, .{ 799, 479 }, .{ 400, 240 } }) |at| far.pixel(at[0], at[1], rgb[red]);
     try step.caughtUp();
@@ -106,7 +106,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     list.reset();
     list.fill(screen, black, whole);
     list.fill(.{ .x = 100, .y = 50, .w = 200, .h = 100 }, green, whole);
-    try pictureOf(&display, &list);
+    try pictureOf(&display, &list, &.{});
     for ([_][2]u16{ .{ 100, 50 }, .{ 299, 50 }, .{ 100, 149 }, .{ 299, 149 }, .{ 200, 100 } }) |at| far.pixel(at[0], at[1], rgb[green]);
     for ([_][2]u16{ .{ 99, 50 }, .{ 100, 49 }, .{ 300, 50 }, .{ 299, 49 }, .{ 99, 149 }, .{ 100, 150 }, .{ 300, 149 }, .{ 299, 150 } }) |at| far.pixel(at[0], at[1], rgb[black]);
     try step.caughtUp();
@@ -119,7 +119,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     list.fill(.{ .x = 150, .y = 150, .w = 100, .h = 100 }, green, whole);
     list.fill(.{ .x = 180, .y = 180, .w = 10, .h = 10 }, red, whole);
     list.fill(.{ .x = -50, .y = 400, .w = 100, .h = 200 }, white, whole);
-    try pictureOf(&display, &list);
+    try pictureOf(&display, &list, &.{});
     far.pixel(125, 125, rgb[red]);
     far.pixel(175, 175, rgb[green]);
     far.pixel(185, 185, rgb[red]);
@@ -135,7 +135,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     list.reset();
     list.fill(screen, black, whole);
     list.text(&face, 200, 300, "LB", 800, white, whole);
-    try pictureOf(&display, &list);
+    try pictureOf(&display, &list, &.{});
     // L: its left column and its bottom row, and nothing else of its four by four
     for ([_][2]u16{ .{ 200, 300 }, .{ 200, 301 }, .{ 200, 302 }, .{ 200, 303 }, .{ 201, 303 }, .{ 203, 303 } }) |at| far.pixel(at[0], at[1], rgb[white]);
     for ([_][2]u16{ .{ 201, 300 }, .{ 203, 300 }, .{ 201, 302 }, .{ 203, 302 } }) |at| far.pixel(at[0], at[1], rgb[black]);
@@ -149,8 +149,52 @@ test "a picture of each thing a list asks for holds what the list says" {
     list.reset();
     list.fill(screen, black, whole);
     list.line(120, 560, 360 * 256, green, whole);
-    try pictureOf(&display, &list);
+    try pictureOf(&display, &list, &.{});
     for ([_][2]u16{ .{ 120, 360 }, .{ 679, 360 }, .{ 400, 360 } }) |at| far.pixel(at[0], at[1], rgb[green]);
     for ([_][2]u16{ .{ 119, 360 }, .{ 680, 360 }, .{ 400, 359 }, .{ 400, 361 } }) |at| far.pixel(at[0], at[1], rgb[black]);
     try step.caughtUp();
+
+    // a whole track down a strip of 20 by 8, a column a row: each row's bar as wide as its
+    // peak about the strip's middle, at its cover; the rows past those made, a faint band
+    list.reset();
+    list.fill(screen, black, whole);
+    list.wave(.{ .x = 300, .y = 100, .w = 20, .h = 8 }, 0, white, whole);
+    const columns = [8]draw.wave.Column{
+        column(255, 255), // a full bar, the whole cover
+        column(0, 255), // silence: nothing
+        column(128, 255), // half: six pixels each way of the ten
+        column(255, 0), // nothing in the high band: the read rows' least cover, 160
+        column(255, 255),
+        column(255, 255),
+        column(255, 255), // not made yet: the faint band
+        column(255, 255),
+    };
+    try pictureOf(&display, &list, &.{.{ .filled = 6, .columns = &columns }});
+    // row 0: the strip's width and not a pixel past it
+    for ([_]u16{ 300, 309, 310, 319 }) |x| far.pixel(x, 100, rgb[white]);
+    far.pixel(299, 100, rgb[black]);
+    far.pixel(320, 100, rgb[black]);
+    // row 1: nothing
+    for ([_]u16{ 300, 309, 310, 319 }) |x| far.pixel(x, 101, rgb[black]);
+    // row 2: 304 to 315 lit, 303 and 316 not
+    far.pixel(303, 102, rgb[black]);
+    far.pixel(304, 102, rgb[white]);
+    far.pixel(315, 102, rgb[white]);
+    far.pixel(316, 102, rgb[black]);
+    // row 3: white at a cover of 160 over black. By the core's rounding as the emulator's
+    // session gave it (its model, fitted to the unit on xzii's probe cases): the shaded
+    // source 255 at alpha 160, blended (255 * 160 + 0 * 95 + 127) / 255 = 160, 0xA0
+    far.pixel(300, 103, 0xA0A0A0);
+    far.pixel(319, 103, 0xA0A0A0);
+    // rows 6 and 7: the band at 48: (255 * 48 + 127) / 255 = 48, 0x30, the whole width
+    far.pixel(300, 106, 0x303030);
+    far.pixel(319, 107, 0x303030);
+    // under the strip, untouched
+    far.pixel(310, 108, rgb[black]);
+    try step.caughtUp();
+}
+
+/// A waveform's column with this peak and this much in its high band.
+fn column(peak: u8, high: u8) draw.wave.Column {
+    return .{ .peak = peak, .low = 0, .mid = 0, .high = high };
 }

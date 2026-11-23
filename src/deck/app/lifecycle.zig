@@ -201,7 +201,7 @@ pub fn run() Exit {
     // the draw thread: what makes the screen from what the decks and the disk thread say
     var draw_decks: [board.decks]Draw.Deck = undefined;
     for (&draw_decks, &decks_shared) |*of, *of_deck| of.* = .{ .report = &of_deck.report };
-    drawing.init(&draw_shared, draw_decks, .{ .lanes = &shared.lane });
+    drawing.init(&draw_shared, draw_decks, .{ .lanes = &shared.lane, .overviews = &shared.overview });
     drawing.start() catch |e| {
         log.err("the draw thread cannot be started ({t})", .{e});
         return .display;
