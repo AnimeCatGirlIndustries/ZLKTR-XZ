@@ -6,12 +6,15 @@
 //! program, makes no system call, takes no memory after its values exist, and every call's
 //! work has a bound that is stated where the call is. docs/components/deck/notes/ui-plan.md.
 //!
-//!   cmd     a draw command: a fill, in an ink at a cover
+//!   cmd     a draw command: a fill or a run of glyphs, in an ink at a cover
+//!   text    a run of text as placed glyphs, and the face they are of
 //!   list    a frame's commands, in a store of a fixed size
 pub const cmd = @import("cmd.zig");
 pub const list = @import("list.zig");
+pub const text = @import("text.zig");
 
 pub const Cmd = cmd.Cmd;
+pub const Face = text.Face;
 pub const Ink = cmd.Ink;
 pub const List = list.List;
 pub const Op = cmd.Op;
@@ -20,4 +23,5 @@ pub const Rect = cmd.Rect;
 test {
     _ = cmd;
     _ = list;
+    _ = text;
 }
