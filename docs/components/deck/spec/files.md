@@ -257,10 +257,13 @@ more columns are finished from the start; then the page is published. A page who
 the file does not hold, having ended short of its header's word, is silence there.
 
 Which page is next: the first not resident from the playhead's page to the track's end,
-then the nearest behind the playhead. It is taken as one of the lane's guaranteed pages;
-past the reservation as a spare one; and when the arena has none, the guaranteed page
-farthest behind the playhead, beyond `config.load.behind_pages` of it, is made spare for
-the next turn. The playhead's page is where the deck's report says it is, when the report
+then the first not resident from the track's start, so a file is read the way it lies and
+the overview's finished run grows as it is. It is taken as one of the lane's guaranteed
+pages; past the reservation as a spare one, while a page is free or another lane holds
+more beyond its share (a spare take never gives up the asker's own page). When neither,
+the guaranteed page farthest behind the playhead, beyond `config.load.behind_pages` of
+it, is demoted: the next guaranteed take is then within the reservation, and gives up the
+lane's own spare page farthest from the playhead. The playhead's page is where the deck's report says it is, when the report
 is of this load.
 
 | When | The lane |
@@ -270,8 +273,17 @@ is of this load.
 | Its drive leaves before it is committed | says `refused`, `no_stick` |
 | It is unloaded, or another load is asked | frees its pages in the arena (`release`), lets its file go, clears its overview, and says `empty`; a result still to come for it reaches nothing, and a file such a result opened is closed |
 
-Every op has `config.load.read_within_ms` to be answered. A file is closed by an op of its
-own, kept until `Files` has room for it.
+Every op has `config.load.read_within_ms` to be answered: each turn the thread gives up
+every op past its deadline (`Files.overdue`), and ticks while any op is in flight. A given-up
+op's result still comes, `late` unless the kernel had finished it, and a lane waits for it
+before its chunk is read into again. A file is closed by an op of its own, kept until
+`Files` has room for it.
+
+What the log says of a load, for reading a drive's speed where the program runs: the file
+taken, with its frames, rate, depth and pages; `ready` with the milliseconds since the
+request and the bytes of pages read by then; the whole track resident with the
+milliseconds, the bytes and their rate in kB/s (a track longer than its lane's share never
+is); a page's read that failed, with why and which try.
 
 ### The loader's pure pieces
 
@@ -362,11 +374,15 @@ WAV's name, the other deck's lane untouched; the track's first page read from th
 a deck reads it (`arena.read.run`) is the file's frames, sample for sample; the overview
 fills to its last column, of that load, with the tone's peaks at its first and middle
 columns; the track's last frame is resident; unloaded, the lane is empty and its handle
-reads nothing. On the other socket: a drive whose one file is not a WAV refuses with
-`not_wav`; a second of the tone at 48,000 Hz loads as 44,100 frames, resident and at the
+reads nothing. On the other socket: a root that holds only a directory refuses with
+`unknown_item`; a drive whose one file is not a WAV refuses with `not_wav`; a second of the tone at 48,000 Hz loads as 44,100 frames, resident and at the
 tone's level; the stick pulled with no word, the lane says `gone` and what is resident
-still reads. Broken on purpose once (a page's read begun one frame late), the first case
-failed at the first frame compared.
+still reads. And the playhead followed: an eight-second WAV loaded from the stick slowed
+to 200,000 bytes a second, read from the stick and not from the kernel's cache; a report of
+another load moves nothing; this load's report at page 70 has that page resident within
+five seconds while page 50 is not; at the stick's own rate again, every column of the
+overview finishes and the pages between and the last are resident. Broken on purpose (a
+page's read begun one frame late; the loader ignoring every report), each case failed.
 
 System, `tests/system/os/sys_test.zig`: memory of the program's own is zeros until
 written, holds what is written, and a size no address space holds is refused.
@@ -418,10 +434,11 @@ closed, and with it closed the mount point is unmounted.
 | Gap |
 |---|
 | Only a WAV loads, and only as the first file of a drive's root that the loader takes: no AIFF, no FLAC, no browser's choice, no points, no grid |
-| The order pages are made in is the simplest: from the playhead on, then back. The plan's windows at a track's points and its write rule are not built |
+| The order pages are made in is the simplest: from the playhead on, then from the track's start. The plan's windows at a track's points and its write rule are not built, and nothing is kept nearest behind the playhead for a deck played backwards |
 | A track longer than its lane's share of the arena (about 17 minutes) is loaded by letting pages far behind the playhead go: written, and never run by a test |
-| A deck's playhead is followed only once the program sets `Shared.report`: no deck thread is started by the program yet, and no test moves a playhead |
-| The helper's stale answer (a name found for a load since let go) is dropped by its lane's count: written, and not run by a test. Neither is a root that holds no file at all (`unknown_item`), nor a read that fails |
+| A deck's playhead is followed only once the program sets `Shared.report`; the machine case publishes the report itself |
+| A page's read that fails and is asked again is written and run by no test: the runner's stick can be slowed and pulled, not made to answer a read with an error. A cancel's effect on a read the stick holds up is the plan's V2, unknown, so a deadline is not a way to make one fail |
+| The helper's stale answer (a name found for a load since let go) is dropped by its lane's count: written, and not run by a test |
 | The overview's three bands are 0: only `peak` is made |
 | The arena's memory is mapped and not locked |
 | Every number of `config.load` is a first value: none is measured on the unit |

@@ -204,9 +204,10 @@ fn run(self: *Disk, thread: *Thread) !void {
             _ = try io.poll_add(@backingInt(Tag.helper), self.mounter.answered, linux.POLL.IN);
             armed.helper = true;
         }
-        // with something owed that no completion will bring, or a track in hand whose
-        // deck's playhead moves without a word, looked at again shortly
-        if (!armed.tick and (stop_by != null or self.owes() or self.loader.active())) {
+        // with something owed that no completion will bring, an op in flight whose deadline
+        // nothing else marks, or a track in hand whose deck's playhead moves without a
+        // word, looked at again shortly
+        if (!armed.tick and (stop_by != null or self.owes() or all.soonest() != null or self.loader.active())) {
             _ = try io.timeout(@backingInt(Tag.tick), &tick, 0, 0);
             armed.tick = true;
         }
@@ -239,9 +240,13 @@ fn run(self: *Disk, thread: *Thread) !void {
     log.info("stopped", .{});
 }
 
-/// What every turn does whatever woke it: each check moved on, each leaving drive looked
-/// at, the helper asked what it is owed, each lane's load moved on.
+/// What every turn does whatever woke it: every op past its deadline given up, each check
+/// moved on, each leaving drive looked at, the helper asked what it is owed, each lane's
+/// load moved on.
 fn turn(self: *Disk, all: *Files) !void {
+    // a given-up op's result still comes, as `late` unless the kernel had finished it, and
+    // goes to whoever asked as any result does
+    try all.overdue(os.sys.monotonicNs());
     self.loader.playheads(&self.shared.report);
     try self.loader.turn();
     for (std.enums.values(Socket)) |socket| {
