@@ -70,9 +70,11 @@ test "a touch at the far end: a held report at its place, a move, and one lift a
     try testing.expectEqual(touch.Point{ .x = 599, .y = 229 }, touch.calibrate(pressed.x, pressed.y));
 
     far.touch(3000, 500, 300);
+    // the driver reads the two axes one after the other, so a report may hold one axis of
+    // the new place and the other of the old (seen: X 3000 with Y still 2000); the next
+    // has both
     var moved = (try awaitReport(fd, &decoder)).held;
-    while (moved.x != 3000) moved = (try awaitReport(fd, &decoder)).held;
-    try testing.expectEqual(@as(u16, 500), moved.y);
+    while (moved.x != 3000 or moved.y != 500) moved = (try awaitReport(fd, &decoder)).held;
 
     far.touchUp();
     var report = try awaitReport(fd, &decoder);
