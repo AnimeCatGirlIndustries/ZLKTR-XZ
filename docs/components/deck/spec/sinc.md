@@ -18,7 +18,7 @@ The decisions still open are in [the plan](../notes/sinc-plan.md).
 |---|---|---|
 | Position | a place in a track: a whole frame (32 bits) and a part of the way to the next, in 2^-32 of a frame. 8 bytes | `sinc/position.zig` |
 | Step | source frames an output frame, signed, in 2^-32 of a frame. `unit` (2^32) is the source as recorded; negative is reverse. For a deck it is its speed; for the loader converting a file, the file's rate over the output's | `sinc/position.zig` |
-| Loop | a held loop: the frames from `in` up to, not including, `out` | `sinc/position.zig` |
+| Loop | a held loop: the frames from `in` up to, not including, `out`. It is of its track: it has a frame, and it ends no later than the track does. What is handed as a loop and is not one is no loop, and the walk is made as with none held (`Loop.of`) | `sinc/position.zig` |
 | Span | a run of a track's frames: `count` of them from `first` | `sinc/reach.zig` |
 | Reach | how far the kernel reads either side of a place: `below` frames at and below the place's frame and `above` above it (round frame n: n - below + 1 to n + above). The same both ways, but on whole frames ([a speed of 1](#a-speed-of-1)) | `dsp/kernel.zig`, `Stretch` |
 
@@ -95,14 +95,16 @@ whole numbers and, above a step of 1, one of floats for the scale.
 | Around a seam | the kernel reads the track's own frames either side of the place, not the loop's other end |
 | Either end of the track | a place before the first frame or past the last ends the walk: nothing more is read, and the position rests there |
 | A step of 0 | the place stays; every output frame is the same frame |
-| An empty loop | wraps nothing |
+| What is not a loop | wraps nothing: no frame in it, or an end past the track's. A deck holds no such loop; one handed over all the same is none, and never a fault |
 
 ### A step that moves
 
 `from` is the step the block before ended at and `to` the step this one ends at; frame k of
 `n` is made at `from + (to - from) * k / n`, in whole numbers, the division rounded towards
 `from` (`Ramp`). Frame 0 is made at `from`, and the frame after the block's last would be
-made at `to` exactly. The same step twice
+made at `to` exactly. A step past 2^29 frames a frame, which no block is made at, is held
+to that where the line is made, so the line is this formula for every step that can be
+given. The same step twice
 is a step that does not move. So a speed that a wheel or a brake is moving changes in a line
 across the block and is whole at the block's edge, where the next block takes it up; a block
 that begins at a new speed with no line up to it (after a cue, a jump, a load) is handed
@@ -127,10 +129,15 @@ One rule for both ends (`entered`, `Walk`).
 | A step of 0 there | makes nothing | the same |
 
 The first frame itself is a place like any other: in reverse it is read, and then the walk
-rests before it. A position anywhere past the last frame is at rest past the end. A loop
-held past the track's end wraps a walk to a place past the end, and the walk rests past
-the end. An empty track has nothing either way. With a loop held, a position at rest past
-the track's end heading forwards is past the loop's end too, and begins inside the loop.
+rests before it. A position anywhere past the last frame is at rest past the end. An empty
+track has nothing either way.
+
+With a loop held the table's second row has an exception at each end, which is the loop's
+rule and not the end's: a position at rest past the track's end is past the loop's end,
+and one at rest before the first frame is before the loop's start, so a block from either,
+further off, begins inside the loop ([a block's walk](#a-blocks-walk)), as a block from any
+place past a loop's far end does. A loop's end is never past the track's ([Terms](#terms)),
+so there is no loop a walk leaves the track by.
 
 ### The spans
 
@@ -197,7 +204,7 @@ its test.
 |---|---|
 | `dsp/window.zig` | the Bessel function against a table's values; a Kaiser window is 1 at its centre, falls to its edge and is the same both ways |
 | `dsp/kernel.zig` | the table is 1 at its centre and 0 on every other whole frame; the reach at steps of 1, 2, 48,000 over 44,100, 4 and past the limit; a place on a frame gives that frame; a level passes within 0.0002 at any place between frames and any stretch; frames the source does not hold are silence |
-| `sinc/position.zig` | a position as one number; the wrap both ways, further past than a loop is long; a walk forwards, in reverse, round a loop, off either end, each step given as it is taken; a step's line, exact at both ends; a walk outside a held loop that turns round stays outside for the block, and the next block begins inside; the rule of the two ends; no wrap-round at the top of 32 bits of frames, a loop that ends there wraps, and no sum passes what a number holds |
+| `sinc/position.zig` | a position as one number; the wrap both ways, further past than a loop is long; a walk forwards, in reverse, round a loop, off either end, each step given as it is taken; a step's line, exact at both ends; a walk outside a held loop that turns round stays outside for the block, and the next block begins inside; the rule of the two ends; a loop with no frame or an end past the track's is none; a line between steps past what it is made between; no wrap-round at the top of 32 bits of frames, a loop that ends there wraps, and no sum passes what a number holds |
 | `sinc/reach.zig` | one span with no seam to go round; cut to the track; two spans across a seam, both ways; a loop shorter than the block's travel; a step that moves: slowing to rest, turning round, a hand turning on a long loop's seam; the review's three walks begun outside a loop; 4,000 walks at nine speeds with a step that moves in half of them, loops short, about a block's travel and long, each begun within two blocks' travel of an end of its loop, inside or out: every place under one of the two spans and neither span over its bound (against the walk as first built, it fails); a block from past an end; a seam at the top of 32 bits of frames, and steps as far as a number holds |
 | `sinc/resample.zig` | a step of 1 gives the track's frames, forwards and in reverse, reading the block's own frames and no other; a block that reads nothing walks as one that reads; a loop plays round; either end ends the block, on its last step too; at rest past an end a block further off makes nothing and a block back plays from the nearest frame; a step of 0; a step past the greatest is held; a block cut into two calls is the same block; over 1,500 blocks of noise at fifteen speeds with five kinds of loop, some begun past an end, one in three with a step that moves to another speed, turns round or comes to rest, a source holding only the spans gives the same block as one holding the whole track, and the walk is the rule worked in wide whole numbers; 75 runs of 32 frames against the kernel's own formula worked directly, and seven blocks whose step moves, each frame at its own place; tones |
 
@@ -209,7 +216,13 @@ all four are fixed and tested here. The second (2026-11-23, 21.8 million small c
 400,000 random blocks, a step that moves) held the walk and the line to its model in every
 case, and found that a block could need three stretches (above), a sum past 64 bits in the
 wrap of a walk outside its loop, and the line's words and its arithmetic apart; all three
-are fixed and tested here, the first two by the one change of rule.
+are fixed and tested here, the first two by the one change of rule. A third (2026-11-23,
+about 160 million walks a seed over three seeds, its files kept) found no fault in that fix,
+and four things beside it: a walk begun before a loop that reached past its track's end
+ended with its position left inside the track; the ends' words did not say what a held
+loop does at them; and a line's rise too great for a step was cut short. A loop is now of
+its track or is none, the words say what the code does, and a line's steps are held where
+it is made.
 
 What the tone tests hold the proposed kernel to, and what was read on the development
 machine when they were written (2026-11-22), levels against the source's tone:
