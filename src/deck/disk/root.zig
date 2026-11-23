@@ -5,12 +5,20 @@
 //!   drive   what a block device in a socket holds, by its first sector
 //!   volume  a drive's life in one socket: found, checked, mounted, pulled, ejected
 //!   Mounter the helper thread: a drive mounted and unmounted, off the disk thread
+//!   lane    what the disk thread says of the track a lane holds, and which lane is a deck's
+//!   request what the disk thread is asked, and the ring it is asked on
 pub const drive = @import("drive.zig");
 pub const volume = @import("volume.zig");
 pub const Mounter = @import("Mounter.zig");
+pub const lane = @import("lane.zig");
+pub const request = @import("request.zig");
+
+pub const Request = request.Request;
 
 test {
     _ = drive;
     _ = volume;
     _ = Mounter;
+    _ = lane;
+    _ = request;
 }

@@ -108,7 +108,11 @@ pub const specs = [_]Spec{
     .{ .name = "board", .kind = .pure, .area = .board, .budget_s = 2, .root = .{ .module = .board } },
     // the drawing library: of the deck's area, since the deck's screen is what it is for here
     .{ .name = "draw", .kind = .pure, .area = .deck, .budget_s = 2, .root = .{ .module = .draw } },
-    .{ .name = "deck", .kind = .pure, .area = .deck, .budget_s = 15, .root = .{ .module = .deck } },
+    // every pure test of the deck's library: about 4 s on a quiet host when the budget was
+    // 15, and it met 15 three times on 2026-11-23 with the host's load at 15 to 27 and its
+    // tests grown (the sinc walks, the arena, the scene). 30 until it is split by directory,
+    // which is the cure when it grows again: a larger budget is not
+    .{ .name = "deck", .kind = .pure, .area = .deck, .budget_s = 30, .root = .{ .module = .deck } },
     .{ .name = "supervisor", .kind = .pure, .area = .supervisor, .budget_s = 2, .root = .{ .module = .supervisor } },
     // the charting probe's lines (src/probes/links-chart/): of the links' area, whose replies it says
     .{ .name = "links-chart", .kind = .pure, .area = .links, .budget_s = 2, .root = .{ .module = .links_chart } },

@@ -1,0 +1,109 @@
+//! A lane as every other thread hears of it: what the disk thread says of the track a lane
+//! holds, and which lane is which deck's. The disk thread publishes one of these a lane
+//! and writes nothing else for another thread to read of a load; there is no answer and no
+//! queue of them (docs/components/deck/notes/files-plan.md, A lane's life, and its seams
+//! with a deck's thread). How a lane comes to each state is the loader's, which is not
+//! here yet.
+const std = @import("std");
+const board = @import("board");
+const core = @import("zlktr_core");
+const config = @import("../config.zig");
+const arena = @import("../arena/root.zig");
+
+/// A track's name for the screen: its file's name, cut to what is kept.
+pub const Name = struct {
+    /// A choice: the bytes of a name that are kept. The screen's line shows fewer.
+    pub const max = 64;
+
+    bytes: [max]u8 = undefined,
+    len: u8 = 0,
+
+    /// The name, whole when it fits; cut at the end of a character when it does not, so
+    /// that what is kept is never part of one.
+    pub fn of(text: []const u8) Name {
+        var keep = @min(text.len, max);
+        // a byte that continues a character is not where a name is cut
+        if (keep < text.len) while (keep > 0 and text[keep] & 0xC0 == 0x80) : (keep -= 1) {};
+        var name: Name = .{ .len = @intCast(keep) };
+        @memcpy(name.bytes[0..keep], text[0..keep]);
+        return name;
+    }
+
+    pub fn slice(name: *const Name) []const u8 {
+        return name.bytes[0..name.len];
+    }
+};
+
+/// A track a lane holds, as a deck is given it.
+pub const Track = struct {
+    /// The number of the request this answers: the asker's own.
+    request: u32,
+    /// The handle a deck reads the arena by (the arena's spec, A load's handle).
+    loaded: arena.Loaded,
+    /// Its length in the arena's frames: at 44,100 Hz, after conversion.
+    frames: u32,
+    name: Name,
+};
+
+pub const Said = union(enum) {
+    /// Nothing is loaded and nothing is asked.
+    empty,
+    /// A load is under way: the file is being opened, its header read, its first pages
+    /// made. Nothing can be played yet.
+    loading: struct { request: u32 },
+    /// The track can be played, and jumped in, at once.
+    ready: Track,
+    /// As `ready`, and its volume has left: what is resident still reads, and nothing more
+    /// is read.
+    gone: Track,
+    /// The load was not made, and nothing changed.
+    refused: struct { request: u32, why: core.Refusal },
+};
+
+/// The arena's lane of a deck's stem: a deck's lanes lie together, its stems in order.
+/// With one stem a deck it is the deck's own number.
+pub fn of(deck: board.Deck, stem: u8) u8 {
+    std.debug.assert(stem < config.deck.stems);
+    return @as(u8, @backingInt(deck)) * config.deck.stems + stem;
+}
+
+const testing = std.testing;
+
+test "a name that fits is whole; one that does not is cut at the end of a character" {
+    try testing.expectEqualStrings("tone.wav", Name.of("tone.wav").slice());
+    try testing.expectEqualStrings("", Name.of("").slice());
+    const exact: [Name.max]u8 = @splat('a');
+    try testing.expectEqual(@as(usize, Name.max), Name.of(&exact).slice().len);
+    const longer: [Name.max + 9]u8 = @splat('a');
+    try testing.expectEqual(@as(usize, Name.max), Name.of(&longer).slice().len);
+    // 63 letters and then a character of two bytes: the character does not fit whole, so
+    // the name ends before it
+    const one_short: [Name.max - 1]u8 = @splat('a');
+    const split = one_short ++ "\u{00e9}tail";
+    const cut = Name.of(split);
+    try testing.expectEqual(@as(usize, Name.max - 1), cut.slice().len);
+    try testing.expect(std.unicode.utf8ValidateSlice(cut.slice()));
+    // and one that ends exactly at the limit is kept
+    const two_short: [Name.max - 2]u8 = @splat('a');
+    const fits = two_short ++ "\u{00e9}tail";
+    try testing.expectEqual(@as(usize, Name.max), Name.of(fits).slice().len);
+}
+
+test "a deck's lanes lie together, and every lane is one deck's stem" {
+    try testing.expectEqual(@as(u8, 0), of(.left, 0));
+    try testing.expectEqual(@as(u8, config.deck.stems), of(.right, 0));
+    // every lane of the arena is reached, once
+    var seen: [arena.Deck.lanes]bool = @splat(false);
+    for (std.enums.values(board.Deck)) |deck| {
+        for (0..config.deck.stems) |stem| {
+            const lane = of(deck, @intCast(stem));
+            try testing.expect(!seen[lane]);
+            seen[lane] = true;
+        }
+    }
+    for (seen) |was| try testing.expect(was);
+}
+
+test "what a lane says is small enough to copy whole at every look" {
+    try testing.expect(@sizeOf(Said) <= 96);
+}
