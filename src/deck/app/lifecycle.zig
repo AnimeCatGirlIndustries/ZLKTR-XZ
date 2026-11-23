@@ -43,13 +43,14 @@ pub const Exit = enum(u8) {
     /// It was told to stop, and did.
     stopped = 0,
     /// The kernel refused what every kernel of ours gives: the signals as a descriptor, the
-    /// program's memory locked or its arena mapped, the control surface's links.
+    /// program's memory locked or its arena mapped, the control surface's links; or the
+    /// controls thread ended by itself.
     internal = 1,
     /// A deck's thread is not in place, or ended by itself: its device could not be had,
     /// or said what the thread cannot go on from.
     audio = 4,
     /// A ring the program waits in could not be set up, or its wait failed: this thread's,
-    /// or another thread's at its start, as in xzii.
+    /// or another thread's at its start, as in xzii; or the disk thread ended by itself.
     event_ring = 7,
 };
 
@@ -206,6 +207,17 @@ pub fn run() Exit {
             // the beat, at the start and then each time its timer has run out, while the
             // decks go on: a deck that has said nothing new since the last beat has hung,
             // and the supervisor is to see the beat stop
+            // a thread of the program's that has ended by itself ends the program, with the
+            // status its start would have had, so that the supervisor starts it again whole
+            // rather than it playing on without a part of itself
+            if (disk.thread.current() != .in_place) {
+                log.err("the disk thread has ended by itself", .{});
+                return .event_ring;
+            }
+            if (controls.thread.current() != .in_place) {
+                log.err("the controls thread has ended by itself", .{});
+                return .internal;
+            }
             var going = true;
             for (std.enums.values(board.Deck), &decks, &decks_shared, &reports, &counts) |which, *d, *of_deck, *said, *counted| {
                 if (d.thread.current() != .in_place) {
