@@ -82,7 +82,9 @@ to the decks' reports so that it is the watchdog's (the plan, the start and stop
 
 `engine.report.Counts`, published when one has moved: each cut by its kind, blocks moved
 onto a whole frame, held steps, blocks and frames not resident, clipped samples,
-underruns, suspensions, blocks with no room, turns over budget and the longest turn.
+underruns, suspensions, blocks with no room, turns over budget, the longest turn, and the
+turns made with their time all told (a mean). The counts move every turn; the program's line
+for a deck is said only when a count of trouble or the longest turn has moved.
 
 ### In the program
 

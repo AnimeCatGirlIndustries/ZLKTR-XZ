@@ -197,6 +197,8 @@ pub fn Of(comptime A: type) type {
                 // 8: what the turn cost
                 const us: u32 = @intCast(@min((os.sys.monotonicNs() - woke) / std.time.ns_per_us, std.math.maxInt(u32)));
                 counts.turn_us_most = @max(counts.turn_us_most, us);
+                counts.turns +%= 1;
+                counts.turn_us_total +%= us;
                 counts.over_budget +%= @intFromBool(us > config.audio.turn_budget_us);
                 if (!std.meta.eql(counts, published)) {
                     self.shared.counts.publish(&counts);
