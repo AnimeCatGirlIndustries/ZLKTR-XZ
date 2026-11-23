@@ -7,7 +7,8 @@
 //!   it stops when told: at SIGTERM it ends with status 0, as the deck program does
 //!
 //! With `/standin.stall` in the root it beats for two seconds and then goes on running
-//! without a beat: a program that has hung.
+//! without a beat: a program that has hung. With `/standin.slow` it takes a second to end
+//! after it is told to stop: a program with something to put away.
 const std = @import("std");
 const os = @import("os");
 
@@ -15,6 +16,7 @@ const linux = std.os.linux;
 
 const beat_ms = 500;
 const stall_after_ms = 2000;
+const slow_stop_ms = 1000;
 
 fn say(comptime text: []const u8) void {
     _ = os.sys.write(1, "standin: " ++ text ++ "\n");
@@ -22,6 +24,7 @@ fn say(comptime text: []const u8) void {
 
 pub fn main() u8 {
     const stalls = !os.sys.failed(linux.faccessat(linux.AT.FDCWD, "/standin.stall", linux.F_OK, 0));
+    const slow = !os.sys.failed(linux.faccessat(linux.AT.FDCWD, "/standin.slow", linux.F_OK, 0));
     const told = os.signals.open(&.{.TERM}) catch return 1;
     say("started");
     var ran_ms: u32 = 0;
@@ -29,6 +32,10 @@ pub fn main() u8 {
     while (true) {
         if (os.signals.next(told)) |_| {
             say("told to stop");
+            if (slow) {
+                const putting_away: linux.timespec = .{ .sec = slow_stop_ms / 1000, .nsec = (slow_stop_ms % 1000) * std.time.ns_per_ms };
+                _ = linux.nanosleep(&putting_away, null);
+            }
             return 0;
         }
         if (!stalls or ran_ms < stall_after_ms) {
