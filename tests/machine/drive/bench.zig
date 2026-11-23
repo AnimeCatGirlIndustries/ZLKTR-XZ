@@ -130,11 +130,17 @@ pub const Running = struct {
     }
 
     pub fn begin(self: *Running) !void {
+        return self.beginWith(null);
+    }
+
+    /// Started with the decks' threads' own reports, as the program's start joins them,
+    /// when there are decks' threads; with the case's own otherwise.
+    pub fn beginWith(self: *Running, decks: ?*[board.decks]deck.threads.deck.Shared) !void {
         if (pages == null) pages = os.sys.mapAnonymous(deck.arena.Deck.memory_bytes).?;
         tracks.init(pages.?);
         try self.shared.init();
         self.reports = @splat(.{});
-        for (&self.shared.report, &self.reports) |*where, *report| where.* = report;
+        for (&self.shared.report, &self.reports, 0..) |*where, *report, d| where.* = if (decks) |of| &of[d].report else report;
         self.disk.init(&self.shared, &tracks);
         try self.disk.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.disk.thread.awaitInPlace(5 * std.time.ns_per_s));
