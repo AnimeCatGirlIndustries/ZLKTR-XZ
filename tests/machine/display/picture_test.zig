@@ -154,6 +154,30 @@ test "a picture of each thing a list asks for holds what the list says" {
     for ([_][2]u16{ .{ 119, 360 }, .{ 680, 360 }, .{ 400, 359 }, .{ 400, 361 } }) |at| far.pixel(at[0], at[1], rgb[black]);
     try step.caughtUp();
 
+    // a part of a cover. What it leaves is the core's own rounding, as the emulator's session
+    // gave it from its model, fitted to the unit on xzii's probe cases: the shaded source
+    // is the ink's byte and the cover, and the blend is (s * a + d * (255 - a) + 127) / 255
+    // a channel, in whole numbers. These pixels are that formula's, not measured on the unit.
+    list.reset();
+    list.fill(screen, black, whole);
+    // a line a quarter of the way from row 300 to row 301: three quarters of its cover in
+    // 300 (191), a quarter in 301 (64), in green over black
+    list.line(120, 560, 300 * 256 + 64, green, whole);
+    // red at half its cover over white: red stays whole, green and blue halve
+    list.fill(.{ .x = 100, .y = 400, .w = 50, .h = 50 }, white, whole);
+    list.fill(.{ .x = 100, .y = 400, .w = 50, .h = 50 }, red, 128);
+    try pictureOf(&display, &list, &.{});
+    // (255 * 191 + 127) / 255 = 191; (255 * 64 + 127) / 255 = 64
+    far.pixel(400, 300, 0x00BF00);
+    far.pixel(400, 301, 0x004000);
+    far.pixel(400, 299, rgb[black]);
+    far.pixel(400, 302, rgb[black]);
+    // red: (255 * 128 + 255 * 127 + 127) / 255 = 255; green and blue: (255 * 127 + 127) / 255 = 127
+    far.pixel(125, 425, 0xFF7F7F);
+    far.pixel(149, 449, 0xFF7F7F);
+    far.pixel(150, 449, rgb[black]);
+    try step.caughtUp();
+
     // a whole track down a strip of 20 by 8, a column a row: each row's bar as wide as its
     // peak about the strip's middle, at its cover; the rows past those made, a faint band
     list.reset();
