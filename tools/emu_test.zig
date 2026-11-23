@@ -27,9 +27,10 @@
 //! the holders as the lease names them and how long it will wait, and says again when it has
 //! its place.
 //!
-//! Each start has a run directory of its own, made in `--runs`: the machine's sockets, its
-//! console's log, and the chip's cells while it runs. A pass removes it, and so does a start
-//! that got no place of the lease, which had no machine; any other failure keeps it.
+//! Each start has a run directory of its own, made in `--runs`: the machine's sockets and its
+//! console's log. A pass removes it, and so does a start that got no place of the lease,
+//! which had no machine; any other failure keeps it. The machine is given no NAND image: the
+//! emulator then gives it a blank chip in memory, and nothing run here reads or writes one.
 //!
 //! Every start has this program at the far end of each of the machine's five microcontroller
 //! links (the run directory's sockets `power`, `panel`, `mixer`, `jog-l`, `jog-r`), standing
@@ -90,11 +91,6 @@ const links = board.links;
 const variant = "utility";
 const kernel_file = "zImage";
 const tree_file = "imx6q-xdj-xz-emu.dtb";
-
-/// The emulator's NAND chip: 2048 blocks of 64 pages, each 2048 data and 64 spare bytes. A
-/// blank chip is all ones; the tests do not touch it, but the machine is not started
-/// without its cells.
-const nand_bytes = 2048 * 64 * (2048 + 64);
 
 /// What tests/emulator/init.zig begins each of its lines with.
 const mark = "zlktr-test: ";
@@ -341,17 +337,14 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     }
     try cwd.createDirPath(io, run_dir);
     const console_path = try std.fs.path.join(arena, &.{ run_dir, "console.log" });
-    const nand_path = try std.fs.path.join(arena, &.{ run_dir, "nand.img" });
     const machine_log = try std.fs.path.join(arena, &.{ run_dir, "machine.log" });
     // what is left behind, once the machine is stopped (the deferred steps below run before
     // these): a run that passed leaves nothing, and neither does one refused its place, whose
     // one log is in what this program says; one that failed keeps its directory for its
-    // console's log, without the chip's cells, a quarter of a gibibyte that hold nothing
+    // console's log
     var passed = false;
     var refused = false;
     defer if (passed or refused) cwd.deleteTree(io, run_dir) catch {};
-    try blankNand(io, nand_path);
-    defer cwd.deleteFile(io, nand_path) catch {};
 
     // the machine: what it and the lease's command say goes to a file, read if it fails
     const log = try cwd.createFile(io, machine_log, .{});
@@ -365,7 +358,6 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             "--kernel",  try std.fs.path.join(arena, &.{ kernel_dir, kernel_file }),
             "--dtb",     try std.fs.path.join(arena, &.{ kernel_dir, tree_file }),
             "--initrd",  args.initramfs,
-            "--nand",    nand_path,
             "--wait",    wait_text,
         },
         .stdin = .ignore,
@@ -934,19 +926,6 @@ fn manifestCommit(arena: std.mem.Allocator, io: Io, variant_dir: []const u8) ![]
     const Manifest = struct { source: struct { commit: []const u8 } };
     const manifest = std.json.parseFromSliceLeaky(Manifest, arena, text, .{ .ignore_unknown_fields = true }) catch return error.KernelManifest;
     return manifest.source.commit;
-}
-
-/// A blank chip: every cell one.
-fn blankNand(io: Io, path: []const u8) !void {
-    const file = try Io.Dir.cwd().createFile(io, path, .{});
-    defer file.close(io);
-    const ones: [1024 * 1024]u8 = @splat(0xff);
-    var written: u64 = 0;
-    while (written < nand_bytes) {
-        const part = @min(ones.len, nand_bytes - written);
-        try file.writeStreamingAll(io, ones[0..part]);
-        written += part;
-    }
 }
 
 /// The emulator build the machine ran on, as its machine.json names it: the emulator
