@@ -14,13 +14,14 @@
 //!   4  the two decks' threads, each waited for until its device is prepared
 //!   5  the controls thread, which is handed each deck's ring and report and the disk
 //!      thread's requests and lanes
+//!   6  the draw thread, which is handed each deck's report and the disk thread's lanes:
+//!      last, so that its first frame, on the panel before it is in place, is of decks
+//!      that are in place
 //!
 //! The stop, in order: both decks asked to stop, which fade and say they are done; the
 //! controls thread, which waits for that, takes the outputs down and ends; the decks waited
-//! for; the disk thread, its drives let go.
-//!
-//! There is no display yet: it moves in with what draws it, and takes its place between
-//! the start and the stop here.
+//! for; the draw thread, whose frames go on through the decks' fade; the disk thread, its
+//! drives let go.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -30,14 +31,15 @@ const engine = @import("../engine/root.zig");
 const Disk = @import("../threads/Disk.zig");
 const Controls = @import("../threads/Controls.zig");
 const deck_thread = @import("../threads/deck.zig");
+const Draw = @import("../threads/Draw.zig");
 
 const linux = std.os.linux;
 const log = std.log.scoped(.deck);
 
 /// The program's exit status: 0 for a requested stop, otherwise the class of what failed.
 /// The supervisor reads it. The numbers are published and are xzii's
-/// (deck/runtime/Runtime.zig:58-68), where the whole list is: usage 2, display 3 and
-/// stop_incomplete 8 are not here because nothing in this program can end with them yet.
+/// (deck/runtime/Runtime.zig:58-68), where the whole list is: usage 2 and stop_incomplete 8
+/// are not here because nothing in this program can end with them yet.
 /// Each comes back with its number when its cause does; none is ever given another.
 pub const Exit = enum(u8) {
     /// It was told to stop, and did.
@@ -46,6 +48,9 @@ pub const Exit = enum(u8) {
     /// program's memory locked or its arena mapped, the control surface's links; or the
     /// controls thread ended by itself.
     internal = 1,
+    /// The display could not be had or its first frame shown, or it showed nothing for a
+    /// run of periods (`config.display.late_limit`): the draw thread ended by itself.
+    display = 3,
     /// A deck's thread is not in place, or ended by itself: its device could not be had,
     /// or said what the thread cannot go on from.
     audio = 4,
@@ -55,7 +60,8 @@ pub const Exit = enum(u8) {
 };
 
 /// How long a thread may take to be in place: the disk thread; a deck's, its device found,
-/// opened and prepared; the controls', its links opened.
+/// opened and prepared; the controls', its links opened; the draw thread's, its display had
+/// and its first frame shown.
 const in_place_ns = 5 * std.time.ns_per_s;
 
 /// A deck's thread over the deck's arena.
@@ -70,6 +76,8 @@ var decks_shared: [board.decks]deck_thread.Shared = @splat(.{});
 var decks: [board.decks]Deck = undefined;
 var controls_shared: Controls.Shared = undefined;
 var controls: Controls = undefined;
+var draw_shared: Draw.Shared = .{};
+var drawing: Draw = undefined;
 
 /// The signals that tell the program to stop: the supervisor's (TERM), and a terminal's
 /// (INT) when it is run by hand.
@@ -147,10 +155,13 @@ pub fn run() Exit {
     // waited for
     var decks_started: usize = 0;
     var controls_started = false;
+    var draw_started = false;
     defer {
         for (decks[0..decks_started]) |*d| d.thread.askToStop();
         if (controls_started) controls.stop();
         for (decks[0..decks_started]) |*d| d.thread.join();
+        // after the decks' fade, which it has drawn
+        if (draw_started) drawing.stop();
     }
 
     // the decks' threads: each on the audio core, each with its own device
@@ -184,6 +195,23 @@ pub fn run() Exit {
         .ended, .late => {
             log.err("the controls thread is not in place", .{});
             return .internal;
+        },
+    }
+
+    // the draw thread: what makes the screen from what the decks and the disk thread say
+    var draw_decks: [board.decks]Draw.Deck = undefined;
+    for (&draw_decks, &decks_shared) |*of, *of_deck| of.* = .{ .report = &of_deck.report };
+    drawing.init(&draw_shared, draw_decks, .{ .lanes = &shared.lane });
+    drawing.start() catch |e| {
+        log.err("the draw thread cannot be started ({t})", .{e});
+        return .display;
+    };
+    draw_started = true;
+    switch (drawing.thread.awaitInPlace(in_place_ns)) {
+        .in_place => {},
+        .ended, .late => {
+            log.err("the draw thread is not in place: no display", .{});
+            return .display;
         },
     }
 
@@ -229,6 +257,11 @@ pub fn run() Exit {
                 said.* = now;
                 sayCounts(which, of_deck, counted);
             }
+            // the display gone is the program's end, as a deck gone is
+            if (drawing.thread.current() != .in_place) {
+                log.err("the draw thread has ended by itself: no display", .{});
+                return .display;
+            }
             if (going or first) os.heartbeat.touch() else log.warn("a deck has said nothing for a beat: no beat", .{});
             first = false;
             const timer = io.get_sqe() catch return .event_ring;
@@ -266,6 +299,7 @@ fn sayCounts(which: board.Deck, of_deck: *deck_thread.Shared, counted: *u32) voi
 test "the published statuses keep their numbers" {
     try std.testing.expectEqual(@as(u8, 0), @backingInt(Exit.stopped));
     try std.testing.expectEqual(@as(u8, 1), @backingInt(Exit.internal));
+    try std.testing.expectEqual(@as(u8, 3), @backingInt(Exit.display));
     try std.testing.expectEqual(@as(u8, 4), @backingInt(Exit.audio));
     try std.testing.expectEqual(@as(u8, 7), @backingInt(Exit.event_ring));
 }
