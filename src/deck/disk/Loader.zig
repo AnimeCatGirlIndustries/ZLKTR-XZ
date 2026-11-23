@@ -368,7 +368,7 @@ fn refuse(self: *Loader, l: u8, why: core.Refusal) void {
 }
 
 /// A page's bytes have been read: the file's frames out of them, the page made of those,
-/// its part of the overview taken, and the page published.
+/// the page published, then its part of the overview and the rows taken.
 fn make(self: *Loader, l: u8, got: u32) void {
     const lane = &self.lane[l];
     const fill = lane.fill orelse return;
@@ -381,9 +381,10 @@ fn make(self: *Loader, l: u8, got: u32) void {
     lane.clipped +|= made.clipped;
     const here = @min(page_frames, lane.frames - fill.ticket.track_page * page_frames);
     arena_module.sample.load(self.pcm[0..here], page, 0);
+    // the page first: whoever reads the overview or the rows finished finds its frames
+    _ = self.arena.publish(fill.ticket);
     if (lane.overview.page(fill.ticket.track_page, self.pcm[0..here])) self.overviews[l].publish(&lane.overview.view);
     if (lane.rows.page(fill.ticket.track_page, self.pcm[0..here])) lane.rows_changed = true;
-    _ = self.arena.publish(fill.ticket);
     lane.failures = 0;
     lane.read_bytes += got;
     if (lane.state == .filling) {

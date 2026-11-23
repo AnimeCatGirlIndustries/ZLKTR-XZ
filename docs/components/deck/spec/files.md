@@ -252,9 +252,12 @@ has changed but what it says.
 
 A page is made in one pass (`make`): the bytes read are the file's frames a page needs
 (`convert.needs`, `wav.Info.bytesOf`), read into the lane's chunk and never into the page;
-unpacked (`wav.unpack`); made into the page the arena gave (`convert.make`); the page's
-frames taken for the overview (`sample.load`, `Builder.page`), which is published when
-more columns are finished from the start; then the page is published. A page whose frames
+unpacked (`wav.unpack`); made into the page the arena gave (`convert.make`); its frames
+read back (`sample.load`); the page published; then its part of the overview and the
+detail rows taken (`Builder.page`), the overview published when more columns are finished
+from the start. The page goes first, so whoever sees a column or a row finished finds
+the page's frames: the other way round, a reader of an overview just finished could find
+its last page not yet resident (seen once on the emulator, 2026-11-23). A page whose frames
 the file does not hold, having ended short of its header's word, is silence there.
 
 Which page is next: the first not resident from the playhead's page to the track's end,
