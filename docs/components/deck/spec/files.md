@@ -183,6 +183,36 @@ nothing else; loading a track is the next piece.
 What another thread reaches is `Disk.Shared`, placed once by the program: each socket's
 drive as an `rt.Published(volume.State)`, read with one attempt, and the wake.
 
+### What a lane says, and what the thread is asked
+
+Types only, so far: the loader that brings a lane to each state, and the thread's taking of
+requests, are the next piece.
+
+`src/deck/disk/lane.zig`. `Said` is what the disk thread publishes of the track a lane
+holds, one `rt.Published` a lane, and all any other thread hears of a load:
+
+| Case | Is | Carries |
+|---|---|---|
+| `empty` | nothing loaded, nothing asked | |
+| `loading` | a load under way; nothing can be played | the request's number |
+| `ready` | the track can be played and jumped in at once | the request's number; its `arena.Loaded`, the handle a deck reads by; its length in the arena's frames; its name |
+| `gone` | as `ready`, its volume left: what is resident still reads | the same |
+| `refused` | the load was not made; nothing changed | the request's number; why, as zlktr-core's `Refusal` |
+
+A name is the file's, kept to 64 bytes and cut at the end of a character. `lane.of(deck,
+stem)` is which lane is a deck's stem: the deck's number times the stems a deck, and the
+stem; the one place the rule is written.
+
+`src/deck/disk/request.zig`. `Request`, at most 16 bytes, on a ring of eight the controls
+thread alone pushes to, the thread's wake after it:
+
+| Request | Asks |
+|---|---|
+| `load { deck, request }` | a track loaded into the deck's lane; `request` is the asker's number and comes back in the lane's state. Until there is a browser the track is the first file in the drive's root directory, in the order of the names' bytes, that the loader takes; with a drive in each socket, the lower socket's. A lane that holds a track lets it go first |
+| `unload { deck }` | the lane lets its track go |
+
+The disk thread loads nothing unasked.
+
 ## Limits and budgets
 
 The table of flights, the files' table and a `Statx` an op in flight are inside the
