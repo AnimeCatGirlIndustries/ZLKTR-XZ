@@ -49,14 +49,15 @@ pub const touch = struct {
 };
 
 /// The windowed-sinc engine's kernel and its bounds (src/deck/dsp/kernel.zig,
-/// src/deck/sinc/). Choices, and **every one a proposal**: the numbers of
-/// docs/components/deck/notes/sinc-plan.md (The numbers), each waiting on the owner's
-/// decision named beside it. What each gives was computed from the kernel's own transform,
+/// src/deck/sinc/). Choices, and **none of them settled**: the numbers of
+/// docs/components/deck/notes/sinc-plan.md (The numbers), each with its standing and the
+/// owner's decision it waits on. What each gives was computed from the kernel's own transform,
 /// not measured on the unit.
 pub const sinc = struct {
     /// Source frames the kernel reads at a step up to 1, half on each side of the position:
     /// the level is whole to 19.5 kHz and what is below 18.6 kHz has no image above the stop
-    /// band. Proposed; waits on S1 (heard on the unit against 64).
+    /// band. The number to build on (S1; Colin, 2026-11-22: "32 is probable also fine"),
+    /// not yet heard on the unit.
     pub const taps = 32;
 
     /// How far down the kernel's window puts the stop band, in decibels. Proposed; waits on S1.

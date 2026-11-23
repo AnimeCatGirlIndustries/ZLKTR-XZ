@@ -158,24 +158,45 @@ test "a held loop plays round: the frame after its last is its first, and in rev
 test "either end of the track ends the block: what is left of it is silence" {
     const track = ramp(20);
     var out: [8][2]f32 = undefined;
-    // forwards: frames 15 to 19, then nothing
+    // forwards: frames 15 to 19, then nothing; the position rests past the last frame
     var r = try render(&out, &track, .{ .frame = 15 }, unit, null);
     try testing.expectEqual(Result{ .at = .{ .frame = 20 }, .made = 5, .ended = true }, r);
     try testing.expectEqual([2]f32{ 19, -19 }, out[4]);
     for (out[5..]) |f| try testing.expectEqual([2]f32{ 0, 0 }, f);
-    // in reverse: frames 2, 1, 0
+    // in reverse: frames 2, 1, 0; the position rests before the first frame
     r = try render(&out, &track, .{ .frame = 2 }, -unit, null);
-    try testing.expectEqual(Result{ .at = .{ .frame = 0 }, .made = 3, .ended = true }, r);
+    try testing.expectEqual(Result{ .at = Position.before_start, .made = 3, .ended = true }, r);
     try testing.expectEqual([2]f32{ 0, 0 }, out[2]);
     for (out[3..]) |f| try testing.expectEqual([2]f32{ 0, 0 }, f);
     // the end reached on the block's last step: every frame made, and it is said
     r = try render(&out, &track, .{ .frame = 12 }, unit, null);
     try testing.expectEqual(Result{ .at = .{ .frame = 20 }, .made = 8, .ended = true }, r);
     r = try render(&out, &track, .{ .frame = 7 }, -unit, null);
-    try testing.expectEqual(Result{ .at = .{ .frame = 0 }, .made = 8, .ended = true }, r);
-    // a block that begins past the end makes nothing
-    r = try render(&out, &track, .{ .frame = 20 }, unit, null);
-    try testing.expectEqual(Result{ .at = .{ .frame = 20 }, .made = 0, .ended = true }, r);
+    try testing.expectEqual(Result{ .at = Position.before_start, .made = 8, .ended = true }, r);
+}
+
+test "at rest past an end, a block further off makes nothing, every time; a block back plays from the nearest frame" {
+    const track = ramp(20);
+    var out: [4][2]f32 = undefined;
+    const past: Position = .{ .frame = 20 };
+    // past the last frame
+    for (0..3) |_| {
+        const r = try render(&out, &track, past, unit, null);
+        try testing.expectEqual(Result{ .at = past, .made = 0, .ended = true }, r);
+        for (out) |f| try testing.expectEqual([2]f32{ 0, 0 }, f);
+    }
+    var r = try render(&out, &track, past, -unit, null);
+    try testing.expectEqual(Result{ .at = .{ .frame = 15 }, .made = 4, .ended = false }, r);
+    try testing.expectEqual([4]f32{ 19, 18, 17, 16 }, .{ out[0][0], out[1][0], out[2][0], out[3][0] });
+    // before the first frame
+    for (0..3) |_| {
+        r = try render(&out, &track, Position.before_start, -unit, null);
+        try testing.expectEqual(Result{ .at = Position.before_start, .made = 0, .ended = true }, r);
+        for (out) |f| try testing.expectEqual([2]f32{ 0, 0 }, f);
+    }
+    r = try render(&out, &track, Position.before_start, unit, null);
+    try testing.expectEqual(Result{ .at = .{ .frame = 4 }, .made = 4, .ended = false }, r);
+    try testing.expectEqual([4]f32{ 0, 1, 2, 3 }, .{ out[0][0], out[1][0], out[2][0], out[3][0] });
 }
 
 test "a step of 0 stays where it is" {
@@ -248,11 +269,11 @@ fn direct(track: []const [2]f32, at: f64, by: f64) [2]f64 {
 
 const speeds = [_]f64{ 1, -1, 0.03, 0.5, -0.71, 0.999, 1.0884, 1.5, -2, 2.177, 3.3, 4, -5.5, 8, -8 };
 
-/// The place after `at` on a walk by `step` round `loop`, or null past either end of a
-/// track of `frames`: the rule as it is written, in whole numbers wide enough to go below
-/// nothing. `first` is the walk's first place, which is not stepped to.
-fn walked(at: i128, step: Step, loop: ?Loop, frames: u32, first: bool) ?i128 {
-    var place = if (first) at else at + step;
+/// A place on a walk by `step` round `loop`, settled: wrapped if it is past the loop's far
+/// end, and null when it is outside a track of `frames`. The rule as it is written, in
+/// whole numbers wide enough to go below nothing.
+fn settled(at: i128, step: Step, loop: ?Loop, frames: u32) ?i128 {
+    var place = at;
     if (loop) |l| {
         const low = @as(i128, l.in) << 32;
         const high = @as(i128, l.out) << 32;
@@ -260,6 +281,16 @@ fn walked(at: i128, step: Step, loop: ?Loop, frames: u32, first: bool) ?i128 {
         if (step < 0 and place < low) place = high - 1 - @mod(low - place - 1, high - low);
     }
     return if (place < 0 or place >= @as(i128, frames) << 32) null else place;
+}
+
+/// The walk's first place: a position at rest past an end begins on the track's nearest
+/// frame when the walk moves back into it.
+fn firstPlace(at: Position, step: Step, loop: ?Loop, frames: u32) ?i128 {
+    var place: i128 = if (std.meta.eql(at, Position.before_start)) -1 else at.fixed();
+    const end = @as(i128, frames) << 32;
+    if (step > 0 and place < 0) place = 0;
+    if (step < 0 and place >= end) place = end - (1 << 32);
+    return settled(place, step, loop, frames);
 }
 
 /// No loop; a long one; one shorter than a block's travel; one at the track's start; one
@@ -286,7 +317,12 @@ test "the spans a block names hold every frame it reads: any step, any place, an
     const everything: Source = .{ .spans = .{ .before = .{ .first = 0, .count = frames }, .after = .{ .first = 0, .count = frames } }, .before = &track, .after = &track };
     for (0..1500) |case| {
         const step = stepOf(speeds[case % speeds.len]);
-        const at: Position = .{ .frame = r.uintLessThan(u32, frames), .part = if (case % 7 == 0) 0 else r.int(u32) };
+        // a place in the track, on a frame or between two; now and then one past an end
+        const at: Position = switch (case % 23) {
+            0 => Position.before_start,
+            1 => .{ .frame = frames + r.uintLessThan(u32, 3), .part = r.int(u32) },
+            else => .{ .frame = r.uintLessThan(u32, frames), .part = if (case % 7 == 0) 0 else r.int(u32) },
+        };
         const loop = loopOf(r, case, frames);
         // from the spans alone, a frame outside them is silence: the block would differ
         var out: [block][2]f32 = undefined;
@@ -295,9 +331,9 @@ test "the spans a block names hold every frame it reads: any step, any place, an
         try testing.expectEqual(result, resample(&all, everything, at, step, loop, frames));
         try testing.expectEqualSlices([2]f32, &all, &out);
         // and the walk is the rule as it is written
-        var place: ?i128 = walked(at.fixed(), step, loop, frames, true);
+        var place: ?i128 = firstPlace(at, step, loop, frames);
         var made: u32 = 0;
-        while (made < block and place != null) : (made += 1) place = walked(place.?, step, loop, frames, false);
+        while (made < block and place != null) : (made += 1) place = settled(place.? + step, step, loop, frames);
         try testing.expectEqual(made, result.made);
         try testing.expectEqual(place == null, result.ended);
         if (place) |p| try testing.expectEqual(@as(u64, @intCast(p)), result.at.fixed());
@@ -318,11 +354,11 @@ test "a block is the kernel's own formula at every place of its walk" {
         const loop = loopOf(r, case / speeds.len, frames);
         var out: [block / 4][2]f32 = undefined;
         const result = try render(&out, &track, at, step, loop);
-        var place: ?i128 = walked(at.fixed(), step, loop, frames, true);
+        var place: ?i128 = firstPlace(at, step, loop, frames);
         for (out[0..result.made]) |frame| {
             const want = direct(&track, @as(f64, @floatFromInt(place.?)) / @as(f64, @floatFromInt(unit)), by);
             worst = @max(worst, @max(@abs(want[0] - frame[0]), @abs(want[1] - frame[1])));
-            place = walked(place.?, step, loop, frames, false);
+            place = settled(place.? + step, step, loop, frames);
         }
     }
     // noise at full scale under at most 128 taps; the table's line between entries is what differs
@@ -402,7 +438,7 @@ test "a tone comes out at its speed's pitch and its own level, with nothing besi
     try testing.expect(h.rest_db < -90);
 }
 
-test "a file at another rate plays at its own pitch: 1 kHz of a 48,000 Hz source is 1 kHz of the output" {
+test "a file at another rate, converted at a step of its rate over the output's, keeps its pitch: 1 kHz of a 48,000 Hz source is 1 kHz" {
     const track = tone(40_000, 1000.0 / 48000.0);
     const h = try heard(&track, 48000.0 / 44100.0, 1000.0 / 44100.0);
     try testing.expect(@abs(h.level_db) < 0.01);
