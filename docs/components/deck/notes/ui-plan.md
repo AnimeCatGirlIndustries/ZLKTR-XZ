@@ -412,9 +412,9 @@ coordinator the same day.
 | | Is | Of the steps | Needs |
 |---|---|---|---|
 | S1 | glyphs in the library | U2: built | |
-| S2 | the display's contract, cut to what S3 calls: its limits, a face's page and a palette given out of frame, `draw`, a frame shown; the frame's turn | U4 | |
+| S2 | no step of its own: the display's contract (its limits, a face's page and a palette given out of frame, `draw`, a frame shown) comes with the display that meets it, in S3, and the frame's turn with the thread that calls it, in S5. Nothing would have called either before then | U4 | |
 | S3 | `display/xdj_xz/` for fills and glyphs, with machine cases that read the picture | U6, its first two hand-overs | the runner's change, cut from main after the deck thread's session's sound far end lands in the same two files (the coordinator says when); the draw thread's core in `src/board/`, riding with this step unless the file layer's default class brings it |
-| S4 | the smallest scene: a background, each deck's track's name, whether it plays, the tempo's percent; xzii's stand-in face as data | U5, cut down | built to the agreed fields with values made in its tests; it joins when `engine.Report` and the ready lane's name are on main |
+| S4 | **Built** (`src/deck/scene/`): the screen, the two columns, each deck's band with its track's name, PLAY or PAUSE, and the tempo's percent; xzii's stand-in face's measures; the inks by what each is for; the frame at its largest asserted to fit its list. What it is given is a small value a deck, which the draw thread fills from `engine.Report` and the ready lane's name when they are on main. The face's pixels and the inks' colours come in S3, with the display that is given them | U5, cut down | |
 | S5 | the draw thread in the program's start and stop | U7 | the default class; S3, S4 |
 | then | the waveform and its scroll: the stretch goal | U3 (its arithmetic is written and parked on the branch `draw-wave`, not run), U6's third hand-over, the scene's strip | |
 

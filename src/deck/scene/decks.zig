@@ -1,0 +1,182 @@
+//! The decks' view: the screen with a column down each side and the two decks side by side
+//! between them, each with a band at its top that names its track, says whether it plays
+//! and gives its tempo. xzii's areas (its ui/Controller.zig and ui/view.zig); what is under
+//! the band, the waveforms, comes after.
+//!
+//! `build` is the whole of it: a list made from what it is given and nothing else.
+const std = @import("std");
+const draw = @import("draw");
+const board = @import("board");
+const config = @import("../config.zig");
+const palette = @import("palette.zig");
+const face = @import("face.zig");
+
+const Rect = draw.Rect;
+const whole = draw.cmd.whole;
+
+/// What the view shows of a deck: what the draw thread reads of it each frame.
+pub const Deck = struct {
+    /// The name of the track the deck holds; empty for a deck that holds none. Read during
+    /// `build` and not kept.
+    name: []const u8 = "",
+    playing: bool = false,
+    /// The deck's tempo as it was last sent: parts a million from the track's own speed, as
+    /// the deck reports it.
+    tempo_ppm: i32 = 0,
+};
+
+const screen: Rect = .{ .x = 0, .y = 0, .w = config.panel.width, .h = config.panel.height };
+const flank = config.screen.flank_width;
+/// The column down each side of the screen.
+const left_flank: Rect = .{ .x = 0, .y = 0, .w = flank, .h = screen.h };
+const right_flank: Rect = .{ .x = screen.w - flank, .y = 0, .w = flank, .h = screen.h };
+/// A deck's half of what is between them.
+const half_w: u16 = (screen.w - 2 * flank) / board.decks;
+
+/// The band at the top of a deck's half: the left deck's half is the left one.
+fn band(deck: board.Deck) Rect {
+    return .{ .x = @intCast(flank + @as(u16, @backingInt(deck)) * half_w), .y = 0, .w = half_w, .h = config.screen.header_height };
+}
+
+/// The band holds three lines of text, the space left over shared above, between and below.
+const lines = 3;
+const pad = (config.screen.header_height - lines * face.line) / (lines + 1);
+/// The width a line of the band has for text.
+const text_w = half_w - 2 * pad;
+
+const playing = "PLAY";
+const paused = "PAUSE";
+/// Characters of a tempo at most: a sign, two digits, a point, two digits, a percent.
+const tempo_chars = 7;
+
+/// The frame at its largest, which the list is made to hold: the screen, the two columns,
+/// and for each deck its band, its track's name, whether it plays and its tempo.
+pub const worst = struct {
+    pub const commands = 3 + board.decks * (1 + 3);
+    pub const glyphs = board.decks * (text_w / face.advance + @max(playing.len, paused.len) + tempo_chars);
+};
+
+pub const List = draw.List(.{ .commands = worst.commands, .glyphs = worst.glyphs });
+
+/// The frame for these decks, written into `list` from nothing.
+pub fn build(list: *List, decks: *const [board.decks]Deck) void {
+    list.reset();
+    list.fill(screen, palette.background, whole);
+    list.fill(left_flank, palette.column, whole);
+    list.fill(right_flank, palette.column, whole);
+    for (decks, std.enums.values(board.Deck)) |*deck, which| {
+        const b = band(which);
+        list.fill(b, palette.column, whole);
+        // a deck that holds no track says nothing
+        if (deck.name.len == 0) continue;
+        const x = b.x + pad;
+        const second = b.y + 2 * pad + face.line;
+        list.text(&face.face, x, b.y + pad, deck.name, text_w, palette.label, whole);
+        list.text(&face.face, x, second, if (deck.playing) playing else paused, text_w, palette.label, whole);
+        var buf: [tempo_chars]u8 = undefined;
+        const tempo = tempoText(deck.tempo_ppm, &buf);
+        const right: i16 = @intCast(@as(i32, b.x) + half_w - pad - draw.text.measure(&face.face, tempo));
+        list.text(&face.face, right, second, tempo, text_w, palette.label, whole);
+    }
+}
+
+/// A tempo as the change from the track's own speed, signed, in percent to two places:
+/// "+0.00%" at none. Held to what two digits say.
+pub fn tempoText(ppm: i32, out: *[tempo_chars]u8) []const u8 {
+    // a hundredth of a percent is a hundred parts a million
+    const hundredths: u32 = @min((@abs(ppm) + 50) / 100, 9999);
+    const sign: u8 = if (ppm < 0 and hundredths != 0) '-' else '+';
+    return std.fmt.bufPrint(out, "{c}{d}.{d:0>2}%", .{ sign, hundredths / 100, hundredths % 100 }) catch unreachable;
+}
+
+const testing = std.testing;
+const Cmd = draw.Cmd;
+
+fn fill(rect: Rect, ink: draw.Ink) Cmd {
+    return .{ .op = .fill, .ink = ink, .cover = whole, .rect = rect, .first = 0, .count = 0 };
+}
+
+test "two decks that hold nothing: the screen, the two columns and each deck's band, and no text" {
+    var list: List = .empty;
+    build(&list, &.{ .{}, .{} });
+    try testing.expectEqualSlices(Cmd, &.{
+        fill(.{ .x = 0, .y = 0, .w = 800, .h = 480 }, palette.background),
+        fill(.{ .x = 0, .y = 0, .w = 120, .h = 480 }, palette.column),
+        fill(.{ .x = 680, .y = 0, .w = 120, .h = 480 }, palette.column),
+        fill(.{ .x = 120, .y = 0, .w = 280, .h = 56 }, palette.column),
+        fill(.{ .x = 400, .y = 0, .w = 280, .h = 56 }, palette.column),
+    }, list.items());
+    try testing.expectEqual(@as(usize, 0), list.placed().len);
+}
+
+test "a deck that holds a track: its name on the band's first line, whether it plays and its tempo on the second" {
+    var list: List = .empty;
+    // the right deck, playing a track named in four characters, three percent fast
+    build(&list, &.{ .{}, .{ .name = "LOOP", .playing = true, .tempo_ppm = 30_000 } });
+    const got = list.items();
+    try testing.expectEqual(@as(usize, 5 + 3), got.len);
+    // the name: two pixels in from the band's corner, four glyphs a cell each
+    try testing.expectEqual(Cmd{ .op = .glyphs, .ink = palette.label, .cover = whole, .rect = .{ .x = 402, .y = 2, .w = 48, .h = 16 }, .first = 0, .count = 4 }, got[5]);
+    // "PLAY", under it
+    try testing.expectEqual(Rect{ .x = 402, .y = 20, .w = 48, .h = 16 }, got[6].rect);
+    try testing.expectEqual(@as(u16, 4), got[6].count);
+    // "+3.00%", six glyphs, ending two pixels from the band's right edge
+    try testing.expectEqual(Rect{ .x = 680 - 2 - 6 * 12, .y = 20, .w = 6 * 12, .h = 16 }, got[7].rect);
+    try testing.expectEqual(@as(u16, 6), got[7].count);
+    try testing.expectEqual(@as(u16, '+'), list.placed()[got[7].first].glyph);
+}
+
+test "a deck that holds a track and does not play says so" {
+    var list: List = .empty;
+    build(&list, &.{ .{ .name = "A" }, .{} });
+    const state = list.items()[5];
+    try testing.expectEqual(@as(u16, paused.len), state.count);
+    try testing.expectEqual(@as(u16, 'P'), list.placed()[state.first].glyph);
+    try testing.expectEqual(@as(u16, 'A'), list.placed()[state.first + 1].glyph);
+}
+
+test "a name longer than the band is cut to it" {
+    var list: List = .empty;
+    build(&list, &.{ .{ .name = "A TRACK WITH A NAME LONGER THAN ITS BAND.WAV" }, .{} });
+    const name = list.items()[4];
+    // 276 pixels of text are 23 glyphs' room; the name's first 23 characters, "A TRACK WITH A
+    // NAME LON", hold five spaces
+    try testing.expectEqual(@as(u16, 23 * 12), name.rect.w);
+    try testing.expectEqual(@as(u16, 23 - 5), name.count);
+    try testing.expect(@as(i32, name.rect.x) + name.rect.w <= 400 - 2);
+}
+
+test "the frame at its largest fits the list: nothing is dropped" {
+    var list: List = .empty;
+    // names with no space in them, longer than a band; a tempo of the most characters
+    const name: [64]u8 = @splat('W');
+    const full: Deck = .{ .name = &name, .playing = false, .tempo_ppm = -150_000 };
+    build(&list, &.{ full, full });
+    try testing.expectEqual(@as(u32, 0), list.dropped);
+    try testing.expectEqual(@as(usize, worst.commands), list.items().len);
+    try testing.expectEqual(@as(usize, worst.glyphs), list.placed().len);
+}
+
+test "the same decks are the same list" {
+    var a: List = .empty;
+    var b: List = .empty;
+    const decks: [board.decks]Deck = .{ .{ .name = "ONE", .playing = true }, .{ .name = "TWO", .tempo_ppm = -12_345 } };
+    build(&a, &decks);
+    build(&b, &decks);
+    try testing.expectEqualSlices(Cmd, a.items(), b.items());
+    try testing.expectEqualSlices(draw.text.Placed, a.placed(), b.placed());
+}
+
+test "a tempo is its change in percent to two places, signed" {
+    var buf: [tempo_chars]u8 = undefined;
+    try testing.expectEqualStrings("+0.00%", tempoText(0, &buf));
+    try testing.expectEqualStrings("+3.00%", tempoText(30_000, &buf));
+    try testing.expectEqualStrings("-1.23%", tempoText(-12_345, &buf));
+    // to the nearest hundredth, and nothing is not negative
+    try testing.expectEqualStrings("+0.01%", tempoText(50, &buf));
+    try testing.expectEqualStrings("+0.00%", tempoText(-49, &buf));
+    // the slider's range is a tenth either way; whatever is sent, two digits are said
+    try testing.expectEqualStrings("-10.00%", tempoText(-100_000, &buf));
+    try testing.expectEqualStrings("+99.99%", tempoText(std.math.maxInt(i32), &buf));
+    try testing.expectEqualStrings("-99.99%", tempoText(std.math.minInt(i32), &buf));
+}

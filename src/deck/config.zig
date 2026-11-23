@@ -21,6 +21,16 @@ pub const panel = struct {
     pub const height = 480;
 };
 
+/// Where things are on the screen, in the panel's pixels.
+pub const screen = struct {
+    /// The width of the column down each side of the screen (xzii deck/config.zig:399,
+    /// `ui.flank_width`).
+    pub const flank_width = 120;
+    /// The height of the band at the top of each deck's half that names its track: three
+    /// lines of text (xzii deck/config.zig:401, `ui.header_height`).
+    pub const header_height = 56;
+};
+
 /// The touch controller as the program reads it (xzii deck/board.zig:102-109).
 pub const touch = struct {
     /// The name of the kernel's input device for it, as /sys/class/input/<node>/device/name
