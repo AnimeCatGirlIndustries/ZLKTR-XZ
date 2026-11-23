@@ -299,9 +299,11 @@ fn script(b: *std.Build) []const u8 {
     for (texts) |t| add(&text, b, "echo '{s}' > {s}; chmod {s} {s}", .{ t.line, t.path, t.mode, t.path });
     add(&text, b, "mkdir -m 0700 \"$(dirname {s})\"; install -m 0600 \"${d}\" {s}", .{ keys_path, ours.len + 1, keys_path });
 
-    // the archive: every time stamp the same and the names in order, so that the same
-    // contents are the same archive but for the numbers the container's file system gave
+    // the archive: every time stamp the same, the names in order, and the directory itself
+    // left out, whose number in the container's file system differs from run to run (the
+    // kernel's root is there already): the same contents are the same archive, byte for
+    // byte, and so the same key in the store
     add(&text, b, "find . -exec touch -h -d @0 {{}} +", .{});
-    add(&text, b, "find . | sort | cpio -o -H newc 2>/dev/null | gzip -9n", .{});
+    add(&text, b, "find . -mindepth 1 | sort | cpio -o -H newc 2>/dev/null | gzip -9n", .{});
     return text.items;
 }
