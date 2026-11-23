@@ -19,6 +19,8 @@ const range: i32 = config.control.tempo_range_ppm;
 
 comptime {
     std.debug.assert(sliders.len == board.decks);
+    // what a slider can ask is inside what a deck holds any tempo to
+    std.debug.assert(range <= config.deck.tempo_limit_ppm);
     // each slider has room either side of its hold: the lines below divide by it
     for (sliders) |s| std.debug.assert(@as(i32, s.bottom) < @as(i32, s.centre) - hold and @as(i32, s.centre) + hold < @as(i32, s.top));
 }
