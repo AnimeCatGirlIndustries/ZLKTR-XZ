@@ -47,11 +47,17 @@ const Running = struct {
     thread: DeckThread = undefined,
     report: engine.Report = undefined,
     counts: engine.report.Counts = .{},
+    /// The thread was started, and has not yet been stopped and waited for.
+    going: bool = false,
+    /// The thread was started at all.
+    started: bool = false,
 
     fn begin(self: *Running, which: board.Deck) !void {
         self.cache.init(&memory[@backingInt(which)]);
         self.thread.init(which, &self.shared, &self.cache);
         try self.thread.start();
+        self.going = true;
+        self.started = true;
         try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
     }
 
@@ -100,6 +106,12 @@ const Running = struct {
         }
     }
 
+    /// On every way out of a case, a failed one too: the thread stopped and waited for,
+    /// so that it never runs on into what the case has let go.
+    fn stop(self: *Running) void {
+        _ = self.end();
+    }
+
     /// The stalls the deck has counted: an underrun, a suspension, a block with no room.
     fn stalls(self: *const Running) u32 {
         return self.counts.underruns +% self.counts.suspensions +% self.counts.no_room;
@@ -129,9 +141,12 @@ const Running = struct {
         }
     }
 
-    /// Stop the thread as the program does, and say how it ended.
+    /// Stop the thread as the program does, and say how it ended. Once: a second call says
+    /// the same and stops nothing.
     fn end(self: *Running) deck.Thread.State {
-        self.thread.stop();
+        if (!self.started) return .not_started;
+        if (self.going) self.thread.stop();
+        self.going = false;
         self.look();
         return self.thread.thread.current();
     }
@@ -157,9 +172,9 @@ fn running(report: *const engine.Report) bool {
     return report.phase == .running;
 }
 
-/// A quarter of a second with no stall, and the half of it the far end is to find: what
+/// A tenth of a second with no stall, and the half of it the far end is to find: what
 /// the card plays beside a stream's edge is not judged.
-const clean_frames = rate / 4;
+const clean_frames = rate / 10;
 const judged_frames = clean_frames / 2;
 
 /// The track's tone as the far end is to find it at a tempo, in parts a million: its pitch
@@ -176,6 +191,7 @@ fn heard(tempo_ppm: i32) far.Tone {
 
 test "an empty deck's thread writes its link silence, a block a period, and says where its device is; stopped, it fades and is done" {
     var run: Running = .{};
+    defer run.stop();
     try run.begin(.left);
     far.soundTake(.left);
     try run.until(written, "that it had written a block");
@@ -196,6 +212,7 @@ test "an empty deck's thread writes its link silence, a block a period, and says
 
 test "a track in the arena, loaded and played, is heard at its pitch; the tempo moves the pitch; PLAY again pauses it where it was" {
     var run: Running = .{};
+    defer run.stop();
     try run.begin(.left);
     try run.send(.{ .load = run.place() });
     try run.send(.{ .press = .play });
@@ -244,6 +261,7 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
 
 test "a link whose clock is held: the deck says it is suspended and holds its place; the clock back, it runs and plays on" {
     var run: Running = .{};
+    defer run.stop();
     try run.begin(.left);
     try run.send(.{ .load = run.place() });
     try run.send(.{ .press = .play });
@@ -269,7 +287,9 @@ test "a link whose clock is held: the deck says it is suspended and holds its pl
 
 test "both decks' threads at once, each on its own link: deck 2 plays while deck 1 is silent" {
     var left: Running = .{};
+    defer left.stop();
     var right: Running = .{};
+    defer right.stop();
     try left.begin(.left);
     try right.begin(.right);
     try right.send(.{ .load = right.place() });

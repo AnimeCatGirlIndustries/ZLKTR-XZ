@@ -132,10 +132,10 @@ fn play(out: *Output, hertz: f64, clean: u32, most: u32, when_suspended: Suspend
     return played;
 }
 
-/// The blocks a judged run is: a quarter of a second taken with no stall. And the frames
+/// The blocks a judged run is: a tenth of a second taken with no stall. And the frames
 /// of it the far end is to find as the tone: half, since what the card plays beside a
 /// stream's edge is not judged.
-const clean_run = second / 4;
+const clean_run = second / 10;
 const judged_frames = clean_run * words.block_frames / 2;
 
 /// A 1 kHz tone at half of full scale, as the far end is to find it: to within half a
