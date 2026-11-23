@@ -89,12 +89,14 @@ another pipeline draws the same primitives.
 |---|---|---|---|---|---|
 | A deck's, two of them | FIFO 80, the audio core | its PCM device ready for a block | `engine.Command` | `engine.Report`, once a block | a block: a fixed number of commands and jog replies taken, one resample, one write |
 | Controls (xzii's I/O thread) | default, core 2 | a link's node, the touch device, a device event, an answer | nothing: it is where input enters | the controller's view: what is shown, which row is chosen | a fixed number of records a wake; no call that waits |
-| Draw (Q5) | default, core 2 | the frame shown | nothing | nothing: its counts go to the stats | one frame: one list built, one hand-over to the GPU, which may wait |
+| Draw | default, core 2 | the frame shown | nothing | nothing: its counts go to the stats | one frame: one list built, one hand-over to the GPU, which may wait |
 | Disk | default, core 2 | a read done, a request, a device event | `library.Request` | a page of rows; each deck's track facts; the waveform tables | not a hot path: it may wait on a stick. Nothing waits on it |
-| Remote (M8) | default, core 2 | its socket | the same `library.Request`, for a library on the network | the same | as the disk's |
+| Remote, after the basics | default, core 2 | its socket | the same `library.Request`, for a library on the network | the same | as the disk's |
 
-The timing thread is left out of the prototype (Q7): a deck's `timing.Report` is still
-published, since the deck thread fills it from the status call it makes anyway.
+Drawing is on a thread of its own (Q5, answered). The timing thread is left out of the
+prototype and is planned work (Q7, answered): a deck's `timing.Report` is published from
+the first block, since the deck thread fills it from the status call it makes anyway, and
+[what is kept open](#what-is-kept-open) says what else is held for it.
 
 ### The engine
 
@@ -175,6 +177,42 @@ A block on the deck thread, each step bounded by a number in `config`:
 An empty or stopped deck makes a block of silence by the same steps 1, 2, 7 and 8: there is
 no second loop for a deck with nothing in it.
 
+### A set of stems
+
+Colin, 2026-11-22: a stereo file for now, and the abstraction is to scale out to stems with
+many lanes in a deck. So what a deck plays is a set from the first change, and the
+prototype's set has one stem. Nothing below is a second path: it is the same loop at a
+count of one.
+
+| What | How many | Where |
+|---|---|---|
+| Position, step, the loop in force, transport, wheel | one a deck: a set has one playhead (C7; D3) | the hot part |
+| A stem: the handle of its audio in the arena, its level, whether it is muted | one a stem, `config.deck.stems` of them: 1 now, 8 for a stem set | an array beside the hot part, 8 bytes a stem, read every block |
+| The fetch (step 5 of a block) | once a sounding stem, the same two spans each, added into the one run on the stack | `engine/block` |
+| The resample (step 6) | once a deck, whatever the count: a sum of stems resampled is the stems resampled and summed, so the filter runs on the sum | `sinc/` |
+| `Command.load` | one, carrying the set's handle. The disk publishes each set's stems in a table the handle names, so the command is the same 16 bytes for one stem or eight | `engine/command` |
+| `Report` | one a deck, with a bit a stem for one whose audio at the playhead is not resident | |
+| The arena's lanes | decks times stems; a reservation follows the deck's one playhead | stream C |
+
+A stem's level and mute are cases of `Command` that arrive with what sends them. What eight
+stems add to a block at a speed of 1 is seven more fetches of 159 frames; the resample's
+8,192 multiply-adds do not change. The stack's two spans do not grow.
+
+### What is kept open
+
+What the prototype leaves out and must not make harder. Each is an added case or an added
+published value, never a change to what is already sent.
+
+| Later | What the prototype already keeps for it |
+|---|---|
+| The timing thread; a deck following a clock | `timing.Report` is published every block from P2. `stepOf` is the one place a speed is made, as a sum of its parts: the slider, the rim's bend and, later, a followed clock's bend, which is where xzii's `follow` sat, between the machine and the render. What timing gives a deck is a published value the deck reads once a block, beside its ring. `Report` carries the one `Transport` (R4), which the timing report and the screen are both made from |
+| Hot cues, loops, slip, reverse | a case of `Button`, a case of `Held`, a field of the hot part; `sinc.resample` already takes a loop and a negative step |
+| Stems | [above](#a-set-of-stems) |
+| A library on the network | a case of `Source`; the request does not change. 9P and the stream protocol are a session of their own, after the basics (Q3) |
+| The database | the source behind a page of rows (Q2, open) |
+| The jog's own display | not a display in this plan's sense: a stream of images written to the jog's link as frames. It is a link's output, made from the same reports the scene reads |
+| Another device | `display/<device>/` beside `xdj_xz/`; the scene and the list do not change |
+
 ### The wheel
 
 Decided by Colin, 2026-11-22: the deck makes a speed of the wheel, by a multiplier that is a
@@ -237,7 +275,7 @@ holds the library, and the thread that holds the source answers it:
 
 ```zig
 /// Where a library is. What is asked of it does not depend on the case.
-pub const Source = union(enum) { stick: Stick, remote: Peer };
+pub const Source = union(enum) { stick: Stick }; // `remote: Peer` arrives with its session (Q3)
 
 pub const Request = union(enum) {
     /// One page of rows, from a place in the listing.
@@ -332,6 +370,47 @@ Who imports whom: core, then `os`; `arena` and `codec` on those; `reader` on the
 `display` on `scene/DrawList` and `waveform`; `threads` on everything, and nothing on
 `threads`.
 
+## The sitting
+
+How it is taken, and the one list for it: xzii-services `docs/stock-capture.md`, "The sitting" (its branch `sitting` at `5385eb44`, landing after its stock-A changes). This plan's takes are its part A, each taken twice, as A1 to A15; take 16, the tempo slider, is folded into its B3; the PLAY takes also serve the stock-image note's play-press window. Parts B and C are the other projects' windows. xzii-services schedules it with Colin once the capture-root image is rebuilt and has booted once on the emulator.
+
+P0, with Colin at the unit. What is certain is what to take: the table below. How it is
+taken is xzii-services' to say, to schedule with him and to drive in its own session: it
+owns everything that reaches the unit, the stock image, the stock captures and the `unit`
+lease, and no session of zlktr-xz takes that lease or runs anything there (the coordinator,
+2026-11-22).
+
+Where it stands, from the services session through the coordinator, 2026-11-22: not yet
+possible, and at the earliest the day after.
+
+| | |
+|---|---|
+| The route to the stock software | `xs load` of a stock image by kexec from a utility image: no loader on the unit takes the old image any more. No 3.0 stock kernel has yet started on the unit that way |
+| The tool | xzii-services' `tools/stock_capture.py` (`take`, `stream`, `status`) and `tools/stock_screen.py`. It is built for a capture root that is not yet in a stock image that loads: that image is rebuilt after the loader project's campaign lands, and is booted once on the emulator before the unit |
+| What did not move | xzii's `unit_capture/panel_buses` and `bus_trace`, its labelled-capture harness. What a labelled take is with the tool that exists is the services session's to say |
+| What a sitting changes on the unit | a kexec into the stock image; nothing written to its NAND or its boot settings; a power cycle returns it to what the loader boots |
+
+Each take is one control alone, named, from rest and back to rest, and is taken twice: the
+second is the held-out repeat a row needs before it is called validated.
+
+| | Take | Action | Settles |
+|---|---|---|---|
+| 1 | rest | nothing touched | what every link's reply is at rest |
+| 2, 3 | PLAY, left then right | three presses a second apart | its link, byte and bit; pressed and let go |
+| 4, 5 | CUE, left then right | three presses, each held a second | the same |
+| 6, 7 | the jog's top, left then right | a hand laid on it and lifted, three times, not turned | the touch: its link, byte and bit |
+| 8 | the left jog forwards | by the rim, one slow whole turn, clockwise, a mark on the platter back where it began | which way the counter runs; what one turn is |
+| 9 | the left jog backwards | the same, the other way | the sign |
+| 10 | the left jog fast | spun as fast as a hand spins it, each way, then left to stop | the fastest step (S2); the value at rest; the wrap |
+| 11 | the right jog | one slow turn each way | that both decks read alike |
+| 12, 13 | LOAD 1, LOAD 2 | three presses each | their link, byte and bit |
+| 14 | the browse encoder pressed | three presses, not turned | the same |
+| 15 | the browse encoder turned | five detents each way | the counter's step and sign (its row is a candidate today) |
+| 16 | a TEMPO slider | with a track playing, moved to the top, read off the screen; then to the bottom | which way is faster, and the range the stock program gives it |
+
+With a track loaded for 2 to 11, so that the stock program is in the state a press means
+something in.
+
 ## The review's items, and where each is done
 
 So that the work is described once. Items that are core's own, or closed, are not listed.
@@ -356,7 +435,7 @@ coordinator assigns.
 
 | | Step | Shows it works | Needs |
 |---|---|---|---|
-| P0 | The sitting at the unit, under the stock software: PLAY, CUE, the jog's touch, the jog's counter (direction, rest, one turn, wrap), LOAD 1 and 2, the browse press, which way a TEMPO slider is faster. Its rows go into the control map, each with its standing | the rows, and one captured reply as the witness | Colin at the unit; the capture harness's owner, asked through the coordinator |
+| P0 | The sitting at the unit, under the stock software: PLAY, CUE, the jog's touch, the jog's counter (direction, rest, one turn, wrap), LOAD 1 and 2, the browse press, which way a TEMPO slider is faster. Its rows go into the control map, each with its standing | the rows, and one captured reply as the witness | Colin at the unit ([the sitting](#the-sitting)); xzii-services, which drives it |
 | P1 | `app/`: the options, the start as a list of steps, the stop, the memory reserved and locked, the stats; `Thread.Spec`'s class as a union | a machine case: started by the supervisor, in place, stopped by SIGTERM with status 0 | |
 | P2 | `audio/output` and the deck thread's body with an empty deck: silence a block at a time, its phase a union, its report published | a machine case: frames counted at the emulator's sound path; an underrun counted and recovered | P1 |
 | P3 | `engine/`: `Command`, `Report`, the unions, `next`, `stepOf` | pure tests: every row of the press table, every case of each union | Q1 |
@@ -365,7 +444,7 @@ coordinator assigns.
 | P6 | Stream C, pieces 1 to 5 above | its own plan's | the development session's queue |
 | P7 | The stick (piece 6) | a machine case: a stick plugged, mounted, pulled and put back, the test asking the runner for each by a marked console line as it asks for the links' far ends. The image is made by the case's own build step: a partition table, one exFAT partition | P6; the runner's plug and pull, the development session's to design with stream C; the emulator's hub (F14) |
 | P8 | The waveform table (piece 7) | pure tests | P6 |
-| P9 | FLAC (piece 8) | pure tests | P6 |
+| P9 | FLAC (piece 8): in the prototype (Q4) | pure tests | P6 |
 | P10 | `library/`: the request, the row, the page; its first source; a load by row | pure tests; a machine case: a page of a stick's rows | P7; Q2 |
 | P11 | `scene/`: the list with its four primitives, the font, the palette, the layout, `build` for the decks' view and the browser's | pure tests on the lists made | |
 | P12 | `display/`: the contract and `xdj_xz/` | a machine case: a list made in the test, the emulator's picture read back | P11 |
@@ -374,8 +453,8 @@ coordinator assigns.
 | P15 | The flow as machine cases, the runner as the hands and the ears: a stick in, the encoder turned, a row loaded, PLAY, the slider moved, CUE; a tone file's pitch read at the sound path at each speed; the picture read back | the cases | all above |
 | P16 | The unit: root images and packaging (stream H's remainder), then the first load, with someone able to power-cycle it | Colin's ear and eye; the stats | P15; the development session |
 | P17 | The measuring program: a block's cost at each step, a frame's cost, a report's readers (the sinc plan's step 5) | readings on the unit, mean and worst, written into the specs | P4; the unit |
-| P18 | In zlktr-core: the client's 9P machine | core's own tests | asked of core's session |
-| P19 | `remote/` and its thread; `Source.remote`; the pairing code on the screen | a machine case against the desktop's `zlktr serve` | P10, P18; Q3 |
+| P18 | After the basics, in the session 9P and the stream protocol are given (Q3). In zlktr-core: the client's 9P machine | core's own tests | asked of core's session then |
+| P19 | The same session's. `remote/` and its thread; `Source.remote`; the pairing code on the screen | a machine case against the desktop's `zlktr serve` | P10, P18; Q3 |
 
 What can run at once: P0 (Colin), P1 then P2 (one session), P3 (the sinc session, or one
 beside it), P6 (the development session), P11 then P12 (one session). Five lines of work,
@@ -393,20 +472,20 @@ are needed by the machine cases of P1, P2, P7, P12, P14 and P15 only.
 | M5 | PLAY and CUE; the TEMPO slider through the sinc engine; heard at the sound path | P3, P4, P13; P0 for the buttons |
 | M6 | The wheel: a bend at the rim, a hand on the top | P5 |
 | M7 | On the unit | P16, P17 |
-| M8 | The same library and the same load from the desktop app | P18, P19 |
+| M8 | After the basics: the same library and the same load from the desktop app | P18, P19 |
 
 ## Questions for Colin
 
 | | Question | What is known | Proposed |
 |---|---|---|---|
-| Q1 | Is the engine released for the track deck in this shape: the review's R4, R15, R20, R23 and R24 as written, one stereo file a deck for now (D3: a set's lanes are its stems), a deck's kinds left for when a second kind exists | the engine has waited on your word; the coordinator has not been told what you settled with the sinc session | yes. Without it P3, P4, P5 and P13 do not start |
-| Q2 | The library's first form. (a) The database: a slice of core's schema module, read on the deck. The schema is a draft, the desktop cannot write one yet, and a stick would be made by a generator. (b) The folders: a row is a directory's entry, read a directory at a time on the stick and over 9P, which is what the desktop serves today; file names, no titles; and against xzii's rule that a deck never reads a drive's directories (65 ms a directory on the unit, though here it is one directory an act and off every hot path) | F3 | (b) behind the page of rows, so that (a) replaces the source and nothing above it. It is a stand-in for the database and is said to be one; which is why it is asked |
-| Q3 | The desktop link in the prototype: unsealed, paired by a code, development only, as `ninep-poc` was; or left until pairing and keying are rethought | the seal is not built and the venue features are parked | the stick first (M3 to M7); the desktop last (M8), unsealed, behind the flag the desktop already has for it |
-| Q4 | A prototype that plays WAV and AIFF, then FLAC, and no MP3 | no decoder exists or is chosen (the ledger) | yes; the decoder's choice is taken up beside it, since most libraries are not PCM |
-| Q5 | Drawing on a thread of its own, so that the controls thread never waits for the GPU | F9: the hand-over to the GPU took 15.2 ms at the longest in xzii's program on the unit (xzii `docs/components/deck/spec/display.md:394-400`). xzii's ui-pipeline plan chose one thread | yes. The seam makes it cheap: the draw thread's only inputs are published values |
-| Q6 | When the sitting (P0) is | it gates M5's buttons and all of M6, and needs nothing built: the unit's lease, Colin present, and what still runs of xzii's capture harness, which the coordinator is asking of the services session | the first step of all |
-| Q7 | The prototype without the timing thread: no Link, no MIDI clock, nothing followed | its pure part is built and waits for a deck's report | yes; its thread is the first thing after M7 |
-| Q8 | Whether a second display is wanted to prove the seam | one device proves that the layers are apart, not that the primitives suffice for another | not built for the prototype. If wanted, the cheapest real one is the desktop app drawing a deck's list sent to it, which is also a feature |
+| Q1 | Is the engine released for the track deck in this shape: the review's R4, R15, R20, R23 and R24 as written, one stereo file a deck for now (D3: a set's lanes are its stems), a deck's kinds left for when a second kind exists | the engine has waited on your word; the coordinator has not been told what you settled with the sinc session | yes. Without it P3, P4, P5 and P13 do not start. **Answered, Colin, 2026-11-22: "a stereo file for now the passes through the window sinc module works here. Let's make sure we can scale the abstraction out to stems with many lanes in a deck."** This plan's reading, not his words: the engine is released for the track deck in this shape, and the stem set is designed in from the start ([a set of stems](#a-set-of-stems)) |
+| Q2 | The library's first form. (a) The database: a slice of core's schema module, read on the deck. The schema is a draft, the desktop cannot write one yet, and a stick would be made by a generator. (b) The folders: a row is a directory's entry, read a directory at a time on the stick and over 9P, which is what the desktop serves today; file names, no titles; and against xzii's rule that a deck never reads a drive's directories (65 ms a directory on the unit, though here it is one directory an act and off every hot path) | F3 | (b) behind the page of rows, so that (a) replaces the source and nothing above it. It is a stand-in for the database and is said to be one; which is why it is asked. **Colin, 2026-11-22: "this sounds like something we need to visit."** This plan's reading: not decided, and to be talked through with him. P10 waits on it |
+| Q3 | The desktop link in the prototype: unsealed, paired by a code, development only, as `ninep-poc` was; or left until pairing and keying are rethought | the seal is not built and the venue features are parked | the stick first (M3 to M7); the desktop last (M8), unsealed, behind the flag the desktop already has for it. **Answered, Colin, 2026-11-22: "not critical, but we'll wire this in when doing file system stuff. 9p and the stream protocol needs to be split into a separate session, but not until the basics."** So M8, P18 and P19 are a session of their own, after the basics |
+| Q4 | A prototype that plays WAV and AIFF, then FLAC, and no MP3 | no decoder exists or is chosen (the ledger) | yes; the decoder's choice is taken up beside it, since most libraries are not PCM. **Answered, Colin, 2026-11-22: "yes, Flac for now is fine."** This plan's reading: no MP3 in the prototype, and FLAC is in it (P9) |
+| Q5 | Drawing on a thread of its own, so that the controls thread never waits for the GPU | F9: the hand-over to the GPU took 15.2 ms at the longest in xzii's program on the unit (xzii `docs/components/deck/spec/display.md:394-400`). xzii's ui-pipeline plan chose one thread | yes. The seam makes it cheap: the draw thread's only inputs are published values. **Answered, Colin, 2026-11-22: "yes, agreed."** |
+| Q6 | When the sitting (P0) is | it gates M5's buttons and all of M6, and needs nothing built: the unit's lease, Colin present, and what still runs of xzii's capture harness, which the coordinator is asking of the services session | the first step of all. **Answered, Colin, 2026-11-22: "I'm at the unit now."** [The sitting](#the-sitting) is what to take |
+| Q7 | The prototype without the timing thread: no Link, no MIDI clock, nothing followed | its pure part is built and waits for a deck's report | yes; its thread is the first thing after M7. **Answered, Colin, 2026-11-22: "Agreed, but this is planned work, make sure we don't paint ourselves into a corner."** [What is kept open](#what-is-kept-open) says how |
+| Q8 | Whether a second display is wanted to prove the seam | one device proves that the layers are apart, not that the primitives suffice for another | not built for the prototype. If wanted, the cheapest real one is the desktop app drawing a deck's list sent to it, which is also a feature. **Answered, Colin, 2026-11-22: "there is no second display besides the jog wheels and that's more of a stream of images. No, let's make sure we have solid bones."** No second display is built |
 
 The sinc plan's S1 to S6 stay with its session. An answer to a question here is written into
 its row with Colin's words and the date.
