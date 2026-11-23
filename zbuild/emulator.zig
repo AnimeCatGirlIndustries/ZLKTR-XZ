@@ -3,8 +3,14 @@
 //! takes a place of the emulator's lease and tens of seconds.
 //!
 //! Two starts of the machine, each on the kernel kernel.lock names and an initramfs made
-//! here, with no root image and no network. tools/emu_test.zig starts each, reads its
-//! console and stops it.
+//! here, with no root image and no network. tools/emu_test.zig starts each, one after the
+//! other, reads its console and stops it; a start that fails does not keep the next from
+//! running, so one round says everything that is wrong.
+//!
+//! The whole set is every test binary and the boot. With -Dtest-area the run is narrowed to
+//! the areas named (zbuild/tests.zig, `Area`): the tests' start packs only those areas'
+//! binaries, and the boot runs only when `boot` is among them. It is the same step, runner
+//! and init either way, and a narrowed run says in its pass line that it is one.
 //!
 //! Each start's run directory is made beside the projects, in `.run/zlktr-xz/`: on the
 //! projects' own disk, and under a path short enough for the machine's sockets from the main
@@ -24,6 +30,7 @@
 //! from before.
 const std = @import("std");
 const sibling = @import("sibling.zig");
+const catalog = @import("tests.zig");
 const program_parts = @import("program.zig");
 
 /// What the supervisor says on the console, in this order, when it is the first program of
@@ -55,62 +62,121 @@ const boot_also = [_][]const u8{
     "the power switch is off",
 };
 
-/// Makes `run_step` run `tests` on the emulator's machine and then boot `supervisor` there,
-/// and `compile_step` build everything those need and start nothing. `tests`, `supervisor`
-/// and `os` are built for the deck. `wait` is how long a start may queue for a place of the
-/// emulator's lease, in seconds, the runner saying that it waits; 0 is refused at once when
-/// none is free.
-pub fn suite(
-    b: *std.Build,
+/// What a run on the emulator is made of.
+pub const Suite = struct {
     os: *std.Build.Module,
-    tests: []const *std.Build.Step.Compile,
+    /// Every test binary built for the deck, in the catalog's order.
+    tests: []const catalog.Compiled,
     supervisor: *std.Build.Step.Compile,
+    /// The areas to run: every one, or those -Dtest-area named.
+    areas: std.EnumSet(catalog.Area),
+    /// What -Dtest-filter narrowed the binaries' cases to, for the pass line.
+    filters: []const []const u8,
+    /// How long a start may queue for a place of the emulator's lease, in seconds, the
+    /// runner saying that it waits; 0 is refused at once when none is free.
     wait: u32,
-    run_step: *std.Build.Step,
-    compile_step: *std.Build.Step,
-) void {
-    const init = program(b, "init", "tests/emulator/init.zig", os);
-    const standin = program(b, "deck", "tests/emulator/standin_deck.zig", os);
-    const runner = runnerProgram(b);
+};
 
-    // the tests: the init, each test binary, their names in the catalog's order, and the
-    // stand-in for the tests that start a program
+/// Makes `run_step` run the suite's areas on the emulator's machine, and `compile_step` build
+/// everything the whole set needs and start nothing. The tests, the supervisor and `os` are
+/// built for the deck.
+pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *std.Build.Step) void {
+    const init = program(b, "init", "tests/emulator/init.zig", s.os);
+    const standin = program(b, "deck", "tests/emulator/standin_deck.zig", s.os);
+    const runner = runnerProgram(b);
+    const whole = s.areas.count() == std.enums.values(catalog.Area).len and s.filters.len == 0;
+
+    // one run of the runner: each start a group of its arguments, one start after another
+    const run = b.addRunArtifact(runner);
+    // its own output is the report, and it is never a pass kept from an earlier run
+    run.stdio = .inherit;
+    var groups: usize = 0;
+
+    // the tests: the init, each test binary of the areas asked for, their names in the
+    // catalog's order, and the stand-in for the tests that start a program
     const pack = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
     const tests_initramfs = pack.addOutputFileArg("tests.cpio");
     pack.addPrefixedArtifactArg("init=", init);
     var list: std.ArrayList(u8) = .empty;
-    for (tests) |t| {
-        pack.addPrefixedArtifactArg(b.fmt("tests/{s}=", .{t.name}), t);
-        list.appendSlice(b.allocator, t.name) catch @panic("OOM");
+    var packed_count: usize = 0;
+    for (s.tests) |t| {
+        // every binary is compiled whatever is run
+        compile_step.dependOn(&t.binary.step);
+        if (!s.areas.contains(t.spec.area)) continue;
+        pack.addPrefixedArtifactArg(b.fmt("tests/{s}=", .{t.binary.name}), t.binary);
+        list.appendSlice(b.allocator, t.binary.name) catch @panic("OOM");
         list.append(b.allocator, '\n') catch @panic("OOM");
+        packed_count += 1;
     }
     pack.addArg(b.fmt("tests.list:={s}", .{list.items}));
     pack.addPrefixedArtifactArg("fixtures/deck=", standin);
-    const run_tests = start(b, runner, tests_initramfs, wait);
-    for (tests) |t| run_tests.addArg(t.name);
+    if (packed_count != 0) {
+        start(b, run, &groups, tests_initramfs, s.wait, scope(b, s, whole, false));
+        var area: ?catalog.Area = null;
+        for (s.tests) |t| {
+            if (!s.areas.contains(t.spec.area)) continue;
+            if (area != t.spec.area) run.addArgs(&.{ "--area", @tagName(t.spec.area) });
+            area = t.spec.area;
+            run.addArg(t.binary.name);
+        }
+        compile_step.dependOn(&pack.step);
+    } else {
+        // only an area with no binary was asked for: said, never passed over in silence
+        separate(run, &groups);
+        run.addArgs(&.{ "--say", b.fmt("no test binary is in what was asked for ({s}): the tests' start is not run", .{scope(b, s, whole, true)}) });
+    }
 
     // the boot: the supervisor as /init, the stand-in where the plan has the program
     const pack_boot = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
     const boot_initramfs = pack_boot.addOutputFileArg("boot.cpio");
-    pack_boot.addPrefixedArtifactArg("init=", supervisor);
+    pack_boot.addPrefixedArtifactArg("init=", s.supervisor);
     pack_boot.addPrefixedArtifactArg("usr/bin/deck=", standin);
-    const run_boot = start(b, runner, boot_initramfs, wait);
-    for (boot_says) |text| run_boot.addArgs(&.{ "--says", text });
-    for (boot_off_says) |text| run_boot.addArgs(&.{ "--off-says", text });
-    for (boot_also) |text| run_boot.addArgs(&.{ "--also", text });
-    // one start at a time: each takes a place of the lease
-    run_boot.step.dependOn(&run_tests.step);
+    if (s.areas.contains(.boot)) {
+        start(b, run, &groups, boot_initramfs, s.wait, "the area boot");
+        run.addArgs(&.{ "--area", "boot" });
+        for (boot_says) |text| run.addArgs(&.{ "--says", text });
+        for (boot_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        for (boot_also) |text| run.addArgs(&.{ "--also", text });
+    }
 
-    run_step.dependOn(&run_tests.step);
-    run_step.dependOn(&run_boot.step);
-    compile_step.dependOn(&pack.step);
+    run_step.dependOn(&run.step);
     compile_step.dependOn(&pack_boot.step);
     compile_step.dependOn(&runner.step);
 }
 
-/// One start of the machine on an initramfs, by the runner.
-fn start(b: *std.Build, runner: *std.Build.Step.Compile, initramfs: std.Build.LazyPath, wait: u32) *std.Build.Step.Run {
-    const run = b.addRunArtifact(runner);
+/// What a start covers, as its pass line says it: the whole set, or what it was narrowed to.
+/// `areas_only` leaves the cases out, for a line about the areas alone.
+fn scope(b: *std.Build, s: Suite, whole: bool, areas_only: bool) []const u8 {
+    if (whole) return "the whole set";
+    var text: std.ArrayList(u8) = .empty;
+    if (s.areas.count() != std.enums.values(catalog.Area).len) {
+        text.appendSlice(b.allocator, if (s.areas.count() == 1) "only the area" else "only the areas") catch @panic("OOM");
+        var first = true;
+        var it = s.areas.iterator();
+        while (it.next()) |area| {
+            text.appendSlice(b.allocator, if (first) " " else ", ") catch @panic("OOM");
+            text.appendSlice(b.allocator, @tagName(area)) catch @panic("OOM");
+            first = false;
+        }
+    } else {
+        text.appendSlice(b.allocator, "every area") catch @panic("OOM");
+    }
+    if (!areas_only) for (s.filters) |filter| {
+        text.appendSlice(b.allocator, b.fmt(", only the cases whose names hold \"{s}\"", .{filter})) catch @panic("OOM");
+    };
+    return text.items;
+}
+
+/// The runner's word between one start's arguments and the next's.
+fn separate(run: *std.Build.Step.Run, groups: *usize) void {
+    if (groups.* != 0) run.addArg("--then");
+    groups.* += 1;
+}
+
+/// One start of the machine on an initramfs: the arguments every start has. What the start
+/// is to do follows them.
+fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, initramfs: std.Build.LazyPath, wait: u32, covers: []const u8) void {
+    separate(run, groups);
     run.addArg("--lock");
     run.addFileArg(b.path("kernel.lock"));
     run.addArgs(&.{ "--xzk", b.pathJoin(&.{ sibling.project(b, "xz-linux"), "xz" }) });
@@ -119,9 +185,7 @@ fn start(b: *std.Build, runner: *std.Build.Step.Compile, initramfs: std.Build.La
     run.addArg("--initramfs");
     run.addFileArg(initramfs);
     run.addArgs(&.{ "--wait", b.fmt("{d}", .{wait}) });
-    // its own output is the report, and it is never a pass kept from an earlier run
-    run.stdio = .inherit;
-    return run;
+    run.addArgs(&.{ "--covers", covers });
 }
 
 /// The runner's own tests, of how it reads a console: run on the machine the build runs on,

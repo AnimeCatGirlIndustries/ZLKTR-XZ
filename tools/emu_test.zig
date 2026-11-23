@@ -1,10 +1,21 @@
-//! Starts the emulator's machine once on an initramfs (zig build test-deck) and says whether
-//! what ran there did what was expected. The one way anything built for the deck is run.
-//! Two kinds of start, by what it is given:
+//! Starts the emulator's machine on an initramfs (zig build test-deck) and says whether what
+//! ran there did what was expected. The one way anything built for the deck is run. It is
+//! given one start or several, each its own group of arguments with `--then` between them,
+//! and runs them one after another: a start that fails does not keep the next from running,
+//! and the status at the end is a failure if any start failed. Two kinds of start, by what
+//! it is given:
 //!
-//!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS NAME...
-//!   emu_test --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
-//!            --says TEXT... [--off-says TEXT...] [--also TEXT...]
+//!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
+//!   --covers TEXT (--area AREA NAME...)...
+//!
+//!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
+//!   --covers TEXT --area AREA --says TEXT... [--off-says TEXT...] [--also TEXT...]
+//!
+//! `--covers` is what the start is of all there is to run, said in its pass line: a run
+//! narrowed to some areas or some cases never reads as the whole set. `--area` is the area
+//! (zbuild/tests.zig) of the names after it, or of the start: a failure names the command
+//! that runs that area again alone. A group that is only `--say TEXT` starts nothing and
+//! says TEXT: what was asked for had nothing to run in it.
 //!
 //! It boots the kernel kernel.lock names, with the emulator's device tree from the same
 //! build. The machine is started by the emulator project's command, which takes a place of
@@ -109,8 +120,15 @@ const Args = struct {
     runs: []const u8 = "",
     initramfs: []const u8 = "",
     wait: u32 = 0,
-    /// The test binaries the tests' init is to run.
+    /// What this start is of all there is to run, for its pass line.
+    covers: []const u8 = "",
+    /// The test binaries the tests' init is to run, and the area each is of.
     names: []const []const u8 = &.{},
+    name_areas: []const []const u8 = &.{},
+    /// The area of a start whose first program is the one under test.
+    area: []const u8 = "",
+    /// A group that starts nothing: only this is said.
+    say: []const u8 = "",
     /// What the console is to hold, in order, when the first program is the one under test.
     says: []const []const u8 = &.{},
     /// What it is to hold after those, in order, once the power switch has gone off.
@@ -122,25 +140,76 @@ const Args = struct {
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const io = init.io;
-    const args = try parse(arena, try init.minimal.args.toSlice(arena));
-    var report: std.Io.Writer.Allocating = .init(arena);
-    const say = &report.writer;
-    var facts: Facts = .{};
-    const status = run(arena, io, args, &facts, say) catch |e| failed: {
-        try say.print("test-deck: {t}\n", .{e});
-        break :failed 1;
-    };
-    if (status == 0) {
-        var what: [96]u8 = undefined;
-        const did = if (args.names.len != 0)
-            try std.fmt.bufPrint(&what, "{d} test binaries passed on the emulator's machine", .{args.names.len})
-        else
-            try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines and turned the machine off at its switch", .{args.says.len + args.off_says.len + args.also.len});
-        std.debug.print("test-deck: {s} in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s})\n", .{ did, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], variant, facts.emulator });
-    } else {
+    const starts = try parse(arena, try init.minimal.args.toSlice(arena));
+    // a start that failed, and one that was refused its place: the first outranks the second
+    var failed = false;
+    var refused = false;
+    for (starts) |args| {
+        if (args.say.len != 0) {
+            std.debug.print("test-deck: {s}\n", .{args.say});
+            continue;
+        }
+        var report: std.Io.Writer.Allocating = .init(arena);
+        const say = &report.writer;
+        var facts: Facts = .{};
+        const status = run(arena, io, args, &facts, say) catch |e| errored: {
+            try say.print("test-deck: {t}\n", .{e});
+            break :errored 1;
+        };
+        if (status == 0) {
+            var what: [160]u8 = undefined;
+            const did = if (args.names.len != 0)
+                try std.fmt.bufPrint(&what, "{d} test binaries passed on the emulator's machine", .{args.names.len})
+            else
+                try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines and turned the machine off at its switch", .{args.says.len + args.off_says.len + args.also.len});
+            std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s})\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], variant, facts.emulator });
+            continue;
+        }
         std.debug.print("{s}", .{report.written()});
+        if (status == refused_status) refused = true else failed = true;
     }
-    return status;
+    return if (failed) 1 else if (refused) refused_status else 0;
+}
+
+/// The command that runs these areas again alone, and when `case` is given only that case.
+fn again(arena: std.mem.Allocator, areas: []const []const u8, case: ?[]const u8) ![]const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(arena, "zig build test-deck");
+    each: for (areas, 0..) |area, i| {
+        // each area once, where it is first named
+        for (areas[0..i]) |before| if (std.mem.eql(u8, area, before)) continue :each;
+        try text.print(arena, " -Dtest-area={s}", .{area});
+    }
+    if (case) |name| try text.print(arena, " -Dtest-filter=\"{s}\"", .{name});
+    return text.items;
+}
+
+/// The first case a binary's output says failed, as `-Dtest-filter` takes it, or null when
+/// it names none or its name cannot go between double quotes on a command line as it is.
+/// Zig's test runner begins a case's line `N/M file.test.NAME...` and ends it `OK` when it
+/// passed.
+fn failedCase(output: []const u8) ?[]const u8 {
+    var lines = std.mem.splitScalar(u8, output, '\n');
+    while (lines.next()) |line| {
+        const slash = std.mem.indexOfScalar(u8, line, '/') orelse continue;
+        const space = std.mem.indexOfScalarPos(u8, line, slash, ' ') orelse continue;
+        if (slash == 0 or space == slash + 1) continue;
+        if (!allDigits(line[0..slash]) or !allDigits(line[slash + 1 .. space])) continue;
+        const dots = std.mem.indexOfPos(u8, line, space, "...") orelse continue;
+        if (std.mem.eql(u8, line[dots + 3 ..], "OK")) continue;
+        const qualified = line[space + 1 .. dots];
+        const at = std.mem.indexOf(u8, qualified, ".test.") orelse continue;
+        const name = qualified[at + ".test.".len ..];
+        if (name.len == 0 or std.mem.indexOfAny(u8, name, "\"$`\\!") != null) return null;
+        return name;
+    }
+    return null;
+}
+
+fn allDigits(text: []const u8) bool {
+    if (text.len == 0) return false;
+    for (text) |c| if (!std.ascii.isDigit(c)) return false;
+    return true;
 }
 
 /// What a run found out of itself on the way, for the line a pass is.
@@ -384,13 +453,16 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     }
     // by this program's own list of what was packed, never by what the machine says it ran:
     // an init that found no tests, or fewer, says `done` and still fails here
-    for (args.names) |name| {
+    var binary_failed = false;
+    for (args.names, args.name_areas) |name, area| {
         const result = resultOf(console, name);
         if (result.passed) {
             try say.print("{s}: passed\n", .{name});
         } else {
             passed = false;
+            binary_failed = true;
             try say.print("{s}: FAILED ({s})\n{s}\n", .{ name, result.how, result.output });
+            try say.print("test-deck: to run {s} again alone: {s}\n", .{ name, try again(arena, &.{area}, failedCase(result.output)) });
         }
     }
     const all_said = try std.mem.concat(arena, []const u8, &.{ args.says, args.off_says });
@@ -402,6 +474,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     }
     if (passed) return 0;
     try say.print("test-deck: the console's log is {s}\n", .{console_path});
+    // a failure of the start itself, not of a binary that was named above with its own line
+    if (!binary_failed) try say.print("test-deck: to run this start again alone: {s}\n", .{try again(arena, if (args.names.len != 0) args.name_areas else &.{args.area}, null)});
     return 1;
 }
 
@@ -772,17 +846,34 @@ fn qemuBuild(arena: std.mem.Allocator, io: Io, run_dir: []const u8) ![]const u8 
     return std.fmt.allocPrint(arena, "{s} (QEMU {s})", .{ commit, note.qemu_sha256[0..@min(12, note.qemu_sha256.len)] });
 }
 
-fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {
+/// The starts the command line asks for, one a group of arguments, with `--then` between.
+fn parse(arena: std.mem.Allocator, argv: []const []const u8) ![]const Args {
+    var starts: std.ArrayList(Args) = .empty;
+    var from: usize = 1;
+    while (from <= argv.len) {
+        var to = from;
+        while (to < argv.len and !std.mem.eql(u8, argv[to], "--then")) to += 1;
+        try starts.append(arena, try parseStart(arena, argv[from..to]));
+        from = to + 1;
+    }
+    return starts.items;
+}
+
+fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     var args: Args = .{};
     var names: std.ArrayList([]const u8) = .empty;
+    var name_areas: std.ArrayList([]const u8) = .empty;
     var says: std.ArrayList([]const u8) = .empty;
     var also: std.ArrayList([]const u8) = .empty;
     var off_says: std.ArrayList([]const u8) = .empty;
-    var i: usize = 1;
+    var i: usize = 0;
     while (i < argv.len) : (i += 1) {
         const arg = argv[i];
         if (!std.mem.startsWith(u8, arg, "--")) {
+            // a binary is of the area named before it
+            if (args.area.len == 0) return error.Usage;
             try names.append(arena, arg);
+            try name_areas.append(arena, args.area);
             continue;
         }
         i += 1;
@@ -798,6 +889,12 @@ fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.runs = value;
         } else if (std.mem.eql(u8, arg, "--initramfs")) {
             args.initramfs = value;
+        } else if (std.mem.eql(u8, arg, "--covers")) {
+            args.covers = value;
+        } else if (std.mem.eql(u8, arg, "--area")) {
+            args.area = value;
+        } else if (std.mem.eql(u8, arg, "--say")) {
+            args.say = value;
         } else if (std.mem.eql(u8, arg, "--says")) {
             try says.append(arena, value);
         } else if (std.mem.eql(u8, arg, "--off-says")) {
@@ -809,10 +906,14 @@ fn parse(arena: std.mem.Allocator, argv: []const []const u8) !Args {
         } else return error.Usage;
     }
     args.names = names.items;
+    args.name_areas = name_areas.items;
     args.says = says.items;
     args.also = also.items;
     args.off_says = off_says.items;
+    // a group that only says something has nothing else in it
+    if (args.say.len != 0) return if (argv.len == 2) args else error.Usage;
     if (args.lock.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.runs.len == 0 or args.initramfs.len == 0) return error.Usage;
+    if (args.covers.len == 0 or args.area.len == 0) return error.Usage;
     // one kind of start or the other
     if ((args.names.len == 0) == (args.says.len == 0)) return error.Usage;
     return args;
@@ -837,6 +938,67 @@ const sample =
     \\zlktr-test: done
     \\
 ;
+
+const common = [_][]const u8{ "--lock", "l", "--xzk", "x", "--xz-emu", "e", "--runs", "r", "--initramfs", "i", "--wait", "5" };
+
+test "the command line is one start or several: binaries each of the area named before them, then the boot" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const argv = [_][]const u8{"emu_test"} ++ common ++ [_][]const u8{ "--covers", "the whole set", "--area", "os", "os", "os-system", "--area", "links", "links-machine", "--then" } ++
+        common ++ [_][]const u8{ "--covers", "the area boot", "--area", "boot", "--says", "a", "--off-says", "b" };
+    const starts = try parse(arena, &argv);
+    try testing.expectEqual(@as(usize, 2), starts.len);
+    try testing.expectEqual(@as(usize, 3), starts[0].names.len);
+    try testing.expectEqualStrings("os-system", starts[0].names[1]);
+    try testing.expectEqualStrings("os", starts[0].name_areas[1]);
+    try testing.expectEqualStrings("links", starts[0].name_areas[2]);
+    try testing.expectEqualStrings("the whole set", starts[0].covers);
+    try testing.expectEqual(@as(u32, 5), starts[0].wait);
+    try testing.expectEqualStrings("boot", starts[1].area);
+    try testing.expectEqualStrings("a", starts[1].says[0]);
+    // a group that only says something, then a start
+    const said = [_][]const u8{ "emu_test", "--say", "nothing to run", "--then" } ++ common ++ [_][]const u8{ "--covers", "c", "--area", "boot", "--says", "a" };
+    const two = try parse(arena, &said);
+    try testing.expectEqualStrings("nothing to run", two[0].say);
+    try testing.expectEqualStrings("a", two[1].says[0]);
+}
+
+test "a command line that does not say what it covers, or whose area a binary is of, or that is two kinds of start, is refused" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const head = [_][]const u8{"emu_test"} ++ common;
+    try testing.expectError(error.Usage, parse(arena, &(head ++ [_][]const u8{ "--area", "os", "os" })));
+    try testing.expectError(error.Usage, parse(arena, &(head ++ [_][]const u8{ "--covers", "c", "os" })));
+    try testing.expectError(error.Usage, parse(arena, &(head ++ [_][]const u8{ "--covers", "c", "--area", "os" })));
+    try testing.expectError(error.Usage, parse(arena, &(head ++ [_][]const u8{ "--covers", "c", "--area", "os", "os", "--says", "a" })));
+    // nothing after a `--then`, and nothing at all
+    try testing.expectError(error.Usage, parse(arena, &(head ++ [_][]const u8{ "--covers", "c", "--area", "os", "os", "--then" })));
+    try testing.expectError(error.Usage, parse(arena, &.{"emu_test"}));
+    try testing.expectError(error.Usage, parse(arena, &.{ "emu_test", "--say", "x", "--wait", "1" }));
+}
+
+test "the command that runs a failure again: its area, each once, and the case that failed when its name can be given" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    try testing.expectEqualStrings("zig build test-deck -Dtest-area=os -Dtest-area=links", try again(arena, &.{ "os", "links", "os" }, null));
+    try testing.expectEqualStrings("zig build test-deck -Dtest-area=far -Dtest-filter=\"a touch at the far end\"", try again(arena, &.{"far"}, "a touch at the far end"));
+
+    const output =
+        \\1/3 link_test.test.the first case...OK
+        \\2/3 link_test.test.the panel's first open: the state...expected 1, found 2
+        \\FAIL (TestExpectedEqual)
+        \\3/3 link_test.test.another...FAIL (TestUnexpectedResult)
+        \\1 passed; 0 skipped; 2 failed.
+    ;
+    try testing.expectEqualStrings("the panel's first open: the state", failedCase(output).?);
+    // nothing that says a case failed, and a name that cannot go between double quotes as it is
+    try testing.expect(failedCase("All 3 tests passed.\n") == null);
+    try testing.expect(failedCase("some output 1/2 of the way\n") == null);
+    try testing.expect(failedCase("1/1 a.test.the \"quoted\" one...FAIL (x)\n") == null);
+}
 
 test "a binary's result is its own line: status 0 passes, another status or a signal does not" {
     try testing.expect(resultOf(sample, "os").passed);
