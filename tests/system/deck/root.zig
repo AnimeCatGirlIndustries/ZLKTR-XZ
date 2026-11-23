@@ -2,4 +2,5 @@
 test {
     _ = @import("thread_test.zig");
     _ = @import("links_reader_test.zig");
+    _ = @import("arena_test.zig");
 }
