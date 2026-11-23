@@ -4,9 +4,10 @@
 
 The deck's cache of audio: one pool of pages shared by every lane of both decks. The disk
 thread fills it; each deck thread reads it without waiting. This file specifies what is
-built: the pool, a page's life in it, and a deck's read of one page
-(`src/deck/arena/arena.zig`). Nothing in the program calls it yet. What a deck reads of it
-as frames, how a page is filled from a file, and the thread that fills it are in
+built, under `src/deck/arena/`: the pool, a page's life in it and a deck's read of one page
+(`arena.zig`); the format of a page (`sample.zig`); and a deck's read of a run of frames
+(`read.zig`). Nothing in the program calls it yet. How a page is made from a file at
+another rate, and the thread that fills the arena, are in
 [the plan](../notes/cache-plan.md).
 
 ## Interfaces
@@ -39,6 +40,7 @@ The one writer's. None may be made from another thread.
 | `setPlayhead(lane, track_page)` | where the lane is playing: its spare furthest from there goes first |
 | `release(lane)` | the lane's track is unloaded: every page it held is free, those being filled for it too, whose tickets are stale from then; its reservation is gone |
 | `lookup`, `classOf`, `held`, `freePages` | what the tables say |
+| `residentFrom(lane, track_page, way, most)` | how many pages of the lane's track are resident in unbroken order from that page, it counted, forwards or backwards, up to `most`: where the first missing page is, and how much is resident beyond a playhead |
 
 ### A deck thread's read
 
@@ -49,6 +51,42 @@ Safe from any number of threads at once. Never waits and takes no lock.
 | `begin(lane, track_page)` | begins a read of that page of the lane's track: null when the lane holds none or the page is not readable |
 | `contents(reading)` | the page's memory, to copy from. What is copied is only known to be the page's contents when `end` says so |
 | `end(lane, track_page, reading)` | true when what was copied since `begin` is the finished contents of that page of the lane's track |
+
+### The format of a page
+
+`sample.zig`. 24 bits for every file (Colin, 2026-11-22: "24 bit for one format").
+
+| | |
+|---|---|
+| A frame | two samples, left then right; a sample is three bytes, low byte first, a signed whole number with full scale at 2^23. 6 bytes a frame |
+| `store(page, frames)` | the loader's: fills a page with frames handed over as `[2]i32`, each sample within 24 bits (a 16-bit file's sample times 256, a 24-bit file's as it is), and silence after them |
+| `load(out, page, first)` | frames of a page from its frame `first`, as `f32`: a sample over 2^23, exact |
+
+### A run of frames
+
+`read.zig`: what a deck reads.
+
+| Call | Does |
+|---|---|
+| `run(A, arena, lane, first, out)` | fills `out` with the frames of the lane's track from frame `first`, as `f32`, across however many pages they lie in. Returns how many were not resident: those are silence in `out` |
+| `pageFrames(A)` | the frames a page of arena `A` holds: a power of two |
+| `pagesOf(A, frames)` | the most pages a run of that many frames lies in |
+
+### The deck's arena
+
+`arena/root.zig`, `Deck`: the arena the program places, made from `config.arena` and
+`config.deck`.
+
+| Number | Value | From |
+|---|---|---|
+| Memory | 512 MiB | `config.arena.bytes`: xzii's, half the unit's 1 GB. A first value |
+| A page | 4,096 frames, 24,576 bytes, 93 ms | `config.arena.page_frames`, and the frame's 6 bytes |
+| Pages | 21,845 | the memory over a page |
+| Lanes | 2 | `board.decks` times `config.deck.stems`, which is 1 |
+| The longest track | an hour: 38,760 pages | `config.arena.max_track_frames` |
+| Pages being filled at once | 4 | `config.arena.filling`, the loader's first value |
+| A lane's share | 10,922 pages: about 17 minutes | |
+| Its tables | under half a megabyte | asserted |
 
 ## Behaviour
 
@@ -82,6 +120,15 @@ read under way ends good.
 | Which of its pages | the spare page furthest from its playhead; of two as far, the earlier in the track |
 | Spare for a lane | is had from a free page, or from a lane that would still hold more beyond its share than the asker after giving one: lanes settle at even shares and do not trade pages back and forth |
 
+### A run
+
+For each page the run lies in, in order: one read of that page (below), the frames made
+`f32` as they are copied into the caller's `out`. A page that is not there, is being
+filled, or changes hands under the copy is silence for the whole of its part of the run,
+and that part is counted. One pass over the pages' bytes; no window is kept and nothing is
+copied twice (zlktr-core's review, R24). Where it ends: one lane's frames. Which lanes a
+deck sums, the spans a block asks for and the resampler are the deck's.
+
 ### The read
 
 The order is zlktr-core's, `docs/spec/realtime.md`, "A table that names what a generation
@@ -106,6 +153,7 @@ and the entry names the same page at the end. Each check catches what the other 
 
 | Work | Bound |
 |---|---|
+| A run of `n` frames | `pagesOf` pages at most: two for a run no longer than a page, so two for each of a block's spans at the greatest step (1,144 frames; asserted). A read of each, and `n` frames made `f32` |
 | A read of one page | one entry loaded twice, one generation read and one read-modify-write, and the caller's copy. The read-modify-write writes the generation's cache line without changing it |
 | `take`, `publish`, `abandon`, `demote`, `reserve` | a constant amount (the fills under way and the lanes are each looked through, both small counts of the shape), but for what follows |
 | Giving up a page | each lane's counts looked at once; then the chosen lane's table walked inwards from the ends of its spare pages to the first spare page each way. The bounds stay where the walk left them, so in steady play it is one or two entries a page; at worst the pages of that lane's track |
@@ -137,6 +185,10 @@ Pure tests beside the code, in the `deck` test binary, and one system test
 | The cost of the walks | "giving up a page and unloading a lane look only at that lane's own table": three entries a page given up in forward play, and the lane's own span at an unload |
 | The bookkeeping, at length | 20,000 loads, fills left under way and finished later or stale, demotions, hand-backs, reservations and unloads at random, the arena's counts held after every one against a full count of its tables: each lane's pages by class, no page held twice, every page somebody's or free, a free page and one being filled unreadable and a resident one readable, every stale ticket counted |
 | Two threads | one thread gives pages new contents as fast as it can while another reads: every read it is given whole is the page it asked for |
+| The page's format | a sample's bytes and their order; full scale; a 16-bit file's sample at the same part of full scale; every 24-bit value back as it was; silence after the frames given; frames from any place in a page |
+| A run | inside one page; across an edge; a page not resident as silence and counted with its neighbours read; a page being filled; each lane its own track; a track unloaded and its pages another's; a long run |
+| The walk of residency | unbroken order each way, the count asked, a gap, a page being filled, the ends of the longest track |
+| The deck's arena | its numbers above |
 
 What the two-thread test cannot show is that the fences are needed: neither the host nor
 the emulator's machine reorders stores and loads as the unit's processor does. That rests
@@ -161,7 +213,8 @@ on the order above and on the unit.
 | Gap | |
 |---|---|
 | Nothing calls it: there is no reader, no disk thread and no deck here yet | the plan; stream C's later pieces; the sinc plan's part B |
-| A deck reads bytes of one page, not a run of frames | the plan's B2: the page holds 24-bit frames (Colin, 2026-11-22) |
-| The program's arena, its numbers in `config` and its memory | made by the runtime, which reserves and locks it |
+| A page is not yet made from a file at another rate, and the arena does not yet say which of a file's frames a page needs | the plan's B4 |
+| The program's arena has no memory: its type and its numbers exist | the runtime reserves and locks it |
+| `load` is plain code a frame at a time, with the safety checks on | to measure on the unit before anything is made of it |
 | What a read's read-modify-write costs with two decks reading and the disk thread writing | to measure on the unit (zlktr-core's review, R29) |
 | Nothing here has run on the unit | |

@@ -354,6 +354,31 @@ pub fn Arena(comptime shape: Shape) type {
             return self.free_len;
         }
 
+        pub const Way = enum { forwards, backwards };
+
+        /// How many pages of a lane's track are resident in unbroken order from
+        /// `track_page`, that page counted, going one way, up to `most`: where the first
+        /// page missing is, and how much is resident beyond a playhead.
+        pub fn residentFrom(self: *const Self, l: u8, track_page: u32, way: Way, most: u32) u32 {
+            std.debug.assert(l < lanes and track_page < max_track_pages);
+            var count: u32 = 0;
+            var at = track_page;
+            while (count < most and self.lookup(l, at) != null) {
+                count += 1;
+                switch (way) {
+                    .forwards => {
+                        if (at == max_track_pages - 1) break;
+                        at += 1;
+                    },
+                    .backwards => {
+                        if (at == 0) break;
+                        at -= 1;
+                    },
+                }
+            }
+            return count;
+        }
+
         // A deck thread's read of one page.
 
         /// A read of one page, begun.
@@ -765,6 +790,29 @@ test "a spare page becomes guaranteed within the reservation, and guaranteed bec
     a.demote(0, 8);
     try testing.expectEqual(Small.Held{ .reserved = 1, .guaranteed = 0, .spare = 1 }, a.held(0));
     try expectConsistent(&a);
+}
+
+test "resident pages are counted in unbroken order from a page, each way, up to the count asked" {
+    var a: Small = undefined;
+    small(&a);
+    // lane 0 holds pages 3 to 7 of its track and page 9; page 8 is missing
+    for ([_]u32{ 3, 4, 5, 6, 7, 9 }) |t| _ = try load(&a, 0, t, .spare, 1);
+    try testing.expectEqual(@as(u32, 3), a.residentFrom(0, 5, .forwards, 10));
+    try testing.expectEqual(@as(u32, 3), a.residentFrom(0, 5, .backwards, 10));
+    // the count asked is the most looked at
+    try testing.expectEqual(@as(u32, 2), a.residentFrom(0, 3, .forwards, 2));
+    try testing.expectEqual(@as(u32, 0), a.residentFrom(0, 3, .forwards, 0));
+    // from a page that is missing: none; beyond the gap is not counted from before it
+    try testing.expectEqual(@as(u32, 0), a.residentFrom(0, 8, .forwards, 10));
+    try testing.expectEqual(@as(u32, 1), a.residentFrom(0, 9, .backwards, 10));
+    // a page being filled is not resident
+    _ = a.take(0, 8, .spare).fresh;
+    try testing.expectEqual(@as(u32, 5), a.residentFrom(0, 3, .forwards, 10));
+    // the walk stops at either end of the longest track
+    _ = try load(&a, 1, 0, .spare, 2);
+    _ = try load(&a, 1, Small.max_track_pages - 1, .spare, 2);
+    try testing.expectEqual(@as(u32, 1), a.residentFrom(1, 0, .backwards, 10));
+    try testing.expectEqual(@as(u32, 1), a.residentFrom(1, Small.max_track_pages - 1, .forwards, 10));
 }
 
 test "a page the lane already holds is said to be held, never handed over to be filled again" {

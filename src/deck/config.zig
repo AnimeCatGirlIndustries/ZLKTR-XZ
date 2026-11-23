@@ -58,6 +58,36 @@ pub const touch = struct {
     pub const smoothing = 4;
 };
 
+/// A deck's audio: what one deck plays at once.
+pub const deck = struct {
+    /// A choice: the stems of a deck's set, each a lane of the arena. One, a stereo file,
+    /// until a set of stems is loaded (docs/components/deck/notes/prototype-plan.md, A set
+    /// of stems): the code is the same at eight.
+    pub const stems = 1;
+};
+
+/// The audio arena, the deck's cache of audio (src/deck/arena/).
+pub const arena = struct {
+    /// Its memory, in bytes: xzii's (deck/config.zig:353, `stream.arena_bytes`), half the
+    /// unit's 1 GB (xzii docs/components/deck/spec/board.md:75,79). A first value: xzii's
+    /// storage spec names it a guess, measured against one stick.
+    pub const bytes = 512 * 1024 * 1024;
+
+    /// A choice: frames in a page. A power of two, so a frame's page is a shift; 93 ms of
+    /// audio; at the page's 6 bytes a frame 24,576 bytes, which is xzii's page
+    /// (deck/config.zig:354, `stream.page_bytes`).
+    pub const page_frames = 4096;
+
+    /// The longest track, in frames at the arena's 44,100 Hz: an hour (xzii
+    /// deck/config.zig:355, `stream.max_track_frames`). A longer one is refused at its load.
+    pub const max_track_frames = 60 * 60 * 44_100;
+
+    /// A choice, the loader's: the most pages being filled at once
+    /// (docs/components/deck/notes/files-plan.md: one fill a volume for two drives and a
+    /// peer, and one whose bytes have landed). A first value.
+    pub const filling = 4;
+};
+
 /// The windowed-sinc engine's kernel and its bounds (src/deck/dsp/kernel.zig,
 /// src/deck/sinc/). Choices, and **none of them settled**: the numbers of
 /// docs/components/deck/notes/sinc-plan.md (The numbers), each with its standing and the
