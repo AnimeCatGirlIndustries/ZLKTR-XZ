@@ -14,13 +14,16 @@
 //!   block   a deck's block (`engine.block.make`) at each step that matters, its stack, and
 //!           a page converted from another rate
 //!
-//! The deck thread's readings (a turn with its device) and the loader's become files of
-//! this program as they exist.
+//!   turn    both decks' threads on the card, a tone at each tempo that matters: each deck's
+//!           turns, their mean and longest, and what went wrong at its device
+//!
+//! The loader's readings become a file of this program when they exist.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const block = @import("block.zig");
+const turn = @import("turn.zig");
 
 /// Every line goes to the console.
 pub const std_options: std.Options = .{ .logFn = os.log.write };
@@ -72,7 +75,8 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     const placed = thread.awaitInPlace(place_limit_ns);
     thread.join();
     switch (placed) {
-        .in_place => return @backingInt(if (made.whole) Exit.read else Exit.not_read),
+        // the block's readings made, the decks' turns: their threads place themselves
+        .in_place => return @backingInt(if (made.whole and turn.run(blocks)) Exit.read else Exit.not_read),
         .ended => |fault| log.err("the thread was not placed on core {d} at SCHED_FIFO {d}: {s}", .{ board.cores.audio, board.fifo.deck_thread, @tagName(fault) }),
         .late => log.err("the thread did not come into place", .{}),
     }

@@ -1,0 +1,134 @@
+//! A deck's turn with its device: both decks' threads as the program runs them, on the
+//! card, each playing a tone at a tempo that matters, and what each counted of its turns.
+//! A reading is the two threads started afresh, the decks each sent a track, the tempo and
+//! PLAY on their rings as the controls thread sends them, BLOCKS turns of each waited for,
+//! and the threads stopped, so that each line's counts are its own.
+//!
+//! The audio is a tone this program places in an arena of its own: a lane a deck, only as
+//! many pages as a reading at the fastest tempo walks. No drive. The card is the deck
+//! program's, which is stopped for the sitting.
+const std = @import("std");
+const os = @import("os");
+const board = @import("board");
+const deck = @import("deck");
+
+const arena = deck.arena;
+const engine = deck.engine;
+const config = deck.config;
+
+const log = std.log.scoped(.measure);
+
+/// The arena: the deck's pages, a lane a deck. A track as long as a reading at twice its
+/// speed walks in 8,192 blocks; a longer reading runs off its end and says so.
+const pages = 1024;
+const Cache = arena.Arena(.{
+    .pages = pages,
+    .page_bytes = arena.Deck.page_bytes,
+    .lanes = board.decks,
+    .max_track_pages = pages / board.decks,
+    .filling = 1,
+});
+const page_frames = arena.read.pageFrames(Cache);
+const DeckThread = deck.threads.deck.Of(Cache);
+
+/// The tone: 1 kHz at half of full scale, both channels. Ten cycles are 441 frames.
+const tone_period = 441;
+const tone_level = 4_194_304;
+
+var memory: [Cache.memory_bytes]u8 align(4096) = undefined;
+var cache: Cache = undefined;
+var shared: [board.decks]deck.threads.deck.Shared = undefined;
+var threads: [board.decks]DeckThread = undefined;
+
+/// The tempos a reading is made at, in parts a million, with what each is for.
+const tempos = [_]struct { ppm: i32, what: []const u8 }{
+    .{ .ppm = 0, .what = "its own speed, a copy of the track's frames" },
+    .{ .ppm = 80_000, .what = "+8%, the sinc engine between frames" },
+    .{ .ppm = -80_000, .what = "-8%" },
+    .{ .ppm = 1_000_000, .what = "twice its speed, the tempo's limit" },
+};
+
+/// How long a deck's thread may take to come into place: its device opened and prepared.
+const place_limit_ns = 5 * std.time.ns_per_s;
+
+/// Each deck's track: as many pages as a reading of `blocks` at twice its speed walks, and
+/// no more than a lane's share. Its length in frames.
+fn place(blocks: u32) u32 {
+    var cycle: [tone_period][2]i32 = undefined;
+    for (&cycle, 0..) |*f, n| {
+        const value: i32 = @intFromFloat(@round(tone_level * @sin(2 * std.math.pi * 1000.0 * @as(f64, @floatFromInt(n)) / config.arena.rate)));
+        f.* = .{ value, value };
+    }
+    const walked = @as(u64, blocks) * engine.block.block_frames * 2;
+    const track_pages: u32 = @intCast(@min(Cache.max_track_pages, std.math.divCeil(u64, walked, page_frames) catch unreachable) + 1);
+    var frames: [page_frames][2]i32 = undefined;
+    for (0..board.decks) |lane| {
+        for (0..track_pages) |page| {
+            for (&frames, 0..) |*f, i| f.* = cycle[(page * page_frames + i) % tone_period];
+            const ticket = cache.take(@intCast(lane), @intCast(page), .spare).fresh;
+            arena.sample.store(cache.bytes(ticket).?, &frames);
+            std.debug.assert(cache.publish(ticket) == .done);
+        }
+    }
+    return track_pages * page_frames;
+}
+
+/// Every reading, a line a deck each. False when one could not be made.
+pub fn run(blocks: u32) bool {
+    cache.init(&memory);
+    const frames = place(blocks);
+    log.info("turn: both decks' threads as the program runs them, on the card, {d} periods of {d} frames; a tone in an arena of this program's own, {d} frames a deck", .{ config.audio.periods, engine.block.block_frames, frames });
+    var whole = true;
+    for (tempos) |tempo| whole = reading(blocks, frames, tempo.ppm, tempo.what) and whole;
+    return whole;
+}
+
+/// One reading: both decks' threads started, sent the track, the tempo and PLAY, `blocks`
+/// turns of each waited for, stopped; each deck's counts said.
+fn reading(blocks: u32, frames: u32, ppm: i32, what: []const u8) bool {
+    var started: usize = 0;
+    defer for (threads[0..started]) |*t| t.stop();
+    for (std.enums.values(board.Deck), &threads, &shared) |which, *t, *s| {
+        s.* = .{};
+        t.init(which, s, &cache);
+        t.start() catch |e| {
+            log.err("turn: {s}'s thread could not be started: {t}", .{ deck.threads.deck.name(which), e });
+            return false;
+        };
+        started += 1;
+        if (t.thread.awaitInPlace(place_limit_ns) != .in_place) {
+            log.err("turn: {s}'s thread did not come into place: its device", .{deck.threads.deck.name(which)});
+            return false;
+        }
+        const lane: u8 = @backingInt(which);
+        for ([_]engine.Command{ .{ .load = .{ .of = cache.loaded(lane), .frames = frames } }, .{ .tempo = ppm }, .{ .press = .play } }) |command| {
+            std.debug.assert(s.commands.push(&command));
+        }
+    }
+    // every deck's `blocks` turns, waited for; a turn is a period, so the wait is the
+    // reading's own length, and a reading that never ends is a deck's thread that stopped
+    const limit = os.sys.monotonicNs() + 4 * @as(u64, blocks) * deck.config.audio.block_frames * std.time.ns_per_s / config.arena.rate + place_limit_ns;
+    var counts: [board.decks]engine.report.Counts = @splat(.{});
+    while (true) {
+        var done = true;
+        for (&shared, &counts) |*s, *c| {
+            var now: engine.report.Counts = undefined;
+            if (s.counts.read(&now) != null) c.* = now;
+            if (c.turns < blocks) done = false;
+        }
+        if (done) break;
+        if (os.sys.monotonicNs() > limit) {
+            log.err("turn, {s}: the decks did not make {d} turns in time", .{ what, blocks });
+            return false;
+        }
+        os.sys.sleepNs(10 * std.time.ns_per_ms);
+    }
+    for (std.enums.values(board.Deck), counts) |which, c| {
+        log.info("turn, {s}, {s}: {d} turns, mean {d} us, longest {d} us, over {d} us {d}; underruns {d}, suspensions {d}, blocks with no room {d}, starved {d}, the track ended {d}", .{
+            deck.threads.deck.name(which), what,          c.turns,     c.turn_us_total / c.turns, c.turn_us_most,
+            config.audio.turn_budget_us,   c.over_budget, c.underruns, c.suspensions,             c.no_room,
+            c.starved,                     c.ended,
+        });
+    }
+    return true;
+}

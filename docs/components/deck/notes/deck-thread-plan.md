@@ -482,7 +482,7 @@ DS1 to DS9; DS10 and DS11 are beside it.
 | DS7 | `control/tempo.zig`, `control/step.zig`, `threads/controls.zig`: the power controller's link read, the sliders to tempos, a `ready` lane to a load, the outputs brought up. Held until DQ1 and DQ2 are answered (the coordinator, 2026-11-23) | pure tests; a `far` case: the runner moves the slider and the pitch at the far end moves | DS6; DQ1, DQ2, DQ5 |
 | DS8 | The flow joined: a WAV made by the test on the runner's stick, loaded by the disk thread, played, the slider moved | one machine case. **The proof of concept, on the emulator** | DS7; the files plan's T7 |
 | DS9 | On the unit: the image packaged and loaded by xzii-services; a track heard; the slider heard | Colin's ear; the counts | DS8; someone able to power-cycle the unit |
-| DS10 | The measuring program, shared with the sinc plan's step 5 and the files plan's T3: DM1 to DM5 | readings on the unit, mean and worst, written into the specs | DS6; the unit |
+| DS10 | The measuring program, shared with the sinc plan's step 5 and the files plan's T3: DM1 to DM5. **Built for the deck's part**: `src/measure/turn.zig`, both decks' threads on the card at each tempo, each deck's turns (mean, longest, over budget) and its device's trouble; beside the sinc session's `block.zig` | readings on the unit, mean and worst, written into the specs | DS6; the unit |
 | DS11 | The spec, `spec/deck-thread.md` and `spec/audio.md`, written with DS4 to DS6 | the coordinator's review | |
 
 Where it stands, 2026-11-23: DS1 to DS6 are built, each with its spec (`spec/audio.md`, `spec/deck.md`, `spec/deck-thread.md`): on the emulator the program starts both decks' threads under the supervisor, and in the thread's cases a track in the arena is played and heard at its pitch, which the tempo moves. DS7 is the controls' session's and joined to the start. What the emulator showed on the way is in `spec/audio.md`: a machine that stands still looks to the card's driver like a link with no clock, and what a link is sent beside a stream's edge is not what was last written. The whole emulator set is the coordinator's
@@ -499,7 +499,7 @@ By DS10's program on the unit, unless it says otherwise.
 |---|---|---|
 | DM1 | A turn's cost, and the block's alone, at exactly 1 from a whole frame, at 1 between frames, a semitone up (1.0595), at 2, 4 and 8, each with one stem and with eight; one deck and both; mean and worst. With it, for the sinc session, the arena's conversion of one page from 48,000 Hz | the budget; `config.sinc`'s taps and narrowing with the sinc session; whether a deck has a core of its own (DQ4) |
 | DM2 | The same with the spans on the stack and in memory handed in; the stack's high-water mark | DI9; `audio.stack_bytes` |
-| DM3 | Ten minutes at 2 periods with both decks playing and the sliders moving, a stick being read | `audio.periods` (DQ3) |
+| DM3 | Ten minutes at 2 periods with both decks playing and the sliders moving, a stick being read: read from the program's own log, whose line a deck says its underruns, suspensions, turns over budget, mean and longest turn whenever one moves | `audio.periods` (DQ3) |
 | DM4 | The three calls a turn, each; the status as a mapped page | whether the page replaces the call |
 | DM5 | The report read by its real readers while a deck publishes; the arena's recheck with both decks reading and the disk thread writing | R29; whether the report stays one value |
 

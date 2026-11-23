@@ -220,9 +220,10 @@ pub fn run() Exit {
     // whether the poll of the signals, and the timer of the next beat, are queued
     var polling = false;
     var timing = false;
-    // what each deck had said at the last beat: its report's generation, and its counts'
+    // what each deck had said at the last beat: its report's generation; and its counts as
+    // they were last said in the log
     var reports: [board.decks]u32 = @splat(0);
-    var counts: [board.decks]u32 = @splat(0);
+    var counts: [board.decks]engine.report.Counts = @splat(.{});
     var first = true;
     // what the draw thread had said when it was last said in the log
     var drawn: Draw.Said = .{};
@@ -306,13 +307,19 @@ fn sayDrawn(last: *Draw.Said) void {
     });
 }
 
-/// Say what a deck has counted, when a count has moved since it was last said: what went
-/// wrong at its device and in its turns. The deck's thread says nothing itself.
-fn sayCounts(which: board.Deck, of_deck: *deck_thread.Shared, counted: *u32) void {
-    if (of_deck.counts.generation() == counted.*) return;
+/// Say what a deck has counted, when a count of trouble or its longest turn has moved since
+/// it was last said: what went wrong at its device and in its turns, with its turns' mean. A
+/// deck at work counts every turn, so the counts move every turn; the log is quiet while
+/// nothing goes wrong. The deck's thread says nothing itself.
+fn sayCounts(which: board.Deck, of_deck: *deck_thread.Shared, said: *engine.report.Counts) void {
     var c: engine.report.Counts = undefined;
-    counted.* = of_deck.counts.read(&c) orelse return;
-    log.info("{s}: underruns {d}, suspensions {d}, blocks with no room {d}, turns over budget {d} (the longest {d} us), clipped {d}, blocks starved {d}", .{ deck_thread.name(which), c.underruns, c.suspensions, c.no_room, c.over_budget, c.turn_us_most, c.clipped, c.starved });
+    _ = of_deck.counts.read(&c) orelse return;
+    const moved = c.underruns != said.underruns or c.suspensions != said.suspensions or c.no_room != said.no_room or
+        c.over_budget != said.over_budget or c.turn_us_most != said.turn_us_most or c.clipped != said.clipped or c.starved != said.starved;
+    if (!moved) return;
+    said.* = c;
+    const mean = if (c.turns == 0) 0 else c.turn_us_total / c.turns;
+    log.info("{s}: underruns {d}, suspensions {d}, blocks with no room {d}, turns over budget {d} (the mean {d} us, the longest {d} us), clipped {d}, blocks starved {d}", .{ deck_thread.name(which), c.underruns, c.suspensions, c.no_room, c.over_budget, mean, c.turn_us_most, c.clipped, c.starved });
 }
 
 test "the published statuses keep their numbers" {
