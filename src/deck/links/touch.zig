@@ -44,9 +44,15 @@ pub const Decoder = struct {
     told: bool = false,
 
     /// One event; a report at its SYN_REPORT, or nothing. A report at the greatest pressure
-    /// is no report: the driver gives one when it read the plates already apart, as a touch
-    /// ends, and as the only report of a touch too light to be read. A touch with nothing
-    /// but those is no touch, and its lift is not told.
+    /// is no report: it is what the driver gives when it reads the plates already apart, as
+    /// a touch ends, and as the only report of a touch too light to be read. A touch with
+    /// nothing but those is no touch, and its lift is not told.
+    ///
+    /// How that is known: it follows from the circuit (with the plates apart the controller
+    /// reads no resistance, which the driver reports as its limit), and it is what the
+    /// emulator's model of the controller gives through the kernel's own driver
+    /// (tests/machine/far/touch_test.zig). It has not been seen on the unit: nobody has
+    /// recorded the unit's events around a release.
     pub fn feed(self: *Decoder, e: Event) ?Report {
         switch (e.type) {
             ev_abs => switch (e.code) {
@@ -164,22 +170,34 @@ test "a report at the greatest pressure is not a point: not at a release, not as
     try testing.expect(d.feed(ev(ev_syn, syn_report, 0)) == null);
 }
 
-test "the line puts the five pressed places where they were on the screen, within the fit" {
-    // The measurement the line was fitted to (../config.zig, `touch`): the raw X and Y read
-    // while the owner pressed the middle of each place, and that place's pixel. The `points`
-    // of `second_pass` in xzii's docs/components/bench/reference/touch-calibration-2026-11-14.json
+test "the line puts a place pressed on the unit where it was on the screen, within the fit" {
+    // The one witness kept of the measurement the line was fitted to (../config.zig,
+    // `touch`): the raw X and Y read while the owner pressed the middle of a place on the
+    // unit's screen, and that place's pixel. It is the one of the five the line fits worst,
+    // by 7.8 pixels across and 3.2 down, so it is also the witness of the tolerance: 8
+    // pixels, a fingertip on a place some tens of pixels wide. One of the `points` of
+    // `second_pass` in xzii's docs/components/bench/reference/touch-calibration-2026-11-14.json
     // at bfd982e7.
-    const places = [_]struct { u16, u16, i32, i32 }{
-        .{ 3730, 423, 55, 38 },
-        .{ 247, 375, 745, 32 },
-        .{ 449, 2375, 717, 278 },
-        .{ 3489, 3398, 96, 395 },
-        .{ 1494, 3355, 496, 395 },
-    };
-    for (places) |p| {
-        const at = calibrate(p[0], p[1]);
-        try testing.expect(@abs(at.x - p[2]) <= 8 and @abs(at.y - p[3]) <= 8);
-    }
+    const raw_x = 449;
+    const raw_y = 2375;
+    const pressed: Point = .{ .x = 717, .y = 278 };
+    const at = calibrate(raw_x, raw_y);
+    try testing.expect(@abs(at.x - pressed.x) <= 8 and @abs(at.y - pressed.y) <= 8);
+    // and not by luck of the tolerance: the line is off by what the fit says it is
+    try testing.expectEqual(Point{ .x = 709, .y = 275 }, at);
+}
+
+test "the line's two axes: raw X high at the left and falling to the right, raw Y low at the top and rising down" {
+    // the raw values the line puts at the panel's four edges, from the line itself:
+    // 799.3 / 0.20062 at the left, 0 just past the right; 12.7 / 0.12107 at the top
+    try testing.expectEqual(Point{ .x = 0, .y = 0 }, calibrate(3984, 105));
+    try testing.expectEqual(Point{ .x = 799, .y = 0 }, calibrate(1, 105));
+    try testing.expectEqual(@as(i32, 479), calibrate(3984, 4061).y);
+    // a thousand raw steps are 200.62 pixels across and 121.07 down
+    const a = calibrate(3000, 1000);
+    const b = calibrate(2000, 2000);
+    try testing.expectEqual(@as(i32, 201), b.x - a.x);
+    try testing.expectEqual(@as(i32, 121), b.y - a.y);
 }
 
 test "a reading past the panel's edge is held to the edge" {

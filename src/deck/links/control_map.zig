@@ -196,18 +196,21 @@ fn reply(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(id)
     return frame;
 }
 
-/// Three replies of the unit's power controller, with the left TEMPO slider where it was
-/// first seen, at its lowest and at its highest (8156, 20, 16354 as the capture's own
-/// analysis read them). Recorded on the unit under the stock software on 2026-11-13 by
-/// xzii's panel capture harness, one slider moved while the stock program's reads of the
-/// link were traced: bus traffic, nothing of the deck's software or storage. They are the
-/// samples `first_observed`, `observed_minimum` and `observed_maximum` of the first run in
-/// xzii's docs/components/bench/reference/panel-tempo-fixtures.json at bfd982e7, and are
-/// kept in that file's byte order, so that they can be compared with it: the stock
-/// program's, in which each group of four bytes is the wire's reversed.
-const unit_first = "dc1f000000009f1f00000000000000000000f01e00000000010000000000000100007b7c";
-const unit_lowest = "1400000000009f1f00000000000000000000f01e000000000100000000000001000046af";
-const unit_highest = "e23f000000009f1f00000000000000000000f01e00000000010000000000000100000481";
+/// One reply of the unit's power controller, kept as the witness that the map reads the
+/// real thing: that a reply off the unit passes our check, and that the two TEMPO sliders
+/// are at bytes 2 and 14, 16 bits each, high byte first, once the reply is in the wire's
+/// order. Every other reply in these tests is made in the test.
+///
+/// Recorded on the unit under the stock software on 2026-11-13 by xzii's panel capture
+/// harness, the left slider being moved while the stock program's reads of the link were
+/// traced: bus traffic, nothing of the deck's software or storage. The capture's own
+/// analysis read the left slider as 8156 in it, and records that the right slider's bytes held
+/// 0 throughout that run. It is
+/// the sample `first_observed` of the first run in xzii's
+/// docs/components/bench/reference/panel-tempo-fixtures.json at bfd982e7, kept in that
+/// file's byte order so that it can be compared with it: the stock program's, in which each
+/// group of four bytes is the wire's reversed.
+const unit_reply = "dc1f000000009f1f00000000000000000000f01e00000000010000000000000100007b7c";
 
 /// A recorded reply in the wire's order.
 fn onTheWire(comptime hex: []const u8) [hex.len / 2]u8 {
@@ -218,37 +221,61 @@ fn onTheWire(comptime hex: []const u8) [hex.len / 2]u8 {
     return bytes;
 }
 
-test "the unit's power replies pass the check and give the left tempo slider" {
+/// The power controller's reply with the left TEMPO slider at `left` and the right at
+/// `right`, and nothing else in it.
+fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
+    return reply(.power, &.{
+        .{ 2, @intCast(left >> 8) },
+        .{ 3, @truncate(left) },
+        .{ 14, @intCast(right >> 8) },
+        .{ 15, @truncate(right) },
+    });
+}
+
+const power = @backingInt(links.Id.power);
+
+test "a reply off the unit passes the check and gives both tempo sliders where the capture read them" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
-    const power = @backingInt(links.Id.power);
-    const first = onTheWire(unit_first);
+    const first = onTheWire(unit_reply);
     try testing.expect(links.checked(&first));
     const levels = d.feed(.power, .{ .t_ns = 5, .seq = 40, .bytes = &first }, &out);
     // the link's first reply: both sliders as they stand
     try testing.expectEqual(@as(usize, 2), levels.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 8156, .t_ns = 5, .level = true }, levels[0]);
-    try testing.expectEqual(Control{ .tempo = .right }, levels[1].control);
+    try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 0, .t_ns = 5, .level = true }, levels[1]);
+    try testing.expectEqual(@as(u32, 1), d.ok[power]);
+}
 
-    const lowest = onTheWire(unit_lowest);
-    const moved = d.feed(.power, .{ .t_ns = 6, .seq = 41, .bytes = &lowest }, &out);
-    try testing.expectEqual(@as(usize, 1), moved.len);
-    try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 20, .t_ns = 6, .level = false }, moved[0]);
-
-    const highest = onTheWire(unit_highest);
-    try testing.expectEqual(@as(u16, 16354), d.feed(.power, .{ .t_ns = 7, .seq = 42, .bytes = &highest }, &out)[0].value);
-    try testing.expectEqual(@as(u32, 3), d.ok[power]);
+test "a slider moved is told as that slider's change, with its value and the reply's time; the other is not" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    // both at rest near their centres
+    _ = d.feed(.power, .{ .t_ns = 5, .seq = 40, .bytes = &sliders(8156, 8095) }, &out);
+    // the left one down to its bottom stop's reading, then up to its top stop's: the ends of
+    // the 14 bits it uses
+    const lowest = d.feed(.power, .{ .t_ns = 6, .seq = 41, .bytes = &sliders(20, 8095) }, &out);
+    try testing.expectEqual(@as(usize, 1), lowest.len);
+    try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 20, .t_ns = 6, .level = false }, lowest[0]);
+    const highest = d.feed(.power, .{ .t_ns = 7, .seq = 42, .bytes = &sliders(16354, 8095) }, &out);
+    try testing.expectEqual(@as(usize, 1), highest.len);
+    try testing.expectEqual(@as(u16, 16354), highest[0].value);
+    // and the right one alone
+    const right = d.feed(.power, .{ .t_ns = 8, .seq = 43, .bytes = &sliders(16354, 15) }, &out);
+    try testing.expectEqual(@as(usize, 1), right.len);
+    try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 15, .t_ns = 8, .level = false }, right[0]);
+    try testing.expectEqual(@as(u32, 4), d.ok[power]);
     try testing.expectEqual(@as(u32, 0), d.uncharted);
 }
 
 test "a reply that repeats tells nothing; a reply after a gap tells levels" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
-    const first = onTheWire(unit_first);
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &first }, &out);
-    try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &first }, &out).len);
+    const same = sliders(8156, 8095);
+    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &same }, &out);
+    try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &same }, &out).len);
     // seq 2 was never read: nothing is known of what happened between
-    const after = d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = &first }, &out);
+    const after = d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = &same }, &out);
     try testing.expectEqual(@as(usize, 2), after.len);
     try testing.expect(after[0].level and after[1].level);
 }
@@ -256,20 +283,19 @@ test "a reply that repeats tells nothing; a reply after a gap tells levels" {
 test "a reply that fails its check changes nothing" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
-    const power = @backingInt(links.Id.power);
-    const first = onTheWire(unit_first);
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &first }, &out);
-    var bad = onTheWire(unit_lowest);
+    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &sliders(8156, 8095) }, &out);
+    // the left slider moved, and a bit of the reply flipped after its check was taken
+    var bad = sliders(20, 8095);
     bad[3] ^= 1;
     try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &bad }, &out).len);
     try testing.expectEqual(@as(u32, 1), d.bad_check[power]);
     // the good reply that follows is compared with the last good one, and seq 1 counts as lost
-    const lowest = onTheWire(unit_lowest);
-    const next = d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &lowest }, &out);
+    const good = sliders(20, 8095);
+    const next = d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &good }, &out);
     try testing.expectEqual(@as(u16, 20), next[0].value);
     try testing.expect(next[0].level);
     // a reply that is not this link's length is no good reply either
-    try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = lowest[0..33] }, &out).len);
+    try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = good[0..33] }, &out).len);
     try testing.expectEqual(@as(u32, 2), d.bad_check[power]);
 }
 

@@ -23,7 +23,9 @@ pub const touch = struct {
     ///
     /// Our measurement, 2026-11-14, on one unit: the owner pressed the middle of five
     /// places on the screen whose pixels were known, and the raw values read for each were
-    /// fitted; a fingertip on a place some tens of pixels wide, so good to about 8 pixels.
+    /// fitted; a fingertip on a place some tens of pixels wide, so good to about 8 pixels
+    /// (the line misses the five by 4.0, 4.8, 7.8, 3.4 and 3.6 pixels across and by 0.5,
+    /// 0.7, 3.2, 3.6 and 1.6 down).
     /// A fit with both raw axes in each pixel axis moves nothing by more than a pixel: no
     /// rotation or shear. Under our kernel the raw values for the same places are the same.
     /// The record is xzii's docs/components/bench/reference/touch-calibration-2026-11-14.json
@@ -35,8 +37,9 @@ pub const touch = struct {
 
     /// The greatest pressure the driver reports: the device tree's limit on the touch's
     /// resistance (`ti,max-rt` of the touch controller's node in xz-linux's tree), which
-    /// the driver reports less the resistance it read. A report at it is a reading taken
-    /// with the plates already apart, not a press.
+    /// the driver reports less the resistance it read. A report at it is taken for a reading
+    /// with the plates already apart, not a press (links/touch.zig says how that is known,
+    /// and that the unit has not shown it).
     pub const pressure_max: u16 = 3300;
 
     /// A choice: the points of a touch averaged into one. A finger held still spreads over

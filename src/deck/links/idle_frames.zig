@@ -38,15 +38,48 @@ fn hex(comptime h: []const u8) [h.len / 2]u8 {
     return out;
 }
 
+// What is known of each frame's parts is said beside it; every other byte is carried as it
+// was observed, its meaning not known. The names are from xzii's
+// docs/boards/xdj-xz/panel-protocol.md ("Transmit commands") and the kernel's
+// xz/docs/mculink/notes/write-ring.md ("What stock's wire shows").
+
+/// The panel's, 20 bytes.
+///   0 to 11    twelve bytes of 0xa5: not known. The stock program wrote this same frame
+///              every time, 245 times in the capture
+///   12 to 15   zero
+///   16, 17     the check of bytes 0 to 15
+///   18, 19     zero
 const panel = hex("a5a5a5a5a5a5a5a5a5a5a5a500000000b04a0000");
+
+/// The mixer's, 96 bytes. It carries the mixer's settings as the unit had them when it was
+/// recorded; the program does not set them yet.
+///   4          0x2c: bit 0 the equalizer curve (0, EQUALIZER), bit 1 the master equalizer
+///              (0, MASTER OUT), bit 2 the peak limiter (1, on); bits 3 and 5 are set at
+///              rest and not assigned
+///   6          0x05: bits 0 and 1 the channel fader curve (1, the second), bits 2 and 3 the
+///              crossfader curve (1, the second), bits 4 and 5 the master attenuator (0, 0
+///              dB), bits 6 and 7 the booth monitor attenuator (0, 0 dB)
+///   8, 9       the counter, 0x002d as recorded: `counterAt`
+///   92, 93     the check of bytes 0 to 91
+///   94, 95     zero
 const mixer = hex("200000002c0105a1002d0330000000007fffffff00000000000000007fffffff" ++
     "0000000000000000000000000000000000000000000000000000000000000000" ++
     "00000000000000000000000000000000000000000000000000000000b8a50000");
+
+/// The left jog's, 148 bytes: what its display was being sent at one moment of a session.
+///   10, 11     the display record's own number: it moved with the record, not with
+///              every frame
+///   78, 79     the counter, 0xe2fe as recorded: `counterAt`
+///   144, 145   the check of bytes 0 to 143
+///   146, 147   zero
+/// The rest is the display's record, whose form is not known.
 const jog_l = hex("0020000012220c830140e45310210a042041290000de800001f7010100000001" ++
     "0000000f00000080ffffff0000000001f7019995000000ffff00009959000000" ++
     "0000000000000200000d000001c0e2fe100020010100000000000000007f7f00" ++
     "0000000000000000000000000000000000000000000000000000000000000000" ++
     "00000000000000000000000000000000491c0000");
+
+/// The right jog's, 148 bytes: as the left's, its counter 0x001c as recorded.
 const jog_r = hex("0020000012220c830140e7312021080424412900005e80000000000000000000" ++
     "000000e803ffffffffffffffffff000000009995000000ffff00009959000000" ++
     "000000ffffff0000000d000001c0001c200020010100000000000000007f7f00" ++

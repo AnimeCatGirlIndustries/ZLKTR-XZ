@@ -6,7 +6,8 @@
 //! less the touch's resistance, give or take (3000 and 2871 for 300 ohms); a report of the
 //! pressure alone when only it moved; and at a release one report at the limit itself, 3300,
 //! then the key up with a pressure of 0. That report at the limit is the one the decoder
-//! drops, and it comes here as it does on the unit.
+//! drops. The circuit predicts it and the emulator's model gives it; the unit's events
+//! around a release have not been recorded, so this is not yet seen on the unit.
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");
@@ -76,7 +77,7 @@ test "a touch at the far end: a held report at its place, a move, and one lift a
     far.touchUp();
     var report = try awaitReport(fd, &decoder);
     // a report still on its way from before the release is a held one; the report at the
-    // limit, which the driver gives as the plates part, is none
+    // limit, which the driver gives here as the plates part, is none
     while (report == .held) {
         try testing.expect(report.held.pressure < deck.config.touch.pressure_max);
         report = try awaitReport(fd, &decoder);
