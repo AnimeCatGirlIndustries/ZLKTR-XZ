@@ -45,6 +45,14 @@ pub const Face = struct {
     glyphs: [256]Glyph,
 };
 
+/// A face's page: every glyph's bitmap, as a display is given it once. A byte a pixel, rows
+/// from the top: how much of the ink covers the pixel, none to all.
+pub const Page = struct {
+    width: u16,
+    height: u16,
+    coverage: []const u8,
+};
+
 /// A glyph placed: which of the face's, and where its rectangle's top left is from the top
 /// left of its run.
 pub const Placed = extern struct {
