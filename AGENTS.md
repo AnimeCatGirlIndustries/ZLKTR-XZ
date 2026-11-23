@@ -33,14 +33,17 @@ where the file is, and the catalog is `zbuild/tests.zig`.
 `test-deck` is the one way a test built for the deck runs: on xz-emu's 32-bit machine, taking
 one place of the `emulator` lease for a few seconds a start. It is run when asked, never as
 part of `test` or the default build. Its kernel is the one `kernel.lock` names. The whole
-set is three starts, one after the other: every test binary; the boot (the supervisor as
-the machine's first program, to its switch-off); and the restart (the same with the switch
-back on while the program is stopped, which the kernel ends by restarting the machine). A
-start that fails does not keep the next from running.
+set is four starts, one after the other: every test binary; the boot (the supervisor as
+the machine's first program, with the deck program, to its switch-off); the restart (the
+same with the switch back on while the program is stopped, which the kernel ends by
+restarting the machine); and the root (the utility root image as the unit boots it: its
+address by DHCP, and what the packaging project's tools read of it asked over SSH). A
+start that fails does not keep the next from running. The root's start makes its image,
+which needs Docker and, the first time, the network.
 
 `-Dtest-area=AREA`, as many as wanted, narrows it to the binaries of those areas (`os`,
-`board`, `deck`, `supervisor`, `links`, `far`) and to the starts `boot` and `restart` when they
-are among them; it
+`board`, `deck`, `supervisor`, `links`, `far`) and to the starts `boot`, `restart` and `root`
+when they are among them; it
 is the same step, runner and init, and the pass line says what was run, so a narrowed run
 never reads as the whole set. A failure prints the command that runs it again alone, with
 its area and, when it can, the case: run that, not the whole set, while fixing it.
@@ -73,6 +76,7 @@ leaves it out for one a deck thread, the supervisor or the kernel meets.
 | The supervisor's plan or its loop | the above and the area `boot` | the same |
 | The supervisor's stop (`stop.zig`, and what `turn.zig` does to power off) | the above and the areas `boot` and `restart` | the same |
 | `src/os/`, `src/board/`, the runner (`tools/emu_test.zig`), the build (`build.zig`, `zbuild/`), `tests/emulator/` | `fmt`, `build`, `test`, the whole `test-deck` | the whole `test-deck` |
+| The root image: `zbuild/root.zig`, `image/`, `tools/root_image.zig` | `fmt`, `build`, `test`, the area `root`, and `zig build root` once | the same |
 | `kernel.lock` | the whole `test-deck`, which has the area `restart` for what the kernel does when a power-off leaves the supply on | the same |
 
 The session runs its areas once and gives the pass lines in its hand-over; the coordinator
@@ -84,7 +88,9 @@ narrowed to its area and its case.
 | `src/os/`, `src/board/` | all: both programs are made of them |
 | `src/deck/app/`, `src/deck/timing/`, `src/deck/config.zig`, any other pure part of `src/deck/` | `deck` |
 | `src/deck/links/` | `deck`, `links`, `far` |
-| `src/supervisor/` | `supervisor`, `boot` |
+| `src/supervisor/` | `supervisor`, `boot`, `root` |
+| `src/deck/main.zig`, `src/deck/app/lifecycle.zig` | `deck`, `supervisor`, `boot`, `root`: the program the supervisor's tests and starts run |
+| `image/`, `zbuild/root.zig`, `tools/root_image.zig` | `root` |
 | `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`) |
 | `tools/emu_test.zig`, `tools/initramfs.zig`, `tests/emulator/`, `zbuild/`, `build.zig`, `kernel.lock` | all |
 
@@ -99,6 +105,17 @@ The lease has two places and other projects use them, sometimes for hours. A sta
 finds none free queues for one, first come first served, and says so at once with the
 holders named; after 120 s without one it is refused (status 75, the holders named).
 `-Demulator-wait=SECONDS` sets the wait, and 0 is refused at once.
+
+### The root image
+
+`zig build root` makes the utility root image, `zig-out/root/utility/initramfs.cpio.gz`
+with its `manifest.json`, and `zig build root-publish` copies both to the root store under
+the image's SHA-256, where the packaging project reads it; what is in the image is the one
+description in `zbuild/root.zig`. Neither is part of `zig build` or `zig build test`: they
+need Docker and the network. SSH is by key only: the keys are `.env/authorized_keys` in the
+main checkout, which is ignored and never tracked, printed or copied into a tracked path
+(`-Droot-keys=PATH` names another file); without the file the step stops. Publishing an
+image is the coordinator's.
 
 ## How work reaches main
 

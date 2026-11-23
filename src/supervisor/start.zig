@@ -97,19 +97,74 @@ pub fn audioInterrupt(a: plan.AudioInterrupt) AudioInterrupt {
     return .placed;
 }
 
+/// The Ethernet interface's name, once it has been found.
+var ethernet_name: [16:0]u8 = undefined;
+var ethernet: ?[:0]const u8 = null;
+
+/// The network interfaces looked through for the Ethernet one's.
+const interfaces_dir = "/sys/class/net";
+
+/// Find the Ethernet interface: the one the kernel's driver named `driver` runs
+/// (`/sys/class/net/<name>/device/driver`). Its name, which `interface` gives from here
+/// wherever the plan has `plan.ethernet`; null, and said, when no interface is that
+/// driver's.
+pub fn findEthernet(driver: []const u8) ?[:0]const u8 {
+    ethernet = null;
+    const dir = os.sys.open(interfaces_dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse {
+        log.warn("{s} cannot be read: no network interface is found", .{interfaces_dir});
+        return null;
+    };
+    defer os.sys.close(dir);
+    var entries: [2048]u8 align(@alignOf(linux.dirent64)) = undefined;
+    while (ethernet == null) {
+        const got = linux.getdents64(dir, &entries, entries.len);
+        if (os.sys.failed(got) or got == 0) break;
+        var at: usize = 0;
+        while (at < got) {
+            const entry: *align(1) linux.dirent64 = @ptrCast(&entries[at]);
+            at += entry.reclen;
+            const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0);
+            if (name.len == 0 or name[0] == '.' or name.len >= ethernet_name.len) continue;
+            var path: [path_max]u8 = undefined;
+            const link = std.fmt.bufPrintSentinel(&path, interfaces_dir ++ "/{s}/device/driver", .{name}, 0) catch continue;
+            var target: [path_max]u8 = undefined;
+            // an interface that is no device's (the loopback) has no such link
+            const len = linux.readlinkat(linux.AT.FDCWD, link, &target, target.len);
+            if (os.sys.failed(len)) continue;
+            if (!std.mem.eql(u8, std.fs.path.basename(target[0..len]), driver)) continue;
+            @memcpy(ethernet_name[0..name.len], name);
+            ethernet_name[name.len] = 0;
+            ethernet = ethernet_name[0..name.len :0];
+            break;
+        }
+    }
+    if (ethernet) |name| {
+        log.info("the Ethernet interface is {s}: the one the driver {s} runs", .{ name, driver });
+    } else log.warn("no network interface is run by the driver {s}: the network has no interface", .{driver});
+    return ethernet;
+}
+
+/// The interface a plan's word means: the Ethernet interface's name for `plan.ethernet`
+/// once it has been found, and every other word as it is.
+pub fn interface(name: [:0]const u8) [:0]const u8 {
+    if (!std.mem.eql(u8, name, plan.ethernet)) return name;
+    return ethernet orelse name;
+}
+
 /// The unit's identity, before anything uses the network: read from the loader's
 /// environment, its address given to the interface, both published as the record. Without
 /// one the interface keeps the address the kernel gave it and the record says why: nothing
 /// is made up here.
 pub fn applyIdentity(source: plan.Identity) identity.Result {
     const result = readIdentity(source);
+    const name = interface(source.interface);
     switch (result) {
         .found => |id| {
             var record: [identity.record_max]u8 = undefined;
-            const e = os.net.setAddress(source.interface, id.mac);
+            const e = os.net.setAddress(name, id.mac);
             if (e == .SUCCESS) {
-                log.info("identity: {s} has the unit's address", .{source.interface});
-            } else log.warn("identity: set {s} address: {t}", .{ source.interface, e });
+                log.info("identity: {s} has the unit's address", .{name});
+            } else log.warn("identity: set {s} address: {t}", .{ name, e });
             _ = write(source.record, identity.record(&id, &record));
         },
         .missing => |why| {
@@ -122,10 +177,11 @@ pub fn applyIdentity(source: plan.Identity) identity.Result {
 
 /// Bring a network interface up. False, and said, when the kernel refuses: the services
 /// that get it an address then find it down and say so themselves.
-pub fn linkUp(interface: []const u8) bool {
-    const e = os.net.bringUp(interface);
+pub fn linkUp(named: [:0]const u8) bool {
+    const name = interface(named);
+    const e = os.net.bringUp(name);
     if (e == .SUCCESS) return true;
-    log.warn("{s} was not brought up: {t}", .{ interface, e });
+    log.warn("{s} was not brought up: {t}", .{ name, e });
     return false;
 }
 

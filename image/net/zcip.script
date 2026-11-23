@@ -1,0 +1,19 @@
+#!/bin/sh
+# What BusyBox's zcip runs when it has claimed or lost an IPv4 link-local address (RFC
+# 3927; the supervisor's plan starts it with this script: src/supervisor/plan.zig). The
+# address stands beside any DHCP one, so a deck on a cable with no DHCP server, to a laptop
+# or to another deck, still has an address; with it goes a route for IPv4 multicast on the
+# interface, which Link's discovery needs when there is no default route. It touches
+# link-scope addresses only: the global one is the DHCP client's (udhcpc.script).
+#
+# zcip gives: $1, what happened; $interface; $ip when it has claimed one.
+case "$1" in
+config)
+	ip -4 addr add "$ip/16" dev "$interface" scope link
+	ip -4 route replace 224.0.0.0/4 dev "$interface"
+	;;
+deconfig)
+	ip -4 addr flush dev "$interface" scope link
+	;;
+esac
+exit 0

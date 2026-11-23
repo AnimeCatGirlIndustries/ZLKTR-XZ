@@ -37,8 +37,9 @@ pub const Kind = enum {
 };
 
 /// What part of the tree a test binary is of, and so which a run on the emulator can be
-/// narrowed to. `boot` and `restart` have no binary: each is a start of the machine with the
-/// supervisor as its first program (zbuild/emulator.zig).
+/// narrowed to. `boot`, `restart` and `root` have no binary: each is a start of the machine
+/// with the supervisor as its first program (zbuild/emulator.zig), `root` from the utility
+/// root image.
 pub const Area = enum {
     os,
     board,
@@ -48,6 +49,7 @@ pub const Area = enum {
     far,
     boot,
     restart,
+    root,
 
     /// The areas named `-Dtest-area`: every one when none is named. Null when a name is no area.
     pub fn chosen(names: []const []const u8) ?std.EnumSet(Area) {
@@ -118,7 +120,7 @@ comptime {
     // an area with no binary is a start of its own; every other has one, so that naming it
     // runs something
     for (std.enums.values(Area)) |area| {
-        if (area == .boot or area == .restart) continue;
+        if (area == .boot or area == .restart or area == .root) continue;
         const has = for (specs) |spec| {
             if (spec.area == area) break true;
         } else false;
