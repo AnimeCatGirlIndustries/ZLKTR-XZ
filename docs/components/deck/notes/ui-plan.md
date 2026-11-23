@@ -8,8 +8,7 @@ Colin, 2026-11-22, as written: "We are going to start porting over the UI. [...]
 make se we care exposing a set of primitives that are portable and can have many backend
 drivers. We need to make sure we are not pricing, and there is ideally a constant time and
 memory implementation, especially on the library proving the api side. Investigate and build
-a development plan." "Pricing" is read here as "blocking"; that reading is this session's,
-and it is asked (Z1).
+a development plan." He meant "blocking" (Z1, answered).
 
 Its ids are its own: `L` what was found, `N` a number to measure, `U` a step, `Z` a question
 for Colin. `R` is zlktr-core's review, `P`, `F`, `M` and `Q` the
@@ -98,7 +97,7 @@ Every command carries an ink and a cover:
 | | Is | Why |
 |---|---|---|
 | Ink | an index into the palette the driver was given, 8 bits | a command is smaller; a driver chooses its own pixel format; roles stay data (L10) |
-| Cover | how much of the ink, 0 to 255 | Colin on the assets: "We need an alpha channel on everything too." A palette's colour has alpha, and a command has its own on top. The palette's colour is core's type, not one made here: `units.Rgba`, 0xAARRGGBB with 255 opaque, which core adds when Colin agrees to its O46 (core's session, 2026-11-22). A command's cover is the deck's own and is never stored |
+| Cover | how much of the ink, 0 to 255 | what makes a line arithmetic: a part of a row is a cover. Colin, 2026-11-23, on alpha: "use judgement on what requires an alpha channel, and what doesn't. We have a gpu, we can use this for whatever." The judgement here: a command has a cover, and at a whole cover it is opaque; a palette's colour is opaque, core's `units.Colour`, because every colour that moves from xzii is; a glyph's page carries its own coverage a pixel. A stored colour with alpha is core's `units.Rgba` (its O46) and comes into the palette with the first thing drawn that needs one, the drag's dimming or a trail, not before |
 
 A line is not a primitive. xzii's `line` (one row tall, at a height between two rows, lit
 over both in proportion) is exactly two fills, one row each, with covers that sum to the
@@ -185,7 +184,7 @@ prototype plan has it.
 | News | `shown() ?Shown` | a frame reached the screen: when, and the refresh's count | no |
 
 How the thread comes to call `shown` is the host's and is outside the portable contract: on
-Linux a driver also gives a descriptor for the thread's ring; in a browser the host would
+Linux a driver also gives a descriptor for the thread's ring; on another target the host may
 call in. The portable part never sees a descriptor.
 
 The frame's pacing is a pure turn in the library, the shape `supervisor/turn.zig` has:
@@ -253,10 +252,10 @@ measured and it is not done until a trace asks for it.
 
 | Question | Answer |
 |---|---|
-| How many are built | One: `display/xdj_xz/`, the 3D core through the kernel's GPU interface and mode setting, on the unit and on the emulator alike. Colin's answer on a second (Q8) stands: "let's make sure we have solid bones" |
-| What keeps the contract from being one GPU's shape without a second | Four things the build and the tests hold. The library compiles for a target with no operating system and for WebAssembly, so no device's type can be in it. A driver is given values and never asks the scene or the model anything. Each primitive's look is arithmetic in the library, not a device's behaviour. And the conformance cases below are written against the contract, not the driver |
+| How many are built | One: `display/xdj_xz/`, the 3D core through the kernel's GPU interface and mode setting, on the unit and on the emulator alike. What "many" means is other controllers as targets (Z2, answered): the library is the core, and a target provides its 3D backend and pipeline. A target has one driver, and its hardware is taken to be there: no second driver, no fallback (Z4, answered) |
+| What keeps the contract from being one GPU's shape without a second | Four things the build and the tests hold. The library compiles for a target with no operating system, so no device's type and no system call can be in it. A driver is given values and never asks the scene or the model anything. Each primitive's look is arithmetic in the library, not a device's behaviour. And the conformance cases below are written against the contract, not the driver |
 | How a driver is tested | By conformance cases: for each primitive, a list made in the test, with a face and a waveform table made in the test, and what the picture must then hold stated by the case as arithmetic (these pixels this colour, those untouched; two rows at these two levels). On the emulator the picture is the machine's scan-out (L11). One set of cases, run against every driver on its own device. What the cases can and cannot show there is in [the subset](#what-each-primitive-asks-of-the-3d-core) |
-| Does that make a second way of drawing the unit's picture | No. A case states a few pixels by rule; nothing renders a frame on the CPU. xzii's decision ("no CPU renderer anywhere, tests included", because what is tested must be what runs) is kept, and is asked now that more than one driver is in view (Z4) |
+| Does that make a second way of drawing the unit's picture | No. A case states a few pixels by rule; nothing renders a frame on the CPU. xzii's decision ("no CPU renderer anywhere, tests included", because what is tested must be what runs) is kept (Z4, answered) |
 | How the scene is tested | By the list it makes, compared with a list made in the test. No picture, no device |
 
 ### What the scene reads
@@ -369,7 +368,7 @@ Measured in xzii on the unit, and the targets here. None of the targets is measu
 | | The painter and its encoding | 0.04 to 0.60 ms average, 2.1 ms longest | N3 |
 | N1 | The submit | 0.09 to 0.14 ms average; 8.9 and 15.2 ms longest | what makes the longest. Four candidates from the kernel's session's reading of the driver, none measured ([the submit](#the-submit-and-what-may-hold-it)); a trace on the unit tells them apart (U10) |
 | N2 | A waveform's worst frame | not measured: about 495 KB written after a jump | the time of that frame on the unit at a row's full width, and the cap it gives |
-| N3 | The driver's frame at the scene's worst, with every command at a cover | not measured with blending per command (a blended quad over the panel cost 2.2 ms against 1.5) | inside a period with room; whether opaque inks need a path of their own |
+| N3 | The driver's frame at the scene's worst | not measured with a cover a command (a blended quad over the panel cost 2.2 ms against 1.5) | inside a period with room; whether commands at a whole cover are drawn with blending off |
 | N4 | The largest texture the core takes | not measured; 2,048 assumed safe | the assets spec's gap; bounds a glyph page |
 | | Memory, all taken at `open` | 7.3 MB of buffers; about 150 KB in the painter | the same; the list about 6 KiB |
 
@@ -383,7 +382,7 @@ AGENTS.md by U6.
 | | Step | Proven by | Needs |
 |---|---|---|---|
 | U0 | The asks, by message through the coordinator. The emulator's session: what its 3D stand-in executes and refuses today, whether it can take a longer fragment shader, how the runner takes the picture. The kernel's: N1. zlktr-core: alpha beside `units.Colour`; whether it wants the library (Z3). The engine's session: what the scene reads. The files session: the waveform table's read; the default class | answered, 2026-11-22, and written here: the emulator's and the kernel's in the two sections after [the driver](#what-a-driver-is); core's under [the primitives](#the-primitives) and Z3; the engine's and the files session's under [what the scene reads](#what-the-scene-reads) | |
-| U1 | `src/draw/`: `Cmd`, `List`, the palette, `line` as two fills, a frame's cost. The module in the build, compiled also for a target with no operating system and for WebAssembly | pure tests: order, overflow counted, sizes asserted, a list equal to its own bytes | |
+| U1 | `src/draw/`: `Cmd`, `List`, the palette, `line` as two fills, a frame's cost. The module in the build, compiled also for a target with no operating system | pure tests: order, overflow counted, sizes asserted, a list equal to its own bytes | |
 | U2 | `draw/text`: a block's layout, placing and measuring a run, the stand-in face as a block | pure tests with a face made in the test | |
 | U3 | `draw/wave`: the rows a rectangle shows, the rows new since a frame, a bar at a width, all in whole numbers | pure tests with rows made in the test | |
 | U4 | `draw/Driver` and `draw/pace`: the contract's check, the limits, the frame's turn | pure tests: a turn for each event; a type that misses the contract fails the build | |
@@ -404,12 +403,14 @@ U1 to U4 need nothing from another session and are the first work. U5 waits only
 report's types. M2 of the prototype plan (a screen: the two decks' view drawn, a touch
 reaching a target) is U1 to U8.
 
-## Questions for Colin
+## Colin's answers
 
-| | Question | Recommendation |
-|---|---|---|
-| Z1 | "We need to make sure we are not pricing": is that "blocking"? | read as blocking, and planned so |
-| Z2 | Which drivers "many backend drivers" means: another device's GPU, a window on the desktop, a browser, something else. And whether any is built now, against Q8's "no second display" | none now: one driver, a contract held by the build and the conformance cases, the next driver when its device exists. The answer changes U1 only in which targets the library is compiled for |
-| Z3 | Where the library lives: here as `src/draw/`, or in zlktr-core from the start | here, held to core's rules so it can move unchanged. Core's own rule is that it holds what more than one program uses, and today one does. The coordinator and core's session agree (2026-11-22): core knows of no second program that would draw with it, and nothing of its rules needs it inside core |
-| Z4 | "No CPU renderer anywhere, tests included", now that more than one driver is in view | kept. A driver is tested on its own device by the conformance cases. A driver that draws on the CPU exists only if a product's display needs one, and is never the test of another |
-| Z5 | "An alpha channel on everything": a palette's colour with alpha, and a cover on every command | yes to both; N3 says what it costs. The stored half, a palette's colour with alpha, is put to him by core as its O46 |
+Asked 2026-11-22, answered 2026-11-23, each in his words.
+
+| | Asked | Answer | So |
+|---|---|---|---|
+| Z1 | Whether "not pricing" was "not blocking" | "don't know how that got auto corrected to that, but yes, blocking." | as planned |
+| Z2 | Which drivers "many backend drivers" means, and whether any is built now | "different controller targets, ideally we can have a the primitive core library, and then the target provides the 3d backend/pipeline. nothing complicated right now." | one library, a driver a target, each a 3D pipeline. One is built, this target's. The library is compiled for the deck, for the tests and for a target with no operating system; nothing is built for a browser or a window |
+| Z3 | Where the library lives | "here." | `src/draw/` in this repository |
+| Z4 | Whether "no CPU renderer anywhere, tests included" stands with more than one driver in view | "there should be one driver for this target. Again, we need a single consistent api. We know the hardware, and expect this to always be available." | one driver a target, no fallback and no second way of making its picture. The display absent ends the program |
+| Z5 | Whether alpha is a palette's colour's and a command's | "use judgement on what requires an alpha channel, and what doesn't. We have a gpu, we can use this for whatever." | a cover on a command; opaque colours in the palette until something drawn needs one that is not ([the primitives](#the-primitives)) |
