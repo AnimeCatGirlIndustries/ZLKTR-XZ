@@ -73,7 +73,7 @@ branch without waiting on Colin. zlktr-xz builds and passes against it (checked 
 | Library/Disk | `waveform.Lane`'s generation means the opposite of `Published`'s: a third seqlock contract |
 | Library/Disk | `disk.Request`'s `stick_added`, `stick_removed`, `save_config` are the runtime's requests passing through the machine; they want their own union (R17) |
 | Library/Disk | `config_file.Source.stick` is `.drive` in core; the answer `ready` should be `opened` |
-| Audio/Deck | a lane plays a file's frames one for one, so a 48 kHz file plays about 9% fast; only the sinc engine closes it, and it is not in `audio.md`'s gaps |
+| Audio/Deck | reported as: a lane plays a file's frames one for one, so a 48 kHz file plays about 9% fast. Corrected by stream S from the code: xzii's `main` refuses a file whose rate is not the output's at the load (`stream/wav.zig:70`, checked; `aiff.zig:59`, `flac.zig:106`), so nothing plays fast; a file at another rate does not play at all until the sinc engine exists |
 | Audio/Deck | `ring-probe`'s default run measures two rejected ring-write paths; the test build's 1,024-frame period exists only for emulator stalls; the jog links' idle frames are from mid-session, not the stock start |
 | UI/Interaction | the painter's 32-texel lane slot is stretched across wide lanes (up to 536 px), so a wide lane shows 32 waveform columns: the atlas needs the layout's width |
 | UI/Interaction | `Controller.deck_views` is really track names; `beats.max_beats` and `place.Scroll` each carry a row size |
