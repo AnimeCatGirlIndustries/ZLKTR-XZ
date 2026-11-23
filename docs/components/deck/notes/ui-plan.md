@@ -1,0 +1,334 @@
+# The screen: portable drawing primitives, a driver behind them, and the order of work
+
+A plan for stream G (the scene, the display, the GPU) and the screen's half of the
+controller, asked for by Colin on 2026-11-22. A proposal: nothing in it is built, and nothing
+in it is decided unless it says who decided it.
+
+Colin, 2026-11-22, as written: "We are going to start porting over the UI. [...] We need to
+make se we care exposing a set of primitives that are portable and can have many backend
+drivers. We need to make sure we are not pricing, and there is ideally a constant time and
+memory implementation, especially on the library proving the api side. Investigate and build
+a development plan." "Pricing" is read here as "blocking"; that reading is this session's,
+and it is asked (Z1).
+
+Its ids are its own: `L` what was found, `N` a number to measure, `U` a step, `Z` a question
+for Colin. `R` is zlktr-core's review, `P`, `F`, `M` and `Q` the
+[prototype plan](prototype-plan.md)'s, `T` and `Y` the [files plan](files-plan.md)'s.
+
+## The answers, as things stand
+
+| Asked | Answer |
+|---|---|
+| Where the screen is ported from | xzii's `deck/ui/` (2,244 lines), `deck/gfx/` (2,437), `deck/display/` (1,823) and the frame loop in `deck/runtime/Ui.zig`. About 7,000 lines, of which the running program reached roughly half: one view of two decks, drawn by the 3D core alone (L1, L2) |
+| Is there a portable set of primitives today | Nearly. xzii's draw list is already the seam, and the program emitted five things through it. It is not portable as it stands: a command borrows a string, carries floats, and its look is in places whatever one GPU's sampler makes of it (L3, L4) |
+| Is the side that gives the API constant in time and memory | The list is: a fixed store, a push of one command, an overflow counted. What is behind it is not: a waveform rewrites every row in sight after a jump (about 495 KB in one frame), and the hand-over to the GPU took up to 15.2 ms on the unit (L5, L6) |
+| Does anything wait | The library waits for nothing. One kernel call in the driver can: the GPU's submit. Drawing is on its own thread so that nothing else stands behind it (Q5, answered), and why that call takes so long is to find (N1) |
+| Can many drivers sit behind it | Yes, as types: a driver is checked against one contract at compile time and a build takes one. No table of function pointers. One driver is built, the unit's; what keeps the contract honest without a second is in [many drivers, one path](#many-drivers-one-path) |
+| What is proposed | A library of its own, `src/draw/`: three primitives, placed glyphs, a stated cost for each command, a driver's contract, the frame's pacing as a pure turn. Over it the scene (`src/deck/scene/`), under it one driver (`src/deck/display/xdj_xz/`), and a thread that joins them |
+
+## What this covers, and where it stops
+
+| | |
+|---|---|
+| In | The primitives and the driver's contract (`src/draw/`). The scene: palette, layout, the decks' view, the browser's when a library has rows (`src/deck/scene/`). The unit's driver: the 3D core's stream, the GPU's card, mode setting (`src/deck/display/xdj_xz/`). The draw thread (`threads/draw`). The screen's half of the controller: which view is shown, the touch targets, a touch to an action (`src/deck/control/`). The runner taking the emulator's picture |
+| Not in: the engine's and the runtime's session | `engine.Command`, `engine.Report` and the deck's state (P3). The scene reads a report; what it needs of one is named in [what the scene reads](#what-the-scene-reads) and not invented here. The controls thread (P14's other half) and the panel's bindings from a control to a command |
+| Not in: the files session's | The waveform table and the grid as the disk thread publishes them (stream C's piece 7; the files plan). The draw side asks for one read of them ([waveforms](#a-waveform)) |
+| Not in: waiting on Colin already, not asked again | The fonts (the file and its licence, the faces, four sizes, the scripts; what a glyph's two channels hold); the sixteen questions on the screens (xzii `notes/screens.md`); the jog displays' modes |
+| Not in: later, each with what first calls it | Markers and symbols, the outline, the trail and the countdown, the drag, the settings view, images, baked fonts, the palette read from a stick. The jogs' displays are not displays in this plan's sense: a stream of images written to a link (Q8) |
+
+## What was read
+
+xzii at `bfd982e7`, by reading; nothing of it was built or run. By this session:
+`gfx/DrawList.zig` and `gfx/font.zig` whole; `ui/view.zig` to line 330; `ui/Controller.zig`
+and `ui/layout.zig` to their tests; `ui/palette.zig`'s roles; `display/Painter.zig:300-441`;
+`gfx/etnaviv/Device.zig`'s submit and core search; `spec/display.md:40-76,280-306,355-410`;
+`docs/design/decisions.md:15-27`; the assets spec's font section. By three reading agents,
+whose lines have not each been opened again and are checked by whoever builds on one: the
+rest of `display/`, `gfx/viv3d/`, `gfx/etnaviv/`, `runtime/Ui.zig` and the probes; the
+display, control and assets documents and the screen notes; zlktr-core at `027b1e9`
+(`docs/design.md`, `docs/spec/realtime.md`, `src/rt/`, `src/model/waveform.zig`,
+`src/units.zig`) and zlktr-desktop. This repository at `ad14ed9`; the coordinator's account
+of what is decided, the same day.
+
+## What was found
+
+| | Finding | Evidence | So |
+|---|---|---|---|
+| L1 | The program drew one view. The browser and the settings drew nothing; the only touch targets were three view switches and one row to apply a stick's settings; the only bindings were the browse encoder and two TEMPO sliders | `ui/view.zig:100-113`; `ui/Controller.zig:66-70,89-109` | the decks' view, its layout and the targets move. The browser's picture is new work, with the library (M3) |
+| L2 | The frame is drawn by the 3D core alone, and whole every frame: no part is kept from the frame before. The 2D core's encoder, both probes and the list's `symbol`, `outline` and `trail` have no caller in the program | the inventory, section 6; `spec/display.md:10-11,350` | one drawing path moves. A whole frame every frame is also what keeps a frame's cost one number |
+| L3 | The list is the primitive layer already: fixed store, commands in order, an overflow dropped and counted. The program emitted a fill, a text, a line, a whole-track waveform and a scrolling one | `gfx/DrawList.zig:98-162`; `ui/view.zig:83-208`; F7 | the seam stays where it is |
+| L4 | What stops the list being portable: a text is a borrowed slice that must outlive the frame; a line's height is an `f32` and a waveform's row an `f64`; a colour is the panel's 24 bits with no alpha; a rectangle is four `i32`; the scene takes a glyph's size from the painter; a line's look is one sampler's filtering; a lane's waveform is 32 texels stretched over whatever width was asked (536 pixels at the widest) | `gfx/DrawList.zig:15-96`; `ui/view.zig:68-69`; `display/Painter.zig:217-226,407-426`; F8; the ledger | each is turned round in [the primitives](#the-primitives) |
+| L5 | The painter's work for a waveform is not one bound. Every frame, for every lane, it walks every row in sight (16 lanes of 484) to see whether its slot is current; steady, it writes a row or two a lane. After a load, a jump or a change of direction it writes them all: 64 bytes a row, about 495 KB into write-combined memory in one frame. The whole-track strip is rewritten, 32 KB a deck, on every frame while a track loads. The loop has no clamp on the rectangle's height against the ring's 512 rows | `display/Painter.zig:306-350,434-441`; the backend's reading | a frame's waveform work is given a stated bound ([waveforms](#a-waveform)), and its worst case is what is measured (N2) |
+| L6 | Nothing in a steady frame waits for the GPU by design: the stream is submitted with a fence out, the flip is committed non-blocking carrying the fence, and the thread's one wait is its ring, where the flip's event arrives. Yet the submit call itself took 8.9 ms at its longest in the probe and 15.2 ms in the program on the unit, against 0.09 to 0.14 ms on average. The first submit after the core has been idle costs 9 to 18 ms more (it wakes from runtime suspend), which is the likely cause and is not shown to be it | `spec/display.md:284-292,374-405`; `gfx/etnaviv/Device.zig:145-161` | N1. The draw thread is where that time is spent, and nothing waits on the draw thread |
+| L7 | Everything the display holds is taken at its start and nothing in a frame: three scan-out buffers (4.6 MB), the drawn target (1.7 MB), the vertices (184 KB), the atlas (819 KB), a stream of 5,120 words in the structure. No allocator is used; the one passed in is ignored | `display/Screen.zig:146-165`; `display/kms/Display.zig:182-205` | constant memory is already true of the driver and is kept; the allocator parameter does not move |
+| L8 | A frame over its budget, a refused submit and a refused flip each ended the program. A list over its capacity was one of them | `display/Screen.zig:273-304`; `runtime/Ui.zig:186-189` | a frame over budget cannot be built here (it is refused at compile time), and what is counted is not fatal. Only the display lost ends the program, as xzii's decisions say |
+| L9 | What is the board's and what is general are mixed in the backend: the GPU's card is found by asking for a 2D core first, on a program that uses only the 3D one; the register values are one core's at one revision; the deck and lane counts size the atlas | `gfx/etnaviv/Device.zig:59-103`; the inventory, section 5 | the driver is one device's directory, and says so. The card is found by the core it draws with |
+| L10 | zlktr-core holds nothing that draws, and the desktop has no window and no toolkit chosen. Core does hold what the screen's data is made of: `units.Colour` (24 bits, its top byte reserved and not alpha), the waveform's `Column` (4 bytes: peak and three bands), 16 swatches, and the rule that a palette's roles are data, never an enum | core `src/units.zig:192-217`, `src/model/waveform.zig:8-17`, `docs/spec/model.md:160-164`; desktop `docs/findings.md:111` | nothing is duplicated by a drawing library. xzii's `Role` enum is against core's rule and does not move as an enum. Alpha is asked of core (U0) |
+| L11 | The emulator gives the picture its machine scans out, as an image, over the machine's monitor (`screendump` of the display's device). The runner does not take it yet. Its GPU stand-ins execute the command streams and refuse what they do not know | xz-emu `README.md:103`; `tools/emu_test.zig` (no use of it); xzii `docs/design/decisions.md:16-17` | a driver can be tested by what reaches the scan-out, with no second renderer (U6) |
+| L12 | The rules the library is held to are written already, in core: no allocation, no lock, no wait, no clock read, a constant stated bound on each call, capacities fixed at compile time with what does not fit refused, no function pointers on a hot path, no float in a record, no atomic wider than 32 bits, `std` only, every target compiles (among them a freestanding one and a WebAssembly one) | core `docs/design.md:65-89`, `docs/spec/realtime.md:10-25` | the library adopts them whole. They are also what would let it move to core unchanged |
+
+## The design
+
+### Three layers, and what each may know
+
+The prototype plan's seam ([the scene and the display](prototype-plan.md#the-scene-and-the-display))
+is kept: a scene that knows the model, a list that knows nothing, a display that knows the
+device. What changes is said in [where this departs](#where-this-departs-from-the-prototype-plan).
+
+| Layer | Where | Is | Imports |
+|---|---|---|---|
+| The primitives | `src/draw/`, a module of its own beside `os` and `board` | commands, the list, placed text, the waveform's arithmetic, a frame's cost, the driver's contract, the frame's pacing. The API of the brief | `std` and zlktr-core. Nothing of the deck: being a module, the build refuses it |
+| The scene | `src/deck/scene/` | the application's picture: `build`, a function from the decks' reports, the library's page and the controller's view to a list | `draw`, core, `engine`'s report, `library`'s row, `control`'s view. No device, no thread |
+| A driver | `src/deck/display/<device>/` | what makes a list into a picture on one device | `draw`, `os`, the device. Not the scene, not the model |
+| The thread | `src/deck/threads/draw.zig` | reads the published values, calls `scene.build` and the driver, waits in one place | everything; nothing imports it |
+
+### The primitives
+
+Three, each plain data of one fixed size with no pointer and no float, so a list can be
+compared in a test, kept, and sent as its own bytes:
+
+| Primitive | Says | Defined as |
+|---|---|---|
+| `fill` | a rectangle in one ink | every pixel of the rectangle takes the ink over what is there, at the command's cover |
+| `glyphs` | a run of placed glyphs in one ink | each glyph's bitmap, from a page the driver was given, at its place; the bitmap's value is the ink's cover at that pixel |
+| `wave` | a waveform in a rectangle: which source, whole or scrolling and which way, and the track's row at the rectangle's top edge | one row a pixel row. A row read is a bar about the rectangle's middle, as wide as its peak says; a row not yet read is an even faint shade; a row outside the track is nothing. The arithmetic is the library's (below), so every driver draws the same bar |
+
+Every command carries an ink and a cover:
+
+| | Is | Why |
+|---|---|---|
+| Ink | an index into the palette the driver was given, 8 bits | a command is smaller; a driver chooses its own pixel format; roles stay data (L10) |
+| Cover | how much of the ink, 0 to 255 | Colin on the assets: "We need an alpha channel on everything too." A palette's colour has alpha, and a command has its own on top |
+
+A line is not a primitive. xzii's `line` (one row tall, at a height between two rows, lit
+over both in proportion) is exactly two fills, one row each, with covers that sum to the
+whole: the list's `line` call pushes those two. Its look is then stated by arithmetic and is
+the same on every driver, where today it is one sampler's filtering (L4). `symbol`, `outline`
+and `trail` do not move until something emits them; an outline is four fills, and a symbol
+is a glyph of a face of marks, so neither needs a primitive of its own when it comes.
+
+A command, as a sketch to be fixed and asserted at U1 (16 bytes; 24 is the prototype plan's
+ceiling):
+
+```zig
+pub const Cmd = extern struct {
+    op: Op, // fill, glyphs, wave_whole, wave_up, wave_down
+    ink: u8,
+    cover: u8,
+    /// `wave`: the source (a deck and a stem). Otherwise 0.
+    source: u8,
+    x: i16,
+    y: i16,
+    w: u16,
+    h: u16,
+    /// `glyphs`: the first glyph in the list's pool and how many. `wave`: the track's row
+    /// at the rectangle's top edge, in 256ths of a row, signed.
+    arg: u32,
+};
+```
+
+### The list
+
+One type, sized at compile time: `draw.List(.{ .commands = 256, .glyphs = 512 })`.
+
+| Property | How |
+|---|---|
+| Constant memory | the commands and the glyphs are arrays inside the value: about 6 KiB at those sizes (4 KiB of commands, 2 KiB of glyphs). Nothing is borrowed and nothing outlives a frame |
+| Constant time | a push writes one command. A text's push places at most a stated number of glyphs a run (64, the assets spec's first value) |
+| Never fails, never waits | what does not fit is dropped and counted, as xzii's did. No error, no lock, no system call, no clock: the library compiles for a target with no operating system (L12) |
+| Never over budget | the scene states its worst frame as two numbers, commands and glyphs, worked at compile time from the layout as xzii's `max_commands` was. The build asserts `scene.worst` fits the list and the list fits the driver's limits. The count of dropped commands is then a number that is 0 on the unit, kept to show it |
+
+### Text
+
+The list carries placed glyphs, not bytes. The library places a run: UTF-8 in, at most 64
+code points; each one's block is its value divided by 256 and its glyph an index in that
+block, with no search (the assets spec's rule); a code point with no glyph is the
+missing-glyph box; advances are whole pixels and are summed. The scene measures with the
+same function, so the font is the scene's and a driver never decodes text, reads a metric or
+knows a script.
+
+A driver is given glyph pages out of frame (`load`), each a block as the assets spec lays it
+out: a page of two channels and 256 glyph rectangles. The first face is xzii's five by seven
+stand-in, made into a block at compile time, so the path a baked font takes is the path from
+the first frame and only the data changes when the fonts are decided.
+
+### A waveform
+
+| Part | Whose | Is |
+|---|---|---|
+| Which track row a pixel row shows; which rows came into sight since the last frame | `draw/wave.zig` | xzii's `ui/place.zig` scroll arithmetic, in whole numbers. The scene uses the same functions for the beat lines, so a line and the waveform under it cannot disagree |
+| What a row looks like at a width | `draw/wave.zig` | the bar's half width and its level from a `Column`, for the rectangle's own width: the 32 stretched texels go (L4) |
+| The rows themselves | the deck's waveform table (the files session's), behind one read | `rows(source, first, out) Read`: copies up to a stated count of core's `Column`s, or says the table moved under it. One attempt, as core's published values are read; a torn read draws the frame before's rows and is counted |
+| Bringing its copy up to date | the driver | bounded: a driver states how many rows of one source it takes in a frame |
+
+The bound is the point (L5). Two ways to hold it, chosen by measuring N2 at U6:
+
+| Way | Is | Cost |
+|---|---|---|
+| The worst case is cheap enough to pay every time | a row is its 4-byte `Column` in a texture one texel wide, and the bar is drawn from the value by the fragment shader. A jump on sixteen lanes is 31 KB, not 495 | the shader grows past xzii's two instructions, and the emulator's stand-in must execute what is added (U0) |
+| The worst case is capped | at most a stated number of rows a source a frame; the rest show as not yet read and arrive over the next frames | a jump is seen to fill in over a few frames |
+
+### What a driver is
+
+A type, checked at compile time by `draw.Driver(D)` against the contract below; the build
+takes the one the board names. No table of function pointers and no second path, as the
+prototype plan has it.
+
+| Half | Call | Does | May wait |
+|---|---|---|---|
+| Facts | `D.limits` | compile-time: the picture's size, the most commands and glyphs a frame, the pages and their size, the inks, the wave sources and rows a frame, the frame's period and blanking | |
+| Out of frame | `open`, `close` | takes the device and gives it back. Everything the driver ever holds is taken here (L7). The first frame and the mode set are here | yes: at the start and the stop only |
+| Out of frame | `load(slot, page)`, `palette(colours)` | a glyph page, the palette: once, and when a setting changes them. Bounded by the limits | yes, bounded |
+| In a frame | `draw(list, waves, at) Drawn` | makes the frame and hands it to the device. `Drawn` is a union: queued, or the device still busy with the last (the frame is dropped and counted), or the display lost | no, by contract (N1 is where the kernel is checked against it) |
+| News | `shown() ?Shown` | a frame reached the screen: when, and the refresh's count | no |
+
+How the thread comes to call `shown` is the host's and is outside the portable contract: on
+Linux a driver also gives a descriptor for the thread's ring; in a browser the host would
+call in. The portable part never sees a descriptor.
+
+The frame's pacing is a pure turn in the library, the shape `supervisor/turn.zig` has:
+`pace.turn(state, event) Action`, from a frame shown or a period passed to draw for a
+stated time, wait, or end. It holds what xzii's loop held (a frame is drawn only after the
+last was shown; refreshes that repeated a frame are counted; 64 periods with no frame is
+the display lost) and is tested with no device. When a row is lit, for the scene's `at`, is
+worked from the limits' period and blanking, in nanoseconds as whole numbers.
+
+### Many drivers, one path
+
+| Question | Answer |
+|---|---|
+| How many are built | One: `display/xdj_xz/`, the 3D core through the kernel's GPU interface and mode setting, on the unit and on the emulator alike. Colin's answer on a second (Q8) stands: "let's make sure we have solid bones" |
+| What keeps the contract from being one GPU's shape without a second | Four things the build and the tests hold. The library compiles for a target with no operating system and for WebAssembly, so no device's type can be in it. A driver is given values and never asks the scene or the model anything. Each primitive's look is arithmetic in the library, not a device's behaviour. And the conformance cases below are written against the contract, not the driver |
+| How a driver is tested | By conformance cases: for each primitive, a list made in the test, with a face and a waveform table made in the test, and what the picture must then hold stated by the case as arithmetic (these pixels this colour, those untouched; two rows at these two levels). On the emulator the picture is the machine's scan-out (L11). One set of cases, run against every driver on its own device |
+| Does that make a second way of drawing the unit's picture | No. A case states a few pixels by rule; nothing renders a frame on the CPU. xzii's decision ("no CPU renderer anywhere, tests included", because what is tested must be what runs) is kept, and is asked now that more than one driver is in view (Z4) |
+| How the scene is tested | By the list it makes, compared with a list made in the test. No picture, no device |
+
+### What the scene reads
+
+Named here, and the engine's to define (P3); nothing below is a type of this plan's.
+
+| From | The scene needs |
+|---|---|
+| A deck's report, read in place (R26) | whether a track is held, and its transport; the position and the step as the sinc engine's whole numbers; the track's length; the loop in force; when the report was made, on the monotonic clock, so the deck is drawn where it will be when its row is lit; which stems are held, muted and starved |
+| The disk thread | a track's name; its waveform table and its grid (R27's last clause); a page of the library's rows |
+| The controller | which view is shown; the row chosen; the arrangement in force |
+
+A position is moved on to the frame's time in whole numbers; xzii's `positionAt` did it in
+`f64`. The header's numbers are written without float formatting.
+
+### The controller's half
+
+`src/deck/control/`: one `step`, the only writer of its state (R21), from an input to the
+state after it and the effects to route. This plan brings the screen's part: the view, the
+touch targets as one table that the scene draws from and the step hit-tests, a touch from
+`links/touch` to an action. `layout.resolve` returns a mode that cannot still be `auto`
+(R19). The panel's bindings, a control to an `engine.Command`, are added to the same `step`
+by the session that has the engine's types; the file is made here with the touch alone.
+
+### The draw thread
+
+As the prototype plan's thread table has it: default class, core 2, woken by a frame shown
+or a period passed, sent nothing, publishing nothing but its counts.
+
+| | |
+|---|---|
+| A turn | read each published value once, keeping the last good one where a read tore; `scene.build`; `driver.draw`; back to the ring |
+| Its bound | one list of at most 256 commands; one driver's frame within its limits; no wait of its own |
+| What it counts | the frame's parts timed (list, driver, submit, commit, to shown); frames repeated, late, dropped; commands dropped; waveform reads torn |
+| What ends the program | the display lost: exit status 3, xzii's number, kept |
+| What it needs that is not built | a thread in the default class (`app/Thread.zig` has the real-time class only; it arrives with the disk thread, the files session's) |
+
+### Where this departs from the prototype plan
+
+| The prototype plan | Here | Why |
+|---|---|---|
+| The primitives are a file of the scene, `scene/DrawList.zig` | a module of their own, `src/draw/` | the brief asks for a library with drivers behind it; a module cannot import the deck, so the seam is the build's and not a habit |
+| Four primitives: `fill`, `text`, `line`, `wave` | three, with a cover on every command; a line is two fills | fewer things for each driver to get right; alpha on everything |
+| A text's bytes in the list's storage | placed glyphs in the list's storage | a driver is then the same few lines for every script, and text costs it one bound |
+| The limits are facts `open` returns | compile-time facts of the driver's type, asserted against the scene's worst frame | a frame over budget is a build that fails, not a count on the unit |
+| `draw(list, waves)`, `wake`, `shown` | the same, with the descriptor outside the portable contract and the pacing a pure turn in the library | a driver with no descriptor still meets it; the loop is tested with no device |
+| | a stated bound on a waveform's rows a frame | L5 |
+| | conformance cases as the one test of every driver | Z4 |
+| 24 bytes a command | 16 as sketched | a wave says its row at the rectangle's top, which saves a field |
+
+### Where it lives
+
+```
+src/draw/                 the library: its own module
+  root.zig  Cmd.zig  List.zig  palette.zig
+  text.zig                a block's layout, placing a run
+  wave.zig                rows and bars
+  Driver.zig              the contract and its check; Limits
+  pace.zig                the frame's turn
+src/deck/
+  scene/                  roles, layout, strip, beats, header, build
+  control/                Controller (step), targets
+  display/xdj_xz/         Painter, Atlas, WaveRing, vivante/ (the 3D stream, its registers),
+                          etnaviv/ (the card), kms/ (mode setting)
+  threads/draw.zig
+tests/machine/display/    the conformance cases, on the emulator
+```
+
+Names from the inventory's section 7 taken as the pieces move: `panel` is the LCD here and
+`links` the control surface; `ui/place.zig` is `strip`; one `view`, the controller's.
+
+## What does not move
+
+| What | Why |
+|---|---|
+| The 2D core's encoder, `submit2d`, `gfx/probe/`, `gfx_probe`, `display_probe` | serve only probes (the inventory's decision 5). The two types the 3D stream borrowed from the 2D one move with the 3D stream |
+| `symbol`, `outline`, `trail`; `place.markers`, `nextEvent`, `countdown`; `palette.mix`, `dim`, `dimmed`, `swatch` | no caller in the program |
+| The browser's and the settings' empty cases; applying a stick's settings from the screen | drew nothing, or waits on the settings table |
+| `view.Sample`, the allocator `Screen.init` ignored, `Screen.Config.device`, the GPU found by its 2D core, the dead constants of the kernel interfaces | test-only, unused or wrong (L7, L9) |
+| `Role` as an enum; the palette file's parser | core's rule (L10); the config plan removed the file |
+| `positionAt` and the scroll arithmetic in `f64` | rewritten in whole numbers |
+
+## The numbers
+
+Measured in xzii on the unit, and the targets here. None of the targets is measured.
+
+| | Number | xzii, on the unit | Target or question |
+|---|---|---|---|
+| | The frame's period | 16.24 ms; 61.58 frames a second, none repeated in 6,564 | every refresh a new frame |
+| | Building the list | 3 to 5 µs average, 6 µs longest | the same order with glyphs placed |
+| | The painter and its encoding | 0.04 to 0.60 ms average, 2.1 ms longest | N3 |
+| N1 | The submit | 0.09 to 0.14 ms average; 8.9 and 15.2 ms longest | what makes the longest: the core waking from runtime suspend is the candidate. Asked of the kernel's session (U0); the answer may be a setting of the driver's, not code here |
+| N2 | A waveform's worst frame | not measured: about 495 KB written after a jump | the time of that frame on the unit, both ways of the table above |
+| N3 | The driver's frame at the scene's worst, with every command at a cover | not measured with blending per command (a blended quad over the panel cost 2.2 ms against 1.5) | inside a period with room; whether opaque inks need a path of their own |
+| N4 | The largest texture the core takes | not measured; 2,048 assumed safe | the assets spec's gap; bounds a glyph page |
+| | Memory, all taken at `open` | 7.3 MB of buffers; about 150 KB in the painter | the same; the list about 6 KiB |
+
+## The steps
+
+Each ends with its tests, in the kinds AGENTS.md names. A step's areas on the emulator
+follow the table there; `src/draw/`, `scene/`, `control/` are pure (`deck`), and
+`display/` and `tests/machine/display/` are a new area, `display`, whose rows are added to
+AGENTS.md by U6.
+
+| | Step | Proven by | Needs |
+|---|---|---|---|
+| U0 | The asks, by message through the coordinator. The emulator's session: what its 3D stand-in executes and refuses today, whether it can take a longer fragment shader, how the runner takes the picture. The kernel's: N1. zlktr-core: alpha beside `units.Colour`; whether it wants the library (Z3). The engine's session: what the scene reads. The files session: the waveform table's read; the default class | their answers written here | |
+| U1 | `src/draw/`: `Cmd`, `List`, the palette, `line` as two fills, a frame's cost. The module in the build, compiled also for a target with no operating system and for WebAssembly | pure tests: order, overflow counted, sizes asserted, a list equal to its own bytes | |
+| U2 | `draw/text`: a block's layout, placing and measuring a run, the stand-in face as a block | pure tests with a face made in the test | |
+| U3 | `draw/wave`: the rows a rectangle shows, the rows new since a frame, a bar at a width, all in whole numbers | pure tests with rows made in the test | |
+| U4 | `draw/Driver` and `draw/pace`: the contract's check, the limits, the frame's turn | pure tests: a turn for each event; a type that misses the contract fails the build | |
+| U5 | `scene/`: roles and the built-in palette as data, layout (no `auto` out of `resolve`), the header, the strips, `build` for the decks' view. Beat lines when a grid is published to read | pure tests on the lists made; the worst frame asserted against the list | P3's report; U1 to U3 |
+| U6 | `display/xdj_xz/`, in three hand-overs: the card found by its 3D core, mode setting, a fill on the scan-out; then glyphs; then waveforms, with N2 deciding the way. The runner takes the picture; the conformance cases | machine cases, area `display`; the whole `test-deck` for the runner's change | U4; U0's answers from the emulator |
+| U7 | `threads/draw` in the program's start and stop: the first frame before the mode set, a frame a period, the display lost ending the program | machine cases: a frame every period, counted; the area `boot` | U5, U6; the default class |
+| U8 | `control/`: the view, the targets, a touch to an action; the controller's view published | pure tests on `step`; a machine case, a touch set on the emulator reaching a target | U5; the controls thread (P14) for the machine case |
+| U9 | The browser's view: a page of rows drawn, the chosen row marked | pure tests | the library's first form (Q2) |
+| U10 | On the unit: N1 to N4 read from the program's counts; the picture seen | a sitting, scheduled by the services session | the image on the unit |
+
+U1 to U4 need nothing from another session and are the first work. U5 waits only on the
+report's types. M2 of the prototype plan (a screen: the two decks' view drawn, a touch
+reaching a target) is U1 to U8.
+
+## Questions for Colin
+
+| | Question | Recommendation |
+|---|---|---|
+| Z1 | "We need to make sure we are not pricing": is that "blocking"? | read as blocking, and planned so |
+| Z2 | Which drivers "many backend drivers" means: another device's GPU, a window on the desktop, a browser, something else. And whether any is built now, against Q8's "no second display" | none now: one driver, a contract held by the build and the conformance cases, the next driver when its device exists. The answer changes U1 only in which targets the library is compiled for |
+| Z3 | Where the library lives: here as `src/draw/`, or in zlktr-core from the start | here, held to core's rules so it can move unchanged. Core's own rule is that it holds what more than one program uses, and today one does |
+| Z4 | "No CPU renderer anywhere, tests included", now that more than one driver is in view | kept. A driver is tested on its own device by the conformance cases. A driver that draws on the CPU exists only if a product's display needs one, and is never the test of another |
+| Z5 | "An alpha channel on everything": a palette's colour with alpha, and a cover on every command | yes to both; N3 says what it costs |
