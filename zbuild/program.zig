@@ -35,7 +35,7 @@ pub fn draw(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.built
 /// so that one library serves both. Zig compiles a program's Zig source once per executable
 /// whatever is shared; what sharing saves is the C the library links. When SQLite and the
 /// Link SDK arrive, each is compiled once per target and not once per build.
-pub fn deckLibrary(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Module {
+pub fn deckLibrary(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, os_module: *std.Build.Module, board_module: *std.Build.Module, draw_module: *std.Build.Module) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("src/deck/root.zig"),
         .target = target,
@@ -44,6 +44,7 @@ pub fn deckLibrary(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
             .{ .name = "zlktr_core", .module = core.module(b, target, optimize) },
             .{ .name = "os", .module = os_module },
             .{ .name = "board", .module = board_module },
+            .{ .name = "draw", .module = draw_module },
         },
     });
 }

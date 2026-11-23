@@ -13,6 +13,7 @@
 //!   arena       the deck's cache of audio: a pool of pages the disk thread fills and the decks read
 //!   files       files on a drive or another device: what is asked of one, and the ring that asks, never waiting
 //!   engine      what a deck plays: the block made from a set's stems in the arena, through the sinc engine
+//!   scene       the screen as data: a list of draw commands made from what the decks report
 //!   disk        drives and what is loaded from them; so far, what a block device in a socket holds
 pub const core = @import("zlktr_core");
 pub const config = @import("config.zig");
@@ -26,6 +27,7 @@ pub const arena = @import("arena/root.zig");
 pub const files = @import("files/root.zig");
 pub const engine = @import("engine/root.zig");
 pub const disk = @import("disk/root.zig");
+pub const scene = @import("scene/root.zig");
 
 test {
     _ = core;
@@ -39,6 +41,7 @@ test {
     _ = files;
     _ = engine;
     _ = disk;
+    _ = scene;
 }
 
 test "zlktr-core is the module this build found" {
