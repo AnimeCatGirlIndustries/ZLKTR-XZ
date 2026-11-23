@@ -396,7 +396,8 @@ connection at a time, each file read whole into memory at its open.
 | A drop | the volume leaves, its lanes are `gone`, as a pull. A session resumed is a volume come back: a lane is loaded again, as after a stick is put back |
 | Not designed on | today's pairing and the seal: parked, being rethought. The seal's cost a page on the unit is unmeasured |
 
-Two things this changes from xzii's streaming plan, to be said to whoever holds 9P:
+Two things this changes from xzii's streaming plan. The first is decided (Y2); both were
+given to the session that holds the 9P client's machine:
 
 | xzii's plan | Here | Why |
 |---|---|---|
@@ -508,9 +509,9 @@ built.
 | | Question | What is known | Proposed |
 |---|---|---|---|
 | Y1 | Is the 9P source built in this session, or is the interface only shaped for it | the prototype plan's Q3 gave 9P a session of its own "after the basics"; he has since named it in this session's ground (the coordinator's reading: "when doing file system stuff" has arrived) | the interface, the volume's union and the tests' far end are built for both from the first step; the client's machine is asked of core now; `files/peer` is built here once a WAV loads from a stick (T9). **Colin, 2026-11-22: "There is another session that you will work with for 9p client api in core."** So the client's machine is that session's, in core, and this one works with it. This plan's reading, not his words: the deck's 9P source is to be built, `files/peer` here against that machine, in the order of the steps |
-| Y2 | One thread for a drive and a peer, with a helper for the calls that wait; or xzii's plan, a thread a kind | [the design](#the-design); it changes two rows of xzii's streaming plan | one thread and the helper |
-| Y3 | The first loads by a directory's entry, as a stand-in until the library's form is decided | Q2 is open and his | yes, said to be a stand-in; replaced behind `Path` |
-| Y4 | When the measuring program may run on the unit | every `V`; it needs xzii-services to deliver it and the unit's lease | as soon as T3 is merged: the numbers decide the rest |
+| Y2 | One thread for a drive and a peer, with a helper for the calls that wait; or xzii's plan, a thread a kind | [the design](#the-design); it changes two rows of xzii's streaming plan | one thread and the helper. **Answered, Colin, 2026-11-22: one disk thread**, for a drive and a peer on one ring, with the helper for the calls that wait |
+| Y3 | The first loads by a directory's entry, as a stand-in until the library's form is decided | Q2 is open and his | yes, said to be a stand-in; replaced behind `Path`. **Answered, Colin, 2026-11-22: yes, as a stand-in** |
+| Y4 | When the measuring program may run on the unit | every `V`; it needs xzii-services to deliver it and the unit's lease | as soon as T3 is merged: the numbers decide the rest. **Answered, Colin, 2026-11-22: yes, once merged**, through xzii-services |
 
 ## Steps
 
