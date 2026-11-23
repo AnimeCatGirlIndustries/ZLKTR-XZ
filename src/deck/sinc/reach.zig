@@ -226,3 +226,56 @@ test "a walk is made once: the place of each frame, how many were made, and wher
     w = walk(&places, .{ .frame = 997 }, unit, unit, 16, 16, null, 1000);
     try testing.expectEqual(Walked{ .spans = .{ .before = .{ .first = 997 - 15, .count = 15 + 3 } }, .at = .{ .frame = 1000 }, .made = 3, .ended = true }, w);
 }
+
+test "a walk that begins outside a held loop and turns round reads within a block's travel: it does not jump into the loop mid-block" {
+    // found in review, each a walk that read three stretches when a turn outside a loop jumped into it, one span then
+    // running the loop's length: 2,126 frames against the 1,144 a caller keeps
+    var places: [128]u64 = undefined;
+    const most = 127 * 8 + 64 + 64;
+    // past the loop's end heading back, the hand turning forwards to the greatest step
+    var w = walk(&places, .{ .frame = 4990 }, -unit, 8 * unit, 64, 64, .{ .in = 1000, .out = 3000 }, 30_000);
+    try testing.expectEqual(Span{}, w.spans.after);
+    try testing.expect(w.spans.before.first >= 4990 - 127 - 63 and w.spans.before.count <= most);
+    // before the loop's start at the greatest step forwards, turning to the greatest back
+    w = walk(&places, .{ .frame = 7557 }, 8 * unit, -8 * unit, 64, 64, .{ .in = 10_000, .out = 11_143 }, 30_000);
+    try testing.expect(w.spans.before.count <= most and w.spans.after.count <= most);
+    // the smallest: four frames, a kernel of two, a loop of eight, from past its end slowly back and then forwards at 2
+    const small = walk(places[0..4], .{ .frame = 15 }, -@divTrunc(unit, 5), 2 * unit, 1, 1, .{ .in = 0, .out = 8 }, 40);
+    try testing.expect(small.spans.before.count <= 3 * 2 + 2 and small.spans.after.count <= 3 * 2 + 2);
+}
+
+test "every place of a walk is under one of its two spans, and neither span is longer than the block's travel and the reach: steps that move, loops of every length, walks begun outside them" {
+    var prng = std.Random.DefaultPrng.init(12);
+    const r = prng.random();
+    const frames: u32 = 200_000;
+    const speeds = [_]Step{ 8 * unit, -8 * unit, 4 * unit + 77, -3 * unit, unit, -unit, @divTrunc(unit, 5), -@divTrunc(unit, 3), 0 };
+    var places: [128]u64 = undefined;
+    for (0..4000) |case| {
+        const from = speeds[r.uintLessThan(usize, speeds.len)];
+        const to = if (case % 2 == 0) from else speeds[r.uintLessThan(usize, speeds.len)];
+        // a loop short against a block's travel, about as long, or long
+        const in = 50_000 + r.uintLessThan(u32, 1000);
+        const length: u32 = switch (case % 3) {
+            0 => 1 + r.uintLessThan(u32, 200),
+            1 => 800 + r.uintLessThan(u32, 1600),
+            else => 20_000 + r.uintLessThan(u32, 20_000),
+        };
+        const loop: Loop = .{ .in = in, .out = in + length };
+        // a place by one of the loop's ends, inside it or outside, within two blocks' travel
+        const by: u32 = if (case % 4 < 2) loop.in else loop.out;
+        const at: Position = .{ .frame = by - 2100 + r.uintLessThan(u32, 4200), .part = r.int(u32) };
+        // the kernel's reach for the faster of the two steps, as the resampler lays it
+        const fastest: u32 = @intCast(@max(@abs(from), @abs(to)) >> 32);
+        const reach: u32 = 16 * std.math.clamp(fastest + 1, 1, 4);
+        const w = walk(&places, at, from, to, reach, reach, if (case % 7 == 6) null else loop, frames);
+        const most = 127 * (fastest + 1) + 2 * reach;
+        try testing.expect(w.spans.before.count <= most);
+        try testing.expect(w.spans.after.count <= most);
+        for (places[0..w.made]) |place| {
+            const frame: u32 = @intCast(place >> 32);
+            const span = w.spans.of(frame, reach, reach, frames);
+            try testing.expect(frame + 1 - reach >= span.first);
+            try testing.expect(frame + reach < span.first + span.count);
+        }
+    }
+}
