@@ -56,6 +56,10 @@ pub fn of(id: Id) Link {
     return table[@backingInt(id)];
 }
 
+/// Where the power controller's reply says the machine's power switch: 1 on, 0 off (the
+/// spec, "The power switch").
+pub const power_switch_byte = 27;
+
 /// The longest reply of any link.
 pub const max_read = blk: {
     var m: u16 = 0;

@@ -24,6 +24,7 @@
 //! from before.
 const std = @import("std");
 const sibling = @import("sibling.zig");
+const program_parts = @import("program.zig");
 
 /// What the supervisor says on the console, in this order, when it is the first program of
 /// the emulator's machine with the stand-in as its program and nothing else in the root,
@@ -71,7 +72,7 @@ pub fn suite(
 ) void {
     const init = program(b, "init", "tests/emulator/init.zig", os);
     const standin = program(b, "deck", "tests/emulator/standin_deck.zig", os);
-    const runner = tool(b, "emu_test", "tools/emu_test.zig");
+    const runner = runnerProgram(b);
 
     // the tests: the init, each test binary, their names in the catalog's order, and the
     // stand-in for the tests that start a program
@@ -127,7 +128,16 @@ fn start(b: *std.Build, runner: *std.Build.Step.Compile, initramfs: std.Build.La
 /// The runner's own tests, of how it reads a console: run on the machine the build runs on,
 /// where the runner runs.
 pub fn runnerTests(b: *std.Build) *std.Build.Step.Compile {
-    return b.addTest(.{ .name = "emu_test", .root_module = tool(b, "emu_test", "tools/emu_test.zig").root_module });
+    return b.addTest(.{ .name = "emu_test", .root_module = runnerProgram(b).root_module });
+}
+
+/// The runner: a tool of the build, over the board's numbers, since it stands at the far end
+/// of the machine's microcontroller links and must agree with the programs about them
+/// without being made of one.
+fn runnerProgram(b: *std.Build) *std.Build.Step.Compile {
+    const runner = tool(b, "emu_test", "tools/emu_test.zig");
+    runner.root_module.addImport("board", program_parts.board(b, b.graph.host, .Debug));
+    return runner;
 }
 
 /// A program of the emulator's machine that is not shipped: built for the deck, over os.

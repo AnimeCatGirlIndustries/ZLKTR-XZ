@@ -1,0 +1,143 @@
+//! The links with something at their far ends: a microcontroller's reply arrives as a
+//! record, a changed one is told and a repeated one is not, a reply that fails its check is
+//! not told, and what the program wrote a link is what the link was sent.
+//!
+//! These run after tests/machine/links/ on the same machine: the panel has been opened
+//! before, the mixer is left not answering there and is not touched here, and the left jog
+//! is opened here for the first time.
+const std = @import("std");
+const os = @import("os");
+const board = @import("board");
+const deck = @import("deck");
+const far = @import("far.zig");
+
+const testing = std.testing;
+const links = board.links;
+const Link = deck.links.Link;
+const Reader = deck.links.Reader;
+const record = deck.links.record;
+const control_map = deck.links.control_map;
+
+/// A reply of `id`: zeros but what `set` writes, with its check.
+fn replyOf(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(id).read]u8 {
+    var frame: [links.of(id).read]u8 = @splat(0);
+    for (set) |s| frame[s[0]] = s[1];
+    links.stamp(&frame);
+    return frame;
+}
+
+/// The link's next reply, waited for; what the driver says of the device's state meanwhile
+/// is passed over. The far end acts when the test runner has read the console, which is
+/// tens of milliseconds.
+fn awaitFrame(link: *Link) !record.Frame {
+    const until = os.sys.monotonicNs() + 2 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) {
+        switch (link.next()) {
+            .record => |r| switch (r) {
+                .frame => |frame| return frame,
+                .state => {},
+            },
+            .nothing => far.sleepMs(1),
+            .gone => return error.TestUnexpectedResult,
+        }
+    }
+    return error.TestUnexpectedResult;
+}
+
+/// Every reply waiting now, read and dropped.
+fn drain(link: *Link) void {
+    far.sleepMs(20);
+    while (link.next() == .record) {}
+}
+
+test "the panel: a reply at its far end is told once; the same again is not; a changed one is" {
+    var link = Link.init(.panel);
+    try testing.expect(link.open());
+    defer link.close();
+    drain(&link);
+    const before = link.reader.frames;
+
+    const first = replyOf(.panel, &.{.{ 3, 1 }});
+    far.reply(.panel, &first);
+    const told = try awaitFrame(&link);
+    try testing.expectEqualSlices(u8, &first, told.bytes);
+
+    // the same reply stood again changes nothing; the next one told is the changed one,
+    // numbered next
+    far.reply(.panel, &first);
+    const second = replyOf(.panel, &.{.{ 3, 2 }});
+    far.reply(.panel, &second);
+    const next = try awaitFrame(&link);
+    try testing.expectEqualSlices(u8, &second, next.bytes);
+    try testing.expectEqual(told.seq + 1, next.seq);
+    try testing.expectEqual(before + 2, link.reader.frames);
+    try testing.expectEqual(@as(u32, 0), link.reader.lost);
+
+    // and the frame this program wrote the panel at an open is what the panel was sent
+    var buf: [links.max_write]u8 = undefined;
+    far.sent(.panel, deck.links.idle_frames.of(.panel, 0, &buf).?);
+}
+
+test "the power controller: a slider moved at its far end is a change of that deck's tempo control" {
+    var link = Link.init(.power);
+    try testing.expect(link.open());
+    defer link.close();
+    var decoder: control_map.Decoder = .{};
+    var out: [control_map.max_changes]control_map.Change = undefined;
+    // the reply standing: both sliders as they stand, at 0
+    const levels = decoder.feed(.power, try awaitFrame(&link), &out);
+    try testing.expectEqual(@as(usize, 2), levels.len);
+    try testing.expect(levels[0].level and levels[0].value == 0);
+
+    // the right deck's slider, bytes 14 and 15, with the switch still on. Every reply is
+    // given to the decoder, as the program gives them: the one that was waiting from
+    // before the open may come first, and changes nothing
+    const moved = replyOf(.power, &.{ .{ 14, 0x12 }, .{ 15, 0x34 }, .{ links.power_switch_byte, 1 } });
+    far.reply(.power, &moved);
+    var frame = try awaitFrame(&link);
+    while (!std.mem.eql(u8, frame.bytes, &moved)) {
+        try testing.expectEqual(@as(usize, 0), decoder.feed(.power, frame, &out).len);
+        frame = try awaitFrame(&link);
+    }
+    const changes = decoder.feed(.power, frame, &out);
+    try testing.expectEqual(@as(usize, 1), changes.len);
+    try testing.expectEqual(control_map.Control{ .tempo = .right }, changes[0].control);
+    try testing.expectEqual(@as(u16, 0x1234), changes[0].value);
+    try testing.expect(!changes[0].level);
+}
+
+test "the left jog's first open: each reply sent is a frame, in order; one that fails its check is not told; the idle frame is what it was sent" {
+    var link = Link.init(.jog_l);
+    try testing.expect(link.open());
+    defer link.close();
+    try testing.expectEqual(@as(u32, 1), link.written);
+
+    const a = replyOf(.jog_l, &.{ .{ 10, 0x01 }, .{ 11, 0x21 } });
+    const b = replyOf(.jog_l, &.{.{ 11, 150 }});
+    var bad = replyOf(.jog_l, &.{.{ 11, 99 }});
+    bad[0] ^= 1;
+    const c = replyOf(.jog_l, &.{.{ 11, 77 }});
+    far.reply(.jog_l, &a);
+    far.reply(.jog_l, &b);
+    far.reply(.jog_l, &bad);
+    far.reply(.jog_l, &c);
+
+    var decoder: control_map.Decoder = .{};
+    var out: [control_map.max_changes]control_map.Change = undefined;
+    var seq: ?u32 = null;
+    for ([_]*const [links.of(.jog_l).read]u8{ &a, &b, &c }, [_]u16{ 289, 150, 77 }) |want, period| {
+        const frame = try awaitFrame(&link);
+        try testing.expectEqualSlices(u8, want, frame.bytes);
+        if (seq) |last| try testing.expectEqual(last + 1, frame.seq);
+        seq = frame.seq;
+        _ = decoder.feed(.jog_l, frame, &out);
+        try testing.expectEqual(period, decoder.jog_period[0]);
+    }
+    try testing.expectEqual(@as(u32, 3), link.reader.frames);
+    try testing.expectEqual(@as(u32, 0), link.reader.lost);
+    // with a device that asks, the frame written at the open went out: it is answering
+    try testing.expectEqual(record.State.answering, link.reader.state.?);
+
+    var buf: [links.max_write]u8 = undefined;
+    far.sent(.jog_l, deck.links.idle_frames.of(.jog_l, 0, &buf).?);
+}

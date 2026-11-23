@@ -39,6 +39,16 @@ comments, without tests.
 | `panel.Decoder` as a second decoder, and its sums `jog_ok`, `jog_bad_crc` | `input/panel.zig:26-55` | 30 | 1 | the jog links' counts and each deck's jog period, copied out of the map's decoder at every reply | never as a wrapper: the one decoder keeps the period and each link's counts, and the stats add the two jog links' when they print `jog.ok` and `jog.bad_crc` |
 | `panel_probe` | `panel_probe.zig` | | | the links read and shown from a shell | the probes (the takeover's stream I) |
 
+## What behaves differently from xzii
+
+The moves above changed shape, not behaviour, except here.
+
+| What | xzii | Here | Why |
+|---|---|---|---|
+| A write at an open that the driver refuses with `EAGAIN` | counted in `refused` and logged as an error (`input/mcu.zig:185-189`) | counted in `refused`, not logged (`Link.zig`, `writeIdle`) | the frame written before still waits, and that frame is an idle frame too: nothing is wrong on the wire, and the count is the published `mcu.<label>.refused`. Any other refusal is still an error line |
+| A reply that is not its link's length, given to the decoder | checked over the link's covered bytes whatever followed them (`input/controls.zig:121-125`, `crcValid`) | counted as a failed check (`control_map.zig`, `feed`) | a frame is exactly a reply: `record.parse` gives no other |
+| A jog's period | told to the controller as a change, which had no binding for it | kept by the decoder, told to nobody | nothing acted on it; the stats read the kept value |
+
 ## What a link is sent
 
 What the kernel session said of the written side (2026-11-22), which is what the write at an

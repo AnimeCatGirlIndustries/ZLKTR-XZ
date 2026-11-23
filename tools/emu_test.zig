@@ -17,11 +17,17 @@
 //! console's log, and the chip's cells while it runs. A pass removes it, and so does a start
 //! that got no place of the lease, which had no machine; any other failure keeps it.
 //!
-//! Every start has this program at the far end of the machine's power controller (the run
-//! directory's `power` socket), standing in for it: its reply says the power switch is on
-//! from the start, and off once what the start is for has been said. The machine's first
-//! program then turns the machine off, and the machine itself is asked whether its power is
-//! off (over its monitor, the run directory's `qmp` socket).
+//! Every start has this program at the far end of each of the machine's five microcontroller
+//! links (the run directory's sockets `power`, `panel`, `mixer`, `jog-l`, `jog-r`), standing
+//! in for the microcontrollers. The power controller's reply says the power switch is on from
+//! the start, and off once what the start is for has been said. The machine's first program
+//! then turns the machine off, and the machine itself is asked whether its power is off (over
+//! its monitor, the run directory's `qmp` socket).
+//!
+//! What else the far ends do is what a test asks for, by a line on the console beginning
+//! `zlktr-far: ` (`Mark`, below): a microcontroller's reply, a touch on the panel, or that a
+//! link must have been sent a frame by the run's end. This program holds no script of its
+//! own. A marked line it cannot read whole fails the run.
 //!
 //! With NAMEs, the initramfs is the tests' (tools/initramfs.zig), whose init
 //! (tests/emulator/init.zig) runs each binary and writes how it ended to the console. It
@@ -39,13 +45,17 @@
 //! the wait (exit status 75, with the holders' line), a machine that did not start, a kernel panic, a machine that
 //! reset and started again, a run directory whose path is too long for the machine's sockets,
 //! the time limit, a binary with no result or another status, a
-//! TEXT the console never held, a machine left on. The machine is stopped on every way out.
+//! TEXT the console never held, a machine left on, a marked line that is malformed, a frame a
+//! link was to be sent and was not. The machine is stopped on every way out.
 //!
 //! A pass is one line (after the two of a wait, when it waited): what ran, how long the lease
 //! and the machine took, on which kernel and which emulator. A failure says what failed with what the console held, keeps the run
 //! directory and names its console log.
 const std = @import("std");
+const board = @import("board");
 const Io = std.Io;
+
+const links = board.links;
 
 /// The kernel store's variant the tests boot, and its files: the kernel, and the device
 /// tree of the emulator's machine.
@@ -60,6 +70,12 @@ const nand_bytes = 2048 * 64 * (2048 + 64);
 
 /// What tests/emulator/init.zig begins each of its lines with.
 const mark = "zlktr-test: ";
+
+/// What a test begins a line with to ask something of the far ends (`Mark`).
+const far_mark = "zlktr-far: ";
+
+/// How often the console is looked at: a test that asked something of a far end waits for it.
+const look_ms = 10;
 
 /// The kernel's first line at every start of the machine: more than one is a machine that
 /// reset.
@@ -249,20 +265,62 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     facts.emulator = try qemuBuild(arena, io, run_dir);
     try say.print("lease wait {d} ms\nemulator build {s}\n", .{ facts.lease_wait_ms, facts.emulator });
 
-    // the power controller's far end: the switch on from the start
-    var power = Power.connect(io, try std.fs.path.join(arena, &.{ run_dir, "power" })) catch |e| {
-        try say.print("test-deck: the machine's power controller could not be reached ({t})\n", .{e});
-        return 1;
-    };
-    defer power.close();
-    try power.stand(&Power.reply(.on));
+    // the far end of each link; the power controller's with the switch on from the start
+    var far: [links.count]FarEnd = undefined;
+    var connected: usize = 0;
+    defer for (far[0..connected]) |*f| f.close();
+    for (links.table, &far) |link, *f| {
+        f.connect(io, link, try std.fs.path.join(arena, &.{ run_dir, link.label })) catch |e| {
+            try say.print("test-deck: the machine's {s} microcontroller could not be reached ({t})\n", .{ link.label, e });
+            return 1;
+        };
+        connected += 1;
+    }
+    const power = &far[@backingInt(links.Id.power)];
+    try power.reply(&powerReply(.on));
 
     // until what the start is for has been said; then the switch off, and until the power goes
+    var console_log = Console.open(io, console_path) catch |e| {
+        try say.print("test-deck: the machine's console log could not be opened ({t})\n", .{e});
+        return 1;
+    };
+    defer console_log.close(io);
     var console: []const u8 = "";
     var done_at: ?Io.Timestamp = null;
+    // how far the console has been looked through for what a test asks of the far ends,
+    // the frames a test said a link must have been sent, and a marked line that could not be
+    // read
+    var marks_at: usize = 0;
+    var to_be_sent: std.ArrayList(Mark.Frame) = .empty;
+    var bad_mark: []const u8 = "";
     const monitor = try std.fs.path.join(arena, &.{ run_dir, "qmp" });
-    const outcome: enum { off, left_on, no_monitor, panic, reset, limit, gone } = while (true) {
-        console = readConsole(arena, io, console_path);
+    const outcome: enum { off, left_on, no_monitor, panic, reset, limit, gone, bad_mark } = watch: while (true) {
+        try console_log.more(arena, io);
+        console = console_log.text.items;
+        while (nextMark(console, &marks_at)) |text| {
+            const asked_for = Mark.parse(arena, text) catch |e| switch (e) {
+                error.OutOfMemory => return e,
+                error.Malformed => {
+                    bad_mark = text;
+                    break :watch .bad_mark;
+                },
+            };
+            switch (asked_for) {
+                .reply => |r| try far[@backingInt(r.link)].reply(r.bytes),
+                .sent => |frame| try to_be_sent.append(arena, frame),
+                .touch => |touch| {
+                    const value = switch (touch) {
+                        .at => |at| try std.fmt.allocPrint(arena, "{d} {d} {d}", .{ at.x, at.y, at.ohms }),
+                        .up => "up",
+                    };
+                    const command = try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-set\",\"arguments\":{{\"path\":\"/machine/tsc2007\",\"property\":\"touch\",\"value\":\"{s}\"}}}}", .{value});
+                    _ = Qmp.ask(arena, io, monitor, struct {}, command) catch |e| {
+                        try say.print("test-deck: the machine's monitor did not take the touch a test asked for ({t})\n", .{e});
+                        break :watch .no_monitor;
+                    };
+                },
+            }
+        }
         if (std.mem.indexOf(u8, console, "Kernel panic") != null) break .panic;
         // the kernel says so once a start of the machine: twice is a machine that reset
         if (std.mem.count(u8, console, kernel_starts) > 1) break .reset;
@@ -275,7 +333,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             // frame until the supply goes, and the controller lets it go only while its
             // reply has the switch off. Then the machine is asked whether its power
             // controller has taken the supply, which is the one thing its `shutdown` means.
-            if (done_at == null) try power.stand(&Power.reply(.off));
+            if (done_at == null) try power.reply(&powerReply(.off));
             const status = Qmp.ask(arena, io, monitor, Qmp.Status, "{\"execute\":\"query-status\"}") catch |e| {
                 try say.print("test-deck: the machine's monitor could not be asked whether the power is off ({t})\n", .{e});
                 break .no_monitor;
@@ -286,7 +344,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         }
         if (waiter.gone.load(.acquire)) break .gone;
         if (started.untilNow(io, .awake).nanoseconds > limit_seconds * std.time.ns_per_s) break .limit;
-        try io.sleep(.fromMilliseconds(50), .awake);
+        try io.sleep(.fromMilliseconds(look_ms), .awake);
     };
     facts.machine_ms = @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
     try say.print("machine ran {d} ms\n", .{facts.machine_ms});
@@ -308,6 +366,21 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         .reset => try say.print("test-deck: the machine reset and started again\n", .{}),
         .limit => try say.print("test-deck: not done after {d} s\n", .{limit_seconds}),
         .gone => try say.print("test-deck: the machine stopped before the tests were done\n", .{}),
+        .bad_mark => try say.print("test-deck: a test asked the far ends for something that cannot be read: {s}{s}\n", .{ far_mark, bad_mark }),
+    }
+    // what a test said a link must have been sent: judged now, against everything that link's
+    // far end received. The test said so after it saw the exchange's effect, so what the SoC
+    // sent in it reached this program long before the machine was done
+    for (to_be_sent.items) |frame| {
+        const f = &far[@backingInt(frame.link)];
+        const received = try f.receivedSoFar(arena);
+        if (wasSent(received, frame.bytes)) continue;
+        passed = false;
+        if (received.len == 0) {
+            try say.print("test-deck: {s} was to be sent {x} and was sent nothing at all\n", .{ f.link.label, frame.bytes });
+        } else {
+            try say.print("test-deck: {s} was to be sent {x} and was not; of {d} bytes sent it, the last frame was {x}\n", .{ f.link.label, frame.bytes, received.len, lastSent(received, frame.bytes.len) });
+        }
     }
     // by this program's own list of what was packed, never by what the machine says it ran:
     // an init that found no tests, or fewer, says `done` and still fails here
@@ -332,70 +405,190 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     return 1;
 }
 
-/// This program at the far end of the machine's power controller: the run directory's
-/// `power` socket. The emulator's model answers the kernel's link driver with whatever
-/// reply was last written here whole; this program writes the two a controller has for its
-/// switch.
-const Power = struct {
+/// This program at the far end of one link: the run directory's socket of that link's name,
+/// where the emulator's model of the microcontroller is (the emulator project's
+/// docs/spec/README.md, the table of models and "A ready-gated microcontroller's bus
+/// device, exactly"). What is written here is what the microcontroller answers; what the
+/// SoC sends the microcontroller arrives here and is kept, to be asked about at the end.
+const FarEnd = struct {
     io: Io,
+    link: links.Link,
     stream: Io.net.Stream,
-    discarding: std.Thread,
+    receiving: std.Thread,
+    lock: Io.Mutex = .init,
+    /// Everything the SoC has sent this microcontroller, in order. Under `lock`.
+    received: std.ArrayList(u8) = .empty,
 
-    /// A reply is 36 bytes: the switch in byte 27 (any value but 0 is on; the unit's
-    /// controller sends 1), a check over bytes 0 to 31 in bytes 32 and 33, high byte first,
-    /// and two bytes nobody reads. The kernel's driver drops a reply whose check fails,
-    /// which is why a machine with nobody here reads its switch as unknown.
-    const reply_bytes = 36;
-    const switch_byte = 27;
-    const checked_bytes = 32;
-
-    fn reply(level: enum { on, off }) [reply_bytes]u8 {
-        var bytes: [reply_bytes]u8 = @splat(0);
-        bytes[switch_byte] = @intFromBool(level == .on);
-        std.mem.writeInt(u16, bytes[checked_bytes..][0..2], check(bytes[0..checked_bytes]), .big);
-        return bytes;
+    /// Each of the SoC's transfers is this many bytes: the driver clocks the longer of a
+    /// link's two lengths every time (the kernel's link spec, the table of kinds).
+    fn transfer(link: links.Link) usize {
+        return @max(link.read, link.write);
     }
 
-    /// CRC-16/X-25: the polynomial 0x1021 reflected (0x8408), begun at 0xffff, complemented.
-    fn check(bytes: []const u8) u16 {
-        var crc: u16 = 0xffff;
-        for (bytes) |byte| {
-            crc ^= byte;
-            for (0..8) |_| crc = if (crc & 1 != 0) (crc >> 1) ^ 0x8408 else crc >> 1;
-        }
-        return ~crc;
-    }
+    const transfer_max = @max(links.max_read, links.max_write);
 
-    fn connect(io: Io, socket: []const u8) !Power {
+    fn connect(f: *FarEnd, io: Io, link: links.Link, socket: []const u8) !void {
         const address = try Io.net.UnixAddress.init(socket);
-        const stream = try address.connect(io);
-        // What the kernel sends the controller arrives here whenever it changes. It is read
-        // and thrown away, so the socket never fills and holds the machine up.
-        const discarding = try std.Thread.spawn(.{}, discard, .{ io, stream });
-        return .{ .io = io, .stream = stream, .discarding = discarding };
+        f.* = .{ .io = io, .link = link, .stream = try address.connect(io), .receiving = undefined };
+        // read as it comes, so that the socket never fills and holds the machine up
+        f.receiving = try std.Thread.spawn(.{}, receive, .{f});
     }
 
-    /// The reply from now on: written whole in one write, which is when the model takes it.
-    fn stand(p: *Power, bytes: *const [reply_bytes]u8) !void {
+    /// A reply of the microcontroller's, whole, in one write.
+    ///
+    /// A polled model (the power controller, the panel) takes a whole reply written here as
+    /// what it answers from now on.
+    ///
+    /// A gated model (the mixer, the jogs) is a byte pipe: what is written here is queued,
+    /// goes out one byte for each the SoC clocks, and the ready line is asserted while any
+    /// is queued. The SoC clocks a whole transfer, which is longer than a reply. So the
+    /// reply is written followed by zeros up to the transfer's length: one write is then
+    /// exactly one exchange, the queue empties as the transfer ends and the line drops. A
+    /// bare reply would also be one exchange (an empty queue reads as zeros), but a second
+    /// reply queued behind it would be clocked out as the first transfer's tail and lost.
+    fn reply(f: *FarEnd, bytes: []const u8) !void {
+        var frame: [transfer_max]u8 = @splat(0);
+        @memcpy(frame[0..bytes.len], bytes);
+        const len = switch (f.link.pacing) {
+            .polled => bytes.len,
+            .gated => transfer(f.link),
+        };
         var none: [0]u8 = undefined;
-        var writer = p.stream.writer(p.io, &none);
-        try writer.interface.writeAll(bytes);
+        var writer = f.stream.writer(f.io, &none);
+        try writer.interface.writeAll(frame[0..len]);
         try writer.interface.flush();
     }
 
-    fn close(p: *Power) void {
-        p.stream.shutdown(p.io, .both) catch {};
-        p.discarding.join();
-        p.stream.close(p.io);
+    fn close(f: *FarEnd) void {
+        f.stream.shutdown(f.io, .both) catch {};
+        f.receiving.join();
+        f.stream.close(f.io);
     }
 
-    fn discard(io: Io, stream: Io.net.Stream) void {
-        var buf: [256]u8 = undefined;
-        var reader = stream.reader(io, &buf);
+    fn receive(f: *FarEnd) void {
+        var buf: [1024]u8 = undefined;
+        var reader = f.stream.reader(f.io, &buf);
         // to the socket's end: when the machine goes, or this end is shut
-        _ = reader.interface.discardRemaining() catch {};
+        while (true) {
+            const got = reader.interface.peekGreedy(1) catch return;
+            f.lock.lockUncancelable(f.io);
+            f.received.appendSlice(std.heap.smp_allocator, got) catch {};
+            f.lock.unlock(f.io);
+            reader.interface.toss(got.len);
+        }
+    }
+
+    /// What was received so far, copied.
+    fn receivedSoFar(f: *FarEnd, arena: std.mem.Allocator) ![]const u8 {
+        f.lock.lockUncancelable(f.io);
+        defer f.lock.unlock(f.io);
+        return arena.dupe(u8, f.received.items);
     }
 };
+
+/// The power controller's reply with its switch on or off: the reply at rest, all zeros but
+/// the switch, with its check. The kernel's driver drops a reply whose check fails, which is
+/// why a machine with nobody at this far end reads its switch as unknown.
+fn powerReply(level: enum { on, off }) [links.of(.power).read]u8 {
+    var bytes: [links.of(.power).read]u8 = @splat(0);
+    bytes[links.power_switch_byte] = @intFromBool(level == .on);
+    links.stamp(&bytes);
+    return bytes;
+}
+
+/// What a test asks of the far ends: one line of the console, written in one write,
+/// beginning with `far_mark`. Each is acted on once, in the console's order.
+///
+///   zlktr-far: reply LABEL HEX       the microcontroller LABEL answers HEX, which is
+///                                    exactly its reply's length: from now on (a polled
+///                                    one), or once (a gated one: one exchange)
+///   zlktr-far: sent LABEL HEX        the run fails unless, by its end, LABEL was sent the
+///                                    frame HEX, which is exactly its written length
+///   zlktr-far: touch X Y OHMS        a touch on the panel at the controller's raw X and Y
+///                                    (0 to 4095) with this resistance
+///   zlktr-far: touch up              and its release
+///
+/// A line that begins with the mark and is anything else fails the run: a test that asked
+/// for something this program did not do has shown nothing.
+const Mark = union(enum) {
+    reply: Frame,
+    sent: Frame,
+    touch: Touch,
+
+    const Frame = struct { link: links.Id, bytes: []const u8 };
+    const Touch = union(enum) { at: struct { x: u16, y: u16, ohms: u32 }, up };
+
+    fn parse(arena: std.mem.Allocator, text: []const u8) error{ Malformed, OutOfMemory }!Mark {
+        var words = std.mem.splitScalar(u8, text, ' ');
+        const verb = words.next() orelse return error.Malformed;
+        const is_reply = std.mem.eql(u8, verb, "reply");
+        if (is_reply or std.mem.eql(u8, verb, "sent")) {
+            const label = words.next() orelse return error.Malformed;
+            const hex = words.next() orelse return error.Malformed;
+            if (words.next() != null) return error.Malformed;
+            const link = for (links.table) |l| {
+                if (std.mem.eql(u8, l.label, label)) break l;
+            } else return error.Malformed;
+            const len: usize = if (is_reply) link.read else link.write;
+            if (hex.len != 2 * len) return error.Malformed;
+            const bytes = try arena.alloc(u8, len);
+            _ = std.fmt.hexToBytes(bytes, hex) catch return error.Malformed;
+            const frame: Frame = .{ .link = link.id, .bytes = bytes };
+            return if (is_reply) .{ .reply = frame } else .{ .sent = frame };
+        }
+        if (std.mem.eql(u8, verb, "touch")) {
+            const first = words.next() orelse return error.Malformed;
+            if (std.mem.eql(u8, first, "up")) {
+                if (words.next() != null) return error.Malformed;
+                return .{ .touch = .up };
+            }
+            const x = try number(u16, first, 4095);
+            const y = try number(u16, words.next() orelse return error.Malformed, 4095);
+            const ohms = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32));
+            if (words.next() != null) return error.Malformed;
+            return .{ .touch = .{ .at = .{ .x = x, .y = y, .ohms = ohms } } };
+        }
+        return error.Malformed;
+    }
+
+    /// Digits alone, and no more than `most`.
+    fn number(comptime T: type, word: []const u8, most: T) error{Malformed}!T {
+        if (word.len == 0) return error.Malformed;
+        for (word) |c| if (!std.ascii.isDigit(c)) return error.Malformed;
+        const n = std.fmt.parseInt(T, word, 10) catch return error.Malformed;
+        return if (n > most) error.Malformed else n;
+    }
+};
+
+/// The next whole line of the console from `from` on that begins with the far ends' mark:
+/// what follows the mark. `from` moves past every whole line looked at; a line still being
+/// written is left for the next look.
+fn nextMark(console: []const u8, from: *usize) ?[]const u8 {
+    while (std.mem.indexOfScalarPos(u8, console, from.*, '\n')) |end| {
+        const line = console[from.*..end];
+        from.* = end + 1;
+        if (std.mem.startsWith(u8, line, far_mark)) return line[far_mark.len..];
+    }
+    return null;
+}
+
+/// Whether `frame` is one of the whole frames in what a far end received: the SoC's
+/// transfers are each a frame's length, from the first byte received.
+fn wasSent(received: []const u8, frame: []const u8) bool {
+    var at: usize = 0;
+    while (at + frame.len <= received.len) : (at += frame.len) {
+        if (std.mem.eql(u8, received[at..][0..frame.len], frame)) return true;
+    }
+    return false;
+}
+
+/// The last whole frame of `len` bytes in what a far end received, or what there is when
+/// that is less than one.
+fn lastSent(received: []const u8, len: usize) []const u8 {
+    if (received.len < len) return received;
+    const whole = received.len - received.len % len;
+    return received[whole - len .. whole];
+}
 
 /// The first of `says` the console does not hold after the ones before it, or the first of
 /// `also` it does not hold at all; null when it holds them all.
@@ -504,18 +697,35 @@ fn lineAfter(text: []const u8, prefix: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The console's log so far, as lines ended by a line feed alone: a serial console ends each
-/// with a carriage return too.
-fn readConsole(arena: std.mem.Allocator, io: Io, path: []const u8) []const u8 {
-    const raw = Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited) catch return "";
-    var kept: usize = 0;
-    for (raw) |byte| {
-        if (byte == '\r') continue;
-        raw[kept] = byte;
-        kept += 1;
+/// The machine's console log, read as it grows, as lines ended by a line feed alone: a
+/// serial console ends each with a carriage return too.
+const Console = struct {
+    file: Io.File,
+    /// Bytes of the file read so far.
+    read: u64 = 0,
+    text: std.ArrayList(u8) = .empty,
+
+    fn open(io: Io, path: []const u8) !Console {
+        return .{ .file = try Io.Dir.cwd().openFile(io, path, .{}) };
     }
-    return raw[0..kept];
-}
+
+    fn close(c: *Console, io: Io) void {
+        c.file.close(io);
+    }
+
+    /// Take in what has been written since the last look.
+    fn more(c: *Console, arena: std.mem.Allocator, io: Io) !void {
+        var buf: [16 * 1024]u8 = undefined;
+        while (true) {
+            const n = c.file.readPositionalAll(io, &buf, c.read) catch return;
+            c.read += n;
+            for (buf[0..n]) |byte| {
+                if (byte != '\r') try c.text.append(arena, byte);
+            }
+            if (n < buf.len) return;
+        }
+    }
+};
 
 /// A value of kernel.lock: its line `<name> = "<value>"`.
 fn lockValue(arena: std.mem.Allocator, io: Io, path: []const u8, comptime name: []const u8) ![]const u8 {
@@ -669,16 +879,100 @@ test "the lease's wait is its command's own line, whole, with the holders after 
     try testing.expect(lineAfter("", lease_waits) == null);
 }
 
-test "the power controller's two replies: the switch in byte 27 and the check over the first 32 bytes, high byte first" {
+test "the power controller's two replies: the switch in its byte and the check, as the emulator's project has them" {
     // as the emulator's and the kernel's projects each worked them out from the link's spec
-    var on: [Power.reply_bytes]u8 = undefined;
-    var off: [Power.reply_bytes]u8 = undefined;
+    var on: [36]u8 = undefined;
+    var off: [36]u8 = undefined;
     _ = try std.fmt.hexToBytes(&on, "0000000000000000000000000000000000000000000000000000000100000000c6340000");
     _ = try std.fmt.hexToBytes(&off, "0000000000000000000000000000000000000000000000000000000000000000cd700000");
-    try testing.expectEqualSlices(u8, &on, &Power.reply(.on));
-    try testing.expectEqualSlices(u8, &off, &Power.reply(.off));
-    // the check of 32 zero bytes, which is why a reply of all zeros is no reply
-    try testing.expectEqual(@as(u16, 0xcd70), Power.check(&@as([32]u8, @splat(0))));
-    // CRC-16/X-25's own check value
-    try testing.expectEqual(@as(u16, 0x906e), Power.check("123456789"));
+    try testing.expectEqualSlices(u8, &on, &powerReply(.on));
+    try testing.expectEqualSlices(u8, &off, &powerReply(.off));
+}
+
+/// `n` bytes, each `pair`, as hex: a frame for a test's mark.
+fn hexRun(comptime pair: *const [2]u8, comptime n: usize) *const [2 * n]u8 {
+    return comptime whole: {
+        var out: [2 * n]u8 = undefined;
+        for (0..n) |i| out[2 * i ..][0..2].* = pair.*;
+        const made = out;
+        break :whole &made;
+    };
+}
+
+test "what a test asks of the far ends: a reply, a frame to have been sent, a touch and its release" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const panel_reply = hexRun("00", 19) ++ "7f";
+    const reply = (try Mark.parse(arena, "reply panel " ++ panel_reply)).reply;
+    try testing.expectEqual(links.Id.panel, reply.link);
+    try testing.expectEqual(@as(usize, 20), reply.bytes.len);
+    try testing.expectEqual(@as(u8, 0x7f), reply.bytes[19]);
+    // a frame sent a jog is its written length, not its reply's
+    const sent = (try Mark.parse(arena, "sent jog-l " ++ hexRun("ab", 148))).sent;
+    try testing.expectEqual(links.Id.jog_l, sent.link);
+    try testing.expectEqual(@as(usize, 148), sent.bytes.len);
+    try testing.expectEqual(Mark.Touch{ .at = .{ .x = 4095, .y = 0, .ohms = 300 } }, (try Mark.parse(arena, "touch 4095 0 300")).touch);
+    try testing.expectEqual(Mark.Touch.up, (try Mark.parse(arena, "touch up")).touch);
+}
+
+test "a marked line that is anything else is malformed" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const good = hexRun("00", 20);
+    for ([_][]const u8{
+        "",
+        "replies panel " ++ good,
+        "reply",
+        "reply panel",
+        // a link there is none of
+        "reply jog " ++ good,
+        // not the link's length: one byte short, one over, the written length for a reply
+        "reply panel " ++ hexRun("00", 19),
+        "reply panel " ++ good ++ "00",
+        "reply jog-l " ++ hexRun("00", 148),
+        "sent jog-l " ++ hexRun("00", 24),
+        // not hex
+        "reply panel " ++ "0g" ++ hexRun("00", 19),
+        // more than was asked for, and a second space
+        "reply panel " ++ good ++ " 00",
+        "reply  panel " ++ good,
+        "reply panel " ++ good ++ " ",
+        "touch",
+        "touch down",
+        "touch up now",
+        "touch 100 200",
+        "touch 100 200 300 400",
+        "touch 4096 0 300",
+        "touch -1 0 300",
+        "touch +1 0 300",
+        "touch 1_0 0 300",
+    }) |text| try testing.expectError(error.Malformed, Mark.parse(arena, text));
+}
+
+test "the far ends' marks are found a whole line at a time, each once, among the console's other lines" {
+    const console = "[    1.0] a kernel line\n" ++ far_mark ++ "touch up\nnot " ++ far_mark ++ "touch up\n" ++ far_mark ++ "reply x\n" ++ far_mark ++ "touch 1 2";
+    var at: usize = 0;
+    try testing.expectEqualStrings("touch up", nextMark(console, &at).?);
+    try testing.expectEqualStrings("reply x", nextMark(console, &at).?);
+    // the last is still being written
+    try testing.expect(nextMark(console, &at) == null);
+    try testing.expect(nextMark(console, &at) == null);
+    const more = console ++ " 3\n";
+    try testing.expectEqualStrings("touch 1 2 3", nextMark(more, &at).?);
+    try testing.expect(nextMark(more, &at) == null);
+}
+
+test "a frame was sent when it is one of the whole frames received; the last is what is shown when it was not" {
+    const received = [_]u8{ 0, 0, 0, 0, 1, 2, 3, 4, 9, 9 };
+    try testing.expect(wasSent(&received, &.{ 1, 2, 3, 4 }));
+    try testing.expect(wasSent(&received, &.{ 0, 0, 0, 0 }));
+    // across two frames is not a frame
+    try testing.expect(!wasSent(&received, &.{ 0, 0, 1, 2 }));
+    // nor is what is still arriving
+    try testing.expect(!wasSent(&received, &.{ 3, 4, 9, 9 }));
+    try testing.expect(!wasSent(&.{}, &.{ 1, 2, 3, 4 }));
+    try testing.expectEqualSlices(u8, &.{ 1, 2, 3, 4 }, lastSent(&received, 4));
+    try testing.expectEqualSlices(u8, &.{ 0, 0 }, lastSent(&.{ 0, 0 }, 4));
 }
