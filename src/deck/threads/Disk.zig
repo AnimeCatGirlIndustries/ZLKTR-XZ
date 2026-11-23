@@ -2,11 +2,12 @@
 //! ring and nowhere else. On that ring: the kernel's device events, which it reads itself;
 //! every op in flight on a file; the helper's answers; and its own wake.
 //!
-//! What it does today is a drive's life: a stick plugged into a socket is asked what it
-//! holds, mounted by the helper, and said to be present; pulled, it is let go. What
-//! decides is `disk/volume.zig`, one `Drive` a socket; this file feeds each what happened
-//! and carries out what it says. Loading a track comes next and takes its place in the
-//! same turn (docs/components/deck/notes/files-plan.md, The thread).
+//! A drive's life: a stick plugged into a socket is asked what it holds, mounted by the
+//! helper, and said to be present; pulled, it is let go. What decides is `disk/volume.zig`,
+//! one `Drive` a socket; this file feeds each what happened and carries out what it says.
+//! And a track's: a load asked on its request ring is `disk/Loader.zig`'s, which this file
+//! hands each request, each op's result and the helper's answers, and turns once a turn
+//! (docs/components/deck/notes/files-plan.md, The thread).
 //!
 //! It makes no call that waits on a drive: a first sector is read through `files`, and a
 //! mount and an unmount are the helper's (`disk/Mounter.zig`). At its start it has the
@@ -19,8 +20,15 @@ const rt = @import("zlktr_core").rt;
 const config = @import("../config.zig");
 const Thread = @import("../app/Thread.zig");
 const files = @import("../files/root.zig");
+const arena = @import("../arena/root.zig");
+const engine = @import("../engine/root.zig");
+const waveform = @import("../waveform/overview.zig");
 const drive = @import("../disk/drive.zig");
 const volume = @import("../disk/volume.zig");
+const lane = @import("../disk/lane.zig");
+const asking = @import("../disk/request.zig");
+const disk_io = @import("../disk/io.zig");
+const Loader = @import("../disk/Loader.zig");
 const Mounter = @import("../disk/Mounter.zig");
 
 const linux = std.os.linux;
@@ -37,6 +45,14 @@ pub const name = "deck-disk";
 pub const Shared = struct {
     /// Each socket's drive, as the thread last knew it: read by any thread, one attempt.
     drive: [sockets]rt.Published(volume.State) = @splat(.{}),
+    /// What each lane says of the track it holds, and that track's overview.
+    lane: [Loader.lanes]rt.Published(lane.Said) = @splat(.{}),
+    overview: [Loader.lanes]rt.Published(waveform.Overview) = @splat(.{}),
+    /// What the thread is asked: the controls thread pushes, then adds to `wake`.
+    requests: asking.Ring = .{},
+    /// Each deck's report, where its thread publishes one: the thread reads the playhead
+    /// from it on its tick. Set by the program before the thread starts.
+    report: [board.decks]?*rt.Published(engine.Report) = @splat(null),
     /// The counter the thread's ring wakes on: added to by whoever wants its attention.
     wake: i32,
 
@@ -49,22 +65,10 @@ pub const Shared = struct {
     }
 };
 
-/// Who asked an op of `files`: a result is routed by it.
-const Who = union(enum) {
-    /// The read of a block device's first sector, for this socket.
-    check: Socket,
-};
-
-const Files = files.Files(Who, .{ .flights = config.files.in_flight, .volumes = sockets + 1, .open = config.files.open });
-
-/// A socket's drive as `files` knows it.
-fn volumeOf(socket: Socket) files.Volume {
-    return .of(@backingInt(socket));
-}
-
-/// The directory the kernel keeps its devices' nodes in, as a volume of its own: a first
-/// sector is asked for as any file's bytes are.
-const nodes: files.Volume = .of(sockets);
+const Who = disk_io.Who;
+const Files = disk_io.Files;
+const volumeOf = disk_io.volumeOf;
+const nodes = disk_io.nodes;
 const nodes_dir = "/dev";
 
 /// The ring's own requests: every other word on it is a file's op (`files.files.mark`).
@@ -97,6 +101,9 @@ const Check = struct {
 };
 
 shared: *Shared,
+/// The arena, placed by the program: this thread is its one writer.
+tracks: *arena.Deck,
+loader: Loader = undefined,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.disk.stack_bytes }),
 mounter: Mounter = undefined,
 drives: [sockets]volume.Drive = @splat(.{}),
@@ -116,9 +123,10 @@ passed_over: u32 = 0,
 /// What each drive was last said to be, so that a state is logged when it is come to.
 said: [sockets]std.meta.Tag(volume.State) = @splat(.absent),
 
-/// Make the thread's value, in place. Nothing runs until `start`.
-pub fn init(self: *Disk, shared: *Shared) void {
-    self.* = .{ .shared = shared };
+/// Make the thread's value, in place: `tracks` is the arena, placed by the program and
+/// this thread's alone to write. Nothing runs until `start`.
+pub fn init(self: *Disk, shared: *Shared, tracks: *arena.Deck) void {
+    self.* = .{ .shared = shared, .tracks = tracks };
 }
 
 pub fn start(self: *Disk) std.Thread.SpawnError!void {
@@ -158,6 +166,7 @@ fn run(self: *Disk, thread: *Thread) !void {
     defer self.mounter.stop();
     // what a program before this one left mounted is taken away before anything is mounted
     _ = self.mounter.ask(.sweep);
+    self.loader.init(self.tracks, &all, &self.mounter, &self.drives, &self.shared.lane, &self.shared.overview);
 
     for (std.enums.values(Socket)) |socket| self.shared.drive[@backingInt(socket)].publish(&self.drives[@backingInt(socket)].state);
     // every block device there is, said again: a stick already in is met as one plugged now
@@ -195,8 +204,9 @@ fn run(self: *Disk, thread: *Thread) !void {
             _ = try io.poll_add(@backingInt(Tag.helper), self.mounter.answered, linux.POLL.IN);
             armed.helper = true;
         }
-        // with something owed that no completion will bring, looked at again shortly
-        if (!armed.tick and (stop_by != null or self.owes())) {
+        // with something owed that no completion will bring, or a track in hand whose
+        // deck's playhead moves without a word, looked at again shortly
+        if (!armed.tick and (stop_by != null or self.owes() or self.loader.active())) {
             _ = try io.timeout(@backingInt(Tag.tick), &tick, 0, 0);
             armed.tick = true;
         }
@@ -214,6 +224,8 @@ fn run(self: *Disk, thread: *Thread) !void {
                 .wake => {
                     armed.wake = false;
                     _ = os.sys.taken(self.shared.wake);
+                    var asked: asking.Request = undefined;
+                    while (self.shared.requests.pop(&asked)) self.loader.request(asked);
                 },
                 .helper => {
                     armed.helper = false;
@@ -228,8 +240,10 @@ fn run(self: *Disk, thread: *Thread) !void {
 }
 
 /// What every turn does whatever woke it: each check moved on, each leaving drive looked
-/// at, the helper asked what it is owed.
+/// at, the helper asked what it is owed, each lane's load moved on.
 fn turn(self: *Disk, all: *Files) !void {
+    self.loader.playheads(&self.shared.report);
+    try self.loader.turn();
     for (std.enums.values(Socket)) |socket| {
         const s = @backingInt(socket);
         try self.advance(all, socket);
@@ -304,6 +318,8 @@ fn apply(self: *Disk, all: *Files, socket: Socket, effects: volume.Effects) !voi
         .mount => |device| self.owed[s] = .{ .mount = .{ .socket = socket, .name = device } },
         .attach => all.attach(volumeOf(socket), self.roots[s].?, config.files.drive_in_flight),
         .detach => {
+            // what was loaded from it is gone, and its files are let go of
+            self.loader.left(socket);
             _ = try all.detach(volumeOf(socket));
             self.closing[s] = true;
         },
@@ -350,6 +366,7 @@ fn answered(self: *Disk, all: *Files, answer: Mounter.Answer) !void {
             self.asked[s] = false;
             try self.apply(all, unmounted.socket, self.drives[s].on(.{ .unmounted = unmounted.made }));
         },
+        .found => |found| self.loader.found(found.socket, found.len),
     }
 }
 
@@ -386,6 +403,8 @@ const check_within_ns = 10 * std.time.ns_per_s;
 /// The result of an op.
 fn done(self: *Disk, all: *Files, who: Who, result: files.Done) !void {
     switch (who) {
+        .closed => {},
+        .lane => |of| self.loader.done(of.lane, of.epoch, of.what, result),
         .check => |socket| {
             const s = @backingInt(socket);
             const check = &self.checks[s];
@@ -421,10 +440,4 @@ fn finish(self: *Disk, all: *Files, socket: Socket) !void {
     check.* = .{};
     if (next) |device| self.begin(socket, device);
     try self.apply(all, socket, self.drives[s].on(answer));
-}
-
-test "a socket's drive and the nodes' directory are each a volume of their own" {
-    try std.testing.expectEqual(@as(usize, 0), volumeOf(.port_1).index());
-    try std.testing.expectEqual(@as(usize, 1), volumeOf(.port_2).index());
-    try std.testing.expectEqual(@as(usize, sockets), nodes.index());
 }

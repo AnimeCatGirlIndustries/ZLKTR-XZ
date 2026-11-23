@@ -6,8 +6,13 @@ const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
 
+const linux = std.os.linux;
+const testing = std.testing;
 const drive = deck.disk.drive;
+const volume = deck.disk.volume;
+const Disk = deck.threads.Disk;
 const Socket = board.usb.Socket;
+const State = std.meta.Tag(volume.State);
 
 /// A block device's name, as the kernel gave it: `sda1`.
 pub const Name = deck.disk.volume.Name;
@@ -67,3 +72,72 @@ pub fn pulled(events: i32, socket: Socket, name: *const Name) !void {
         if (gone.eql(name.*)) return;
     }
 }
+
+/// How long the thread may take to come to a state: the kernel finding a stick is most of
+/// it (2.5 s on the unit, xzii's storage spec).
+const within_ns = 15 * std.time.ns_per_s;
+
+/// What the thread says a socket's drive is: one attempt, as any reader makes; null when
+/// the read met a write.
+pub fn said(shared: *Disk.Shared, socket: Socket) ?volume.State {
+    var state: volume.State = undefined;
+    return if (shared.drive[@backingInt(socket)].read(&state) != null) state else null;
+}
+
+/// Wait until the thread says a socket's drive is in this state.
+pub fn awaitState(shared: *Disk.Shared, socket: Socket, want: State) !volume.State {
+    const until = os.sys.monotonicNs() + within_ns;
+    var last: ?State = null;
+    while (os.sys.monotonicNs() < until) {
+        if (said(shared, socket)) |state| {
+            if (state == want) return state;
+            last = state;
+        }
+        far.sleepMs(5);
+    }
+    std.debug.print("socket {s}: wanted {t}, last said {?t}\n", .{ socket.device(), want, last });
+    return error.TestUnexpectedResult;
+}
+
+/// Whether the kernel lists something mounted at `dir`.
+pub fn mountedAt(dir: []const u8) bool {
+    var text: [8192]u8 = undefined;
+    var lines = std.mem.splitScalar(u8, os.sys.readFile("/proc/mounts", &text).whole, '\n');
+    while (lines.next()) |line| {
+        var words = std.mem.splitScalar(u8, line, ' ');
+        _ = words.next();
+        if (std.mem.eql(u8, words.next() orelse continue, dir)) return true;
+    }
+    return false;
+}
+
+/// The arena's tables: one for every case, made again by each.
+var tracks: deck.arena.Deck = undefined;
+/// The arena's pages' memory: mapped by the first case and kept, as the program keeps its
+/// own to its end.
+var pages: ?[]u8 = null;
+
+/// The thread, started as the program starts it.
+pub const Running = struct {
+    shared: Disk.Shared,
+    disk: Disk,
+
+    /// The arena the thread fills.
+    pub fn arena(_: *Running) *deck.arena.Deck {
+        return &tracks;
+    }
+
+    pub fn begin(self: *Running) !void {
+        if (pages == null) pages = os.sys.mapAnonymous(deck.arena.Deck.memory_bytes).?;
+        tracks.init(pages.?);
+        try self.shared.init();
+        self.disk.init(&self.shared, &tracks);
+        try self.disk.start();
+        try testing.expectEqual(deck.Thread.Placed.in_place, self.disk.thread.awaitInPlace(5 * std.time.ns_per_s));
+    }
+
+    pub fn end(self: *Running) void {
+        self.disk.stop();
+        self.shared.deinit();
+    }
+};

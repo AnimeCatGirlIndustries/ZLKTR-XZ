@@ -102,7 +102,10 @@ pub const Spec = struct {
 // run in deck-system, which waits out one of its beats, that one took 1,088 (one run, the
 // same day); supervisor-machine waits out a beat too, half a second more than it did.
 // drive-machine took 10,358 (one run, 2026-11-23, kernel a24a39f1): a stick plugged three
-// times and pulled three, the kernel finding it and letting it go each time.
+// times and pulled three, the kernel finding it and letting it go each time. With the disk
+// thread's cases and the load's, each of which plugs a stick or two, the area's start took
+// 25.0 s whole, the machine's own start in it (one run, 2026-11-23, kernel 9f68b230, the
+// host's load at 4).
 pub const specs = [_]Spec{
     .{ .name = "os", .kind = .pure, .area = .os, .budget_s = 2, .root = .{ .module = .os } },
     .{ .name = "board", .kind = .pure, .area = .board, .budget_s = 2, .root = .{ .module = .board } },

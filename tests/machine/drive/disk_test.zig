@@ -14,61 +14,11 @@ const volume = deck.disk.volume;
 const Socket = board.usb.Socket;
 const State = std.meta.Tag(volume.State);
 
-/// How long the thread may take to come to a state: the kernel finding a stick is most of
-/// it (2.5 s on the unit, xzii's storage spec).
-const within_ns = 15 * std.time.ns_per_s;
-
-/// What the thread says a socket's drive is: one attempt, as any reader makes; null when
-/// the read met a write.
-fn said(shared: *Disk.Shared, socket: Socket) ?volume.State {
-    var state: volume.State = undefined;
-    return if (shared.drive[@backingInt(socket)].read(&state) != null) state else null;
-}
-
-/// Wait until the thread says a socket's drive is in this state.
-fn awaitState(shared: *Disk.Shared, socket: Socket, want: State) !volume.State {
-    const until = os.sys.monotonicNs() + within_ns;
-    var last: ?State = null;
-    while (os.sys.monotonicNs() < until) {
-        if (said(shared, socket)) |state| {
-            if (state == want) return state;
-            last = state;
-        }
-        far.sleepMs(5);
-    }
-    std.debug.print("socket {s}: wanted {t}, last said {?t}\n", .{ socket.device(), want, last });
-    return error.TestUnexpectedResult;
-}
-
-/// Whether the kernel lists something mounted at `dir`.
-fn mountedAt(dir: []const u8) bool {
-    var text: [8192]u8 = undefined;
-    var lines = std.mem.splitScalar(u8, os.sys.readFile("/proc/mounts", &text).whole, '\n');
-    while (lines.next()) |line| {
-        var words = std.mem.splitScalar(u8, line, ' ');
-        _ = words.next();
-        if (std.mem.eql(u8, words.next() orelse continue, dir)) return true;
-    }
-    return false;
-}
-
-/// The thread, started as the program starts it.
-const Running = struct {
-    shared: Disk.Shared,
-    disk: Disk,
-
-    fn begin(self: *Running) !void {
-        try self.shared.init();
-        self.disk.init(&self.shared);
-        try self.disk.start();
-        try testing.expectEqual(deck.Thread.Placed.in_place, self.disk.thread.awaitInPlace(5 * std.time.ns_per_s));
-    }
-
-    fn end(self: *Running) void {
-        self.disk.stop();
-        self.shared.deinit();
-    }
-};
+const bench = @import("bench.zig");
+const said = bench.said;
+const awaitState = bench.awaitState;
+const mountedAt = bench.mountedAt;
+const Running = bench.Running;
 
 test "a stick plugged while the thread runs is found, mounted and said to be present; pulled, it is let go and its socket is empty" {
     var running: Running = undefined;
@@ -95,7 +45,6 @@ test "a stick already in when the thread starts is met as one plugged later; at 
     // in before the thread exists: found by the events the thread has the kernel say again
     const events = try os.uevent.open();
     defer os.sys.close(events);
-    const bench = @import("bench.zig");
     const name = try bench.plugged(events, .port_2);
 
     var running: Running = undefined;

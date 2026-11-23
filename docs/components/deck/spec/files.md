@@ -151,42 +151,55 @@ another, and the asker's ring wakes on a counter (`answered`).
 | `sweep` | unmounts whatever is mounted under the sticks' directory (`board.usb.sticks_dir`): a program that ended without its stop left it | `swept`: how many were unmounted, how many would not be |
 | `mount { socket, name }` | makes the socket's directory (`/run/stick/1`, `/run/stick/2`), mounts the block device there as exFAT with `nosuid`, `nodev`, `noexec`, `noatime`, and opens its root | `mounted`: the root's descriptor, the asker's to give to `files` and to close; none when it was not mounted |
 | `unmount socket` | unmounts it, asked again every `config.disk.unmount_again_ms` while the kernel answers busy, for `config.disk.unmount_within_ms` at the most. Nothing mounted there is the same end | `unmounted`: made, or refused to the end of its tries |
+| `first socket` | reads every entry of the drive's root directory and keeps the file whose name is the least, by the names' bytes, of those after the name the asker left in the socket's `Names.after` (empty: the first of all). A directory is not a file | `found`: the name's length, the name in the socket's `Names.found`; 0 when there is none, or the directory cannot be read |
 
-A helper in a call that does not come back holds the next mount and unmount, and nothing
-else. Reading a directory's entries will be its third call, with the listing.
+A helper in a call that does not come back holds the next mount, unmount and name, and
+nothing else. A name is too long to ride in a ring: the asker writes `after` and asks, both
+names are the helper's until its answer, and one `first` a socket is asked at a time.
 
 ### The disk thread
 
 `src/deck/threads/Disk.zig`: `deck-disk`, in the default class on the program's core,
 started by the program before its first beat and stopped, its drives let go, before the
-program ends (`src/deck/app/lifecycle.zig`). Today it carries out a drive's life and
-nothing else; loading a track is the next piece.
+program ends (`src/deck/app/lifecycle.zig`). It carries out a drive's life, takes the
+controls thread's requests, and loads a track into a lane (The loader, below).
 
 | On its ring | |
 |---|---|
 | The kernel's device events | its own socket. A block device added to, changed in or removed from a socket is fed to that socket's `Drive` |
-| Every op in flight on a file | through `Files`: today the read of a first sector, an op at a time (open the node under `/dev` as a `device`, read 512 bytes, close) |
+| Every op in flight on a file | through `Files` (`src/deck/disk/io.zig`: the thread's one `Files`, and who each op is for): the read of a first sector, an op at a time (open the node under `/dev` as a `device`, read 512 bytes, close), and a lane's open and reads |
 | The helper's answers | the counter `Mounter.answered` |
-| Its wake | `Shared.wake`, added to by whoever wants it: today its stop |
-| A tick of `config.disk.tick_ms` | only while something is owed that no completion brings: a request the helper had no room for, a leaving drive's files, the stop |
+| Its wake | `Shared.wake`, added to by whoever wants it: a request pushed to `Shared.requests`, and its stop |
+| A tick of `config.disk.tick_ms` | only while something is owed that no completion brings: a request the helper had no room for, a leaving drive's files, the stop; and while any lane holds or is loading a track, since a deck's playhead is read on it |
 
 | When | The thread |
 |---|---|
 | It starts | opens the events' socket first; attaches `/dev` as a volume of its own; starts the helper and asks it to sweep; has the kernel say again that each block device was added (`os.uevent.replay`), so a stick already in is met as one plugged later; says it is in place |
 | A drive says `check` | reads the device's first sector through `Files` and answers what it holds |
 | A drive says `mount`, `unmount` | asks the helper; its answer is fed back. A mounted drive's root is attached to `Files` at `attach` and closed before the unmount |
-| A drive says `detach` | detaches the volume from `Files`; when nothing of it is in hand (`Files.quiet`) its root is closed and the drive is told `quiet` |
+| A drive says `detach` | tells the loader the drive left (a loaded track is `gone`, a load under way is refused), then detaches the volume from `Files`; when nothing of it is in hand (`Files.quiet`) its root is closed and the drive is told `quiet` |
+| It is woken | takes every request there is and hands each to the loader |
+| Each turn | reads each deck's playhead from what the deck publishes, and has the loader do what each lane does next |
 | A drive's state is another | publishes it in `Shared.drive[socket]`, and says so in the log |
 | It is asked to stop | tells each drive `stop`, goes on turning until each has come to rest or `config.disk.stop_within_ms` has passed, stops the helper, and ends as one asked to |
 | Its ring, its socket or the helper cannot be made, or its wait fails | logs why and ends by itself; the program's start then ends with status 7 |
 
-What another thread reaches is `Disk.Shared`, placed once by the program: each socket's
-drive as an `rt.Published(volume.State)`, read with one attempt, and the wake.
+What another thread reaches is `Disk.Shared`, placed once by the program:
+
+| Field | Is | Whose |
+|---|---|---|
+| `drive[socket]` | each socket's drive, an `rt.Published(volume.State)` | the disk thread publishes; anyone reads, with one attempt |
+| `lane[lane.of(deck, stem)]` | what each lane says, an `rt.Published(lane.Said)` | the same |
+| `overview[lane.of(deck, stem)]` | each lane's overview, an `rt.Published(waveform.Overview)` | the same |
+| `requests` | the ring of `Request` | the controls thread alone pushes, then adds to `wake` (`os.sys.signal`) |
+| `report[deck]` | where each deck's `rt.Published(engine.Report)` is, or none | set by the program before the thread starts; the disk thread reads it, one attempt a tick |
+| `wake` | the counter the thread's ring wakes on | anyone adds |
+
+The arena (`arena.Deck`) is given to the thread at its `init`: the disk thread alone fills
+it. The program maps its memory at its start (`os.sys.mapAnonymous`, 512 MiB, a page had
+when it is first filled, not locked) and never unmaps it: the program's end gives it back.
 
 ### What a lane says, and what the thread is asked
-
-Types only, so far: the loader that brings a lane to each state, and the thread's taking of
-requests, are the next piece.
 
 `src/deck/disk/lane.zig`. `Said` is what the disk thread publishes of the track a lane
 holds, one `rt.Published` a lane, and all any other thread hears of a load:
@@ -213,10 +226,54 @@ thread alone pushes to, the thread's wake after it:
 
 The disk thread loads nothing unasked.
 
-### The loader's pure pieces
+### The loader
 
-Built ahead of the loader that calls them, which is the next piece; nothing in the program
-calls them yet.
+`src/deck/disk/Loader.zig`: a lane's load, from the request to a track a deck can play. The
+disk thread's; nothing in it waits. A file is asked of through `Files`, one op a lane in
+flight at a time; a name of the drive's root is the helper's to find. Only a deck's first
+lane is loaded: a deck's second stem has no file yet.
+
+| A lane is | Until |
+|---|---|
+| `empty` | a load is asked. With no drive present it is refused `no_stick`; otherwise the lane says `loading` |
+| `finding` | the helper answers with the next name of the root after the one last tried. None: the load is refused with why the last file tried was not taken, or `unknown_item` when the root held no file |
+| `opening` | the file is open: its length makes the header's window. Not opened: the next name is tried |
+| `header` | the header's parser, run over the window after each read of what it wanted, gives the file's facts, or a refusal by name: the next name is tried. At most `config.load.candidates` files are tried |
+| `filling` | as many pages are resident from the playhead on as `config.load.ready_pages`, or all there are to the track's end: the lane says `ready` |
+| `ready` | an unload, another load, or its drive leaving. The rest of its pages go on being made |
+| `gone` | an unload or another load. Nothing more is read; what is resident still reads |
+
+The one point a lane is committed is the header's end: the rate is one the arena takes
+(`convert.takes`), the length in the arena's frames (zlktr-core's `units.framesAt`) is not
+0 and not past `config.arena.max_track_frames`, and the lane's pages are reserved in the
+arena (all of them, or the lane's share for a longer track). Until then nothing of the lane
+has changed but what it says.
+
+A page is made in one pass (`make`): the bytes read are the file's frames a page needs
+(`convert.needs`, `wav.Info.bytesOf`), read into the lane's chunk and never into the page;
+unpacked (`wav.unpack`); made into the page the arena gave (`convert.make`); the page's
+frames taken for the overview (`sample.load`, `Builder.page`), which is published when
+more columns are finished from the start; then the page is published. A page whose frames
+the file does not hold, having ended short of its header's word, is silence there.
+
+Which page is next: the first not resident from the playhead's page to the track's end,
+then the nearest behind the playhead. It is taken as one of the lane's guaranteed pages;
+past the reservation as a spare one; and when the arena has none, the guaranteed page
+farthest behind the playhead, beyond `config.load.behind_pages` of it, is made spare for
+the next turn. The playhead's page is where the deck's report says it is, when the report
+is of this load.
+
+| When | The lane |
+|---|---|
+| A read of a page fails | gives the page back to the arena and asks again; after `config.load.read_tries` one after another, it is as if its drive had left |
+| Its drive leaves while it is `filling` or `ready` | gives back a page being made, lets its file go, and says `gone` |
+| Its drive leaves before it is committed | says `refused`, `no_stick` |
+| It is unloaded, or another load is asked | frees its pages in the arena (`release`), lets its file go, clears its overview, and says `empty`; a result still to come for it reaches nothing, and a file such a result opened is closed |
+
+Every op has `config.load.read_within_ms` to be answered. A file is closed by an op of its
+own, kept until `Files` has room for it.
+
+### The loader's pure pieces
 
 `src/deck/files/Window.zig`: what has arrived of a file, for a header's parser to read
 through. A parser is plain code over a source that gives bytes at an offset; the window is
@@ -249,8 +306,17 @@ than columns) is silence, and finished.
 
 The table of flights, the files' table and a `Statx` an op in flight are inside the
 `Files` value; the `Statx`, 256 bytes an op in flight, is most of it. Nothing
-is allocated. The program's own sizes arrive in `src/deck/config.zig` with the thread that
-makes the program's `Files`.
+is allocated. The program's own sizes are `config.files`, `config.disk` and `config.load`
+in `src/deck/config.zig`, each with its source.
+
+A lane of the loader holds a chunk of `config.load.chunk_bytes` (64 KiB: a page of a
+24-bit file at 96,000 Hz needs 54 kB of it, which a pure test holds it to) and a header's
+window of `config.load.window_bytes`; the loader, the frames of one page twice over. All
+of it is in the thread's own value, placed by the program.
+
+Taking a mapping away is paid for by the page on the emulator's machine: 1.0 s for 512 MiB
+never written, 0.25 s for 64 MiB written at both ends (2026-11-23, one run). Not measured
+on the unit. The program does not do it.
 
 ## How it is checked
 
@@ -286,6 +352,24 @@ mounted and its volume is clean; a stick already in when the thread starts is me
 way, by its own name, and at the stop is let go with nothing left mounted and the thread
 ended as one asked to; two sticks, one a socket, each its own drive, and pulling one
 leaves the other present.
+
+Machine, `tests/machine/drive/load_test.zig`, the disk thread started the same way with
+the arena, and asked as the controls thread asks. With no stick a load is refused
+`no_stick`. On the runner's stick the test makes a directory, a text file and a 16-bit
+WAV of three seconds at 44,100 Hz whose every frame says its place, made in the other order
+than their names': the load says `ready` with its request's number, its length and the
+WAV's name, the other deck's lane untouched; the track's first page read from the arena as
+a deck reads it (`arena.read.run`) is the file's frames, sample for sample; the overview
+fills to its last column, of that load, with the tone's peaks at its first and middle
+columns; the track's last frame is resident; unloaded, the lane is empty and its handle
+reads nothing. On the other socket: a drive whose one file is not a WAV refuses with
+`not_wav`; a second of the tone at 48,000 Hz loads as 44,100 frames, resident and at the
+tone's level; the stick pulled with no word, the lane says `gone` and what is resident
+still reads. Broken on purpose once (a page's read begun one frame late), the first case
+failed at the first frame compared.
+
+System, `tests/system/os/sys_test.zig`: memory of the program's own is zeros until
+written, holds what is written, and a size no address space holds is refused.
 
 `files/Window.zig`: a read answered from what is held, and one that is not, with which
 bytes; a read at the file's end short and past it nothing; a header that wants more than
@@ -333,7 +417,14 @@ closed, and with it closed the mount point is unmounted.
 
 | Gap |
 |---|
-| No track is loaded yet: the disk thread carries out a drive's life, and reads no file but a first sector |
+| Only a WAV loads, and only as the first file of a drive's root that the loader takes: no AIFF, no FLAC, no browser's choice, no points, no grid |
+| The order pages are made in is the simplest: from the playhead on, then back. The plan's windows at a track's points and its write rule are not built |
+| A track longer than its lane's share of the arena (about 17 minutes) is loaded by letting pages far behind the playhead go: written, and never run by a test |
+| A deck's playhead is followed only once the program sets `Shared.report`: no deck thread is started by the program yet, and no test moves a playhead |
+| The helper's stale answer (a name found for a load since let go) is dropped by its lane's count: written, and not run by a test. Neither is a root that holds no file at all (`unknown_item`), nor a read that fails |
+| The overview's three bands are 0: only `peak` is made |
+| The arena's memory is mapped and not locked |
+| Every number of `config.load` is a first value: none is measured on the unit |
 | A check that is in flight when the thread stops leaves its node's descriptor to the program's end |
 | Shown on the emulator only, never on the unit: exFAT under the ring, a pull under an open file, an unmount with the ring still open |
 | An unmount straight after the last file is closed through the ring can be refused as busy: once in about 25 here, where twelve measured after it all succeeded at once. The kernel lets go of a file closed by a ring's request a moment after the request's completion. The machine test asks again for a second at the most; whatever unmounts a drive in the program must do the same (the plan's V9, T4). xzii closed its whole ring instead |

@@ -1,6 +1,6 @@
 //! The disk thread's helper: the thread that makes the calls the kernel gives a ring no
-//! request for. A drive mounted, a drive unmounted, and what a program before this one left
-//! mounted taken away. Each waits in the caller, and on a failing stick for as long as the
+//! request for. A drive mounted, a drive unmounted, what a program before this one left
+//! mounted taken away, and a name read from a drive's root directory. Each waits in the caller, and on a failing stick for as long as the
 //! kernel's own error handling takes; made here, they hold up nothing but the next of
 //! their kind: never a read, a request or the stop (docs/components/deck/notes/
 //! files-plan.md, What the kernel gives no completion for).
@@ -16,6 +16,7 @@ const board = @import("board");
 const rt = @import("zlktr_core").rt;
 const config = @import("../config.zig");
 const Thread = @import("../app/Thread.zig");
+const files = @import("../files/root.zig");
 const drive = @import("drive.zig");
 const volume = @import("volume.zig");
 
@@ -33,6 +34,10 @@ pub const Request = union(enum) {
     mount: struct { socket: Socket, name: volume.Name },
     /// Unmount the socket's drive: every file on it is closed, and so is its root.
     unmount: Socket,
+    /// The first file of the drive's root directory after a name, in the order of the
+    /// names' bytes: the name is the one in the socket's `Names.after`, empty for the
+    /// first of all. Which track LOAD means before there is a browser.
+    first: Socket,
 };
 
 pub const Answer = union(enum) {
@@ -43,6 +48,23 @@ pub const Answer = union(enum) {
     mounted: struct { socket: Socket, root: ?i32 },
     /// Whether it is unmounted: false when the kernel refused to the end of the tries.
     unmounted: struct { socket: Socket, made: bool },
+    /// The name found is in the socket's `Names.found`, this long; 0 when no file's name
+    /// is after the one given.
+    found: struct { socket: Socket, len: u16 },
+};
+
+/// A socket's names, for `first`: too long to ride in a ring. The asker writes `after`
+/// and asks; from then until the answer both are the helper's; from the answer until the
+/// next asking `found` is the asker's to read. One `first` a socket at a time.
+pub const Names = struct {
+    after: [files.op.name_bytes]u8 = undefined,
+    after_len: u16 = 0,
+    found: [files.op.name_bytes:0]u8 = undefined,
+
+    pub fn setAfter(names: *Names, text: []const u8) void {
+        @memcpy(names.after[0..text.len], text);
+        names.after_len = @intCast(text.len);
+    }
 };
 
 /// One request a socket and the sweep can wait at once: more are not asked.
@@ -57,12 +79,15 @@ answers: rt.Ring(Answer, .{ .capacity = waiting, .element_bytes = @sizeOf(Answer
 asked: std.atomic.Value(u32) = .init(0),
 /// The counter the asker's ring wakes on when an answer waits.
 answered: i32,
+names: [board.usb.sockets]Names = @splat(.{}),
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.disk.helper_stack_bytes }),
 
 comptime {
     // a request and an answer are small: a name and a socket; a descriptor and a socket
     std.debug.assert(@sizeOf(Request) <= 40);
     std.debug.assert(@sizeOf(Answer) <= 16);
+    // a socket is one of two: an index into `names`
+    std.debug.assert(board.usb.sockets == 2);
 }
 
 /// Make the helper, in place: its thread is given this value's address. Nothing runs
@@ -113,6 +138,7 @@ fn body(self: *Mounter, thread: *Thread) Thread.Ended {
             .sweep => sweep(),
             .mount => |m| .{ .mounted = .{ .socket = m.socket, .root = mount(m.socket, &m.name) } },
             .unmount => |socket| .{ .unmounted = .{ .socket = socket, .made = unmount(dirOf(socket)) } },
+            .first => |socket| .{ .found = .{ .socket = socket, .len = first(dirOf(socket), &self.names[@backingInt(socket)]) } },
         };
         // an answer for every request asked, and no more requests than answers have room
         // for: there is room unless the asker has not taken what was given
@@ -176,6 +202,42 @@ fn unmount(dir: [*:0]const u8) bool {
         os.sys.sleepNs(config.disk.unmount_again_ms * std.time.ns_per_ms);
     }
 }
+
+/// The kernel's mark for a directory's entry that is a file.
+const entry_is_file = 8;
+
+/// The name of the first file in a directory after `names.after`, in the order of the
+/// names' bytes, written to `names.found`: its length, or 0 when there is none or the
+/// directory cannot be read. Every entry is looked at: a directory has no order of its own.
+fn first(dir_path: [*:0]const u8, names: *Names) u16 {
+    const dir = os.sys.open(dir_path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse return 0;
+    defer os.sys.close(dir);
+    const after = names.after[0..names.after_len];
+    var best: u16 = 0;
+    // the kernel's own records of a directory's entries: an inode and an offset of eight
+    // bytes each, the record's length in two, its kind in one, then the name and its zero
+    var buf: [4096]u8 align(8) = undefined;
+    while (true) {
+        const got = linux.getdents64(dir, &buf, buf.len);
+        if (os.sys.failed(got) or got == 0) break;
+        var at: usize = 0;
+        while (at < got) {
+            const len = std.mem.readInt(u16, buf[at + 16 ..][0..2], native_endian);
+            const kind = buf[at + 18];
+            const entry = std.mem.sliceTo(buf[at + 19 .. at + len], 0);
+            at += len;
+            if (kind != entry_is_file or entry.len > files.op.name_bytes) continue;
+            if (std.mem.order(u8, entry, after) != .gt) continue;
+            if (best != 0 and std.mem.order(u8, entry, names.found[0..best]) != .lt) continue;
+            @memcpy(names.found[0..entry.len], entry);
+            names.found[entry.len] = 0;
+            best = @intCast(entry.len);
+        }
+    }
+    return best;
+}
+
+const native_endian = @import("builtin").cpu.arch.endian();
 
 fn sweep() Answer {
     var unmounted: u8 = 0;

@@ -10,6 +10,7 @@ const std = @import("std");
 const os = @import("os");
 const config = @import("../config.zig");
 const Disk = @import("../threads/Disk.zig");
+const arena = @import("../arena/root.zig");
 
 const linux = std.os.linux;
 const log = std.log.scoped(.deck);
@@ -35,6 +36,8 @@ const disk_in_place_ns = 5 * std.time.ns_per_s;
 /// What the program's threads share: placed once, here, and never moved.
 var shared: Disk.Shared = undefined;
 var disk: Disk = undefined;
+/// The arena: its tables here, its pages' memory mapped at the start.
+var tracks: arena.Deck = undefined;
 
 /// The signals that tell the program to stop: the supervisor's (TERM), and a terminal's
 /// (INT) when it is run by hand.
@@ -60,13 +63,23 @@ pub fn run() Exit {
     };
     defer io.deinit();
 
+    // the arena's memory: mapped, each page had when the disk thread first fills it. It is
+    // not locked: the machine has nowhere to page it out to. And it is not unmapped: the
+    // program's end gives it back at once, where taking the mapping away is paid for by
+    // the page (a second for it on the emulator's machine, 2026-11-23)
+    const pages = os.sys.mapAnonymous(arena.Deck.memory_bytes) orelse {
+        log.err("the arena's {d} MiB cannot be mapped", .{arena.Deck.memory_bytes / (1024 * 1024)});
+        return .internal;
+    };
+    tracks.init(pages);
+
     // the disk thread: the first of the program's threads, and the last to be stopped
     shared.init() catch |e| {
         log.err("the disk thread's wake cannot be made ({t})", .{e});
         return .event_ring;
     };
     defer shared.deinit();
-    disk.init(&shared);
+    disk.init(&shared, &tracks);
     disk.start() catch |e| {
         log.err("the disk thread cannot be started ({t})", .{e});
         return .event_ring;
