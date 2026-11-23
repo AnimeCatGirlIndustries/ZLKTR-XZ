@@ -74,16 +74,24 @@ pub fn soundClock(deck: board.Deck, to: enum { run, stop }) void {
     say("sound clock {d} {t}", .{ soundLink(deck), to });
 }
 
+/// How long the runner is given to act on a line that begins or ends a take, before the
+/// test goes on to change what the link carries: it reads the machine's lines a few
+/// milliseconds after they are said, later on a busy host, and a take begins and ends
+/// where the far end's clock is when it does.
+const take_settle_ms = 300;
+
 /// What a deck's sound link is sent from here on is a take, until the line that says what
 /// it was to be.
 pub fn soundTake(deck: board.Deck) void {
     say("sound take {d}", .{soundLink(deck)});
+    sleepMs(take_settle_ms);
 }
 
 /// The take ends here: the run fails unless it holds at least `frames` frames and every
 /// word of it is 0.
 pub fn soundSilence(deck: board.Deck, frames: u32) void {
     say("sound silence {d} {d}", .{ soundLink(deck), frames });
+    sleepMs(take_settle_ms);
 }
 
 /// A tone a take is to be: its pitch at 44,100 frames a second and how far from it a
@@ -100,6 +108,7 @@ pub const Tone = struct {
 /// channels. An underrun breaks a take into stretches and fails nothing by itself.
 pub fn soundTone(deck: board.Deck, frames: u32, tone: Tone) void {
     say("sound tone {d} {d} {d} {d} {d} {d}", .{ soundLink(deck), frames, tone.millihertz, tone.within, tone.low, tone.high });
+    sleepMs(take_settle_ms);
 }
 
 pub fn sleepMs(ms: u64) void {

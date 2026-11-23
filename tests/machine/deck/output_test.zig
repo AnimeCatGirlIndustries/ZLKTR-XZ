@@ -162,7 +162,6 @@ test "a tone written to deck 1's device is what the far end says its link was se
     // the take begins before anything is written, and the runner is given the time to see
     // the line: it looks at the console every 10 ms
     far.soundTake(.left);
-    far.sleepMs(300);
     const before = os.sys.monotonicNs();
     const played = try play(&out, 1000, clean_run, 4 * second, .play_on);
     // where it is: the stream's frames written, of which the device has taken some but
@@ -186,7 +185,6 @@ test "deck 2's device is deck 2's link, and a tone a tenth up is told from deck 
     var out = try open(.right);
     defer out.close();
     far.soundTake(.right);
-    far.sleepMs(300);
     _ = try play(&out, 1100, clean_run, 4 * second, .play_on);
     far.sleepMs(300);
     far.soundTone(.right, judged_frames, .{ .millihertz = 1_100_000, .within = 500, .low = 4_150_000, .high = 4_240_000 });
@@ -241,7 +239,6 @@ test "a link whose clock is held is a stream the driver suspends; prepared once 
     far.sleepMs(100);
     try testing.expectEqual(Output.Said.done, out.prepare());
     far.soundTake(.left);
-    far.sleepMs(300);
     _ = try play(&out, 1000, clean_run, 4 * second, .play_on);
     far.sleepMs(300);
     far.soundTone(.left, judged_frames, heard_1k);

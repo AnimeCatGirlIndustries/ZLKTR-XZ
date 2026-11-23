@@ -5,10 +5,17 @@
 //!           drive's life carried out
 //!   Controls the one thread that reads the control surface: its links, the step fed and
 //!           carried out, each deck sent its commands
+//!   deck    a deck's thread: its device waited for, what it was sent taken, its block
+//!           made and written, where it is said
+//!   deck_phase what a deck's thread is at with its device: a turn named, a state moved
 pub const Disk = @import("Disk.zig");
 pub const Controls = @import("Controls.zig");
+pub const deck = @import("deck.zig");
+pub const deck_phase = @import("deck_phase.zig");
 
 test {
     _ = Disk;
     _ = Controls;
+    _ = deck;
+    _ = deck_phase;
 }
