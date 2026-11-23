@@ -226,7 +226,7 @@ that plays here plays through this. One path.
 | C1 | A file at a rate that is not the output's loads, and its rate reaches the deck with its length and depth. Its frames stay its own: points, grid and waveform are unchanged | 44,100, 48,000, 88,200, 96,000 Hz (S7) |
 | C2 | The windows are times, made frames by the file's rate | 2 s at a point, 4 s behind, 8 s ahead, as xzii's |
 | C3 | The audio at a position is resident when the frames the kernel reads there are: the lane waits for the reach on both sides, not for one frame | 64 frames either side, at any speed |
-| C4 | One call that gives a run of a lane's frames across pages as `f32`, and says which of them were resident; checked against the page's count after the copy, as `fetch` is | a run of up to 1,152 frames: one page's edge at most at 24 bits (4,096 frames a page) |
+| C4 | One call that gives a run of a lane's frames across pages as `f32`, and says which of them were resident. A page is read as zlktr-core's published value is: one attempt, and a read that meets a write may leave its output torn, so a page that misses is not resident for that block and nothing of it is used (the coordinator, 2026-11-22) | a run of up to 1,152 frames: one page's edge at most at 24 bits (4,096 frames a page) |
 | C5 | Calls a block | two spans times eight stems: 16 at most; 8 without a loop's seam |
 | C6 | The playhead a deck publishes carries its speed, not only its direction, so that what is read first is what is needed soonest in time | a block travels up to 1,024 frames at a speed of 8; the 8 s ahead is then 1 s. Past what is resident a lane is silent and counted, as it is today |
 | C7 | One playhead a deck, its stems read in step | the deck-kinds plan's |
