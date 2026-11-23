@@ -149,8 +149,8 @@ const root_asks = [_]Asked{
     .{ .command = "ls -l /proc/1/fd | grep -c ' /dev/watchdog$'", .says = "1" },
     // everything the plan starts is running
     .{ .command = "for p in udhcpc zcip dropbear deck; do pidof $p >/dev/null || echo \"no $p\"; done; echo all", .says = "all" },
-    // the address is on the interface the emulator's network is on, asked for by the deck's name
-    .{ .command = "readlink /sys/class/net/$(ip -4 -o addr show scope global | awk '{ print $2 }')/device/driver | awk -F/ '{ print $NF }'", .says = "virtio_net" },
+    // the address is on the SoC's own Ethernet controller, as on the unit, asked for by the deck's name
+    .{ .command = "readlink /sys/class/net/$(ip -4 -o addr show scope global | awk '{ print $2 }')/device/driver | awk -F/ '{ print $NF }'", .says = "fec" },
     .{ .command = "grep -c hostname:xdj-xz /proc/$(pidof udhcpc)/cmdline", .says = "1" },
     // the tools the packaging project runs, each by its name
     .{ .command = "for c in sh cat uname readlink pidof awk df sha256sum mkdir rm mv chmod kill ls test umount nohup sleep kexec; do command -v $c >/dev/null || echo \"no $c\"; done; echo all", .says = "all" },

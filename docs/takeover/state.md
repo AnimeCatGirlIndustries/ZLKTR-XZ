@@ -67,7 +67,7 @@ refused as busy for a moment (once in about 25): it is asked again for a second 
 |---|---|
 | A, build and tests | done: one build over `src/<program>/`, suites by kind and by area, budgets, `-Dtest-area` to rerun what failed |
 | B, `src/os/` and the thread frame | done |
-| H, the supervisor and the root | the supervisor done, and it stands the network up (the Ethernet interface is the first present of the drivers `virtio_net`, `fec`); the deck program has its lifecycle only (started, a beat a second, a requested stop ending 0); the utility root image is built, booted on the emulator and published (below). Not started: the release and recovery roots, the recovery tools |
+| H, the supervisor and the root | the supervisor done, and it stands the network up (the Ethernet interface is the one the SoC's controller, `fec`, runs, on the unit and on both of the emulator's starts); the deck program has its lifecycle only (started, a beat a second, a requested stop ending 0); the utility root image is built, booted on the emulator and published (below). Not started: the release and recovery roots, the recovery tools |
 | E, timing | the pure part done. Not started: the timing thread (not in the prototype, Colin's Q7, but nothing may shut it out), the Link adapter |
 | F, links and the control surface's input | done, proven on the emulator from node to far end |
 | S, the sinc engine | done and independently reviewed: the kernel, the resampler, and the deck's block (`src/deck/engine/block.zig`, a pure function from a set's stems, a position, a step and a loop to 128 frames and a report). Decided: S3 (the whole-frame start at a speed of exactly 1), S4 (still below a threshold in config). To measure on the unit first: the block's 27 KiB of stack |
@@ -106,7 +106,7 @@ unit), `zlktr-core`, `uboot`, "Development machine setup".
 
 | Project | What |
 |---|---|
-| xz-emu | `direct` with the network on the board's own Ethernet controller: when it lands, the whole set is run and `virtio_net` leaves the supervisor's list of drivers. A third lease place is on trial, not to be counted on |
+| xz-emu | nothing in flight: `direct` puts its network on the board's own Ethernet controller (7948bad) and QEMU `096b226d44b0` is in place; two lease places (a third was measured unsound) |
 | xz-uboot | `xzboot nand-image --out IMG [--env name=value]`, for the test that the supervisor finds and applies an identity |
 | zlktr-core | the 9P client; the schema module (the database); distinct unit types (R9), announced before it lands since signatures change |
 | xzii-services | the unit's boot of the zlktr image (below); the capture sitting under the stock software (the prototype plan's P0) |
