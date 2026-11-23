@@ -6,5 +6,6 @@ test {
     _ = @import("links_test.zig");
     _ = @import("touch_test.zig");
     _ = @import("chart_test.zig");
+    _ = @import("controls_test.zig");
     _ = @import("sound_test.zig");
 }

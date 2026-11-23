@@ -97,7 +97,7 @@ thread and the screen share. One wait, in one ring:
 
 | Woken by | Does |
 |---|---|
-| A link's node readable | reads its records to a fixed count a wake, feeds each to the decoder, each change to `step` |
+| A link's node readable | reads its records to a fixed count a wake, feeds each to the decoder, each change to `step`. It owns all five links, as xzii's program did: each is opened, and its idle frame written, once; the mixer's and the panel's among them, whose controls have no rule yet |
 | A tick, `config.control.tick_ms` | reads each lane's published state and each deck's report, once each, and feeds `step`; opens again a link whose node has gone |
 | The frame's stop | feeds `step` the stop, carries out what it says, closes its links, ends |
 
@@ -170,7 +170,7 @@ Each is a branch handed to the coordinator with what ran.
 | K2 | `control/tempo.zig`; `config.control` | pure tests: the hold, the first step past it, each side to its stop and past it, a slider moved up never speeding its deck over every reading, each slider's own numbers | **built**. The assertion that its range is inside the deck's bound joins it with K4, when `config.deck.tempo_limit_ppm` is on `main` |
 | K3 | `links-chart` | pure tests of its lines; a machine case: the runner moves a slider's bytes at the power controller's far end and sends the left jog a reply, and the probe's lines name the bytes that changed, each after the mark typed before it | **built** |
 | K4 | `control/step.zig` | pure tests: every row of the table above, a level never a press, a control with no rule counted | **built in part**: a slider's tempo, PLAY and the outputs, each with its tests, and `Control.play` with no row in the map until the sitting. The rows of a load (LOAD asked of the disk thread, a deck sent its load on `ready`, an unload) join when `disk.lane.Said` and `disk.Request` are on `main` (the files session's next branch) |
-| K5 | `threads/controls.zig` | a machine case in the area `far`: the runner moves a slider and a deck's ring holds the tempo | K4; the frame's default class (the files plan's T1); the start that makes the rings (the deck thread's DS5) |
+| K5 | `threads/Controls.zig` | a machine case in the area `far`: the runner moves a slider at the power controller's far end and that deck's ring holds the tempo, the other's nothing; the outputs up when the decks have published and the time has passed; down at the stop | **built**, started by its test as the disk thread's cases start theirs. It joins the program's start when the deck thread's start is on `main` (its DS5), which makes the rings and the reports it is handed. It reads no lane and asks the disk thread nothing yet: those are K4's remainder and the loader's `Disk.Shared` |
 | K6 | The rows for PLAY and LOAD, on whichever links they are; the outputs | pure tests on the map; the `far` case pressing them | the sitting (K3), or KQ1's stand-ins |
 
 K2 and K3 need nothing that does not exist. With K5 the controls join the deck thread's DS8,
