@@ -127,22 +127,7 @@ pub const Atomic = extern struct {
     user_data: u64,
 };
 
-/// DRM_IOCTL_VERSION's argument: the driver's version and, into buffers of the caller's,
-/// its name, date and description.
-pub const Version = extern struct {
-    version_major: c_int = 0,
-    version_minor: c_int = 0,
-    version_patchlevel: c_int = 0,
-    name_len: usize = 0,
-    name: usize = 0,
-    date_len: usize = 0,
-    date: usize = 0,
-    desc_len: usize = 0,
-    desc: usize = 0,
-};
-
 pub const ioctl = struct {
-    pub const version = iowr(0x00, Version);
     pub const set_client_cap = iow(0x0d, SetClientCap);
     pub const mode_getresources = iowr(0xa0, CardRes);
     pub const mode_getencoder = iowr(0xa6, GetEncoder);
@@ -201,11 +186,6 @@ test "the request numbers are the kernel's: read and write, type 'd', each its n
     try testing.expectEqual(@as(u32, 0xC03864BC), ioctl.mode_atomic);
     try testing.expectEqual(@as(u32, 0xC01064BD), ioctl.mode_createpropblob);
     try testing.expectEqual(@as(u32, 0x4010640D), ioctl.set_client_cap);
-}
-
-test "the version request is sized for the machine's pointers: 36 bytes on the deck, 64 on a 64-bit host" {
-    const want: u32 = if (@sizeOf(usize) == 4) 0xC0246400 else 0xC0406400;
-    try testing.expectEqual(want, ioctl.version);
 }
 
 test "the structures are the sizes the kernel reads" {
