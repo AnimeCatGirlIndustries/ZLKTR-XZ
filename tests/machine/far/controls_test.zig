@@ -31,18 +31,23 @@ fn reportAt(phase: engine.report.Phase) engine.Report {
     return .{ .clock = .{}, .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = null, .frames = 0, .tempo = 0, .transport = .stopped, .starved = 0, .phase = phase };
 }
 
-/// The thread with what the program's start hands it: a ring and a report a deck.
+/// The thread with what the program's start hands it: a ring and a report a deck, and
+/// the disk thread's ring, its wake and its lanes' states.
 const Running = struct {
     rings: [board.decks]engine.command.Ring = @splat(.{}),
     reports: [board.decks]rt.Published(engine.Report) = @splat(.{}),
+    requests: deck.disk.request.Ring = .{},
+    lanes: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Said) = @splat(.{}),
+    disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
     controls: Controls = undefined,
 
     fn begin(self: *Running) !void {
         try self.shared.init();
+        self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, &self.rings, &self.reports) |*d, *ring, *report| d.* = .{ .commands = ring, .report = report };
-        self.controls.init(&self.shared, decks);
+        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes });
         try self.controls.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.controls.thread.awaitInPlace(5 * std.time.ns_per_s));
     }
@@ -121,7 +126,10 @@ test "the controls thread: a slider moved at the power controller's far end is a
     try testing.expect(last.sent >= 3);
     try testing.expectEqual(@as(?i32, 100_000), last.tempo[@backingInt(board.Deck.left)]);
     try testing.expectEqual(@as(?i32, 0), last.tempo[@backingInt(board.Deck.right)]);
+    // no control here asks the disk thread anything: no row of the map is LOAD yet
+    try testing.expectEqual(@as(u32, 0), last.asked);
     running.shared.deinit();
+    os.sys.close(running.disk_wake);
 
     // and the driver holds what was last asked of the outputs: down
     var power = deck.links.Link.init(.power);

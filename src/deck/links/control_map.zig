@@ -26,6 +26,9 @@ pub const Control = union(enum) {
     /// unit (docs/components/deck/notes/controls-plan.md, The sitting's script), so nothing
     /// tells it yet.
     play: board.Deck,
+    /// A deck's LOAD key: 1 while it is down. As PLAY: the controller acts on it, and its
+    /// row is not in the map until it is charted on the unit.
+    load: board.Deck,
     /// The browse encoder: a counter around 0x8000.
     browse,
 };
