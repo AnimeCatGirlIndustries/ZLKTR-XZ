@@ -3,8 +3,11 @@
 //! not here yet (docs/components/deck/notes/files-plan.md, steps T4 to T10).
 //!
 //!   drive   what a block device in a socket holds, by its first sector
+//!   volume  a drive's life in one socket: found, checked, mounted, pulled, ejected
 pub const drive = @import("drive.zig");
+pub const volume = @import("volume.zig");
 
 test {
     _ = drive;
+    _ = volume;
 }

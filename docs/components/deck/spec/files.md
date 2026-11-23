@@ -114,6 +114,30 @@ requests carry another, and `completed` says `other` for them.
 | `ENODEV`, `ENXIO`, `ENOMEDIUM` | `gone` |
 | any other | `failing` |
 
+### A drive's life in a socket
+
+`src/deck/disk/volume.zig`, pure: one `Drive` a socket, fed what happened and saying what
+is to be done. Nothing calls it yet; what feeds it (the kernel's events, the read of a
+first sector, the helper thread's mount and unmount) is the plan's next piece (T4).
+
+| State | Is | Leaves by |
+|---|---|---|
+| `absent` | nothing known of in the socket | a block device added: `checking` |
+| `checking` | its first sector is being read | exFAT: `mounting`. Anything else, or unreadable: `refused`, unless another device is waiting, which is then asked. Removed: `absent` |
+| `refused` | not a drive: `not_exfat`, `unreadable`, `not_mounted` | another device added: `checking`. Removed: `absent` |
+| `mounting` | being mounted | mounted: `present`. Not mounted: `refused`. Pulled, or the program stopping, meanwhile: unmounted as soon as its mount is known |
+| `present` | its files may be asked for | pulled, ejected, the program stopping: `leaving` |
+| `leaving` | nothing more is asked of it; what was loaded from it is gone | when nothing of it is in flight and no file of it is open: unmounted, then `absent` (pulled) or `ejected`. An unmount refused to the end of its tries: `stuck` |
+| `ejected` | let go as asked and still in its socket | removed: `absent` |
+| `stuck` | it would not unmount: its mount point is taken | the next device added: the unmount again, before anything of the new one |
+
+| Rule | |
+|---|---|
+| One path whenever a stick comes | every block device added in the socket, a disk and each of its partitions, is asked what it holds; the first that holds exFAT is the drive, and nothing beside it is looked at |
+| A device that appears while another is in hand waits | four at the most, oldest first; one more is counted (`overlooked`), never taken for nothing |
+| An answer names its device | what a first sector held is applied only to the device still in hand |
+| The unmount is said once | at `quiet`, which whoever holds the files says when the drive's ops have come back and its files are closed |
+
 ## Limits and budgets
 
 The table of flights, the files' table and a `Statx` an op in flight are inside the
@@ -129,6 +153,17 @@ a result for an op since answered reaching nothing though its entry is in use ag
 volume's count and the table's; an op past its deadline named once and still in flight; a
 leaving volume's ops each named once. `Files.zig`: the kernel's errors as faults; a
 request's word.
+
+`disk/drive.zig`: an exFAT volume told by its name after the jump; a partition table, FAT32,
+NTFS and an empty sector each not a drive. `disk/volume.zig`: a stick whose disk holds a
+table and whose partition holds exFAT; a stick with no table; a second partition not looked
+at; each refusal by why, and a partition that appears later asked; an answer for a device
+since gone not applied to another; a pull (nothing more asked, unmounted once quiet, said
+once); an eject (let go, still in its socket, not mounted again where it sits, then
+pulled); an eject pulled before its unmount; the program stopping; a pull or a stop while
+mounting, with the mount made and not made; a stick plugged before the last is let go; one
+that waited and was pulled; a drive that will not unmount, tried again before the next
+stick; more devices than can wait, counted.
 
 System, `tests/system/deck/files_test.zig`, on a real ring against files the test makes in
 a directory of its own, which stands for a drive's root: a file opened with its length,
