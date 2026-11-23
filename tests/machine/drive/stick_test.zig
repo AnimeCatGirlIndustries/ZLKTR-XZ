@@ -26,6 +26,25 @@ const never = std.math.maxInt(u64);
 /// a stick was readable 2.5 s after it was plugged (xzii's storage spec).
 const found_within_ns = 15 * std.time.ns_per_s;
 
+/// How long the kernel may go on refusing an unmount as busy after the last file on the
+/// drive was closed. A file closed by a ring's request is let go of by the kernel a moment
+/// after that request's completion, not with it: seen here once in about 25 unmounts as
+/// BUSY at the first try, and in twelve more, every one at once (7 to 52 ms a call). So an
+/// unmount is asked again while it is busy, for this long and no longer. xzii's disk thread
+/// met the same refusal and closed its whole ring to be rid of it.
+const let_go_within_ns = std.time.ns_per_s;
+
+/// Unmount a drive whose files are all closed: asked again while the kernel still holds a
+/// file it is letting go of. The kernel's last answer.
+fn letGo(dir: [*:0]const u8) linux.E {
+    const until = os.sys.monotonicNs() + let_go_within_ns;
+    while (true) {
+        const answer = os.mount.unmount(dir);
+        if (answer != .BUSY or os.sys.monotonicNs() >= until) return answer;
+        far.sleepMs(5);
+    }
+}
+
 /// A block device's name, as the kernel gave it: `sda1`.
 const Name = struct {
     bytes: [32]u8 = undefined,
@@ -121,7 +140,7 @@ const Mounted = struct {
     fn end(self: *Mounted) !linux.E {
         _ = try self.all.detach(volume);
         os.sys.close(self.root);
-        const unmounted = os.mount.unmount(@as([*:0]const u8, &self.dir));
+        const unmounted = letGo(&self.dir);
         self.io.deinit();
         return unmounted;
     }
@@ -243,6 +262,20 @@ test "a stick pulled under a file held open: what is asked of the file then fail
     // its file is still closed, and with it closed the mount point is let go
     try testing.expectEqual(Done.ok, try stick.do(.{ .close = held.file }));
     os.sys.close(stick.root);
-    try testing.expectEqual(linux.E.SUCCESS, os.mount.unmount(@as([*:0]const u8, &stick.dir)));
+    try testing.expectEqual(linux.E.SUCCESS, letGo(&stick.dir));
     stick.io.deinit();
+}
+
+test "the hub is not suspended while both sockets are empty: a stick plugged at any moment is seen" {
+    // Both sockets are empty here: each case above pulled its stick. Linux suspends an
+    // empty hub at once (every hub's autosuspend delay is 0), and a stick plugged while the
+    // hub is being suspended was never seen on the emulator's machine: its hub does not wake
+    // for a connect that is pending as it is suspended, and whether the unit's does is not
+    // known. The kernel therefore never autosuspends this hub: from xz-linux ebd59b5e (key
+    // 9f68b230) on, which is the first this case holds on. Read once, after the time in
+    // which a hub that was going to be suspended has been: on the kernel before, 100 ms.
+    far.sleepMs(300);
+    var buf: [32]u8 = undefined;
+    const status = os.sys.readFile("/sys/bus/usb/devices/" ++ board.usb.hub ++ "/power/runtime_status", &buf).whole;
+    try testing.expectEqualStrings("active", std.mem.trimEnd(u8, status, "\n"));
 }

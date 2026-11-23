@@ -168,7 +168,8 @@ closed, and with it closed the mount point is unmounted.
 | Gap |
 |---|
 | Nothing calls it: the program makes no `Files` until the disk thread exists |
-| Shown on the emulator only, never on the unit: exFAT under the ring, a pull under an open file, an unmount with the ring still open. xzii's unmount was refused as busy until its ring was closed; here, with every file closed through the ring and its completion taken, the unmount is not refused (the plan's V9: not reproduced, which is not yet an explanation of xzii's) |
+| Shown on the emulator only, never on the unit: exFAT under the ring, a pull under an open file, an unmount with the ring still open |
+| An unmount straight after the last file is closed through the ring can be refused as busy: once in about 25 here, where twelve measured after it all succeeded at once. The kernel lets go of a file closed by a ring's request a moment after the request's completion. The machine test asks again for a second at the most; whatever unmounts a drive in the program must do the same (the plan's V9, T4). xzii closed its whole ring instead |
 | A read in flight when the stick is pulled, and a pull during a write that has reached the stick, are not shown: the case here asks after the pull, and what it had not synced had not reached the stick, whose volume the checker found clean |
 | Whether a cancel frees a kernel worker held by a stick that neither answers nor leaves is not known (the plan's V2) |
 | A directory's entries are not read here: the kernel's ring has no request for it, and it arrives with the helper thread and the listing |
