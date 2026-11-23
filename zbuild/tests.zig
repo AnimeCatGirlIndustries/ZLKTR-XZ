@@ -124,6 +124,12 @@ pub const specs = [_]Spec{
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
     .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    // the measuring program started as it is run on the unit, told to read 40 blocks a
+    // reading, and held to its whole run: a binary of its own, since its time is the
+    // program's and not a test's. With it the area's four binaries took 11.9 s where its
+    // three took 10 to 12 (2026-11-23, the host's load at 13): a few seconds, most of them
+    // the arena's filling and the float arithmetic the emulator is slow at
+    .{ .name = "measure-machine", .kind = .machine, .area = .deck, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/measure/root.zig", .imports = &.{.os} } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take
     .{ .name = "os-watchdog", .kind = .machine, .area = .os, .budget_s = 10, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },

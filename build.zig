@@ -13,6 +13,8 @@
 //!   zig build tools           the supervisor and the recovery tools, installed
 //!   zig build probes          the probes, built for the deck, installed: run by hand on the
 //!                             unit, never put in a root image
+//!   zig build measure         the measuring program, for the deck, installed: run by hand
+//!                             on the unit, never part of a root image
 //!
 //! The test suites. Each has a `-compile` twin that builds it and runs nothing, and
 //! `-Dtest-filter=TEXT` narrows any of them to the tests whose names hold TEXT:
@@ -42,6 +44,7 @@
 //!   release/bin/deck          its release build: safety checks, stripped
 //!   sbin/<tool>               each tool, small and stripped
 //!   probes/<probe>            by `zig build probes`: each probe, for the deck
+//!   measure/measure           by `zig build measure`: the measuring program
 //!   root/utility/             by `zig build root`: initramfs.cpio.gz and manifest.json
 const std = @import("std");
 const target = @import("zbuild/target.zig");
@@ -108,6 +111,14 @@ pub fn build(b: *std.Build) void {
         .dest_dir = .{ .override = .{ .custom = "probes" } },
     }).step);
 
+    // ---- the measuring program (src/measure/): compiled with everything so that it cannot
+    // rot, installed only when asked for, and in no root image
+    const deck_measure = program.measure(b, deck_library, deck_os, deck_board);
+    check.dependOn(&deck_measure.step);
+    b.step("measure", "Install the measuring program, built for the deck").dependOn(&b.addInstallArtifact(deck_measure, .{
+        .dest_dir = .{ .override = .{ .custom = "measure" } },
+    }).step);
+
     // ---- the supervisor and the recovery tools
     const install_tools = b.step("tools", "Install the supervisor and the recovery tools");
     const host_supervisor = program.supervisorModule(b, host_os, host_board, false);
@@ -156,7 +167,7 @@ pub fn build(b: *std.Build) void {
     const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
     if (tests.Area.chosen(area_names)) |areas| {
-        emulator.suite(b, .{ .os = deck_os, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .areas = areas, .filters = filters, .wait = emulator_wait }, on_deck, on_deck_compile);
+        emulator.suite(b, .{ .os = deck_os, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .measure = deck_measure, .areas = areas, .filters = filters, .wait = emulator_wait }, on_deck, on_deck_compile);
     } else {
         // an area there is none of: nothing is run for it, and nothing is built as if it were asked for
         const no_area = b.addFail("-Dtest-area names no area; the areas are " ++ tests.Area.all_names);

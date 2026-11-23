@@ -187,6 +187,8 @@ pub const Suite = struct {
     supervisor: *std.Build.Step.Compile,
     /// The deck program as it is installed on the deck.
     deck: *std.Build.Step.Compile,
+    /// The measuring program, which a machine test starts to see that it runs whole.
+    measure: *std.Build.Step.Compile,
     /// The areas to run: every one, or those -Dtest-area named.
     areas: std.EnumSet(catalog.Area),
     /// What -Dtest-filter narrowed the binaries' cases to, for the pass line.
@@ -204,6 +206,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     const init = program(b, "init", "tests/emulator/init.zig", s.os);
     const standin = program(b, "deck", "tests/emulator/standin_deck.zig", s.os);
     compile_step.dependOn(&s.deck.step);
+    compile_step.dependOn(&s.measure.step);
     const runner = runnerProgram(b);
     const whole = s.areas.count() == std.enums.values(catalog.Area).len and s.filters.len == 0;
 
@@ -232,6 +235,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     }
     pack.addArg(b.fmt("tests.list:={s}", .{list.items}));
     pack.addPrefixedArtifactArg("fixtures/deck=", s.deck);
+    pack.addPrefixedArtifactArg("fixtures/measure=", s.measure);
     if (packed_count != 0) {
         // the machine may take its boot and every binary's budget, and no more
         start(b, run, &groups, tests_initramfs, s.wait, boot_s + budgets_s, scope(b, s, whole, false));
