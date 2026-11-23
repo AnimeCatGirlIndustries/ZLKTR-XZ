@@ -49,6 +49,7 @@ pub const Area = enum {
     links,
     far,
     drive,
+    display,
     boot,
     restart,
     root,
@@ -123,6 +124,8 @@ pub const specs = [_]Spec{
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
     .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    // the display's card on the machine's display unit: found, its mode set
+    .{ .name = "display-machine", .kind = .machine, .area = .display, .budget_s = 5, .root = .{ .file = .{ .path = "tests/machine/display/root.zig", .imports = &.{ .os, .board, .deck } } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take
     .{ .name = "os-watchdog", .kind = .machine, .area = .os, .budget_s = 10, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },

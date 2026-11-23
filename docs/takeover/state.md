@@ -41,7 +41,7 @@ reads the control surface's links already, with Colin pressing each.
 ## What is on main and works
 
 `zig build fmt`, `zig build`, `zig build test` and the whole `zig build test-deck` (four
-starts: 13 test binaries, the boot, the restart, the root) pass on main, the whole set three
+starts: 14 test binaries, the boot, the restart, the root) pass on main, the whole set three
 times running at the merge of `drive-whole-set`, on kernel `9f68b230` and QEMU `e412e597c3ca`.
 A merge is made with `git merge --no-ff --no-commit`, the checks run on the merged tree, and
 only then committed. Kept failed runs are under `<projects>/.run/zlktr-xz/`.
