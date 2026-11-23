@@ -91,7 +91,7 @@ narrowed to its area and its case.
 | `src/deck/app/`, `src/deck/timing/`, `src/deck/config.zig`, any other pure part of `src/deck/` | `deck` |
 | `src/draw/` | `deck`: the drawing library, pure, a module of its own |
 | `src/deck/links/` | `deck`, `links`, `far` |
-| `src/deck/files/`, `src/deck/disk/` | `deck`, `drive` |
+| `src/deck/files/`, `src/deck/disk/`, `src/deck/threads/` | `deck`, `drive`, `supervisor`, `boot`, `root`: the disk thread, which the program starts, is made of them |
 | `src/supervisor/` | `supervisor`, `boot`, `root` |
 | `src/deck/main.zig`, `src/deck/app/lifecycle.zig` | `deck`, `supervisor`, `boot`, `root`: the program the supervisor's tests and starts run |
 | `image/`, `zbuild/root.zig`, `tools/root_image.zig` | `root` |

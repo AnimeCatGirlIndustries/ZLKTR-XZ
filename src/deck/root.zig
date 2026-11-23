@@ -13,7 +13,8 @@
 //!   arena       the deck's cache of audio: a pool of pages the disk thread fills and the decks read
 //!   files       files on a drive or another device: what is asked of one, and the ring that asks, never waiting
 //!   engine      what a deck plays: the block made from a set's stems in the arena, through the sinc engine
-//!   disk        drives and what is loaded from them; so far, what a block device in a socket holds
+//!   disk        drives and what is loaded from them: a drive's life in a socket, the helper thread that mounts one
+//!   threads     the program's threads' bodies; so far the disk thread
 //!   audio       the deck's audio out: the kernel's PCM interface as data, and a block as the device's words
 pub const core = @import("zlktr_core");
 pub const config = @import("config.zig");
@@ -27,6 +28,7 @@ pub const arena = @import("arena/root.zig");
 pub const files = @import("files/root.zig");
 pub const engine = @import("engine/root.zig");
 pub const disk = @import("disk/root.zig");
+pub const threads = @import("threads/root.zig");
 pub const audio = @import("audio/root.zig");
 
 test {
@@ -41,6 +43,7 @@ test {
     _ = files;
     _ = engine;
     _ = disk;
+    _ = threads;
     _ = audio;
 }
 
