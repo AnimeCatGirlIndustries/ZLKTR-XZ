@@ -145,8 +145,9 @@ pub const specs = [_]Spec{
     // own and a deck's thread's: about 11 s when nothing stalls (four runs of the area less
     // its other binaries and the boot, 2026-11-23, the host's load 4); a case plays on
     // until it has a run of
-    // blocks with no stall in it, so a loaded host makes it longer
-    .{ .name = "deck-machine", .kind = .machine, .area = .deck, .budget_s = 45, .root = .{ .file = .{ .path = "tests/machine/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    // blocks with no stall in it, so a loaded host makes it longer: 44,929 ms at the host's
+    // load 8.5 with fourteen seconds of stalls in one case (2026-11-23)
+    .{ .name = "deck-machine", .kind = .machine, .area = .deck, .budget_s = 60, .root = .{ .file = .{ .path = "tests/machine/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
     .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 120, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
