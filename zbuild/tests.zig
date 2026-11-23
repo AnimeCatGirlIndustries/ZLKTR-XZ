@@ -13,12 +13,16 @@
 //!            process sees. It sits under tests/machine/<area>/, is built for the deck
 //!            alone and runs on the emulator alone.
 //!
-//! A spec states its kind; there is no default. The suites (build.zig):
+//! A spec states its kind and its area; there is no default for either. The suites (build.zig):
 //!
 //!   test-pure, test-system   a kind, built for the host's processor, run in the container
 //!   test                     both
 //!   test-deck                all three, built for the deck, run on the emulator's machine:
-//!                            only when asked for
+//!                            only when asked for. The whole set, or with -Dtest-area=AREA
+//!                            (as many as wanted) only the binaries of those areas
+//!
+//! An area is what a change touches, as AGENTS.md's table sends a change to its areas: the
+//! binaries that are run again when that part of the tree changes, or when one of them failed.
 const std = @import("std");
 
 pub const Kind = enum {
@@ -30,6 +34,34 @@ pub const Kind = enum {
     pub fn onHost(kind: Kind) bool {
         return kind != .machine;
     }
+};
+
+/// What part of the tree a test binary is of, and so which a run on the emulator can be
+/// narrowed to. `boot` has no binary: it is a start of the machine with the supervisor as its
+/// first program (zbuild/emulator.zig).
+pub const Area = enum {
+    os,
+    board,
+    deck,
+    supervisor,
+    links,
+    far,
+    boot,
+
+    /// The areas named `-Dtest-area`: every one when none is named. Null when a name is no area.
+    pub fn chosen(names: []const []const u8) ?std.EnumSet(Area) {
+        if (names.len == 0) return .full;
+        var set: std.EnumSet(Area) = .empty;
+        for (names) |name| set.insert(std.meta.stringToEnum(Area, name) orelse return null);
+        return set;
+    }
+
+    /// Every area's name, for a message: "os, board, ...".
+    pub const all_names = names: {
+        var text: []const u8 = "";
+        for (std.enums.values(Area), 0..) |area, i| text = text ++ (if (i == 0) "" else ", ") ++ @tagName(area);
+        break :names text;
+    };
 };
 
 /// The modules a test can be made of or import, by the name a test imports them by.
@@ -46,28 +78,38 @@ pub const Spec = struct {
     /// The test binary's name, and its file's name on the emulator's machine.
     name: []const u8,
     kind: Kind,
+    area: Area,
     root: Root,
 };
 
 pub const specs = [_]Spec{
-    .{ .name = "os", .kind = .pure, .root = .{ .module = .os } },
-    .{ .name = "board", .kind = .pure, .root = .{ .module = .board } },
-    .{ .name = "deck", .kind = .pure, .root = .{ .module = .deck } },
-    .{ .name = "supervisor", .kind = .pure, .root = .{ .module = .supervisor } },
-    .{ .name = "os-system", .kind = .system, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
-    .{ .name = "deck-system", .kind = .system, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{.deck} } } },
-    .{ .name = "os-machine", .kind = .machine, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
-    .{ .name = "supervisor-machine", .kind = .machine, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
-    .{ .name = "links-machine", .kind = .machine, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },
+    .{ .name = "os", .kind = .pure, .area = .os, .root = .{ .module = .os } },
+    .{ .name = "board", .kind = .pure, .area = .board, .root = .{ .module = .board } },
+    .{ .name = "deck", .kind = .pure, .area = .deck, .root = .{ .module = .deck } },
+    .{ .name = "supervisor", .kind = .pure, .area = .supervisor, .root = .{ .module = .supervisor } },
+    .{ .name = "os-system", .kind = .system, .area = .os, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
+    .{ .name = "deck-system", .kind = .system, .area = .deck, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{.deck} } } },
+    .{ .name = "os-machine", .kind = .machine, .area = .os, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
+    .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
+    .{ .name = "links-machine", .kind = .machine, .area = .links, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },
     // after links-machine, whose cases are of links nothing has yet answered on
-    .{ .name = "far-machine", .kind = .machine, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck } } } },
+    .{ .name = "far-machine", .kind = .machine, .area = .far, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck } } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take
-    .{ .name = "os-watchdog", .kind = .machine, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },
+    .{ .name = "os-watchdog", .kind = .machine, .area = .os, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },
 };
 
 comptime {
     std.debug.assert(std.mem.eql(u8, specs[specs.len - 1].name, "os-watchdog"));
+    // an area with no binary is a start of its own; every other has one, so that naming it
+    // runs something
+    for (std.enums.values(Area)) |area| {
+        if (area == .boot) continue;
+        const has = for (specs) |spec| {
+            if (spec.area == area) break true;
+        } else false;
+        std.debug.assert(has);
+    }
 }
 
 /// The modules for one target and mode.

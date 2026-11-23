@@ -116,10 +116,18 @@ pub fn build(b: *std.Build) void {
 
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (default 120; 0: refused at once when none is free)") orelse 120;
+    const area_names = b.option([]const []const u8, "test-area", "Run on the emulator only the binaries of this area (" ++ tests.Area.all_names ++ "); as many as wanted") orelse &.{};
     const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .deck = deck_library, .supervisor = deck_supervisor }, filters, .deck);
     const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
-    emulator.suite(b, deck_os, ofKind(b, null, deck_tests), deck_supervisor_installed, emulator_wait, on_deck, on_deck_compile);
+    if (tests.Area.chosen(area_names)) |areas| {
+        emulator.suite(b, .{ .os = deck_os, .tests = deck_tests, .supervisor = deck_supervisor_installed, .areas = areas, .filters = filters, .wait = emulator_wait }, on_deck, on_deck_compile);
+    } else {
+        // an area there is none of: nothing is run for it, and nothing is built as if it were asked for
+        const no_area = b.addFail("-Dtest-area names no area; the areas are " ++ tests.Area.all_names);
+        on_deck.dependOn(&no_area.step);
+        on_deck_compile.dependOn(&no_area.step);
+    }
     check.dependOn(on_deck_compile);
 
     // ---- format

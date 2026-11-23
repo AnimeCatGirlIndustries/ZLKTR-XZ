@@ -22,18 +22,56 @@ decisions and the work streams are in [docs/takeover/inventory.md](docs/takeover
 zig build fmt
 zig build                              # everything and every suite compiled, for Linux here and for the deck
 zig build test                         # the pure and system suites, in a Linux container (needs Docker); seconds
-XZII_HOLDER='<your session>' zig build test-deck   # every suite built for the deck, on the emulator's machine
+XZII_HOLDER='<your session>' zig build test-deck   # on the emulator's machine: the areas the change touches (below)
 ```
 
 The programs are Linux only (Colin, 2026-11-22): no path for another system, no `is_linux`
 branch, no skipped test. A test is `pure` (beside its code), `system` (`tests/system/`, needs
 a real kernel) or `machine` (`tests/machine/`, the emulator only); the kind is decided by
-where the file is, and the catalog is `zbuild/tests.zig`. `-Dtest-filter=TEXT` narrows a run.
+where the file is, and the catalog is `zbuild/tests.zig`.
 
 `test-deck` is the one way a test built for the deck runs: on xz-emu's 32-bit machine, taking
-one place of the `emulator` lease for a few seconds. It is run when asked, for anything a
-deck thread or the supervisor runs, never as part of `test` or the default build. Its kernel
-is the one `kernel.lock` names.
+one place of the `emulator` lease for a few seconds a start. It is run when asked, never as
+part of `test` or the default build. Its kernel is the one `kernel.lock` names. The whole
+set is two starts, one after the other: every test binary, then the boot (the supervisor as
+the machine's first program). A start that fails does not keep the next from running.
+
+`-Dtest-area=AREA`, as many as wanted, narrows it to the binaries of those areas (`os`,
+`board`, `deck`, `supervisor`, `links`, `far`) and to the boot when `boot` is among them; it
+is the same step, runner and init, and the pass line says what was run, so a narrowed run
+never reads as the whole set. A failure prints the command that runs it again alone, with
+its area and, when it can, the case: run that, not the whole set, while fixing it.
+`-Dtest-filter=TEXT` narrows to the cases whose names hold TEXT.
+
+### What a change needs before it is merged
+
+What changed decides it. Nobody runs the emulator for a change that is pure, and nobody
+leaves it out for one a deck thread, the supervisor or the kernel meets.
+
+| What changed | At hand-over, by the session | At the merge, by the coordinator |
+|---|---|---|
+| Documents only | nothing | nothing |
+| Pure code: no kernel call, its tests beside it | `fmt`, `build`, `test` | `fmt`, `build`, `test`, and its area on the emulator once, for the 32-bit build |
+| Code a deck thread or the supervisor runs; a system or a machine test | `fmt`, `build`, `test`, and the areas it touches on the emulator | the same |
+| The supervisor's plan, its loop or its stop | the above and the area `boot` | the same |
+| `src/os/`, `src/board/`, the runner (`tools/emu_test.zig`), the build (`build.zig`, `zbuild/`), `tests/emulator/` | `fmt`, `build`, `test`, the whole `test-deck` | the whole `test-deck` |
+| `kernel.lock` | the whole `test-deck`, and any start made for what the kernel changed | the same |
+
+The session runs its areas once and gives the pass lines in its hand-over; the coordinator
+runs them on the merged tree. A deliberate break of a new test, to see it bite, is run
+narrowed to its area and its case.
+
+| Path | Areas |
+|---|---|
+| `src/os/`, `src/board/` | all: both programs are made of them |
+| `src/deck/app/`, `src/deck/timing/`, `src/deck/config.zig`, any other pure part of `src/deck/` | `deck` |
+| `src/deck/links/` | `deck`, `links`, `far` |
+| `src/supervisor/` | `supervisor`, `boot` |
+| `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`) |
+| `tools/emu_test.zig`, `tools/initramfs.zig`, `tests/emulator/`, `zbuild/`, `build.zig`, `kernel.lock` | all |
+
+A new test binary is a spec in `zbuild/tests.zig` and states its area; a new directory of
+the tree gets a row here in the change that adds it.
 
 The lease has two places and other projects use them, sometimes for hours. A start that
 finds none free queues for one, first come first served, and says so at once with the
