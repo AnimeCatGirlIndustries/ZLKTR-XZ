@@ -1,8 +1,8 @@
 //! A draw command: one thing a display is asked to draw, as plain data of one fixed size
 //! with no pointer and no float. A list of them is a frame (list.zig).
 //!
-//! So far there is one thing to draw, a filled rectangle; a run of placed glyphs and a
-//! waveform arrive with what makes them. A command takes an ink, which is an index into the
+//! So far there are two things to draw, a filled rectangle and a run of placed glyphs; a
+//! waveform arrives with what makes it. A command takes an ink, which is an index into the
 //! palette the display was given, and a cover, which is how much of that ink is laid over
 //! what is already there. What a command looks like is said here and where it is made,
 //! never left to a display: every display draws the same picture from the same list.
@@ -30,6 +30,11 @@ pub const Rect = extern struct {
 pub const Op = enum(u8) {
     /// Every pixel of the rectangle takes the ink over what is there, at the cover.
     fill = 0,
+    /// A run of glyphs of the face the display was given, each at its place from the
+    /// rectangle's top left (text.zig): a glyph's own coverage at a pixel, from the face's
+    /// page, is the ink's cover there, under the command's. The rectangle is the run's
+    /// line: as wide as the pen moved, as tall as the face's line.
+    glyphs = 1,
 };
 
 pub const Cmd = extern struct {
@@ -37,12 +42,16 @@ pub const Cmd = extern struct {
     ink: Ink,
     cover: u8,
     rect: Rect,
+    /// `glyphs`: the run's first glyph in the list's store of placed glyphs, and how many.
+    /// 0 for a fill.
+    first: u16,
+    count: u16,
 };
 
 comptime {
-    // one size, stated where the type is. It grows to 16 bytes with the glyphs' and the
-    // waveform's fields, and then holds no byte that is not a field's
-    std.debug.assert(@sizeOf(Cmd) == 12);
+    // one size, stated where the type is. One byte of it is no field's yet: the waveform's
+    // source takes it
+    std.debug.assert(@sizeOf(Cmd) == 16);
     std.debug.assert(@sizeOf(Rect) == 8);
 }
 
@@ -53,8 +62,9 @@ pub fn under(cover: u8, part: u8) u8 {
 
 const testing = std.testing;
 
-test "a fill keeps its number" {
+test "the cases keep their numbers" {
     try testing.expectEqual(@as(u8, 0), @backingInt(Op.fill));
+    try testing.expectEqual(@as(u8, 1), @backingInt(Op.glyphs));
 }
 
 test "a part of a cover: the whole of either leaves the other, and none of either leaves none" {

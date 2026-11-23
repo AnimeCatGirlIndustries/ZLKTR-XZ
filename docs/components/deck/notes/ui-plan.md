@@ -229,6 +229,31 @@ models no time at all. From that:
 | A covered pixel's expected value is worked with the unit's measured rounding | the stand-in's multiply and blend are the unit's own |
 | A frame every period, and every refresh a new frame, are shown on the unit and nowhere else | U10 |
 
+The names, from the emulator's session, 2026-11-23, relayed by the coordinator:
+
+| | |
+|---|---|
+| The machine | every machine, one started directly included, has the display's unit and both graphics cores; nothing more is asked of the launcher |
+| The picture | the monitor's `screendump` with a file's name and the device `ipu1`. A PPM: the header `P6`, the width and height of the mode scanned out, `255`; then three bytes a pixel, red, green, blue, rows top to bottom |
+| Before the first mode set | no display exists yet and the dump is an error with no file. So a case asks for a picture only after its frame was shown |
+| The refusals | `qom-get` of `/machine/gpu3d`, property `errors`, a count. The reason is not a property: with the launcher's `--gpu-logs` each refusal is a line in the run's `gpu3d.log`. Whether the runner starts with it when a picture is asked for is proposed with the runner's change |
+
+### What the kernel gives the display
+
+From the kernel's session, 2026-11-23, relayed by the coordinator: read from the utility
+configuration of the key `kernel.lock` names, both trees and the source; nothing was run on
+a display for it.
+
+| | |
+|---|---|
+| The GPU | the kernel's driver built in, one card for the cores a tree enables. The raw submit is the driver's own call with nothing of ours between |
+| The display | atomic mode setting; a fence in on every plane; dumb buffers that are physically contiguous, from a 64 MiB pool |
+| Which card's buffer is scanned out | the display's, imported into the GPU's card. The other way does not work: the display needs contiguous memory and the GPU's buffers are not. This is why xzii made its scan-out buffers on the display's card and resolved into them, and it stays |
+| The flip's count | rises by one a flip: xzii's fix is in this tree. The driver counts repeated frames by it |
+| The cards | found by their driver's name, never by number. The loader's picture stays lit until the program's first mode set, which takes it over; the early framebuffer's card is removed when the display's driver binds, so none is left by the time the program runs. On the emulator started directly there is none at all |
+| The backlight | lit by the loader at 159 of 248 and kept so by the kernel. The program leaves it as it finds it: a step while lit left the unit's panel dimmer until switched off and on, a fault not yet understood |
+| The mode, the same in both trees | 30 MHz; 800 by 480; 928 by 525 in all (horizontal 40 front, 48 sync, 40 back; vertical 13, 3, 29); 61.6 Hz, a frame 16.24 ms |
+
 ### The submit and what may hold it
 
 From the kernel's session, 2026-11-22, relayed by the coordinator: a reading of the GPU
@@ -375,6 +400,38 @@ Measured in xzii on the unit, and the targets here. None of the targets is measu
 
 ## The steps
 
+### The order, for the first goal
+
+Colin, 2026-11-23, to the coordinator: "I want to load file from a drive, load into a deck,
+press play sound comes out with temp adj changing the pitch. UI can be extremely limited.
+Track, and stretch goal of wave form, scroll. Play again pauses. If we get this, we have
+this basics." So what puts a track's name on the glass comes first, and the waveform after.
+The steps below keep their ids; this is the order they are done in, agreed with the
+coordinator the same day.
+
+| | Is | Of the steps | Needs |
+|---|---|---|---|
+| S1 | glyphs in the library | U2: built | |
+| S2 | the display's contract, cut to what S3 calls: its limits, a face's page and a palette given out of frame, `draw`, a frame shown; the frame's turn | U4 | |
+| S3 | `display/xdj_xz/` for fills and glyphs, with machine cases that read the picture | U6, its first two hand-overs | the runner's change, cut from main after the deck thread's session's sound far end lands in the same two files (the coordinator says when); the draw thread's core in `src/board/`, riding with this step unless the file layer's default class brings it |
+| S4 | the smallest scene: a background, each deck's track's name, whether it plays, the tempo's percent; xzii's stand-in face as data | U5, cut down | built to the agreed fields with values made in its tests; it joins when `engine.Report` and the ready lane's name are on main |
+| S5 | the draw thread in the program's start and stop | U7 | the default class; S3, S4 |
+| then | the waveform and its scroll: the stretch goal | U3 (its arithmetic is written and parked on the branch `draw-wave`, not run), U6's third hand-over, the scene's strip | |
+
+The touch's half of the controller (U8) is not on this line. The controls thread is the
+prototype plan's session's, building `control.step` in the shape agreed
+([controls-plan.md](controls-plan.md)): a touch joins it as a case of its input.
+
+The runner's change, agreed with the coordinator as the smallest that serves: two lines a
+machine case says, in `tests/emulator/far.zig`'s wording. `picture`: the runner takes the
+picture now; the case says it only after its frame was shown. `pixel X Y RRGGBB`: the run
+fails unless that pixel of the last picture taken is that colour. At the end of a start in
+which a picture was asked for, the runner reads the 3D stand-in's refusals, and they are 0.
+A start that asks for no picture behaves exactly as it does today. A new area, `display`,
+with `tests/machine/display/`.
+
+### The steps, by id
+
 Each ends with its tests, in the kinds AGENTS.md names. A step's areas on the emulator
 follow the table there; `src/draw/`, `scene/`, `control/` are pure (`deck`), and
 `display/` and `tests/machine/display/` are a new area, `display`, whose rows are added to
@@ -384,7 +441,7 @@ AGENTS.md by U6.
 |---|---|---|---|
 | U0 | The asks, by message through the coordinator. The emulator's session: what its 3D stand-in executes and refuses today, whether it can take a longer fragment shader, how the runner takes the picture. The kernel's: N1. zlktr-core: alpha beside `units.Colour`; whether it wants the library (Z3). The engine's session: what the scene reads. The files session: the waveform table's read; the default class | answered, 2026-11-22, and written here: the emulator's and the kernel's in the two sections after [the driver](#what-a-driver-is); core's under [the primitives](#the-primitives) and Z3; the engine's and the files session's under [what the scene reads](#what-the-scene-reads) | |
 | U1 | **Built** (`src/draw/cmd.zig`, `list.zig`): a command, the list, a fill, `line` as two fills. The module in the build, its tests in the catalog under the area `deck`, compiled also for a target with no operating system. A command is a fill alone and 12 bytes until U2 and U3 bring the glyphs' and the waveform's cases and fields, each with what makes it (the coordinator's condition: nothing moves that nothing yet makes); for the same reason the palette and a frame's cost come with U4 and U5, which first use them | pure tests: order, overflow counted, the size asserted, a line's two parts the whole at every place between two rows | |
-| U2 | `draw/text`: a block's layout, placing and measuring a run, the stand-in face as a block | pure tests with a face made in the test | |
+| U2 | **Built** (`src/draw/text.zig`; `List.text`): a face's glyphs by code point, a run placed and measured by the assets spec's rules, a text as one command with its glyphs in the list's store. A face holds the first 256 code points; a block's stored layout and the blocks beyond come with baked fonts. xzii's stand-in face comes as data with the scene, which is what uses it | pure tests with a face made in the test | |
 | U3 | `draw/wave`: the rows a rectangle shows, the rows new since a frame, a bar at a width, all in whole numbers | pure tests with rows made in the test | |
 | U4 | `draw/Driver` and `draw/pace`: the contract's check, the limits, the frame's turn | pure tests: a turn for each event; a type that misses the contract fails the build | |
 | U5 | `scene/`: roles and the built-in palette as data, layout (no `auto` out of `resolve`), the header, the strips, `build` for the decks' view. Beat lines when a grid is published to read | pure tests on the lists made; the worst frame asserted against the list | P3's report; U1 to U3 |
