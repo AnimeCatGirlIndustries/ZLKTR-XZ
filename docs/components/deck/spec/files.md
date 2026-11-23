@@ -144,6 +144,16 @@ again).
 
 On the emulator's machine the same system tests run in the deck's own 32-bit build.
 
+Machine, `tests/machine/drive/stick_test.zig`, on a stick the test runner plugs into the
+emulator's machine (an empty exFAT volume behind a partition table, `zbuild/stick.zig`):
+the stick found by its socket and its first sector, at high speed; mounted; a file written
+whole through the ring (a part file, synced, given its name, the directory synced); the
+drive let go with the ring still open; the stick pulled, plugged again, and the file read
+back from it byte for byte; its volume clean by the exFAT tools' checker at the run's end.
+And a stick pulled under a file held open: a read asked then fails within a second as
+`failing`; told that the volume left, nothing more is asked of it; the file is still
+closed, and with it closed the mount point is unmounted.
+
 ## Decisions
 
 | Decision | Because |
@@ -158,7 +168,8 @@ On the emulator's machine the same system tests run in the deck's own 32-bit bui
 | Gap |
 |---|
 | Nothing calls it: the program makes no `Files` until the disk thread exists |
-| A drive's own behaviour is not shown: exFAT, a pull under a read, a mount that will not unmount while the ring has read its files (the plan's V9). The system tests' files are on a container's and the emulator's own file systems |
+| Shown on the emulator only, never on the unit: exFAT under the ring, a pull under an open file, an unmount with the ring still open. xzii's unmount was refused as busy until its ring was closed; here, with every file closed through the ring and its completion taken, the unmount is not refused (the plan's V9: not reproduced, which is not yet an explanation of xzii's) |
+| A read in flight when the stick is pulled, and a pull during a write that has reached the stick, are not shown: the case here asks after the pull, and what it had not synced had not reached the stick, whose volume the checker found clean |
 | Whether a cancel frees a kernel worker held by a stick that neither answers nor leaves is not known (the plan's V2) |
 | A directory's entries are not read here: the kernel's ring has no request for it, and it arrives with the helper thread and the listing |
 | Another device's files: the second case, with zlktr-core's 9P client (its branch `ninep-client`) |

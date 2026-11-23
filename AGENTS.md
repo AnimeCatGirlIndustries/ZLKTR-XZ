@@ -39,10 +39,12 @@ same with the switch back on while the program is stopped, which the kernel ends
 restarting the machine); and the root (the utility root image as the unit boots it: its
 address by DHCP, and what the packaging project's tools read of it asked over SSH). A
 start that fails does not keep the next from running. The root's start makes its image,
-which needs Docker and, the first time, the network.
+which needs Docker and, the first time, the network; so does the tests' start when the
+area `drive` is in it, for the stick's image (`zbuild/stick.zig`; `zig build stick` makes
+it alone) and for the check of a stick's volume at the run's end.
 
 `-Dtest-area=AREA`, as many as wanted, narrows it to the binaries of those areas (`os`,
-`board`, `deck`, `supervisor`, `links`, `far`) and to the starts `boot`, `restart` and `root`
+`board`, `deck`, `supervisor`, `links`, `far`, `drive`) and to the starts `boot`, `restart` and `root`
 when they are among them; it
 is the same step, runner and init, and the pass line says what was run, so a narrowed run
 never reads as the whole set. A failure prints the command that runs it again alone, with
@@ -88,10 +90,12 @@ narrowed to its area and its case.
 | `src/os/`, `src/board/` | all: both programs are made of them |
 | `src/deck/app/`, `src/deck/timing/`, `src/deck/config.zig`, any other pure part of `src/deck/` | `deck` |
 | `src/deck/links/` | `deck`, `links`, `far` |
+| `src/deck/files/`, `src/deck/disk/` | `deck`, `drive` |
 | `src/supervisor/` | `supervisor`, `boot`, `root` |
 | `src/deck/main.zig`, `src/deck/app/lifecycle.zig` | `deck`, `supervisor`, `boot`, `root`: the program the supervisor's tests and starts run |
 | `image/`, `zbuild/root.zig`, `tools/root_image.zig` | `root` |
-| `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`) |
+| `zbuild/stick.zig`, `tools/stick_image.zig` | `drive` |
+| `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`, `tests/machine/drive/` is `drive`) |
 | `tools/emu_test.zig`, `tools/initramfs.zig`, `tests/emulator/`, `zbuild/`, `build.zig`, `kernel.lock` | all |
 
 `kernel.lock` moves only to a key the kernel's session has handed over by its own message

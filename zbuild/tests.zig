@@ -39,7 +39,8 @@ pub const Kind = enum {
 /// What part of the tree a test binary is of, and so which a run on the emulator can be
 /// narrowed to. `boot`, `restart` and `root` have no binary: each is a start of the machine
 /// with the supervisor as its first program (zbuild/emulator.zig), `root` from the utility
-/// root image.
+/// root image. `drive` is the one area whose binary needs a stick: the tests' start is
+/// given the stick's image when it is among the areas run (zbuild/stick.zig).
 pub const Area = enum {
     os,
     board,
@@ -47,6 +48,7 @@ pub const Area = enum {
     supervisor,
     links,
     far,
+    drive,
     boot,
     restart,
     root,
@@ -68,7 +70,7 @@ pub const Area = enum {
 };
 
 /// The modules a test can be made of or import, by the name a test imports them by.
-pub const Import = enum { os, board, deck, supervisor };
+pub const Import = enum { os, board, deck, supervisor, far };
 
 pub const Root = union(enum) {
     /// A module's own tests: the module is the test's root.
@@ -98,6 +100,8 @@ pub const Spec = struct {
 // 3,029 to 3,039 (it sits out the watchdog's hand-back). Since the deck program's life is
 // run in deck-system, which waits out one of its beats, that one took 1,088 (one run, the
 // same day); supervisor-machine waits out a beat too, half a second more than it did.
+// drive-machine took 10,358 (one run, 2026-11-23, kernel a24a39f1): a stick plugged three
+// times and pulled three, the kernel finding it and letting it go each time.
 pub const specs = [_]Spec{
     .{ .name = "os", .kind = .pure, .area = .os, .budget_s = 2, .root = .{ .module = .os } },
     .{ .name = "board", .kind = .pure, .area = .board, .budget_s = 2, .root = .{ .module = .board } },
@@ -109,7 +113,10 @@ pub const specs = [_]Spec{
     .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 8, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
     .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },
     // after links-machine, whose cases are of links nothing has yet answered on
-    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 5, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck } } } },
+    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 5, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    // a stick plugged, written, pulled and plugged again by the runner: it waits for the
+    // kernel to find the stick each time
+    .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take
     .{ .name = "os-watchdog", .kind = .machine, .area = .os, .budget_s = 10, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },
@@ -134,6 +141,8 @@ pub const Modules = struct {
     board: *std.Build.Module,
     deck: *std.Build.Module,
     supervisor: *std.Build.Module,
+    /// What a machine test asks of the runner's far ends (tests/emulator/far.zig).
+    far: *std.Build.Module,
 
     fn of(self: Modules, import: Import) *std.Build.Module {
         return switch (import) {
@@ -141,6 +150,7 @@ pub const Modules = struct {
             .board => self.board,
             .deck => self.deck,
             .supervisor => self.supervisor,
+            .far => self.far,
         };
     }
 };

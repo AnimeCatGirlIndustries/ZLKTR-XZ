@@ -50,3 +50,25 @@ test "a mount's flags are the kernel's: what is read-only cannot be written, wit
     // a flag's word given as the type's option is not one: the kernel refuses it
     try testing.expectEqual(linux.E.INVAL, os.mount.mount("tmpfs", dir, "tmpfs", .{}, "nosuid"));
 }
+
+test "a file system is unmounted only while nothing on it is held open; reading does not write when it was read where that is asked" {
+    const dir = "/tmp/os-unmount-test";
+    try testing.expect(!os.sys.failed(linux.mkdir(dir, 0o755)));
+    try testing.expectEqual(linux.E.SUCCESS, os.mount.mount("tmpfs", dir, "tmpfs", .{ .noatime = true }, "size=64k"));
+    var mounts: [8192]u8 = undefined;
+    const text = os.sys.readFile("/proc/mounts", &mounts).whole;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    const line = while (lines.next()) |l| {
+        if (std.mem.indexOf(u8, l, " " ++ dir ++ " ") != null) break l;
+    } else return error.NotMounted;
+    try testing.expect(std.mem.indexOf(u8, line, "noatime") != null);
+
+    // a file held open keeps it mounted: the kernel refuses, and it is still there
+    const held = os.sys.open(dir ++ "/held", .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644).?;
+    try testing.expectEqual(linux.E.BUSY, os.mount.unmount(dir));
+    os.sys.close(held);
+    try testing.expectEqual(linux.E.SUCCESS, os.mount.unmount(dir));
+    // what was written is gone with it, and there is nothing there to unmount again
+    try testing.expectEqual(@as(?i32, null), os.sys.open(dir ++ "/held", .{ .ACCMODE = .RDONLY }, 0));
+    try testing.expectEqual(linux.E.INVAL, os.mount.unmount(dir));
+}

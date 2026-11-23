@@ -52,6 +52,17 @@ pub fn deck(b: *std.Build, library: *std.Build.Module, os_module: *std.Build.Mod
     });
 }
 
+/// What a machine test asks of the emulator's runner (tests/emulator/far.zig), over the
+/// kernel's calls and the board's numbers, for the target the tests are built for.
+pub fn far(b: *std.Build, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("tests/emulator/far.zig"),
+        .target = os_module.resolved_target,
+        .optimize = os_module.optimize,
+        .imports = &.{ .{ .name = "os", .module = os_module }, .{ .name = "board", .module = board_module } },
+    });
+}
+
 /// The board's numbers that more than one program reads (src/board/), for one target and mode.
 pub fn board(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
     return b.createModule(.{

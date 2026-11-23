@@ -45,6 +45,10 @@ pub const decks = std.enums.values(Deck).len;
 /// The control surface's microcontrollers and the links to them.
 pub const links = @import("links.zig");
 
+/// The two USB-A sockets, and which is which in the kernel's names.
+pub const usb = @import("usb.zig");
+
 test {
     _ = links;
+    _ = usb;
 }

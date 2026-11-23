@@ -1,0 +1,6 @@
+//! The machine tests of a drive: a USB stick in one of the unit's two sockets, which only
+//! the emulator's machine has, plugged and pulled by the test runner as a test asks
+//! (tools/emu_test.zig, `stick`; the stick is zbuild/stick.zig's). One line a file.
+test {
+    _ = @import("stick_test.zig");
+}

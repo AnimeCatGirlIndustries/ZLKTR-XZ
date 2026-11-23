@@ -132,7 +132,7 @@ pub fn unmountUnder(dir: []const u8) void {
         if (!std.mem.startsWith(u8, target, dir)) continue;
         var buf: [192]u8 = undefined;
         const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{target}, 0) catch continue;
-        const e = linux.errno(linux.umount2(z, 0));
+        const e = os.mount.unmount(z);
         if (e != .SUCCESS) log.warn("unmount {s}: {t}", .{ target, e });
     }
 }

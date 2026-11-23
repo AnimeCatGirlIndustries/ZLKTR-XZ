@@ -9,7 +9,7 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
-const far = @import("far.zig");
+const far = @import("far");
 
 const testing = std.testing;
 const links = board.links;

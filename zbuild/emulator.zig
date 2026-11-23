@@ -3,7 +3,8 @@
 //! takes a place of the emulator's lease and tens of seconds.
 //!
 //! Four starts of the machine, each on the kernel kernel.lock names and an initramfs made
-//! here. tools/emu_test.zig starts each, one after the other, reads its console and stops
+//! here. The tests' start is also given a stick's image when the area `drive` is run
+//! (zbuild/stick.zig), which the runner plugs and pulls as a test asks. tools/emu_test.zig starts each, one after the other, reads its console and stops
 //! it; a start that fails does not keep the next from running, so one round says everything
 //! that is wrong.
 //!
@@ -50,6 +51,7 @@ const sibling = @import("sibling.zig");
 const catalog = @import("tests.zig");
 const program_parts = @import("program.zig");
 const root = @import("root.zig");
+const stick = @import("stick.zig");
 
 /// What the supervisor says on the console, in this order, when it is the first program of
 /// the emulator's machine with the deck program and nothing else in the root,
@@ -233,6 +235,16 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     if (packed_count != 0) {
         // the machine may take its boot and every binary's budget, and no more
         start(b, run, &groups, tests_initramfs, s.wait, boot_s + budgets_s, scope(b, s, whole, false));
+        // the stick a drive's cases ask the runner for, and what checks it afterwards: made
+        // only when those cases are run, since making it needs Docker and the network
+        if (s.areas.contains(.drive)) {
+            const tools_package = stick.package(b);
+            run.addArg("--stick");
+            run.addFileArg(stick.image(b, tools_package));
+            run.addArg("--stick-tools");
+            run.addFileArg(tools_package);
+            run.addArgs(&.{ "--stick-container", root.alpine.container });
+        }
         var area: ?catalog.Area = null;
         for (s.tests) |t| {
             if (!s.areas.contains(t.spec.area)) continue;

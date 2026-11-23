@@ -7,6 +7,7 @@
 //!
 //!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
 //!   --limit SECONDS --covers TEXT (--area AREA NAME...)...
+//!   [--stick IMAGE --stick-tools APK --stick-container NAME]
 //!
 //!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
 //!   --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...] [--also TEXT...]
@@ -44,6 +45,19 @@
 //! `zlktr-far: ` (`Mark`, below): a microcontroller's reply, a touch on the panel, or that a
 //! link must have been sent a frame by the run's end. This program holds no script of its
 //! own. A marked line it cannot read whole fails the run.
+//!
+//! With `--stick`, a test may also ask for a USB stick in one of the machine's two USB-A
+//! sockets: plugged, pulled, slowed, and checked at the run's end. The stick is IMAGE (an
+//! exFAT volume behind a partition table, empty: zbuild/stick.zig), never IMAGE itself but
+//! a copy of it made in the run directory for each socket the first time that socket is
+//! plugged, so what a run writes to its stick, or leaves half written at a pull, stays in
+//! that run. It is plugged and pulled over the machine's monitor as the emulator project's
+//! README gives it, and nothing else: a throttle group, the image as a block device under
+//! it, a `usb-storage` device on `usb-bus.1` at port `1.1` or `1.2`; and the device, the
+//! block device and the group taken away in that order. A stick a test says must be clean
+//! is checked once the run is over, by the exFAT tools' own checker (the package APK, run
+//! in the container NAME): the run fails unless that stick was pulled and its volume is
+//! clean.
 //!
 //! With NAMEs, the initramfs is the tests' (tools/initramfs.zig), whose init
 //! (tests/emulator/init.zig) runs each binary and writes how it ended to the console. It
@@ -182,6 +196,12 @@ const Args = struct {
     also: []const []const u8 = &.{},
     /// What the console may not hold.
     never: []const []const u8 = &.{},
+    /// The stick a test may ask for: its image, which each socket's stick is a copy of.
+    stick: []const u8 = "",
+    /// What checks a stick's volume once it is pulled: the exFAT tools' package, and the
+    /// container it is run in.
+    stick_tools: []const u8 = "",
+    stick_container: []const u8 = "",
     /// The private key the machine is asked with over SSH, and what it is asked.
     ssh_key: []const u8 = "",
     ssh: []const Asked = &.{},
@@ -476,12 +496,14 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     var to_be_sent: std.ArrayList(Mark.Frame) = .empty;
     var bad_mark: []const u8 = "";
     const monitor = try std.fs.path.join(arena, &.{ run_dir, "qmp" });
+    // the stick in each of the two sockets, once a test has asked for one
+    var sticks: [2]Stick = .{ .{ .port = 1 }, .{ .port = 2 } };
     var on_again = false;
     // what the machine was asked over SSH and did not answer as it was to
     var asked_over_ssh = false;
     var ssh_wrong: std.Io.Writer.Allocating = .init(arena);
     const in_order = try std.mem.concat(arena, []const u8, &.{ args.says, args.off_says });
-    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark } = watch: while (true) {
+    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark, no_stick } = watch: while (true) {
         try console_log.more(arena, io);
         console = console_log.text.items;
         while (nextMark(console, &marks_at)) |text| {
@@ -505,6 +527,19 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                         try say.print("test-deck: the machine's monitor did not take the touch a test asked for ({t})\n", .{e});
                         break :watch .no_monitor;
                     };
+                },
+                .stick => |asked_of| {
+                    const stick = &sticks[asked_of.port - 1];
+                    const did = stick.do(arena, io, args, run_dir, monitor, asked_of.act) catch |e| {
+                        try say.print("test-deck: the machine's monitor did not take what a test asked of the stick in port {d} ({t})\n", .{ asked_of.port, e });
+                        break :watch .no_monitor;
+                    };
+                    // what the test asked for could not be done as asked: its own fault, or
+                    // this start was given no stick
+                    if (did) |why| {
+                        try say.print("test-deck: a test asked for \"{s}{s}\": {s}\n", .{ far_mark, text, why });
+                        break :watch .no_stick;
+                    }
                 },
             }
         }
@@ -565,6 +600,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         .limit => try say.print("test-deck: not done after {d} s\n", .{args.limit}),
         .gone => try say.print("test-deck: the machine stopped before the tests were done\n", .{}),
         .bad_mark => try say.print("test-deck: a test asked the far ends for something that cannot be read: {s}{s}\n", .{ far_mark, bad_mark }),
+        .no_stick => {},
     }
     // a machine that was not there to test: its monitor did not answer, or it ended, or stood
     // still, before the kernel had started its first program
@@ -594,6 +630,15 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             try say.print("test-deck: {s} was to be sent {x} and was not; of {d} bytes sent it, the last frame was {x}\n", .{ f.link.label, frame.bytes, received.len, lastSent(received, frame.bytes.len) });
         }
     }
+    // a stick a test said must be clean: pulled by now, and its volume clean by the exFAT
+    // tools' own checker. Judged only when the machine got as far as running ours
+    if (ours_ran) for (&sticks) |*stick| {
+        if (!stick.to_be_clean) continue;
+        if (try stick.unclean(arena, io, args, run_dir)) |why| {
+            passed = false;
+            try say.print("test-deck: the stick in port {d} was to be clean at the run's end: {s}\n", .{ stick.port, why });
+        }
+    };
     // by this program's own list of what was packed, never by what the machine says it ran:
     // an init that found no tests, or fewer, says `done` and still fails here
     var binary_failed = false;
@@ -808,6 +853,19 @@ fn powerReply(level: enum { on, off }) [links.of(.power).read]u8 {
 ///   zlktr-far: touch X Y OHMS        a touch on the panel at the controller's raw X and Y
 ///                                    (0 to 4095) with this resistance
 ///   zlktr-far: touch up              and its release
+///   zlktr-far: stick plug PORT       the start's stick is plugged into the USB-A socket
+///                                    on the hub's port PORT, 1 or 2
+///   zlktr-far: stick pull PORT       and pulled, with no word to the machine first
+///   zlktr-far: stick slow PORT R W   that stick reads at most R and writes at most W
+///                                    bytes a second from now, 0 for no limit. It holds
+///                                    for requests issued after it: one already waiting
+///                                    keeps the delay it was given, so a stall is made by
+///                                    the rate set before the write it is to fall on, with
+///                                    the write sized for the stall wanted, well under the
+///                                    30 s at which the kernel resets a disk that has not
+///                                    answered (the emulator project's measurements)
+///   zlktr-far: stick clean PORT      the run fails unless, at its end, that stick has
+///                                    been pulled and its volume is clean
 ///
 /// A line that begins with the mark and is anything else fails the run: a test that asked
 /// for something this program did not do has shown nothing.
@@ -815,6 +873,7 @@ const Mark = union(enum) {
     reply: Frame,
     sent: Frame,
     touch: Touch,
+    stick: struct { port: u8, act: Stick.Act },
 
     const Frame = struct { link: links.Id, bytes: []const u8 };
     const Touch = union(enum) { at: struct { x: u16, y: u16, ohms: u32 }, up };
@@ -849,6 +908,24 @@ const Mark = union(enum) {
             if (words.next() != null) return error.Malformed;
             return .{ .touch = .{ .at = .{ .x = x, .y = y, .ohms = ohms } } };
         }
+        if (std.mem.eql(u8, verb, "stick")) {
+            const what = words.next() orelse return error.Malformed;
+            const port = try number(u8, words.next() orelse return error.Malformed, 2);
+            if (port == 0) return error.Malformed;
+            const act: Stick.Act = if (std.mem.eql(u8, what, "plug"))
+                .plug
+            else if (std.mem.eql(u8, what, "pull"))
+                .pull
+            else if (std.mem.eql(u8, what, "clean"))
+                .clean
+            else if (std.mem.eql(u8, what, "slow")) slow: {
+                const read = try number(u64, words.next() orelse return error.Malformed, std.math.maxInt(i64));
+                const write = try number(u64, words.next() orelse return error.Malformed, std.math.maxInt(i64));
+                break :slow .{ .slow = .{ .read = read, .write = write } };
+            } else return error.Malformed;
+            if (words.next() != null) return error.Malformed;
+            return .{ .stick = .{ .port = port, .act = act } };
+        }
         return error.Malformed;
     }
 
@@ -860,6 +937,102 @@ const Mark = union(enum) {
         return if (n > most) error.Malformed else n;
     }
 };
+
+/// The stick in one of the machine's two USB-A sockets: the copy of the start's image this
+/// run made for that socket, and whether it is in.
+const Stick = struct {
+    /// The hub's port: 1 or 2.
+    port: u8,
+    /// The run's own copy of the image, once the socket has been plugged.
+    image: ?[]const u8 = null,
+    plugged: bool = false,
+    /// A test said it must be clean at the run's end.
+    to_be_clean: bool = false,
+
+    const Act = union(enum) {
+        plug,
+        pull,
+        /// Bytes a second, 0 for no limit.
+        slow: struct { read: u64, write: u64 },
+        clean,
+    };
+
+    /// How long the machine may take to let go of a pulled stick's block device.
+    const let_go_ms = 5000;
+
+    /// Do what a test asked. Null when it was done; otherwise why it could not be, in
+    /// words for the report: the test's fault or the start's, never tried again.
+    fn do(stick: *Stick, arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8, monitor: []const u8, act: Act) !?[]const u8 {
+        if (args.stick.len == 0) return "this start was given no stick (--stick)";
+        const n = stick.port;
+        switch (act) {
+            .plug => {
+                if (stick.plugged) return "a stick is in that port already";
+                if (stick.image == null) {
+                    // the run's own: what is written to it, or left half written, stays here
+                    const copy = try std.fmt.allocPrint(arena, "{s}/stick-{d}.img", .{ run_dir, n });
+                    try Io.Dir.cwd().copyFile(args.stick, Io.Dir.cwd(), copy, io, .{});
+                    stick.image = copy;
+                }
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"object-add\",\"arguments\":{{\"qom-type\":\"throttle-group\",\"id\":\"stick{d}-throttle\"}}}}", .{n}))) |why| return why;
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"throttle\",\"node-name\":\"stick{d}\",\"throttle-group\":\"stick{d}-throttle\",\"file\":{{\"driver\":\"raw\",\"file\":{{\"driver\":\"file\",\"filename\":\"{s}\"}}}}}}}}", .{ n, n, stick.image.? }))) |why| return why;
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"device_add\",\"arguments\":{{\"driver\":\"usb-storage\",\"bus\":\"usb-bus.1\",\"port\":\"1.{d}\",\"drive\":\"stick{d}\",\"id\":\"stick{d}-device\",\"removable\":true}}}}", .{ n, n, n }))) |why| return why;
+                stick.plugged = true;
+            },
+            .pull => {
+                if (!stick.plugged) return "no stick is in that port";
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"device_del\",\"arguments\":{{\"id\":\"stick{d}-device\"}}}}", .{n}))) |why| return why;
+                // the block device goes once the device has let go of it, which the machine
+                // does in its own time: asked until it does
+                const asked = Io.Timestamp.now(io, .awake);
+                const gone = try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-del\",\"arguments\":{{\"node-name\":\"stick{d}\"}}}}", .{n});
+                while (try Qmp.tell(arena, io, monitor, gone)) |why| {
+                    if (asked.untilNow(io, .awake).nanoseconds > let_go_ms * std.time.ns_per_ms) return try std.fmt.allocPrint(arena, "the machine did not let go of the pulled stick within {d} ms: {s}", .{ let_go_ms, why });
+                    try io.sleep(.fromMilliseconds(look_ms), .awake);
+                }
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"object-del\",\"arguments\":{{\"id\":\"stick{d}-throttle\"}}}}", .{n}))) |why| return why;
+                stick.plugged = false;
+            },
+            .slow => |rate| {
+                if (!stick.plugged) return "no stick is in that port";
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-set\",\"arguments\":{{\"path\":\"/objects/stick{d}-throttle\",\"property\":\"limits\",\"value\":{{\"bps-total\":0,\"bps-read\":{d},\"bps-write\":{d},\"iops-total\":0,\"iops-read\":0,\"iops-write\":0}}}}}}", .{ n, rate.read, rate.write }))) |why| return why;
+            },
+            .clean => {
+                if (stick.image == null) return "no stick has been in that port";
+                stick.to_be_clean = true;
+            },
+        }
+        return null;
+    }
+
+    /// Why the stick is not clean at the run's end, or null when it is: pulled, and its
+    /// volume clean by the exFAT tools' checker, which is run on a copy of the volume in a
+    /// container and changes nothing.
+    fn unclean(stick: *const Stick, arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8) !?[]const u8 {
+        if (stick.plugged) return "it was still plugged in";
+        const script = try std.fmt.allocPrint(arena, "apk add --quiet --no-network --allow-untrusted /stick-tools.apk && dd if=/run-dir/stick-{d}.img of=/volume bs=1M skip={d} 2>/dev/null && fsck.exfat -n /volume", .{ stick.port, volume_at_mib });
+        // the container is given both by their whole paths
+        const tools = try Io.Dir.cwd().realPathFileAlloc(io, args.stick_tools, arena);
+        const checked = try std.process.run(arena, io, .{ .argv = &.{
+            "docker",                                                           "run",
+            "--rm",                                                             "--platform",
+            stick_platform,                                                     "--volume",
+            try std.fmt.allocPrint(arena, "{s}:/run-dir:ro", .{run_dir}),       "--volume",
+            try std.fmt.allocPrint(arena, "{s}:/stick-tools.apk:ro", .{tools}), args.stick_container,
+            "sh",                                                               "-euc",
+            script,
+        } });
+        if (checked.term.success()) return null;
+        return try std.fmt.allocPrint(arena, "the checker did not find its volume clean:\n{s}{s}", .{ checked.stdout, checked.stderr });
+    }
+};
+
+/// Where a stick's image has its volume: a megabyte in, behind the partition table
+/// (zbuild/stick.zig, which makes it so).
+const volume_at_mib = 1;
+
+/// The processor the exFAT tools' package is for: the container is run as that.
+const stick_platform = "linux/arm64";
 
 /// The next whole line of the console from `from` on that begins with the far ends' mark:
 /// what follows the mark. `from` moves past every whole line looked at; a line still being
@@ -930,6 +1103,29 @@ const Qmp = struct {
         const line = try arena.dupe(u8, try answer(&reader.interface));
         const parsed = try std.json.parseFromSliceLeaky(struct { @"return": Answer }, arena, line, .{ .ignore_unknown_fields = true });
         return parsed.@"return";
+    }
+
+    /// A command that answers nothing: null when the machine did it, or the machine's own
+    /// words for why it did not.
+    fn tell(arena: std.mem.Allocator, io: Io, socket: []const u8, command: []const u8) !?[]const u8 {
+        const address = try Io.net.UnixAddress.init(socket);
+        const stream = try address.connect(io);
+        defer stream.close(io);
+        var in: [4096]u8 = undefined;
+        var out: [256]u8 = undefined;
+        var reader = stream.reader(io, &in);
+        var writer = stream.writer(io, &out);
+        _ = try reader.interface.takeDelimiterInclusive('\n');
+        try writer.interface.writeAll("{\"execute\":\"qmp_capabilities\"}\n");
+        try writer.interface.flush();
+        _ = try answer(&reader.interface);
+        try writer.interface.writeAll(command);
+        try writer.interface.writeAll("\n");
+        try writer.interface.flush();
+        const line = try arena.dupe(u8, try answer(&reader.interface));
+        const Refused = struct { @"error": ?struct { desc: []const u8 } = null };
+        const parsed = try std.json.parseFromSliceLeaky(Refused, arena, line, .{ .ignore_unknown_fields = true });
+        return if (parsed.@"error") |refused| refused.desc else null;
     }
 
     /// The next line that answers a command: what the machine says unasked (an event) is
@@ -1125,6 +1321,12 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             try also.append(arena, value);
         } else if (std.mem.eql(u8, arg, "--never")) {
             try never.append(arena, value);
+        } else if (std.mem.eql(u8, arg, "--stick")) {
+            args.stick = value;
+        } else if (std.mem.eql(u8, arg, "--stick-tools")) {
+            args.stick_tools = value;
+        } else if (std.mem.eql(u8, arg, "--stick-container")) {
+            args.stick_container = value;
         } else if (std.mem.eql(u8, arg, "--ssh-key")) {
             args.ssh_key = value;
         } else if (std.mem.eql(u8, arg, "--ssh") or std.mem.eql(u8, arg, "--ssh-tty")) {
@@ -1157,6 +1359,9 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     if ((args.ssh_key.len != 0) != (args.ssh.len != 0)) return error.Usage;
     for (args.ssh) |asked| if (asked.says == null) return error.Usage;
     if (args.names.len != 0 and (args.ssh.len != 0 or args.never.len != 0)) return error.Usage;
+    // a stick is its image, and what checks it, together; and only in a start of tests
+    if ((args.stick.len != 0) != (args.stick_tools.len != 0) or (args.stick.len != 0) != (args.stick_container.len != 0)) return error.Usage;
+    if (args.stick.len != 0 and args.names.len == 0) return error.Usage;
     // a restart is a first program's start, and is told when the switch comes back on
     if ((args.ends == .restart) != (args.on_again_at.len != 0)) return error.Usage;
     if (args.ends == .restart and args.names.len != 0) return error.Usage;
@@ -1362,6 +1567,52 @@ test "what a test asks of the far ends: a reply, a frame to have been sent, a to
     try testing.expectEqual(@as(usize, 148), sent.bytes.len);
     try testing.expectEqual(Mark.Touch{ .at = .{ .x = 4095, .y = 0, .ohms = 300 } }, (try Mark.parse(arena, "touch 4095 0 300")).touch);
     try testing.expectEqual(Mark.Touch.up, (try Mark.parse(arena, "touch up")).touch);
+}
+
+test "what a test asks of a stick: plugged, pulled, slowed and to be clean, in port 1 or 2" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const plug = (try Mark.parse(arena, "stick plug 1")).stick;
+    try testing.expectEqual(@as(u8, 1), plug.port);
+    try testing.expectEqual(Stick.Act.plug, plug.act);
+    const pull = (try Mark.parse(arena, "stick pull 2")).stick;
+    try testing.expectEqual(@as(u8, 2), pull.port);
+    try testing.expectEqual(Stick.Act.pull, pull.act);
+    try testing.expectEqual(Stick.Act.clean, (try Mark.parse(arena, "stick clean 1")).stick.act);
+    // a write held to 16 KiB a second, reads left alone
+    const slow = (try Mark.parse(arena, "stick slow 1 0 16384")).stick;
+    try testing.expectEqual(Stick.Act{ .slow = .{ .read = 0, .write = 16384 } }, slow.act);
+    for ([_][]const u8{
+        "stick",
+        "stick plug",
+        // a port there is none of
+        "stick plug 0",
+        "stick plug 3",
+        "stick plug 1.1",
+        "stick push 1",
+        "stick plug 1 2",
+        // a rate each way, and nothing else
+        "stick slow 1",
+        "stick slow 1 100",
+        "stick slow 1 100 200 300",
+        "stick slow 1 -1 0",
+        "stick clean",
+    }) |text| try testing.expectError(error.Malformed, Mark.parse(arena, text));
+}
+
+test "a stick is its image and what checks it, together, and only in a start of tests" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const first = [_][]const u8{"emu_test"} ++ common ++ [_][]const u8{ "--covers", "the whole set" };
+    const with = (try parse(arena, &(first ++ [_][]const u8{ "--stick", "s.img", "--stick-tools", "t.apk", "--stick-container", "c", "--area", "drive", "drive-machine" })))[0];
+    try testing.expectEqualStrings("s.img", with.stick);
+    try testing.expectEqualStrings("t.apk", with.stick_tools);
+    try testing.expectEqualStrings("c", with.stick_container);
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--stick", "s.img", "--area", "drive", "drive-machine" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--stick-tools", "t.apk", "--stick-container", "c", "--area", "drive", "drive-machine" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--stick", "s.img", "--stick-tools", "t.apk", "--stick-container", "c", "--area", "boot", "--says", "x" })));
 }
 
 test "a marked line that is anything else is malformed" {
