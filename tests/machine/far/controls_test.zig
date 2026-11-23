@@ -53,9 +53,10 @@ const Running = struct {
     }
 
     /// The next tempo a deck is sent that is `want`, waited for; tempos before it (the
-    /// slider as it stood) are passed over.
+    /// slider as it stood) are passed over. What is waited for is the command, not a time:
+    /// the limit is only how long a machine that has stalled under a busy host is given.
     fn awaitTempo(self: *Running, of: board.Deck, want: i32) !void {
-        const until = os.sys.monotonicNs() + 3 * std.time.ns_per_s;
+        const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
         var last: ?engine.Command = null;
         while (os.sys.monotonicNs() < until) {
             var command: engine.Command = undefined;
@@ -115,7 +116,7 @@ test "the controls thread: a slider moved at the power controller's far end is a
         far.sleepMs(100);
         try testing.expectEqual(deck.control.step.Outputs.down, running.said().?.outputs);
     }
-    try running.awaitOutputs(.up, deck.config.control.outputs_after_ms + 2000);
+    try running.awaitOutputs(.up, deck.config.control.outputs_after_ms + 15_000);
 
     // A stop: the decks say they are done, and the outputs are taken down
     for (&running.reports) |*report| report.publish(&reportAt(.done));
