@@ -249,8 +249,10 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
             run.addFileArg(tools_package);
             run.addArgs(&.{ "--stick-container", root.alpine.container });
         }
-        // the far end of the sound path, which the deck's device's cases ask the runner for
-        if (s.areas.contains(.deck)) {
+        // the far end of the sound path, which the deck's device's cases ask the runner for,
+        // and the drive's case of a track loaded from a stick and played; a start with it
+        // and no take asked captures nothing
+        if (s.areas.contains(.deck) or s.areas.contains(.drive)) {
             run.addArgs(&.{ "--sound", "yes" });
         }
         // the machine's picture, which the display's cases ask the runner for

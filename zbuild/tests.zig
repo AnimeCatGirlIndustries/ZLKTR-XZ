@@ -109,8 +109,11 @@ pub const Spec = struct {
 // host's load at 4). The binary took 30.0 s with three load cases (the host's load at 8),
 // and 43.0 s with the fourth, a page's read failing, which loads twice from a stick slowed
 // to 200,000 bytes a second and plugs it twice more (the host's load from 15 to 8; one run
-// each, 2026-11-23). Its budget is a few times that: the time is the kernel's finding and
-// letting go of sticks and a slowed stick's reads, not the program's.
+// each, 2026-11-23). With the fifth, a track loaded and played by a deck's thread (a few
+// seconds of playing), the area's start took 64.5 s whole, the machine's own start in it
+// (the host's load from 16 to 9; one run). Its budget is a few times the binary's time:
+// that time is the kernel's finding and letting go of sticks and a slowed stick's reads,
+// not the program's.
 pub const specs = [_]Spec{
     .{ .name = "os", .kind = .pure, .area = .os, .budget_s = 2, .root = .{ .module = .os } },
     .{ .name = "board", .kind = .pure, .area = .board, .budget_s = 2, .root = .{ .module = .board } },

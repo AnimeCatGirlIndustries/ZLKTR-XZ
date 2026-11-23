@@ -421,6 +421,17 @@ drive itself still present. A read the kernel cuts short part of the way is aske
 `Files`, and is not a failure. Broken on purpose (a page's read begun one frame late; the
 loader ignoring every report; one try a page), each case failed.
 
+Machine, `tests/machine/drive/play_test.zig`: the disk thread and a deck's thread joined as
+the program's start joins them (the deck's report where the disk thread reads it, one
+arena), the test where the controls thread is. A 16-bit WAV of a 1 kHz tone on the stick,
+read at 400,000 bytes a second (a little over twice what it plays at): LOAD asked of the
+disk thread; on the lane's `ready`, the deck sent its load and PLAY; past the pages the
+track was ready on, the far end of the deck's link hears 1 kHz at the tone's level; at a
+tempo 8% up, 1,080 Hz; PLAY again, silence; and the deck counts no frame it wanted that
+was not resident, and none clipped. The `drive` area's start has the sound path's far end
+for it. Broken on purpose (the loader reading nothing more once a lane is ready), the far
+end heard no tone and the deck counted 547 starved blocks.
+
 System, `tests/system/os/sys_test.zig`: memory of the program's own is zeros until
 written, holds what is written, and a size no address space holds is refused.
 
