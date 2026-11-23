@@ -17,13 +17,17 @@
 //! checkout and from a worktree alike, which a path inside a worktree is not.
 //!
 //!   the tests   the test binaries and one init that runs them (tests/emulator/init.zig)
-//!   the boot    the supervisor as the machine's first program, with a stand-in for the
-//!               deck program (tests/emulator/standin_deck.zig): what it says as it carries
-//!               out its plan and supervises, and then, the power switch moved off, as it
-//!               stops its program and turns the machine off
+//!   the boot    the supervisor as the machine's first program, with the deck program where
+//!               its plan has it: what each says as the supervisor carries out its plan and
+//!               supervises, and then, the power switch moved off, as it stops the program
+//!               and turns the machine off
 //!   the restart the same, with the power switch moved back on while the program is being
 //!               stopped: the stop completes, the kernel is asked to power off with the
-//!               switch on, the supply stays, and the kernel restarts the machine
+//!               switch on, the supply stays, and the kernel restarts the machine. Its
+//!               program is a stand-in (tests/emulator/standin_deck.zig) that takes a second
+//!               to stop, which the deck program must not: the switch has to be back on
+//!               before the kernel is asked to power off, and the far end moves it when it
+//!               reads the console, which it looks at every 10 ms
 //!
 //! Only the kernel's `utility` variant is booted here; the `release` kernel of the same build
 //! is not exercised by this suite.
@@ -37,7 +41,7 @@ const catalog = @import("tests.zig");
 const program_parts = @import("program.zig");
 
 /// What the supervisor says on the console, in this order, when it is the first program of
-/// the emulator's machine with the stand-in as its program and nothing else in the root,
+/// the emulator's machine with the deck program and nothing else in the root,
 /// while the power switch is on: its plan carried out, what wakes its loop opened, and a
 /// service that cannot be run started again after its policy's first delay and then its
 /// second.
@@ -67,17 +71,28 @@ const restart_off_says = boot_off_says ++ [_][]const u8{
 };
 
 /// When the restart's far end moves the switch back on: as soon as the supervisor has told
-/// the program to stop. The stand-in then takes a second to end (`/standin.slow`), so the
+/// the program to stop. The stand-in then takes a second to end, so the
 /// switch reads on well before the kernel is asked to power off.
 const restart_on_again_at = boot_off_says[0];
 
-/// And what others say, each in its own time: the program that it runs, and that it was
-/// told to stop; the kernel's link driver that it saw the switch on and then off.
-const boot_also = [_][]const u8{
-    "standin: started",
-    "standin: told to stop",
+/// And what others say, each in its own time: the kernel's link driver that it saw the
+/// switch on and then off.
+const switch_says = [_][]const u8{
     "the power switch is on",
     "the power switch is off",
+};
+
+/// The deck program (src/deck/app/lifecycle.zig): that it runs, and that it was told to
+/// stop and ends as one that was asked to.
+const boot_also = switch_says ++ [_][]const u8{
+    "deck: started: a beat every 1000 ms",
+    "deck: told to stop (TERM): ending with status 0",
+};
+
+/// The restart's stand-in: the same two.
+const restart_also = switch_says ++ [_][]const u8{
+    "standin: started",
+    "standin: told to stop",
 };
 
 /// Seconds the machine may take to boot to its first program: about 4 on a quiet host, and
@@ -95,6 +110,8 @@ pub const Suite = struct {
     /// Every test binary built for the deck, in the catalog's order.
     tests: []const catalog.Compiled,
     supervisor: *std.Build.Step.Compile,
+    /// The deck program as it is installed on the deck.
+    deck: *std.Build.Step.Compile,
     /// The areas to run: every one, or those -Dtest-area named.
     areas: std.EnumSet(catalog.Area),
     /// What -Dtest-filter narrowed the binaries' cases to, for the pass line.
@@ -110,6 +127,7 @@ pub const Suite = struct {
 pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *std.Build.Step) void {
     const init = program(b, "init", "tests/emulator/init.zig", s.os);
     const standin = program(b, "deck", "tests/emulator/standin_deck.zig", s.os);
+    compile_step.dependOn(&s.deck.step);
     const runner = runnerProgram(b);
     const whole = s.areas.count() == std.enums.values(catalog.Area).len and s.filters.len == 0;
 
@@ -120,7 +138,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     var groups: usize = 0;
 
     // the tests: the init, each test binary of the areas asked for, their names in the
-    // catalog's order, and the stand-in for the tests that start a program
+    // catalog's order, and the deck program for the tests that start one
     const pack = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
     const tests_initramfs = pack.addOutputFileArg("tests.cpio");
     pack.addPrefixedArtifactArg("init=", init);
@@ -137,7 +155,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         budgets_s += t.spec.budget_s;
     }
     pack.addArg(b.fmt("tests.list:={s}", .{list.items}));
-    pack.addPrefixedArtifactArg("fixtures/deck=", standin);
+    pack.addPrefixedArtifactArg("fixtures/deck=", s.deck);
     if (packed_count != 0) {
         // the machine may take its boot and every binary's budget, and no more
         start(b, run, &groups, tests_initramfs, s.wait, boot_s + budgets_s, scope(b, s, whole, false));
@@ -155,11 +173,11 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         run.addArgs(&.{ "--say", b.fmt("no test binary is in what was asked for ({s}): the tests' start is not run", .{scope(b, s, whole, true)}) });
     }
 
-    // the boot: the supervisor as /init, the stand-in where the plan has the program
+    // the boot: the supervisor as /init, the deck program where the plan has it
     const pack_boot = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
     const boot_initramfs = pack_boot.addOutputFileArg("boot.cpio");
     pack_boot.addPrefixedArtifactArg("init=", s.supervisor);
-    pack_boot.addPrefixedArtifactArg("usr/bin/deck=", standin);
+    pack_boot.addPrefixedArtifactArg("usr/bin/deck=", s.deck);
     if (s.areas.contains(.boot)) {
         start(b, run, &groups, boot_initramfs, s.wait, first_program_s, "the area boot");
         run.addArgs(&.{ "--area", "boot" });
@@ -168,18 +186,17 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (boot_also) |text| run.addArgs(&.{ "--also", text });
     }
 
-    // the restart: as the boot, the stand-in slow to stop, the switch back on meanwhile
+    // the restart: as the boot with the stand-in, slow to stop, the switch back on meanwhile
     const pack_restart = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
     const restart_initramfs = pack_restart.addOutputFileArg("restart.cpio");
     pack_restart.addPrefixedArtifactArg("init=", s.supervisor);
     pack_restart.addPrefixedArtifactArg("usr/bin/deck=", standin);
-    pack_restart.addArg("standin.slow:=1\n");
     if (s.areas.contains(.restart)) {
         start(b, run, &groups, restart_initramfs, s.wait, first_program_s, "the area restart");
         run.addArgs(&.{ "--area", "restart", "--ends", "restart", "--on-again-at", restart_on_again_at });
         for (boot_says) |text| run.addArgs(&.{ "--says", text });
         for (restart_off_says) |text| run.addArgs(&.{ "--off-says", text });
-        for (boot_also) |text| run.addArgs(&.{ "--also", text });
+        for (restart_also) |text| run.addArgs(&.{ "--also", text });
     }
 
     run_step.dependOn(&run.step);

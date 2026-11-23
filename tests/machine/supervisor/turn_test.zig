@@ -1,6 +1,6 @@
-//! A turn's effects on the machine, with a program to supervise: the stand-in for the deck
-//! program (tests/emulator/standin_deck.zig), which the test initramfs carries at
-//! /fixtures/deck. It beats, and ends with status 0 when told to stop.
+//! A turn's effects on the machine, with a program to supervise: the deck program as it is
+//! installed on the deck, which the test initramfs carries at /fixtures/deck. It beats, and
+//! ends with status 0 when told to stop.
 const std = @import("std");
 const os = @import("os");
 const supervisor = @import("supervisor");
@@ -12,8 +12,8 @@ const plan = supervisor.plan;
 const linux = std.os.linux;
 const testing = std.testing;
 
-const standin = "/fixtures/deck";
-const deck: plan.Service = .{ .name = "deck", .path = standin, .cgroup = "rt" };
+const program = "/fixtures/deck";
+const deck: plan.Service = .{ .name = "deck", .path = program, .cgroup = "rt" };
 
 fn sleepMs(n: u32) void {
     const t: linux.timespec = .{ .sec = @intCast(n / 1000), .nsec = @intCast(@as(u64, n % 1000) * std.time.ns_per_ms) };
@@ -35,7 +35,7 @@ fn becomes(pid: u32, name: []const u8) bool {
     return false;
 }
 
-/// Wait until the stand-in has beaten, which it does once it is ready to be told to stop:
+/// Wait until the program has beaten, which it does once it is ready to be told to stop:
 /// a signal sent before that ends it as any signal ends a program that has not asked for it.
 fn beats() bool {
     for (0..150) |_| {
@@ -74,7 +74,7 @@ test "a program is started in its service's cgroup, named for its file, and is t
     try testing.expectEqualStrings("0::/\n", start.readText("/proc/self/cgroup", &buf));
 
     _ = linux.unlink(os.heartbeat.beat_path);
-    const pid = turn.spawn(deck, standin, &.{"--tone"}).?;
+    const pid = turn.spawn(deck, program, &.{"--tone"}).?;
     try testing.expect(becomes(pid, "deck"));
     try testing.expectEqualStrings("0::/rt\n", textOf("/proc/{d}/cgroup", pid, &buf));
     // what freezes and ends the application as one is there to be written
@@ -92,7 +92,7 @@ test "a program is started in its service's cgroup, named for its file, and is t
     try testing.expect(stopped.clean());
 
     // ended, it is a child a signal ended
-    const again = turn.spawn(deck, standin, &.{}).?;
+    const again = turn.spawn(deck, program, &.{}).?;
     try testing.expect(becomes(again, "deck"));
     turn.signal(&.{again}, .kill);
     try testing.expectEqual(services.Exit.How{ .killed = 9 }, ended().?.how);
@@ -102,7 +102,7 @@ test "a development binary named by the path file is a process called deck in th
     cgroups();
     _ = start.write("/tmp/turn/deck.path", "/tmp/turn/dev/deck\n");
     _ = linux.mkdir("/tmp/turn/dev", 0o755);
-    try testing.expect(!os.sys.failed(linux.symlink(standin, "/tmp/turn/dev/deck")));
+    try testing.expect(!os.sys.failed(linux.symlink(program, "/tmp/turn/dev/deck")));
     var it: services.Supervised = .{ .service = .{ .name = "deck", .path = "/usr/bin/deck", .path_file = "/tmp/turn/deck.path", .cgroup = "rt" }, .is_program = true };
     var args: services.FileArgs = .{};
     var args_text: [services.args_file_max + 1]u8 = undefined;
@@ -121,8 +121,8 @@ test "a development binary named by the path file is a process called deck in th
 test "the program's last beat is the time its heartbeat file was written, and none before it has beaten" {
     _ = linux.unlink(os.heartbeat.beat_path);
     try testing.expectEqual(@as(?u64, null), turn.lastBeat(os.sys.monotonicNs()));
-    const pid = turn.spawn(.{ .name = "deck", .path = standin, .cgroup = "rt" }, standin, &.{}).?;
-    // it beats twice a second
+    const pid = turn.spawn(.{ .name = "deck", .path = program, .cgroup = "rt" }, program, &.{}).?;
+    // it beats once a second
     const beat = for (0..100) |_| {
         if (turn.lastBeat(os.sys.monotonicNs())) |at| break at;
         sleepMs(20);
@@ -130,14 +130,14 @@ test "the program's last beat is the time its heartbeat file was written, and no
     const now = os.sys.monotonicNs();
     try testing.expect(beat <= now and now - beat < 2 * std.time.ns_per_s);
     // a later beat is a later time
-    sleepMs(700);
+    sleepMs(1200);
     try testing.expect(turn.lastBeat(os.sys.monotonicNs()).? > beat);
     turn.signal(&.{pid}, .kill);
     try testing.expect(ended() != null);
 }
 
 test "what a process that is due finds: its hold file, its arguments file's text, the binary its path file names" {
-    const sv: plan.Service = .{ .name = "deck", .path = standin, .args_file = "/tmp/turn/find.args", .path_file = "/tmp/turn/find.path", .hold_file = "/tmp/turn/find.hold", .cgroup = "rt" };
+    const sv: plan.Service = .{ .name = "deck", .path = program, .args_file = "/tmp/turn/find.args", .path_file = "/tmp/turn/find.path", .hold_file = "/tmp/turn/find.hold", .cgroup = "rt" };
     var args_text: [services.args_file_max + 1]u8 = undefined;
     var binary: [services.path_max + 1]u8 = undefined;
     // none of its files there
@@ -146,11 +146,11 @@ test "what a process that is due finds: its hold file, its arguments file's text
     // all three
     _ = start.write("/tmp/turn/find.hold", "");
     _ = start.write("/tmp/turn/find.args", "--play=/tmp/a b.wav\n");
-    _ = start.write("/tmp/turn/find.path", standin ++ "\n");
+    _ = start.write("/tmp/turn/find.path", program ++ "\n");
     const found = turn.find(sv, &args_text, &binary);
     try testing.expect(found.held);
     try testing.expectEqualStrings("--play=/tmp/a b.wav\n", found.args_text);
-    try testing.expectEqualStrings(standin, found.binary.?.path);
+    try testing.expectEqualStrings(program, found.binary.?.path);
     try testing.expect(found.binary.?.executable);
     // a path file that names a file that is no program
     _ = start.write("/tmp/turn/find.path", "/tests.list\n");
