@@ -82,6 +82,9 @@ thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .de
 reports: [board.decks]?engine.Report = @splat(null),
 lanes: [board.decks]loader.lane.Said = @splat(.empty),
 pace: draw.pace.State = .{},
+/// Why the body ended by itself: set before it returns, so read once the thread's state
+/// says it has ended.
+failure: ?anyerror = null,
 /// The display, while the thread has it: in the thread's value and not on its stack, since
 /// it holds a frame's command stream.
 display: Display = undefined,
@@ -108,6 +111,7 @@ pub fn stop(self: *Draw) void {
 fn body(self: *Draw, thread: *Thread) Thread.Ended {
     self.run(thread) catch |e| {
         log.err("the display is lost ({t}): nothing is drawn from now", .{e});
+        self.failure = e;
         return .failed;
     };
     return .requested;
@@ -195,6 +199,21 @@ fn frame(self: *Draw, list: *scene.decks.List) void {
     }
     scene.decks.build(list, &decks);
     self.dropped +%= list.dropped;
+}
+
+/// Why the thread is not drawing, in words, for whoever says so: once it has ended, or
+/// when it was not in place in time.
+pub fn cause(self: *const Draw) []const u8 {
+    if (self.thread.current() != .ended) return "it was not in place in time";
+    const e = self.failure orelse return "it was asked to stop";
+    return switch (e) {
+        error.HeldByAnotherProgram => "the display is held by another program",
+        error.NoDisplayCard => "there is no display's card",
+        error.NoGpuCard, error.No3dCore => "there is no graphics core",
+        error.FirstFrameNotDrawn => "its first frame was not drawn in time",
+        error.NothingShown => "the display showed nothing for a run of periods",
+        else => @errorName(e),
+    };
 }
 
 fn publish(self: *Draw, display: *const Display) void {

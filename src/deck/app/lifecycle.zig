@@ -210,7 +210,7 @@ pub fn run() Exit {
     switch (drawing.thread.awaitInPlace(in_place_ns)) {
         .in_place => {},
         .ended, .late => {
-            log.err("the draw thread is not in place: no display", .{});
+            log.err("the draw thread is not in place: {s}", .{drawing.cause()});
             return .display;
         },
     }
@@ -259,7 +259,7 @@ pub fn run() Exit {
             }
             // the display gone is the program's end, as a deck gone is
             if (drawing.thread.current() != .in_place) {
-                log.err("the draw thread has ended by itself: no display", .{});
+                log.err("the draw thread has ended by itself: {s}", .{drawing.cause()});
                 return .display;
             }
             if (going or first) os.heartbeat.touch() else log.warn("a deck has said nothing for a beat: no beat", .{});
