@@ -61,27 +61,37 @@ pub const table: [half * numbers.table_entries_per_frame + 1]f32 = blk: {
 pub const Stretch = struct {
     /// The table's places a source frame.
     places_per_frame: u32,
-    /// Source frames either side of a place: the frames `frame` reads around frame
-    /// n are n - reach + 1 to n + reach.
-    reach: u32,
+    /// Source frames read at and below a place's frame, and above it: round frame n,
+    /// the frames `frame` reads are n - below + 1 to n + above. The kernel's reach, which
+    /// is the same both ways for a kernel laid between frames.
+    below: u32,
+    above: u32,
     /// What the sum is scaled by, so that a stretched kernel still passes a level
     /// as it is.
     gain: f32,
+
+    /// The kernel laid on a whole frame, for a walk that stays on whole frames (a step of
+    /// one frame either way): it is 1 on the frame and 0 on every other, so every tap but
+    /// the frame's own is one of its zeros and the frame is all it need read. What it
+    /// gives is what the kernel unstretched gives there, value for value.
+    pub const whole: Stretch = .{ .places_per_frame = numbers.table_entries_per_frame << place_bits, .below = 1, .above = 0, .gain = 1 };
 
     /// `step` is its size, either way: source frames an output frame, in 2^-32.
     pub fn of(step: u64) Stretch {
         const by = std.math.clamp(step, unit, @as(u64, numbers.narrowing) << 32);
         const places: u32 = @intCast((@as(u64, numbers.table_entries_per_frame) << (place_bits + 32)) / by);
+        const reach = (edge + places - 1) / places;
         return .{
             .places_per_frame = places,
-            .reach = (edge + places - 1) / places,
+            .below = reach,
+            .above = reach,
             .gain = if (by == unit) 1 else @as(f32, @floatFromInt(places)) / @as(f32, @floatFromInt(numbers.table_entries_per_frame << place_bits)),
         };
     }
 };
 
 /// The furthest the kernel reaches either side of a place, at any step.
-pub const reach_max: u32 = Stretch.of(@as(u64, numbers.narrowing) << 32).reach;
+pub const reach_max: u32 = Stretch.of(@as(u64, numbers.narrowing) << 32).below;
 
 /// The kernel's value at a place of the table before its edge.
 fn value(place: u32) f32 {
@@ -93,7 +103,7 @@ fn value(place: u32) f32 {
 /// One output frame: the kernel, stretched as `stretch` says, laid on `source` at
 /// frame `centre` and `part` of the way to the next (in 2^-32 of a frame). A frame
 /// the kernel reaches that `source` does not hold is silence. At most
-/// `2 * stretch.reach` frames are read.
+/// `stretch.below + stretch.above` frames are read.
 pub fn frame(source: []const [2]f32, centre: usize, part: u32, stretch: Stretch) [2]f32 {
     var left: f32 = 0;
     var right: f32 = 0;
@@ -102,7 +112,7 @@ pub fn frame(source: []const [2]f32, centre: usize, part: u32, stretch: Stretch)
     // the centre frame and those below it
     var place = first;
     var i = centre;
-    var taps = stretch.reach;
+    var taps = stretch.below;
     while (taps != 0 and place < edge) : (taps -= 1) {
         if (i < source.len) {
             const k = value(place);
@@ -116,7 +126,7 @@ pub fn frame(source: []const [2]f32, centre: usize, part: u32, stretch: Stretch)
     // the frames above it
     place = stretch.places_per_frame - first;
     i = centre +| 1;
-    taps = stretch.reach;
+    taps = stretch.above;
     while (taps != 0 and place < edge and i < source.len) : (taps -= 1) {
         const k = value(place);
         left += k * source[i][0];
@@ -146,13 +156,14 @@ test "how far the kernel reaches: 16 frames at a step up to 1, growing with the 
     for ([_]f64{ 0, 0.25, 1 }) |s| {
         const st = Stretch.of(stepOf(s));
         try testing.expectEqual(@as(u32, 128 << 16), st.places_per_frame);
-        try testing.expectEqual(@as(u32, 16), st.reach);
+        try testing.expectEqual(@as(u32, 16), st.below);
+        try testing.expectEqual(@as(u32, 16), st.above);
         try testing.expectEqual(@as(f32, 1), st.gain);
     }
-    try testing.expectEqual(@as(u32, 32), Stretch.of(stepOf(2)).reach);
+    try testing.expectEqual(@as(u32, 32), Stretch.of(stepOf(2)).below);
     try testing.expectEqual(@as(f32, 0.5), Stretch.of(stepOf(2)).gain);
-    try testing.expectEqual(@as(u32, 18), Stretch.of(stepOf(48000.0 / 44100.0)).reach);
-    try testing.expectEqual(@as(u32, 64), Stretch.of(stepOf(4)).reach);
+    try testing.expectEqual(@as(u32, 18), Stretch.of(stepOf(48000.0 / 44100.0)).below);
+    try testing.expectEqual(@as(u32, 64), Stretch.of(stepOf(4)).below);
     // past the limit it stays as it is at the limit
     try testing.expectEqual(Stretch.of(stepOf(4)), Stretch.of(stepOf(8)));
     try testing.expectEqual(@as(u32, 64), reach_max);
@@ -191,4 +202,16 @@ test "frames the source does not hold are silence: at its ends the kernel reads 
     // a centre past the source reads only what is below it
     const g = frame(&ones, 9, 0, st);
     try testing.expectEqual([2]f32{ 0, 0 }, g);
+}
+
+test "on whole frames the kernel reaching one frame gives what the whole kernel gives" {
+    var prng = std.Random.DefaultPrng.init(2);
+    const r = prng.random();
+    var source: [64][2]f32 = undefined;
+    for (&source) |*f| f.* = .{ r.float(f32) * 2 - 1, r.float(f32) * 2 - 1 };
+    try testing.expectEqual(@as(u32, 1), Stretch.whole.below + Stretch.whole.above);
+    for (0..source.len) |i| {
+        try testing.expectEqual(frame(&source, i, 0, Stretch.of(stepOf(1))), frame(&source, i, 0, Stretch.whole));
+        try testing.expectEqual(source[i], frame(&source, i, 0, Stretch.whole));
+    }
 }

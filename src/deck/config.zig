@@ -64,6 +64,24 @@ pub const deck = struct {
     /// until a set of stems is loaded (docs/components/deck/notes/prototype-plan.md, A set
     /// of stems): the code is the same at eight.
     pub const stems = 1;
+
+    /// A choice: a deck moving slower than one frame in this many output frames makes
+    /// silence, its position still moving: a record held still, or all but, has nothing
+    /// to say. Colin, 2026-11-22, of a speed of 0 (the sinc plan's S4): "we can tun this
+    /// as some slow speed stuff wil be wanted, but silence and a certain thresh hold
+    /// works. we can tune later." A first value, to tune by ear: at a thousandth of its
+    /// speed even the top of the band, 20 kHz, comes out at 20 Hz, so nothing that could
+    /// be heard is below it.
+    pub const still_below = 1024;
+};
+
+/// The deck's audio out.
+pub const audio = struct {
+    /// A choice: the frames of a block, which is what a deck makes and writes at a time:
+    /// 2.9 ms. xzii's (deck/config.zig:15, `release_block_frames`), which the unit took on
+    /// both links with no underrun (xzii docs/components/deck/spec/audio.md, Gaps); the
+    /// kernel's card takes any period from 8 frames.
+    pub const block_frames = 128;
 };
 
 /// The audio arena, the deck's cache of audio (src/deck/arena/).
