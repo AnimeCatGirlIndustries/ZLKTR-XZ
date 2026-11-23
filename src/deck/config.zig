@@ -145,6 +145,24 @@ pub const control = struct {
     /// trials on the unit, in docs/components/deck/notes/deck-thread-plan.md, DI22). A
     /// first value, proposed there and not yet answered by the owner (its DQ5).
     pub const outputs_after_ms = 10_000;
+
+    /// A choice: the controls thread's tick, in milliseconds: how often it looks at the
+    /// decks' reports, sends again a tempo a ring had no room for, and tries a link whose
+    /// node went. Nothing a player does waits on it: a control's change wakes the thread.
+    pub const tick_ms = 10;
+
+    /// A choice: records taken from one link at one wake, so that a link that will not
+    /// stop talking does not keep the others from being read. A polled link gives one a
+    /// change at most every 2 ms.
+    pub const records_a_wake = 16;
+
+    /// A choice: how long the controls thread waits at a stop for the decks to say they
+    /// are done before it takes the outputs down without them, in milliseconds.
+    pub const stop_within_ms = 500;
+
+    /// The controls thread's stack: its ring's completions and a link's reply at a time.
+    /// A choice, with room to spare over what it uses.
+    pub const stack_bytes = 64 * 1024;
 };
 
 /// The deck's audio out.

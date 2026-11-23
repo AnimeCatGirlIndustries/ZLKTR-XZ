@@ -124,8 +124,11 @@ pub const specs = [_]Spec{
     // after links-machine, whose cases are of links nothing has yet answered on. Its budget
     // holds the charting probe's case (1.3 s of waits on the runner and the probe) and the
     // sound's cases, which play two seconds to the card and sit out a held clock: about
-    // 4,600 ms for the sound (2026-11-23, the host's load 6 to 12)
-    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 18, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
+    // 4,600 ms for the sound (2026-11-23, the host's load 6 to 12). The controls thread's
+    // case waits for the tenth second since the kernel's start, when the outputs come up:
+    // run alone, soon after the start, that is up to seven seconds of waiting; in the
+    // whole set the tenth second has passed before this binary begins
+    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
     .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 60, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },

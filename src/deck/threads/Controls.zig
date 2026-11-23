@@ -1,0 +1,273 @@
+//! The controls thread (`deck-controls`): the one thread that reads the control surface's
+//! links and sends each deck its commands. It waits in its own ring and nowhere else. On
+//! that ring: each link's node, readable when a record waits; a tick; and its own wake.
+//!
+//! What decides is `control/step.zig`, one pure function; this file feeds it each input and
+//! carries out each effect. A link's reply goes to the control map's decoder, each change
+//! it tells to the step, and each command the step names onto that deck's ring, of which
+//! this thread is the one producer. On the tick it looks at the decks' reports for the
+//! step's sake, sends again a tempo a ring had no room for, and opens again a link whose
+//! node went.
+//!
+//! It owns all five links, as xzii's program did: each is opened once, with its idle frame
+//! written at the open, and a link's node takes one reader. A link another thread is to
+//! read (a jog's by its deck, with the wheel) is lent from here when that arrives.
+//!
+//! Not a thread with a deadline: it runs in the default class beside the disk thread. A
+//! press reaches a deck within a block of the deck's own, once this thread has run.
+const std = @import("std");
+const os = @import("os");
+const board = @import("board");
+const rt = @import("zlktr_core").rt;
+const config = @import("../config.zig");
+const Thread = @import("../app/Thread.zig");
+const engine = @import("../engine/root.zig");
+const control_links = @import("../links/root.zig");
+const step = @import("../control/step.zig");
+
+const linux = std.os.linux;
+const log = std.log.scoped(.controls);
+const Link = control_links.Link;
+const control_map = control_links.control_map;
+
+const Controls = @This();
+
+/// The thread's name, as the kernel shows it.
+pub const name = "deck-controls";
+
+/// What the thread is handed of a deck, and all it holds of one: the ring it sends on,
+/// and the report it reads.
+pub const Deck = struct {
+    commands: *engine.command.Ring,
+    report: *rt.Published(engine.Report),
+};
+
+/// What the thread says of itself, published at each tick.
+pub const Said = struct {
+    /// Each deck's tempo as its slider last gave it; null until the slider has been read.
+    tempo: [board.decks]?i32 = @splat(null),
+    /// What was last asked of the analogue outputs.
+    outputs: step.Outputs = .down,
+    /// Commands put on a deck's ring, and commands a ring had no room for.
+    sent: u32 = 0,
+    dropped: u32 = 0,
+    /// Changes of a control the step has no rule for.
+    unruled: u32 = 0,
+    /// Replies in which a byte no row of the map reads changed.
+    uncharted: u32 = 0,
+};
+
+/// What every other thread reaches of this one. Placed once, by whoever starts it.
+pub const Shared = struct {
+    said: rt.Published(Said) = .{},
+    /// The counter the thread's ring wakes on: added to when it is asked to stop.
+    wake: i32,
+
+    pub fn init(self: *Shared) error{NoCounter}!void {
+        self.* = .{ .wake = os.sys.eventfd() orelse return error.NoCounter };
+    }
+
+    pub fn deinit(self: *Shared) void {
+        os.sys.close(self.wake);
+    }
+};
+
+/// The ring's words: a link by its place in the board's table, then these.
+const wake_tag = board.links.count;
+const tick_tag = board.links.count + 1;
+const ring_entries = 16;
+
+comptime {
+    std.debug.assert(ring_entries >= board.links.count + 2);
+}
+
+shared: *Shared,
+decks: [board.decks]Deck,
+thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.control.stack_bytes }),
+links: [board.links.count]Link = undefined,
+decoder: control_map.Decoder = .{},
+state: step.State = .{},
+/// A deck whose tempo found no room in its ring: it is sent the slider's level again.
+owed: [board.decks]bool = @splat(false),
+/// What is still to be asked of the outputs: the power controller's node was not open.
+outputs_owed: ?step.Outputs = null,
+/// Each deck's phase as its report last gave it; null until it has published one.
+phase: [board.decks]?engine.report.Phase = @splat(null),
+sent: u32 = 0,
+dropped: u32 = 0,
+
+/// Make the thread's value, in place. Nothing runs until `start`.
+pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck) void {
+    self.* = .{ .shared = shared, .decks = decks };
+    for (&self.links, board.links.table) |*link, of| link.* = .init(of.id);
+}
+
+pub fn start(self: *Controls) std.Thread.SpawnError!void {
+    try self.thread.start(Controls, self, null, body);
+}
+
+/// Ask the thread to stop and wait for it: the outputs are taken down first, once the
+/// decks have said they are done or the stop's limit has passed.
+pub fn stop(self: *Controls) void {
+    self.thread.askToStop();
+    os.sys.signal(self.shared.wake);
+    self.thread.join();
+}
+
+fn body(self: *Controls, thread: *Thread) Thread.Ended {
+    self.run(thread) catch |e| {
+        log.err("the thread cannot go on ({t}): no control is read from now", .{e});
+        return .failed;
+    };
+    return .requested;
+}
+
+fn run(self: *Controls, thread: *Thread) !void {
+    var io = try linux.IoUring.init(ring_entries, 0);
+    defer io.deinit();
+
+    for (&self.links, board.links.table) |*link, of| {
+        if (!link.open()) log.warn("{s} does not open: its controls are not read until it does", .{of.node});
+    }
+    defer for (&self.links) |*link| link.close();
+    self.publish();
+    thread.inPlace();
+    log.info("started", .{});
+
+    var armed: struct { link: [board.links.count]bool = @splat(false), wake: bool = false, tick: bool = false } = .{};
+    const tick: linux.kernel_timespec = .{ .sec = 0, .nsec = config.control.tick_ms * std.time.ns_per_ms };
+    var stop_by: ?u64 = null;
+    while (true) {
+        if (thread.stopAsked() and stop_by == null) stop_by = os.sys.monotonicNs() + config.control.stop_within_ms * std.time.ns_per_ms;
+        if (stop_by) |by| {
+            const late = os.sys.monotonicNs() >= by;
+            if (self.decksDone() or late) {
+                if (late) log.warn("the decks did not say they were done within {d} ms: the outputs are taken down without it", .{config.control.stop_within_ms});
+                self.apply(step.step(&self.state, .stopped));
+                break;
+            }
+        }
+
+        for (&self.links, 0..) |*link, i| {
+            if (armed.link[i]) continue;
+            const node = link.node orelse continue;
+            _ = try io.poll_add(i, node, linux.POLL.IN);
+            armed.link[i] = true;
+        }
+        if (!armed.wake) {
+            _ = try io.poll_add(wake_tag, self.shared.wake, linux.POLL.IN);
+            armed.wake = true;
+        }
+        if (!armed.tick) {
+            _ = try io.timeout(tick_tag, &tick, 0, 0);
+            armed.tick = true;
+        }
+
+        var cqes: [ring_entries]linux.io_uring_cqe = undefined;
+        const n = try os.uring.wait(&io, &cqes);
+        for (cqes[0..n]) |cqe| {
+            if (cqe.user_data == wake_tag) {
+                armed.wake = false;
+                _ = os.sys.taken(self.shared.wake);
+            } else if (cqe.user_data == tick_tag) {
+                armed.tick = false;
+                self.onTick();
+            } else {
+                armed.link[@intCast(cqe.user_data)] = false;
+                self.read(@intCast(cqe.user_data));
+            }
+        }
+    }
+    self.publish();
+    log.info("stopped", .{});
+}
+
+/// A link's records, to a count a wake: each reply to the decoder, each change to the step.
+fn read(self: *Controls, i: usize) void {
+    const link = &self.links[i];
+    const of = board.links.table[i];
+    var taken: u32 = 0;
+    while (taken < config.control.records_a_wake) : (taken += 1) {
+        switch (link.next()) {
+            .record => |r| switch (r) {
+                .frame => |frame| {
+                    var changes: [control_map.max_changes]control_map.Change = undefined;
+                    for (self.decoder.feed(of.id, frame, &changes)) |change| self.apply(step.step(&self.state, .{ .control = change }));
+                },
+                // whether a device answers is the driver's to say and the links' to count
+                .state => {},
+            },
+            .nothing => return,
+            .gone => {
+                log.warn("{s} has gone: it is opened again when it is back", .{of.node});
+                return;
+            },
+        }
+    }
+}
+
+/// What is looked at on a period: the decks, for the step; what is owed; a link to open again.
+fn onTick(self: *Controls) void {
+    for (&self.links) |*link| {
+        if (!link.isOpen()) _ = link.open();
+    }
+    var in_place = true;
+    for (self.decks, &self.phase) |deck, *phase| {
+        var report: engine.Report = undefined;
+        if (deck.report.read(&report) != null) phase.* = report.phase;
+        if (phase.* == null) in_place = false;
+    }
+    self.apply(step.step(&self.state, .{ .decks = .{ .in_place = in_place, .since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms } }));
+    for (std.enums.values(board.Deck)) |deck| {
+        const d = @backingInt(deck);
+        if (!self.owed[d]) continue;
+        if (self.state.tempo[d]) |level| self.send(deck, .{ .tempo = level });
+    }
+    if (self.outputs_owed) |asked| self.outputs(asked);
+    self.publish();
+}
+
+/// Whether every deck that has ever published has said its last: nothing is waited for
+/// from a deck that never ran.
+fn decksDone(self: *const Controls) bool {
+    for (self.phase) |phase| {
+        const at = phase orelse continue;
+        if (at != .done and at != .failed) return false;
+    }
+    return true;
+}
+
+fn apply(self: *Controls, effects: step.Effects) void {
+    for (effects.slice()) |effect| switch (effect) {
+        .deck => |to| self.send(to.deck, to.command),
+        .outputs => |asked| self.outputs(asked),
+    };
+}
+
+/// A command onto its deck's ring. One it has no room for is counted; a tempo is a level,
+/// and is owed the deck again.
+fn send(self: *Controls, deck: board.Deck, command: engine.Command) void {
+    const d = @backingInt(deck);
+    const pushed = self.decks[d].commands.push(&command);
+    if (pushed) self.sent +%= 1 else self.dropped +%= 1;
+    if (command == .tempo) self.owed[d] = !pushed;
+}
+
+/// The outputs asked of the power controller's link; owed when its node is not open or
+/// the driver refuses.
+fn outputs(self: *Controls, asked: step.Outputs) void {
+    const power = &self.links[@backingInt(board.links.Id.power)];
+    self.outputs_owed = if (power.isOpen() and power.outputs(asked == .up)) null else asked;
+}
+
+fn publish(self: *Controls) void {
+    const said: Said = .{
+        .tempo = self.state.tempo,
+        .outputs = self.state.outputs,
+        .sent = self.sent,
+        .dropped = self.dropped,
+        .unruled = self.state.unruled,
+        .uncharted = self.decoder.uncharted,
+    };
+    self.shared.said.publish(&said);
+}
