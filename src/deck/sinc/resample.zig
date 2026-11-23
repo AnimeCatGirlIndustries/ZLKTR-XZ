@@ -57,11 +57,25 @@ pub fn held(step: Step) Step {
     return std.math.clamp(step, -greatest, greatest);
 }
 
+/// How the kernel is laid for a block: stretched for its step. A walk by one frame either
+/// way that begins on a whole frame stays on whole frames (a loop's ends are whole), and
+/// there the kernel reads the frame alone: the copy a speed of 1 is, made by the kernel's
+/// own zeros and not by a second way.
+fn stretchOf(at: Position, step: Step, loop: ?Loop, frames: u32) kernel.Stretch {
+    if (@abs(step) == position.unit) {
+        if (position.entered(at, step, loop, frames)) |from| {
+            if (Position.of(from).part == 0) return .whole;
+        }
+    }
+    return .of(@abs(step));
+}
+
 /// What a block of `out_frames` reads of a track of `frames`: what `resample` is
 /// to be handed.
 pub fn spans(at: Position, step: Step, loop: ?Loop, frames: u32, out_frames: u32) Spans {
     const s = held(step);
-    return reach.spans(at, s, kernel.Stretch.of(@abs(s)).reach, loop, frames, out_frames);
+    const stretch = stretchOf(at, s, loop, frames);
+    return reach.spans(at, s, stretch.below, stretch.above, loop, frames, out_frames);
 }
 
 /// Fill `out` from `source`, walking a track of `frames` from `at` by `step`, round
@@ -69,7 +83,7 @@ pub fn spans(at: Position, step: Step, loop: ?Loop, frames: u32, out_frames: u32
 /// `out.len`.
 pub fn resample(out: [][2]f32, source: Source, at: Position, step: Step, loop: ?Loop, frames: u32) Result {
     const s = held(step);
-    const stretch = kernel.Stretch.of(@abs(s));
+    const stretch = stretchOf(at, s, loop, frames);
     var walk = position.Walk.begin(at, s, loop, frames);
     var made: u32 = 0;
     for (out) |*frame| {
@@ -81,6 +95,15 @@ pub fn resample(out: [][2]f32, source: Source, at: Position, step: Step, loop: ?
         walk.advance();
     }
     @memset(out[made..], .{ 0, 0 });
+    return .{ .at = Position.of(walk.at), .made = made, .ended = walk.ended };
+}
+
+/// A block that reads nothing: the walk `resample` would make for `out_frames`, and
+/// where it ends. For a block that is to be silence while its position moves.
+pub fn pass(out_frames: u32, at: Position, step: Step, loop: ?Loop, frames: u32) Result {
+    var walk = position.Walk.begin(at, held(step), loop, frames);
+    var made: u32 = 0;
+    while (made < out_frames and !walk.ended) : (made += 1) walk.advance();
     return .{ .at = Position.of(walk.at), .made = made, .ended = walk.ended };
 }
 
@@ -138,6 +161,46 @@ test "a step of 1 from a whole frame gives the track's frames as they are, forwa
     r = try render(&out, &track, .{ .frame = 700 }, -unit, null);
     for (out, 0..) |f, i| try testing.expectEqual(track[700 - i], f);
     try testing.expectEqual(Position{ .frame = 700 - block }, r.at);
+}
+
+test "a step of 1 from a whole frame reads the block's own frames and no other, and gives what the whole kernel gives" {
+    const track = noise(1024, 9);
+    const frames: u32 = track.len;
+    // the spans are the block's own frames, not the reach of sixteen either side
+    try testing.expectEqual(Spans{ .before = .{ .first = 300, .count = block } }, spans(.{ .frame = 300 }, unit, null, frames, block));
+    try testing.expectEqual(Spans{ .before = .{ .first = 700 - (block - 1), .count = block } }, spans(.{ .frame = 700 }, -unit, null, frames, block));
+    // between two frames, and at any other step, the whole reach
+    try testing.expectEqual(@as(u32, block + 31), spans(.{ .frame = 300, .part = 1 }, unit, null, frames, block).before.count);
+    try testing.expectEqual(@as(u32, 32), spans(.{ .frame = 300 }, unit - 1, null, frames, 1).before.count);
+    // the same block from the frames the spans name and from the whole track under the whole kernel
+    const loop: Loop = .{ .in = 320, .out = 400 };
+    for ([_]Step{ unit, -unit }) |step| {
+        var out: [block][2]f32 = undefined;
+        const result = try render(&out, &track, .{ .frame = 350 }, step, loop);
+        var walk = position.Walk.begin(.{ .frame = 350 }, step, loop, frames);
+        for (out) |frame| {
+            const here = Position.of(walk.at);
+            try testing.expectEqual(kernel.frame(&track, here.frame, here.part, .of(@abs(step))), frame);
+            try testing.expectEqual(track[here.frame], frame);
+            walk.advance();
+        }
+        try testing.expectEqual(Position.of(walk.at), result.at);
+    }
+}
+
+test "a block that reads nothing walks as a block that reads would" {
+    const track = noise(3000, 10);
+    const loop: Loop = .{ .in = 2000, .out = 2200 };
+    for ([_]f64{ 1, -1, 0.0004, 2.5, -8 }) |speed| {
+        for ([_]?Loop{ null, loop }) |l| {
+            for ([_]u32{ 0, 5, 2100, 2990 }) |frame| {
+                var out: [block][2]f32 = undefined;
+                const at: Position = .{ .frame = frame, .part = 7 };
+                const read = try render(&out, &track, at, stepOf(speed), l);
+                try testing.expectEqual(read, pass(block, at, stepOf(speed), l, track.len));
+            }
+        }
+    }
 }
 
 test "a held loop plays round: the frame after its last is its first, and in reverse the other way" {

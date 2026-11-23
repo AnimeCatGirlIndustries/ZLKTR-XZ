@@ -77,7 +77,8 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     // for: resampled from 48,000 to 44,100 and stored as 24 bits. Until a page is
     // published the deck is given nothing of it.
     var out: [block][2]f32 = undefined;
-    try testing.expectEqual(@as(u32, 144), render(&a, first, &out, .{ .frame = 0 }, sinc.position.unit, track_frames));
+    // a block at a speed of 1 from a whole frame reads its own frames and no other
+    try testing.expectEqual(@as(u32, block), render(&a, first, &out, .{ .frame = 0 }, sinc.position.unit, track_frames));
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     // the pages it starts in first, as guaranteed; then the rest as spare, the last first:
     // the order a page is made in changes nothing
@@ -128,7 +129,7 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     a.release(0);
     try testing.expectEqual(@as(u32, 16), a.freePages());
     try testing.expectEqual(Small.Held{ .reserved = 0, .guaranteed = 0, .spare = 0 }, a.held(0));
-    try testing.expectEqual(@as(u32, 159), render(&a, first, &out, .{ .frame = 300 }, sinc.position.unit, track_frames));
+    try testing.expectEqual(@as(u32, block), render(&a, first, &out, .{ .frame = 300 }, sinc.position.unit, track_frames));
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
 
     // FREED TO BE GIVEN AGAIN. Another deck loads another track, at the arena's own rate
@@ -154,7 +155,7 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     // first track's handle is given nothing of it: the handle names a load that is over.
     const third: [2 * page_frames][2]i32 = @splat(.{ 3_000_000, 3_000_000 });
     for (0..2) |t| try place(&a, 0, @intCast(t), .spare, &third, convert.rate);
-    try testing.expectEqual(@as(u32, 159), render(&a, first, &out, .{ .frame = 300 }, sinc.position.unit, track_frames));
+    try testing.expectEqual(@as(u32, block), render(&a, first, &out, .{ .frame = 300 }, sinc.position.unit, track_frames));
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try testing.expectEqual(@as(u32, 0), render(&a, a.loaded(0), &out, .{ .frame = 300 }, sinc.position.unit, 2 * page_frames));
     for (out) |frame| try testing.expectEqual([2]f32{ 3_000_000 * sample.scale, 3_000_000 * sample.scale }, frame);
