@@ -88,6 +88,10 @@ narrowed to its area and its case.
 | `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`) |
 | `tools/emu_test.zig`, `tools/initramfs.zig`, `tests/emulator/`, `zbuild/`, `build.zig`, `kernel.lock` | all |
 
+`kernel.lock` moves only to a key the kernel's session has handed over by its own message
+for that key (what it holds, what ran on it, what is unproven): a key can be in the store
+and still be a trial. Another project naming a key is not that hand-over.
+
 A new test binary is a spec in `zbuild/tests.zig` and states its area and its budget; a new directory of
 the tree gets a row here in the change that adds it.
 
