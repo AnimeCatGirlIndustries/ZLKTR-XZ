@@ -2,8 +2,12 @@
 
 A plan, asked for by Colin on 2026-11-22. A proposal: nothing in it is built, and nothing in
 it is decided unless it says who decided it. It was compiled by reading, at zlktr-xz `main`
-`5866994`, xzii `bfd982e7` and zlktr-core `25d9c5d`, and from the coordinator's account of
-each stream on the same day. Nothing was built or run for it.
+`5866994` (brought up to `923e790` for the sinc engine's part A and the conversion at the
+load), xzii `bfd982e7` and zlktr-core `25d9c5d`, and from the coordinator's account of each
+stream on the same day. Nothing was built or run for it. Its surveys of xzii's graphics,
+of xzii's path from a load to the outputs, and of the library across zlktr-core, the desktop
+and xzii were made by reading agents, and the files and lines they give have not each been
+opened again: a session that builds on one checks it first.
 
 Its ids are its own: `F` a finding, `P` a step, `M` a milestone, `Q` a question for Colin.
 `R1` to `R30` are zlktr-core's review (`docs/review.md` there), `S` and `C` the sinc plan's
@@ -36,7 +40,7 @@ another pipeline draws the same primitives.
 | `src/os/`, the thread frame | done (B) | a thread in the default class (the disk's) | the development session, with C |
 | Supervisor | done as PID 1 on the emulator (H) | root images, packaging: nothing can be sent to the unit | the development session |
 | Links and the control surface's input | done (F): records, the control map, touch, a node read and owned | the map's rows for PLAY, CUE, the jog (F2); the thread that reads them | rows: a sitting at the unit; the thread: nobody |
-| Sinc resampler | built, under review (S, part A) | its caller (part B) | the sinc session, with Colin |
+| Sinc resampler | built and merged (S, part A) | its two callers: a deck's block (part B) and the disk's loader, for a file at another rate | the sinc session, with Colin; the loader's with stream C |
 | Timing | the pure part done (E) | nothing: the prototype follows no clock (Q7) | |
 | The engine: a deck's state, play and cue | nothing | all of it | nobody; has waited on Colin's word (Q1) |
 | Audio out | nothing | the kernel's PCM device written a block at a time | nobody |
@@ -54,7 +58,7 @@ another pipeline draws the same primitives.
 | F2 | The control surface is charted for two TEMPO sliders and the browse encoder. PLAY, CUE, the jog's touch, the LOAD buttons and the browse press have no known bytes. The jog's counter is known from the vendor's published source only: its direction, its rest value, its scale and its wrap are unmeasured | `src/deck/links/control_map.zig` (`map`); xzii `docs/boards/xdj-xz/panel-protocol.md`, "Fields with evidence" and its closing notes ("PLAY/CUE and jog touch reach the JLCD boards") | a sitting at the unit, under the stock software with the capture harness, is on the path of M5 and M6. It needs no code of ours and is the one step only Colin can make (P0) |
 | F3 | Nothing in any project can list a library. zlktr-core's schema module (its step 9) is not started and its schema is "draft 1, nothing in code"; the desktop has no SQLite in it; xzii's database layer was never called. What the desktop's `zlktr serve` exports today is a folder of audio files with directory listings | core `docs/plan.md:15`, `docs/spec/schema.sql:1`; desktop `src/app/net/Serve.zig`, `docs/streaming/poc.md` | the library's first form is a decision (Q2) |
 | F4 | zlktr-core has the server's 9P machine and no client's. xzii's `ninep-poc` used a blocking stand-in client with no directory read, and read a remote page synchronously on the disk thread | core `src/ninep/server.zig`, `docs/spec/ninep.md:199`; xzii `ninep-poc:deck/remote/client.zig` | the desktop link needs a piece asked of core first (P18) |
-| F5 | "Streamed into memory" in xzii is a window through a 512 MiB arena of 24,576-byte pages: 2 s at each point, 4 s behind and 8 s ahead of the playhead guaranteed, the rest cached while there is room. With one stereo file a deck and the arena halved between two, a track up to about 25 minutes at 16 bits and 44,100 Hz is whole in memory (176,400 bytes a second into 256 MiB). WAV, AIFF and FLAC only: there is no MP3 decoder and none is chosen | `config.zig:353-359`, `stream/reservation.zig:46-55`, `stream/file.zig:33-51`; the ledger, "Waiting on Colin" | the reader moves as it ran, restructured; the prototype plays no MP3 (Q4) |
+| F5 | "Streamed into memory" in xzii is a window through a 512 MiB arena of 24,576-byte pages: 2 s at each point, 4 s behind and 8 s ahead of the playhead guaranteed, the rest cached while there is room. With one stereo file a deck and the arena halved between two, a track up to about 25 minutes at 16 bits and 44,100 Hz is whole in memory (176,400 bytes a second into 256 MiB). WAV, AIFF and FLAC only: there is no MP3 decoder and none is chosen. Decided since, by Colin, 2026-11-22: a file at another rate is converted to 44,100 Hz once, at the load, by the disk thread with the sinc engine, so the arena holds one rate | `config.zig:353-359`, `stream/reservation.zig:46-55`, `stream/file.zig:33-51`; the ledger, "Waiting on Colin"; [the sinc plan](sinc-plan.md#a-file-at-another-rate-converted-once-on-load) | the reader moves as it ran, restructured; a deck never sees a rate; the prototype plays no MP3 (Q4) |
 | F6 | The engine and the runtime have no owner, and every other part meets in them: the sinc engine's caller, the disk's asker, the links' reader, the screen's source | the coordinator, 2026-11-22 | they are the first assignments this plan asks for |
 | F7 | The draw list is already the primitive layer, and the live program emits five things through it: a filled rectangle, a run of text, a line at a part of a row, a whole-track waveform and a scrolling one. `symbol`, `outline` and `trail` are emitted by nothing | xzii `gfx/DrawList.zig:98-106`; `ui/view.zig:83-208`; `ui/place.zig:90,204,218` (no callers) | the seam is drawn at the list, with those five; the other three wait for their callers |
 | F8 | Four things cross that layer the wrong way. The scene takes its glyph's size from the painter. The painter reads the disk's waveform tables by pointer. A lane's waveform is a fixed 32 texels stretched to whatever width the scene asked for (536 pixels at the widest). What the `line` command looks like is defined by the GPU's sampling | `ui/view.zig:68-69`; `display/Painter.zig:32,97`, `runtime/Ui.zig:121-123`; `Painter.zig:65-68` and the ledger (UI/Interaction); `Painter.zig:207-263` | each is turned round in [the seam](#the-scene-and-the-display) |
@@ -101,8 +105,8 @@ prototype sends.
 ```zig
 /// What a deck's thread is sent. 16 bytes at most, asserted.
 pub const Command = union(enum) {
-    /// A track the disk has made ready: where its audio is, its length and its rate.
-    /// A handle and three numbers, never the track (R22).
+    /// A track the disk has made ready: where its audio is and its length, in the
+    /// arena's frames. A handle and a number, never the track (R22).
     load: Loaded,
     unload,
     press: Button,
@@ -139,7 +143,8 @@ pub const Wheel = union(enum) {
 /// One command applied. Pure: what it returns is the whole of what changed.
 pub fn next(deck: Deck, command: Command) Deck
 
-/// The step this block is made at, from all of it at once.
+/// The step this block is made at, from all of it at once. It is the deck's speed and
+/// nothing else: the arena holds the output's rate.
 pub fn stepOf(playing: *const Playing, tempo_ppm: i32) sinc.Step
 ```
 
@@ -190,7 +195,7 @@ core's first level cache: 32 KiB, which the two deck threads take turns in.
 
 | Data | Today in xzii | Target | Touched |
 |---|---|---|---|
-| A deck's hot part: position, step, the loop in force, transport, wheel, the track's length and rate, the handle of its audio | 448 bytes over four separated stretches (R23) | 64 bytes at most, together, with nothing another thread reads in it | every block |
+| A deck's hot part: position, step, the loop in force, transport, wheel, the track's length, the handle of its audio | 448 bytes over four separated stretches (R23) | 64 bytes at most, together, with nothing another thread reads in it | every block |
 | The cue point and what else is a point | 336 bytes inside the lane | apart, in core's points; read on a press | a press |
 | `engine.Report` | a snapshot of 864 bytes, copied three times a frame (R26) | 64 bytes at most; read in place by the scene | written a block, read a frame |
 | `engine.Command` | 80 to 128 bytes; a load carried 376 more (R22, R26) | 16 bytes; a ring of 64 is 1 KiB | a press |
@@ -208,14 +213,17 @@ the measuring program (P17) is what turns these into readings.
 
 ### What the prototype asks of stream C
 
-Stream C is the development session's, plan first. This is only what the flow needs of it
-and in what order, so that its first pieces are the ones the flow waits for.
+Stream C is the development session's, plan first. What the sinc engine asks of it (C1 to
+C7: the conversion at the load, what is resident, the run of frames in one call, the
+playhead's speed) is the sinc plan's to say and is not said again here:
+[what it asks of stream C](sinc-plan.md#what-it-asks-of-stream-c). This is only the order
+the flow needs C's pieces in, so that the first to be built are the ones the flow waits for.
 
 | | Piece | With |
 |---|---|---|
-| 1 | The arena, reserved and locked at the start; a page as a `packed struct(u32)`; a run of a lane's frames as `f32` in one call, saying what was resident | R27; C3, C4 |
-| 2 | The headers of WAV and AIFF, the file's rate handed on | C1; S7 (decided) |
-| 3 | The reservation and the schedule with their windows as times; the reader on its ring | C2, C6 |
+| 1 | The arena, reserved and locked at the start; a page as a `packed struct(u32)`; the run of a lane's frames the sinc plan asks for | R27; C3, C4 |
+| 2 | The headers of WAV and AIFF; the loader, converting a file at another rate as it fills a page | C1 |
+| 3 | The reservation and the schedule; the reader on its ring | C6 |
 | 4 | The disk's machine: a lane as one union, a load that commits at one point, a job as one union | R11, R3, R17, R2 |
 | 5 | The disk thread on the frame, in the default class | the inventory, stream C |
 | 6 | The stick: found by its device event, checked, mounted under `/run/stick/`, pulled (the deck's audio becomes silence and the lane is gone), ejected at the stop | the inventory, section 7 (what xzii-services relies on) |
@@ -352,7 +360,7 @@ coordinator assigns.
 | P1 | `app/`: the options, the start as a list of steps, the stop, the memory reserved and locked, the stats; `Thread.Spec`'s class as a union | a machine case: started by the supervisor, in place, stopped by SIGTERM with status 0 | |
 | P2 | `audio/output` and the deck thread's body with an empty deck: silence a block at a time, its phase a union, its report published | a machine case: frames counted at the emulator's sound path; an underrun counted and recovered | P1 |
 | P3 | `engine/`: `Command`, `Report`, the unions, `next`, `stepOf` | pure tests: every row of the press table, every case of each union | Q1 |
-| P4 | The block: the fetch, the resample, the conversion, the clips counted (the sinc plan's step 6) | pure tests; a system test with an arena | P3; P6's first piece; the sinc resampler merged |
+| P4 | The block: the fetch, the resample, the conversion, the clips counted (the sinc plan's step 6) | pure tests; a system test with an arena | P3; P6's first piece |
 | P5 | The wheel: `links/jog`, the deck thread reading its link to a bound, the ramp inside a block | pure tests; a machine case with the runner turning the wheel | P0, P4; S2, S6 |
 | P6 | Stream C, pieces 1 to 5 above | its own plan's | the development session's queue |
 | P7 | The stick (piece 6) | a machine case: a stick given, mounted, pulled | P6; the emulator's session (F14) |
@@ -395,12 +403,13 @@ are needed by the machine cases of P1, P2, P7, P12, P14 and P15 only.
 | Q2 | The library's first form. (a) The database: a slice of core's schema module, read on the deck. The schema is a draft, the desktop cannot write one yet, and a stick would be made by a generator. (b) The folders: a row is a directory's entry, read a directory at a time on the stick and over 9P, which is what the desktop serves today; file names, no titles; and against xzii's rule that a deck never reads a drive's directories (65 ms a directory on the unit, though here it is one directory an act and off every hot path) | F3 | (b) behind the page of rows, so that (a) replaces the source and nothing above it. It is a stand-in for the database and is said to be one; which is why it is asked |
 | Q3 | The desktop link in the prototype: unsealed, paired by a code, development only, as `ninep-poc` was; or left until pairing and keying are rethought | the seal is not built and the venue features are parked | the stick first (M3 to M7); the desktop last (M8), unsealed, behind the flag the desktop already has for it |
 | Q4 | A prototype that plays WAV and AIFF, then FLAC, and no MP3 | no decoder exists or is chosen (the ledger) | yes; the decoder's choice is taken up beside it, since most libraries are not PCM |
-| Q5 | Drawing on a thread of its own, so that the controls thread never waits for the GPU | F9: 15.2 ms at the longest, on the unit. xzii's ui-pipeline plan chose one thread | yes. The seam makes it cheap: the draw thread's only inputs are published values |
-| Q6 | When the sitting (P0) is | it gates M5's buttons and all of M6, and needs nothing built | as soon as the harness's owner can stand it up |
+| Q5 | Drawing on a thread of its own, so that the controls thread never waits for the GPU | F9: the hand-over to the GPU took 15.2 ms at the longest in xzii's program on the unit (xzii `docs/components/deck/spec/display.md:394-400`). xzii's ui-pipeline plan chose one thread | yes. The seam makes it cheap: the draw thread's only inputs are published values |
+| Q6 | When the sitting (P0) is | it gates M5's buttons and all of M6, and needs nothing built: the unit's lease, Colin present, and what still runs of xzii's capture harness, which the coordinator is asking of the services session | the first step of all |
 | Q7 | The prototype without the timing thread: no Link, no MIDI clock, nothing followed | its pure part is built and waits for a deck's report | yes; its thread is the first thing after M7 |
 | Q8 | Whether a second display is wanted to prove the seam | one device proves that the layers are apart, not that the primitives suffice for another | not built for the prototype. If wanted, the cheapest real one is the desktop app drawing a deck's list sent to it, which is also a feature |
 
-The sinc plan's S1 to S6 stay with its session.
+The sinc plan's S1 to S6 stay with its session. An answer to a question here is written into
+its row with Colin's words and the date.
 
 ## Suggestions
 
