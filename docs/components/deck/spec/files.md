@@ -213,6 +213,38 @@ thread alone pushes to, the thread's wake after it:
 
 The disk thread loads nothing unasked.
 
+### The loader's pure pieces
+
+Built ahead of the loader that calls them, which is the next piece; nothing in the program
+calls them yet.
+
+`src/deck/files/Window.zig`: what has arrived of a file, for a header's parser to read
+through. A parser is plain code over a source that gives bytes at an offset; the window is
+that source over what the thread holds. A read of bytes it holds is answered; one it does
+not hold fails, and the window says which bytes were wanted (`wanted`, widened so the next
+few reads are answered too, and cut to the file's end). The thread reads those through
+`Files` into the place the window gives (`arrived`) and runs the parser again from its
+start. A window holds a fixed number of bytes in a fixed number of stretches; a header that
+wants more is one this program does not take.
+
+`src/deck/codec/wav.zig`: a WAV's header (`parse`: RIFF/WAVE, the format and the data
+chunks found among at most 32, the plain and the extensible forms; integer PCM, stereo, 16
+or 24 bits; anything else refused by name, each a refusal of zlktr-core's set) giving where
+the audio is, its frames, its rate and its depth; and its frames out of its bytes
+(`unpack`: `[2]i32` at 24-bit scale, a 16-bit sample times 256, silence for a frame the
+bytes do not hold), which is the form the arena takes. Which rates load is the arena's to
+say (`convert.takes`), not the header's.
+
+`src/deck/waveform/overview.zig`: a track's overview, the shape agreed with the screen's
+session. `Overview` is what is published of a lane: the load it is of, how many columns
+from the start are finished (the unbroken run: a column past it may be finished and is not
+said to be), and 1,024 columns of zlktr-core's `Column`, `peak` made here (the largest
+absolute sample of either channel among the column's frames, 0 to 255) and the three bands
+0. `Builder` is the disk thread's: given a page's frames as each page is made, in any
+order, it says when more columns are finished from the start. A column that spans pages is
+finished when each has been seen; a column that covers no frame (a track with fewer frames
+than columns) is silence, and finished.
+
 ## Limits and budgets
 
 The table of flights, the files' table and a `Statx` an op in flight are inside the
@@ -254,6 +286,15 @@ mounted and its volume is clean; a stick already in when the thread starts is me
 way, by its own name, and at the stop is let go with nothing left mounted and the thread
 ended as one asked to; two sticks, one a socket, each its own drive, and pulling one
 leaves the other present.
+
+`files/Window.zig`: a read answered from what is held, and one that is not, with which
+bytes; a read at the file's end short and past it nothing; a header that wants more than
+the window holds. `codec/wav.zig`: a plain file at each depth; chunks before the audio and
+an odd one's padding; the extensible form, and its floating-point sub-format refused; each
+thing not taken by name and as a shared refusal; frames out of bytes at each depth and
+past what the bytes hold. `waveform/overview.zig`: pages in order; out of order; a column
+spanning pages and a last page that is not whole; fewer frames than columns; nothing
+loaded.
 
 System, `tests/system/deck/files_test.zig`, on a real ring against files the test makes in
 a directory of its own, which stands for a drive's root: a file opened with its length,
