@@ -80,17 +80,25 @@ pub fn List(comptime spec: Spec) type {
                 .op = .glyphs,
                 .ink = ink,
                 .cover = cover,
+                .source = 0,
                 .rect = .{ .x = x, .y = y, .w = run.advance, .h = @as(u16, face.ascent) + face.descent },
                 .first = first,
                 .count = run.count,
             });
         }
 
+        /// The whole track of the frame's waveform `source` down `rect`, in `ink` at `cover`.
+        /// One that would draw nothing (no width, no height or no cover) is not kept.
+        pub fn wave(self: *Self, rect: Rect, source: u8, ink: Ink, cover: u8) void {
+            if (rect.w == 0 or rect.h == 0 or cover == 0) return;
+            self.push(.{ .op = .wave_whole, .ink = ink, .cover = cover, .source = source, .rect = rect, .first = 0, .count = 0 });
+        }
+
         /// A rectangle in `ink` at `cover`. One that would draw nothing (no width, no
         /// height or no cover) is not kept.
         pub fn fill(self: *Self, rect: Rect, ink: Ink, cover: u8) void {
             if (rect.w == 0 or rect.h == 0 or cover == 0) return;
-            self.push(.{ .op = .fill, .ink = ink, .cover = cover, .rect = rect, .first = 0, .count = 0 });
+            self.push(.{ .op = .fill, .ink = ink, .cover = cover, .source = 0, .rect = rect, .first = 0, .count = 0 });
         }
 
         /// A line one row tall across `x` to `x + w`, its top edge at `top`: rows from the
@@ -131,7 +139,7 @@ test "commands are kept in the order they were added, each as it was given" {
     list.fill(some, 9, cmd.whole);
     const got = list.items();
     try testing.expectEqual(@as(usize, 2), got.len);
-    try testing.expectEqual(Cmd{ .op = .fill, .ink = 5, .cover = 200, .rect = .{ .x = -3, .y = 7, .w = 100, .h = 2 }, .first = 0, .count = 0 }, got[0]);
+    try testing.expectEqual(Cmd{ .op = .fill, .ink = 5, .cover = 200, .source = 0, .rect = .{ .x = -3, .y = 7, .w = 100, .h = 2 }, .first = 0, .count = 0 }, got[0]);
     try testing.expectEqual(@as(Ink, 9), got[1].ink);
 }
 
@@ -235,7 +243,7 @@ test "a text is one command over its line, its glyphs placed in the list's own s
     const got = list.items();
     try testing.expectEqual(@as(usize, 2), got.len);
     // the line's box: from the pen's start, as wide as the pen moved, as tall as the face's line
-    try testing.expectEqual(Cmd{ .op = .glyphs, .ink = 6, .cover = 250, .rect = .{ .x = 100, .y = 200, .w = 30, .h = 16 }, .first = 0, .count = 2 }, got[0]);
+    try testing.expectEqual(Cmd{ .op = .glyphs, .ink = 6, .cover = 250, .source = 0, .rect = .{ .x = 100, .y = 200, .w = 30, .h = 16 }, .first = 0, .count = 2 }, got[0]);
     // the second run's glyphs follow the first's
     try testing.expectEqual(@as(u16, 2), got[1].first);
     try testing.expectEqual(@as(u16, 3), got[1].count);
@@ -285,4 +293,11 @@ test "a text with no command's room left is dropped, and takes no glyphs' room" 
     list.text(&sample, 0, 0, "A", all, 1, cmd.whole);
     try testing.expectEqual(@as(u32, 1), list.dropped);
     try testing.expectEqual(@as(usize, 0), list.placed().len);
+}
+
+test "a waveform is one command over its rectangle, naming its source" {
+    var list: List(.{ .commands = 4, .glyphs = 8 }) = .empty;
+    list.wave(.{ .x = 660, .y = 56, .w = 20, .h = 424 }, 1, 3, cmd.whole);
+    list.wave(.{ .x = 0, .y = 0, .w = 0, .h = 424 }, 0, 3, cmd.whole);
+    try testing.expectEqualSlices(Cmd, &.{.{ .op = .wave_whole, .ink = 3, .cover = cmd.whole, .source = 1, .rect = .{ .x = 660, .y = 56, .w = 20, .h = 424 }, .first = 0, .count = 0 }}, list.items());
 }

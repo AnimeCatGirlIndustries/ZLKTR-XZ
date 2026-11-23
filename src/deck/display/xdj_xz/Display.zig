@@ -37,6 +37,9 @@ pub const limits: draw_.display.Limits = .{
     .inks = inks_most,
     .page_width = Painter.page_w,
     .page_height = Painter.page_h,
+    .wave_width = Painter.wave_w,
+    .wave_height = Painter.wave_h,
+    .wave_sources = Painter.wave_sources,
 };
 
 comptime {
@@ -63,6 +66,8 @@ gpu: Gpu,
 handles: [buffers]u32,
 target: Stream.Target,
 vertices: []u32,
+/// The atlas's texels, mapped: the face's page, and each frame the waveforms' rows.
+atlas: []u16,
 /// The face whose page the atlas holds: the caller's, and it outlives the display.
 face: *const draw_.Face,
 palette: [inks_most]Colour,
@@ -115,6 +120,7 @@ pub fn open(face: *const draw_.Face, page: draw_.text.Page, palette: []const Col
         .handles = handles,
         .target = target,
         .vertices = vertices,
+        .atlas = atlas,
         .face = face,
         .palette = colours,
         .inks = @intCast(palette.len),
@@ -143,8 +149,8 @@ pub fn fd(self: *const Display) i32 {
 
 /// The first frame: `list` drawn into the first buffer and waited for, then the panel's
 /// mode set on it. Called once, last in the program's start; it waits.
-pub fn show(self: *Display, list: anytype) Error!void {
-    const fence = try self.submit(0, list);
+pub fn show(self: *Display, list: anytype, waves: []const draw_.wave.Whole) Error!void {
+    const fence = try self.submit(0, list, waves);
     defer os.sys.close(fence);
     var fds = [1]linux.pollfd{.{ .fd = fence, .events = linux.POLL.IN, .revents = 0 }};
     const ready = linux.poll(&fds, 1, first_frame_ms);
@@ -156,13 +162,13 @@ pub fn show(self: *Display, list: anytype) Error!void {
 
 /// A frame: `list` drawn and a flip to it asked for. It does not wait. `busy` when the
 /// frame before has not been shown yet: nothing is drawn, and the count says so.
-pub fn draw(self: *Display, list: anytype) Error!draw_.display.Drawn {
+pub fn draw(self: *Display, list: anytype, waves: []const draw_.wave.Whole) Error!draw_.display.Drawn {
     if (self.card.queued != null) {
         self.busy += 1;
         return .busy;
     }
     const index = self.card.drawIndex();
-    const fence = try self.submit(index, list);
+    const fence = try self.submit(index, list, waves);
     defer os.sys.close(fence);
     try self.card.flip(index, fence);
     self.frames += 1;
@@ -181,17 +187,18 @@ pub fn repeated(self: *const Display) u64 {
     return self.card.repeated;
 }
 
-/// `list` painted into the panel's buffer `index`: the draws, then the resolve of the
-/// target into the buffer, submitted. The fence that signals when the core has done it;
+/// `list` painted into the panel's buffer `index`, with the frame's waveforms: the draws,
+/// then the resolve of the target into the buffer, submitted. The fence that signals when the core has done it;
 /// the caller closes it.
-fn submit(self: *Display, index: u8, list: anytype) Error!i32 {
+fn submit(self: *Display, index: u8, list: anytype, waves: []const draw_.wave.Whole) Error!i32 {
     const List = @TypeOf(list.*);
     comptime {
         // a list this display cannot draw whole is a program that does not build
         std.debug.assert(List.commands <= limits.commands and List.glyphs <= limits.glyphs);
     }
     var stream = Stream.init(&self.words, &self.relocs);
-    _ = Painter.paint(list.items(), list.placed(), self.face, self.palette[0..self.inks], self.vertices, &stream, .{
+    std.debug.assert(waves.len <= limits.wave_sources);
+    _ = Painter.paint(list.items(), list.placed(), self.face, self.palette[0..self.inks], waves, self.atlas, self.vertices, &stream, .{
         .target = self.target,
         .vertices = vertices_index,
         .atlas = atlas_index,

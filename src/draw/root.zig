@@ -8,6 +8,7 @@
 //!
 //!   cmd     a draw command: a fill or a run of glyphs, in an ink at a cover
 //!   text    a run of text as placed glyphs, and the face they are of
+//!   wave    a waveform's arithmetic: the columns a row shows, a row's look at a width
 //!   list    a frame's commands, in a store of a fixed size
 //!   display what a target's display is: its limits, and what it says of a frame
 //!   pace    when a frame is drawn: the next when the last was shown
@@ -16,6 +17,7 @@ pub const list = @import("list.zig");
 pub const display = @import("display.zig");
 pub const pace = @import("pace.zig");
 pub const text = @import("text.zig");
+pub const wave = @import("wave.zig");
 
 pub const Cmd = cmd.Cmd;
 pub const Face = text.Face;
@@ -30,4 +32,5 @@ test {
     _ = display;
     _ = pace;
     _ = text;
+    _ = wave;
 }
