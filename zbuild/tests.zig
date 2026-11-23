@@ -123,6 +123,9 @@ pub const specs = [_]Spec{
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
     .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    // the measuring program started as it is run on the unit and held to its whole run: a
+    // binary of its own, since its time is the program's and not a test's
+    .{ .name = "measure-machine", .kind = .machine, .area = .deck, .budget_s = 90, .root = .{ .file = .{ .path = "tests/machine/measure/root.zig", .imports = &.{.os} } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take
     .{ .name = "os-watchdog", .kind = .machine, .area = .os, .budget_s = 10, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },

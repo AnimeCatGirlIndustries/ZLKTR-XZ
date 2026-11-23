@@ -101,9 +101,10 @@ narrowed to its area and its case.
 | `src/probes/` | the areas of what a probe opens: `src/probes/links-chart/` is `links`, `far` |
 | `src/supervisor/` | `supervisor`, `boot`, `root` |
 | `src/deck/main.zig`, `src/deck/app/lifecycle.zig` | `deck`, `supervisor`, `boot`, `root`: the program the supervisor's tests and starts run |
+| `src/measure/` | `deck`: the measuring program, which `tests/machine/measure/` starts whole |
 | `image/`, `zbuild/root.zig`, `tools/root_image.zig` | `root` |
 | `zbuild/stick.zig`, `tools/stick_image.zig` | `drive` |
-| `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`, `tests/machine/drive/` is `drive`) |
+| `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`, `tests/machine/drive/` is `drive`, `tests/machine/measure/` is `deck`) |
 | `tools/emu_test.zig`, `tools/initramfs.zig`, `tests/emulator/`, `zbuild/`, `build.zig`, `kernel.lock` | all |
 
 `kernel.lock` moves only to a key the kernel's session has handed over by its own message

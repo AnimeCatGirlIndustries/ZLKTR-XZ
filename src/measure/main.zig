@@ -23,10 +23,16 @@ const log = std.log.scoped(.measure);
 /// The longest the readings' thread may take to come into place.
 const place_limit_ns = 5 * std.time.ns_per_s;
 
-/// What the readings were made on, said with them.
+/// What the readings were made on, said with them, and whether every one was made.
 const Made = struct {
     memory_locked: bool,
+    whole: bool = false,
 };
+
+/// The program's exit statuses. 0 is every reading made; a reading that could not be made
+/// (the thread not placed, the arena not filled, audio missing, the stack's pattern not
+/// found) is 1, with the line that says which.
+const Exit = enum(u8) { read = 0, not_read = 1 };
 
 pub fn main() u8 {
     var made: Made = .{ .memory_locked = true };
@@ -35,26 +41,26 @@ pub fn main() u8 {
     };
     if (!block.prepare()) {
         log.err("the arena could not be filled", .{});
-        return 1;
+        return @backingInt(Exit.not_read);
     }
     var thread = deck.Thread.init(.{
         .name = "measure",
         .cpu = board.cores.audio,
-        .priority = board.fifo.deck_thread,
+        .class = .{ .fifo = board.fifo.deck_thread },
         .stack_bytes = block.stack_bytes,
     });
     thread.start(Made, &made, null, body) catch |e| {
         log.err("the thread could not be started: {s}", .{@errorName(e)});
-        return 1;
+        return @backingInt(Exit.not_read);
     };
     const placed = thread.awaitInPlace(place_limit_ns);
     thread.join();
     switch (placed) {
-        .in_place => return 0,
+        .in_place => return @backingInt(if (made.whole) Exit.read else Exit.not_read),
         .ended => |fault| log.err("the thread was not placed on core {d} at SCHED_FIFO {d}: {s}", .{ board.cores.audio, board.fifo.deck_thread, @tagName(fault) }),
         .late => log.err("the thread did not come into place", .{}),
     }
-    return 1;
+    return @backingInt(Exit.not_read);
 }
 
 fn body(made: *Made, thread: *deck.Thread) deck.Thread.Ended {
@@ -64,6 +70,6 @@ fn body(made: *Made, thread: *deck.Thread) deck.Thread.Ended {
         board.fifo.deck_thread,
         if (made.memory_locked) "locked" else "NOT locked",
     });
-    block.run();
+    made.whole = block.run();
     return .requested;
 }

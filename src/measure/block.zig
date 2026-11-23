@@ -95,17 +95,22 @@ const cases = [_]Case{
     .{ .name = "a spin down, a step from 1 to rest in the block", .from = unit, .to = 0, .steady = false },
 };
 
-/// Every reading, a line each. On the readings' thread.
-pub fn run() void {
+/// Every reading, a line each. On the readings' thread. False when one could not be made.
+pub fn run() bool {
+    log.info("the audio is noise in an arena of this program's own: the deck's page of {d} frames and its longest track, {d} lanes, {d} pages ({d} KiB), not the deck's {d} MiB", .{
+        page_frames, stems_most, Cache.pages, Cache.memory_bytes / 1024, deck.config.arena.bytes / (1024 * 1024),
+    });
     // the whole stack touched once, before anything is timed
     paint(stack_bytes - 96 * 1024);
     log.info("the thread's stack of {d} bytes touched before the first timed block", .{stack_bytes});
     clock();
+    var whole = true;
     for ([_]usize{ 1, stems_most }) |count| {
-        for (cases) |case| reading(case, count);
+        for (cases) |case| whole = reading(case, count) and whole;
     }
-    stack();
+    whole = stack() and whole;
     conversion();
+    return whole;
 }
 
 /// What the clock's own two reads cost, which every timed block includes.
@@ -121,8 +126,9 @@ fn clock() void {
     log.info("the clock read twice: mean {d} ns, worst {d} ns; in every time below", .{ sum / blocks, worst });
 }
 
-/// One case with `count` stems: `blocks` blocks, each timed alone.
-fn reading(case: Case, count: usize) void {
+/// One case with `count` stems: `blocks` blocks, each timed alone. False when audio was
+/// missing: the times are then not of a block's whole work.
+fn reading(case: Case, count: usize) bool {
     var out: [engine.block_frames][2]f32 = undefined;
     var at: Position = .{ .frame = 2 * page_frames };
     var worst: u64 = 0;
@@ -144,6 +150,7 @@ fn reading(case: Case, count: usize) void {
         mean / 1000,        mean % 1000 / 100,           worst / 1000,
         worst % 1000 / 100, block_ns / 1000,             missing,
     });
+    return missing == 0;
 }
 
 /// The bytes of stack the readings look into for one call's use.
@@ -184,8 +191,8 @@ noinline fn used() ?usize {
 const slack = 4096;
 
 /// The stack one block uses, at the greatest step with every stem: its two spans at their
-/// longest.
-fn stack() void {
+/// longest. False when it could not be read.
+fn stack() bool {
     var out: [engine.block_frames][2]f32 = undefined;
     paint(looked);
     const made = engine.make(Cache, &cache, &out, &stems, 0, .{ .frame = 2 * page_frames, .part = 1 }, 8 * unit, 8 * unit, round, track_frames);
@@ -194,6 +201,7 @@ fn stack() void {
     if (bytes) |n| {
         log.info("block, the stack one call uses at the greatest step with {d} stems: {d} bytes, to within 512; {d} looked at", .{ stems_most, n, looked });
     } else log.info("block, the stack one call uses: not read, the pattern was not found", .{});
+    return bytes != null;
 }
 
 /// The file's frames a page converted from 48,000 Hz needs, and the page.

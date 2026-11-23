@@ -88,6 +88,21 @@ pub fn linksChart(b: *std.Build, module: *std.Build.Module) *std.Build.Step.Comp
     });
 }
 
+/// The measuring program (src/measure/), made from the deck's library as the deck program
+/// is: what the deck's hot paths cost, read by hand on the unit. For the deck alone, with
+/// the deck's mode and its symbols: a reading is of the code the deck program runs.
+pub fn measure(b: *std.Build, library: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Step.Compile {
+    return b.addExecutable(.{
+        .name = "measure",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/measure/main.zig"),
+            .target = library.resolved_target,
+            .optimize = library.optimize,
+            .imports = &.{ .{ .name = "deck", .module = library }, .{ .name = "os", .module = os_module }, .{ .name = "board", .module = board_module } },
+        }),
+    });
+}
+
 /// What a machine test asks of the emulator's runner (tests/emulator/far.zig), over the
 /// kernel's calls and the board's numbers, for the target the tests are built for.
 pub fn far(b: *std.Build, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Module {
