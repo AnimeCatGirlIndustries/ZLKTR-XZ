@@ -12,20 +12,33 @@ const testing = std.testing;
 const program = "/fixtures/measure";
 
 /// The longest the program may run here, and how often it is looked for.
-const limit_ns = 80 * std.time.ns_per_s;
+const limit_ns = 12 * std.time.ns_per_s;
 const look_ns = 20 * std.time.ns_per_ms;
 
-test "the measuring program runs whole on the deck's build: its thread placed, every reading made, status 0" {
-    const argv = [_:null]?[*:0]const u8{program};
+/// The program run with these arguments, and how it ended; null when it was still running
+/// at the limit, and was ended.
+fn ran(argv: [*:null]const ?[*:0]const u8) ?os.process.Ended.How {
     const envp = [_:null]?[*:0]const u8{};
-    const pid = os.process.spawn(program, &argv, &envp).?;
+    const pid = os.process.spawn(program, argv, &envp).?;
     const began = os.sys.monotonicNs();
-    const ended = while (os.sys.monotonicNs() - began < limit_ns) {
+    while (os.sys.monotonicNs() - began < limit_ns) {
         if (os.process.reap()) |child| {
-            if (child.pid == pid) break child;
+            if (child.pid == pid) return child.how;
         }
         os.sys.sleepNs(look_ns);
-    } else null;
-    if (ended == null) _ = os.process.signal(pid, .KILL);
-    try testing.expectEqual(os.process.Ended.How{ .exited = 0 }, ended.?.how);
+    }
+    _ = os.process.signal(pid, .KILL);
+    return null;
+}
+
+test "the measuring program runs whole on the deck's build: its thread placed, every reading made, status 0" {
+    // the blocks a reading are whoever runs it's to say: 2,000 and more at the unit; few
+    // here, where a time means nothing and every second is the emulator's
+    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 0 }), ran(&[_:null]?[*:0]const u8{ program, "40" }));
+}
+
+test "not told how many blocks to read, it says how it is run and ends with status 2" {
+    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 2 }), ran(&[_:null]?[*:0]const u8{program}));
+    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 2 }), ran(&[_:null]?[*:0]const u8{ program, "0" }));
+    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 2 }), ran(&[_:null]?[*:0]const u8{ program, "many" }));
 }

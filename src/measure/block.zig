@@ -40,11 +40,8 @@ const track_frames = track_pages * page_frames;
 /// a block at any step has its audio.
 const round: sinc.position.Loop = .{ .in = page_frames, .out = track_frames - page_frames };
 
-/// Blocks a case, each timed alone.
-const blocks = 2000;
-
 /// A block's length, in nanoseconds: what a reading is against.
-const block_ns: u64 = @as(u64, engine.block_frames) * std.time.ns_per_s / deck.config.arena.rate;
+pub const block_ns: u64 = @as(u64, engine.block_frames) * std.time.ns_per_s / deck.config.arena.rate;
 
 var memory: [Cache.memory_bytes]u8 align(4096) = undefined;
 var cache: Cache = undefined;
@@ -95,26 +92,28 @@ const cases = [_]Case{
     .{ .name = "a spin down, a step from 1 to rest in the block", .from = unit, .to = 0, .steady = false },
 };
 
-/// Every reading, a line each. On the readings' thread. False when one could not be made.
-pub fn run() bool {
+/// Every reading, a line each, each over `blocks` blocks timed alone. On the readings'
+/// thread. False when one could not be made.
+pub fn run(blocks: u32) bool {
     log.info("the audio is noise in an arena of this program's own: the deck's page of {d} frames and its longest track, {d} lanes, {d} pages ({d} KiB), not the deck's {d} MiB", .{
         page_frames, stems_most, Cache.pages, Cache.memory_bytes / 1024, deck.config.arena.bytes / (1024 * 1024),
     });
     // the whole stack touched once, before anything is timed
     paint(stack_bytes - 96 * 1024);
     log.info("the thread's stack of {d} bytes touched before the first timed block", .{stack_bytes});
-    clock();
+    clock(blocks);
     var whole = true;
     for ([_]usize{ 1, stems_most }) |count| {
-        for (cases) |case| whole = reading(case, count) and whole;
+        for (cases) |case| whole = reading(case, count, blocks) and whole;
     }
     whole = stack() and whole;
-    conversion();
+    // a page is 32 blocks: about as much audio converted as each reading plays
+    conversion(@max(1, blocks / (page_frames / engine.block_frames)));
     return whole;
 }
 
 /// What the clock's own two reads cost, which every timed block includes.
-fn clock() void {
+fn clock(blocks: u32) void {
     var worst: u64 = 0;
     var sum: u64 = 0;
     for (0..blocks) |_| {
@@ -126,9 +125,9 @@ fn clock() void {
     log.info("the clock read twice: mean {d} ns, worst {d} ns; in every time below", .{ sum / blocks, worst });
 }
 
-/// One case with `count` stems: `blocks` blocks, each timed alone. False when audio was
+/// One case with `count` stems: every block timed alone. False when audio was
 /// missing: the times are then not of a block's whole work.
-fn reading(case: Case, count: usize) bool {
+fn reading(case: Case, count: usize, blocks: u32) bool {
     var out: [engine.block_frames][2]f32 = undefined;
     var at: Position = .{ .frame = 2 * page_frames };
     var worst: u64 = 0;
@@ -210,8 +209,7 @@ var made_page: [Cache.page_bytes]u8 = undefined;
 
 /// A page of the arena made from a file at 48,000 Hz: the disk thread's work, read here on
 /// the audio core at its class, so it is the kernel's cost and not that thread's place.
-fn conversion() void {
-    const pages = 50;
+fn conversion(pages: u32) void {
     const file_rate = 48_000;
     const file_frames = 10_000_000;
     var prng = std.Random.DefaultPrng.init(2);
@@ -221,7 +219,7 @@ fn conversion() void {
     var sum: u64 = 0;
     var clipped: u64 = 0;
     for (0..pages) |index| {
-        const track_page: u32 = @intCast(10 + index);
+        const track_page: u32 = @intCast(10 + index % 1000);
         const named = arena.convert.needs(Cache, track_page, file_rate, file_frames);
         const before = os.sys.monotonicNs();
         const made = arena.convert.make(Cache, &made_page, file[0..named.count], track_page, file_rate, file_frames);
