@@ -1295,10 +1295,16 @@ const Sound = struct {
     const Take = struct {
         link: u1,
         heard: std.ArrayList(Heard) = .empty,
+        /// The far end's frame the take began at: what it numbered before, still on its way
+        /// here when the take was asked for, is not the take's.
+        from: u64,
         /// The far end's frame the take ended at, once it has.
         until: ?u64 = null,
         is: ?Expect = null,
     };
+
+    /// The question that asks the far end where its one clock is.
+    const frames_now = "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/sound\",\"property\":\"frames\"}}";
 
     const record_bytes = 20;
     /// The model's kinds this program reads: a frame the SoC sent, and records dropped
@@ -1337,6 +1343,7 @@ const Sound = struct {
             if (kind == kind_dropped) s.dropped += left;
             if (kind != kind_sent or link > 1) continue;
             const take = &s.takes.items[s.current[link] orelse continue];
+            if (frame < take.from) continue;
             if (take.until) |until| if (frame > until) continue;
             take.heard.append(std.heap.smp_allocator, .{ .frame = frame, .left = signed24(left), .right = signed24(right), .whole = flags & 0b11 == 0 }) catch {};
         }
@@ -1353,16 +1360,18 @@ const Sound = struct {
                     if (try Qmp.tell(arena, io, monitor, "{\"execute\":\"qom-set\",\"arguments\":{\"path\":\"/machine/sound\",\"property\":\"capture\",\"value\":true}}")) |why| return why;
                     s.capturing = true;
                 }
+                // where the far end's clock is now: the take is what it numbers from here
+                const from = try Qmp.ask(arena, io, monitor, u64, frames_now);
                 s.lock.lockUncancelable(s.io);
                 defer s.lock.unlock(s.io);
-                try s.takes.append(std.heap.smp_allocator, .{ .link = link });
+                try s.takes.append(std.heap.smp_allocator, .{ .link = link, .from = from });
                 s.current[link] = s.takes.items.len - 1;
                 s.taking[link] = true;
             },
             .is => |expect| {
                 if (!s.taking[link]) return "no take of that link is begun";
                 // where the far end's clock is now: what it numbered after is not the take's
-                const now = try Qmp.ask(arena, io, monitor, u64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/sound\",\"property\":\"frames\"}}");
+                const now = try Qmp.ask(arena, io, monitor, u64, frames_now);
                 s.lock.lockUncancelable(s.io);
                 defer s.lock.unlock(s.io);
                 const take = &s.takes.items[s.current[link].?];

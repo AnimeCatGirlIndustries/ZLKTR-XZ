@@ -3,4 +3,5 @@
 //! line a file.
 test {
     _ = @import("output_test.zig");
+    _ = @import("thread_test.zig");
 }

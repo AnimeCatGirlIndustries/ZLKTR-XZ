@@ -111,6 +111,10 @@ pub const deck = struct {
     /// 2 ms, so a slider gives two tempos a block.
     pub const command_ring = 64;
 
+    /// A choice: the commands a deck's thread takes in a turn; the rest wait a block.
+    /// A turn's work has a bound, and four turns empty the ring.
+    pub const commands_a_turn = 16;
+
     /// A choice: the greatest tempo either way, in parts a million of the track's own
     /// speed. A tempo is held to it before it is made a step, so that arithmetic has a
     /// bound whatever was sent; at it a deck is stopped, or at twice its speed. The TEMPO
@@ -195,6 +199,31 @@ pub const audio = struct {
     /// this program: xzii's two held for minutes with four lanes and underran with eight
     /// (docs/components/deck/notes/deck-thread-plan.md, DQ3 and DM3).
     pub const periods = 2;
+
+    /// A choice: the blocks a deck fades over when the program is told to stop, 100 ms:
+    /// the one fade there is. xzii's (deck/runtime/DeckThread.zig:235 there).
+    pub const fade_blocks = 35;
+
+    /// A choice: how long a deck's thread waits, with a stream the card's driver has
+    /// suspended, before it prepares the device again, in milliseconds. The driver
+    /// suspends a stream that ended no period for eight of them, 23 ms: a link whose
+    /// clock is away, and on the emulator a machine that stood still as long, which is
+    /// over by the time the thread runs again. So the wait is short: about the driver's
+    /// own. xzii waited a second, and played again within half a second of a clock's
+    /// return on the unit (its audio spec); a first value.
+    pub const retry_ms = 20;
+
+    /// A choice: what a deck's turn may take, from its thread's wake to its report
+    /// published, in microseconds: a turn over it is counted. Both decks' turns fall in
+    /// one period of 2,902 us on one core, so two at this are 2,000 us and leave 900 for
+    /// their wakes. A first value: nothing of this program's is timed on the unit yet
+    /// (docs/components/deck/notes/deck-thread-plan.md, The budget and DM1).
+    pub const turn_budget_us = 1000;
+
+    /// A deck thread's stack: xzii's (deck/config.zig:348 there). A block's working
+    /// memory is 28 KiB of it (src/deck/engine/block.zig); the rest is to be held against
+    /// the high-water mark measured on the unit.
+    pub const stack_bytes = 256 * 1024;
 };
 
 /// The audio arena, the deck's cache of audio (src/deck/arena/).

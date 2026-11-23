@@ -75,9 +75,21 @@ comptime {
     std.debug.assert(@sizeOf(Report) <= 96);
 }
 
-/// The report of a deck after a block.
-pub fn of(rendered: *const deck.Rendered, device: Device) Report {
-    const loaded: ?deck.Playing = switch (rendered.deck.track) {
+/// What the deck's last block was, for its report: nothing, after a turn that made none.
+pub const Last = struct {
+    /// The step the block was made at, as it was held.
+    step: Step = 0,
+    /// A bit a stem that missed frames in it.
+    starved: u8 = 0,
+
+    pub fn of(rendered: *const deck.Rendered) Last {
+        return .{ .step = rendered.step, .starved = rendered.made.starved };
+    }
+};
+
+/// The report of a deck as it stands after a turn.
+pub fn of(d: *const deck.Deck, last: Last, device: Device) Report {
+    const loaded: ?deck.Playing = switch (d.track) {
         .empty => null,
         .loaded => |playing| playing,
     };
@@ -85,12 +97,12 @@ pub fn of(rendered: *const deck.Rendered, device: Device) Report {
         .clock = device.clock,
         .written = device.written,
         .at = if (loaded) |playing| playing.at else .{ .frame = 0 },
-        .step = rendered.step,
+        .step = last.step,
         .of = if (loaded) |playing| playing.stems[0].of else null,
         .frames = if (loaded) |playing| playing.frames else 0,
-        .tempo = rendered.deck.tempo,
+        .tempo = d.tempo,
         .transport = if (loaded) |playing| playing.transport else .stopped,
-        .starved = rendered.made.starved,
+        .starved = last.starved,
         .phase = device.phase,
     };
 }
@@ -116,6 +128,19 @@ pub const Counts = struct {
     /// Blocks that asked the arena for frames that were not resident, and those frames.
     starved: u32 = 0,
     missing: u32 = 0,
+    /// Samples beyond full scale, held to it where a block became the device's words.
+    clipped: u32 = 0,
+    /// The device's buffer ran empty, and it was prepared over.
+    underruns: u32 = 0,
+    /// The card's driver suspended the stream: a link with no clock, or a machine that
+    /// stood still.
+    suspensions: u32 = 0,
+    /// Blocks the device had no room for whole, and that were lost.
+    no_room: u32 = 0,
+    /// Turns that took longer than `config.audio.turn_budget_us`, from the thread's wake to
+    /// its report published; and the longest, in microseconds.
+    over_budget: u32 = 0,
+    turn_us_most: u32 = 0,
 
     /// A cut a command made.
     pub fn cut(self: *Counts, made: deck.Cut) void {
@@ -161,7 +186,7 @@ test "an empty deck's report: no load, no length, stopped, its tempo and the dev
     a.init(&memory);
     var out: [block.block_frames][2]f32 = undefined;
     const r = deck.render(Small, &a, &out, .{ .tempo = -40_000 });
-    const report = of(&r, said);
+    const report = of(&r.deck, .of(&r), said);
     try testing.expectEqual(@as(?Loaded, null), report.of);
     try testing.expectEqual(@as(u32, 0), report.frames);
     try testing.expectEqual(Position{ .frame = 0 }, report.at);
@@ -185,7 +210,7 @@ test "a playing deck's report: its load, its length, where its next block starts
     d = deck.next(d, .{ .press = .play }).deck;
     var out: [block.block_frames][2]f32 = undefined;
     const r = deck.render(Small, &a, &out, d);
-    const report = of(&r, said);
+    const report = of(&r.deck, .of(&r), said);
     try testing.expectEqual(@as(?Loaded, a.loaded(0)), report.of);
     try testing.expectEqual(@as(u32, 3000), report.frames);
     try testing.expectEqual(deck.stepOf(100_000), report.step);
@@ -196,7 +221,7 @@ test "a playing deck's report: its load, its length, where its next block starts
     try testing.expectEqual(@as(u8, 0), report.starved);
     // stopped: the step is 0, the tempo still the deck's, the playhead kept
     const paused = deck.render(Small, &a, &out, deck.next(r.deck, .{ .press = .play }).deck);
-    const stopped = of(&paused, said);
+    const stopped = of(&paused.deck, .of(&paused), said);
     try testing.expectEqual(@as(Step, 0), stopped.step);
     try testing.expectEqual(@as(i32, 100_000), stopped.tempo);
     try testing.expectEqual(report.at, stopped.at);
@@ -216,7 +241,7 @@ test "a deck that missed frames says which stem; the counts take each cut by its
     // the first block: 128 frames asked and none there
     const first = deck.render(Small, &a, &out, d);
     counts.rendered(&first);
-    try testing.expectEqual(@as(u8, 1), of(&first, said).starved);
+    try testing.expectEqual(@as(u8, 1), of(&first.deck, .of(&first), said).starved);
     // the second runs off the track's end, 72 frames in
     const second = deck.render(Small, &a, &out, first.deck);
     counts.rendered(&second);
