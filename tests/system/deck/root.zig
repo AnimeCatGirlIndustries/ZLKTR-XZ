@@ -4,5 +4,6 @@ test {
     _ = @import("lifecycle_test.zig");
     _ = @import("links_reader_test.zig");
     _ = @import("arena_test.zig");
+    _ = @import("controls_test.zig");
     _ = @import("files_test.zig");
 }

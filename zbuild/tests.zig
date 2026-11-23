@@ -117,7 +117,7 @@ pub const specs = [_]Spec{
     // the charting probe's lines (src/probes/links-chart/): of the links' area, whose replies it says
     .{ .name = "links-chart", .kind = .pure, .area = .links, .budget_s = 2, .root = .{ .module = .links_chart } },
     .{ .name = "os-system", .kind = .system, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
-    .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 6, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .deck } } } },
+    .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 6, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .deck } } } },
     .{ .name = "os-machine", .kind = .machine, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
     .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 8, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
     .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },

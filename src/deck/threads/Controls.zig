@@ -5,9 +5,11 @@
 //! What decides is `control/step.zig`, one pure function; this file feeds it each input and
 //! carries out each effect. A link's reply goes to the control map's decoder, each change
 //! it tells to the step, and each command the step names onto that deck's ring, of which
-//! this thread is the one producer. On the tick it looks at the decks' reports for the
-//! step's sake, sends again a tempo a ring had no room for, and opens again a link whose
-//! node went.
+//! this thread is the one producer; a load it names is asked of the disk thread, on that
+//! thread's ring, of which this thread is the one sender too. On the tick it reads each
+//! deck's lane as the disk thread published it and the decks' reports, for the step's
+//! sake, sends again a tempo a ring had no room for, and opens again a link whose node
+//! went.
 //!
 //! It owns all five links, as xzii's program did: each is opened once, with its idle frame
 //! written at the open, and a link's node takes one reader. A link another thread is to
@@ -22,6 +24,7 @@ const rt = @import("zlktr_core").rt;
 const config = @import("../config.zig");
 const Thread = @import("../app/Thread.zig");
 const engine = @import("../engine/root.zig");
+const loader = @import("../disk/root.zig");
 const control_links = @import("../links/root.zig");
 const step = @import("../control/step.zig");
 
@@ -42,6 +45,17 @@ pub const Deck = struct {
     report: *rt.Published(engine.Report),
 };
 
+/// What the thread is handed of the disk thread: the ring its requests go on and the
+/// counter that wakes it, and each lane's state as it publishes it.
+pub const Disk = struct {
+    requests: *loader.request.Ring,
+    wake: i32,
+    lanes: *[lane_count]rt.Published(loader.lane.Said),
+
+    /// The arena's lanes: a stem of a deck each.
+    pub const lane_count = board.decks * config.deck.stems;
+};
+
 /// What the thread says of itself, published at each tick.
 pub const Said = struct {
     /// Each deck's tempo as its slider last gave it; null until the slider has been read.
@@ -51,6 +65,9 @@ pub const Said = struct {
     /// Commands put on a deck's ring, and commands a ring had no room for.
     sent: u32 = 0,
     dropped: u32 = 0,
+    /// Requests put on the disk thread's ring, and requests it had no room for.
+    asked: u32 = 0,
+    refused: u32 = 0,
     /// Changes of a control the step has no rule for.
     unruled: u32 = 0,
     /// Replies in which a byte no row of the map reads changed.
@@ -83,6 +100,7 @@ comptime {
 
 shared: *Shared,
 decks: [board.decks]Deck,
+disk: Disk,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.control.stack_bytes }),
 links: [board.links.count]Link = undefined,
 decoder: control_map.Decoder = .{},
@@ -95,10 +113,12 @@ outputs_owed: ?step.Outputs = null,
 phase: [board.decks]?engine.report.Phase = @splat(null),
 sent: u32 = 0,
 dropped: u32 = 0,
+asked: u32 = 0,
+refused: u32 = 0,
 
 /// Make the thread's value, in place. Nothing runs until `start`.
-pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck) void {
-    self.* = .{ .shared = shared, .decks = decks };
+pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk) void {
+    self.* = .{ .shared = shared, .decks = decks, .disk = of_disk };
     for (&self.links, board.links.table) |*link, of| link.* = .init(of.id);
 }
 
@@ -143,7 +163,7 @@ fn run(self: *Controls, thread: *Thread) !void {
             const late = os.sys.monotonicNs() >= by;
             if (self.decksDone() or late) {
                 if (late) log.warn("the decks did not say they were done within {d} ms: the outputs are taken down without it", .{config.control.stop_within_ms});
-                self.apply(step.step(&self.state, .stopped));
+                self.feed(.stopped);
                 break;
             }
         }
@@ -192,7 +212,7 @@ fn read(self: *Controls, i: usize) void {
             .record => |r| switch (r) {
                 .frame => |frame| {
                     var changes: [control_map.max_changes]control_map.Change = undefined;
-                    for (self.decoder.feed(of.id, frame, &changes)) |change| self.apply(step.step(&self.state, .{ .control = change }));
+                    for (self.decoder.feed(of.id, frame, &changes)) |change| self.feed(.{ .control = change });
                 },
                 // whether a device answers is the driver's to say and the links' to count
                 .state => {},
@@ -206,10 +226,29 @@ fn read(self: *Controls, i: usize) void {
     }
 }
 
-/// What is looked at on a period: the decks, for the step; what is owed; a link to open again.
+/// One input to the step, and what it says carried out: the one way anything this thread
+/// reads becomes something done.
+pub fn feed(self: *Controls, input: step.Input) void {
+    self.apply(step.step(&self.state, input));
+}
+
+/// What is looked at on a period: a link to open again; each deck's lane and the decks'
+/// reports, for the step; what is owed.
 fn onTick(self: *Controls) void {
     for (&self.links) |*link| {
         if (!link.isOpen()) _ = link.open();
+    }
+    self.look();
+    self.publish();
+}
+
+/// Each deck's lane as the disk thread last published it, and the decks as their reports
+/// say, each fed to the step; then what is owed a deck or the outputs.
+pub fn look(self: *Controls) void {
+    for (std.enums.values(board.Deck)) |deck| {
+        var said: loader.lane.Said = undefined;
+        // a state that cannot be read whole this time is no news until the next
+        if (self.disk.lanes[loader.lane.of(deck, 0)].read(&said) != null) self.feed(.{ .lane = .{ .deck = deck, .said = said } });
     }
     var in_place = true;
     for (self.decks, &self.phase) |deck, *phase| {
@@ -217,14 +256,13 @@ fn onTick(self: *Controls) void {
         if (deck.report.read(&report) != null) phase.* = report.phase;
         if (phase.* == null) in_place = false;
     }
-    self.apply(step.step(&self.state, .{ .decks = .{ .in_place = in_place, .since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms } }));
+    self.feed(.{ .decks = .{ .in_place = in_place, .since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
     for (std.enums.values(board.Deck)) |deck| {
         const d = @backingInt(deck);
         if (!self.owed[d]) continue;
         if (self.state.tempo[d]) |level| self.send(deck, .{ .tempo = level });
     }
-    if (self.outputs_owed) |asked| self.outputs(asked);
-    self.publish();
+    if (self.outputs_owed) |owed| self.outputs(owed);
 }
 
 /// Whether every deck that has ever published has said its last: nothing is waited for
@@ -240,7 +278,8 @@ fn decksDone(self: *const Controls) bool {
 fn apply(self: *Controls, effects: step.Effects) void {
     for (effects.slice()) |effect| switch (effect) {
         .deck => |to| self.send(to.deck, to.command),
-        .outputs => |asked| self.outputs(asked),
+        .disk => |request| self.ask(request),
+        .outputs => |up_or_down| self.outputs(up_or_down),
     };
 }
 
@@ -253,11 +292,20 @@ fn send(self: *Controls, deck: board.Deck, command: engine.Command) void {
     if (command == .tempo) self.owed[d] = !pushed;
 }
 
+/// A request onto the disk thread's ring, and the thread woken. One the ring has no room
+/// for is counted: the press that asked it is lost, and LOAD is pressed again.
+fn ask(self: *Controls, request: loader.Request) void {
+    if (self.disk.requests.push(&request)) {
+        self.asked +%= 1;
+        os.sys.signal(self.disk.wake);
+    } else self.refused +%= 1;
+}
+
 /// The outputs asked of the power controller's link; owed when its node is not open or
 /// the driver refuses.
-fn outputs(self: *Controls, asked: step.Outputs) void {
+fn outputs(self: *Controls, up_or_down: step.Outputs) void {
     const power = &self.links[@backingInt(board.links.Id.power)];
-    self.outputs_owed = if (power.isOpen() and power.outputs(asked == .up)) null else asked;
+    self.outputs_owed = if (power.isOpen() and power.outputs(up_or_down == .up)) null else up_or_down;
 }
 
 fn publish(self: *Controls) void {
@@ -266,6 +314,8 @@ fn publish(self: *Controls) void {
         .outputs = self.state.outputs,
         .sent = self.sent,
         .dropped = self.dropped,
+        .asked = self.asked,
+        .refused = self.refused,
         .unruled = self.state.unruled,
         .uncharted = self.decoder.uncharted,
     };
