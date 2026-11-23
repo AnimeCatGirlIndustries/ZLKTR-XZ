@@ -265,8 +265,8 @@ Each is a branch handed to the coordinator with what ran.
 | B1 | `arena.zig`: the tables and the pool, a page's life, a deck's read of one page | the pool's tests, the page's life, the read against the writer; two threads | **built**: [spec/arena.md](../spec/arena.md) |
 | B2 | `read.zig`: a run of a lane's frames across pages as `f32`; the walk of residency; `config.arena` and the deck's arena at its sizes | the run's tests | **built** |
 | B3 | `sample.zig`: the page's format, 24 bits: frames into a page, a page's frames out as `f32` | pure tests | **built** |
-| B4 | `convert.zig`: a page from a file at another rate | the conversion's tests | B3; with the sinc session, whose plan's step 7 this is |
-| B5 | The track's life as one test; the spec, `spec/arena.md` | the test | B2, B4 |
+| B4 | `convert.zig`: which of a file's frames a page needs, and the page made from them, converted where the rate differs | the conversion's tests | **built**: the place of a page's first frame is the sinc plan's rule (whole-number division from the frame's own number), taken from its plan and spec, its session being away |
+| B5 | The track's life as one test; the spec, `spec/arena.md` | the test | **built**: `src/deck/arena/life.zig` |
 
 What follows, not this plan's: what a track reserves, the order of reading and the reader
 (they call the arena), then the disk's machine and thread, the stick, the decoders'

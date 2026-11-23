@@ -23,15 +23,21 @@ pub fn framesIn(bytes: usize) usize {
     return bytes / frame_bytes;
 }
 
-/// Fill a page with `frames` from its start, each sample within 24 bits, and silence after
-/// them: a page past its file's end is the frames the file has and then nothing.
-pub fn store(page: []u8, frames: []const [2]i32) void {
-    std.debug.assert(frames.len <= framesIn(page.len));
-    for (frames, 0..) |frame, i| {
+/// Put `frames` in a page from its frame `first`, each sample within 24 bits. The rest of
+/// the page is left as it is.
+pub fn put(page: []u8, first: usize, frames: []const [2]i32) void {
+    std.debug.assert(first + frames.len <= framesIn(page.len));
+    for (frames, first..) |frame, i| {
         const at = page[i * frame_bytes ..][0..frame_bytes];
         std.mem.writeInt(i24, at[0..sample_bytes], @intCast(frame[0]), .little);
         std.mem.writeInt(i24, at[sample_bytes..frame_bytes], @intCast(frame[1]), .little);
     }
+}
+
+/// Fill a page with `frames` from its start and silence after them: a page past its
+/// file's end is the frames the file has and then nothing.
+pub fn store(page: []u8, frames: []const [2]i32) void {
+    put(page, 0, frames);
     @memset(page[frames.len * frame_bytes ..], 0);
 }
 
@@ -106,6 +112,18 @@ test "a page given fewer frames than it holds is those frames and then silence" 
     store(&page, &.{});
     load(&out, &page, 0);
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
+}
+
+test "frames put in the middle of a page leave the frames either side as they were" {
+    var page: [4 * frame_bytes]u8 = undefined;
+    store(&page, &.{ .{ 1, 1 }, .{ 2, 2 }, .{ 3, 3 }, .{ 4, 4 } });
+    put(&page, 1, &.{ .{ 20, -20 }, .{ 30, -30 } });
+    var out: [4][2]f32 = undefined;
+    load(&out, &page, 0);
+    try testing.expectEqual([2]f32{ 1 * scale, 1 * scale }, out[0]);
+    try testing.expectEqual([2]f32{ 20 * scale, -20 * scale }, out[1]);
+    try testing.expectEqual([2]f32{ 30 * scale, -30 * scale }, out[2]);
+    try testing.expectEqual([2]f32{ 4 * scale, 4 * scale }, out[3]);
 }
 
 test "frames are read from any place in a page: the ones asked for and no others" {

@@ -5,10 +5,11 @@
 The deck's cache of audio: one pool of pages shared by every lane of both decks. The disk
 thread fills it; each deck thread reads it without waiting. This file specifies what is
 built, under `src/deck/arena/`: the pool, a page's life in it and a deck's read of one page
-(`arena.zig`); the format of a page (`sample.zig`); and a deck's read of a run of frames
-(`read.zig`). Nothing in the program calls it yet. How a page is made from a file at
-another rate, and the thread that fills the arena, are in
-[the plan](../notes/cache-plan.md).
+(`arena.zig`); the format of a page (`sample.zig`); a deck's read of a run of frames
+(`read.zig`); and how a page is made from a file's frames, converted where the file's rate
+is not the arena's (`convert.zig`). Nothing in the program calls it yet: the loader and the
+thread that fill the arena are stream C's other half
+([the plan](../notes/cache-plan.md), the seam with the loader).
 
 ## Interfaces
 
@@ -59,7 +60,8 @@ Safe from any number of threads at once. Never waits and takes no lock.
 | | |
 |---|---|
 | A frame | two samples, left then right; a sample is three bytes, low byte first, a signed whole number with full scale at 2^23. 6 bytes a frame |
-| `store(page, frames)` | the loader's: fills a page with frames handed over as `[2]i32`, each sample within 24 bits (a 16-bit file's sample times 256, a 24-bit file's as it is), and silence after them |
+| `store(page, frames)` | fills a page with frames handed over as `[2]i32`, each sample within 24 bits (a 16-bit file's sample times 256, a 24-bit file's as it is), and silence after them |
+| `put(page, first, frames)` | the same frames at a place in a page, the rest of it left as it is |
 | `load(out, page, first)` | frames of a page from its frame `first`, as `f32`: a sample over 2^23, exact |
 
 ### A run of frames
@@ -71,6 +73,17 @@ Safe from any number of threads at once. Never waits and takes no lock.
 | `run(A, arena, lane, first, out)` | fills `out` with the frames of the lane's track from frame `first`, as `f32`, across however many pages they lie in. Returns how many were not resident: those are silence in `out` |
 | `pageFrames(A)` | the frames a page of arena `A` holds: a power of two |
 | `pagesOf(A, frames)` | the most pages a run of that many frames lies in |
+
+### A page from a file
+
+`convert.zig`: the loader's two calls on the way from a file to a page, and all the
+arithmetic of rates there is.
+
+| Call | Does |
+|---|---|
+| `takes(file_rate)` | whether a file at that rate is one the arena takes: the rates of `config.arena.file_rates`. Any other is refused at its load |
+| `needs(A, track_page, file_rate, file_frames)` | which of the file's frames that page of its track needs, in the file's own frames: for a file at the arena's rate the page's own; for another the frames under the page and the kernel's reach either side. Cut to the file; a page past its end needs none |
+| `make(A, page, source, track_page, file_rate, file_frames)` | the page made in `page` from `source`, which is exactly the frames `needs` named. Returns how many samples a conversion made beyond full scale and held to it |
 
 ### The deck's arena
 
@@ -85,6 +98,8 @@ Safe from any number of threads at once. Never waits and takes no lock.
 | Lanes | 2 | `board.decks` times `config.deck.stems`, which is 1 |
 | The longest track | an hour: 38,760 pages | `config.arena.max_track_frames` |
 | Pages being filled at once | 4 | `config.arena.filling`, the loader's first value |
+| Its rate | 44,100 Hz | `config.arena.rate`: what the links to the mixer carry |
+| The files it takes | 44,100, 48,000, 88,200 and 96,000 Hz | `config.arena.file_rates`: a proposal (the sinc plan's C1) |
 | A lane's share | 10,922 pages: about 17 minutes | |
 | Its tables | under half a megabyte | asserted |
 
@@ -119,6 +134,20 @@ read under way ends good.
 | From which lane | the one holding the most beyond its share, among those with a resident spare page |
 | Which of its pages | the spare page furthest from its playhead; of two as far, the earlier in the track |
 | Spare for a lane | is had from a free page, or from a lane that would still hold more beyond its share than the asker after giving one: lanes settle at even shares and do not trade pages back and forth |
+
+### Making a page
+
+| File | The page is |
+|---|---|
+| At the arena's rate | the file's frames for it, stored as they are, and silence past the file's end. No filter runs: it is the conversion made cheaply, and a test holds the two to the same page |
+| At another rate | made with the sinc engine's `resample` at a step of the file's rate over the arena's, null loop, the file's length as the track's: 128 frames at a time, each block from its own place. The file's frames become `f32`, are resampled, and are stored as the nearest of 24 bits, held to full scale and counted where they were beyond it |
+
+| Rule | |
+|---|---|
+| Where a block starts | at arena frame `n` times the file's rate over the arena's, in the file's frames, exact to 2^-32 of a frame: worked by whole-number division from `n` itself, never from the block or the page before. So a page is made alone, pages in any order are the same pages, they meet exactly at their edges, and nothing drifts along a track |
+| What a page reads | exactly the frames `needs` names: the lowest any of its blocks reads to the highest, by the resampler's own `spans` |
+| Past the file's end | the resampler reads silence where the file has no frames, so a page there is silence without a case of its own |
+| The rates taken | each within what the kernel narrows for (asserted), so nothing above the arena's band folds as a file is converted |
 
 ### A run
 
@@ -189,6 +218,8 @@ Pure tests beside the code, in the `deck` test binary, and one system test
 | A run | inside one page; across an edge; a page not resident as silence and counted with its neighbours read; a page being filled; each lane its own track; a track unloaded and its pages another's; a long run |
 | The walk of residency | unbroken order each way, the count asked, a gap, a page being filled, the ends of the longest track |
 | The deck's arena | its numbers above |
+| A page from a file | the rates taken; what a page needs at the arena's rate and at 48,000 and 96,000 Hz, worked by hand; a stored page as the file's frames with silence past its end; storing as the conversion made cheaply; a 1 kHz tone at 48,000 Hz as a 1 kHz tone at its level across four pages made in another order, within 0.0001 of full scale; a page the same whenever it is made and a block at its exact place; overshoot held and counted; no page asking for a frame the file lacks |
+| A track's life | `life.zig`, "the life of a track: loaded, converted and placed in the arena, rendered for playback, unloaded, and its pages given to another": a 48,000 Hz file reserved, converted page by page out of order, read by a deck's run and put through `resample` at a speed of 1, at 1.5 and backwards, each held to the tone it should be; unloaded, every page free and the deck given silence; and the same pages given to a second track, whose deck reads its own audio and nothing of the first's. With a page's place worked from a rate one hertz out it fails (tried, 2026-11-22) |
 
 What the two-thread test cannot show is that the fences are needed: neither the host nor
 the emulator's machine reorders stores and loads as the unit's processor does. That rests
@@ -213,7 +244,8 @@ on the order above and on the unit.
 | Gap | |
 |---|---|
 | Nothing calls it: there is no reader, no disk thread and no deck here yet | the plan; stream C's later pieces; the sinc plan's part B |
-| A page is not yet made from a file at another rate, and the arena does not yet say which of a file's frames a page needs | the plan's B4 |
+| What a conversion costs the disk thread a page on the unit | not measured: for a page from 48,000 Hz, 4,096 frames of 36 taps on two channels |
+| Which rates load is a proposal | the sinc plan's C1, the owner's |
 | The program's arena has no memory: its type and its numbers exist | the runtime reserves and locks it |
 | `load` is plain code a frame at a time, with the safety checks on | to measure on the unit before anything is made of it |
 | What a read's read-modify-write costs with two decks reading and the disk thread writing | to measure on the unit (zlktr-core's review, R29) |

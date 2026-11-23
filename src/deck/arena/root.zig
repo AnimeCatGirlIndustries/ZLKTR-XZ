@@ -1,12 +1,13 @@
 //! The audio arena, which is the deck's cache of audio: one pool of pages for every lane of
 //! both decks, filled by the disk thread and read by each deck without waiting. This file
-//! is the map: one line a file, and the arena at the deck's own sizes. How a page is made
-//! from a file at another rate, and the disk thread that fills the arena, are not here yet
-//! (docs/components/deck/notes/cache-plan.md).
+//! is the map: one line a file, and the arena at the deck's own sizes. The disk thread that
+//! fills the arena is not here yet (docs/components/deck/notes/cache-plan.md).
 //!
 //!   arena   the pool: its tables, a page's life, the disk thread's calls, a deck's read of a page
 //!   sample  the format of a page: 24-bit frames in, `f32` out
 //!   read    what a deck reads: a run of a lane's frames across pages, and what was not resident
+//!   convert which of a file's frames a page needs, and the page made from them: stored, or converted from another rate
+//!   life    a track's whole life in the arena, as one test
 const std = @import("std");
 const board = @import("board");
 const config = @import("../config.zig");
@@ -14,6 +15,7 @@ const config = @import("../config.zig");
 pub const arena = @import("arena.zig");
 pub const sample = @import("sample.zig");
 pub const read = @import("read.zig");
+pub const convert = @import("convert.zig");
 
 pub const Arena = arena.Arena;
 pub const Shape = arena.Shape;
@@ -35,6 +37,8 @@ test {
     _ = arena;
     _ = sample;
     _ = read;
+    _ = convert;
+    _ = @import("life.zig");
 }
 
 test "the deck's arena: 21,845 pages of 4,096 frames in 512 MiB, a lane a deck, an hour's track, tables under half a megabyte" {
