@@ -25,7 +25,7 @@ pub const environment = [_:null]?[*:0]const u8{"PATH=/usr/local/sbin:/usr/local/
 
 /// A file system mounted, its directory made first. The kernel's error.
 pub fn mount(m: plan.Mount) linux.E {
-    makeDirs(m.target);
+    os.mount.makeDirs(m.target);
     const e = os.mount.mount(m.source, m.target, m.fstype, m.flags, if (m.data) |d| d.ptr else null);
     if (e != .SUCCESS) log.warn("mount {s} on {s}: {t}", .{ m.source, m.target, e });
     return e;
@@ -47,7 +47,7 @@ pub fn checkIsolation(cpu: u8) cmdline.Missing {
 pub fn write(path: []const u8, value: []const u8) linux.E {
     var buf: [path_max]u8 = undefined;
     const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return .NAMETOOLONG;
-    if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| makeDirs(path[0..slash]);
+    if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| os.mount.makeDirs(path[0..slash]);
     const e: linux.E = if (os.sys.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644)) |fd| written: {
         defer os.sys.close(fd);
         break :written switch (os.sys.write(fd, value)) {
@@ -249,18 +249,6 @@ pub fn findTask(name: []const u8) ?u32 {
             const number = std.fmt.parseInt(u32, std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0), 10) catch continue;
             const file = std.fmt.bufPrintSentinel(&path, "/proc/{d}/comm", .{number}, 0) catch continue;
             if (std.mem.eql(u8, std.mem.trimEnd(u8, readText(file, &comm), "\n"), name)) return number;
-        }
-    }
-}
-
-/// `mkdir -p`.
-fn makeDirs(path: []const u8) void {
-    var buf: [path_max]u8 = undefined;
-    var i: usize = 1;
-    while (i <= path.len) : (i += 1) {
-        if (i == path.len or path[i] == '/') {
-            const dir = std.fmt.bufPrintSentinel(&buf, "{s}", .{path[0..i]}, 0) catch return;
-            _ = linux.mkdirat(linux.AT.FDCWD, dir, 0o755);
         }
     }
 }

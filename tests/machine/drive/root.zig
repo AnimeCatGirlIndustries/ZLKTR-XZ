@@ -2,5 +2,6 @@
 //! the emulator's machine has, plugged and pulled by the test runner as a test asks
 //! (tools/emu_test.zig, `stick`; the stick is zbuild/stick.zig's). One line a file.
 test {
+    _ = @import("mounter_test.zig");
     _ = @import("stick_test.zig");
 }

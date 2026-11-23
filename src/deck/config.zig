@@ -145,3 +145,21 @@ pub const sinc = struct {
     /// what a block reads, has a bound. Proposed; waits on S2 and on the wheel being charted.
     pub const greatest_step = 8;
 };
+
+/// The disk thread's helper, which makes the calls the kernel gives a ring no request for:
+/// a drive mounted and unmounted (src/deck/disk/Mounter.zig).
+pub const disk = struct {
+    /// A choice: how long an unmount is asked again while the kernel answers that the drive
+    /// is busy. The kernel lets go of a file closed through a ring a moment after the
+    /// close's completion: on the emulator's machine an unmount straight after was refused
+    /// once in about 25, and twelve measured after it were each made at the first try, in
+    /// 7 to 52 ms a call (docs/components/deck/notes/files-plan.md, V9). How long the
+    /// kernel can take is not known: a first value, well over anything seen.
+    pub const unmount_within_ms = 1000;
+
+    /// A choice: how often it is asked again in that time.
+    pub const unmount_again_ms = 5;
+
+    /// A choice: the helper's stack. It holds a path or two and the kernel's list of mounts.
+    pub const helper_stack_bytes = 64 * 1024;
+};

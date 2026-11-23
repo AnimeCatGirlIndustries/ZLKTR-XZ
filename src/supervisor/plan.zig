@@ -136,7 +136,7 @@ pub const Plan = struct {
     /// The power switch's level, as the link driver shows it: `off` starts the stop.
     switch_level: [:0]const u8 = "/sys/class/misc/mcu-power/switch",
     /// What is unmounted before the power-off: everything mounted under it.
-    sticks_dir: []const u8 = "/run/stick/",
+    sticks_dir: []const u8 = board.usb.sticks_dir,
 };
 
 /// Mounted before anything else, and before the plan is chosen: the plan's words are read

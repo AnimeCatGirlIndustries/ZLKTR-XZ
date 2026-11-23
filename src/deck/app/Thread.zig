@@ -1,5 +1,7 @@
-//! The frame every real-time thread of the program is started in: its name, its stack, its
-//! core, its class, its report that it is in place, its request to stop and its join. A
+//! The frame every thread of the program is started in: its name, its stack, its core, its
+//! class, its report that it is in place, its request to stop and its join. A thread with a
+//! deadline is in a real-time class; one with none (the disk thread, its helper) is in the
+//! scheduler's default class, and says so, since a thread starts in its maker's. A
 //! thread's owner writes the body and nothing of the frame; the frame runs nothing once the
 //! body has it.
 //!
@@ -26,9 +28,16 @@ pub const Spec = struct {
     name: []const u8,
     /// The core it runs on.
     cpu: u8,
-    /// Its SCHED_FIFO priority.
-    priority: i32,
+    class: Class,
     stack_bytes: usize,
+};
+
+pub const Class = union(enum) {
+    /// SCHED_FIFO at this priority: a thread with a deadline.
+    fifo: i32,
+    /// The scheduler's default class: a thread with no deadline, which runs when those
+    /// with one on its core wait.
+    default,
 };
 
 /// Why a thread ended.
@@ -110,7 +119,10 @@ pub fn start(
             os.sched.nameThread(thread.spec.name);
             os.sched.pinToCpu(thread.spec.cpu) catch return thread.end(.affinity);
             if (setup) |f| f(ctx);
-            os.sched.setFifo(0, thread.spec.priority) catch return thread.end(.scheduler);
+            switch (thread.spec.class) {
+                .fifo => |priority| os.sched.setFifo(0, priority) catch return thread.end(.scheduler),
+                .default => os.sched.setDefault(0) catch return thread.end(.scheduler),
+            }
             thread.end(switch (body(ctx, thread)) {
                 .requested => .requested,
                 .failed => .body,

@@ -14,7 +14,9 @@ pub const max_message = 2048;
 /// The kernel's own multicast group for these events (the other is udev's).
 const kernel_group = 1;
 
-pub const Action = enum { add, remove, other };
+/// What happened to a device. `change` is what a device says of itself while it stays: a
+/// card put into a reader that was already plugged, or taken out of it.
+pub const Action = enum { add, remove, change, other };
 
 pub const Event = struct {
     action: Action,
@@ -32,7 +34,7 @@ fn parse(message: []const u8) ?Event {
     const head = parts.first();
     const at = std.mem.indexOfScalar(u8, head, '@') orelse return null;
     var event: Event = .{
-        .action = if (std.mem.eql(u8, head[0..at], "add")) .add else if (std.mem.eql(u8, head[0..at], "remove")) .remove else .other,
+        .action = if (std.mem.eql(u8, head[0..at], "add")) .add else if (std.mem.eql(u8, head[0..at], "remove")) .remove else if (std.mem.eql(u8, head[0..at], "change")) .change else .other,
         .devpath = head[at + 1 ..],
         .subsystem = "",
         .devname = "",
@@ -86,8 +88,13 @@ test "a node's add and remove are read from the kernel's text" {
     try testing.expectEqualStrings("mcu-power", r.devname);
 }
 
-test "another action, an event with no device name, and what is not an event" {
-    const c = parse("change@/devices/platform/soc\x00ACTION=change\x00SUBSYSTEM=platform\x00").?;
+test "a change, another action, an event with no device name, and what is not an event" {
+    // a card put into a reader: the disk says it has changed
+    const card = parse("change@/devices/platform/soc/2184200.usb/ci_hdrc.1/usb1/1-1/1-1.1/1-1.1:1.0/host0/target0:0:0/0:0:0:0/block/sda\x00ACTION=change\x00SUBSYSTEM=block\x00DEVNAME=sda\x00DISK_MEDIA_CHANGE=1\x00").?;
+    try testing.expectEqual(Action.change, card.action);
+    try testing.expectEqualStrings("block", card.subsystem);
+    try testing.expectEqualStrings("sda", card.devname);
+    const c = parse("bind@/devices/platform/soc\x00ACTION=bind\x00SUBSYSTEM=platform\x00").?;
     try testing.expectEqual(Action.other, c.action);
     try testing.expectEqualStrings("", c.devname);
     try testing.expect(parse("libudev\x00\xfe\xed\xca\xfe") == null);

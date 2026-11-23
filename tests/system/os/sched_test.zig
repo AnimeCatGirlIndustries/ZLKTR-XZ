@@ -69,4 +69,7 @@ test "a thread is put in the real-time class by its number, the caller's being 0
     try testing.expectEqual(@as(u32, fifo), Policy.of(linux.gettid()));
     // a priority that is not one of the class's is refused
     try testing.expectError(error.Scheduler, sched.setFifo(0, 0));
+    // and back to the default class, by saying so
+    try sched.setDefault(0);
+    try testing.expectEqual(@as(u32, 0), Policy.of(0));
 }

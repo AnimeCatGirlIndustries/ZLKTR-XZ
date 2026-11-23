@@ -36,6 +36,13 @@ pub fn setFifo(tid: u32, priority: i32) Error!void {
     if (sys.failed(linux.sched_setscheduler(@intCast(tid), .{ .mode = .FIFO }, &param))) return error.Scheduler;
 }
 
+/// The scheduler's default class for the thread whose number is `tid`; 0 is the calling
+/// thread. A thread starts in its maker's class: one that is to have no deadline says so.
+pub fn setDefault(tid: u32) Error!void {
+    const param = linux.sched_param{ .priority = 0 };
+    if (sys.failed(linux.sched_setscheduler(@intCast(tid), .{ .mode = .NORMAL }, &param))) return error.Scheduler;
+}
+
 /// Lock a stretch of memory: every page of it is made present and stays in RAM. The call
 /// returns when all of it is there, so its time grows with the length.
 pub fn lockRange(memory: []u8) Error!void {

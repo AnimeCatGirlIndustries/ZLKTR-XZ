@@ -86,6 +86,35 @@ pub fn mapShared(fd: i32, size: usize, offset: u64) ?[]u8 {
     return if (failed(rc)) null else @as([*]u8, @ptrFromInt(rc))[0..size];
 }
 
+/// Sleep for this long: for a thread whose work is to wait in the kernel, never one with
+/// a ring to wait in.
+pub fn sleepNs(ns: u64) void {
+    var left: linux.timespec = .{ .sec = @intCast(ns / std.time.ns_per_s), .nsec = @intCast(ns % std.time.ns_per_s) };
+    // a signal breaks the sleep off with what is left of it: slept on
+    while (linux.errno(linux.nanosleep(&left, &left)) == .INTR) {}
+}
+
+/// A counter one thread adds to and another's ring wakes on: readable while it is not 0,
+/// and a read takes its count and leaves 0. Never waits. Null when the kernel refuses.
+pub fn eventfd() ?i32 {
+    const rc = linux.eventfd(0, linux.EFD.CLOEXEC | linux.EFD.NONBLOCK);
+    return if (failed(rc)) null else @intCast(rc);
+}
+
+/// Add one to a counter made by `eventfd`: whoever waits on it is woken.
+pub fn signal(fd: i32) void {
+    const one: u64 = 1;
+    _ = linux.write(fd, std.mem.asBytes(&one), @sizeOf(u64));
+}
+
+/// Take a counter's count, leaving 0: how many times it was added to since it was last
+/// taken; 0 when it was not.
+pub fn taken(fd: i32) u64 {
+    var count: u64 = 0;
+    const rc = linux.read(fd, std.mem.asBytes(&count), @sizeOf(u64));
+    return if (failed(rc)) 0 else count;
+}
+
 /// CLOCK_MONOTONIC in nanoseconds. It cannot fail on our kernel: on 32-bit ARM the standard
 /// library makes the 32-bit-time call, and the kernel is built with `COMPAT_32BIT_TIME` for
 /// it (xz-linux's kernel spec, What user space runs on). A kernel without it is not one this
