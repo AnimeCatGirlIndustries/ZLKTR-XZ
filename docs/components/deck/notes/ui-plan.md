@@ -106,8 +106,9 @@ the same on every driver, where today it is one sampler's filtering (L4). `symbo
 and `trail` do not move until something emits them; an outline is four fills, and a symbol
 is a glyph of a face of marks, so neither needs a primitive of its own when it comes.
 
-A command, as a sketch to be fixed and asserted at U1 (16 bytes; 24 is the prototype plan's
-ceiling):
+A command as it is when all three primitives are in, a sketch (16 bytes; 24 is the
+prototype plan's ceiling). It is built a case at a time: U1 has the fill alone, U2 adds the
+glyphs and `arg`, U3 the waveforms and `source`:
 
 ```zig
 pub const Cmd = extern struct {
@@ -382,7 +383,7 @@ AGENTS.md by U6.
 | | Step | Proven by | Needs |
 |---|---|---|---|
 | U0 | The asks, by message through the coordinator. The emulator's session: what its 3D stand-in executes and refuses today, whether it can take a longer fragment shader, how the runner takes the picture. The kernel's: N1. zlktr-core: alpha beside `units.Colour`; whether it wants the library (Z3). The engine's session: what the scene reads. The files session: the waveform table's read; the default class | answered, 2026-11-22, and written here: the emulator's and the kernel's in the two sections after [the driver](#what-a-driver-is); core's under [the primitives](#the-primitives) and Z3; the engine's and the files session's under [what the scene reads](#what-the-scene-reads) | |
-| U1 | `src/draw/`: `Cmd`, `List`, the palette, `line` as two fills, a frame's cost. The module in the build, compiled also for a target with no operating system | pure tests: order, overflow counted, sizes asserted, a list equal to its own bytes | |
+| U1 | **Built** (`src/draw/cmd.zig`, `list.zig`): a command, the list, a fill, `line` as two fills. The module in the build, its tests in the catalog under the area `deck`, compiled also for a target with no operating system. A command is a fill alone and 12 bytes until U2 and U3 bring the glyphs' and the waveform's cases and fields, each with what makes it (the coordinator's condition: nothing moves that nothing yet makes); for the same reason the palette and a frame's cost come with U4 and U5, which first use them | pure tests: order, overflow counted, the size asserted, a line's two parts the whole at every place between two rows | |
 | U2 | `draw/text`: a block's layout, placing and measuring a run, the stand-in face as a block | pure tests with a face made in the test | |
 | U3 | `draw/wave`: the rows a rectangle shows, the rows new since a frame, a bar at a width, all in whole numbers | pure tests with rows made in the test | |
 | U4 | `draw/Driver` and `draw/pace`: the contract's check, the limits, the frame's turn | pure tests: a turn for each event; a type that misses the contract fails the build | |
