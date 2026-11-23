@@ -159,6 +159,17 @@ pub fn periodNs(self: *const Display) u64 {
     return @as(u64, mode.htotal) * mode.vtotal * std.time.ns_per_ms / mode.clock;
 }
 
+/// When the picture's row `y` of the frame drawn next is lit: the refresh after the last
+/// shown, then the mode's blanking and `y` rows of it (xzii display/Screen.zig, `scanoutNs`).
+/// Null before any frame has been shown. The panel's own delay from its input to light is
+/// not counted.
+pub fn litNs(self: *const Display, y: u16) ?u64 {
+    const last = self.card.last_flip_ns orelse return null;
+    const mode = &self.card.mode;
+    const period = self.periodNs();
+    return last + period + (@as(u64, mode.vtotal - mode.vdisplay) + y) * period / mode.vtotal;
+}
+
 /// The descriptor that is readable when a frame has been shown: what the thread that draws
 /// waits on, with whatever else it waits on.
 pub fn fd(self: *const Display) i32 {

@@ -45,9 +45,10 @@ pub const Deck = struct {
 /// name is the lane's only when the lane's load is the one the report's playhead is of:
 /// while a track is being replaced the two may be of different loads, and a name is not
 /// shown over another track's deck; so with the overview and the rows about the playhead,
-/// `overview_of` and `detail_of` being the loads those published are of. The name is read
+/// `overview_of` and `detail_of` being the loads those published are of. Its place is where
+/// it is heard at `lit_ns`, when the playhead's row is lit (`heardFrame`). The name is read
 /// from `said`, which must stay as it is until the frame is built.
-pub fn of(report: *const engine.Report, said: *const lane.Said, overview_of: ?Loaded, detail_of: ?Loaded) Deck {
+pub fn of(report: *const engine.Report, said: *const lane.Said, overview_of: ?Loaded, detail_of: ?Loaded, lit_ns: u64) Deck {
     const loaded = report.of orelse return .{};
     const track: *const lane.Track = switch (said.*) {
         .ready, .gone => |*t| t,
@@ -63,7 +64,7 @@ pub fn of(report: *const engine.Report, said: *const lane.Said, overview_of: ?Lo
         .tempo_ppm = report.tempo,
         .overview = if (overview_of) |o| std.meta.eql(o, loaded) else false,
         .detail = if (detail_of) |o| std.meta.eql(o, loaded) else false,
-        .at = report.at.frame,
+        .at = heardFrame(report, lit_ns),
         .frames = report.frames,
     };
 }
@@ -126,7 +127,21 @@ fn lanes(deck: board.Deck) Rect {
 }
 
 /// The picture's row the playhead is on, across a deck's lanes.
-const playhead_y: i16 = config.screen.header_height + config.screen.playhead_row;
+pub const playhead_y: i16 = config.screen.header_height + config.screen.playhead_row;
+
+/// The frame of the track a deck is heard at at `t_ns`, by the deck thread's reckoning
+/// (`engine.Report`): the frame leaving the device then is `written - (edge_frames +
+/// frames from edge_ns to t)` output frames behind the report's playhead, at its step a
+/// frame. Held to the track. A deck whose device has no edge yet is drawn at its playhead.
+pub fn heardFrame(report: *const engine.Report, t_ns: u64) u32 {
+    if (report.clock.edge_ns == 0) return @min(report.at.frame, report.frames);
+    const since: i128 = @divFloor((@as(i128, t_ns) - report.clock.edge_ns) * config.arena.rate, std.time.ns_per_s);
+    const behind: i128 = @as(i128, report.written) - report.clock.edge_frames - since;
+    const at: i128 = @as(i128, report.at.frame) << 32 | report.at.part;
+    const heard = at - behind * report.step;
+    if (heard <= 0) return 0;
+    return @intCast(@min(heard >> 32, report.frames));
+}
 
 /// Frames of the arena in a detail row: a hundredth of a second (zlktr-core's detail waveform).
 const row_frames: u64 = core.model.waveform.detailRowFrames(config.arena.rate).?;
@@ -308,25 +323,25 @@ fn held(loaded: Loaded, name: []const u8) lane.Track {
 test "a deck is shown from its report and its lane: the lane's name, the report's transport and tempo" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     const said: lane.Said = .{ .ready = held(first, "tone.wav") };
-    const playing_fast = of(&reported(first, .playing, 30_000), &said, null, null);
+    const playing_fast = of(&reported(first, .playing, 30_000), &said, null, null, 0);
     try testing.expectEqualStrings("tone.wav", playing_fast.name);
     try testing.expect(playing_fast.playing);
     try testing.expectEqual(@as(i32, 30_000), playing_fast.tempo_ppm);
-    try testing.expect(!of(&reported(first, .stopped, 0), &said, null, null).playing);
+    try testing.expect(!of(&reported(first, .stopped, 0), &said, null, null, 0).playing);
     // a track whose volume has left is still the deck's
-    try testing.expectEqualStrings("tone.wav", of(&reported(first, .stopped, 0), &.{ .gone = held(first, "tone.wav") }, null, null).name);
+    try testing.expectEqualStrings("tone.wav", of(&reported(first, .stopped, 0), &.{ .gone = held(first, "tone.wav") }, null, null, 0).name);
 }
 
 test "a deck that holds nothing, or whose lane speaks of another load, shows nothing" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     const next: Loaded = .{ .lane = 0, .load = 8 };
     // the deck is empty, whatever its lane says
-    try testing.expectEqual(Deck{}, of(&reported(null, .stopped, 0), &.{ .ready = held(first, "tone.wav") }, null, null));
+    try testing.expectEqual(Deck{}, of(&reported(null, .stopped, 0), &.{ .ready = held(first, "tone.wav") }, null, null, 0));
     // the lane is ready with the next load while the deck still plays the one before
-    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.{ .ready = held(next, "other.wav") }, null, null));
+    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.{ .ready = held(next, "other.wav") }, null, null, 0));
     // the lane has nothing to say of a track
-    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.empty, null, null));
-    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.{ .loading = .{ .request = 2 } }, null, null));
+    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.empty, null, null, 0));
+    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.{ .loading = .{ .request = 2 } }, null, null, 0));
 }
 
 test "a deck's overview is shown only when it is of the load the deck plays; the mark follows the playhead" {
@@ -336,12 +351,12 @@ test "a deck's overview is shown only when it is of the load the deck plays; the
     var report = reported(first, .playing, 0);
     report.at = .{ .frame = 11_025 };
     report.frames = 44_100;
-    const shown = of(&report, &said, first, null);
+    const shown = of(&report, &said, first, null, 0);
     try testing.expect(shown.overview);
     try testing.expectEqual(@as(u32, 11_025), shown.at);
     try testing.expectEqual(@as(u32, 44_100), shown.frames);
-    try testing.expect(!of(&report, &said, next, null).overview);
-    try testing.expect(!of(&report, &said, null, null).overview);
+    try testing.expect(!of(&report, &said, next, null, 0).overview);
+    try testing.expect(!of(&report, &said, null, null, 0).overview);
 }
 
 test "a deck with its overview: the whole track down the strip on its outer edge, the mark a quarter down when the playhead is a quarter in" {
@@ -404,4 +419,45 @@ test "a playhead's place is its frames in rows of 441, in 256ths" {
     try testing.expectEqual(@as(i32, 127), placeOf(220));
     // an hour of frames is well inside what a place can say
     try testing.expectEqual(@as(i32, 360_000 * 256), placeOf(3_600 * 44_100));
+}
+
+/// A deck playing at `step`, its next block at frame 10,000, 4,608 frames of its stream
+/// written, of which the device had taken 4,096 at the fifth second.
+fn moving(step: i64) engine.Report {
+    var r = reported(.{ .lane = 0, .load = 1 }, .playing, 0);
+    r.at = .{ .frame = 10_000 };
+    r.frames = 44_100;
+    r.step = step;
+    r.written = 4_608;
+    r.clock = .{ .stream = 1, .edge_frames = 4_096, .edge_ns = 5 * std.time.ns_per_s };
+    return r;
+}
+
+test "a deck is heard behind its playhead by what is queued and not yet played, at its step" {
+    const unit = @import("../sinc/root.zig").position.unit;
+    // at the edge itself: 512 queued, so heard 512 frames behind the playhead
+    try testing.expectEqual(@as(u32, 10_000 - 512), heardFrame(&moving(unit), 5 * std.time.ns_per_s));
+    // a millisecond on, 44 frames more have left the device
+    try testing.expectEqual(@as(u32, 10_000 - 512 + 44), heardFrame(&moving(unit), 5 * std.time.ns_per_s + std.time.ns_per_ms));
+    // twice the speed: twice as far behind in the track
+    try testing.expectEqual(@as(u32, 10_000 - 1_024), heardFrame(&moving(2 * unit), 5 * std.time.ns_per_s));
+    // backwards: as far ahead
+    try testing.expectEqual(@as(u32, 10_000 + 512), heardFrame(&moving(-unit), 5 * std.time.ns_per_s));
+    // still: where it is
+    try testing.expectEqual(@as(u32, 10_000), heardFrame(&moving(0), 5 * std.time.ns_per_s));
+}
+
+test "a time ahead of what is queued is past the playhead; and the track holds it" {
+    const unit = @import("../sinc/root.zig").position.unit;
+    // 20 ms on, 882 frames have left: 370 past what was queued, so 370 past the playhead
+    try testing.expectEqual(@as(u32, 10_000 + 370), heardFrame(&moving(unit), 5 * std.time.ns_per_s + 20 * std.time.ns_per_ms));
+    // a second on, held to the track's end; far behind, held to its start
+    try testing.expectEqual(@as(u32, 44_100), heardFrame(&moving(unit), 6 * std.time.ns_per_s + 0));
+    var near_start = moving(unit);
+    near_start.at = .{ .frame = 100 };
+    try testing.expectEqual(@as(u32, 0), heardFrame(&near_start, 5 * std.time.ns_per_s));
+    // no edge yet: at its playhead
+    var fresh = moving(unit);
+    fresh.clock = .{};
+    try testing.expectEqual(@as(u32, 10_000), heardFrame(&fresh, 5 * std.time.ns_per_s));
 }
