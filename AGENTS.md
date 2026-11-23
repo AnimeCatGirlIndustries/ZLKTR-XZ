@@ -95,6 +95,7 @@ narrowed to its area and its case.
 |---|---|
 | `src/os/`, `src/board/` | all: both programs are made of them |
 | `src/deck/app/`, `src/deck/timing/`, `src/deck/config.zig`, any other pure part of `src/deck/` | `deck` |
+| `src/deck/audio/` | `deck`: its machine cases, on the card, are in the area's `deck-machine` |
 | `src/draw/` | `deck`: the drawing library, pure, a module of its own |
 | `src/deck/links/` | `deck`, `links`, `far` |
 | `src/deck/files/`, `src/deck/disk/`, `src/deck/threads/` | `deck`, `drive`, `supervisor`, `boot`, `root`: the disk thread, which the program starts, is made of them |
@@ -105,7 +106,7 @@ narrowed to its area and its case.
 | `src/measure/` | `deck`: the measuring program, which `tests/machine/measure/` starts whole |
 | `image/`, `zbuild/root.zig`, `tools/root_image.zig` | `root` |
 | `zbuild/stick.zig`, `tools/stick_image.zig` | `drive` |
-| `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`, `tests/machine/drive/` is `drive`, `tests/machine/measure/` is `deck`, `tests/machine/display/` is `display`) |
+| `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`, `tests/machine/drive/` is `drive`, `tests/machine/measure/` and `tests/machine/deck/` are `deck`, `tests/machine/display/` is `display`) |
 | `tools/emu_test.zig`, `tools/initramfs.zig`, `tests/emulator/`, `zbuild/`, `build.zig`, `kernel.lock` | all |
 
 `kernel.lock` moves only to a key the kernel's session has handed over by its own message
