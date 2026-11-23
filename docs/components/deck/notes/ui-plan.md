@@ -261,22 +261,27 @@ measured and it is not done until a trace asks for it.
 
 ### What the scene reads
 
-Named here, and the engine's to define (P3); nothing below is a type of this plan's.
-`engine.Report` does not exist and P3 has no holder yet: a session for the deck thread is
-to start, and what the scene reads of a deck is agreed with it and with the sinc session in
-the same words (the coordinator, 2026-11-22). What exists under it is a block's result,
-`engine.block.Made`, which a report will be made from; the first row says which of the
-scene's needs it already answers.
+Named here, and the engine's to define; nothing below is a type of this plan's.
+`engine.Report` is the deck thread's session's (P3; its plan is
+[deck-thread-plan.md](deck-thread-plan.md), a proposal, nothing built), and the first row
+is agreed with it in its words, 2026-11-23.
 
-| From | The scene needs | Today |
+| From | The scene needs | Standing |
 |---|---|---|
-| A deck's report, read in place (R26) | the position where the next block starts, and whether the track ended; which stems missed frames | in `Made`: `at`, `ended`, `starved` |
-| | whether a track is held, and its transport; the step; the track's length; the loop in force; which stems are held and muted; when the report was made, on the monotonic clock, so the deck is drawn where it will be when its row is lit | the deck's state, not a block's: P3's |
+| A deck's report | It reads `engine.Report` in place: the position and the step, whether a track is held and its transport, its length, the stems that missed, and `clock` and `written` to draw the deck where it is heard. No second snapshot exists (R26) | agreed. One `rt.Published` a deck, written once a block, 64 bytes at most |
+| | The tempo the slider asks for, for the header's percent and its beats a minute: `step` carries the wheel's bend and is small or nothing on a held deck | asked of the deck thread's session, as a field of the report |
+| | The loop in force, of the same block as the position, so a position worked back from it wraps in the loop it was made in. With a set of several stems, a bit a stem that is held | asked for when each field arrives |
+| | That the name and the waveform drawn are of the same load as the report's position: whether the report's `arena.Loaded` equals what the disk thread publishes with a lane's facts | asked |
 | The disk thread | a track's name; its waveform table and its grid (R27's last clause); a page of the library's rows; what of a track is resident, if the screen is to show it | each a value the disk thread publishes (the files session's). The draw thread never calls into the arena: its `residentFrom` and `lookup` are the disk thread's alone (the arena's session, 2026-11-22) |
 | The controller | which view is shown; the row chosen; the arrangement in force | U8 |
 
-A position is moved on to the frame's time in whole numbers; xzii's `positionAt` did it in
-`f64`. The header's numbers are written without float formatting.
+Where a deck is drawn is the deck thread's one formula, the same for a row being lit, for
+CUE and for timing: what is heard at a time `t` is
+`written - (edge_frames + (t - edge_ns) * 44,100 / 1e9)` output frames behind the report's
+position, at its step. The scene asks it for a `t` ahead of now, when the playhead's row is
+lit, so the count is signed. It is worked in whole numbers; xzii's `positionAt` did it in
+`f64` from a stamp of when the snapshot was taken, which the report does not need. The
+header's numbers are written without float formatting.
 
 ### The controller's half
 
@@ -284,8 +289,13 @@ A position is moved on to the frame's time in whole numbers; xzii's `positionAt`
 state after it and the effects to route. This plan brings the screen's part: the view, the
 touch targets as one table that the scene draws from and the step hit-tests, a touch from
 `links/touch` to an action. `layout.resolve` returns a mode that cannot still be `auto`
-(R19). The panel's bindings, a control to an `engine.Command`, are added to the same `step`
-by the session that has the engine's types; the file is made here with the touch alone.
+(R19). The panel's bindings, a control to an `engine.Command`, are the deck thread's session's,
+which proposes the controls thread's smallest form (its DQ1, with Colin). Asked of it, so
+the two halves are one path: what a control or a touch means is decided in the one `step`
+and the thread's body routes its effects; the input is one union, a control's change and a
+touch; an effect is one union, a deck's command and a load among its cases; what the
+controller says of itself is one published view. Whichever session makes
+`control/Controller.zig` first, the other adds to it.
 
 ### The draw thread
 
