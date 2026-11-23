@@ -8,6 +8,9 @@ const std = @import("std");
 const draw = @import("draw");
 const board = @import("board");
 const config = @import("../config.zig");
+const engine = @import("../engine/root.zig");
+const lane = @import("../disk/lane.zig");
+const Loaded = @import("../arena/root.zig").Loaded;
 const palette = @import("palette.zig");
 const face = @import("face.zig");
 
@@ -24,6 +27,29 @@ pub const Deck = struct {
     /// the deck reports it.
     tempo_ppm: i32 = 0,
 };
+
+/// What the view shows of a deck, from what the deck's thread reports and what the disk
+/// thread says of the deck's lane. A deck that holds nothing shows nothing. The track's
+/// name is the lane's only when the lane's load is the one the report's playhead is of:
+/// while a track is being replaced the two may be of different loads, and a name is not
+/// shown over another track's deck. The name is read from `said`, which must stay as it is
+/// until the frame is built.
+pub fn of(report: *const engine.Report, said: *const lane.Said) Deck {
+    const loaded = report.of orelse return .{};
+    const track: *const lane.Track = switch (said.*) {
+        .ready, .gone => |*t| t,
+        .empty, .loading, .refused => return .{},
+    };
+    if (!std.meta.eql(track.loaded, loaded)) return .{};
+    return .{
+        .name = track.name.slice(),
+        .playing = switch (report.transport) {
+            .playing => true,
+            .stopped => false,
+        },
+        .tempo_ppm = report.tempo,
+    };
+}
 
 const screen: Rect = .{ .x = 0, .y = 0, .w = config.panel.width, .h = config.panel.height };
 const flank = config.screen.flank_width;
@@ -179,4 +205,37 @@ test "a tempo is its change in percent to two places, signed" {
     try testing.expectEqualStrings("-10.00%", tempoText(-100_000, &buf));
     try testing.expectEqualStrings("+99.99%", tempoText(std.math.maxInt(i32), &buf));
     try testing.expectEqualStrings("-99.99%", tempoText(std.math.minInt(i32), &buf));
+}
+
+/// A deck's report with this load, transport and tempo, and nothing else said: for the tests.
+fn reported(loaded: ?Loaded, transport: engine.deck.Transport, tempo: i32) engine.Report {
+    return .{ .clock = undefined, .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = loaded, .frames = 0, .tempo = tempo, .transport = transport, .starved = 0, .phase = .running };
+}
+
+fn held(loaded: Loaded, name: []const u8) lane.Track {
+    return .{ .request = 1, .loaded = loaded, .frames = 44_100, .name = .of(name) };
+}
+
+test "a deck is shown from its report and its lane: the lane's name, the report's transport and tempo" {
+    const first: Loaded = .{ .lane = 0, .load = 7 };
+    const said: lane.Said = .{ .ready = held(first, "tone.wav") };
+    const playing_fast = of(&reported(first, .playing, 30_000), &said);
+    try testing.expectEqualStrings("tone.wav", playing_fast.name);
+    try testing.expect(playing_fast.playing);
+    try testing.expectEqual(@as(i32, 30_000), playing_fast.tempo_ppm);
+    try testing.expect(!of(&reported(first, .stopped, 0), &said).playing);
+    // a track whose volume has left is still the deck's
+    try testing.expectEqualStrings("tone.wav", of(&reported(first, .stopped, 0), &.{ .gone = held(first, "tone.wav") }).name);
+}
+
+test "a deck that holds nothing, or whose lane speaks of another load, shows nothing" {
+    const first: Loaded = .{ .lane = 0, .load = 7 };
+    const next: Loaded = .{ .lane = 0, .load = 8 };
+    // the deck is empty, whatever its lane says
+    try testing.expectEqual(Deck{}, of(&reported(null, .stopped, 0), &.{ .ready = held(first, "tone.wav") }));
+    // the lane is ready with the next load while the deck still plays the one before
+    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.{ .ready = held(next, "other.wav") }));
+    // the lane has nothing to say of a track
+    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.empty));
+    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.{ .loading = .{ .request = 2 } }));
 }
