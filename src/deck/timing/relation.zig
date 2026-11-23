@@ -254,20 +254,73 @@ test "an edge stamped a period late is left out; a line every edge is off is beg
     try testing.expect(!r.locked(0));
 }
 
-test "the unit's own edges: none left out, the unit's rate, each next edge on the line" {
-    const unit = @import("unit_edges.zig");
+/// What was measured of one deck's audio link on the unit, which the test below is made
+/// from. The measurement itself is not here: its numbers are.
+///
+/// 1,536 period edges of 128 frames, 4.46 s, from the middle of a ten-minute run, each a
+/// kernel stamp of the device's pointer having moved by exactly one period. Measured on
+/// 2026-11-21 by xzii's own probe (`ring-probe --edges=0,600`, built from xzii 73a800e8 and
+/// run from RAM), with the deck program held and the kernel's command line isolating core 3.
+/// By xzii's record it ran under image 183fea8d80d0, whose kernel is the kernel store's build
+/// a6b8afad8f40 (variant utility, from xz-linux 6a5842ffffff); that the unit was running
+/// that image rests on xzii's record alone. xzii keeps the whole of it as
+/// docs/components/bench/reference/audio-clock-edges-2026-11-21.json.
+///
+/// Not shown by it: the stamps' scatter with the decks rendering and a stick being read;
+/// the unit warm and steady (the SoC cooled through the runs, and the rate fell with it).
+const measured = struct {
+    const period_frames = 128;
+    const periods = 1_536;
+    /// The audio clock's rate by the host clock over the whole run, and over each third of
+    /// it, lowest and highest, in thousandths of a frame a second: it wandered by a fifth
+    /// of a hertz in four seconds.
+    const rate_mhz = 44_100_370;
+    const rate_mhz_lowest = 44_100_290;
+    const rate_mhz_highest = 44_100_500;
+    /// How far the worst edge's stamp was from the one line through all of them (18,899
+    /// ns), rounded up; the root mean square was 2,578 ns. One stamp's error did not carry
+    /// to the next: the periods' lengths were correlated -0.48 one to the next, which is
+    /// what stamps in error each by itself give (-0.5).
+    const worst_stamp_ns = 19_000;
+};
+
+/// A stream made to what was measured, and harsher: its rate moves from the lowest measured
+/// to the highest across the run, and every edge's stamp is in error by anything up to the
+/// worst that was measured, early or late, each by itself.
+const MeasuredLike = struct {
+    seed: u64 = 7,
+    frames: u64 = 12_800_128,
+    exact_ns: f64 = 35_701_019_704_589,
+    edge: usize = 0,
+
+    fn next(self: *MeasuredLike) Edge {
+        const along = @as(f64, @floatFromInt(self.edge)) / measured.periods;
+        const mhz = measured.rate_mhz_lowest + along * (measured.rate_mhz_highest - measured.rate_mhz_lowest);
+        self.exact_ns += measured.period_frames * 1e12 / mhz;
+        self.frames += measured.period_frames;
+        self.edge += 1;
+        self.seed = self.seed *% 6364136223846793005 +% 1442695040888963407;
+        const off: i64 = @as(i64, @intCast((self.seed >> 33) % (2 * measured.worst_stamp_ns + 1))) - measured.worst_stamp_ns;
+        return .{ .frames = self.frames, .ns = @intCast(@as(i64, @intFromFloat(self.exact_ns)) + off) };
+    }
+};
+
+test "edges as the unit's were measured: none left out, the rate inside what was measured, each next edge near the line" {
     var r: Relation(testShape(1, 512)) = .{};
-    var edge: Edge = .{ .frames = unit.first_frames, .ns = unit.first_ns };
-    try testing.expectEqual(Outcome.restarted, r.update(0, 1, edge));
+    var stream: MeasuredLike = .{};
+    try testing.expectEqual(Outcome.restarted, r.update(0, 1, stream.next()));
     var worst_ns: u64 = 0;
-    for (unit.step_ns) |step| {
-        edge = .{ .frames = edge.frames + unit.period_frames, .ns = edge.ns + step };
+    for (1..measured.periods) |_| {
+        const edge = stream.next();
         // where the line through the edges before it says this edge would be
         if (r.timeOf(0, edge.frames)) |said| worst_ns = @max(worst_ns, @as(u64, @intCast(@abs(@as(i128, edge.ns) - said))));
         try testing.expectEqual(Outcome.added, r.update(0, 1, edge));
     }
-    // 18.6 us on these edges with a window of 512
-    try testing.expect(worst_ns < 30_000);
+    // an edge is no further from the line than its own stamp's error and the line's, which
+    // is fitted to 512 stamps in error and carried one period on
+    try testing.expect(worst_ns > measured.worst_stamp_ns / 2);
+    try testing.expect(worst_ns < measured.worst_stamp_ns + 6_000);
+    // the rate is the last 512 edges', the run's last third, where it was nearest the highest
     const rate = r.millihertz().?;
-    try testing.expect(rate > 44_100_300 and rate < 44_100_450);
+    try testing.expect(rate > measured.rate_mhz and rate < measured.rate_mhz_highest + 50);
 }
