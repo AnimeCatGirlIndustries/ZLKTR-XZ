@@ -57,9 +57,9 @@ pub fn build(b: *std.Build) void {
     const deck_library = program.deckLibrary(b, deck, target.deck_optimize, deck_os, deck_board);
 
     // ---- the deck program
-    const host_deck = program.deck(b, host_library, false);
-    const deck_test_build = program.deck(b, deck_library, false);
-    const deck_release = program.deck(b, deck_library, true);
+    const host_deck = program.deck(b, host_library, host_os, false);
+    const deck_test_build = program.deck(b, deck_library, deck_os, false);
+    const deck_release = program.deck(b, deck_library, deck_os, true);
     check.dependOn(&host_deck.step);
     check.dependOn(&deck_test_build.step);
     check.dependOn(&deck_release.step);
@@ -121,7 +121,7 @@ pub fn build(b: *std.Build) void {
     const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
     if (tests.Area.chosen(area_names)) |areas| {
-        emulator.suite(b, .{ .os = deck_os, .tests = deck_tests, .supervisor = deck_supervisor_installed, .areas = areas, .filters = filters, .wait = emulator_wait }, on_deck, on_deck_compile);
+        emulator.suite(b, .{ .os = deck_os, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .areas = areas, .filters = filters, .wait = emulator_wait }, on_deck, on_deck_compile);
     } else {
         // an area there is none of: nothing is run for it, and nothing is built as if it were asked for
         const no_area = b.addFail("-Dtest-area names no area; the areas are " ++ tests.Area.all_names);
