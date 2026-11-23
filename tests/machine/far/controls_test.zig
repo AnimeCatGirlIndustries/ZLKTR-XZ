@@ -164,14 +164,26 @@ fn replyWith(link: links.Id, row: ?deck.links.control_map.Row) [links.max_read]u
     return frame;
 }
 
-/// Press a row's key at its link's far end: the reply at rest, then with the key down. A
-/// press is a change, so if the thread read only the second reply (it took it for the key
-/// as it stands) the key is let go and pressed again, up to a few times.
+/// How many replies of a link the thread has read, as it last said.
+fn repliesOf(running: *Running, link: links.Id) !u32 {
+    return (try running.said()).replies[@backingInt(link)];
+}
+
+/// Press a row's key at its link's far end. A press is a change, so the thread must have
+/// read the key up before it reads it down: the reply at rest is sent and waited for as a
+/// reply read (or, if the thread already holds it, nothing comes and nothing is owed),
+/// and only then the reply with the key down. If the down reply is read as the key as it
+/// stands (after a gap) it is let go and pressed again, up to a few times.
 fn press(running: *Running, row: deck.links.control_map.Row, seen: *const fn (*Running, board.Deck) bool, of: board.Deck) !void {
     const len = links.of(row.link).read;
     var tries: u32 = 0;
     while (tries < 4) : (tries += 1) {
+        const before = try repliesOf(running, row.link);
         far.reply(row.link, replyWith(row.link, null)[0..len]);
+        // the reply at rest read; a polled link that already stood at it gives nothing new,
+        // so the wait has a limit and is not a failure
+        const rest_until = os.sys.monotonicNs() + 2 * std.time.ns_per_s;
+        while (os.sys.monotonicNs() < rest_until and try repliesOf(running, row.link) == before) far.sleepMs(2);
         far.reply(row.link, replyWith(row.link, row)[0..len]);
         const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
         while (os.sys.monotonicNs() < until) {

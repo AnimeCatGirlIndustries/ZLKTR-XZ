@@ -72,6 +72,8 @@ pub const Said = struct {
     unruled: u32 = 0,
     /// Replies in which a byte no row of the map reads changed.
     uncharted: u32 = 0,
+    /// Replies read, a link: what the stats print as each link's frames.
+    replies: [board.links.count]u32 = @splat(0),
 };
 
 /// What every other thread reaches of this one. Placed once, by whoever starts it.
@@ -252,13 +254,14 @@ fn read(self: *Controls, i: usize) void {
                 // whether a device answers is the driver's to say and the links' to count
                 .state => {},
             },
-            .nothing => return,
+            .nothing => break,
             .gone => {
                 log.warn("{s} has gone: it is opened again when it is back", .{of.node});
-                return;
+                break;
             },
         }
     }
+    self.publish();
 }
 
 /// One input to the step, and what it says carried out: the one way anything this thread
@@ -344,7 +347,7 @@ fn outputs(self: *Controls, up_or_down: step.Outputs) void {
 }
 
 fn publish(self: *Controls) void {
-    const said: Said = .{
+    var said: Said = .{
         .tempo = self.state.tempo,
         .outputs = self.state.outputs,
         .sent = self.sent,
@@ -354,5 +357,6 @@ fn publish(self: *Controls) void {
         .unruled = self.state.unruled,
         .uncharted = self.decoder.uncharted,
     };
+    for (&said.replies, &self.links) |*n, *link| n.* = link.reader.frames;
     self.shared.said.publish(&said);
 }
