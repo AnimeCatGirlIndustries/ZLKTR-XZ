@@ -7,7 +7,7 @@
 //!
 //!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
 //!   --limit SECONDS --covers TEXT (--area AREA NAME...)...
-//!   [--stick IMAGE --stick-tools APK --stick-container NAME] [--sound yes]
+//!   [--stick IMAGE --stick-tools APK --stick-container NAME] [--sound yes] [--picture yes]
 //!
 //!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
 //!   --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...] [--also TEXT...]
@@ -70,6 +70,15 @@
 //! stands still, breaks a take into stretches and fails nothing by itself. A start without
 //! `--sound` opens no socket and asks the far end for nothing; a test that asks for sound
 //! in one fails the run.
+//!
+//! With `--picture yes`, a test may ask for the machine's picture, what its display scans
+//! out, and say what colour a pixel of it is to be: the picture is taken over the monitor
+//! into the run's directory (`picture-N.ppm`), and what was wrong is said at the run's end.
+//! Such a start is made with the emulator's `--gpu-logs`, and once a picture has been taken
+//! the run fails unless the 3D core's stand-in refused nothing of what it was asked: a
+//! refused operation is not done, and each is a line of the run directory's `gpu3d.log`. A
+//! start without `--picture` is made as before; a test that asks for a picture in one
+//! fails the run.
 //!
 //! With NAMEs, the initramfs is the tests' (tools/initramfs.zig), whose init
 //! (tests/emulator/init.zig) runs each binary and writes how it ended to the console. It
@@ -222,6 +231,9 @@ const Args = struct {
     stick_container: []const u8 = "",
     /// Whether this program is at the far end of the machine's sound path, for a test to ask.
     sound: bool = false,
+    /// Whether a test may ask for the machine's picture: the machine is then started with
+    /// its graphics cores' logs, and what the 3D core's stand-in refused is read.
+    picture: bool = false,
     /// The private key the machine is asked with over SSH, and what it is asked.
     ssh_key: []const u8 = "",
     ssh: []const Asked = &.{},
@@ -426,15 +438,19 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     defer log.close(io);
     const wait_text = try std.fmt.allocPrint(arena, "{d}", .{args.wait});
     const asked = Io.Timestamp.now(io, .awake);
+    const direct = [_][]const u8{
+        args.xz_emu, "direct",
+        "--run",     run_dir,
+        "--kernel",  try std.fs.path.join(arena, &.{ kernel_dir, kernel_file }),
+        "--dtb",     try std.fs.path.join(arena, &.{ kernel_dir, tree_file }),
+        "--initrd",  args.initramfs,
+        "--wait",    wait_text,
+    };
+    // a start a test may ask a picture of keeps the graphics cores' logs, so that what the
+    // 3D core's stand-in refused is there to be read by whoever reads the failure
+    const with_logs = direct ++ [_][]const u8{"--gpu-logs"};
     var machine = try std.process.spawn(io, .{
-        .argv = &.{
-            args.xz_emu, "direct",
-            "--run",     run_dir,
-            "--kernel",  try std.fs.path.join(arena, &.{ kernel_dir, kernel_file }),
-            "--dtb",     try std.fs.path.join(arena, &.{ kernel_dir, tree_file }),
-            "--initrd",  args.initramfs,
-            "--wait",    wait_text,
-        },
+        .argv = if (args.picture) &with_logs else &direct,
         .stdin = .ignore,
         .stdout = .{ .file = log },
         .stderr = .{ .file = log },
@@ -536,12 +552,14 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         };
         sound = &sound_end;
     }
+    // the machine's picture, as a test asked for it
+    var picture: Picture = .{};
     var on_again = false;
     // what the machine was asked over SSH and did not answer as it was to
     var asked_over_ssh = false;
     var ssh_wrong: std.Io.Writer.Allocating = .init(arena);
     const in_order = try std.mem.concat(arena, []const u8, &.{ args.says, args.off_says });
-    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark, no_stick, no_sound } = watch: while (true) {
+    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark, no_stick, no_sound, no_picture } = watch: while (true) {
         try console_log.more(arena, io);
         console = console_log.mended.text.items;
         while (nextMark(console, &marks_at)) |text| {
@@ -592,6 +610,19 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                         break :watch .no_sound;
                     }
                 },
+                .picture => |act| {
+                    const did = if (args.picture)
+                        picture.do(arena, io, run_dir, monitor, act) catch |e| {
+                            try say.print("test-deck: the machine's monitor did not give what a test asked of its picture ({t})\n", .{e});
+                            break :watch .no_monitor;
+                        }
+                    else
+                        "this start may not be asked for a picture (--picture)";
+                    if (did) |why| {
+                        try say.print("test-deck: a test asked for \"{s}{s}\": {s}\n", .{ far_mark, text, why });
+                        break :watch .no_picture;
+                    }
+                },
             }
         }
         for (never_says) |text| if (std.mem.indexOf(u8, console, text) != null) break :watch .panic;
@@ -606,7 +637,16 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         else
             missingOf(console, args.says, &.{}) == null;
         if (said) {
-            // first, while the machine is up and the switch on, what it is asked over SSH
+            // first, while the machine is up: what the 3D core's stand-in refused, in a
+            // start whose picture was taken. A refused operation is not done, and the
+            // pixels a test looked at might not show it
+            if (picture.taken != 0 and picture.refusals == null) {
+                picture.refusals = Qmp.ask(arena, io, monitor, u64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/gpu3d\",\"property\":\"errors\"}}") catch |e| {
+                    try say.print("test-deck: the machine's monitor did not say what its 3D core refused ({t})\n", .{e});
+                    break :watch .no_monitor;
+                };
+            }
+            // then, with the switch still on, what it is asked over SSH
             if (args.ssh.len != 0 and !asked_over_ssh) {
                 asked_over_ssh = true;
                 try askOverSsh(arena, io, args, run_dir, &ssh_wrong.writer);
@@ -657,7 +697,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         .limit => try say.print("test-deck: not done after {d} s\n", .{args.limit}),
         .gone => try say.print("test-deck: the machine stopped before the tests were done\n", .{}),
         .bad_mark => try say.print("test-deck: a test asked the far ends for something that cannot be read: {s}{s}\n", .{ far_mark, bad_mark }),
-        .no_stick, .no_sound => {},
+        .no_stick, .no_sound, .no_picture => {},
     }
     // a machine that was not there to test: its monitor did not answer, or it ended, or stood
     // still, before the kernel had started its first program
@@ -705,6 +745,18 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             try say.print("test-deck: {s}\n", .{why});
         }
     };
+    // what a test said a pixel of a picture was to be, and what the 3D core's stand-in
+    // refused while pictures were being taken. Only when the machine got as far as running ours
+    if (ours_ran) {
+        for (picture.wrong.items) |why| {
+            passed = false;
+            try say.print("test-deck: {s}\n", .{why});
+        }
+        if (picture.refusals) |count| if (count != 0) {
+            passed = false;
+            try say.print("test-deck: the 3D core's stand-in refused {d} of what it was asked in a start whose picture was looked at: each is a line \"error ... refused\" in {s}/gpu3d.log\n", .{ count, run_dir });
+        };
+    }
     // by this program's own list of what was packed, never by what the machine says it ran:
     // an init that found no tests, or fewer, says `done` and still fails here
     var binary_failed = false;
@@ -945,6 +997,11 @@ fn powerReply(level: enum { on, off }) [links.of(.power).read]u8 {
 ///                                    judge, each of them on both channels a tone within
 ///                                    WITHIN of MILLIHERTZ (at 44,100 frames a second) whose
 ///                                    greatest sample, of 24 bits, is from LOW to HIGH
+///   zlktr-far: picture               the machine's picture is taken now: what its display
+///                                    scans out. A test says it only once the frame it
+///                                    wants was shown; before the first there is none
+///   zlktr-far: pixel X Y RRGGBB      the run fails unless the pixel at X, Y of the last
+///                                    picture taken is that colour
 ///
 /// A line that begins with the mark and is anything else fails the run: a test that asked
 /// for something this program did not do has shown nothing.
@@ -954,6 +1011,7 @@ const Mark = union(enum) {
     touch: Touch,
     stick: struct { port: u8, act: Stick.Act },
     sound: struct { link: u1, act: Sound.Act },
+    picture: Picture.Act,
 
     const Frame = struct { link: links.Id, bytes: []const u8 };
     const Touch = union(enum) { at: struct { x: u16, y: u16, ohms: u32 }, up };
@@ -987,6 +1045,18 @@ const Mark = union(enum) {
             const ohms = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32));
             if (words.next() != null) return error.Malformed;
             return .{ .touch = .{ .at = .{ .x = x, .y = y, .ohms = ohms } } };
+        }
+        if (std.mem.eql(u8, verb, "picture")) {
+            if (words.next() != null) return error.Malformed;
+            return .{ .picture = .take };
+        }
+        if (std.mem.eql(u8, verb, "pixel")) {
+            const x = try number(u16, words.next() orelse return error.Malformed, std.math.maxInt(u16));
+            const y = try number(u16, words.next() orelse return error.Malformed, std.math.maxInt(u16));
+            const hex = words.next() orelse return error.Malformed;
+            if (hex.len != 6 or words.next() != null) return error.Malformed;
+            const colour = std.fmt.parseInt(u24, hex, 16) catch return error.Malformed;
+            return .{ .picture = .{ .pixel = .{ .x = x, .y = y, .colour = colour } } };
         }
         if (std.mem.eql(u8, verb, "stick")) {
             const what = words.next() orelse return error.Malformed;
@@ -1258,6 +1328,86 @@ fn judge(arena: std.mem.Allocator, heard: []const Heard, is: Expect) !?[]const u
     }
     return null;
 }
+
+/// The machine's picture, as a test asks for it: what its display scans out, taken by the
+/// monitor's `screendump` of the display's device into the run's directory, a PPM (the
+/// emulator project's README: the header `P6`, the size, `255`, then three bytes a pixel,
+/// red, green, blue, rows from the top). A pixel is judged against the last picture taken,
+/// and what was wrong is said at the run's end.
+const Picture = struct {
+    /// Pictures taken.
+    taken: u32 = 0,
+    last: ?Ppm = null,
+    /// What a test said a pixel was to be and it was not.
+    wrong: std.ArrayList([]const u8) = .empty,
+    /// What the 3D core's stand-in refused, read once while the machine was up.
+    refusals: ?u64 = null,
+
+    const Act = union(enum) {
+        take,
+        pixel: Pixel,
+    };
+
+    const Pixel = struct { x: u16, y: u16, colour: u24 };
+
+    const Ppm = struct {
+        width: u32,
+        height: u32,
+        pixels: []const u8,
+
+        fn parse(bytes: []const u8) error{Malformed}!Ppm {
+            // three words after the magic, each ended by one white space; then the pixels
+            var from: usize = 0;
+            var header: [4][]const u8 = undefined;
+            for (&header) |*word| {
+                const end = std.mem.indexOfAnyPos(u8, bytes, from, " \n\t\r") orelse return error.Malformed;
+                word.* = bytes[from..end];
+                from = end + 1;
+            }
+            if (!std.mem.eql(u8, header[0], "P6") or !std.mem.eql(u8, header[3], "255")) return error.Malformed;
+            const width = std.fmt.parseInt(u32, header[1], 10) catch return error.Malformed;
+            const height = std.fmt.parseInt(u32, header[2], 10) catch return error.Malformed;
+            if (width == 0 or height == 0 or width > 4096 or height > 4096) return error.Malformed;
+            if (bytes.len - from != @as(usize, width) * height * 3) return error.Malformed;
+            return .{ .width = width, .height = height, .pixels = bytes[from..] };
+        }
+
+        /// The colour at a pixel, red in the highest byte; null outside the picture.
+        fn at(self: Ppm, x: u32, y: u32) ?u24 {
+            if (x >= self.width or y >= self.height) return null;
+            const p = self.pixels[(@as(usize, y) * self.width + x) * 3 ..][0..3];
+            return @as(u24, p[0]) << 16 | @as(u24, p[1]) << 8 | p[2];
+        }
+    };
+
+    /// What a test asked. Null when it was done; otherwise why it could not be, which is
+    /// the test's own fault. An error is the monitor's.
+    fn do(self: *Picture, arena: std.mem.Allocator, io: Io, run_dir: []const u8, monitor: []const u8, act: Act) !?[]const u8 {
+        switch (act) {
+            .take => {
+                const path = try std.fmt.allocPrint(arena, "{s}/picture-{d}.ppm", .{ run_dir, self.taken + 1 });
+                const command = try std.fmt.allocPrint(arena, "{{\"execute\":\"screendump\",\"arguments\":{{\"filename\":\"{s}\",\"device\":\"ipu1\"}}}}", .{path});
+                if (try Qmp.tell(arena, io, monitor, command)) |why| {
+                    return try std.fmt.allocPrint(arena, "the machine gave no picture ({s}): a picture is there only once a frame has been shown", .{why});
+                }
+                const bytes = Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited) catch |e| {
+                    return try std.fmt.allocPrint(arena, "the picture's file {s} could not be read ({t})", .{ path, e });
+                };
+                self.last = Ppm.parse(bytes) catch return try std.fmt.allocPrint(arena, "the picture's file {s} is not a PPM as the emulator writes one", .{path});
+                self.taken += 1;
+                return null;
+            },
+            .pixel => |pixel| {
+                const last = self.last orelse return "no picture has been taken";
+                const is = last.at(pixel.x, pixel.y) orelse return try std.fmt.allocPrint(arena, "the picture is {d} by {d}", .{ last.width, last.height });
+                if (is != pixel.colour) {
+                    try self.wrong.append(arena, try std.fmt.allocPrint(arena, "picture {d}: the pixel at {d}, {d} was to be {x:0>6} and is {x:0>6}", .{ self.taken, pixel.x, pixel.y, pixel.colour, is }));
+                }
+                return null;
+            },
+        }
+    }
+};
 
 /// The far end of the machine's sound path, the mixer's two links, as the emulator's
 /// model tells what they saw: records of 20 bytes on the run directory's `sound` socket
@@ -1819,6 +1969,9 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
         } else if (std.mem.eql(u8, arg, "--sound")) {
             if (!std.mem.eql(u8, value, "yes")) return error.Usage;
             args.sound = true;
+        } else if (std.mem.eql(u8, arg, "--picture")) {
+            if (!std.mem.eql(u8, value, "yes")) return error.Usage;
+            args.picture = true;
         } else if (std.mem.eql(u8, arg, "--ssh-key")) {
             args.ssh_key = value;
         } else if (std.mem.eql(u8, arg, "--ssh") or std.mem.eql(u8, arg, "--ssh-tty")) {
@@ -1856,6 +2009,8 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     if (args.stick.len != 0 and args.names.len == 0) return error.Usage;
     // the sound far end is a test's to ask: only in a start of tests
     if (args.sound and args.names.len == 0) return error.Usage;
+    // and so is the machine's picture
+    if (args.picture and args.names.len == 0) return error.Usage;
     // a restart is a first program's start, and is told when the switch comes back on
     if ((args.ends == .restart) != (args.on_again_at.len != 0)) return error.Usage;
     if (args.ends == .restart and args.names.len != 0) return error.Usage;
@@ -2435,4 +2590,73 @@ test "a frame was sent when it is one of the whole frames received; the last is 
     try testing.expect(!wasSent(&.{}, &.{ 1, 2, 3, 4 }));
     try testing.expectEqualSlices(u8, &.{ 1, 2, 3, 4 }, lastSent(&received, 4));
     try testing.expectEqualSlices(u8, &.{ 0, 0 }, lastSent(&.{ 0, 0 }, 4));
+}
+
+test "a picture's marks: take one, and a pixel's place and colour; anything else of them is not read" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    try testing.expectEqual(Picture.Act.take, (try Mark.parse(arena, "picture")).picture);
+    try testing.expectEqual(Picture.Act{ .pixel = .{ .x = 799, .y = 0, .colour = 0xE0E0E0 } }, (try Mark.parse(arena, "pixel 799 0 e0e0e0")).picture);
+    try testing.expectEqual(@as(u24, 0x00FF10), (try Mark.parse(arena, "pixel 1 2 00FF10")).picture.pixel.colour);
+    for ([_][]const u8{
+        "picture now",
+        "pixel",
+        "pixel 1 2",
+        "pixel 1 2 fff",
+        "pixel 1 2 0000000",
+        "pixel 1 2 gggggg",
+        "pixel -1 2 000000",
+        "pixel 1 2 000000 3",
+    }) |text| try testing.expectError(error.Malformed, Mark.parse(arena, text));
+}
+
+test "a picture as the emulator writes one: its size and each pixel's colour, and nothing outside it" {
+    // two pixels across, two down: red, green; blue, a grey
+    const bytes = "P6\n2 2\n255\n" ++ "\xff\x00\x00" ++ "\x00\xff\x00" ++ "\x00\x00\xff" ++ "\x80\x80\x80";
+    const picture = try Picture.Ppm.parse(bytes);
+    try testing.expectEqual(@as(u32, 2), picture.width);
+    try testing.expectEqual(@as(u32, 2), picture.height);
+    try testing.expectEqual(@as(?u24, 0xFF0000), picture.at(0, 0));
+    try testing.expectEqual(@as(?u24, 0x00FF00), picture.at(1, 0));
+    try testing.expectEqual(@as(?u24, 0x0000FF), picture.at(0, 1));
+    try testing.expectEqual(@as(?u24, 0x808080), picture.at(1, 1));
+    try testing.expectEqual(@as(?u24, null), picture.at(2, 0));
+    try testing.expectEqual(@as(?u24, null), picture.at(0, 2));
+}
+
+test "a file that is not such a picture is refused: another kind, a depth that is not a byte, pixels missing or left over" {
+    try testing.expectError(error.Malformed, Picture.Ppm.parse("P5\n1 1\n255\n\x00\x00\x00"));
+    try testing.expectError(error.Malformed, Picture.Ppm.parse("P6\n1 1\n65535\n\x00\x00\x00"));
+    try testing.expectError(error.Malformed, Picture.Ppm.parse("P6\n1 1\n255\n\x00\x00"));
+    try testing.expectError(error.Malformed, Picture.Ppm.parse("P6\n1 1\n255\n\x00\x00\x00\x00"));
+    try testing.expectError(error.Malformed, Picture.Ppm.parse("P6\n0 1\n255\n"));
+    try testing.expectError(error.Malformed, Picture.Ppm.parse("P6\n1"));
+}
+
+test "a pixel is judged against the last picture: a wrong one is kept for the run's end, and one with no picture or outside it is the test's fault" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var picture: Picture = .{};
+    // no picture yet: nothing is asked of a machine, so the monitor's name is never used
+    try testing.expect((try picture.do(arena, testing.io, "", "", .{ .pixel = .{ .x = 0, .y = 0, .colour = 0 } })) != null);
+    picture.last = try Picture.Ppm.parse("P6\n1 1\n255\n\x10\x20\x30");
+    picture.taken = 1;
+    try testing.expectEqual(@as(?[]const u8, null), try picture.do(arena, testing.io, "", "", .{ .pixel = .{ .x = 0, .y = 0, .colour = 0x102030 } }));
+    try testing.expectEqual(@as(usize, 0), picture.wrong.items.len);
+    try testing.expectEqual(@as(?[]const u8, null), try picture.do(arena, testing.io, "", "", .{ .pixel = .{ .x = 0, .y = 0, .colour = 0x102031 } }));
+    try testing.expectEqualStrings("picture 1: the pixel at 0, 0 was to be 102031 and is 102030", picture.wrong.items[0]);
+    try testing.expect((try picture.do(arena, testing.io, "", "", .{ .pixel = .{ .x = 1, .y = 0, .colour = 0 } })) != null);
+}
+
+test "a start may be asked for a picture only when it is a start of tests" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const first = [_][]const u8{ "emu_test", "--lock", "l", "--xzk", "x", "--xz-emu", "e", "--runs", "r", "--initramfs", "i", "--limit", "9", "--covers", "c" };
+    try testing.expectEqual(true, (try parse(arena, &(first ++ [_][]const u8{ "--picture", "yes", "--area", "display", "display-machine" })))[0].picture);
+    try testing.expectEqual(false, (try parse(arena, &(first ++ [_][]const u8{ "--area", "display", "display-machine" })))[0].picture);
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--picture", "no", "--area", "display", "display-machine" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--picture", "yes", "--area", "boot", "--says", "x" })));
 }

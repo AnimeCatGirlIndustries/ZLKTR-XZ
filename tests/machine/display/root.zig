@@ -4,4 +4,5 @@ test {
     _ = @import("card_test.zig");
     _ = @import("frame_test.zig");
     _ = @import("display_test.zig");
+    _ = @import("picture_test.zig");
 }

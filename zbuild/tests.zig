@@ -148,7 +148,9 @@ pub const specs = [_]Spec{
     // the arena's filling and the float arithmetic the emulator is slow at
     .{ .name = "measure-machine", .kind = .machine, .area = .deck, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/measure/root.zig", .imports = &.{.os} } } },
     // the display's card on the machine's display unit: found, its mode set
-    .{ .name = "display-machine", .kind = .machine, .area = .display, .budget_s = 5, .root = .{ .file = .{ .path = "tests/machine/display/root.zig", .imports = &.{ .os, .board, .draw, .deck } } } },
+    // its budget: about 1.7 s of its own on a quiet host; it met 5 s twice on 2026-11-23 with
+    // the host's load at 25 and another machine running beside it
+    .{ .name = "display-machine", .kind = .machine, .area = .display, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/display/root.zig", .imports = &.{ .os, .board, .draw, .deck, .far } } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take
     .{ .name = "os-watchdog", .kind = .machine, .area = .os, .budget_s = 10, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },

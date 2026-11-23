@@ -21,8 +21,8 @@ const Card = @This();
 const log = std.log.scoped(.display);
 const limits = config.display;
 
-/// Buffers the panel scans out: one on the screen, one waiting for the next refresh, one
-/// free to draw into.
+/// Buffers the panel scans out, taken in turn: the one on the screen, the one it showed
+/// before, and the one drawn into next.
 pub const buffer_count = 3;
 
 /// One buffer the panel can scan out: the kernel's handle to its memory, and the
@@ -321,11 +321,15 @@ pub fn modeSet(self: *Card) Error!void {
     self.queued = null;
 }
 
-/// The buffer that is neither on the screen nor waiting to be: the one to draw into.
+/// The buffer to draw into: the next in turn after the newest, which is the one waiting to
+/// be shown or else the one on the screen. So the buffer the panel showed last is left
+/// alone for a frame more. That matters when a flip's event comes a refresh before the
+/// panel has taken the buffer (seen on the emulator's machine, where a frame's end counted
+/// late can fall inside the kernel's own update of the plane; the unit's needs a frame's end
+/// in those few register writes): the buffer said to be off the screen is then still on
+/// it, and is not the one drawn into next.
 pub fn drawIndex(self: *const Card) u8 {
-    var i: u8 = 0;
-    while (i == self.on_screen or (self.queued != null and i == self.queued.?)) : (i += 1) {}
-    return i;
+    return ((self.queued orelse self.on_screen) + 1) % buffer_count;
 }
 
 /// Ask for buffer `index` to be shown at the first refresh after `fence` has signalled: the
@@ -403,14 +407,19 @@ fn blank() Card {
     return .{ .fd = 0, .connector_id = 0, .crtc_id = 0, .mode = std.mem.zeroes(uapi.ModeInfo), .plane_id = 0, .prop_fb = 0, .prop_in_fence = 0, .buffers = @splat(.{ .handle = 0, .fb_id = 0, .pitch = 0, .size = 0 }) };
 }
 
-test "the buffer to draw into is never the one on the screen or the one waiting" {
+test "the buffers are drawn into in turn: never the one on the screen, nor the one it showed before" {
     var card = blank();
-    card.on_screen = 1;
-    card.queued = 2;
-    try testing.expectEqual(@as(u8, 0), card.drawIndex());
+    // each flip shown in its turn: the buffer drawn next is the one after the one on the
+    // screen, which leaves the one shown before it alone
+    var before: u8 = 2;
+    for (0..7) |_| {
+        const next = card.drawIndex();
+        try testing.expect(next != card.on_screen and next != before);
+        before = card.on_screen;
+        card.on_screen = next;
+    }
+    // with one waiting to be shown, the one after it
     card.on_screen = 0;
-    card.queued = null;
-    try testing.expectEqual(@as(u8, 1), card.drawIndex());
     card.queued = 1;
     try testing.expectEqual(@as(u8, 2), card.drawIndex());
 }
