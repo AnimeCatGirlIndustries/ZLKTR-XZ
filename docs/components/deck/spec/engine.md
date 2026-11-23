@@ -63,10 +63,10 @@ loop are the caller's, and what it found is what it returns.
 |---|---|---|
 | 1 | Each step is held to the greatest (`sinc.resample.held`), and said in `held` | |
 | | Where the block begins: the position given; or, at a step of exactly one frame forwards that is not moving, with the position between two frames, the nearest whole frame to it, half a frame going up; said in `moved` | [a speed of 1](#a-speed-of-1) |
-| 2 | A still deck, or a set with no stem sounding: `out` is silence, nothing is read, and the position moves as it would have (`sinc.resample.pass`) | a muted stem's audio is not asked for, so it is never counted missing |
-| 3 | The spans the block reads (`sinc.resample.spans`): one, or two when a held loop's seam is crossed | |
+| 2 | The block's walk, made once (`sinc.resample.walk`): where each frame is read, the spans that takes (one, or two when the walk goes round a held loop's seam), and where the deck is after it | |
+| 3 | A still deck, or a set with no stem sounding: `out` is silence and nothing is read; the position has moved by the walk | a muted stem's audio is not asked for, so it is never counted missing |
 | 4 | For each sounding stem, for each span: a run of its lane's frames from the arena (`arena.read.run`), added into the span's sum at the stem's level. What was not resident is silence in the sum, and counted | the stems in the set's order |
-| 5 | One `sinc.resample.resample` over the sums | the filter runs once, whatever the count of stems: a sum of stems resampled is the stems resampled and summed |
+| 5 | The block filled from the sums at the walk's places (`sinc.resample.fill`) | the filter runs once, whatever the count of stems: a sum of stems resampled is the stems resampled and summed |
 
 ### A speed of 1
 
@@ -113,7 +113,7 @@ A hot path. Its bound, as counts, at the deck's numbers:
 
 | Rule | How it is met |
 |---|---|
-| No allocation | its working memory is its own stack: the two spans' sums and one stem's run, three times 1,144 frames of `f32`: 27 KiB, whatever the step |
+| No allocation | its working memory is its own stack: the two spans' sums and one stem's run, three times 1,144 frames of `f32`, and the block's 128 places: 28 KiB, whatever the step |
 | No waiting | no lock, no system call; the arena's read is one attempt a page |
 | A constant bound | the loops are over the set, two spans, a span's frames and the block |
 | Nothing shared is written | it returns `Made`; the caller publishes |
@@ -159,6 +159,6 @@ frames for two lanes. Every track is noise made in the test and placed as a load
 | Nothing calls it: no deck thread, no state, no output | the prototype plan's P2, P3 |
 | A sample beyond full scale is not counted here | the output's conversion, the sinc plan's S5 |
 | What makes a step move: the wheel, a brake | the deck's `stepOf` and the wheel's reading: the deck thread's plan; the prototype plan's P5 |
-| The block's working memory is 27 KiB of `f32` on its own stack, on the audio core, whose first-level cache is 32 KiB and is shared by both decks' threads in turn. At a speed of 1 only 3 KiB of it is touched; at the greatest step all of it | the first thing to measure on the unit. If it is too much: the two spans' sums and the stem's run become the deck thread's own memory, reserved and locked at the start and handed in, one set a deck; the call and what it returns do not change |
+| The block's working memory is 28 KiB on its own stack (27 of `f32` and its places), on the audio core, whose first-level cache is 32 KiB and is shared by both decks' threads in turn. At a speed of 1 only 3 KiB of it is touched; at the greatest step all of it | the first thing to measure on the unit. If it is too much: the two spans' sums and the stem's run become the deck thread's own memory, reserved and locked at the start and handed in, one set a deck; the call and what it returns do not change |
 | What a block costs on the unit, at each step and count of stems | to measure |
 | Not heard | |

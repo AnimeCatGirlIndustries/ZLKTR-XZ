@@ -36,11 +36,12 @@ fn place(a: *Small, l: u8, track_page: u32, class: @import("arena.zig").Class, f
 /// of its lane from the arena, and make the block. How many of the run's frames were not
 /// resident.
 fn render(a: *Small, load: Loaded, out: *[block][2]f32, at: Position, step: sinc.position.Step, track_frames: u32) u32 {
-    const spans = sinc.resample.spans(at, step, step, null, track_frames, block);
+    var places: [block]u64 = undefined;
+    const walked = sinc.resample.walk(&places, at, step, step, null, track_frames);
     var before: [sinc.resample.spanFrames(block)][2]f32 = undefined;
-    const run = before[0..spans.before.count];
-    const missing = read.run(Small, a, load, spans.before.first, run);
-    _ = sinc.resample.resample(out, .{ .spans = spans, .before = run, .after = &.{} }, at, step, step, null, track_frames);
+    const run = before[0..walked.spans.before.count];
+    const missing = read.run(Small, a, load, walked.spans.before.first, run);
+    sinc.resample.fill(out, .{ .before = run, .after = &.{} }, &places, walked);
     return missing;
 }
 
