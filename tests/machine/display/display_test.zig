@@ -58,7 +58,11 @@ test "the scene's frames are drawn and shown: the first with the mode set, each 
     // the first frame and the eight after it
     try testing.expectEqual(@as(u32, 9), display.frames);
 
-    // the last frame, as the panel has it: the scene's own inks, each its colour
+    // the last frame, as the panel has it: the scene's own inks, each its colour. Drawn and
+    // shown once more first: one flip's event can come a refresh before the panel has the
+    // buffer, a second's cannot leave the frame unshown
+    try testing.expectEqual(draw.display.Drawn.queued, try display.draw(&list));
+    _ = awaitShown(&display, 1000) orelse return error.FrameNotShown;
     var step = try Step.open();
     defer step.close();
     const background = 0x101010;

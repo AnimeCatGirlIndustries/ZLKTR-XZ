@@ -11,7 +11,8 @@
 //! How a case and the runner keep in step: the runner acts on what a test asks in the
 //! order it was asked. A case asks for the picture and its pixels and then for a touch on
 //! the panel; when the touch arrives, the picture has been taken, and the case may draw
-//! again. No case waits for a length of time.
+//! again. No case waits for a length of time. And a frame is looked at only once it has
+//! been drawn and shown twice, since the event of one flip can come a refresh early.
 //!
 //! The runner also reads what the 3D core's stand-in refused, at the run's end, and fails
 //! the run unless it refused nothing: a refused draw is not done, and might leave these
@@ -75,10 +76,15 @@ fn awaitShown(display: *Display) !void {
     return error.FrameNotShown;
 }
 
-/// Draw `list`, wait until it is on the panel, and have its picture taken.
+/// Draw `list` until it is on the panel, and have its picture taken. It is drawn and shown
+/// twice: a flip's event can come a refresh before the panel has taken the buffer (the
+/// display's card says how), so one event does not say the frame is what is scanned out;
+/// the second flip's does, whichever frame's end the first answered.
 fn pictureOf(display: *Display, list: *const List) !void {
-    try testing.expectEqual(draw.display.Drawn.queued, try display.draw(list));
-    try awaitShown(display);
+    for (0..2) |_| {
+        try testing.expectEqual(draw.display.Drawn.queued, try display.draw(list));
+        try awaitShown(display);
+    }
     far.picture();
 }
 
