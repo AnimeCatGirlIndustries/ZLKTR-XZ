@@ -61,38 +61,44 @@ pub fn held(step: Step) Step {
 /// way that begins on a whole frame stays on whole frames (a loop's ends are whole), and
 /// there the kernel reads the frame alone: the copy a speed of 1 is, made by the kernel's
 /// own zeros and not by a second way.
-fn stretchOf(at: Position, step: Step, loop: ?Loop, frames: u32) kernel.Stretch {
-    if (@abs(step) == position.unit) {
-        if (position.entered(at, step, loop, frames)) |from| {
-            if (Position.of(from).part == 0) return .whole;
+fn stretchOf(at: Position, from: Step, to: Step, loop: ?Loop, frames: u32) kernel.Stretch {
+    if (from == to and @abs(from) == position.unit) {
+        if (position.entered(at, from, loop, frames)) |place| {
+            if (Position.of(place).part == 0) return .whole;
         }
     }
-    return .of(@abs(step));
+    // a step that moves: the kernel as narrow as the block's fastest frame needs
+    return .of(@max(@abs(from), @abs(to)));
 }
 
 /// What a block of `out_frames` reads of a track of `frames`: what `resample` is
 /// to be handed.
-pub fn spans(at: Position, step: Step, loop: ?Loop, frames: u32, out_frames: u32) Spans {
-    const s = held(step);
-    const stretch = stretchOf(at, s, loop, frames);
-    return reach.spans(at, s, stretch.below, stretch.above, loop, frames, out_frames);
+pub fn spans(at: Position, from: Step, to: Step, loop: ?Loop, frames: u32, out_frames: u32) Spans {
+    const a = held(from);
+    const b = held(to);
+    const stretch = stretchOf(at, a, b, loop, frames);
+    return reach.spans(at, a, b, stretch.below, stretch.above, loop, frames, out_frames);
 }
 
-/// Fill `out` from `source`, walking a track of `frames` from `at` by `step`, round
-/// `loop` if one is held. `source` is what `spans` named for the same arguments and
-/// `out.len`.
-pub fn resample(out: [][2]f32, source: Source, at: Position, step: Step, loop: ?Loop, frames: u32) Result {
-    const s = held(step);
-    const stretch = stretchOf(at, s, loop, frames);
-    var walk = position.Walk.begin(at, s, loop, frames);
+/// Fill `out` from `source`, walking a track of `frames` from `at`, round `loop` if one is
+/// held, at a step that moves in a straight line from `from`, the step the block before
+/// ended at, to `to`, the step this one ends at: the same twice for a step that does not
+/// move. `source` is what `spans` named for the same arguments and `out.len`.
+pub fn resample(out: [][2]f32, source: Source, at: Position, from: Step, to: Step, loop: ?Loop, frames: u32) Result {
+    const a = held(from);
+    const b = held(to);
+    const stretch = stretchOf(at, a, b, loop, frames);
+    var walk = position.Walk.begin(at, position.heading(a, b), loop, frames);
+    var ramp = position.Ramp.of(a, b, out.len);
     var made: u32 = 0;
     for (out) |*frame| {
         if (walk.ended) break;
         const here = Position.of(walk.at);
-        const span, const run = if (walk.crossed) .{ source.spans.after, source.after } else .{ source.spans.before, source.before };
+        const span = source.spans.of(here.frame, stretch.below, stretch.above, frames);
+        const run = if (span.first == source.spans.before.first and span.count == source.spans.before.count) source.before else source.after;
         frame.* = kernel.frame(run, here.frame -% span.first, here.part, stretch);
         made += 1;
-        walk.advance();
+        walk.advance(ramp.next());
     }
     @memset(out[made..], .{ 0, 0 });
     return .{ .at = Position.of(walk.at), .made = made, .ended = walk.ended };
@@ -100,10 +106,13 @@ pub fn resample(out: [][2]f32, source: Source, at: Position, step: Step, loop: ?
 
 /// A block that reads nothing: the walk `resample` would make for `out_frames`, and
 /// where it ends. For a block that is to be silence while its position moves.
-pub fn pass(out_frames: u32, at: Position, step: Step, loop: ?Loop, frames: u32) Result {
-    var walk = position.Walk.begin(at, held(step), loop, frames);
+pub fn pass(out_frames: u32, at: Position, from: Step, to: Step, loop: ?Loop, frames: u32) Result {
+    const a = held(from);
+    const b = held(to);
+    var walk = position.Walk.begin(at, position.heading(a, b), loop, frames);
+    var ramp = position.Ramp.of(a, b, out_frames);
     var made: u32 = 0;
-    while (made < out_frames and !walk.ended) : (made += 1) walk.advance();
+    while (made < out_frames and !walk.ended) : (made += 1) walk.advance(ramp.next());
     return .{ .at = Position.of(walk.at), .made = made, .ended = walk.ended };
 }
 
@@ -129,11 +138,16 @@ fn sourceOf(track: []const [2]f32, s: Spans) Source {
 
 /// One call: the spans asked for, checked against their bound, and the block made.
 fn render(out: [][2]f32, track: []const [2]f32, at: Position, step: Step, loop: ?Loop) !Result {
+    return moving(out, track, at, step, step, loop);
+}
+
+/// The same for a step that moves from `from` to `to`.
+fn moving(out: [][2]f32, track: []const [2]f32, at: Position, from: Step, to: Step, loop: ?Loop) !Result {
     const frames: u32 = @intCast(track.len);
-    const s = spans(at, step, loop, frames, @intCast(out.len));
+    const s = spans(at, from, to, loop, frames, @intCast(out.len));
     try testing.expect(s.before.count <= spanFrames(block));
     try testing.expect(s.after.count <= spanFrames(block));
-    return resample(out, sourceOf(track, s), at, step, loop, frames);
+    return resample(out, sourceOf(track, s), at, from, to, loop, frames);
 }
 
 fn noise(comptime n: usize, seed: u64) [n][2]f32 {
@@ -146,7 +160,7 @@ fn noise(comptime n: usize, seed: u64) [n][2]f32 {
 }
 
 /// Frame i is (i, -i): a block says which frames it is made of.
-fn ramp(comptime n: usize) [n][2]f32 {
+fn counting(comptime n: usize) [n][2]f32 {
     var track: [n][2]f32 = undefined;
     for (&track, 0..) |*f, i| f.* = .{ @floatFromInt(i), -@as(f32, @floatFromInt(i)) };
     return track;
@@ -167,11 +181,11 @@ test "a step of 1 from a whole frame reads the block's own frames and no other, 
     const track = noise(1024, 9);
     const frames: u32 = track.len;
     // the spans are the block's own frames, not the reach of sixteen either side
-    try testing.expectEqual(Spans{ .before = .{ .first = 300, .count = block } }, spans(.{ .frame = 300 }, unit, null, frames, block));
-    try testing.expectEqual(Spans{ .before = .{ .first = 700 - (block - 1), .count = block } }, spans(.{ .frame = 700 }, -unit, null, frames, block));
+    try testing.expectEqual(Spans{ .before = .{ .first = 300, .count = block } }, spans(.{ .frame = 300 }, unit, unit, null, frames, block));
+    try testing.expectEqual(Spans{ .before = .{ .first = 700 - (block - 1), .count = block } }, spans(.{ .frame = 700 }, -unit, -unit, null, frames, block));
     // between two frames, and at any other step, the whole reach
-    try testing.expectEqual(@as(u32, block + 31), spans(.{ .frame = 300, .part = 1 }, unit, null, frames, block).before.count);
-    try testing.expectEqual(@as(u32, 32), spans(.{ .frame = 300 }, unit - 1, null, frames, 1).before.count);
+    try testing.expectEqual(@as(u32, block + 31), spans(.{ .frame = 300, .part = 1 }, unit, unit, null, frames, block).before.count);
+    try testing.expectEqual(@as(u32, 32), spans(.{ .frame = 300 }, unit - 1, unit - 1, null, frames, 1).before.count);
     // the same block from the frames the spans name and from the whole track under the whole kernel
     const loop: Loop = .{ .in = 320, .out = 400 };
     for ([_]Step{ unit, -unit }) |step| {
@@ -182,7 +196,7 @@ test "a step of 1 from a whole frame reads the block's own frames and no other, 
             const here = Position.of(walk.at);
             try testing.expectEqual(kernel.frame(&track, here.frame, here.part, .of(@abs(step))), frame);
             try testing.expectEqual(track[here.frame], frame);
-            walk.advance();
+            walk.advance(step);
         }
         try testing.expectEqual(Position.of(walk.at), result.at);
     }
@@ -197,14 +211,14 @@ test "a block that reads nothing walks as a block that reads would" {
                 var out: [block][2]f32 = undefined;
                 const at: Position = .{ .frame = frame, .part = 7 };
                 const read = try render(&out, &track, at, stepOf(speed), l);
-                try testing.expectEqual(read, pass(block, at, stepOf(speed), l, track.len));
+                try testing.expectEqual(read, pass(block, at, stepOf(speed), stepOf(speed), l, track.len));
             }
         }
     }
 }
 
 test "a held loop plays round: the frame after its last is its first, and in reverse the other way" {
-    const track = ramp(1024);
+    const track = counting(1024);
     var out: [6][2]f32 = undefined;
     const loop: Loop = .{ .in = 100, .out = 104 };
     var r = try render(&out, &track, .{ .frame = 100 }, unit, loop);
@@ -219,7 +233,7 @@ test "a held loop plays round: the frame after its last is its first, and in rev
 }
 
 test "either end of the track ends the block: what is left of it is silence" {
-    const track = ramp(20);
+    const track = counting(20);
     var out: [8][2]f32 = undefined;
     // forwards: frames 15 to 19, then nothing; the position rests past the last frame
     var r = try render(&out, &track, .{ .frame = 15 }, unit, null);
@@ -239,7 +253,7 @@ test "either end of the track ends the block: what is left of it is silence" {
 }
 
 test "at rest past an end, a block further off makes nothing, every time; a block back plays from the nearest frame" {
-    const track = ramp(20);
+    const track = counting(20);
     var out: [4][2]f32 = undefined;
     const past: Position = .{ .frame = 20 };
     // past the last frame
@@ -263,7 +277,7 @@ test "at rest past an end, a block further off makes nothing, every time; a bloc
 }
 
 test "a step of 0 stays where it is" {
-    const track = ramp(64);
+    const track = counting(64);
     var out: [8][2]f32 = undefined;
     const r = try render(&out, &track, .{ .frame = 30 }, 0, null);
     try testing.expectEqual(Result{ .at = .{ .frame = 30 }, .made = 8, .ended = false }, r);
@@ -379,7 +393,9 @@ test "the spans a block names hold every frame it reads: any step, any place, an
     // a source that holds the whole track both times: the kernel may read anything of it
     const everything: Source = .{ .spans = .{ .before = .{ .first = 0, .count = frames }, .after = .{ .first = 0, .count = frames } }, .before = &track, .after = &track };
     for (0..1500) |case| {
+        // a step that does not move; and, one case in three, one that moves to another of the speeds, turning round or coming to rest among them
         const step = stepOf(speeds[case % speeds.len]);
+        const to = if (case % 3 == 0) stepOf(([_]f64{ 0, 1, -1, 0.3, -4, 8 })[(case / 3) % 6]) else step;
         // a place in the track, on a frame or between two; now and then one past an end
         const at: Position = switch (case % 23) {
             0 => Position.before_start,
@@ -389,14 +405,18 @@ test "the spans a block names hold every frame it reads: any step, any place, an
         const loop = loopOf(r, case, frames);
         // from the spans alone, a frame outside them is silence: the block would differ
         var out: [block][2]f32 = undefined;
-        const result = try render(&out, &track, at, step, loop);
+        const result = try moving(&out, &track, at, step, to, loop);
         var all: [block][2]f32 = undefined;
-        try testing.expectEqual(result, resample(&all, everything, at, step, loop, frames));
+        try testing.expectEqual(result, resample(&all, everything, at, step, to, loop, frames));
         try testing.expectEqualSlices([2]f32, &all, &out);
-        // and the walk is the rule as it is written
-        var place: ?i128 = firstPlace(at, step, loop, frames);
+        // and the walk is the rule as it is written, each frame at its own step of the line
+        var place: ?i128 = firstPlace(at, position.heading(step, to), loop, frames);
+        const by = @divTrunc(to - step, block);
         var made: u32 = 0;
-        while (made < block and place != null) : (made += 1) place = settled(place.? + step, step, loop, frames);
+        while (made < block and place != null) : (made += 1) {
+            const now = step + by * @as(Step, made);
+            place = if (now == 0) place else settled(place.? + now, now, loop, frames);
+        }
         try testing.expectEqual(made, result.made);
         try testing.expectEqual(place == null, result.ended);
         if (place) |p| try testing.expectEqual(@as(u64, @intCast(p)), result.at.fixed());
@@ -426,6 +446,36 @@ test "a block is the kernel's own formula at every place of its walk" {
     }
     // noise at full scale under at most 128 taps; the table's line between entries is what differs
     try testing.expect(worst < 1.5e-4);
+}
+
+test "a step that moves in a line: each frame is the kernel at its own place, as narrow as the block's fastest frame needs" {
+    const track = noise(3000, 11);
+    const frames: u32 = track.len;
+    var worst: f64 = 0;
+    // a spin down to rest and up from it, a bend, a hand turning round, a brake from the greatest step
+    const moves = [_][2]f64{ .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1.06 }, .{ 0.5, -0.5 }, .{ -1, 1 }, .{ 8, 2 }, .{ -3, -0.25 } };
+    for (moves, 0..) |move, case| {
+        const from = stepOf(move[0]);
+        const to = stepOf(move[1]);
+        const by = std.math.clamp(@max(@abs(move[0]), @abs(move[1])), 1, 4);
+        const at: Position = .{ .frame = 700 + 300 * @as(u32, @intCast(case)), .part = 0x9000_0000 };
+        var out: [block][2]f32 = undefined;
+        const result = try moving(&out, &track, at, from, to, null);
+        try testing.expectEqual(@as(u32, block), result.made);
+        // each frame's place: the steps before it added, each the line's at its frame
+        var place: i128 = at.fixed();
+        const each = @divTrunc(to - from, block);
+        for (out, 0..) |frame, k| {
+            const want = direct(&track, @as(f64, @floatFromInt(place)) / @as(f64, @floatFromInt(unit)), by);
+            worst = @max(worst, @max(@abs(want[0] - frame[0]), @abs(want[1] - frame[1])));
+            place += from + each * @as(Step, @intCast(k));
+        }
+        try testing.expectEqual(@as(u64, @intCast(place)), result.at.fixed());
+        // the line ends where the next block's begins: a block from 1 to 0 has come to rest, bar what whole numbers leave
+        try testing.expect(@abs((from + each * block) - to) < block);
+    }
+    try testing.expect(worst < 1.5e-4);
+    _ = frames;
 }
 
 /// A tone of `cycles` a source frame at half of full scale, both channels, the right one

@@ -122,7 +122,7 @@ fn converted(comptime page_frames: u32, page: []u8, source: []const [2]i32, name
             f.* = .{ @as(f32, @floatFromInt(s[0])) * sample.scale, @as(f32, @floatFromInt(s[1])) * sample.scale };
         }
         var out: [block][2]f32 = undefined;
-        _ = sinc.resample.resample(&out, .{ .spans = .{ .before = span }, .before = floats[0..span.count], .after = &.{} }, at, step, null, file_frames);
+        _ = sinc.resample.resample(&out, .{ .spans = .{ .before = span }, .before = floats[0..span.count], .after = &.{} }, at, step, step, null, file_frames);
         var stored: [block][2]i32 = undefined;
         for (&stored, out) |*s, o| s.* = .{ rounded(o[0], &made), rounded(o[1], &made) };
         sample.put(page, done, &stored);
@@ -142,7 +142,7 @@ fn placeOf(frame: u64, file_rate: u32) Position {
 
 /// The file's frames one block reads, from arena frame `frame` on.
 fn spanOf(frame: u64, file_rate: u32, file_frames: u32) sinc.reach.Span {
-    const s = sinc.resample.spans(placeOf(frame, file_rate), stepOf(file_rate), null, file_frames, block);
+    const s = sinc.resample.spans(placeOf(frame, file_rate), stepOf(file_rate), stepOf(file_rate), null, file_frames, block);
     std.debug.assert(s.before.count <= block_source);
     return s.before;
 }
