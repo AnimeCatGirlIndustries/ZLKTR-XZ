@@ -59,11 +59,15 @@ pub const Made = struct {
     made: u32,
     /// The position ran off an end of the track.
     ended: bool,
-    /// The step asked for was greater than the greatest, and the block was made at the
-    /// greatest.
+    /// A step asked for was greater than the greatest, and was held at the greatest.
     held: bool,
-    /// The step was below `still`: the block is silence, by rule and not for want of audio.
+    /// Both the block's steps were below `still`: the block is silence, by rule and not
+    /// for want of audio. Its going true and false between blocks is a cut to silence and
+    /// from it: for the caller to count.
     still: bool,
+    /// The block moved the position onto a whole frame before it began (`begins`): for the
+    /// caller to count.
+    moved: bool = false,
     /// Frames the block asked of the arena that were not resident, over every stem: they
     /// were read as silence.
     missing: u32,
@@ -76,24 +80,41 @@ pub const Made = struct {
 /// stem, by its place in the set: a muted stem adds nothing and is not read; its audio and
 /// its place are kept.
 /// Where a block begins: the position given; or, for a deck that is back at exactly its
-/// own speed forwards with its position between two frames, the nearest whole frame to it
-/// (half a frame goes up). From a whole frame at that step the block is the track's frames
-/// as they are and stays on whole frames; left between two, every frame after would be
-/// filtered. The one place a position is moved that nothing asked to move: by half a frame
-/// at most, 11 microseconds (Colin, 2026-11-22: "yes on whole frame").
-fn begins(at: Position, step: Step) Position {
-    if (step != sinc.position.unit or at.part == 0 or std.meta.eql(at, Position.before_start)) return at;
+/// own speed forwards and staying there, with its position between two frames, the nearest
+/// whole frame to it (half a frame goes up). From a whole frame at that step the block is
+/// the track's frames as they are and stays on whole frames; left between two, every frame
+/// after would be filtered. The one place a position is moved that nothing asked to move:
+/// by half a frame at most, 11 microseconds (Colin, 2026-11-22: "yes on whole frame").
+fn begins(at: Position, from: Step, to: Step) Position {
+    if (from != sinc.position.unit or to != from or at.part == 0 or std.meta.eql(at, Position.before_start)) return at;
     return .{ .frame = at.frame +| @intFromBool(at.part >= 1 << 31) };
 }
 
-pub fn make(comptime A: type, arena: *A, out: *[block_frames][2]f32, stems: []const Stem, muted: u8, at: Position, step: Step, loop: ?Loop, frames: u32) Made {
+/// Make `out`, a deck's block, from `stems`, whose audio is in `arena`: a set `frames`
+/// long, walked from `at`, round `loop` if one is held, at a step that moves in a straight
+/// line from `from`, the step the deck's last block ended at, to `to`, the step this one
+/// ends at. The same step twice is a step that does not move: a deck at a steady speed,
+/// and the first block after a cue, a jump, a load or a start, which begin at their speed
+/// with no line up to it. `muted` has a bit a stem, by its place in the set: a muted stem
+/// adds nothing and is not read; its audio and its place are kept.
+pub fn make(comptime A: type, arena: *A, out: *[block_frames][2]f32, stems: []const Stem, muted: u8, at: Position, from: Step, to: Step, loop: ?Loop, frames: u32) Made {
     // a set is no longer than the longest track the arena holds: a run never asks past it
     const longest = @as(u64, A.max_track_pages) * read.pageFrames(A);
     const track: u32 = @intCast(@min(frames, longest));
     const set = stems[0..@min(stems.len, stems_max)];
-    const at_step = resample.held(step);
-    const from = begins(at, at_step);
-    var made: Made = .{ .at = from, .made = 0, .ended = false, .held = at_step != step, .still = @abs(at_step) < still, .missing = 0, .starved = 0 };
+    const first = resample.held(from);
+    const last = resample.held(to);
+    const start = begins(at, first, last);
+    var made: Made = .{
+        .at = start,
+        .made = 0,
+        .ended = false,
+        .held = first != from or last != to,
+        .still = @abs(first) < still and @abs(last) < still,
+        .moved = !std.meta.eql(start, at),
+        .missing = 0,
+        .starved = 0,
+    };
 
     // the stems that sound: those of the set that are not muted
     var sounding: u8 = 0;
@@ -102,14 +123,14 @@ pub fn make(comptime A: type, arena: *A, out: *[block_frames][2]f32, stems: []co
     if (made.still or sounding == 0) {
         // nothing to hear: the position moves and nothing is read
         @memset(out, .{ 0, 0 });
-        const walked = resample.pass(block_frames, from, at_step, loop, track);
+        const walked = resample.pass(block_frames, start, first, last, loop, track);
         made.at = walked.at;
         made.made = walked.made;
         made.ended = walked.ended;
         return made;
     }
 
-    const spans = resample.spans(from, at_step, loop, track, block_frames);
+    const spans = resample.spans(start, first, last, loop, track, block_frames);
     // the sum, one run for each span; and one stem's run on its way into it
     var sum: [2][span_frames][2]f32 = undefined;
     var one: [span_frames][2]f32 = undefined;
@@ -120,21 +141,21 @@ pub fn make(comptime A: type, arena: *A, out: *[block_frames][2]f32, stems: []co
     for (set, 0..) |stem, index| {
         const bit = @as(u8, 1) << @intCast(index);
         if (sounding & bit == 0) continue;
-        inline for (.{ before, after }, .{ spans.before.first, spans.after.first }) |into, first| {
+        inline for (.{ before, after }, .{ spans.before.first, spans.after.first }) |into, run_first| {
             const run = one[0..into.len];
-            const missing = read.run(A, arena, stem.of, first, run);
+            const missing = read.run(A, arena, stem.of, run_first, run);
             if (missing != 0) {
                 made.missing += missing;
                 made.starved |= bit;
             }
-            for (into, run) |*to, frame| {
-                to[0] += frame[0] * stem.level;
-                to[1] += frame[1] * stem.level;
+            for (into, run) |*sample_to, frame| {
+                sample_to[0] += frame[0] * stem.level;
+                sample_to[1] += frame[1] * stem.level;
             }
         }
     }
 
-    const result = resample.resample(out, .{ .spans = spans, .before = before, .after = after }, from, at_step, loop, track);
+    const result = resample.resample(out, .{ .spans = spans, .before = before, .after = after }, start, first, last, loop, track);
     made.at = result.at;
     made.made = result.made;
     made.ended = result.ended;
@@ -183,7 +204,12 @@ fn floats(track: []const [2]i32) [track_frames][2]f32 {
 /// The block the sinc engine makes of a whole track held as floats: what `make` is held to.
 fn straight(out: *[block_frames][2]f32, track: *const [track_frames][2]f32, at: Position, step: Step, loop: ?Loop) resample.Result {
     const all: sinc.reach.Span = .{ .first = 0, .count = track_frames };
-    return resample.resample(out, .{ .spans = .{ .before = all, .after = all }, .before = track, .after = track }, at, step, loop, track_frames);
+    return resample.resample(out, .{ .spans = .{ .before = all, .after = all }, .before = track, .after = track }, at, step, step, loop, track_frames);
+}
+
+/// A block at a step that does not move.
+fn steady(a: *Small, out: *[block_frames][2]f32, stems: []const Stem, muted: u8, at: Position, step: Step, loop: ?Loop, frames: u32) Made {
+    return make(Small, a, out, stems, muted, at, step, step, loop, frames);
 }
 
 fn stepOf(x: f64) Step {
@@ -211,11 +237,12 @@ test "one stem at a level of 1 is the sinc engine's block of the track: any step
             for ([_]Position{ .{ .frame = 1800 }, .{ .frame = 1650, .part = 0x8000_0001 }, .{ .frame = 3 }, .{ .frame = 4090 } }) |at| {
                 var out: [block_frames][2]f32 = undefined;
                 var want: [block_frames][2]f32 = undefined;
-                const made = make(Small, &a, &out, &stems, 0, at, stepOf(speed), l, track_frames);
+                const made = steady(&a, &out, &stems, 0, at, stepOf(speed), l, track_frames);
                 // at its own speed forwards the deck begins on the nearest whole frame
-                const result = straight(&want, &track, begins(at, stepOf(speed)), stepOf(speed), l);
+                const result = straight(&want, &track, begins(at, stepOf(speed), stepOf(speed)), stepOf(speed), l);
                 try testing.expectEqualSlices([2]f32, &want, &out);
-                try testing.expectEqual(Made{ .at = result.at, .made = result.made, .ended = result.ended, .held = false, .still = false, .missing = 0, .starved = 0 }, made);
+                const moved = !std.meta.eql(begins(at, stepOf(speed), stepOf(speed)), at);
+                try testing.expectEqual(Made{ .at = result.at, .made = result.made, .ended = result.ended, .held = false, .still = false, .moved = moved, .missing = 0, .starved = 0 }, made);
             }
         }
     }
@@ -231,15 +258,15 @@ test "at a speed of 1 from a whole frame the block is the track's frames, and re
     const stems = [_]Stem{.{ .of = a.loaded(0) }};
     var out: [block_frames][2]f32 = undefined;
     // from that page's first frame, a block of its own frames: nothing is asked of the page before
-    var made = make(Small, &a, &out, &stems, 0, .{ .frame = 256 }, unit, null, track_frames);
+    var made = steady(&a, &out, &stems, 0, .{ .frame = 256 }, unit, null, track_frames);
     try testing.expectEqualSlices([2]f32, track[256..][0..block_frames], &out);
     try testing.expectEqual(Made{ .at = .{ .frame = 256 + block_frames }, .made = block_frames, .ended = false, .held = false, .still = false, .missing = 0, .starved = 0 }, made);
     // in reverse from its last frame, the same
-    made = make(Small, &a, &out, &stems, 0, .{ .frame = 511 }, -unit, null, track_frames);
+    made = steady(&a, &out, &stems, 0, .{ .frame = 511 }, -unit, null, track_frames);
     for (out, 0..) |frame, i| try testing.expectEqual(track[511 - i], frame);
     try testing.expectEqual(@as(u32, 0), made.missing);
     // between two frames, at any other step, the kernel reaches sixteen frames back, fifteen of them in the page that is not there
-    made = make(Small, &a, &out, &stems, 0, .{ .frame = 256, .part = 1 }, unit - 1, null, track_frames);
+    made = steady(&a, &out, &stems, 0, .{ .frame = 256, .part = 1 }, unit - 1, null, track_frames);
     try testing.expectEqual(@as(u32, 15), made.missing);
     try testing.expectEqual(@as(u8, 1), made.starved);
 }
@@ -267,23 +294,23 @@ test "a set's stems are summed each at its level before the one filter; a muted 
     var out: [block_frames][2]f32 = undefined;
     var want: [block_frames][2]f32 = undefined;
     for ([_]f64{ 1, 1.0595, -3 }) |speed| {
-        _ = make(Small, &a, &out, &pair, 0, at, stepOf(speed), null, track_frames);
-        _ = straight(&want, &mixed, begins(at, stepOf(speed)), stepOf(speed), null);
+        _ = steady(&a, &out, &pair, 0, at, stepOf(speed), null, track_frames);
+        _ = straight(&want, &mixed, begins(at, stepOf(speed), stepOf(speed)), stepOf(speed), null);
         try testing.expectEqualSlices([2]f32, &want, &out);
     }
     // the second muted: the first alone, at its level
     var alone: [track_frames][2]f32 = undefined;
     for (&alone, one) |*m, x| m.* = .{ 0 + x[0] * 0.5, 0 + x[1] * 0.5 };
-    _ = make(Small, &a, &out, &pair, 0b10, at, stepOf(1.0595), null, track_frames);
+    _ = steady(&a, &out, &pair, 0b10, at, stepOf(1.0595), null, track_frames);
     _ = straight(&want, &alone, at, stepOf(1.0595), null);
     try testing.expectEqualSlices([2]f32, &want, &out);
     // a muted stem whose audio is not resident is not asked for it: nothing is missing
     a.release(1);
-    const made = make(Small, &a, &out, &pair, 0b10, at, stepOf(1.0595), null, track_frames);
+    const made = steady(&a, &out, &pair, 0b10, at, stepOf(1.0595), null, track_frames);
     try testing.expectEqual(@as(u32, 0), made.missing);
     try testing.expectEqualSlices([2]f32, &want, &out);
     // every stem muted: silence, and the position moves as it would have
-    const silent = make(Small, &a, &out, &pair, 0b11, at, stepOf(1.0595), null, track_frames);
+    const silent = steady(&a, &out, &pair, 0b11, at, stepOf(1.0595), null, track_frames);
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try testing.expectEqual(straight(&want, &alone, at, stepOf(1.0595), null).at, silent.at);
     try testing.expectEqual(false, silent.still);
@@ -308,17 +335,17 @@ test "audio that is not resident is silence in the sum and counted, by stem; the
     var want: [block_frames][2]f32 = undefined;
     // a block wholly over the missing page: 128 places at a speed of 1.5 and the reach of 24 either side
     const at: Position = .{ .frame = 2080, .part = 9 };
-    const made = make(Small, &a, &out, &stems, 0, at, stepOf(1.5), null, track_frames);
+    const made = steady(&a, &out, &stems, 0, at, stepOf(1.5), null, track_frames);
     const result = straight(&want, &mixed, at, stepOf(1.5), null);
     try testing.expectEqualSlices([2]f32, &want, &out);
     try testing.expectEqual(result.at, made.at);
-    const asked = resample.spans(at, stepOf(1.5), null, track_frames, block_frames).before;
+    const asked = resample.spans(at, stepOf(1.5), stepOf(1.5), null, track_frames, block_frames).before;
     try testing.expectEqual(asked.count, made.missing);
     try testing.expectEqual(@as(u8, 0b10), made.starved);
     // nothing of the set resident at all: silence, every frame asked of each stem counted
     a.release(0);
     a.release(1);
-    const none = make(Small, &a, &out, &stems, 0, at, stepOf(1.5), null, track_frames);
+    const none = steady(&a, &out, &stems, 0, at, stepOf(1.5), null, track_frames);
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try testing.expectEqual(2 * asked.count, none.missing);
     try testing.expectEqual(@as(u8, 0b11), none.starved);
@@ -326,7 +353,7 @@ test "audio that is not resident is silence in the sum and counted, by stem; the
     // the first stem's lane loaded with another track: the set's stems name loads that are
     // over, and nothing of the new track is heard
     place(&a, 0, &second, 0, 16);
-    const over = make(Small, &a, &out, &stems, 0, at, stepOf(1.5), null, track_frames);
+    const over = steady(&a, &out, &stems, 0, at, stepOf(1.5), null, track_frames);
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try testing.expectEqual(2 * asked.count, over.missing);
 }
@@ -341,22 +368,22 @@ test "back at exactly its own speed forwards between two frames, a deck begins o
     const stems = [_]Stem{.{ .of = a.loaded(0) }};
     var out: [block_frames][2]f32 = undefined;
     // under half a frame past frame 300: frame 300, and the block is the frames themselves, nothing else read
-    var made = make(Small, &a, &out, &stems, 0, .{ .frame = 300, .part = 0x7fff_ffff }, unit, null, track_frames);
+    var made = steady(&a, &out, &stems, 0, .{ .frame = 300, .part = 0x7fff_ffff }, unit, null, track_frames);
     try testing.expectEqualSlices([2]f32, track[300..][0..block_frames], &out);
-    try testing.expectEqual(Made{ .at = .{ .frame = 300 + block_frames }, .made = block_frames, .ended = false, .held = false, .still = false, .missing = 0, .starved = 0 }, made);
+    try testing.expectEqual(Made{ .at = .{ .frame = 300 + block_frames }, .made = block_frames, .ended = false, .held = false, .still = false, .moved = true, .missing = 0, .starved = 0 }, made);
     // half a frame or more: the frame above
-    made = make(Small, &a, &out, &stems, 0, .{ .frame = 300, .part = 0x8000_0000 }, unit, null, track_frames);
+    made = steady(&a, &out, &stems, 0, .{ .frame = 300, .part = 0x8000_0000 }, unit, null, track_frames);
     try testing.expectEqualSlices([2]f32, track[301..][0..block_frames], &out);
     try testing.expectEqual(Position{ .frame = 301 + block_frames }, made.at);
     // in reverse, and at any other step, the position is left as it is
-    try testing.expectEqual(Position{ .frame = 400, .part = 5 }, begins(.{ .frame = 400, .part = 5 }, -unit));
-    try testing.expectEqual(Position{ .frame = 400, .part = 5 }, begins(.{ .frame = 400, .part = 5 }, unit + 1));
-    made = make(Small, &a, &out, &stems, 0, .{ .frame = 450, .part = 5 }, -unit, null, track_frames);
+    try testing.expectEqual(Position{ .frame = 400, .part = 5 }, begins(.{ .frame = 400, .part = 5 }, -unit, -unit));
+    try testing.expectEqual(Position{ .frame = 400, .part = 5 }, begins(.{ .frame = 400, .part = 5 }, unit + 1, unit + 1));
+    made = steady(&a, &out, &stems, 0, .{ .frame = 450, .part = 5 }, -unit, null, track_frames);
     try testing.expectEqual(Position{ .frame = 450 - block_frames, .part = 5 }, made.at);
     // a deck at rest before the track's first frame is not between two frames: it begins on the first
-    try testing.expectEqual(Position.before_start, begins(Position.before_start, unit));
+    try testing.expectEqual(Position.before_start, begins(Position.before_start, unit, unit));
     // still or silent, the position is moved the same: it is the deck's, not the sound's
-    made = make(Small, &a, &out, &stems, 0b1, .{ .frame = 300, .part = 9 }, unit, null, track_frames);
+    made = steady(&a, &out, &stems, 0b1, .{ .frame = 300, .part = 9 }, unit, null, track_frames);
     try testing.expectEqual(Position{ .frame = 300 + block_frames }, made.at);
 }
 
@@ -370,20 +397,20 @@ test "a deck slower than the still step makes silence and its position still mov
     const at: Position = .{ .frame = 1000 };
     // just under the step: silence, by rule, and the block's travel taken
     const slow: Step = @as(Step, @intCast(still)) - 1;
-    var made = make(Small, &a, &out, &stems, 0, at, slow, null, track_frames);
+    var made = steady(&a, &out, &stems, 0, at, slow, null, track_frames);
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try testing.expectEqual(Made{ .at = Position.of(at.fixed() + block_frames * @as(u64, @intCast(slow))), .made = block_frames, .ended = false, .held = false, .still = true, .missing = 0, .starved = 0 }, made);
-    made = make(Small, &a, &out, &stems, 0, at, -slow, null, track_frames);
+    made = steady(&a, &out, &stems, 0, at, -slow, null, track_frames);
     try testing.expectEqual(Position.of(at.fixed() - block_frames * @as(u64, @intCast(slow))), made.at);
     try testing.expect(made.still);
     // at the step itself the deck sounds: slow speeds are wanted
-    made = make(Small, &a, &out, &stems, 0, at, @intCast(still), null, track_frames);
+    made = steady(&a, &out, &stems, 0, at, @intCast(still), null, track_frames);
     try testing.expect(!made.still);
     var heard = false;
     for (out) |frame| heard = heard or frame[0] != 0;
     try testing.expect(heard);
     // a step of 0: silence, and where it was
-    made = make(Small, &a, &out, &stems, 0, at, 0, null, track_frames);
+    made = steady(&a, &out, &stems, 0, at, 0, null, track_frames);
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try testing.expectEqual(Made{ .at = at, .made = block_frames, .ended = false, .held = false, .still = true, .missing = 0, .starved = 0 }, made);
 }
@@ -398,18 +425,51 @@ test "a step past the greatest is held and said; an end of the track ends the bl
     var out: [block_frames][2]f32 = undefined;
     var want: [block_frames][2]f32 = undefined;
     // held
-    const made = make(Small, &a, &out, &stems, 0, .{ .frame = 500 }, 20 * unit, null, track_frames);
+    const made = steady(&a, &out, &stems, 0, .{ .frame = 500 }, 20 * unit, null, track_frames);
     _ = straight(&want, &track, .{ .frame = 500 }, 8 * unit, null);
     try testing.expectEqualSlices([2]f32, &want, &out);
     try testing.expect(made.held);
     // the end of the track: 26 frames, then silence, and it is said
-    const end = make(Small, &a, &out, &stems, 0, .{ .frame = track_frames - 26 }, unit, null, track_frames);
+    const end = steady(&a, &out, &stems, 0, .{ .frame = track_frames - 26 }, unit, null, track_frames);
     try testing.expectEqual(Made{ .at = .{ .frame = track_frames }, .made = 26, .ended = true, .held = false, .still = false, .missing = 0, .starved = 0 }, end);
     for (out[26..]) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     // a length past what the arena holds (64 pages of 256 frames): the walk ends at the arena's, and nothing is asked past it
     const longest = 64 * page_frames;
-    const long = make(Small, &a, &out, &stems, 0, .{ .frame = longest - 4 }, unit, null, std.math.maxInt(u32));
+    const long = steady(&a, &out, &stems, 0, .{ .frame = longest - 4 }, unit, null, std.math.maxInt(u32));
     try testing.expectEqual(@as(u32, 4), long.made);
     try testing.expect(long.ended);
     try testing.expectEqual(Position{ .frame = longest }, long.at);
+}
+
+test "a step that moves inside the block: the sinc engine's block at the same two steps, a spin down to rest and up from it, a turn of the hand" {
+    var a: Small = undefined;
+    a.init(&memory);
+    const file = noise(10);
+    place(&a, 0, &file, 0, 16);
+    const track = floats(&file);
+    const stems = [_]Stem{.{ .of = a.loaded(0) }};
+    const all: sinc.reach.Span = .{ .first = 0, .count = track_frames };
+    const moves = [_][2]f64{ .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1.06 }, .{ 0.5, -0.5 }, .{ -1, 1 }, .{ 8, 2 }, .{ 1, 20 } };
+    for (moves) |move| {
+        for ([_]?Loop{ null, .{ .in = 1990, .out = 2010 }, .{ .in = 1000, .out = 2040 } }) |loop| {
+            const at: Position = .{ .frame = 2000, .part = 0x9000_0000 };
+            var out: [block_frames][2]f32 = undefined;
+            var want: [block_frames][2]f32 = undefined;
+            const made = make(Small, &a, &out, &stems, 0, at, stepOf(move[0]), stepOf(move[1]), loop, track_frames);
+            const result = resample.resample(&want, .{ .spans = .{ .before = all, .after = all }, .before = &track, .after = &track }, at, stepOf(move[0]), stepOf(move[1]), loop, track_frames);
+            try testing.expectEqualSlices([2]f32, &want, &out);
+            try testing.expectEqual(Made{ .at = result.at, .made = result.made, .ended = result.ended, .held = move[1] > 8, .still = false, .missing = 0, .starved = 0 }, made);
+        }
+    }
+    // a deck coming to rest is heard to the end of its line: only a block whose two steps are both below the still step is silent
+    var out: [block_frames][2]f32 = undefined;
+    const slowing = make(Small, &a, &out, &stems, 0, .{ .frame = 2000 }, stepOf(0.5), 0, null, track_frames);
+    try testing.expect(!slowing.still);
+    const rested = make(Small, &a, &out, &stems, 0, slowing.at, 0, 0, null, track_frames);
+    try testing.expect(rested.still);
+    try testing.expectEqual(slowing.at, rested.at);
+    for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
+    // a step that is moving is not moved onto a whole frame, though it begins at exactly 1
+    const leaving = make(Small, &a, &out, &stems, 0, .{ .frame = 2000, .part = 7 }, unit, unit + 1000, null, track_frames);
+    try testing.expect(!leaving.moved);
 }

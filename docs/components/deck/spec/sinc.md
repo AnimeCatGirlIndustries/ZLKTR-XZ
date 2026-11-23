@@ -30,10 +30,10 @@ it changes is its result.
 | Call | Does |
 |---|---|
 | `held(step)` | the step a block is made at: `step`, or the greatest that way when it is greater. A caller that counts the blocks so held compares the two |
-| `spans(at, step, loop, frames, out_frames)` | which frames of a track of `frames` a block of `out_frames` reads: `before`, and `after` when a held loop's seam is crossed |
-| `resample(out, source, at, step, loop, frames)` | fills `out` from `source`, which is the frames `spans` named for the same arguments and `out.len`. Returns `Result` |
+| `spans(at, from, to, loop, frames, out_frames)` | which frames of a track of `frames` a block of `out_frames` reads: `before`, and `after` when the walk goes round a held loop's seam |
+| `resample(out, source, at, from, to, loop, frames)` | fills `out` from `source`, which is the frames `spans` named for the same arguments and `out.len`, at a step that moves in a straight line from `from` to `to` ([a step that moves](#a-step-that-moves)). Returns `Result` |
 | `spanFrames(out_frames)` | the most frames a span holds: the room a caller keeps for each of the two |
-| `pass(out_frames, at, step, loop, frames)` | a block that reads nothing: the walk `resample` would make, and the same `Result`. For a block that is to be silence while its position moves |
+| `pass(out_frames, at, from, to, loop, frames)` | a block that reads nothing: the walk `resample` would make, and the same `Result`. For a block that is to be silence while its position moves |
 
 | `Source` | |
 |---|---|
@@ -88,12 +88,28 @@ whole numbers and, above a step of 1, one of floats for the scale.
 | Step of the walk | Rule |
 |---|---|
 | It begins | at the position given, or on the track's nearest frame when the position rests past an end and the walk moves back ([the ends](#the-ends-of-a-track)). With a loop held, a position already past the loop's far end the way it is moving is played from inside the loop: forwards, one at or past `out` is as far past `in`; in reverse, one before `in` is as far before `out`. That is not a crossing |
-| Each output frame | is read at the walk's place, then the place moves by the step |
-| A held loop's seam | a place that has moved to or past the loop's far end is wrapped as above, however many loop lengths past, and the walk has crossed. The frame after the loop's last is its first |
+| Each output frame | is read at the walk's place, then the place moves by that frame's step |
+| A held loop's seam | after a step forwards, a place at or past the loop's end is as far past its start; after a step back, a place before its start is as far before its end; however many loop lengths past. The frame after the loop's last is its first |
 | Around a seam | the kernel reads the track's own frames either side of the place, not the loop's other end |
 | Either end of the track | a place before the first frame or past the last ends the walk: nothing more is read, and the position rests there |
 | A step of 0 | the place stays; every output frame is the same frame |
 | An empty loop | wraps nothing |
+
+### A step that moves
+
+`from` is the step the block before ended at and `to` the step this one ends at; frame k of
+`n` is made at `from + (to - from) * k / n`, in whole numbers (`Ramp`). The same step twice
+is a step that does not move. So a speed that a wheel or a brake is moving changes in a line
+across the block and is whole at the block's edge, where the next block takes it up; a block
+that begins at a new speed with no line up to it (after a cue, a jump, a load) is handed
+that speed twice.
+
+| Rule | |
+|---|---|
+| The kernel | laid once a block, as narrow as the block's fastest frame needs: stretched for the greater of the two steps |
+| The way a walk begins | its first step's; its last's, when it begins standing still |
+| A walk that turns round | each frame goes the way its own step goes: a step forwards past a held loop's end goes round it, a step back before its start likewise, wherever the walk was before |
+| What the line leaves | the last frame's step is short of `to` by less than `n` parts in 2^32 of a frame, which is what whole numbers leave of the division |
 
 ### The ends of a track
 
@@ -113,17 +129,21 @@ the end. An empty track has nothing either way.
 
 ### The spans
 
-`src/deck/sinc/reach.zig`, worked in closed form. `before` is every frame read until a
-held loop's seam is first crossed: all of it when none is. `after` is every frame read from
-the first crossing on. A block that crosses a seam more than once has a loop shorter than
-its travel, and then `after` is the loop with the reach round it. Both are cut to the
-track. `resample` reads `before` until its walk has crossed and `after` from then on, so
-the two may overlap and are never joined.
+`src/deck/sinc/reach.zig`. A walk goes from a frame to a neighbouring frame except where it
+goes round a held loop's seam, and a step that moves in a line turns round once at most. So
+the places of a block lie in two stretches of the track at most: `before`, where the walk
+begins, which is all that is read when it does not go round a seam; and `after`. They are
+found by making the block's walk once with nothing read, the same walk `resample` makes:
+each place the walk lands on after going round a seam joins the stretch it is nearer (the
+second, when that has not been begun and the place is not in the first), and every other
+place stays in the stretch of the one before. Each span is the lowest to the highest frame
+under the kernel in its stretch, cut to the track.
 
-A span holds every frame that is read. It may hold a few that are not: `before` up to 7
-frames more at a step that is not whole, `after` one more; and `after` may be named for a
-seam the walk ends before reaching. A caller that fetches by the spans may fetch what is
-not read; neither span is ever longer than `spanFrames`.
+`resample` reads each frame from the span that holds every frame under its kernel
+(`Spans.of`): `before` when it does, else `after`. The two may overlap and are never joined.
+Neither is ever longer than `spanFrames`, whatever the loop and however the step moves: a
+loop shorter than a block's travel, a hand that turns round on a seam, a walk that begins
+past a loop's end and turns into it.
 
 ### A speed of 1
 
@@ -145,7 +165,8 @@ block, not 159. A test holds it to the whole kernel, value for value.
 | Multiply-adds a block | frames times that times two channels | 8,192 | 32,768 | 32,768 |
 | Frames a span | `(out.len - 1) * step + 2 * reach`; `spanFrames` at the greatest; 128 at a step of exactly 1 on a whole frame | 159 | 636 | 1,144 |
 | Spans | 2 | | | |
-| Divisions | three a call for the stretch (one of floats, above a step of 1); one a frame at most, and only where a step is longer than a held loop | | | |
+| Divisions | three a call for the stretch (one of floats, above a step of 1) and one for the line of a step that moves; one a frame at most, and only where a step is longer than a held loop | | | |
+| The walk | made twice a block: once with nothing read, for the spans, and once reading. 128 steps each | | | |
 
 | Rule | How it is met |
 |---|---|
@@ -166,9 +187,9 @@ its test.
 |---|---|
 | `dsp/window.zig` | the Bessel function against a table's values; a Kaiser window is 1 at its centre, falls to its edge and is the same both ways |
 | `dsp/kernel.zig` | the table is 1 at its centre and 0 on every other whole frame; the reach at steps of 1, 2, 48,000 over 44,100, 4 and past the limit; a place on a frame gives that frame; a level passes within 0.0002 at any place between frames and any stretch; frames the source does not hold are silence |
-| `sinc/position.zig` | a position as one number; the wrap both ways, further past than a loop is long; a walk forwards, in reverse, round a loop, off either end; the rule of the two ends; no wrap-round at the top of 32 bits of frames, and a loop that ends there wraps |
-| `sinc/reach.zig` | one span with no seam to cross; cut to the track; two spans across a seam, both ways; a loop shorter than the block's travel; a block from past an end; a seam at the top of 32 bits of frames, and a travel further than a number holds |
-| `sinc/resample.zig` | a step of 1 gives the track's frames, forwards and in reverse, reading the block's own frames and no other; a block that reads nothing walks as one that reads; a loop plays round; either end ends the block, on its last step too; at rest past an end a block further off makes nothing and a block back plays from the nearest frame; a step of 0; a step past the greatest is held; a block cut into two calls is the same block; over 1,500 blocks of noise at fifteen speeds with five kinds of loop, some begun past an end, a source holding only the spans gives the same block as one holding the whole track, and the walk is the rule worked in wide whole numbers; 75 runs of 32 frames against the kernel's own formula worked directly; tones |
+| `sinc/position.zig` | a position as one number; the wrap both ways, further past than a loop is long; a walk forwards, in reverse, round a loop, off either end, each step given as it is taken; the rule of the two ends; no wrap-round at the top of 32 bits of frames, and a loop that ends there wraps |
+| `sinc/reach.zig` | one span with no seam to go round; cut to the track; two spans across a seam, both ways; a loop shorter than the block's travel; a step that moves: slowing to rest, turning round, a hand turning on a long loop's seam; a block from past an end; a seam at the top of 32 bits of frames, and steps as far as a number holds |
+| `sinc/resample.zig` | a step of 1 gives the track's frames, forwards and in reverse, reading the block's own frames and no other; a block that reads nothing walks as one that reads; a loop plays round; either end ends the block, on its last step too; at rest past an end a block further off makes nothing and a block back plays from the nearest frame; a step of 0; a step past the greatest is held; a block cut into two calls is the same block; over 1,500 blocks of noise at fifteen speeds with five kinds of loop, some begun past an end, one in three with a step that moves to another speed, turns round or comes to rest, a source holding only the spans gives the same block as one holding the whole track, and the walk is the rule worked in wide whole numbers; 75 runs of 32 frames against the kernel's own formula worked directly, and seven blocks whose step moves, each frame at its own place; tones |
 
 Run once and not kept (2026-11-22): the coordinator's reviewer's own differential test, 19.4
 million cases (17.9 million of them every loop, step and place on tracks up to 12 frames):
@@ -198,10 +219,11 @@ machine when they were written (2026-11-22), levels against the source's tone:
 | One rule for both ends of a track, and a resting place before the first frame | a walk that has run off an end makes nothing further off however often it is asked, and plays again the moment it is turned back: a deck at the end of a track that is spun back sounds |
 | The kernel's cutoff is on half the rate, its zeros on the whole frames | a speed of 1 is then the file's frames by the same arithmetic as any other speed. What it costs is the top of the band: see the plan's table |
 | One table and one loop for every speed | one way; a second loop for steps up to 1 waits on a reading that shows it is needed |
-| The spans are never joined | a place reads the span its side of the first crossing, so neither span is longer than a block's travel and the reach, whatever the loop |
+| A step moves in a straight line across a block (Colin, 2026-11-23, choosing it over one speed a block: "Line across the block: within each block the speed moves in a straight line from the last block's speed to the new one, so pitch under a hand or during a spin-down changes continuously"; and before it, "it needs to be smooth, this is what's going to drive scratching, spin downs, etc.") | a speed that changes 344 times a second in steps is a staircase of pitch under a hand |
+| The spans are found by making the walk, not worked in closed form | with a step that moves and may turn round, the walk itself is the one statement of where a block goes; made once with nothing read, what is named is what is read. 128 steps of whole numbers a block |
+| The spans are never joined | a frame is read from the span that holds what its kernel reads, so neither span is longer than a block's travel and the reach, whatever the loop |
 | A file at another rate is converted to the output's once, as it is loaded into the cache, by this same engine (Colin, 2026-11-22: "we'll use the same engine, but convert once on load") | the cache, the windows, the waveform and the deck see one rate, and a deck at a speed of 1 copies frames whatever the file was. The loader that calls it is stream C's, not built |
 | The numbers are in `src/deck/config.zig` and the code reads them there (Colin, 2026-11-22: AGENTS.md, the program's numbers) | no test makes the kernel at another size |
-| No ramp of the step inside a block | nothing calls for one until the wheel is read; it comes with its first caller |
 
 ## Gaps
 
