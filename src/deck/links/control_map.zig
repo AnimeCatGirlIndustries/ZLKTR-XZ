@@ -350,6 +350,50 @@ test "a jog's reply sets its deck's period and tells nothing" {
     try testing.expectEqual(@as(u32, 1), d.ok[@backingInt(links.Id.jog_r)]);
 }
 
+test "every row bound to a control is told, with its value, when its own bytes change, and no other control is" {
+    // For each row that names a control: its link's reply at rest (all zeros), then the
+    // same reply with only that row's bytes moved. The change told is that control alone,
+    // with the value its field reads. A row added to the map is held to this with no test
+    // of its own written.
+    for (map) |row| {
+        const control = switch (row.reads) {
+            .control => |c| c,
+            .jog_period, .charted => continue,
+        };
+        const len = links.of(row.link).read;
+        var rest: [links.max_read]u8 = @splat(0);
+        links.stamp(rest[0..len]);
+        var moved: [links.max_read]u8 = @splat(0);
+        const want: u16 = switch (row.field) {
+            .bits => |mask| value: {
+                moved[row.offset] = mask;
+                break :value 1;
+            },
+            .byte => value: {
+                moved[row.offset] = 0x5a;
+                break :value 0x5a;
+            },
+            .word => value: {
+                std.mem.writeInt(u16, moved[row.offset..][0..2], 0x1234, .big);
+                break :value 0x1234;
+            },
+        };
+        links.stamp(moved[0..len]);
+
+        var d: Decoder = .{};
+        var out: [max_changes]Change = undefined;
+        // the link's first reply: its controls as they stand, levels
+        for (d.feed(row.link, .{ .t_ns = 1, .seq = 10, .bytes = rest[0..len] }, &out)) |change| try testing.expect(change.level);
+        const told = d.feed(row.link, .{ .t_ns = 2, .seq = 11, .bytes = moved[0..len] }, &out);
+        try testing.expectEqual(@as(usize, 1), told.len);
+        try testing.expectEqual(Change{ .control = control, .value = want, .t_ns = 2, .level = false }, told[0]);
+        // and back at rest: the control told again, at rest
+        const back = d.feed(row.link, .{ .t_ns = 3, .seq = 12, .bytes = rest[0..len] }, &out);
+        try testing.expectEqual(@as(usize, 1), back.len);
+        try testing.expectEqual(Change{ .control = control, .value = 0, .t_ns = 3, .level = false }, back[0]);
+    }
+}
+
 test "every row lies inside its link's checked bytes and no two rows of a link overlap" {
     for (map, 0..) |a, i| {
         try testing.expect(a.offset + a.field.len() <= covered(a.link));
