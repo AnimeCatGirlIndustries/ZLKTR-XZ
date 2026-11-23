@@ -4,10 +4,8 @@
 
 The one thread that makes a deck's sound. This file specifies what is built, under
 `src/deck/threads/`: the thread's turn (`deck.zig`) and what it is at with its device
-(`deck_phase.zig`). The program does not start it yet: its place in the program's start
-and stop, with the memory it runs in locked, is
-[the deck thread's plan](../notes/deck-thread-plan.md)'s next step. Its machine tests start
-it as the program will.
+(`deck_phase.zig`); and its place in the program's start and stop (`app/lifecycle.zig`),
+[below](#in-the-program). Its machine tests also start it alone, as the program does.
 
 What it joins is specified elsewhere: [a deck's state](deck.md), [its block](engine.md),
 [its device](audio.md), [the arena](arena.md).
@@ -86,6 +84,29 @@ to the decks' reports so that it is the watchdog's (the plan, the start and stop
 onto a whole frame, held steps, blocks and frames not resident, clipped samples,
 underruns, suspensions, blocks with no room, turns over budget and the longest turn.
 
+### In the program
+
+`lifecycle.run` starts both decks' threads after the disk thread and before the controls
+thread, each waited for until its device is prepared, and before any thread exists it
+locks the memory the process has: its code, its data and what the threads share, a deck's
+`Shared` among them. The arena is mapped after the lock and is not locked: its pages are
+had as the disk thread fills them, and a deck reads only what was filled. A thread with a
+deadline has every page of its stack written by the frame before it is put in its class
+(`app/Thread.zig`); the kernel is built without swap (`CONFIG_SWAP` unset), so an
+anonymous page once present stays: a thread's stack is never paged out, locked or not.
+
+The disk thread is told where each deck publishes its report, and reads its playhead
+there. The controls thread is handed each deck's ring and report.
+
+The program beats to the supervisor while both decks go on: at each beat each deck's
+report must have moved since the last, or there is no beat, and a deck's thread that has
+ended by itself ends the program with status 4 (audio). What a deck has counted is said
+in the log by the program's own thread, when a count moves.
+
+The stop: both decks asked to stop, so that they fade together; the controls thread,
+which waits for both to say `done` and takes the outputs down; the decks waited for; the
+disk thread last.
+
 ## Limits and budgets
 
 | Rule | How it is met |
@@ -123,7 +144,7 @@ over a run of blocks the deck's own counts say no stall fell in.
 
 | Gap | |
 |---|---|
-| The program does not start it: no memory is locked for it, its stack is not touched before it is in place, and the program's beat does not follow it | the plan's next step |
+| A hung deck is seen by the beat a period late at the most, and the watchdog does the rest; how long that is on the unit is the inventory's decision 15 | |
 | A turn's cost, and whether two decks' turns fit a period on one core, on the unit | the plan's DM1 |
 | Two periods a buffer held for minutes on the unit | the plan's DM3 |
 | Not heard on the unit | |

@@ -8,14 +8,16 @@
 //! that waits for a device that never asks, a node that goes and comes back. What a reply
 //! holds is not shown here: nothing on this machine is a microcontroller.
 //!
-//! The cases share one machine, and the driver keeps what it is asked and what it is
-//! written across opens, so their order is part of them: a case says which link's first
-//! open it is. The mixer is left with a frame waiting and its device not answering, and
-//! nothing after reads it. The last case unbinds a device and binds it again.
+//! The cases share one machine with what ran before them (the supervisor's cases start the
+//! deck program, which opens every link), and the driver keeps what it is asked and what
+//! it is written across opens. So a case about a link's first open since the driver bound
+//! binds the link's device again first (`far.rebound`), and holds whatever ran before it.
+//! The last case also unbinds a device under its reader and binds it again.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
+const far = @import("far");
 
 const linux = std.os.linux;
 const testing = std.testing;
@@ -79,6 +81,7 @@ test "the power controller's node: an open is told the state, then the present r
 }
 
 test "the outputs call: nothing asked since the driver bound, then up, then down" {
+    try far.rebound(.power);
     var link = Link.init(.power);
     try testing.expect(link.open());
     defer link.close();
@@ -94,6 +97,7 @@ test "the outputs call: nothing asked since the driver bound, then up, then down
 }
 
 test "the panel's first open: the state, its idle frame taken, and no reply" {
+    try far.rebound(.panel);
     var link = Link.init(.panel);
     try testing.expect(link.open());
     defer link.close();
@@ -120,6 +124,7 @@ test "a node has one reader: a second open is refused until the first is closed"
 }
 
 test "the mixer's first open, its device never asking: the frame waits, the device is then not answering, and a second frame is refused" {
+    try far.rebound(.mixer);
     var link = Link.init(.mixer);
     try testing.expect(link.open());
     defer link.close();
@@ -141,48 +146,15 @@ test "the mixer's first open, its device never asking: the frame waits, the devi
     try testing.expectEqual(State{ .not_answering = .ready_timeout }, (await(&link, 500)).record.state.now);
 }
 
-/// The name the SPI bus gives a link's device, which the driver is bound and unbound by:
-/// the device whose node in the device tree carries the link's label.
-fn busName(id: board.links.Id, buf: *[16]u8) ![]const u8 {
-    for (0..8) |bus| {
-        for (0..4) |select| {
-            const name = try std.fmt.bufPrint(buf, "spi{d}.{d}", .{ bus, select });
-            var path_buf: [64]u8 = undefined;
-            const path = try std.fmt.bufPrintSentinel(&path_buf, "/sys/bus/spi/devices/{s}/of_node/label", .{name}, 0);
-            var label_buf: [32]u8 = undefined;
-            const label = switch (os.sys.readFile(path, &label_buf)) {
-                .whole => |text| text,
-                .too_long, .err => continue,
-            };
-            if (std.mem.eql(u8, std.mem.trimEnd(u8, label, "\x00"), board.links.of(id).label)) return name;
-        }
-    }
-    std.debug.print("no SPI device is labelled {s}\n", .{board.links.of(id).label});
-    return error.TestUnexpectedResult;
-}
-
-fn tell(path: [*:0]const u8, text: []const u8) !void {
-    const fd = os.sys.open(path, .{ .ACCMODE = .WRONLY }, 0) orelse return error.TestUnexpectedResult;
-    defer os.sys.close(fd);
-    switch (os.sys.write(fd, text)) {
-        .wrote => |n| try testing.expectEqual(text.len, n),
-        .err => |e| {
-            std.debug.print("{s} refused {s}: {t}\n", .{ path, text, e });
-            return error.TestUnexpectedResult;
-        },
-    }
-}
-
 test "the right jog's first open, its device unbound under its reader: the link is gone and closed; bound again, it opens, is told the state and is written again" {
-    var name_buf: [16]u8 = undefined;
-    const name = try busName(.jog_r, &name_buf);
+    try far.rebound(.jog_r);
     var link = Link.init(.jog_r);
     try testing.expect(link.open());
     defer link.close();
     try expectAnswering(&link);
     try testing.expectEqual(@as(u32, 1), link.written);
 
-    try tell("/sys/bus/spi/drivers/mculink/unbind", name);
+    try far.unbind(.jog_r);
     try testing.expectEqual(Reader.Next.gone, await(&link, 1000));
     try testing.expect(!link.isOpen());
     // the node leaves /dev with its device
@@ -193,7 +165,7 @@ test "the right jog's first open, its device unbound under its reader: the link 
         sleepMs(1);
     }
 
-    try tell("/sys/bus/spi/drivers/mculink/bind", name);
+    try far.bind(.jog_r);
     tries = 0;
     while (!link.open()) : (tries += 1) {
         try testing.expect(tries < 2000);

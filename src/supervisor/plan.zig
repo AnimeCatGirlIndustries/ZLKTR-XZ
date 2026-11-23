@@ -24,7 +24,7 @@ pub const Kind = enum { release, utility, recovery };
 /// What the kernel's command line asks for.
 pub const Asked = struct {
     kind: Kind,
-    /// An emulated machine: no clock frequency to set, and the program plays a tone.
+    /// An emulated machine: no clock frequency to set.
     emulator: bool,
 };
 
@@ -308,7 +308,7 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
         if (has_program) list = list ++ [_]Step{.{ .program = .{
             .name = "deck",
             .path = "/usr/bin/deck",
-            .args = if (emulator) &.{"--tone"} else &.{},
+            .args = &.{},
             .args_file = if (kind == .utility) program_args_path else null,
             .path_file = if (kind == .utility) program_binary_path else null,
             .hold_file = if (kind == .utility) program_hold_path else null,
@@ -501,7 +501,7 @@ test "the audio interrupt goes on the audio core, its thread above the deck thre
     try testing.expectEqual(board.cores.audio, plan.steps[first(plan, .check_isolation).?].check_isolation);
 }
 
-test "an emulated machine does what the unit does, sets no clock frequency, and its program plays a tone" {
+test "an emulated machine does what the unit does, and sets no clock frequency; the program is given no argument on either" {
     for ([_]Kind{ .release, .utility }) |kind| {
         const unit = of(kind, false);
         const emulated = of(kind, true);
@@ -509,7 +509,7 @@ test "an emulated machine does what the unit does, sets no clock frequency, and 
         try testing.expect(writes(unit, "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor", "performance"));
         try testing.expect(!writes(emulated, "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor", "performance"));
         try testing.expectEqual(@as(usize, 0), started(unit, "deck").?.args.len);
-        try testing.expectEqualStrings("--tone", started(emulated, "deck").?.args[0]);
+        try testing.expectEqual(@as(usize, 0), started(emulated, "deck").?.args.len);
     }
 }
 

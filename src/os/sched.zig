@@ -49,6 +49,13 @@ pub fn lockRange(memory: []u8) Error!void {
     if (sys.failed(linux.mlock(memory.ptr, memory.len))) return error.Mlock;
 }
 
+/// Lock every page the process has now: its code, its data and the stacks there are, each
+/// made present and kept in RAM. What it maps afterwards is not locked. For a program that
+/// then maps memory too large to be made present at once. Needs RLIMIT_MEMLOCK unlimited.
+pub fn lockPresentMemory() Error!void {
+    if (sys.failed(linux.mlockall(.{ .CURRENT = true }))) return error.Mlock;
+}
+
 /// Lock every current and future page of the process. Needs RLIMIT_MEMLOCK unlimited.
 pub fn lockAllMemory() Error!void {
     if (sys.failed(linux.mlockall(.{ .CURRENT = true, .FUTURE = true }))) return error.Mlock;
