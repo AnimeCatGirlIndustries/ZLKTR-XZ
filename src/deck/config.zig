@@ -47,3 +47,32 @@ pub const touch = struct {
     /// measure (xzii deck/config.zig:215-217, `ui.touch_smoothing`).
     pub const smoothing = 4;
 };
+
+/// The windowed-sinc engine's kernel and its bounds (src/deck/dsp/kernel.zig,
+/// src/deck/sinc/). Choices, and **every one a proposal**: the numbers of
+/// docs/components/deck/notes/sinc-plan.md (The numbers), each waiting on the owner's
+/// decision named beside it. What each gives was computed from the kernel's own transform,
+/// not measured on the unit.
+pub const sinc = struct {
+    /// Source frames the kernel reads at a step up to 1, half on each side of the position:
+    /// the level is whole to 19.5 kHz and what is below 18.6 kHz has no image above the stop
+    /// band. Proposed; waits on S1 (heard on the unit against 64).
+    pub const taps = 32;
+
+    /// How far down the kernel's window puts the stop band, in decibels. Proposed; waits on S1.
+    pub const stop_band_db = 80;
+
+    /// Entries of the kernel's table a source frame; a value between two entries is the line
+    /// between them, which is 92 dB down at this many: below the stop band, in a table of
+    /// 8 KiB. Proposed; follows from S1.
+    pub const table_entries_per_frame = 128;
+
+    /// The step (source frames an output frame) at which the kernel stops narrowing: above
+    /// it what is over the output's band folds, and a frame's work stays what it is here,
+    /// 128 taps. Proposed; waits on S2 and on what a block costs on the unit.
+    pub const narrowing = 4;
+
+    /// The greatest step either way: a greater one is held at it, so a block's travel, and
+    /// what a block reads, has a bound. Proposed; waits on S2 and on the wheel being charted.
+    pub const greatest_step = 8;
+};

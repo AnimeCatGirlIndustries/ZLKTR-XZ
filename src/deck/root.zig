@@ -7,17 +7,23 @@
 //!   Thread      the frame every real-time thread is started in
 //!   timing      musical time: the clocks there are, and what follows them
 //!   links       the links to the control surface's microcontrollers, and what comes in over them
+//!   dsp         signal processing with no deck in it: windows, and the windowed-sinc kernel
+//!   sinc        the windowed-sinc engine: a track's frames resampled to a block at the deck's speed
 pub const core = @import("zlktr_core");
 pub const config = @import("config.zig");
 pub const Thread = @import("app/Thread.zig");
 pub const timing = @import("timing/root.zig");
 pub const links = @import("links/root.zig");
+pub const dsp = @import("dsp/root.zig");
+pub const sinc = @import("sinc/root.zig");
 
 test {
     _ = core;
     _ = Thread;
     _ = timing;
     _ = links;
+    _ = dsp;
+    _ = sinc;
 }
 
 test "zlktr-core is the module this build found" {
