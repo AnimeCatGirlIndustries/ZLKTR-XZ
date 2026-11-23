@@ -390,7 +390,7 @@ connection at a time, each file read whole into memory at its open.
 
 | What a peer needs | |
 |---|---|
-| From core (T0) | a client's machine, the mirror of the server's: given an op it writes a message and holds its tag; given received bytes it gives results; fids and tags in fixed tables of a stated size; a deadline's miss told to it; no socket, no clock, no allocation |
+| From core (T0) | a client's machine, the mirror of the server's: given an op it writes a message and holds its tag; given received bytes it gives results; fids and tags in fixed tables of a stated size; a deadline's miss told to it; no socket, no clock, no allocation. Asked on 2026-11-22 and taken by core's session as its plan's step 19, proposed: one machine for the deck and the desktop; a tag past its deadline drops the session in the first build (xzii's rule, kept: no Tflush to track); the session's opening a stage that can be replaced, since pairing and keying are being rethought (core's O42); replies read into the caller's own buffer, which reverses xzii's request that a reply's bytes land in a page. It is built when Colin says the deck's 9P source is (Y1), interface first as a branch of core's `docs/spec/ninep.md`; who writes it is open |
 | Here | `files/peer.zig`: ops to the machine, its bytes to `SEND`, `RECV`'s bytes to it. The session's life as cases of the volume's union |
 | One message a page | the agreed size is never under 32 KiB (xzii's plan), so a page's bytes are one read |
 | A drop | the volume leaves, its lanes are `gone`, as a pull. A session resumed is a volume come back: a lane is loaded again, as after a stick is put back |
@@ -501,7 +501,7 @@ built.
 | The page cache's second copy | of everything read, until the kernel takes it back; buffered against direct is V1 |
 | `src/os/` changes | `uevent` (the device's type, a `change`), ring helpers: `src/os/` is both programs', so each needs the whole emulator set, and the coordinator's agent is working there now |
 | The listing waits on Q2 | the first loads name a directory's entry as a stand-in |
-| No client machine | core's to build; nothing of a peer runs until it exists |
+| No client machine | core's plan step 19, not started and with no writer yet; nothing of a peer runs until it exists |
 
 ## Asked of Colin
 
