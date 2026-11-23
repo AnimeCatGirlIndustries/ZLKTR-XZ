@@ -4,13 +4,17 @@
 //! scan out; the mode set once, by one atomic commit. No libdrm: the kernel's structures
 //! are uapi.zig.
 //!
-//! Everything the card ever holds is taken in `open`. What draws into the buffers and what
-//! shows one after another come with the graphics core that fills them.
+//! Everything the card ever holds is taken in `open`. A frame is shown by a flip: one
+//! commit that names the buffer drawn into and the fence of the drawing that fills it, so
+//! the kernel, not this program, waits for the graphics core, and shows the buffer at the
+//! next refresh after. The flip's event, read from the card, says when and at which
+//! refresh.
 //! xzii deck/display/kms/Display.zig; docs/components/deck/notes/ui-plan.md, What the
 //! kernel gives the display.
 const std = @import("std");
 const os = @import("os");
 const config = @import("../../../config.zig");
+const drm = @import("../drm.zig");
 const uapi = @import("uapi.zig");
 
 const Card = @This();
@@ -76,10 +80,23 @@ connector_id: u32,
 crtc_id: u32,
 /// The panel's mode, as the connector gave it.
 mode: uapi.ModeInfo,
-/// The CRTC's primary plane, and the property that names the buffer it shows.
+/// The CRTC's primary plane, and its properties a flip sets: the buffer it shows, and the
+/// fence the kernel waits for before it shows it.
 plane_id: u32,
 prop_fb: u32,
+prop_in_fence: u32,
 buffers: [buffer_count]Buffer,
+/// The buffer the panel scans out, and the one waiting for the next refresh.
+on_screen: u8 = 0,
+queued: ?u8 = null,
+/// The refresh's count the last flip's event carried.
+last_sequence: ?u32 = null,
+/// When the last flip was shown: its event's time, on the monotonic clock in nanoseconds,
+/// taken by the kernel at the refresh's interrupt.
+last_flip_ns: ?u64 = null,
+/// Refreshes on which the panel showed a frame again because the next was not ready: the
+/// gaps beyond one between flips' counts, summed.
+repeated: u64 = 0,
 
 pub const Error = error{
     /// No card of the display's driver is there.
@@ -97,33 +114,23 @@ pub const Error = error{
     /// Another program holds the card: it opened it first and has not let it go.
     HeldByAnotherProgram,
     ModeSetRefused,
+    FlipRefused,
 };
 
-/// Find the display's card and take it: the first card whose driver is the display's
+/// Find the display's card and take it: the card whose driver is the display's
 /// (`config.display.driver`), with the panel's mode and three buffers for it. The mode is
 /// not set: the panel goes on showing what it showed until `modeSet`.
 pub fn open() Error!Card {
-    var path_buf: ["/dev/dri/card".len + 3]u8 = undefined;
-    for (0..limits.max_cards) |n| {
-        const path = std.fmt.bufPrintSentinel(&path_buf, "/dev/dri/card{d}", .{n}, 0) catch unreachable;
-        const fd = os.sys.open(path, .{ .ACCMODE = .RDWR }, 0) orelse continue;
-        var name_buf: [32]u8 = undefined;
-        const name = driverName(fd, &name_buf) catch "";
-        if (!std.mem.eql(u8, name, limits.driver)) {
-            os.sys.close(fd);
-            continue;
-        }
-        const card = setup(fd) catch |e| {
-            os.sys.close(fd);
-            return e;
-        };
-        log.info("{s}: {s}, {d}x{d}, {d} kHz over {d}x{d}; connector {d}, crtc {d}, plane {d}", .{
-            path,             name,             card.mode.hdisplay, card.mode.vdisplay, card.mode.clock,
-            card.mode.htotal, card.mode.vtotal, card.connector_id,  card.crtc_id,       card.plane_id,
-        });
-        return card;
-    }
-    return error.NoDisplayCard;
+    const fd = drm.openCard(limits.driver) orelse return error.NoDisplayCard;
+    const card = setup(fd) catch |e| {
+        os.sys.close(fd);
+        return e;
+    };
+    log.info("{s}: {d}x{d}, {d} kHz over {d}x{d}; connector {d}, crtc {d}, plane {d}", .{
+        limits.driver,    card.mode.hdisplay, card.mode.vdisplay, card.mode.clock, card.mode.htotal,
+        card.mode.vtotal, card.connector_id,  card.crtc_id,       card.plane_id,
+    });
+    return card;
 }
 
 /// Give the card back. Its buffers go with the descriptor.
@@ -134,13 +141,6 @@ pub fn close(self: *Card) void {
 
 fn call(fd: i32, request: u32, arg: *anyopaque) Error!void {
     if (os.sys.ioctl(fd, request, @intFromPtr(arg)) != .SUCCESS) return error.Refused;
-}
-
-/// The card's driver, by name, written into `buf`.
-fn driverName(fd: i32, buf: []u8) Error![]const u8 {
-    var v: uapi.Version = .{ .name_len = buf.len, .name = @intFromPtr(buf.ptr) };
-    try call(fd, uapi.ioctl.version, &v);
-    return buf[0..@min(v.name_len, buf.len)];
 }
 
 /// What `open` finds of a card, before its buffers are made.
@@ -185,6 +185,7 @@ fn setup(fd: i32) Error!Card {
         .mode = found.mode,
         .plane_id = plane.id,
         .prop_fb = plane.prop_fb,
+        .prop_in_fence = plane.prop_in_fence,
         .buffers = buffers,
     };
 }
@@ -235,8 +236,8 @@ fn findPanel(fd: i32) Error!Found {
     return error.NoPanel;
 }
 
-/// The plane the CRTC scans out by default, and its property that names a buffer.
-fn findPrimaryPlane(fd: i32, crtc_index: usize) Error!struct { id: u32, prop_fb: u32 } {
+/// The plane the CRTC scans out by default, and its properties a flip sets.
+fn findPrimaryPlane(fd: i32, crtc_index: usize) Error!struct { id: u32, prop_fb: u32, prop_in_fence: u32 } {
     var planes: [limits.max_planes]u32 = undefined;
     var res: uapi.GetPlaneRes = .{ .plane_id_ptr = @intFromPtr(&planes), .count_planes = planes.len };
     try call(fd, uapi.ioctl.mode_getplaneresources, &res);
@@ -247,7 +248,11 @@ fn findPrimaryPlane(fd: i32, crtc_index: usize) Error!struct { id: u32, prop_fb:
         if (plane.possible_crtcs & (@as(u32, 1) << @intCast(crtc_index)) == 0) continue;
         const kind = lookup(fd, id, uapi.object_plane, "type") catch continue;
         if (kind.value != uapi.plane_type_primary) continue;
-        return .{ .id = id, .prop_fb = try property(fd, id, uapi.object_plane, "FB_ID") };
+        return .{
+            .id = id,
+            .prop_fb = try property(fd, id, uapi.object_plane, "FB_ID"),
+            .prop_in_fence = try property(fd, id, uapi.object_plane, "IN_FENCE_FD"),
+        };
     }
     return error.NoPrimaryPlane;
 }
@@ -312,6 +317,64 @@ pub fn modeSet(self: *Card) Error!void {
         .ACCES, .PERM => return error.HeldByAnotherProgram,
         else => return error.ModeSetRefused,
     }
+    self.on_screen = 0;
+    self.queued = null;
+}
+
+/// The buffer that is neither on the screen nor waiting to be: the one to draw into.
+pub fn drawIndex(self: *const Card) u8 {
+    var i: u8 = 0;
+    while (i == self.on_screen or (self.queued != null and i == self.queued.?)) : (i += 1) {}
+    return i;
+}
+
+/// Ask for buffer `index` to be shown at the first refresh after `fence` has signalled: the
+/// kernel waits for the drawing, this call does not. `fence` stays the caller's to close.
+/// The event read from the card says the flip was made.
+pub fn flip(self: *Card, index: u8, fence: i32) Error!void {
+    var req: Request = .{};
+    req.object(self.plane_id);
+    req.set(self.prop_fb, self.buffers[index].fb_id);
+    req.set(self.prop_in_fence, @bitCast(@as(i64, fence)));
+    var commit = req.atomic(uapi.atomic_nonblock | uapi.atomic_flip_event, index);
+    call(self.fd, uapi.ioctl.mode_atomic, &commit) catch return error.FlipRefused;
+    self.queued = index;
+}
+
+/// A flip was shown at the refresh counted `sequence`. Flips one count apart mean every
+/// refresh showed a new frame.
+fn noteSequence(self: *Card, sequence: u32) void {
+    if (self.last_sequence) |last| {
+        const gap = sequence -% last;
+        if (gap > 1) self.repeated += gap - 1;
+    }
+    self.last_sequence = sequence;
+}
+
+/// The card's descriptor is readable: take its events. True when a flip was shown: the
+/// buffer that waited is then the one on the screen.
+pub fn events(self: *Card) bool {
+    var buf: [limits.event_bytes]u8 = undefined;
+    const got = switch (os.sys.read(self.fd, &buf)) {
+        .bytes => |bytes| bytes,
+        .err => return false,
+    };
+    var at: usize = 0;
+    var shown = false;
+    while (at + @sizeOf(uapi.FlipEvent) <= got.len) {
+        const event: *align(1) const uapi.FlipEvent = @ptrCast(&got[at]);
+        if (event.type == uapi.event_flip_complete) {
+            if (self.queued) |q| {
+                self.on_screen = q;
+                self.queued = null;
+            }
+            self.noteSequence(event.sequence);
+            self.last_flip_ns = @as(u64, event.tv_sec) * std.time.ns_per_s + @as(u64, event.tv_usec) * std.time.ns_per_us;
+            shown = true;
+        }
+        at += @max(event.length, @sizeOf(uapi.FlipEvent));
+    }
+    return shown;
 }
 
 const testing = std.testing;
@@ -333,4 +396,41 @@ test "a commit lists its objects, how many properties each sets, and the propert
     try testing.expectEqualSlices(u32, &.{ 7, 17, 18 }, r.props[0..r.n_props]);
     try testing.expectEqualSlices(u64, &.{ 99, 3, 1 }, r.values[0..r.n_props]);
     try testing.expectEqual(@as(u64, @intFromPtr(&r.props)), a.props_ptr);
+}
+
+/// A card with nothing of a device in it, for the tests of what it works out: no call is made.
+fn blank() Card {
+    return .{ .fd = 0, .connector_id = 0, .crtc_id = 0, .mode = std.mem.zeroes(uapi.ModeInfo), .plane_id = 0, .prop_fb = 0, .prop_in_fence = 0, .buffers = @splat(.{ .handle = 0, .fb_id = 0, .pitch = 0, .size = 0 }) };
+}
+
+test "the buffer to draw into is never the one on the screen or the one waiting" {
+    var card = blank();
+    card.on_screen = 1;
+    card.queued = 2;
+    try testing.expectEqual(@as(u8, 0), card.drawIndex());
+    card.on_screen = 0;
+    card.queued = null;
+    try testing.expectEqual(@as(u8, 1), card.drawIndex());
+    card.queued = 1;
+    try testing.expectEqual(@as(u8, 2), card.drawIndex());
+}
+
+test "refreshes that showed a frame again are the gaps between flips' counts" {
+    var card = blank();
+    // the first flip has nothing before it; then two a refresh apart
+    card.noteSequence(100);
+    card.noteSequence(101);
+    card.noteSequence(102);
+    try testing.expectEqual(@as(u64, 0), card.repeated);
+    // one refresh showed the frame before again, then two more did
+    card.noteSequence(104);
+    card.noteSequence(107);
+    try testing.expectEqual(@as(u64, 3), card.repeated);
+    // the count goes round its end
+    card.repeated = 0;
+    card.noteSequence(0xFFFF_FFFF);
+    card.repeated = 0;
+    card.noteSequence(0);
+    card.noteSequence(2);
+    try testing.expectEqual(@as(u64, 1), card.repeated);
 }

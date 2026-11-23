@@ -37,6 +37,8 @@ pub const display = struct {
     /// never by its number, since the graphics cores' card and the panel's register in no
     /// fixed order (the kernel's session, 2026-11-23, of the kernel `kernel.lock` names).
     pub const driver = "imx-drm";
+    /// The name of the kernel's driver of the graphics cores' card (the same source).
+    pub const gpu_driver = "etnaviv";
     /// Cards looked at for it: /dev/dri/card0 up (xzii deck/config.zig:378, `display.max_cards`).
     pub const max_cards = 8;
     /// What a card may list and still be read whole: the deck's has one connector, one CRTC
@@ -45,6 +47,9 @@ pub const display = struct {
     pub const max_modes = 32;
     pub const max_planes = 32;
     pub const max_properties = 64;
+    /// Bytes read from the card at once: room for several flips' events (xzii
+    /// deck/config.zig:383, `display.event_bytes`).
+    pub const event_bytes = 256;
 };
 
 /// The touch controller as the program reads it (xzii deck/board.zig:102-109).
