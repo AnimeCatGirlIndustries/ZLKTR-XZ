@@ -223,17 +223,30 @@ life names the test that shows each row.
 
 ## The seam with the loader
 
-The session that holds stream C's other half (the decoders, what a track reserves, the
-reader, the disk's machine and thread, the stick, one non-blocking file interface) fills
-the arena. The seam is being settled with it and is written in both plans in the same
-words once it is; until then, what the arena gives it as built:
+Agreed between the arena's session and the loader's on 2026-11-22, and written in both
+plans in these words (there as "The seam with the arena", in
+[files-plan.md](files-plan.md)). The arena is `src/deck/arena/`;
+the loader is everything that fills it: the reader, a lane's load, the containers, the disk
+thread. The pool's calls are as built on the branch `arena-pool` (`0c0185f`,
+`src/deck/arena/arena.zig`); `sample` and `convert` are the arena's steps B3 and B4, not
+built.
 
 | | |
 |---|---|
-| Several fills at once | `take` gives a ticket for each page to fill, up to the shape's count; they finish in any order |
-| A fill that fails | `abandon`: the page is free and was never readable. Whether the read is asked again is the reader's |
-| A lane unloaded with fills under way | legal. The pages are free at once; the tickets are stale; `bytes` of a stale ticket is null, and publishing or abandoning it changes nothing and is counted |
-| `later` | `take`'s answer when as many fills are under way as may be, or the only page that could give way is being filled: ask again after the next fill finishes |
+| Who calls | every call below is the disk thread's alone. The arena calls nothing of the loader's, asks it for nothing, and never sees a file, a container, an endianness, a depth or a read |
+| A page's format | 24 bits for every file (Colin, 2026-11-22: "24 bit for one format"): stereo, 3 bytes a sample little endian, 6 bytes a frame, 4,096 frames and 24,576 bytes a page. Its packing is the arena's; the loader never writes a page's bytes itself |
+| Reserving | the count is the loader's, from what the track's points and the playhead's spans need; `reserve(lane, count)` only checks that it fits, and gives `reserved`, `out_of_memory` or `below_use` with nothing changed on a refusal |
+| Taking a page | `take(lane, track_page, class)` gives one of: `held` (resident already, nothing to fill); `fresh`, with a ticket (the page is the lane's and is being filled); `filling` (a fill is already under way for it); `none` (asked as spare, and none is to be had); `later` (as many fills are under way as may be, or the only pages that could give way are themselves being filled: ask again after the next `publish` or `abandon`); `over_reservation` (asked as guaranteed, and the lane has all it reserved, which is a defect of the loader's count). Asked as guaranteed, a page held or being filled is guaranteed from then |
+| A ticket | the page, its lane, the page of the track, and the lane's load. `release(lane)` frees at once the pages being filled for the lane, and their tickets are stale from then: `bytes` of a stale ticket is null, and `publish` or `abandon` of one changes nothing and is counted. So an unload is legal at any moment, a fill under way included, and the loader holds no rule of its own for it |
+| What that rests on | a read never lands in a page's memory. The file's bytes arrive in the loader's own buffers, and a page is written only by the disk thread, between `take` and `publish`, through the arena's fill calls. The arena's spec states the dependence |
+| Which frames a page needs | the arena's, a pure function: which of the file's frames page P of this track needs, from the page's first frame, the file's rate and 44,100, the resampler's reach either side included and cut to the file's ends. For a file at 44,100 it answers the page's own 4,096 frames. The loader fetches exactly those; no arithmetic of rates exists on the loader's side. The exact place of a page's first frame is settled by the arena's session with the sinc session before the signature is fixed |
+| The frames handed over | one form whatever the container: stereo frames as `[2]i32`, each sample at 24-bit scale (a 16-bit sample times 256; a 24-bit one as it is). `sample` packs them into the page; `convert` takes the same frames, makes `f32`, resamples, rounds to 24 bits and counts what clipped. The containers give 16 or 24 bits and nothing deeper: a file of any other depth is refused at its load, so nothing is rounded on the way in |
+| Past the file's end | the frames a file does not have are silence, written by the loader's fill through `sample`, and the page is published: that is the file, not a fault |
+| A read that fails | the page is abandoned and counted; the reader asks again, up to a count of `config`, and then the lane's volume is treated as lost. No page is ever published holding what a failed read left |
+| How many fills at once | `shape.filling`, a number of `config` the loader names and the arena takes. A page being filled never gives way to another page: with F fills under way, up to F pages are out of a guaranteed take's reach until one of them finishes (`later`) |
+| What the loader reads of the arena | `lookup(lane, track_page)` (resident or not), `classOf`, `held(lane)` (reserved, guaranteed, spare, pages being filled counted), `freePages()`. And one walk, built with the arena's B2: from a page of a lane's track, one way, how many pages are resident in unbroken order, bounded by a count the caller passes. It answers both of the reader's questions: the first page missing near a playhead, and how much is resident ahead for the write rule |
+| The playhead and the classes | `setPlayhead(lane, track_page)` and `demote(lane, track_page)`: the loader's, from what each deck publishes |
+| Sizes | a page is 4,096 frames; the reach is the sinc kernel's (16 frames either side at a step up to 1, times the step above it: 18 for 48,000 Hz, 35 for 96,000). Whoever moves one tells the other |
 
 ## Asked of Colin
 
