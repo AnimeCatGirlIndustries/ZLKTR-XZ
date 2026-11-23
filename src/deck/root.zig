@@ -11,6 +11,7 @@
 //!   dsp         signal processing with no deck in it: windows, and the windowed-sinc kernel
 //!   sinc        the windowed-sinc engine: a track's frames resampled to a block at the deck's speed
 //!   arena       the deck's cache of audio: a pool of pages the disk thread fills and the decks read
+//!   control     what a control means: a slider's reading as a tempo
 //!   files       files on a drive or another device: what is asked of one, and the ring that asks, never waiting
 //!   engine      what a deck plays: the block made from a set's stems in the arena, through the sinc engine
 //!   scene       the screen as data: a list of draw commands made from what the decks report
@@ -25,6 +26,7 @@ pub const links = @import("links/root.zig");
 pub const dsp = @import("dsp/root.zig");
 pub const sinc = @import("sinc/root.zig");
 pub const arena = @import("arena/root.zig");
+pub const control = @import("control/root.zig");
 pub const files = @import("files/root.zig");
 pub const engine = @import("engine/root.zig");
 pub const disk = @import("disk/root.zig");
@@ -40,6 +42,7 @@ test {
     _ = dsp;
     _ = sinc;
     _ = arena;
+    _ = control;
     _ = files;
     _ = engine;
     _ = disk;

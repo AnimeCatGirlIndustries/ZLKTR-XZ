@@ -167,7 +167,7 @@ Each is a branch handed to the coordinator with what ran.
 | | Step | Shows it works | Needs |
 |---|---|---|---|
 | K1 | This note | the coordinator's review; the deck thread's and the screen's sessions' word on the function's shape | |
-| K2 | `control/tempo.zig`; `config.control` | pure tests: the hold, each side to its stop and past it, each slider's own numbers, exactly 0 at rest | |
+| K2 | `control/tempo.zig`; `config.control` | pure tests: the hold, the first step past it, each side to its stop and past it, a slider moved up never speeding its deck over every reading, each slider's own numbers | **built**. The assertion that its range is inside the deck's bound joins it with K4, when `config.deck.tempo_limit_ppm` is on `main` |
 | K3 | `links-chart` | pure tests of its lines; a machine case: the runner moves a slider's bytes at the power controller's far end and sends the left jog a reply, and the probe's lines name the bytes that changed, each after the mark typed before it | **built** |
 | K4 | `control/step.zig` | pure tests: every row of the table above, a level never a press, a control with no rule counted | `engine.Command` on `main` (handed over by the deck thread's session, `deck-engine-state`); `disk.lane.Said` and `disk.Request` (the files session's next branch) |
 | K5 | `threads/controls.zig` | a machine case in the area `far`: the runner moves a slider and a deck's ring holds the tempo | K4; the frame's default class (the files plan's T1); the start that makes the rings (the deck thread's DS5) |
