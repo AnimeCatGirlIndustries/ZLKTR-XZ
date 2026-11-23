@@ -373,12 +373,20 @@ Who imports whom: core, then `os`; `arena` and `codec` on those; `reader` on the
 ## The sitting
 
 P0, with Colin at the unit. What is certain is what to take: the table below. How it is
-taken is xzii-services' to say and to drive: it owns everything that reaches the unit, the
-stock image, the stock captures and the `unit` lease, and no session of zlktr-xz takes that
-lease or runs anything there (the coordinator, 2026-11-22). Its `docs/stock-capture.md`
-describes a capture tool and a capture image; whether they still run on the unit as it
-stands, with both loader copies now the modern loader, is asked of its session and not
-known here. xzii's own `unit_capture/` is retired with xzii and is not a procedure.
+taken is xzii-services' to say, to schedule with him and to drive in its own session: it
+owns everything that reaches the unit, the stock image, the stock captures and the `unit`
+lease, and no session of zlktr-xz takes that lease or runs anything there (the coordinator,
+2026-11-22).
+
+Where it stands, from the services session through the coordinator, 2026-11-22: not yet
+possible, and at the earliest the day after.
+
+| | |
+|---|---|
+| The route to the stock software | `xs load` of a stock image by kexec from a utility image: no loader on the unit takes the old image any more. No 3.0 stock kernel has yet started on the unit that way |
+| The tool | xzii-services' `tools/stock_capture.py` (`take`, `stream`, `status`) and `tools/stock_screen.py`. It is built for a capture root that is not yet in a stock image that loads: that image is rebuilt after the loader project's campaign lands, and is booted once on the emulator before the unit |
+| What did not move | xzii's `unit_capture/panel_buses` and `bus_trace`, its labelled-capture harness. What a labelled take is with the tool that exists is the services session's to say |
+| What a sitting changes on the unit | a kexec into the stock image; nothing written to its NAND or its boot settings; a power cycle returns it to what the loader boots |
 
 Each take is one control alone, named, from rest and back to rest, and is taken twice: the
 second is the held-out repeat a row needs before it is called validated.
