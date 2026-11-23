@@ -4,11 +4,14 @@
 //! mixer's and the jogs' never raise their ready lines, so they never exchange.
 //!
 //! What is shown is the node's contract as the program meets it: what an open is told, a
-//! device at rest, the one reader, the outputs call, a node that goes and comes back. What
-//! a reply holds is not shown here: nothing on this machine is a microcontroller.
+//! device at rest, the frame written at an open, the one reader, the outputs call, a frame
+//! that waits for a device that never asks, a node that goes and comes back. What a reply
+//! holds is not shown here: nothing on this machine is a microcontroller.
 //!
-//! The cases share one machine and the driver keeps what it is asked across opens, so
-//! their order is part of them. The last unbinds a device and binds it again.
+//! The cases share one machine, and the driver keeps what it is asked and what it is
+//! written across opens, so their order is part of them: a case says which link's first
+//! open it is. The mixer is left with a frame waiting and its device not answering, and
+//! nothing after reads it. The last case unbinds a device and binds it again.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -69,6 +72,8 @@ test "the power controller's node: an open is told the state, then the present r
     try testing.expectEqual(@as(u32, 0), link.reader.lost);
     try testing.expectEqual(@as(u32, 0), link.reader.malformed);
     try testing.expectEqual(@as(u32, 0), link.reader.unknown);
+    // and it was written nothing
+    try testing.expectEqual(@as(u32, 0), link.written + link.refused);
     // a device at rest: the reply is polled every 2 ms and told only when it changes
     try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
 }
@@ -88,6 +93,18 @@ test "the outputs call: nothing asked since the driver bound, then up, then down
     try testing.expectEqual(@as(?Link.Outputs, null), link.outputsAsked());
 }
 
+test "the panel's first open: the state, its idle frame taken, and no reply" {
+    var link = Link.init(.panel);
+    try testing.expect(link.open());
+    defer link.close();
+    try testing.expectEqual(@as(u32, 1), link.written);
+    try testing.expectEqual(@as(u32, 0), link.refused);
+    try expectAnswering(&link);
+    // its model has no far end here and answers zeros, which fail the driver's check
+    try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
+    try testing.expectEqual(@as(u32, 0), link.reader.frames);
+}
+
 test "a node has one reader: a second open is refused until the first is closed" {
     var first = Link.init(.panel);
     var second = Link.init(.panel);
@@ -95,20 +112,33 @@ test "a node has one reader: a second open is refused until the first is closed"
     try testing.expect(!second.open());
     try testing.expect(!second.isOpen());
     try testing.expectEqual(Reader.Next.nothing, second.next());
+    // a link that did not open wrote nothing
+    try testing.expectEqual(@as(u32, 0), second.written + second.refused);
     first.close();
     try testing.expect(second.open());
     second.close();
 }
 
-test "a polled device whose reply fails the check, and gated devices that never ask: the state and no reply" {
-    for ([_]board.links.Id{ .panel, .mixer, .jog_l, .jog_r }) |id| {
-        var link = Link.init(id);
-        try testing.expect(link.open());
-        defer link.close();
-        try expectAnswering(&link);
-        try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
-        try testing.expectEqual(@as(u32, 0), link.reader.frames);
-    }
+test "the mixer's first open, its device never asking: the frame waits, the device is then not answering, and a second frame is refused" {
+    var link = Link.init(.mixer);
+    try testing.expect(link.open());
+    defer link.close();
+    try testing.expectEqual(@as(u32, 1), link.written);
+    try expectAnswering(&link);
+    try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
+    // the driver gives a ready line 500 ms from the frame's writing
+    const waited = os.sys.monotonicNs();
+    try testing.expectEqual(State{ .not_answering = .ready_timeout }, (await(&link, 800)).record.state.now);
+    try testing.expect(os.sys.monotonicNs() - waited > 300 * std.time.ns_per_ms);
+    try testing.expectEqual(State{ .not_answering = .ready_timeout }, link.reader.state.?);
+
+    // opened again: told the state as it stands, and the frame of this open is refused,
+    // the first still waiting
+    link.close();
+    try testing.expect(link.open());
+    try testing.expectEqual(@as(u32, 1), link.written);
+    try testing.expectEqual(@as(u32, 1), link.refused);
+    try testing.expectEqual(State{ .not_answering = .ready_timeout }, (await(&link, 500)).record.state.now);
 }
 
 /// The name the SPI bus gives a link's device, which the driver is bound and unbound by:
@@ -143,13 +173,14 @@ fn tell(path: [*:0]const u8, text: []const u8) !void {
     }
 }
 
-test "a device unbound under its reader: the link is gone and closed; bound again, it opens and is told the state" {
+test "the right jog's first open, its device unbound under its reader: the link is gone and closed; bound again, it opens, is told the state and is written again" {
     var name_buf: [16]u8 = undefined;
     const name = try busName(.jog_r, &name_buf);
     var link = Link.init(.jog_r);
     try testing.expect(link.open());
     defer link.close();
     try expectAnswering(&link);
+    try testing.expectEqual(@as(u32, 1), link.written);
 
     try tell("/sys/bus/spi/drivers/mculink/unbind", name);
     try testing.expectEqual(Reader.Next.gone, await(&link, 1000));
@@ -169,6 +200,11 @@ test "a device unbound under its reader: the link is gone and closed; bound agai
         sleepMs(1);
     }
     try expectAnswering(&link);
+    // a driver newly bound has been written nothing: the frame is taken, and it carries the
+    // link's count of frames written
+    try testing.expectEqual(@as(u32, 2), link.written);
+    try testing.expectEqual(@as(u32, 0), link.refused);
+    try testing.expectEqual(@as(u16, 2), link.counter);
 
     // and the device that was not touched is as it was
     var power = Link.init(.power);

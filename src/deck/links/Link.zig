@@ -6,6 +6,7 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const Reader = @import("Reader.zig");
+const idle_frames = @import("idle_frames.zig");
 
 const Link = @This();
 const log = std.log.scoped(.links);
@@ -13,6 +14,13 @@ const log = std.log.scoped(.links);
 reader: Reader,
 /// The node's descriptor while it is open.
 node: ?i32 = null,
+/// Frames written, and writes the driver refused because the frame before still waited to
+/// go out.
+written: u32 = 0,
+refused: u32 = 0,
+/// The counter the next written frame carries, where the link's frames have one: how many
+/// frames this link has been written.
+counter: u16 = 0,
 
 pub fn init(id: board.links.Id) Link {
     return .{ .reader = .{ .link = id } };
@@ -22,13 +30,34 @@ fn of(self: *const Link) board.links.Link {
     return board.links.of(self.reader.link);
 }
 
-/// Open the node: at start and after it was added again, the same way. False when it does
-/// not open; a link that is open stays as it is.
+/// Open the node: at start and after it was added again, the same way, and write the link
+/// its idle frame at once: until a frame is written the driver sends zeros. The power
+/// controller has none and is written nothing, so the machine's outputs stay as they were.
+/// False when the node does not open; a link that is open stays as it is.
 pub fn open(self: *Link) bool {
     if (self.node != null) return true;
     self.node = os.sys.open(self.of().node, .{ .ACCMODE = .RDWR, .NONBLOCK = true }, 0) orelse return false;
     self.reader.begin();
+    self.writeIdle();
     return true;
+}
+
+fn writeIdle(self: *Link) void {
+    var buf: [board.links.max_write]u8 = undefined;
+    const frame = idle_frames.of(self.reader.link, self.counter, &buf) orelse return;
+    switch (os.sys.write(self.node.?, frame)) {
+        .wrote => {
+            self.written += 1;
+            self.counter +%= 1;
+        },
+        .err => |e| {
+            self.refused += 1;
+            // refused because the frame written before still waits to go out: that frame
+            // stands, which is an idle frame too, and the count says it happened. Anything
+            // else is a fault of the node
+            if (e != .AGAIN) log.err("{s}: the idle frame was not written: {t}", .{ self.of().node, e });
+        },
+    }
 }
 
 pub fn close(self: *Link) void {

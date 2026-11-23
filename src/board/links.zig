@@ -63,6 +63,13 @@ pub const max_read = blk: {
     break :blk m;
 };
 
+/// The longest frame written to any link.
+pub const max_write = blk: {
+    var m: u16 = 0;
+    for (table) |link| m = @max(m, link.write);
+    break :blk m;
+};
+
 /// How every frame ends, either way: the check over all the bytes before it, high byte
 /// first, then two zero bytes.
 pub const check_len = 2;
@@ -81,6 +88,12 @@ pub fn checked(frame: []const u8) bool {
     return check(frame[0..covered]) == std.mem.readInt(u16, frame[covered..][0..check_len], .big);
 }
 
+/// Give a whole frame the check of its own bytes.
+pub fn stamp(frame: []u8) void {
+    const covered = frame.len - tail_len;
+    std.mem.writeInt(u16, frame[covered..][0..check_len], check(frame[0..covered]), .big);
+}
+
 const testing = std.testing;
 
 test "the check is CRC-16/X-25" {
@@ -92,6 +105,7 @@ test "the bytes each reply's check covers are the driver's table's" {
     const covered = [count]usize{ 32, 16, 52, 20, 20 };
     for (table, covered) |link, n| try testing.expectEqual(n, link.read - tail_len);
     try testing.expectEqual(@as(u16, 56), max_read);
+    try testing.expectEqual(@as(u16, 148), max_write);
 }
 
 test "a frame is checked whole: its check, a changed byte, a frame too short to hold one" {
@@ -99,7 +113,8 @@ test "a frame is checked whole: its check, a changed byte, a frame too short to 
     frame[10] = 0x7a;
     const covered = frame.len - tail_len;
     try testing.expect(!checked(&frame));
-    std.mem.writeInt(u16, frame[covered..][0..check_len], check(frame[0..covered]), .big);
+    stamp(&frame);
+    try testing.expectEqual(check(frame[0..covered]), std.mem.readInt(u16, frame[covered..][0..check_len], .big));
     try testing.expect(checked(&frame));
     frame[3] ^= 1;
     try testing.expect(!checked(&frame));
