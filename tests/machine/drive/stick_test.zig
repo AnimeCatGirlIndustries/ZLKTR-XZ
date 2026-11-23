@@ -265,3 +265,17 @@ test "a stick pulled under a file held open: what is asked of the file then fail
     try testing.expectEqual(linux.E.SUCCESS, letGo(&stick.dir));
     stick.io.deinit();
 }
+
+test "the hub is not suspended while both sockets are empty: a stick plugged at any moment is seen" {
+    // Both sockets are empty here: each case above pulled its stick. Linux suspends an
+    // empty hub at once (every hub's autosuspend delay is 0), and a stick plugged while the
+    // hub is being suspended was never seen on the emulator's machine: its hub does not wake
+    // for a connect that is pending as it is suspended, and whether the unit's does is not
+    // known. The kernel therefore never autosuspends this hub: from xz-linux ebd59b5e (key
+    // 9f68b230) on, which is the first this case holds on. Read once, after the time in
+    // which a hub that was going to be suspended has been: on the kernel before, 100 ms.
+    far.sleepMs(300);
+    var buf: [32]u8 = undefined;
+    const status = os.sys.readFile("/sys/bus/usb/devices/" ++ board.usb.hub ++ "/power/runtime_status", &buf).whole;
+    try testing.expectEqualStrings("active", std.mem.trimEnd(u8, status, "\n"));
+}

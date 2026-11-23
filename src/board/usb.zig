@@ -24,6 +24,10 @@ pub const Socket = enum(u1) {
 
 pub const sockets = std.enums.values(Socket).len;
 
+/// The kernel's name for the hub both sockets are behind: a directory of
+/// /sys/bus/usb/devices, and the element before a socket's in a device's path.
+pub const hub = "1-1";
+
 /// What the kernel says of a device at high speed, in megabits a second: its `speed` file
 /// in /sys/bus/usb/devices. Both sockets are high speed (measured on the unit: the hub at
 /// 480, both ports high speed; xz-emu's docs/reference/usb-hub.md).
@@ -49,6 +53,12 @@ test "a device's socket is the hub's port in its path" {
     // a stick's partition, as the kernel's event names it
     try testing.expectEqual(@as(?Socket, .port_1), socketOf("/devices/platform/soc/2100000.bus/2184200.usb/ci_hdrc.1/usb1/1-1/1-1.1/1-1.1:1.0/host0/target0:0:0/0:0:0:0/block/sda/sda1"));
     try testing.expectEqual(@as(?Socket, .port_2), socketOf("/devices/platform/soc/2100000.bus/2184200.usb/ci_hdrc.1/usb1/1-1/1-1.2/1-1.2:1.0/host1/target1:0:0/1:0:0:0/block/sdb"));
+}
+
+test "a socket's name is the hub's with its port" {
+    for (std.enums.values(Socket)) |socket| {
+        try testing.expect(std.mem.startsWith(u8, socket.device(), hub ++ "."));
+    }
 }
 
 test "what is not behind the hub's two ports is in no socket" {
