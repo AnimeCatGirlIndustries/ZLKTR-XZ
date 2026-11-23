@@ -210,6 +210,6 @@ machine when they were written (2026-11-22), levels against the source's tone:
 | Nothing calls it: there is no deck, arena or output here yet | the plan's part B; streams C and D |
 | A block's cost on the unit is not measured, at any step. The plan's figures are estimates from the counts | a measuring program and the unit (the plan's step 5) |
 | Every number of `config.sinc` is a proposal; the taps are the number to build on, not yet heard | S1, S2 |
-| Coming back to a step of exactly `unit` between two frames stays between them (S3, open). A step of 0 gives a constant here; the deck's block makes a still deck silent ([the engine](engine.md)). A block that clips at the link is not counted (S5): the output's | S3, S5 |
+| A step of 0 gives a constant here, and a position between two frames stays there at any step: the deck's block makes a still deck silent and puts a deck back at its own speed on a whole frame ([the engine](engine.md)). A block that clips at the link is not counted (S5): the output's | S5 |
 | Not heard: no ear has been put to it, on recorded music or on the unit | the plan's step 8 |
 | The inner loop is plain code with the safety checks on: a bounds check for each table read and each source frame | measured first |

@@ -57,6 +57,7 @@ loop are the caller's, and what it found is what it returns.
 | | Step | |
 |---|---|---|
 | 1 | The step is held to the greatest (`sinc.resample.held`), and said in `held` | |
+| | Where the block begins: the position given; or, at a step of exactly one frame forwards with the position between two frames, the nearest whole frame to it, half a frame going up | [a speed of 1](#a-speed-of-1) |
 | 2 | A still deck, or a set with no stem sounding: `out` is silence, nothing is read, and the position moves as it would have (`sinc.resample.pass`) | a muted stem's audio is not asked for, so it is never counted missing |
 | 3 | The spans the block reads (`sinc.resample.spans`): one, or two when a held loop's seam is crossed | |
 | 4 | For each sounding stem, for each span: a run of its lane's frames from the arena (`arena.read.run`), added into the span's sum at the stem's level. What was not resident is silence in the sum, and counted | the stems in the set's order |
@@ -68,6 +69,13 @@ At a step of one frame either way from a whole frame the sinc engine's kernel is
 frame and 0 on every other, so it reads the frame alone ([the sinc spec](sinc.md#a-speed-of-1)).
 The block then asks the arena for its own 128 frames and no other, adds them, and what comes
 out is the track's frames at the stems' levels. There is no second path for it.
+
+A deck that comes back to exactly that step forwards with its position between two frames
+begins its block on the nearest whole frame: a move of half a frame at most, 11
+microseconds, and the one place a position is moved that nothing asked to move. Left
+between two frames, every frame after would be filtered until a cue, a jump or a load put
+it on one. In reverse, and at any other step, a position is left as it is. It is moved
+whether or not the block sounds: the position is the deck's.
 
 ### What is not resident
 
@@ -117,6 +125,7 @@ frames for two lanes. Every track is noise made in the test and placed as a load
 | A speed of 1 | with one page of a track resident, a block from that page's first frame forwards, and from its last in reverse, is its frames with nothing missing; between two frames the same block misses the fifteen frames it reaches into the page before |
 | A set of two | the block is the sinc engine's block of the two tracks summed at their levels; with one muted, the other alone; a muted stem whose audio is gone is not counted; every stem muted is silence with the position moved |
 | What is not resident | one stem missing a page: silence there in the sum, the frames asked counted, its bit set, the position where it would have been; nothing resident: silence, every frame of each stem counted; a stem's lane loaded with another track: silence, and nothing of the new track |
+| Back at a speed of 1 | under half a frame past a frame: that frame, and the block is the track's frames with nothing else read; half a frame or more: the frame above; in reverse and at any other step the position is left; a muted set's position is moved the same |
 | Still | just under the step: silence and the block's travel taken, both ways; at the step: sound; at 0: silence and the position where it was |
 | The ends | a step past the greatest held and said; the track's end ends the block; a length past the arena's longest track is cut to it |
 
@@ -129,6 +138,7 @@ frames for two lanes. Every track is noise made in the test and placed as a load
 | A still deck's position moves | the hand is still turning the platter, however slowly: the position is the wheel's, the silence is the rule's |
 | The block returns what it found and holds nothing | zlktr-core's review, R20: the deck's thread publishes |
 | One run a stem on its way into the sum, for one stem as for eight | one loop; a set of one pays one extra pass over at most 1,144 frames. To measure before it is made cleverer |
+| At exactly its own speed forwards a deck begins on a whole frame (Colin, 2026-11-22: "yes on whole frame. I was thinkng about this, and I don't think it's optimal, but it works for now") | playing as recorded is then a copy of the file's frames and costs no filter. What is not optimal about it is in the sinc plan's S3, with what was suggested in its place |
 | The arena's type is a parameter | its tests make a small arena |
 | A stem names a load of a lane, not a lane (agreed with the arena's session, 2026-11-22) | a deck still holding a track that has been unloaded is given nothing of what the lane holds next, with no order between three threads to keep. 32 bits, so a stem stays 8 bytes |
 | The mutes are a bit a stem, beside the stems | as `starved` is; a stem is then its level and its audio and nothing else |
@@ -138,7 +148,6 @@ frames for two lanes. Every track is noise made in the test and placed as a load
 | Gap | |
 |---|---|
 | Nothing calls it: no deck thread, no state, no output | the prototype plan's P2, P3 |
-| Coming back to a step of exactly one frame between two frames stays between them, and the filter runs from then on | the sinc plan's S3, the owner's |
 | A sample beyond full scale is not counted here | the output's conversion, the sinc plan's S5 |
 | The wheel: a step that moves inside a block | the prototype plan's P5; the sinc plan's S6 |
 | The block's working memory is 27 KiB of `f32` on its own stack, on the audio core, whose first-level cache is 32 KiB and is shared by both decks' threads in turn. At a speed of 1 only 3 KiB of it is touched; at the greatest step all of it | the first thing to measure on the unit. If it is too much: the two spans' sums and the stem's run become the deck thread's own memory, reserved and locked at the start and handed in, one set a deck; the call and what it returns do not change |
