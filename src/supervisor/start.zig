@@ -104,12 +104,25 @@ var ethernet: ?[:0]const u8 = null;
 /// The network interfaces looked through for the Ethernet one's.
 const interfaces_dir = "/sys/class/net";
 
-/// Find the Ethernet interface: the one the kernel's driver named `driver` runs
+/// Find the Ethernet interface: the one run by the first of `drivers` that runs any
 /// (`/sys/class/net/<name>/device/driver`). Its name, which `interface` gives from here
-/// wherever the plan has `plan.ethernet`; null, and said, when no interface is that
-/// driver's.
-pub fn findEthernet(driver: []const u8) ?[:0]const u8 {
+/// wherever the plan has `plan.ethernet`; null, and said, when no interface is any of
+/// those drivers'.
+pub fn findEthernet(drivers: []const []const u8) ?[:0]const u8 {
     ethernet = null;
+    for (drivers) |driver| {
+        if (runBy(driver)) |name| {
+            log.info("the Ethernet interface is {s}: the one the driver {s} runs", .{ name, driver });
+            return name;
+        }
+    }
+    log.warn("no network interface is run by any of the plan's drivers: the network has no interface", .{});
+    return null;
+}
+
+/// The interface the kernel's driver named `driver` runs, kept as the Ethernet interface;
+/// null when it runs none.
+fn runBy(driver: []const u8) ?[:0]const u8 {
     const dir = os.sys.open(interfaces_dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse {
         log.warn("{s} cannot be read: no network interface is found", .{interfaces_dir});
         return null;
@@ -138,9 +151,6 @@ pub fn findEthernet(driver: []const u8) ?[:0]const u8 {
             break;
         }
     }
-    if (ethernet) |name| {
-        log.info("the Ethernet interface is {s}: the one the driver {s} runs", .{ name, driver });
-    } else log.warn("no network interface is run by the driver {s}: the network has no interface", .{driver});
     return ethernet;
 }
 

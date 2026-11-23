@@ -67,7 +67,7 @@ pub fn main() void {
         .write => |w| _ = start.write(w.path, w.value),
         .open_log => os.log.openKernelLog(),
         .audio_interrupt => |a| _ = start.audioInterrupt(a),
-        .find_ethernet => |driver| _ = start.findEthernet(driver),
+        .find_ethernet => |drivers| _ = start.findEthernet(drivers),
         .identity => |source| _ = start.applyIdentity(source),
         .link_up => |interface| _ = start.linkUp(interface),
         .expect => |node| _ = start.expect(node, expect_ns),
