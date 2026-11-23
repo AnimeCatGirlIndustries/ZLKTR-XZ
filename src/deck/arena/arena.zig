@@ -352,7 +352,10 @@ pub fn Arena(comptime shape: Shape) type {
         }
 
         /// The present load of a lane: what the disk thread gives a deck with the track it
-        /// has loaded there.
+        /// has loaded there. The disk thread's, and so never called while a `release` of
+        /// the lane is under way: a handle taken between the load's end and the pages'
+        /// taking back would name the new load while the old track's pages were still to
+        /// be read.
         pub fn loaded(self: *const Self, l: u8) Loaded {
             std.debug.assert(l < lanes);
             return .{ .lane = l, .load = @intCast(self.loads[l].load(.acquire)) };
@@ -361,6 +364,7 @@ pub fn Arena(comptime shape: Shape) type {
         /// Whether a load is still its lane's present one: false from the moment the lane
         /// begins to be unloaded. A deck's, around its reads.
         pub fn isLoaded(self: *const Self, of: Loaded) bool {
+            std.debug.assert(of.lane < lanes);
             return self.loads[of.lane].load(.acquire) == of.load;
         }
 

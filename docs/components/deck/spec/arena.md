@@ -23,7 +23,7 @@ thread that fill the arena are stream C's other half
 | Spare | a page held because there is room: the first given up |
 | Share | the arena's pages over its lanes |
 | Shape | the arena's sizes, a compile-time parameter: pages, bytes a page, lanes, the longest track in pages, the most pages being filled at once. Its tests make an arena of sixteen pages |
-| A load | `Loaded`, 32 bits: a lane, and how many times it had been unloaded when its track was loaded. What the disk thread gives a deck with a track, and what the deck reads by: once the lane is unloaded no read by it is given anything, whatever the lane holds next |
+| A load | `Loaded`, 32 bits: a lane, and how many times it had been unloaded when its track was loaded. What the disk thread gives a deck with a track, and what the deck reads by: once the lane is unloaded no read by it is given anything, whatever the lane holds next. The count is 24 bits and wraps: a handle kept across 16.7 million unloads of its one lane would name a present load again. Nothing keeps a handle past its track |
 | Ticket | a page being filled, as the disk thread holds it from `take` to `publish` or `abandon`: the page, the lane and the page of its track, and which load of that lane. Unloading a lane makes every ticket for it stale |
 
 ### The disk thread's calls
@@ -41,7 +41,7 @@ The one writer's. None may be made from another thread.
 | `demote(lane, track_page)` | a guaranteed page becomes spare |
 | `setPlayhead(lane, track_page)` | where the lane is playing: its spare furthest from there goes first |
 | `release(lane)` | the lane's track is unloaded: its load is over from that moment; every page it held is free, those being filled for it too, whose tickets are stale; its reservation is gone |
-| `loaded(lane)` | the lane's present load: the handle given to a deck with the track loaded there |
+| `loaded(lane)` | the lane's present load: the handle given to a deck with the track loaded there. The disk thread's like the rest, so it is never taken while a `release` of the lane is under way: between the load's end and the pages' taking back it would name the new load while the old track's pages could still be read |
 | `lookup`, `classOf`, `held`, `freePages` | what the tables say |
 | `residentFrom(lane, track_page, way, most)` | how many pages of the lane's track are resident in unbroken order from that page, it counted, forwards or backwards, up to `most`: where the first missing page is, and how much is resident beyond a playhead |
 
@@ -250,19 +250,33 @@ Pure tests beside the code, in the `deck` test binary, and one system test
 ### Checked independently
 
 The pool and the read were reviewed on 2026-11-22 by a reader given the code, this spec and
-core's `rt.Generation`, and not the reasoning behind them, who wrote its own model check
-and stress. It found the read's second look placed after the end (a page reused twice
-within one read passed as good), the spare bounds walked past a page being filled, and two
-counters that would trap at 2^32; each is fixed, with its reproduction a test here. Its
-model check, enumerating a reader's five steps among the writer's: with the look after the
-end, 10 violations in 4,551,459 schedules at one depth and 450 in 62,196,797 at the next;
-with the look before the end, none in either. Found sound: the writer's order; a page
-reused once at any point of a read; a reader meeting a page being written; stale tickets;
-the pool's counts (a stress of 40 million reads, no page lost or held twice); the walks.
+core's `rt.Generation`, and not the reasoning behind them, who wrote its own model checks
+and stresses, twice: of the arena as first built, and of it as fixed.
+
+What the first pass found, each fixed with its reproduction a test here: the read's second
+look placed after the end (a page reused twice within one read passed as good; in its
+model, 10 violations in 4,551,459 schedules at one depth and 450 in 62,196,797 at the
+next); the spare bounds walked past a page being filled; and two counters that would trap
+at 2^32.
+
+What the second pass ran on the fixed arena (2026-11-23), the reader's steps taken from the
+code as written:
+
+| Check | Result |
+|---|---|
+| A read's five steps among the writer's: one page at depth 4, two pages at depth 4, one page at depth 5 | 6,844,118, 56,753,617 and 99,132,473 schedules: no violation. As a control, the old order on the same arena: 20 |
+| A run's steps against unloads and reloads of its lane | 2,606,549, 17,106,989 and 55,794,083 schedules: no violation. As a control, without the second look at the load: 114 |
+| Every call at random on two threads | 40.2 and 40.4 million good reads: none torn, another lane's or another track's. It aborted on the arena as first built |
+| A reader paused between its steps | none another lane's in 102,400 good reads, where the arena as first built gave 73,832 |
+| Runs by a load's handle against random unloads and reloads, on two sizes of arena | 20 million runs each: no wrong frame, none of another load, none miscounted |
+| The counts and the bounds held to the tables after every call, on one thread, three shapes | 3 million steps each: passes; fails on the arena as first built |
+| The read's generated code for the deck | three single loads a sample, all before the end's barrier |
 
 Not checked by anyone: what the unit's processor reorders (nothing has run there, and
 neither a host nor the emulator reorders as it does); a generation wrapping after 2^31
-fills of one page; what a read costs when decks and the disk thread meet on one cache line.
+fills of one page; the two-page model at its deeper depth; what a read costs when decks
+and the disk thread meet on one cache line. The second pass did not cover `convert.zig`,
+`life.zig` or the deck's arena at its sizes.
 
 What the two-thread test cannot show is that the fences are needed: neither the host nor
 the emulator's machine reorders stores and loads as the unit's processor does. That rests

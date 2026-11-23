@@ -187,7 +187,7 @@ count of one.
 | What | How many | Where |
 |---|---|---|
 | Position, step, the loop in force, transport, wheel | one a deck: a set has one playhead (C7; D3) | the hot part |
-| A stem: the handle of its audio in the arena, its level, whether it is muted | one a stem, `config.deck.stems` of them: 1 now, 8 for a stem set | an array beside the hot part, 8 bytes a stem, read every block |
+| A stem: its level and the load it reads by (`arena.Loaded`: the lane and which load of it) | one a stem, `config.deck.stems` of them: 1 now, 8 for a stem set | an array beside the hot part, 8 bytes a stem, read every block. A set's mutes are a `u8` beside the stems, a bit a stem. Built: [spec/engine.md](../spec/engine.md) |
 | The fetch (step 5 of a block) | once a sounding stem, the same two spans each, added into the one run on the stack | `engine/block` |
 | The resample (step 6) | once a deck, whatever the count: a sum of stems resampled is the stems resampled and summed, so the filter runs on the sum | `sinc/` |
 | `Command.load` | one, carrying the set's handle. The disk publishes each set's stems in a table the handle names, so the command is the same 16 bytes for one stem or eight | `engine/command` |
@@ -242,7 +242,7 @@ core's first level cache: 32 KiB, which the two deck threads take turns in.
 | A block's output | | 128 frames: 1 KiB as `f32`, 1 KiB as the device's | every block |
 | The arena's page table | 12 bytes a page, 262 KiB, scanned whole to evict (R27) | a `packed struct(u32)` a page; a lane's own pages walked from its ends | the disk thread; a deck reads one entry a span |
 | A grid's anchors | 16 bytes with 4 of padding | done in core: two arrays (R28) | not in the prototype |
-| The draw list | 109 commands of unstated size | 24 bytes a command, about 3 KiB with its text | a frame |
+| The draw list | 109 commands of unstated size | 16 bytes a command, about 6 KiB with its glyphs at 256 commands and 512 glyphs ([ui-plan.md](ui-plan.md)) | a frame |
 | A page of the library | | a fixed row, twelve of them: about 1 KiB in a `rt.PublishedList` | a turn of the encoder |
 
 So at a step up to 1 a deck's block stays inside about 14 KiB. At the greatest step it is at
@@ -292,6 +292,14 @@ cursor and the chosen row; the scene draws the page. `load(lane, path)`, the pat
 `--play=FILE` never come here (the inventory, section 8). What a row is made from is Q2.
 
 ### The scene and the display
+
+A first sketch, from reading xzii. The plan that holds this seam now is
+[ui-plan.md](ui-plan.md), the screen's own, and where the two differ that one stands: the
+primitives are a library of their own, three of them with an ink and a cover on every
+command, the list carries placed glyphs, and a driver's limits are facts of its type. What
+is kept from here: the three layers, the list as the seam, plain commands with no pointer,
+a colour as an index, a display checked at compile time, drawing on its own thread, and
+the waveform table as a type below both.
 
 The seam Colin asked for. Three layers, with one direction between them:
 
@@ -439,7 +447,7 @@ coordinator assigns.
 | P1 | `app/`: the options, the start as a list of steps, the stop, the memory reserved and locked, the stats; `Thread.Spec`'s class as a union | a machine case: started by the supervisor, in place, stopped by SIGTERM with status 0 | |
 | P2 | `audio/output` and the deck thread's body with an empty deck: silence a block at a time, its phase a union, its report published | a machine case: frames counted at the emulator's sound path; an underrun counted and recovered | P1 |
 | P3 | `engine/`: `Command`, `Report`, the unions, `next`, `stepOf` | pure tests: every row of the press table, every case of each union | Q1 |
-| P4 | The block: the fetch, the resample, the conversion, the clips counted (the sinc plan's step 6) | pure tests; a system test with an arena | P3; P6's first piece |
+| P4 | The block: the fetch, the resample, the conversion, the clips counted (the sinc plan's step 6) | pure tests; a system test with an arena | **built** by the sinc session over the arena's `read.run`: `src/deck/engine/block.zig`, [spec/engine.md](../spec/engine.md) |
 | P5 | The wheel: `links/jog`, the deck thread reading its link to a bound, the ramp inside a block | pure tests; a machine case with the runner turning the wheel | P0, P4; S2, S6 |
 | P6 | Stream C, pieces 1 to 5 above | its own plan's | the development session's queue |
 | P7 | The stick (piece 6) | a machine case: a stick plugged, mounted, pulled and put back, the test asking the runner for each by a marked console line as it asks for the links' far ends. The image is made by the case's own build step: a partition table, one exFAT partition | P6; the runner's plug and pull, the development session's to design with stream C; the emulator's hub (F14) |
