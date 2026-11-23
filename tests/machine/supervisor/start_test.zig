@@ -44,20 +44,6 @@ test "a value is written to a file, made with its directories when it is not the
     try testing.expect(start.write("/proc/sys/no-such-setting", "1") != .SUCCESS);
 }
 
-test "a command is run to its end: found by its path or looked for by its name, and one that fails or is not there is said" {
-    // the pure tests of os are a program that ends with status 0, and are here by their path
-    try testing.expect(start.run(.{ .program = "/tests/os", .args = &.{} }));
-    // by name: looked for where programs are kept
-    try testing.expect(!start.run(.{ .program = "os", .args = &.{} }));
-    _ = linux.mkdir("/usr", 0o755);
-    _ = linux.mkdir("/usr/bin", 0o755);
-    try testing.expect(!os.sys.failed(linux.symlink("/tests/os", "/usr/bin/os")));
-    try testing.expect(start.run(.{ .program = "os", .args = &.{} }));
-    // a program that is not there, and a file that is no program
-    try testing.expect(!start.run(.{ .program = "/no/such/program", .args = &.{} }));
-    try testing.expect(!start.run(.{ .program = "/tests.list", .args = &.{} }));
-}
-
 test "a node that is there is found at once; one that is not is waited for to the limit and no longer" {
     const before = os.sys.monotonicNs();
     try testing.expect(start.expect("/dev/null", 3 * std.time.ns_per_s));
@@ -116,4 +102,22 @@ test "a machine whose loader's environment holds no identity: the record says wh
     try testing.expectEqualStrings(address, start.readText("/sys/class/net/eth0/address", &after));
     // a partition this machine does not have: the same answer
     try testing.expectEqual(supervisor.identity.Missing.@"no-environment", start.applyIdentity(.{ .partition = "no-such-partition", .sectors = 8, .interface = "eth0", .record = "/tmp/start/identity" }).missing);
+}
+
+/// Whether the kernel has the interface up: the first bit of its flags.
+fn isUp(comptime interface: []const u8) !bool {
+    var buf: [16]u8 = undefined;
+    const text = std.mem.trimEnd(u8, start.readText("/sys/class/net/" ++ interface ++ "/flags", &buf), "\n");
+    return try std.fmt.parseInt(u32, text[2..], 16) & 1 != 0;
+}
+
+test "the Ethernet interface is brought up, after its address is settled; one there is none of is said" {
+    // down until now: the test before this gave it no address because the machine has none,
+    // and the kernel refuses an address to an interface that is up
+    try testing.expect(!try isUp("eth0"));
+    try testing.expect(start.linkUp("eth0"));
+    try testing.expect(try isUp("eth0"));
+    // again changes nothing and is no failure
+    try testing.expect(start.linkUp("eth0"));
+    try testing.expect(!start.linkUp("nosuch0"));
 }

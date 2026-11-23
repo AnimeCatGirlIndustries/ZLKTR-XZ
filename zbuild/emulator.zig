@@ -28,11 +28,10 @@ const program_parts = @import("program.zig");
 
 /// What the supervisor says on the console, in this order, when it is the first program of
 /// the emulator's machine with the stand-in as its program and nothing else in the root,
-/// while the power switch is on: its plan carried out (the link's command is not there to
-/// run), what wakes its loop opened, and a service that cannot be run started again after
-/// its policy's first delay and then its second.
+/// while the power switch is on: its plan carried out, what wakes its loop opened, and a
+/// service that cannot be run started again after its policy's first delay and then its
+/// second.
 const boot_says = [_][]const u8{
-    "supervisor: cannot run ip",
     "supervisor: the loop wakes on child exits and the power switch's key",
     "supervisor: udhcpc exited with status 127",
     "supervisor: udhcpc failed; restart in 500 ms",

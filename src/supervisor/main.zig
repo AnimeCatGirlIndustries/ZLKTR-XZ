@@ -68,7 +68,7 @@ pub fn main() void {
         .open_log => os.log.openKernelLog(),
         .audio_interrupt => |a| _ = start.audioInterrupt(a),
         .identity => |source| _ = start.applyIdentity(source),
-        .command => |c| _ = start.run(c),
+        .link_up => |interface| _ = start.linkUp(interface),
         .expect => |node| _ = start.expect(node, expect_ns),
         .open_wakes => |switch_input| waking = wakes.open(switch_input) orelse return sitOnDiagnostic(duties, device),
         // the loop's: it starts them at its first turn
