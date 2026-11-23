@@ -66,6 +66,8 @@ pub const Said = struct {
     dropped: u32 = 0,
     /// Reads of what a deck or a lane publishes that met a write: last frame's was drawn.
     missed: u32 = 0,
+    /// The parts of a frame, each the longest yet: the display's (`Display.Times`).
+    times: Display.Times = .{},
 };
 
 /// What every other thread reaches of this one. Placed once, by whoever starts it.
@@ -276,5 +278,6 @@ fn publish(self: *Draw, display: *const Display) void {
         .late = self.pace.late,
         .dropped = self.dropped,
         .missed = self.missed,
+        .times = display.times,
     });
 }

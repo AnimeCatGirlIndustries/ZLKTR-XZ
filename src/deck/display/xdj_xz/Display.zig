@@ -77,6 +77,24 @@ relocs: [Painter.stream_relocs]Stream.Reloc = undefined,
 /// Frames given to the core, and frames not drawn because the one before was not shown yet.
 frames: u32 = 0,
 busy: u32 = 0,
+/// How long the parts of a frame took, each the longest since the display was opened.
+times: Times = .{},
+/// When the last frame's flip was asked for, on the monotonic clock.
+committed_ns: ?u64 = null,
+
+/// The parts of a frame, in microseconds, each the longest yet: the painter and its
+/// encoding, the graphics core's submit call (which xzii measured at up to 15.2 ms on the
+/// unit, the plan's N1), the flip's commit, and from the commit to the frame shown.
+pub const Times = struct {
+    paint_us: u32 = 0,
+    submit_us: u32 = 0,
+    commit_us: u32 = 0,
+    shown_us: u32 = 0,
+
+    fn longest(most: *u32, from_ns: u64, to_ns: u64) void {
+        most.* = @max(most.*, std.math.lossyCast(u32, (to_ns -| from_ns) / std.time.ns_per_us));
+    }
+};
 
 pub const Error = Card.Error || Gpu.Error || error{
     /// A buffer of the display's card could not be handed to the graphics cores'.
@@ -170,7 +188,11 @@ pub fn draw(self: *Display, list: anytype, waves: []const draw_.wave.Source) Err
     const index = self.card.drawIndex();
     const fence = try self.submit(index, list, waves);
     defer os.sys.close(fence);
+    const before = os.sys.monotonicNs();
     try self.card.flip(index, fence);
+    const after = os.sys.monotonicNs();
+    Times.longest(&self.times.commit_us, before, after);
+    self.committed_ns = after;
     self.frames += 1;
     return .queued;
 }
@@ -179,7 +201,9 @@ pub fn draw(self: *Display, list: anytype, waves: []const draw_.wave.Source) Err
 /// Called when the card's descriptor is readable.
 pub fn shown(self: *Display) ?draw_.display.Shown {
     if (!self.card.events()) return null;
-    return .{ .at_ns = self.card.last_flip_ns.?, .count = self.card.last_sequence.? };
+    const at = self.card.last_flip_ns.?;
+    if (self.committed_ns) |committed| Times.longest(&self.times.shown_us, committed, at);
+    return .{ .at_ns = at, .count = self.card.last_sequence.? };
 }
 
 /// Refreshes on which the panel showed a frame again because the next was not ready.
@@ -196,6 +220,7 @@ fn submit(self: *Display, index: u8, list: anytype, waves: []const draw_.wave.So
         // a list this display cannot draw whole is a program that does not build
         std.debug.assert(List.commands <= limits.commands and List.glyphs <= limits.glyphs);
     }
+    const started = os.sys.monotonicNs();
     var stream = Stream.init(&self.words, &self.relocs);
     std.debug.assert(waves.len <= limits.wave_sources);
     _ = Painter.paint(list.items(), list.placed(), self.face, self.palette[0..self.inks], waves, self.atlas, self.vertices, &stream, .{
@@ -215,5 +240,9 @@ fn submit(self: *Display, index: u8, list: anytype, waves: []const draw_.wave.So
     var bos: [buffers]etnaviv.SubmitBo = undefined;
     var relocs: [Painter.stream_relocs]etnaviv.SubmitReloc = undefined;
     const tables = try Gpu.prepare(&stream, &self.handles, &bos, &relocs);
-    return self.gpu.submit(stream.items(), tables);
+    const painted = os.sys.monotonicNs();
+    const fence = try self.gpu.submit(stream.items(), tables);
+    Times.longest(&self.times.paint_us, started, painted);
+    Times.longest(&self.times.submit_us, painted, os.sys.monotonicNs());
+    return fence;
 }
