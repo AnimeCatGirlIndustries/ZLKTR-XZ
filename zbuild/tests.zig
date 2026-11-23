@@ -49,6 +49,7 @@ pub const Area = enum {
     links,
     far,
     drive,
+    display,
     boot,
     restart,
     root,
@@ -130,6 +131,8 @@ pub const specs = [_]Spec{
     // three took 10 to 12 (2026-11-23, the host's load at 13): a few seconds, most of them
     // the arena's filling and the float arithmetic the emulator is slow at
     .{ .name = "measure-machine", .kind = .machine, .area = .deck, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/measure/root.zig", .imports = &.{.os} } } },
+    // the display's card on the machine's display unit: found, its mode set
+    .{ .name = "display-machine", .kind = .machine, .area = .display, .budget_s = 5, .root = .{ .file = .{ .path = "tests/machine/display/root.zig", .imports = &.{ .os, .board, .deck } } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take
     .{ .name = "os-watchdog", .kind = .machine, .area = .os, .budget_s = 10, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },

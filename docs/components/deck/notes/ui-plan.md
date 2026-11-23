@@ -170,6 +170,17 @@ what is built, and the first is taken up only if N2 or the look on the unit asks
 | The worst case is cheap enough to pay every time | a row is its 4-byte `Column` in a texture one texel wide, and the bar is drawn from the value by the fragment shader. A jump on sixteen lanes is 31 KB, not 495 | the bar needs a compare, or a source's modifier and a saturated result, in the fragment shader. The stand-in refuses every opcode but NOP, MOV, ADD, MUL and TEXLD: it is model work for the emulator's session and a measurement of the arithmetic on the unit before a case can stand on it |
 | The worst case is capped | xzii's way, inside the subset: rows made on the CPU into the one texture, at the rectangle's own width, at most a stated number of rows a source a frame; the rest show as not yet read and arrive over the next frames | a jump is seen to fill in over a few frames. A row at a lane's full width is up to 1,072 bytes (536 pixels of two) where xzii's was 64, so the cap is what holds the frame, and it is set from N2 |
 
+The whole-track strip's source is agreed with the files session, 2026-11-23, and is its
+to build with the loader: one `rt.Published(Overview)` a lane, in
+`src/deck/waveform/overview.zig`, a type below both, where
+`Overview = struct { of: ?arena.Loaded, filled: u16, columns: [overview_columns]Column }`
+(core's 1,024 columns; about 4 KiB). The loader makes each column's peak and leaves its
+bands 0; `filled` is the unbroken run of finished columns from the track's start, so after
+a jump while a track loads the faint band lags the truth until the gap behind is read; a
+track with fewer frames than columns is filled as silence and counted as filled, so nothing
+of an overview is outside its track. The draw thread asks the value's generation once a
+frame and copies it only when that moved, keeping its last good copy when a read tore.
+
 ### What a driver is
 
 A type, checked at compile time by `draw.Driver(D)` against the contract below; the build
@@ -293,7 +304,7 @@ and what follows are agreed with it, 2026-11-23, the first in its words.
 
 | From | The scene needs | Standing |
 |---|---|---|
-| A deck's report | It reads `engine.Report` in place: the position and the step, whether a track is held and its transport, its length, the stems that missed, and `clock` and `written` to draw the deck where it is heard. No second snapshot exists (R26) | agreed. One `rt.Published` a deck, written once a block, 96 bytes at most: with the tempo, and later the loop, it does not fit 64 |
+| A deck's report | It reads `engine.Report` in place: the position and the step, whether a track is held and its transport, its length, the stems that missed, and `clock` and `written` to draw the deck where it is heard. No second snapshot exists (R26) | agreed. One `rt.Published` a deck, written once a block; 72 bytes as handed over (`src/deck/engine/report.zig`), 96 at most. Its transport is `stopped` or `playing` until CUE brings `held`; the scene switches on it in full |
 | | The tempo the slider asks for, for the header's percent and its beats a minute: `step` carries the wheel's bend and is small or nothing on a held deck | agreed: `Report.tempo`, in parts a million, the tempo the deck was last sent, whatever the transport and the wheel make of `step` |
 | | The loop in force, of the same block as the position, so a position worked back from it wraps in the loop it was made in. With a set of several stems, a bit a stem that is held | agreed: each a field of this same report when loops and sets of several stems arrive |
 | | That the name and the waveform drawn are of the same load as the report's position: whether the report's `arena.Loaded` equals what the disk thread publishes with a lane's facts | agreed: equality of `arena.Loaded` is the test. It is the lane and which load of it, and a lane's published state carries the same value with the track's facts (the files session, relayed by the deck thread's) |
@@ -413,7 +424,7 @@ coordinator the same day.
 |---|---|---|---|
 | S1 | glyphs in the library | U2: built | |
 | S2 | no step of its own: the display's contract (its limits, a face's page and a palette given out of frame, `draw`, a frame shown) comes with the display that meets it, in S3, and the frame's turn with the thread that calls it, in S5. Nothing would have called either before then | U4 | |
-| S3 | `display/xdj_xz/` for fills and glyphs, with machine cases that read the picture | U6, its first two hand-overs | the runner's change, cut from main after the deck thread's session's sound far end lands in the same two files (the coordinator says when); the draw thread's core in `src/board/`, riding with this step unless the file layer's default class brings it |
+| S3 | `display/xdj_xz/` for fills and glyphs, with machine cases that read the picture. **Its first hand-over is built** (`display/xdj_xz/kms/`): the display's card found by its driver's name, the panel's mode, three buffers, the mode set, with a machine case in the new area `display`; it needs nothing of the runner. A flip and its event come with the graphics core, which makes the fence a flip carries | U6, its first two hand-overs | the runner's change, cut from main after the deck thread's session's sound far end lands in the same two files (the coordinator says when); the draw thread's core in `src/board/`, riding with this step unless the file layer's default class brings it |
 | S4 | **Built** (`src/deck/scene/`): the screen, the two columns, each deck's band with its track's name, PLAY or PAUSE, and the tempo's percent; xzii's stand-in face's measures; the inks by what each is for; the frame at its largest asserted to fit its list. What it is given is a small value a deck, which the draw thread fills from `engine.Report` and the ready lane's name when they are on main. The face's pixels and the inks' colours come in S3, with the display that is given them | U5, cut down | |
 | S5 | the draw thread in the program's start and stop | U7 | the default class; S3, S4 |
 | then | the waveform and its scroll: the stretch goal | U3 (its arithmetic is written and parked on the branch `draw-wave`, not run), U6's third hand-over, the scene's strip | |

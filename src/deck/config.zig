@@ -31,6 +31,22 @@ pub const screen = struct {
     pub const header_height = 56;
 };
 
+/// The display's card, as the program asks the kernel for it.
+pub const display = struct {
+    /// The name of the kernel's driver of the card with the panel: a card is found by it,
+    /// never by its number, since the graphics cores' card and the panel's register in no
+    /// fixed order (the kernel's session, 2026-11-23, of the kernel `kernel.lock` names).
+    pub const driver = "imx-drm";
+    /// Cards looked at for it: /dev/dri/card0 up (xzii deck/config.zig:378, `display.max_cards`).
+    pub const max_cards = 8;
+    /// What a card may list and still be read whole: the deck's has one connector, one CRTC
+    /// and a handful of planes and modes (xzii deck/config.zig:379-382).
+    pub const max_connectors = 16;
+    pub const max_modes = 32;
+    pub const max_planes = 32;
+    pub const max_properties = 64;
+};
+
 /// The touch controller as the program reads it (xzii deck/board.zig:102-109).
 pub const touch = struct {
     /// The name of the kernel's input device for it, as /sys/class/input/<node>/device/name

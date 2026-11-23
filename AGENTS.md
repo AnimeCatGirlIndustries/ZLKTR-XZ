@@ -44,7 +44,7 @@ area `drive` is in it, for the stick's image (`zbuild/stick.zig`; `zig build sti
 it alone) and for the check of a stick's volume at the run's end.
 
 `-Dtest-area=AREA`, as many as wanted, narrows it to the binaries of those areas (`os`,
-`board`, `deck`, `supervisor`, `links`, `far`, `drive`) and to the starts `boot`, `restart` and `root`
+`board`, `deck`, `supervisor`, `links`, `far`, `drive`, `display`) and to the starts `boot`, `restart` and `root`
 when they are among them; it
 is the same step, runner and init, and the pass line says what was run, so a narrowed run
 never reads as the whole set. A failure prints the command that runs it again alone, with
@@ -99,12 +99,13 @@ narrowed to its area and its case.
 | `src/deck/links/` | `deck`, `links`, `far` |
 | `src/deck/files/`, `src/deck/disk/` | `deck`, `drive` |
 | `src/probes/` | the areas of what a probe opens: `src/probes/links-chart/` is `links`, `far` |
+| `src/deck/display/` | `deck`, `display` |
 | `src/supervisor/` | `supervisor`, `boot`, `root` |
 | `src/deck/main.zig`, `src/deck/app/lifecycle.zig` | `deck`, `supervisor`, `boot`, `root`: the program the supervisor's tests and starts run |
 | `src/measure/` | `deck`: the measuring program, which `tests/machine/measure/` starts whole |
 | `image/`, `zbuild/root.zig`, `tools/root_image.zig` | `root` |
 | `zbuild/stick.zig`, `tools/stick_image.zig` | `drive` |
-| `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`, `tests/machine/drive/` is `drive`, `tests/machine/measure/` is `deck`) |
+| `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`, `tests/machine/drive/` is `drive`, `tests/machine/measure/` is `deck`, `tests/machine/display/` is `display`) |
 | `tools/emu_test.zig`, `tools/initramfs.zig`, `tests/emulator/`, `zbuild/`, `build.zig`, `kernel.lock` | all |
 
 `kernel.lock` moves only to a key the kernel's session has handed over by its own message
