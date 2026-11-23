@@ -1,0 +1,165 @@
+# deck: files
+
+## Purpose
+
+The one way the deck program reaches a file, whatever holds it: a drive in one of the
+unit's sockets, or another device. An act on a file is a value handed over (`Op`) and a
+result taken later (`Done`); nothing here waits. This file specifies what is built, under
+`src/deck/files/`: the vocabulary (`op.zig`), the table of what is in flight
+(`Flights.zig`), and the ring side for files under a directory the caller gives
+(`Files.zig`). Nothing in the program calls it yet: what mounts a drive, the containers'
+headers, the reader, a lane's load and the disk thread are the steps after it
+([the plan](../notes/files-plan.md), steps T2 to T7). Another device's files, over 9P, are
+a second case beside the drive's and arrive with the session that reaches them (T9).
+
+## Interfaces
+
+### Terms
+
+| Term | Is |
+|---|---|
+| Volume | where files are: an index into the volumes' table. A drive today |
+| File | a file held open: an entry of the files' table and the count it was opened under. A file since closed, and its entry given to another, is known for one |
+| Path | names separated by `/`, from the volume's root. The empty path is the root itself |
+| Op | what is asked. Its memory (a path, the bytes written, the buffer read into) is the asker's and stays as it is from the op handed over to its result |
+| Done | what comes back: one result an op |
+| Fault | why an op was not done, whatever held the file |
+| Flight | an op handed over and not yet answered: who asked, its volume, its deadline |
+| Who | the asker, a type the user of `Files` gives: a result is routed by it |
+| Shape | the sizes, compile-time: ops in flight, volumes, files held open |
+
+### The vocabulary
+
+| Op | Asks | Done |
+|---|---|---|
+| `open { volume, path, access }` | a file held open: `read` (a file that is there), `write_new` (made if not there, emptied if it is), `directory` (to sync its names) | `opened { file, bytes, version }`: its length, and a number that is another when its contents are |
+| `read { file, offset, into }` | bytes of the file from an offset | `read: n`, fewer than asked only at the file's end |
+| `write { file, offset, bytes }` | the bytes at an offset | `wrote`: every byte |
+| `sync file` | a file's bytes, or a directory's names, on the volume | `ok` |
+| `close file` | the file let go, whatever the result | `ok` |
+| `rename { volume, from, to }` | `from` takes the name `to`, over whatever has it | `ok` |
+| `remove { volume, path }` | the name gone | `ok` |
+
+Any op may come back `failed`:
+
+| Fault | Is |
+|---|---|
+| `gone` | the volume left: a drive pulled, a device no longer reached |
+| `late` | not done by its deadline, and given up |
+| `not_found` | no file or directory of that path |
+| `not_a_file` | a directory where a file was asked, or a file where a directory |
+| `no_space` | the volume is full |
+| `read_only` | the volume takes no writes |
+| `refused` | the volume would not: a path that is not one it gives, an act it does not allow |
+| `failing` | the volume is there and the act failed on it |
+
+A path is well formed when it is the root, or names of which none is empty, none is `.` or
+`..`, and none is longer than exFAT holds (255 UTF-16 units: 765 bytes). So no path is
+absolute and none climbs out of its volume. zlktr-core's 9P client holds a path to the same
+rule, so a drive and another device refuse the same paths.
+
+### The ring side
+
+`Files(Who, shape)`, one a thread, on that thread's `std.os.linux.IoUring`. Every call is
+that thread's.
+
+| Call | Does |
+|---|---|
+| `attach(volume, root_fd, most)` | a drive is there: its root directory, opened by whoever mounted it and theirs to close; and the most ops it may have in flight |
+| `detach(volume)` | the volume left, or is to: every op on it in flight is given up; from now an op on it is refused `gone`, a close apart. Gives back the root |
+| `submit(op, who, deadline_ns)` | hands an op over: `flying`; or `full` (no room in the table, the volume's count or the files' table: nothing is kept, the asker asks again); or `refused` with a fault, when the op never reaches the volume |
+| `completed(cqe)` | a completion the thread took from its ring: `other` (not a file's: the thread's own), `nothing` (the op goes on), or `done { who, done }` |
+| `overdue(now_ns)` | gives up every op past its deadline |
+| `soonest()` | the soonest deadline in flight, for the thread's wait |
+
+A ring request of a file's op carries `mark` in the top byte of its word; the thread's own
+requests carry another, and `completed` says `other` for them.
+
+`os.uring.openBeneath` (new in `src/os/uring.zig`, with `How` and `beneath`) is the ring's
+`OPENAT2`, which the standard library lacks.
+
+## Behaviour
+
+### An op on a drive
+
+| Op | The kernel's requests |
+|---|---|
+| `open` | an open beneath the volume's root (`RESOLVE_BENEATH`, no link followed, the root's own file system only), then the descriptor's facts (`STATX`). A file that is not what was asked for (a directory for `read`) is closed again, and the op fails when the close has come back. `O_LARGEFILE` is set here: through a ring the kernel does not add it on a 32-bit machine |
+| `read`, `write` | one request, and another for what is left when it comes back short. A read that gives nothing is the file's end; a write that takes nothing is `no_space` |
+| `sync` | `FSYNC` |
+| `close` | `CLOSE`. The file's entry is free when it comes back, whatever it said |
+| `rename`, `remove` | `RENAMEAT`, `UNLINKAT` under the root |
+
+| Rule | |
+|---|---|
+| One result an op | however many requests it took |
+| Nothing is kept waiting | `full` is said at once and nothing is queued behind it |
+| A volume's count | `attach`'s `most`: a stick takes one request at a time |
+| A file being closed | is asked nothing more: an op on it is refused `gone`, and a read or write that would be asked on ends `gone` |
+| A volume that left | whatever the kernel said of an op on it, the fault is `gone` |
+| An op given up | a cancel is queued for it; its result still comes, as `late` unless the kernel had finished it, and its buffer is the kernel's until then |
+| A stale id | a completion that names an op since answered reaches nothing |
+| A ring that fails | is the error returned by `submit`, `completed`, `overdue` or `detach`: the thread's to end on |
+
+### The kernel's errors
+
+| Error | Fault |
+|---|---|
+| `ENOENT` | `not_found` |
+| `EISDIR`, `ENOTDIR` | `not_a_file` |
+| `ENOSPC`, `EDQUOT` | `no_space` |
+| `EROFS` | `read_only` |
+| `EXDEV`, `ELOOP`, `ENAMETOOLONG`, `EACCES`, `EPERM`, `EINVAL` | `refused` |
+| `ECANCELED`; `EINTR` on an op given up | `late` |
+| `ENODEV`, `ENXIO`, `ENOMEDIUM` | `gone` |
+| any other | `failing` |
+
+## Limits and budgets
+
+The table of flights, the files' table and a `Statx` an op in flight are inside the
+`Files` value; the `Statx`, 256 bytes an op in flight, is most of it. Nothing
+is allocated. The program's own sizes arrive in `src/deck/config.zig` with the thread that
+makes the program's `Files`.
+
+## How it is checked
+
+Pure, beside the code. `op.zig`: a path is names under the root and nothing that leaves
+it; a name's longest; which ops name a volume. `Flights.zig`: a result routed to who asked;
+a result for an op since answered reaching nothing though its entry is in use again; a
+volume's count and the table's; an op past its deadline named once and still in flight; a
+leaving volume's ops each named once. `Files.zig`: the kernel's errors as faults; a
+request's word.
+
+System, `tests/system/deck/files_test.zig`, on a real ring against files the test makes in
+a directory of its own, which stands for a drive's root: a file opened with its length,
+read whole, read short only at its end, closed, and not read after; a file's entry used
+again; each refusal by name (not there, a directory for a file, a file for a directory, a
+link, a way out of the root) with nothing left held; eight reads in flight each routed to
+who asked, and a ninth not kept; a volume held to one at a time; a file written whole
+(made, written, synced, renamed over the old one, its directory synced, removed); an op
+past its deadline given up and answered `late` (the open of a named pipe nobody writes,
+which waits as a failing drive's would); a volume that leaves (what was in flight is
+`gone`, nothing more is asked, its files are still closed, and a volume put back is asked
+again).
+
+On the emulator's machine the same system tests run in the deck's own 32-bit build.
+
+## Decisions
+
+| Decision | Because |
+|---|---|
+| A read's end is a read that gives nothing, not the file's length at its open | a file may have grown since; the cost is one more request for a read that crosses the end |
+| A file opened for reading that turns out to be a directory is closed and refused | so `read` never holds a directory, as it never will on another device |
+| `full` is an answer, not a queue | the reader decides again each turn what is most wanted; a queue here would hold yesterday's order |
+| The root is the empty path | as zlktr-core's 9P client has it; `.` is not a name |
+
+## Gaps
+
+| Gap |
+|---|
+| Nothing calls it: the program makes no `Files` until the disk thread exists |
+| A drive's own behaviour is not shown: exFAT, a pull under a read, a mount that will not unmount while the ring has read its files (the plan's V9). The system tests' files are on a container's and the emulator's own file systems |
+| Whether a cancel frees a kernel worker held by a stick that neither answers nor leaves is not known (the plan's V2) |
+| A directory's entries are not read here: the kernel's ring has no request for it, and it arrives with the helper thread and the listing |
+| Another device's files: the second case, with zlktr-core's 9P client (its branch `ninep-client`) |
+| No number here is measured on the unit |
