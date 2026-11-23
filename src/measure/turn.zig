@@ -18,9 +18,18 @@ const config = deck.config;
 
 const log = std.log.scoped(.measure);
 
-/// The arena: the deck's pages, a lane a deck. A track as long as a reading at twice its
-/// speed walks in 8,192 blocks; a longer reading runs off its end and says so.
-const pages = 1024;
+/// The most turns a reading takes: 20,000 is 58 s of audio at a period of 128 frames, what
+/// a sitting asks. A reading asked for more takes this many, and says so.
+pub const turns_most = 20_000;
+
+/// Pages a track holds beyond what a reading walks: the turns a deck makes while the
+/// reading's own thread is late to see it has made enough, up to 120 of them.
+const margin_pages = 8;
+
+/// The arena: the deck's pages, a lane a deck, each lane's track as long as a reading of
+/// `turns_most` at twice its speed walks and `margin_pages` more: 60 MiB, locked with the
+/// rest of the program.
+const pages = board.decks * ((std.math.divCeil(u32, turns_most * config.audio.block_frames * 2, config.arena.page_frames) catch unreachable) + margin_pages);
 const Cache = arena.Arena(.{
     .pages = pages,
     .page_bytes = arena.Deck.page_bytes,
@@ -60,7 +69,7 @@ fn place(blocks: u32) u32 {
         f.* = .{ value, value };
     }
     const walked = @as(u64, blocks) * engine.block.block_frames * 2;
-    const track_pages: u32 = @intCast(@min(Cache.max_track_pages, std.math.divCeil(u64, walked, page_frames) catch unreachable) + 1);
+    const track_pages: u32 = @intCast(@min(Cache.max_track_pages, (std.math.divCeil(u64, walked, page_frames) catch unreachable) + margin_pages));
     var frames: [page_frames][2]i32 = undefined;
     for (0..board.decks) |lane| {
         for (0..track_pages) |page| {
@@ -74,10 +83,11 @@ fn place(blocks: u32) u32 {
 }
 
 /// Every reading, a line a deck each. False when one could not be made.
-pub fn run(blocks: u32) bool {
+pub fn run(asked: u32) bool {
+    const blocks = @min(asked, turns_most);
     cache.init(&memory);
     const frames = place(blocks);
-    log.info("turn: both decks' threads as the program runs them, on the card, {d} periods of {d} frames; a tone in an arena of this program's own, {d} frames a deck", .{ config.audio.periods, engine.block.block_frames, frames });
+    log.info("turn: both decks' threads as the program runs them, on the card, {d} periods of {d} frames; a tone in an arena of this program's own, {d} frames a deck; {d} turns a reading{s}", .{ config.audio.periods, engine.block.block_frames, frames, blocks, if (asked > blocks) ", the most a reading takes" else "" });
     var whole = true;
     for (tempos) |tempo| whole = reading(blocks, frames, tempo.ppm, tempo.what) and whole;
     return whole;
