@@ -114,8 +114,10 @@ pub const specs = [_]Spec{
     .{ .name = "os-machine", .kind = .machine, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
     .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 8, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
     .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },
-    // after links-machine, whose cases are of links nothing has yet answered on
-    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 5, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    // after links-machine, whose cases are of links nothing has yet answered on. Since it
+    // plays two seconds of sound to the card and sits out a held clock, about 4,600 (three
+    // runs of its start less the boot, 2026-11-23, the host's load 6 to 12)
+    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
     .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
