@@ -218,27 +218,18 @@ const groups = [_]Group{
 const governor: Write = .{ .path = "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor", .value = "performance" };
 
 /// The Ethernet interface, where a step or a service's argument names it. The kernel names
-/// interfaces in the order their drivers come up, so the name is not the plan's to know: on
-/// the unit there is one, the SoC's own controller, and it is `eth0`; an emulated machine
-/// has that one too, with nothing at its far end, and beside it the virtio card its network
-/// is on, and which of the two is `eth0` is the kernel's choice (the kernel project,
-/// 2026-11-22). So a plan says which interface by what runs it (`find_ethernet`), the start
-/// finds its name once, and this word stands for it in the steps after and in every
-/// service's arguments. It is no interface's name: where none was found it is passed on as
-/// it is, and what is given it says so.
+/// interfaces in the order their drivers come up, so the name is not the plan's to know. So
+/// a plan says which interface by what runs it (`find_ethernet`), the start finds its name
+/// once, and this word stands for it in the steps after and in every service's arguments.
+/// It is no interface's name: where none was found it is passed on as it is, and what is
+/// given it says so.
 pub const ethernet = "@ethernet";
 
 /// The kernel's drivers of the interface the network may be on, the first that runs one
-/// being it. The SoC's Ethernet controller (`fec`) is the unit's one interface, and the
-/// emulated machine's too when it is started the unit's way, through the loader. Started
-/// directly, the emulator adds a virtio card and puts the network on that, the SoC's
-/// controller there having nothing at its far end; so a virtio card, where there is one,
-/// comes first. Which machine this is cannot be told from the command line's words: the
-/// same `emu` is on both of the emulator's starts (the kernel project and the loader
-/// project, 2026-11-22, after the first image booted through the loader found no network).
-/// The virtio entry goes when the emulator's direct start puts its network on the SoC's
-/// controller as the loader's start does.
-const ethernet_drivers = [_][]const u8{ "virtio_net", "fec" };
+/// being it: the SoC's Ethernet controller (`fec`), the unit's one interface and the
+/// emulated machine's on both of its starts (xz-emu 7948bad put the direct start's network
+/// on it, 2026-11-23, where a virtio card had carried it).
+const ethernet_drivers = [_][]const u8{"fec"};
 
 /// The name the deck asks its address by, sent to the DHCP server: how a unit is found on
 /// a network (the packaging project's tools look for it).
@@ -400,12 +391,10 @@ test "every plan: the Ethernet interface found, the identity, then the interface
         const id = first(plan, .identity).?;
         // found by what runs it, just before the first step that names it
         try testing.expectEqual(id - 1, first(plan, .find_ethernet).?);
-        // the same drivers in the same order whatever the command line says: a virtio card
-        // where there is one, else the SoC's own controller
+        // the same driver whatever the command line says: the SoC's own controller
         const drivers = plan.steps[id - 1].find_ethernet;
-        try testing.expectEqual(@as(usize, 2), drivers.len);
-        try testing.expectEqualStrings("virtio_net", drivers[0]);
-        try testing.expectEqualStrings("fec", drivers[1]);
+        try testing.expectEqual(@as(usize, 1), drivers.len);
+        try testing.expectEqualStrings("fec", drivers[0]);
         const up = first(plan, .link_up).?;
         const wakes = first(plan, .open_wakes).?;
         const service = first(plan, .service).?;

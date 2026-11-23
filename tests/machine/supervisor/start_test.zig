@@ -104,24 +104,15 @@ test "a machine whose loader's environment holds no identity: the record says wh
     try testing.expectEqual(supervisor.identity.Missing.@"no-environment", start.applyIdentity(.{ .partition = "no-such-partition", .sectors = 8, .interface = "eth0", .record = "/tmp/start/identity" }).missing);
 }
 
-test "the Ethernet interface is the one run by the first driver that runs any: this machine's two are two names, a driver that runs none is passed over, and none of them finds none" {
-    // the emulator's machine, started directly, has the SoC's own controller and the virtio
-    // card its network is on
-    var soc: [16]u8 = undefined;
+test "the Ethernet interface is the one run by the first driver that runs any: a driver that runs none is passed over, and none of them finds none" {
+    // the emulator's machine has the SoC's own controller, as the unit does
     const fec = start.findEthernet(&.{"fec"}).?;
-    @memcpy(soc[0..fec.len], fec);
-    try testing.expectEqualStrings(fec, start.interface(plan.ethernet));
-    const card = start.findEthernet(&.{"virtio_net"}).?;
-    try testing.expect(!std.mem.eql(u8, soc[0..fec.len], card));
-    try testing.expect(std.mem.startsWith(u8, card, "eth"));
+    try testing.expect(std.mem.startsWith(u8, fec, "eth"));
     // from here the plan's word is the one found last; any other word is itself
-    try testing.expectEqualStrings(card, start.interface(plan.ethernet));
+    try testing.expectEqualStrings(fec, start.interface(plan.ethernet));
     try testing.expectEqualStrings("lo", start.interface("lo"));
-    // the first that runs one is it: the virtio card before the SoC's controller, as the
-    // plan has them; and the SoC's controller where the first runs none, which is the unit
-    // and the emulator started through the loader
-    try testing.expectEqualStrings(card, start.findEthernet(&.{ "virtio_net", "fec" }).?);
-    try testing.expectEqualStrings(soc[0..fec.len], start.findEthernet(&.{ "no-such-driver", "fec" }).?);
+    // the first that runs one is it: a driver that runs none is passed over
+    try testing.expectEqualStrings(fec, start.findEthernet(&.{ "no-such-driver", "fec" }).?);
     // none found: the word is passed on as it is, which is no interface's name
     try testing.expectEqual(@as(?[:0]const u8, null), start.findEthernet(&.{"no-such-driver"}));
     try testing.expectEqualStrings(plan.ethernet, start.interface(plan.ethernet));
