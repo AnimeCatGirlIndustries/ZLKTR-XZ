@@ -16,6 +16,16 @@ pub fn os(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     });
 }
 
+/// Drawing apart from any display (src/draw/), for one target and mode: a module of its
+/// own, so that it can import nothing of a program. It imports nothing at all yet.
+pub fn draw(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("src/draw/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+}
+
 /// The deck program's library for one target and mode: every subsystem, importable by the
 /// program, its tests, the probes and the measurement program. It is made over the kernel's
 /// calls and the board's numbers, the two modules the supervisor is made of too.

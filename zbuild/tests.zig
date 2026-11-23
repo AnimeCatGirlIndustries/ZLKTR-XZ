@@ -70,7 +70,7 @@ pub const Area = enum {
 };
 
 /// The modules a test can be made of or import, by the name a test imports them by.
-pub const Import = enum { os, board, deck, supervisor, far };
+pub const Import = enum { os, board, draw, deck, supervisor, far };
 
 pub const Root = union(enum) {
     /// A module's own tests: the module is the test's root.
@@ -105,6 +105,8 @@ pub const Spec = struct {
 pub const specs = [_]Spec{
     .{ .name = "os", .kind = .pure, .area = .os, .budget_s = 2, .root = .{ .module = .os } },
     .{ .name = "board", .kind = .pure, .area = .board, .budget_s = 2, .root = .{ .module = .board } },
+    // the drawing library: of the deck's area, since the deck's screen is what it is for here
+    .{ .name = "draw", .kind = .pure, .area = .deck, .budget_s = 2, .root = .{ .module = .draw } },
     .{ .name = "deck", .kind = .pure, .area = .deck, .budget_s = 15, .root = .{ .module = .deck } },
     .{ .name = "supervisor", .kind = .pure, .area = .supervisor, .budget_s = 2, .root = .{ .module = .supervisor } },
     .{ .name = "os-system", .kind = .system, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
@@ -139,6 +141,7 @@ comptime {
 pub const Modules = struct {
     os: *std.Build.Module,
     board: *std.Build.Module,
+    draw: *std.Build.Module,
     deck: *std.Build.Module,
     supervisor: *std.Build.Module,
     /// What a machine test asks of the runner's far ends (tests/emulator/far.zig).
@@ -148,6 +151,7 @@ pub const Modules = struct {
         return switch (import) {
             .os => self.os,
             .board => self.board,
+            .draw => self.draw,
             .deck => self.deck,
             .supervisor => self.supervisor,
             .far => self.far,
