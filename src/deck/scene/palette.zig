@@ -10,6 +10,10 @@ pub const background: draw.Ink = 0;
 pub const column: draw.Ink = 1;
 /// Text.
 pub const label: draw.Ink = 2;
+/// The whole-track strip's waveform.
+pub const overview: draw.Ink = 3;
+/// The mark at the playhead's place on the whole-track strip.
+pub const position: draw.Ink = 4;
 
 /// The colour of each ink, by its number: the design guide's (xzii deck/ui/palette.zig,
 /// `built_in`).
@@ -17,9 +21,11 @@ pub const built_in = [_]Colour{
     .rgb(0x10, 0x10, 0x10),
     .rgb(0x20, 0x20, 0x20),
     .rgb(0xE0, 0xE0, 0xE0),
+    .rgb(0x90, 0x90, 0x90),
+    .rgb(0xFF, 0xB3, 0x00),
 };
 
 comptime {
     // an ink is its colour's place
-    std.debug.assert(background == 0 and column == 1 and label == 2 and built_in.len == 3);
+    std.debug.assert(background == 0 and column == 1 and label == 2 and overview == 3 and position == 4 and built_in.len == 5);
 }

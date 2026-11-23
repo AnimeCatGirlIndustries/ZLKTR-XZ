@@ -3,7 +3,8 @@
 //! was shown, made from what a deck and the disk thread publish; stopped when asked.
 //!
 //! The decks and the disk thread are not started: the case publishes as they would, a
-//! report for the left deck and its lane's state, and changes them while the thread runs.
+//! report for the left deck, its lane's state and its overview, and changes them while the
+//! thread runs.
 //! The picture says the panel follows.
 const std = @import("std");
 const os = @import("os");
@@ -23,6 +24,7 @@ const Loaded = deck.arena.Loaded;
 /// What the case publishes in place of the decks' threads and the disk thread.
 var reports: [board.decks]rt.Published(engine.Report) = @splat(.{});
 var lanes: [Draw.Disk.lane_count]rt.Published(lane.Said) = @splat(.{});
+var overviews: [Draw.Disk.lane_count]rt.Published(deck.waveform.Overview) = @splat(.{});
 var shared: Draw.Shared = .{};
 var thread: Draw = undefined;
 
@@ -58,8 +60,12 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // the left deck holds a track and does not play; its lane says the same load
     reports[0].publish(&reported(first, .stopped, 0));
     lanes[left].publish(&.{ .ready = .{ .request = 1, .loaded = first, .frames = 44_100, .name = .of("TONE.WAV") } });
+    // and its overview, every column made and loud: a full bar the strip's whole height
+    var overview: deck.waveform.Overview = .{ .of = first, .filled = deck.waveform.overview.columns };
+    for (&overview.columns) |*c| c.* = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
+    overviews[left].publish(&overview);
 
-    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes });
+    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes, .overviews = &overviews });
     try thread.start();
     defer if (thread.thread.current() != .ended) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -91,6 +97,18 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // and the right deck, which holds nothing, has no text in its band
     far.pixel(403, 3, column);
     far.pixel(403, 21, column);
+    // the left deck's overview down its strip, 120 to 139 under the band, in its ink; the
+    // playhead's mark at its top, the playhead being at the track's start; nothing of a
+    // strip on the right deck
+    const overview_ink = 0x909090;
+    const position = 0xFFB300;
+    far.pixel(120, 300, overview_ink);
+    far.pixel(139, 479, overview_ink);
+    far.pixel(140, 300, 0x101010);
+    far.pixel(130, 56, position);
+    far.pixel(130, 57, position);
+    far.pixel(130, 58, overview_ink);
+    far.pixel(670, 300, 0x101010);
     try step.caughtUp();
 
     // the lane is loading another track: the deck still plays the first, whose name the

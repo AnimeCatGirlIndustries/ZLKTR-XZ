@@ -24,6 +24,7 @@ const Thread = @import("../app/Thread.zig");
 const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
 const scene = @import("../scene/root.zig");
+const waveform = @import("../waveform/overview.zig");
 const Display = @import("../display/root.zig").xdj_xz.Display;
 
 const linux = std.os.linux;
@@ -39,9 +40,11 @@ pub const Deck = struct {
     report: *rt.Published(engine.Report),
 };
 
-/// What the thread is handed of the disk thread: each lane's state as it publishes it.
+/// What the thread is handed of the disk thread: each lane's state, and the overview of the
+/// track it holds, as it publishes them.
 pub const Disk = struct {
     lanes: *[lane_count]rt.Published(loader.lane.Said),
+    overviews: *[lane_count]rt.Published(waveform.Overview),
 
     /// The arena's lanes: a stem of a deck each.
     pub const lane_count = board.decks * config.deck.stems;
@@ -81,6 +84,12 @@ thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .de
 /// A deck is empty and its lane says nothing until each has published.
 reports: [board.decks]?engine.Report = @splat(null),
 lanes: [board.decks]loader.lane.Said = @splat(.empty),
+/// Each deck's lane's overview, two copies: the one last read whole, which the frame draws,
+/// and the one the next read goes into, so a read that meets a write costs nothing kept.
+/// Read again only when its generation has moved: at most a column's worth of times a load.
+overviews: [board.decks][2]waveform.Overview = @splat(@splat(.{})),
+overview_now: [board.decks]u1 = @splat(0),
+overview_generation: [board.decks]u32 = @splat(0),
 pace: draw.pace.State = .{},
 /// Why the body ended by itself: set before it returns, so read once the thread's state
 /// says it has ended.
@@ -125,8 +134,9 @@ fn run(self: *Draw, thread: *Thread) !void {
     const display = &self.display;
 
     var list: scene.decks.List = .empty;
-    self.frame(&list);
-    try display.show(&list);
+    var waves: [board.decks]draw.wave.Whole = undefined;
+    self.frame(&list, &waves);
+    try display.show(&list, &waves);
     self.publish(display);
     thread.inPlace();
     log.info("started: a frame every {d} us", .{display.periodNs() / std.time.ns_per_us});
@@ -142,8 +152,8 @@ fn run(self: *Draw, thread: *Thread) !void {
     while (!thread.stopAsked()) {
         switch (next) {
             .draw => {
-                self.frame(&list);
-                _ = try display.draw(&list);
+                self.frame(&list, &waves);
+                _ = try display.draw(&list, &waves);
             },
             .wait => {},
             .lost => return error.NothingShown,
@@ -181,9 +191,10 @@ fn run(self: *Draw, thread: *Thread) !void {
     log.info("stopped: {d} frames, {d} refreshes repeated, {d} periods late", .{ display.frames, display.repeated(), self.pace.late });
 }
 
-/// The frame as things stand: each deck's report and its lane's state read once, and the
-/// screen built from what was last read whole.
-fn frame(self: *Draw, list: *scene.decks.List) void {
+/// The frame as things stand: each deck's report, its lane's state and its overview read
+/// once, and the screen built from what was last read whole; the frame's waveforms, by the
+/// deck's number, into `waves`.
+fn frame(self: *Draw, list: *scene.decks.List, waves: *[board.decks]draw.wave.Whole) void {
     var decks: [board.decks]scene.decks.Deck = undefined;
     for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, self.decks) |which, *shown, *report, *said, deck| {
         var read_report: engine.Report = undefined;
@@ -195,7 +206,9 @@ fn frame(self: *Draw, list: *scene.decks.List) void {
         if (of_lane.read(&read_said) != null) {
             said.* = read_said;
         } else if (of_lane.generation() != 0) self.missed +%= 1;
-        shown.* = if (report.*) |*r| scene.decks.of(r, said) else .{};
+        const overview = self.overviewOf(which);
+        waves[@backingInt(which)] = .{ .filled = overview.filled, .columns = &overview.columns };
+        shown.* = if (report.*) |*r| scene.decks.of(r, said, overview.of) else .{};
     }
     scene.decks.build(list, &decks);
     self.dropped +%= list.dropped;
@@ -214,6 +227,22 @@ pub fn cause(self: *const Draw) []const u8 {
         error.NothingShown => "the display showed nothing for a run of periods",
         else => @errorName(e),
     };
+}
+
+/// A deck's lane's overview as last read whole: read again into the other copy when its
+/// generation has moved, and that copy taken when the read met no write.
+fn overviewOf(self: *Draw, which: board.Deck) *const waveform.Overview {
+    const d = @backingInt(which);
+    const published = &self.disk.overviews[loader.lane.of(which, 0)];
+    const generation = published.generation();
+    if (generation != self.overview_generation[d]) {
+        const into = self.overview_now[d] +% 1;
+        if (published.read(&self.overviews[d][into])) |read| {
+            self.overview_now[d] = into;
+            self.overview_generation[d] = read;
+        } else self.missed +%= 1;
+    }
+    return &self.overviews[d][self.overview_now[d]];
 }
 
 fn publish(self: *Draw, display: *const Display) void {

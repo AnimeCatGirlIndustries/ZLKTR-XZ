@@ -49,6 +49,7 @@
 const std = @import("std");
 const target = @import("zbuild/target.zig");
 const program = @import("zbuild/program.zig");
+const core = @import("zbuild/core.zig");
 const tests = @import("zbuild/tests.zig");
 const container = @import("zbuild/container.zig");
 const emulator = @import("zbuild/emulator.zig");
@@ -68,17 +69,20 @@ pub fn build(b: *std.Build) void {
     const deck_os = program.os(b, deck, target.deck_optimize);
     const host_board = program.board(b, host, host_optimize);
     const deck_board = program.board(b, deck, target.deck_optimize);
-    const host_draw = program.draw(b, host, host_optimize);
-    const deck_draw = program.draw(b, deck, target.deck_optimize);
-    const host_library = program.deckLibrary(b, host, host_optimize, host_os, host_board, host_draw);
-    const deck_library = program.deckLibrary(b, deck, target.deck_optimize, deck_os, deck_board, deck_draw);
+    // zlktr-core, once a target: the drawing library and the deck's library both import it
+    const host_core = core.module(b, host, host_optimize);
+    const deck_core = core.module(b, deck, target.deck_optimize);
+    const host_draw = program.draw(b, host_core);
+    const deck_draw = program.draw(b, deck_core);
+    const host_library = program.deckLibrary(b, host_core, host_os, host_board, host_draw);
+    const deck_library = program.deckLibrary(b, deck_core, deck_os, deck_board, deck_draw);
 
     // ---- the drawing library with no operating system under it (zbuild/target.zig, `bare`).
     // Compiled only; nothing is run and nothing installed. What it shows is narrow: the
     // compiler compiles a function where something calls it, and nothing built for this
     // target calls the library yet, so this refuses what the library's files reach at their
     // top, not what a call would. A target's display under the library is what will call it
-    const bare_draw = b.addLibrary(.{ .name = "draw-bare", .root_module = program.draw(b, target.bare(b), .ReleaseSmall) });
+    const bare_draw = b.addLibrary(.{ .name = "draw-bare", .root_module = program.draw(b, core.module(b, target.bare(b), .ReleaseSmall)) });
     check.dependOn(&bare_draw.step);
 
     // ---- the deck program

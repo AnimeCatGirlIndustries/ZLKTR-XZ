@@ -1,8 +1,8 @@
 //! A draw command: one thing a display is asked to draw, as plain data of one fixed size
 //! with no pointer and no float. A list of them is a frame (list.zig).
 //!
-//! So far there are two things to draw, a filled rectangle and a run of placed glyphs; a
-//! waveform arrives with what makes it. A command takes an ink, which is an index into the
+//! There are three things to draw: a filled rectangle, a run of placed glyphs and a whole
+//! track's waveform down a strip. A command takes an ink, which is an index into the
 //! palette the display was given, and a cover, which is how much of that ink is laid over
 //! what is already there. What a command looks like is said here and where it is made,
 //! never left to a display: every display draws the same picture from the same list.
@@ -35,12 +35,18 @@ pub const Op = enum(u8) {
     /// page, is the ink's cover there, under the command's. The rectangle is the run's
     /// line: as wide as the pen moved, as tall as the face's line.
     glyphs = 1,
+    /// A whole track's waveform down the rectangle, its start at the top (wave.zig says
+    /// what each pixel row is), in the ink: a pixel a row lights is the ink at the row's
+    /// cover, under the command's. `source` says which of the frame's waveforms.
+    wave_whole = 2,
 };
 
 pub const Cmd = extern struct {
     op: Op,
     ink: Ink,
     cover: u8,
+    /// `wave_whole`: which of the frame's waveforms it draws. 0 for any other command.
+    source: u8,
     rect: Rect,
     /// `glyphs`: the run's first glyph in the list's store of placed glyphs, and how many.
     /// 0 for a fill.
@@ -49,9 +55,9 @@ pub const Cmd = extern struct {
 };
 
 comptime {
-    // one size, stated where the type is. One byte of it is no field's yet: the waveform's
-    // source takes it
+    // one size, stated where the type is, and every byte of it a field's
     std.debug.assert(@sizeOf(Cmd) == 16);
+    std.debug.assert(@sizeOf(Op) + @sizeOf(Ink) + 2 + @sizeOf(Rect) + 4 == @sizeOf(Cmd));
     std.debug.assert(@sizeOf(Rect) == 8);
 }
 
@@ -65,6 +71,7 @@ const testing = std.testing;
 test "the cases keep their numbers" {
     try testing.expectEqual(@as(u8, 0), @backingInt(Op.fill));
     try testing.expectEqual(@as(u8, 1), @backingInt(Op.glyphs));
+    try testing.expectEqual(@as(u8, 2), @backingInt(Op.wave_whole));
 }
 
 test "a part of a cover: the whole of either leaves the other, and none of either leaves none" {
