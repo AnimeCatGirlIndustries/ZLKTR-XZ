@@ -97,21 +97,38 @@ pub fn entered(at: Position, step: Step, loop: ?Loop, frames: u32) ?u64 {
 }
 
 /// The step of each output frame of a block whose step moves in a straight line from the
-/// step the block before ended at to the step this one ends at: frame k is made at
-/// `from + (to - from) * k / frames`, in whole numbers. A block whose two steps are the
-/// same is made at that step throughout.
+/// step the block before ended at to the step this one ends at: frame k of `frames` is made
+/// at `from + (to - from) * k / frames`, in whole numbers, the division rounded towards
+/// `from`. So frame 0 is made at `from`, and the frame after the block's last would be made
+/// at `to` exactly: the next block, handed `to`, takes the line up where this one left it.
+/// A block whose two steps are the same is made at that step throughout.
 pub const Ramp = struct {
     step: Step,
+    /// The whole part of the line's rise a frame, and what the division left of it, which
+    /// is added up frame by frame and carried into the step when it comes to a whole one.
     by: Step,
+    rest: Step,
+    carried: Step = 0,
+    frames: Step,
 
     pub fn of(from: Step, to: Step, frames: usize) Ramp {
-        return .{ .step = from, .by = if (frames == 0) 0 else @divTrunc(to -| from, @as(Step, @intCast(frames))) };
+        const n: Step = @intCast(@max(frames, 1));
+        const rise = to -| from;
+        return .{ .step = from, .by = @divTrunc(rise, n), .rest = @rem(rise, n), .frames = n };
     }
 
     /// The step of the next output frame.
     pub fn next(self: *Ramp) Step {
         const step = self.step;
         self.step +|= self.by;
+        self.carried += self.rest;
+        if (self.carried >= self.frames) {
+            self.carried -= self.frames;
+            self.step +|= 1;
+        } else if (self.carried <= -self.frames) {
+            self.carried += self.frames;
+            self.step -|= 1;
+        }
         return step;
     }
 };
@@ -143,38 +160,39 @@ pub const Walk = struct {
     }
 
     /// On by one output frame, of `step`.
+    ///
+    /// A held loop's seam is gone round by a step that reaches it from the loop's side: a
+    /// step forwards from before the loop's end to or past it, a step back from at or
+    /// after its start to before it. A walk that is already past the end going forwards,
+    /// or before the start going back (a hand that turned round out there), goes on where
+    /// it is: it is the next block that begins inside the loop (`entered`). So a block's
+    /// places lie in two stretches of the track at most.
     pub fn advance(self: *Walk, step: Step) void {
         self.wrapped = false;
         if (self.ended or step == 0) return;
         const size = @abs(step);
         const loop: ?Loop = if (self.loop) |l| (if (l.out > l.in) l else null) else null;
         if (step > 0) {
-            if (loop) |l| {
-                if (self.at >= l.high()) {
-                    // at or past the loop's end already, which a turn of the hand can do:
-                    // played from inside it, as a walk that begins there is
-                    self.at = l.past((self.at - l.high()) +| size);
-                    self.wrapped = true;
-                } else if (size >= l.high() - self.at) {
-                    self.at = l.past(size - (l.high() - self.at));
-                    self.wrapped = true;
-                } else self.at += size;
+            // how far ahead the loop's end is, when it is ahead
+            const ahead: ?u64 = if (loop) |l| (if (self.at < l.high()) l.high() - self.at else null) else null;
+            if (ahead != null and size >= ahead.?) {
+                self.at = loop.?.past(size - ahead.?);
+                self.wrapped = true;
             } else {
                 const sum, const over = @addWithOverflow(self.at, size);
                 if (over != 0) return self.end(step);
                 self.at = sum;
             }
-        } else if (self.at >= size) {
-            self.at -= size;
-            if (loop) |l| if (self.at < l.low()) {
-                self.at = l.below(l.low() - self.at);
+        } else {
+            // how far behind the loop's start is, when the walk is at or after it
+            const behind: ?u64 = if (loop) |l| (if (self.at >= l.low()) self.at - l.low() else null) else null;
+            if (behind != null and size > behind.?) {
+                self.at = loop.?.below(size - behind.?);
                 self.wrapped = true;
-            };
-        } else if (loop) |l| {
-            // before the track's first frame, which is before the loop's start
-            self.at = l.below((size - self.at) +| l.low());
-            self.wrapped = true;
-        } else return self.end(step);
+            } else if (self.at >= size) {
+                self.at -= size;
+            } else return self.end(step);
+        }
         if (self.at >> 32 >= self.frames) self.end(step);
     }
 
@@ -326,4 +344,73 @@ test "a loop that ends at the top of 32 bits of frames wraps there, and the trac
     w.advance(8 * unit);
     try testing.expect(!w.ended and w.wrapped);
     try testing.expectEqual(place(frames - 2000 + 7, std.math.maxInt(u32)), w.at);
+}
+
+test "a step's line: frame 0 at the step the block before ended at, the frame after the last at this block's, each between rounded towards the first" {
+    // from 0 to 10 over four frames: 0, 2.5, 5, 7.5, kept as whole numbers towards the start
+    var up = Ramp.of(0, 10, 4);
+    try testing.expectEqual([5]Step{ 0, 2, 5, 7, 10 }, .{ up.next(), up.next(), up.next(), up.next(), up.next() });
+    var down = Ramp.of(0, -10, 4);
+    try testing.expectEqual([5]Step{ 0, -2, -5, -7, -10 }, .{ down.next(), down.next(), down.next(), down.next(), down.next() });
+    // a block's line ends where the next block's begins, whatever the division leaves: a spin down from 1 to rest over 128
+    var line = Ramp.of(unit, 0, 128);
+    var last: Step = unit;
+    for (0..128) |k| {
+        const step = line.next();
+        try testing.expectEqual(unit - @divTrunc(unit * @as(Step, @intCast(k)), 128), step);
+        try testing.expect(step <= last);
+        last = step;
+    }
+    try testing.expectEqual(@as(Step, 0), line.next());
+    // a step that does not move
+    var steady = Ramp.of(-3 * unit, -3 * unit, 128);
+    for (0..130) |_| try testing.expectEqual(-3 * unit, steady.next());
+}
+
+test "a walk outside a held loop that turns round stays outside for the block: only a step from the loop's side goes round its seam" {
+    const loop: Loop = .{ .in = 1000, .out = 3000 };
+    // past the loop's end, heading back towards it, the hand turns forwards: it goes on forwards out there
+    var w = Walk.begin(.{ .frame = 4990 }, -unit, loop, 30_000);
+    w.advance(-unit);
+    w.advance(8 * unit);
+    try testing.expectEqual(place(4997, 0), w.at);
+    try testing.expect(!w.wrapped);
+    // and the next block, which begins there going forwards, begins inside the loop
+    try testing.expectEqual(@as(?u64, place(1000 + 1997, 0)), entered(Position.of(w.at), 8 * unit, loop, 30_000));
+    // before the loop's start, heading towards it, the hand turns back: the same
+    w = Walk.begin(.{ .frame = 990 }, unit, loop, 30_000);
+    w.advance(unit);
+    w.advance(-8 * unit);
+    try testing.expectEqual(place(983, 0), w.at);
+    try testing.expect(!w.wrapped);
+    // from the loop's side a step past its end goes round, as it did; and one back before its start
+    w = Walk.begin(.{ .frame = 2999 }, unit, loop, 30_000);
+    w.advance(unit);
+    try testing.expectEqual(place(1000, 0), w.at);
+    try testing.expect(w.wrapped);
+    w = Walk.begin(.{ .frame = 1000 }, -unit, loop, 30_000);
+    w.advance(-unit);
+    try testing.expectEqual(place(2999, 0), w.at);
+    try testing.expect(w.wrapped);
+    // a walk that comes into the loop from past its end by going back is inside it from then on
+    w = Walk.begin(.{ .frame = 3001 }, -unit, loop, 30_000);
+    w.advance(-unit);
+    w.advance(-unit);
+    try testing.expectEqual(place(2999, 0), w.at);
+    w.advance(2 * unit);
+    try testing.expectEqual(place(1001, 0), w.at);
+    try testing.expect(w.wrapped);
+}
+
+test "at the top of 32 bits of frames a walk outside a loop ends at the track's end and no sum goes past what a number holds" {
+    // found in review: the wrap of a walk outside its loop added past 64 bits. Such a walk no longer wraps
+    const top = std.math.maxInt(u32);
+    var w = Walk.begin(.{ .frame = 0 }, unit, .{ .in = top - 1, .out = top }, top);
+    w.advance(-2 * unit);
+    try testing.expect(w.ended);
+    try testing.expectEqual(Position.before_start.fixed(), w.at);
+    w = Walk.begin(.{ .frame = top - 1 }, -unit, .{ .in = 0, .out = 1 }, top);
+    w.advance(3 * unit + 5);
+    try testing.expect(w.ended);
+    try testing.expectEqual(place(top, 0), w.at);
 }

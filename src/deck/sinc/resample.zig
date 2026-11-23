@@ -358,9 +358,9 @@ fn direct(track: []const [2]f32, at: f64, by: f64) [2]f64 {
 
 const speeds = [_]f64{ 1, -1, 0.03, 0.5, -0.71, 0.999, 1.0884, 1.5, -2, 2.177, 3.3, 4, -5.5, 8, -8 };
 
-/// A place on a walk by `step` round `loop`, settled: wrapped if it is past the loop's far
-/// end, and null when it is outside a track of `frames`. The rule as it is written, in
-/// whole numbers wide enough to go below nothing.
+/// A walk's first place, settled: a place past a held loop's far end the way the walk is
+/// heading is played from inside the loop, and one outside a track of `frames` is null. The
+/// rule as it is written, in whole numbers wide enough to go below nothing.
 fn settled(at: i128, step: Step, loop: ?Loop, frames: u32) ?i128 {
     var place = at;
     if (loop) |l| {
@@ -370,6 +370,24 @@ fn settled(at: i128, step: Step, loop: ?Loop, frames: u32) ?i128 {
         if (step < 0 and place < low) place = high - 1 - @mod(low - place - 1, high - low);
     }
     return if (place < 0 or place >= @as(i128, frames) << 32) null else place;
+}
+
+/// The place after `at` by one step: round a held loop's seam when the step reaches it
+/// from the loop's side, and not when the walk is already past it.
+fn stepped(at: i128, step: Step, loop: ?Loop, frames: u32) ?i128 {
+    var place = at + step;
+    if (loop) |l| {
+        const low = @as(i128, l.in) << 32;
+        const high = @as(i128, l.out) << 32;
+        if (step > 0 and at < high and place >= high) place = low + @mod(place - low, high - low);
+        if (step < 0 and at >= low and place < low) place = high - 1 - @mod(low - place - 1, high - low);
+    }
+    return if (place < 0 or place >= @as(i128, frames) << 32) null else place;
+}
+
+/// Frame `k`'s step of a line from `from` to `to` over `n` frames.
+fn lineAt(from: Step, to: Step, k: usize, n: usize) Step {
+    return from + @as(Step, @intCast(@divTrunc((@as(i128, to) - from) * @as(i128, @intCast(k)), @as(i128, @intCast(n)))));
 }
 
 /// The walk's first place: a position at rest past an end begins on the track's nearest
@@ -407,12 +425,15 @@ test "the spans a block names hold every frame it reads: any step, any place, an
         const step = stepOf(speeds[case % speeds.len]);
         const to = if (case % 3 == 0) stepOf(([_]f64{ 0, 1, -1, 0.3, -4, 8 })[(case / 3) % 6]) else step;
         // a place in the track, on a frame or between two; now and then one past an end
+        const loop = loopOf(r, case, frames);
+        // a place in the track, on a frame or between two; now and then one past an end,
+        // or just outside the held loop, where a hand that turns round is outside it
         const at: Position = switch (case % 23) {
             0 => Position.before_start,
             1 => .{ .frame = frames + r.uintLessThan(u32, 3), .part = r.int(u32) },
+            2, 3, 4, 5 => if (loop) |l| .{ .frame = if (case % 2 == 0) @min(l.out + r.uintLessThan(u32, 40), frames - 1) else l.in -| r.uintLessThan(u32, 40), .part = r.int(u32) } else .{ .frame = r.uintLessThan(u32, frames) },
             else => .{ .frame = r.uintLessThan(u32, frames), .part = if (case % 7 == 0) 0 else r.int(u32) },
         };
-        const loop = loopOf(r, case, frames);
         // from the spans alone, a frame outside them is silence: the block would differ
         var out: [block][2]f32 = undefined;
         const result = try moving(&out, &track, at, step, to, loop);
@@ -421,11 +442,10 @@ test "the spans a block names hold every frame it reads: any step, any place, an
         try testing.expectEqualSlices([2]f32, &all, &out);
         // and the walk is the rule as it is written, each frame at its own step of the line
         var place: ?i128 = firstPlace(at, position.heading(step, to), loop, frames);
-        const by = @divTrunc(to - step, block);
         var made: u32 = 0;
         while (made < block and place != null) : (made += 1) {
-            const now = step + by * @as(Step, made);
-            place = if (now == 0) place else settled(place.? + now, now, loop, frames);
+            const now = lineAt(step, to, made, block);
+            place = if (now == 0) place else stepped(place.?, now, loop, frames);
         }
         try testing.expectEqual(made, result.made);
         try testing.expectEqual(place == null, result.ended);
@@ -451,7 +471,7 @@ test "a block is the kernel's own formula at every place of its walk" {
         for (out[0..result.made]) |frame| {
             const want = direct(&track, @as(f64, @floatFromInt(place.?)) / @as(f64, @floatFromInt(unit)), by);
             worst = @max(worst, @max(@abs(want[0] - frame[0]), @abs(want[1] - frame[1])));
-            place = settled(place.? + step, step, loop, frames);
+            place = stepped(place.?, step, loop, frames);
         }
     }
     // noise at full scale under at most 128 taps; the table's line between entries is what differs
@@ -474,15 +494,12 @@ test "a step that moves in a line: each frame is the kernel at its own place, as
         try testing.expectEqual(@as(u32, block), result.made);
         // each frame's place: the steps before it added, each the line's at its frame
         var place: i128 = at.fixed();
-        const each = @divTrunc(to - from, block);
         for (out, 0..) |frame, k| {
             const want = direct(&track, @as(f64, @floatFromInt(place)) / @as(f64, @floatFromInt(unit)), by);
             worst = @max(worst, @max(@abs(want[0] - frame[0]), @abs(want[1] - frame[1])));
-            place += from + each * @as(Step, @intCast(k));
+            place += lineAt(from, to, k, block);
         }
         try testing.expectEqual(@as(u64, @intCast(place)), result.at.fixed());
-        // the line ends where the next block's begins: a block from 1 to 0 has come to rest, bar what whole numbers leave
-        try testing.expect(@abs((from + each * block) - to) < block);
     }
     try testing.expect(worst < 1.5e-4);
     _ = frames;
