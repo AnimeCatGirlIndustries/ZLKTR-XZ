@@ -432,6 +432,12 @@ was not resident, and none clipped. The `drive` area's start has the sound path'
 for it. Broken on purpose (the loader reading nothing more once a lane is ready), the far
 end heard no tone and the deck counted 547 starved blocks.
 
+The loader's reading, `measure load` (`src/measure/load.zig`), run whole in the same
+binary as the load's cases: with a stick whose root holds no WAV it says the refusal and
+ends with status 1; with a WAV it says what it was made on, the file, the time to ready
+and to the whole track and the audio loaded a second, the memory before and after, and
+ends with status 0.
+
 System, `tests/system/os/sys_test.zig`: memory of the program's own is zeros until
 written, holds what is written, and a size no address space holds is refused.
 
