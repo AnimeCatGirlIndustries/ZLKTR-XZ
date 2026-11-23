@@ -264,14 +264,14 @@ measured and it is not done until a trace asks for it.
 Named here, and the engine's to define; nothing below is a type of this plan's.
 `engine.Report` is the deck thread's session's (P3; its plan is
 [deck-thread-plan.md](deck-thread-plan.md), a proposal, nothing built), and the first row
-is agreed with it in its words, 2026-11-23.
+and what follows are agreed with it, 2026-11-23, the first in its words.
 
 | From | The scene needs | Standing |
 |---|---|---|
-| A deck's report | It reads `engine.Report` in place: the position and the step, whether a track is held and its transport, its length, the stems that missed, and `clock` and `written` to draw the deck where it is heard. No second snapshot exists (R26) | agreed. One `rt.Published` a deck, written once a block, 64 bytes at most |
-| | The tempo the slider asks for, for the header's percent and its beats a minute: `step` carries the wheel's bend and is small or nothing on a held deck | asked of the deck thread's session, as a field of the report |
-| | The loop in force, of the same block as the position, so a position worked back from it wraps in the loop it was made in. With a set of several stems, a bit a stem that is held | asked for when each field arrives |
-| | That the name and the waveform drawn are of the same load as the report's position: whether the report's `arena.Loaded` equals what the disk thread publishes with a lane's facts | asked |
+| A deck's report | It reads `engine.Report` in place: the position and the step, whether a track is held and its transport, its length, the stems that missed, and `clock` and `written` to draw the deck where it is heard. No second snapshot exists (R26) | agreed. One `rt.Published` a deck, written once a block, 96 bytes at most: with the tempo, and later the loop, it does not fit 64 |
+| | The tempo the slider asks for, for the header's percent and its beats a minute: `step` carries the wheel's bend and is small or nothing on a held deck | agreed: `Report.tempo`, in parts a million, the tempo the deck was last sent, whatever the transport and the wheel make of `step` |
+| | The loop in force, of the same block as the position, so a position worked back from it wraps in the loop it was made in. With a set of several stems, a bit a stem that is held | agreed: each a field of this same report when loops and sets of several stems arrive |
+| | That the name and the waveform drawn are of the same load as the report's position: whether the report's `arena.Loaded` equals what the disk thread publishes with a lane's facts | agreed: equality of `arena.Loaded` is the test. It is the lane and which load of it, and a lane's published state carries the same value with the track's facts (the files session, relayed by the deck thread's) |
 | The disk thread | a track's name; its waveform table and its grid (R27's last clause); a page of the library's rows; what of a track is resident, if the screen is to show it | each a value the disk thread publishes (the files session's). The draw thread never calls into the arena: its `residentFrom` and `lookup` are the disk thread's alone (the arena's session, 2026-11-22) |
 | The controller | which view is shown; the row chosen; the arrangement in force | U8 |
 
@@ -279,7 +279,10 @@ Where a deck is drawn is the deck thread's one formula, the same for a row being
 CUE and for timing: what is heard at a time `t` is
 `written - (edge_frames + (t - edge_ns) * 44,100 / 1e9)` output frames behind the report's
 position, at its step. The scene asks it for a `t` ahead of now, when the playhead's row is
-lit, so the count is signed. It is worked in whole numbers; xzii's `positionAt` did it in
+lit, so the count is signed: for a `t` ahead of what is queued it is negative and the place is
+past the position, at the step. That is the reader's own reckoning, exact only while the
+step and the transport hold, and no bound is set on how far ahead it may ask. It is worked
+in whole numbers; xzii's `positionAt` did it in
 `f64` from a stamp of when the snapshot was taken, which the report does not need. The
 header's numbers are written without float formatting.
 
