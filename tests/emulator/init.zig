@@ -5,6 +5,9 @@
 //! when all are done, and turns the machine off. A binary still running at its budget is
 //! ended and said to have timed out, and the next is run: one that hangs costs its budget,
 //! not the machine's whole time.
+//! When a binary has ended, by itself or at its budget, every other process on the machine
+//! is ended too and taken in: what a test started (a program, a helper) and left running
+//! would hold what the next binary needs, a device or a link, and take it down with it.
 //! There is no root image, no shell and no network: a kernel, this, and the tests.
 //!
 //! What it writes is what tools/emu_test.zig reads from the machine's console log, each on
@@ -95,6 +98,8 @@ fn runOne(name: []const u8, budget_s: u32) void {
         while (os.process.reap()) |ended| {
             if (ended.pid != pid) continue;
             const ms = (os.sys.monotonicNs() - began) / std.time.ns_per_ms;
+            // the binary's time is its own; then what it left running is ended
+            endTheRest();
             if (timed_out) return say("{s} timeout={d} ms={d}", .{ name, budget_s, ms });
             return switch (ended.how) {
                 .exited => |status| say("{s} exit={d} ms={d}", .{ name, status, ms }),
@@ -106,6 +111,24 @@ fn runOne(name: []const u8, budget_s: u32) void {
             timed_out = true;
             _ = os.process.signal(pid, .KILL);
         }
+        const nap: linux.timespec = .{ .sec = 0, .nsec = 2 * std.time.ns_per_ms };
+        _ = linux.nanosleep(&nap, null);
+    }
+}
+
+/// End every process but this one and take each in: this is the first program, so the
+/// kernel sends the signal to every other process there is, and an orphan of a test's is
+/// this program's child to take in. Bounded: what the kernel cannot end in two seconds is
+/// left, and the next binary meets it.
+fn endTheRest() void {
+    _ = linux.kill(-1, .KILL);
+    const until = os.sys.monotonicNs() + 2 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) {
+        var status: u32 = 0;
+        const rc = linux.wait4(-1, @ptrCast(&status), linux.W.NOHANG, null);
+        // no child left at all: every one has been taken in
+        if (linux.errno(rc) == .CHILD) return;
+        if (rc != 0 and !os.sys.failed(rc)) continue;
         const nap: linux.timespec = .{ .sec = 0, .nsec = 2 * std.time.ns_per_ms };
         _ = linux.nanosleep(&nap, null);
     }
