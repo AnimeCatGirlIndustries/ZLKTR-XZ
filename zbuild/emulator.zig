@@ -21,6 +21,9 @@
 //!               deck program (tests/emulator/standin_deck.zig): what it says as it carries
 //!               out its plan and supervises, and then, the power switch moved off, as it
 //!               stops its program and turns the machine off
+//!   the restart the same, with the power switch moved back on while the program is being
+//!               stopped: the stop completes, the kernel is asked to power off with the
+//!               switch on, the supply stays, and the kernel restarts the machine
 //!
 //! Only the kernel's `utility` variant is booted here; the `release` kernel of the same build
 //! is not exercised by this suite.
@@ -52,6 +55,21 @@ const boot_off_says = [_][]const u8{
     "supervisor: deck exited with status 0",
     "supervisor: stopped: the kernel is asked to power off",
 };
+
+/// What the restart's start says once the power switch has gone off and come back on: the
+/// stop as in the boot, to its end; then the kernel's link driver, which sends the power
+/// controller its last frame, finds the supply still on after its wait because the switch is
+/// on, and restarts the machine (xz-linux 25b8cfe5, by Colin's word: a restart, not a panic
+/// at the end of the first program).
+const restart_off_says = boot_off_says ++ [_][]const u8{
+    "power-off: the last frame is going to the power controller",
+    "power-off: the supply is still on after 3000 ms: the switch is on: restarting",
+};
+
+/// When the restart's far end moves the switch back on: as soon as the supervisor has told
+/// the program to stop. The stand-in then takes a second to end (`/standin.slow`), so the
+/// switch reads on well before the kernel is asked to power off.
+const restart_on_again_at = boot_off_says[0];
 
 /// And what others say, each in its own time: the program that it runs, and that it was
 /// told to stop; the kernel's link driver that it saw the switch on and then off.
@@ -139,8 +157,23 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (boot_also) |text| run.addArgs(&.{ "--also", text });
     }
 
+    // the restart: as the boot, the stand-in slow to stop, the switch back on meanwhile
+    const pack_restart = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
+    const restart_initramfs = pack_restart.addOutputFileArg("restart.cpio");
+    pack_restart.addPrefixedArtifactArg("init=", s.supervisor);
+    pack_restart.addPrefixedArtifactArg("usr/bin/deck=", standin);
+    pack_restart.addArg("standin.slow:=1\n");
+    if (s.areas.contains(.restart)) {
+        start(b, run, &groups, restart_initramfs, s.wait, "the area restart");
+        run.addArgs(&.{ "--area", "restart", "--ends", "restart", "--on-again-at", restart_on_again_at });
+        for (boot_says) |text| run.addArgs(&.{ "--says", text });
+        for (restart_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        for (boot_also) |text| run.addArgs(&.{ "--also", text });
+    }
+
     run_step.dependOn(&run.step);
     compile_step.dependOn(&pack_boot.step);
+    compile_step.dependOn(&pack_restart.step);
     compile_step.dependOn(&runner.step);
 }
 

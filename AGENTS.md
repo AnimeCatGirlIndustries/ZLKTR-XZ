@@ -33,11 +33,14 @@ where the file is, and the catalog is `zbuild/tests.zig`.
 `test-deck` is the one way a test built for the deck runs: on xz-emu's 32-bit machine, taking
 one place of the `emulator` lease for a few seconds a start. It is run when asked, never as
 part of `test` or the default build. Its kernel is the one `kernel.lock` names. The whole
-set is two starts, one after the other: every test binary, then the boot (the supervisor as
-the machine's first program). A start that fails does not keep the next from running.
+set is three starts, one after the other: every test binary; the boot (the supervisor as
+the machine's first program, to its switch-off); and the restart (the same with the switch
+back on while the program is stopped, which the kernel ends by restarting the machine). A
+start that fails does not keep the next from running.
 
 `-Dtest-area=AREA`, as many as wanted, narrows it to the binaries of those areas (`os`,
-`board`, `deck`, `supervisor`, `links`, `far`) and to the boot when `boot` is among them; it
+`board`, `deck`, `supervisor`, `links`, `far`) and to the starts `boot` and `restart` when they
+are among them; it
 is the same step, runner and init, and the pass line says what was run, so a narrowed run
 never reads as the whole set. A failure prints the command that runs it again alone, with
 its area and, when it can, the case: run that, not the whole set, while fixing it.
@@ -53,9 +56,10 @@ leaves it out for one a deck thread, the supervisor or the kernel meets.
 | Documents only | nothing | nothing |
 | Pure code: no kernel call, its tests beside it | `fmt`, `build`, `test` | `fmt`, `build`, `test`, and its area on the emulator once, for the 32-bit build |
 | Code a deck thread or the supervisor runs; a system or a machine test | `fmt`, `build`, `test`, and the areas it touches on the emulator | the same |
-| The supervisor's plan, its loop or its stop | the above and the area `boot` | the same |
+| The supervisor's plan or its loop | the above and the area `boot` | the same |
+| The supervisor's stop (`stop.zig`, and what `turn.zig` does to power off) | the above and the areas `boot` and `restart` | the same |
 | `src/os/`, `src/board/`, the runner (`tools/emu_test.zig`), the build (`build.zig`, `zbuild/`), `tests/emulator/` | `fmt`, `build`, `test`, the whole `test-deck` | the whole `test-deck` |
-| `kernel.lock` | the whole `test-deck`, and any start made for what the kernel changed | the same |
+| `kernel.lock` | the whole `test-deck`, which has the area `restart` for what the kernel does when a power-off leaves the supply on | the same |
 
 The session runs its areas once and gives the pass lines in its hand-over; the coordinator
 runs them on the merged tree. A deliberate break of a new test, to see it bite, is run

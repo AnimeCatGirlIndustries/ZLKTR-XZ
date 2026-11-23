@@ -10,6 +10,7 @@
 //!
 //!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
 //!   --covers TEXT --area AREA --says TEXT... [--off-says TEXT...] [--also TEXT...]
+//!   [--ends restart --on-again-at TEXT]
 //!
 //! `--covers` is what the start is of all there is to run, said in its pass line: a run
 //! narrowed to some areas or some cases never reads as the whole set. `--area` is the area
@@ -45,6 +46,13 @@
 //! passes only when the console says every NAME ended with status 0 and that all were run,
 //! having started once, and the power is then off. The switch goes off at the init's last
 //! line.
+//!
+//! A start declares how it ends. Unless told otherwise it ends with the power off: the
+//! machine's monitor says `shutdown`. With `--ends restart` it ends with the machine starting
+//! again, after everything it was to say: the power switch goes off as in any start, comes
+//! back on when the console holds the `--on-again-at` TEXT, and the kernel, asked to power
+//! off with the switch on, restarts the machine. A second start of the machine that was not
+//! declared, or that comes before what was to be said, is a machine that reset, and fails.
 //!
 //! With `--says`, the initramfs's first program is the one under test (the supervisor). The
 //! console is to hold every `--says` TEXT, each after the one before; then the switch goes
@@ -88,6 +96,10 @@ const far_mark = "zlktr-far: ";
 /// How often the console is looked at: a test that asked something of a far end waits for it.
 const look_ms = 10;
 
+/// What no start's console may hold: a kernel that panicked, by its own word or by the first
+/// program ending (which is a panic too, and is how a power-off that fell through used to end).
+const never_says = [_][]const u8{ "Kernel panic", "ttempted to kill init" };
+
 /// The kernel's first line at every start of the machine: more than one is a machine that
 /// reset.
 const kernel_starts = "Booting Linux on physical CPU";
@@ -129,6 +141,11 @@ const Args = struct {
     area: []const u8 = "",
     /// A group that starts nothing: only this is said.
     say: []const u8 = "",
+    /// How the start is to end.
+    ends: enum { shutdown, restart } = .shutdown,
+    /// When the start ends in a restart: the console's text at which the power switch, gone
+    /// off, is moved back on.
+    on_again_at: []const u8 = "",
     /// What the console is to hold, in order, when the first program is the one under test.
     says: []const []const u8 = &.{},
     /// What it is to hold after those, in order, once the power switch has gone off.
@@ -157,9 +174,11 @@ pub fn main(init: std.process.Init) !u8 {
             break :errored 1;
         };
         if (status == 0) {
-            var what: [160]u8 = undefined;
+            var what: [200]u8 = undefined;
             const did = if (args.names.len != 0)
                 try std.fmt.bufPrint(&what, "{d} test binaries passed on the emulator's machine", .{args.names.len})
+            else if (args.ends == .restart)
+                try std.fmt.bufPrint(&what, "{d} expected lines were said, the kernel was asked to power off with the switch on, and the machine restarted", .{args.says.len + args.off_says.len + args.also.len})
             else
                 try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines and turned the machine off at its switch", .{args.says.len + args.off_says.len + args.also.len});
             std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s})\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], variant, facts.emulator });
@@ -363,7 +382,9 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     var to_be_sent: std.ArrayList(Mark.Frame) = .empty;
     var bad_mark: []const u8 = "";
     const monitor = try std.fs.path.join(arena, &.{ run_dir, "qmp" });
-    const outcome: enum { off, left_on, no_monitor, panic, reset, limit, gone, bad_mark } = watch: while (true) {
+    var on_again = false;
+    const in_order = try std.mem.concat(arena, []const u8, &.{ args.says, args.off_says });
+    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark } = watch: while (true) {
         try console_log.more(arena, io);
         console = console_log.text.items;
         while (nextMark(console, &marks_at)) |text| {
@@ -390,9 +411,13 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                 },
             }
         }
-        if (std.mem.indexOf(u8, console, "Kernel panic") != null) break .panic;
+        for (never_says) |text| if (std.mem.indexOf(u8, console, text) != null) break :watch .panic;
         // the kernel says so once a start of the machine: twice is a machine that reset
-        if (std.mem.count(u8, console, kernel_starts) > 1) break .reset;
+        // a second start: how a start that is to end in a restart ends, once everything it was
+        // to say has been said; otherwise a machine that reset
+        if (std.mem.count(u8, console, kernel_starts) > 1) {
+            break if (args.ends == .restart and missingOf(console, in_order, &.{}) == null) .restarted else .reset;
+        }
         const said = if (args.names.len != 0)
             std.mem.indexOf(u8, console, "\n" ++ mark ++ "done\n") != null
         else
@@ -403,13 +428,19 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             // reply has the switch off. Then the machine is asked whether its power
             // controller has taken the supply, which is the one thing its `shutdown` means.
             if (done_at == null) try power.reply(&powerReply(.off));
+            // and, where the start is to end in a restart, back on at the console's word: the
+            // stop goes on to its end, and the kernel is asked to power off with the switch on
+            if (args.on_again_at.len != 0 and !on_again and std.mem.indexOf(u8, console, args.on_again_at) != null) {
+                try power.reply(&powerReply(.on));
+                on_again = true;
+            }
             const status = Qmp.ask(arena, io, monitor, Qmp.Status, "{\"execute\":\"query-status\"}") catch |e| {
                 try say.print("test-deck: the machine's monitor could not be asked whether the power is off ({t})\n", .{e});
                 break .no_monitor;
             };
             if (std.mem.eql(u8, status.status, "shutdown")) break .off;
             if (done_at == null) done_at = Io.Timestamp.now(io, .awake);
-            if (done_at.?.untilNow(io, .awake).nanoseconds > off_seconds * std.time.ns_per_s) break .left_on;
+            if (done_at.?.untilNow(io, .awake).nanoseconds > off_seconds * std.time.ns_per_s) break .no_end;
         }
         if (waiter.gone.load(.acquire)) break .gone;
         if (started.untilNow(io, .awake).nanoseconds > limit_seconds * std.time.ns_per_s) break .limit;
@@ -418,18 +449,14 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     facts.machine_ms = @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
     try say.print("machine ran {d} ms\n", .{facts.machine_ms});
 
-    passed = outcome == .off;
+    passed = switch (args.ends) {
+        .shutdown => outcome == .off,
+        .restart => outcome == .restarted,
+    };
     switch (outcome) {
-        .off => {},
-        .left_on => {
-            // why: whether the kernel's last frame ever reached the power controller
-            const frames = Qmp.ask(arena, io, monitor, i64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/mcu-power\",\"property\":\"last-frames\"}}") catch -1;
-            try say.print("test-deck: the power switch went off and the machine was not powered off within {d} s: {s}\n", .{ off_seconds, switch (frames) {
-                -1 => "and its monitor does not say how many last frames the power controller got",
-                0 => "the power controller got no last frame (the kernel was not asked to power off, or did not get that far)",
-                else => "the power controller got the last frame and kept the supply (its switch read on)",
-            } });
-        },
+        .off => if (!passed) try say.print("test-deck: the machine powered off where it was to restart: its power controller took the supply\n", .{}),
+        .restarted => {},
+        .no_end => try say.print("test-deck: the machine neither powered off nor started again within {d} s of what it was to say\n", .{off_seconds}),
         .no_monitor => {},
         .panic => try say.print("test-deck: the kernel panicked\n", .{}),
         .reset => try say.print("test-deck: the machine reset and started again\n", .{}),
@@ -465,8 +492,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             try say.print("test-deck: to run {s} again alone: {s}\n", .{ name, try again(arena, &.{area}, failedCase(result.output)) });
         }
     }
-    const all_said = try std.mem.concat(arena, []const u8, &.{ args.says, args.off_says });
-    if (missingOf(console, all_said, args.also)) |text| {
+    if (missingOf(console, in_order, args.also)) |text| {
         passed = false;
         // from the first program's first line on: what it did say
         const from = std.mem.indexOf(u8, console, "Run /init as init process") orelse 0;
@@ -895,6 +921,10 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.area = value;
         } else if (std.mem.eql(u8, arg, "--say")) {
             args.say = value;
+        } else if (std.mem.eql(u8, arg, "--ends")) {
+            args.ends = if (std.mem.eql(u8, value, "restart")) .restart else if (std.mem.eql(u8, value, "shutdown")) .shutdown else return error.Usage;
+        } else if (std.mem.eql(u8, arg, "--on-again-at")) {
+            args.on_again_at = value;
         } else if (std.mem.eql(u8, arg, "--says")) {
             try says.append(arena, value);
         } else if (std.mem.eql(u8, arg, "--off-says")) {
@@ -916,6 +946,9 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     if (args.covers.len == 0 or args.area.len == 0) return error.Usage;
     // one kind of start or the other
     if ((args.names.len == 0) == (args.says.len == 0)) return error.Usage;
+    // a restart is a first program's start, and is told when the switch comes back on
+    if ((args.ends == .restart) != (args.on_again_at.len != 0)) return error.Usage;
+    if (args.ends == .restart and args.names.len != 0) return error.Usage;
     return args;
 }
 
@@ -977,6 +1010,15 @@ test "a command line that does not say what it covers, or whose area a binary is
     try testing.expectError(error.Usage, parse(arena, &(head ++ [_][]const u8{ "--covers", "c", "--area", "os", "os", "--then" })));
     try testing.expectError(error.Usage, parse(arena, &.{"emu_test"}));
     try testing.expectError(error.Usage, parse(arena, &.{ "emu_test", "--say", "x", "--wait", "1" }));
+    // a start that ends in a restart says when the switch comes back on, and is no tests' start
+    const first = head ++ [_][]const u8{ "--covers", "c", "--area", "restart", "--says", "a" };
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ends", "restart" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--on-again-at", "a" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ends", "reboot", "--on-again-at", "a" })));
+    try testing.expectError(error.Usage, parse(arena, &(head ++ [_][]const u8{ "--covers", "c", "--area", "os", "os", "--ends", "restart", "--on-again-at", "a" })));
+    const restart = try parse(arena, &(first ++ [_][]const u8{ "--ends", "restart", "--on-again-at", "a" }));
+    try testing.expect(restart[0].ends == .restart);
+    try testing.expectEqualStrings("a", restart[0].on_again_at);
 }
 
 test "the command that runs a failure again: its area, each once, and the case that failed when its name can be given" {
