@@ -146,8 +146,9 @@ image is the coordinator's.
   take moves there first, through core's session.
 - A finding of core's review (R1 to R30) that touches the piece is done as the piece moves;
   the hand-over names which.
-- The engine (`engine/lane.zig`, `engine/machine.zig`; R15, R20, R23, R24) waits for Colin's
-  word.
+- xzii's engine (`engine/lane.zig`, `engine/machine.zig`) is not moved: the deck's block is
+  built here (`src/deck/engine/block.zig`), and the deck's state is designed here in the
+  shape of core's review (R4, R15, R16, R20, R23, R24), by the session Colin gave it to.
 - A published number (an exit status, a counter's value, a stored enum's case) is retired,
   never renumbered.
 - A name the inventory's section 7 lists as colliding takes its proposed name as it moves.
