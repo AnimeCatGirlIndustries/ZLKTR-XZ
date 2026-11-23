@@ -49,6 +49,7 @@ thread's body is the only place a link is read, a ring pushed or a call made.
 | Effect | Is |
 |---|---|
 | `deck` | a deck and the `engine.Command` to send it |
+| `disk` | a `disk.Request` to send the disk thread: a load for a deck, numbered by this thread |
 | `outputs` | bring the analogue outputs up, or take them down |
 
 At most a fixed few effects come of one input, held in the result; nothing is queued inside
@@ -57,11 +58,21 @@ the function.
 | When | Then |
 |---|---|
 | A TEMPO slider's change, or its level | `tempo` to that deck: the slider's reading as parts a million (below). A level is sent as a change is: a slider is where it stands |
-| PLAY pressed, not as a level | `press: play` to that deck; let go, `release: play`. Play or pause is the deck's own rule for a press (the prototype plan's press table) |
-| LOAD pressed while the deck's lane is ready | `load` to that deck, with the lane's `Loaded` and length as published |
-| A lane's state changes to not ready while its deck holds a load of it | `unload` to that deck |
-| Both decks in place and the time passed, the outputs not yet up | the outputs up, once |
-| A stop is asked | the outputs down, after the decks have faded (the deck thread's phase) |
+| PLAY pressed, not as a level | `press: play` to that deck. Play or pause is the deck's own rule for a press; PLAY let go sends nothing, since a deck has no use for it until CUE is bound |
+| LOAD pressed | a load asked of the disk thread for that deck, with the next of this thread's numbers. What it loads is the disk thread's rule: until there is a browser, the first file of the drive's root that the loader takes |
+| A deck's lane says `ready` with the number of the load this thread asked | `load` to that deck, with the lane's `Loaded` and length as published. A deck keeps its tempo across loads, so nothing else is sent |
+| A deck's lane says `refused`, or `gone` | nothing is sent to the deck: a refusal is the screen's to show, and a deck whose drive left plays on what is resident |
+| A deck's lane is `empty` or `loading` while its deck holds a load | `unload` to that deck |
+| Both decks in place (each has published a block) and the time passed, the outputs not yet up | the outputs up, once |
+| A stop is asked | the outputs down, once both decks' reports say their phase is done |
+
+The types are the neighbours', agreed 2026-11-23: `engine.Command` is `load`, `unload`,
+`press` and `tempo`, with `Button` holding `play` alone until CUE is bound (the deck
+thread's `deck-engine-state`); a lane says `empty`, `loading`, `ready`, `gone` or `refused`
+of itself in one `rt.Published` a lane, each but the first with the number of the request it
+answers, and a request is `load`, `unload` or later `eject` on one ring with this thread its
+one sender (the files session's `disk.lane.Said`, `disk.Request`, `disk.Shared`, to come
+with its disk thread). A lane is a deck's by `lane.of(deck, stem)`, the files session's.
 
 A control the function has no rule for changes nothing and is counted. A control as a level
 never presses: after a gap in a link's replies a key held is not a key pressed.
@@ -76,7 +87,8 @@ the track's own speed, 0 as recorded.
 | The hold | within `config.control.tempo_hold` readings of the slider's centre: exactly 0, so the deck's step is exactly the track's and its block copies frames |
 | Either side | a straight line from the hold's edge to `config.control.tempo_range_ppm` at the slider's stop, and held there past it |
 | Each slider its own | bottom, centre and top are a slider's, of `config`, as measured |
-| The direction | towards the top slower, as xzii had it; one sign, to check at the sitting |
+| The direction | towards the top slower, as xzii had it; one sign. The sitting under our own program cannot check it (it shows bytes, not what the stock software makes of them); the stock capture's sitting can |
+| Inside the deck's bound | the range is what a slider can ask; `config.deck.tempo_limit_ppm` is what a deck holds any tempo to, whoever sent it. The first is asserted inside the second |
 
 ### The thread
 
@@ -100,20 +112,53 @@ waits but the ring.
 
 ### The charting program
 
-`links-chart`: the smallest program that shows which bytes a control moves, for the sitting
-and after it for any control the map lacks. A probe (the inventory's `probes/`), not part of
-the deck program, run from a shell on the utility image with the deck program held.
+`links-chart` (`src/probes/links-chart/`, built): the smallest program that shows which bytes
+a control moves, for the sitting and after it for any control the map lacks. A probe, not
+part of the deck program and never put in a root image: `zig build probes` builds it for the
+deck under `zig-out/probes/`. It is made of the deck program's own links, so what it opens
+and reads is what the program does. It is run with the deck program not running.
 
 | | |
 |---|---|
 | Opens | all five links, as the deck program opens them (`links.Link`: the idle frame written at each open, the power controller's none) |
-| Logs, a line a record | the link's name, the record's time and number; for a reply, each byte that differs from that link's reply before it, as its place, what it was and what it is; for a state, the device answering or not and why. A link's first reply is logged whole |
-| Counts, printed at its end | replies and losses a link, and failed checks |
-| The sitting's first check | both jog links giving live replies: a byte that moves when a platter turns |
-| Then | each control alone, named, from rest and back, twice: the takes of the prototype plan's "The sitting" |
+| Says, a line a record | when (seconds since its start), the link's name, and: for a reply its number and each byte that differs from that link's reply before it, as `place:was>is` (the place as the control map counts it, the bytes in hexadecimal); a link's first reply `whole`; `same` when nothing but the check changed; `bad-check` when the reply fails its check; for a state, `answering` or `not-answering` and why |
+| Takes | a line typed on its input as a mark, said with its time: what the operator is about to do |
+| Ends | when its input ends or it is sent TERM or INT; then a line a link: replies, how many changed, lost, failed their check |
 
-It decodes nothing and knows no control: what it logs is what a row of the map is written
-from, with one captured reply kept as the witness.
+It decodes nothing and knows no control: a line is what a row of the map is written from,
+with one captured reply kept as the witness.
+
+```
+     2.040 power reply 2 2:1f>20 3:dc>00
+    75.012 mark PLAY, the left deck, three presses
+    75.930 jog-l reply 418 6:00>01
+```
+
+### The sitting's script
+
+With Colin at the unit, which is running our utility image; xzii-services drives, holding the
+`unit` lease, and Colin presses and calls out each control. About twenty minutes.
+
+| Before the first mark | |
+|---|---|
+| The probe on the unit | copied over SSH into `/tmp` (memory, gone at the next start) and its SHA-256 held against the host's; then run over SSH with no terminal asked for, so the host's typed lines are its marks and its lines are kept in a file on the host. The commands are xzii-services' (`xs unit ssh`), told to this session on 2026-11-23. Nothing is added to the root image for it: the probe is one static program of about 3.3 MB |
+| The deck program out of the way | `/run/deck.hold` made, then the deck program sent TERM. It ends with status 0, which the supervisor counts as a stop asked for; while the file is there the supervisor does not start it again, and says so in one line (`src/supervisor/services.zig`; the utility plan alone has the file, `plan.zig`). Checked with `pidof deck` giving nothing. After the sitting the file is removed and the program starts |
+
+
+| | Colin does | Read after it |
+|---|---|---|
+| 1 | nothing, for ten seconds | every link `open` and its first reply `whole`; which links are `answering`. What changes at rest (a counter that ticks) is known from here on |
+| 2 | turns the left platter a quarter turn, then the right | **the first check**: a `jog-l` reply, then a `jog-r` one, with a byte that moves. If a jog's link gives nothing, stop: the board wants a set-up frame our idle frame does not hold, and the stock capture of a start is where it is read |
+| 3 | PLAY on the left deck: three presses a second apart. Then the right | the link, the place and the bit that is set while it is down |
+| 4 | LOAD 1, three presses; LOAD 2 | the same |
+| 5 | CUE left, three presses each held a second; CUE right | the same, for when CUE is bound |
+| 6 | a hand on the left jog's top and off, three times, not turned; the right | the touch, for the wheel |
+| 7 | the browse encoder pressed three times, then turned five clicks each way | its press; its counter's step and sign (a candidate row today) |
+| 8 | each TEMPO slider to its top, its centre, its bottom, its centre | each slider's bytes at its stops and at rest, against xzii's numbers, on this unit |
+| 9 | everything in 3 to 7 once more, in another order | the held-out repeat a row needs before it is called validated |
+
+Each step is typed as a mark before it is done. Afterwards the rows for PLAY and LOAD are
+written from the log, each with its standing, and one reply is kept as the witness.
 
 ## Steps
 
@@ -123,8 +168,8 @@ Each is a branch handed to the coordinator with what ran.
 |---|---|---|---|
 | K1 | This note | the coordinator's review; the deck thread's and the screen's sessions' word on the function's shape | |
 | K2 | `control/tempo.zig`; `config.control` | pure tests: the hold, the first step past it, each side to its stop and past it, a slider moved up never speeding its deck over every reading, each slider's own numbers | **built**. The assertion that its range is inside the deck's bound joins it with K4, when `config.deck.tempo_limit_ppm` is on `main` |
-| K3 | `links-chart` | a machine case: the runner changes a byte at a link's far end and the line says which | the coordinator's word on a probe's place in the build and the image |
-| K4 | `control/step.zig` | pure tests: every row of the table above, a level never a press, a control with no rule counted | `engine.Command` on `main` (the deck thread's DS2); the name and place of a lane's published state (the files session) |
+| K3 | `links-chart` | pure tests of its lines; a machine case: the runner moves a slider's bytes at the power controller's far end and sends the left jog a reply, and the probe's lines name the bytes that changed, each after the mark typed before it | **built** |
+| K4 | `control/step.zig` | pure tests: every row of the table above, a level never a press, a control with no rule counted | `engine.Command` on `main` (handed over by the deck thread's session, `deck-engine-state`); `disk.lane.Said` and `disk.Request` (the files session's next branch) |
 | K5 | `threads/controls.zig` | a machine case in the area `far`: the runner moves a slider and a deck's ring holds the tempo | K4; the frame's default class (the files plan's T1); the start that makes the rings (the deck thread's DS5) |
 | K6 | The rows for PLAY and LOAD, on whichever links they are; the outputs | pure tests on the map; the `far` case pressing them | the sitting (K3), or KQ1's stand-ins |
 
@@ -139,5 +184,5 @@ ordered once DS5 is on `main`: most of it is in DS5 as that plan writes it.
 
 | | Question | What is known | Proposed |
 |---|---|---|---|
-| KQ1 | What PLAY and LOAD are until the sitting charts them (the deck thread plan's DQ2) | no byte is known for either; the coordinator is proposing a sitting under our own program, which K3 makes ready | the sitting first. If the goal is wanted on the emulator before it, two stand-ins said to be such and removed with the rows: a ready lane loads to its deck at once, and a touch anywhere on the screen is PLAY. A stand-in is a workaround, so it is asked |
-| KQ2 | Which way a TEMPO slider is faster | xzii took the top for slower and never confirmed it | as xzii, corrected by the sitting's take of a slider with a track playing |
+| KQ1 | What PLAY and LOAD are until the sitting charts them (the deck thread plan's DQ2) | no byte is known for either. K3 makes the sitting under our own program ready | the sitting first, and no stand-in built unless Colin asks for one: put to him so by the coordinator, 2026-11-23 |
+| KQ2 | Which way a TEMPO slider is faster | xzii took the top for slower and never confirmed it; our own sitting cannot show it | as xzii, corrected when the stock software is captured with a slider moved |
