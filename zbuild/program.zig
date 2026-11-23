@@ -62,6 +62,31 @@ pub fn deck(b: *std.Build, library: *std.Build.Module, os_module: *std.Build.Mod
     });
 }
 
+/// The charting probe's module (src/probes/links-chart/): made of the deck's library, the
+/// kernel's calls and the board's numbers, so that what it opens and reads is what the deck
+/// program opens and reads. Its program and its tests are both made of it.
+pub fn linksChartModule(b: *std.Build, library: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("src/probes/links-chart/root.zig"),
+        .target = library.resolved_target,
+        .optimize = library.optimize,
+        .imports = &.{ .{ .name = "deck", .module = library }, .{ .name = "os", .module = os_module }, .{ .name = "board", .module = board_module } },
+    });
+}
+
+/// The charting probe, a program run by hand on the unit and never put in a root image.
+pub fn linksChart(b: *std.Build, module: *std.Build.Module) *std.Build.Step.Compile {
+    return b.addExecutable(.{
+        .name = "links-chart",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/probes/links-chart/main.zig"),
+            .target = module.resolved_target,
+            .optimize = module.optimize,
+            .imports = &.{.{ .name = "links_chart", .module = module }},
+        }),
+    });
+}
+
 /// What a machine test asks of the emulator's runner (tests/emulator/far.zig), over the
 /// kernel's calls and the board's numbers, for the target the tests are built for.
 pub fn far(b: *std.Build, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Module {

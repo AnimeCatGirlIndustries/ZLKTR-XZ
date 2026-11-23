@@ -70,7 +70,7 @@ pub const Area = enum {
 };
 
 /// The modules a test can be made of or import, by the name a test imports them by.
-pub const Import = enum { os, board, draw, deck, supervisor, far };
+pub const Import = enum { os, board, draw, deck, supervisor, far, links_chart };
 
 pub const Root = union(enum) {
     /// A module's own tests: the module is the test's root.
@@ -109,13 +109,17 @@ pub const specs = [_]Spec{
     .{ .name = "draw", .kind = .pure, .area = .deck, .budget_s = 2, .root = .{ .module = .draw } },
     .{ .name = "deck", .kind = .pure, .area = .deck, .budget_s = 15, .root = .{ .module = .deck } },
     .{ .name = "supervisor", .kind = .pure, .area = .supervisor, .budget_s = 2, .root = .{ .module = .supervisor } },
+    // the charting probe's lines (src/probes/links-chart/): of the links' area, whose replies it says
+    .{ .name = "links-chart", .kind = .pure, .area = .links, .budget_s = 2, .root = .{ .module = .links_chart } },
     .{ .name = "os-system", .kind = .system, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
     .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 6, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .deck } } } },
     .{ .name = "os-machine", .kind = .machine, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
     .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 8, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
     .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },
-    // after links-machine, whose cases are of links nothing has yet answered on
-    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 5, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    // after links-machine, whose cases are of links nothing has yet answered on. Its budget
+    // holds the charting probe's case, which waits 1.3 s in all on the runner to act at
+    // the far ends and on the probe to say it
+    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 8, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
     .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
@@ -146,6 +150,8 @@ pub const Modules = struct {
     supervisor: *std.Build.Module,
     /// What a machine test asks of the runner's far ends (tests/emulator/far.zig).
     far: *std.Build.Module,
+    /// The charting probe (src/probes/links-chart/).
+    links_chart: *std.Build.Module,
 
     fn of(self: Modules, import: Import) *std.Build.Module {
         return switch (import) {
@@ -155,6 +161,7 @@ pub const Modules = struct {
             .deck => self.deck,
             .supervisor => self.supervisor,
             .far => self.far,
+            .links_chart => self.links_chart,
         };
     }
 };
