@@ -43,18 +43,25 @@ pub fn store(page: []u8, frames: []const [2]i32) void {
 
 /// `out.len` frames of a page from its frame `first`, as `f32`. A hot path: its work is
 /// `out.len` frames and nothing else. The page may be a deck's read under way
-/// (arena.zig, `contents`), whose bytes can change beneath it: every value read becomes a
-/// float and nothing is decided from one, so a torn read is only wrong audio, which the
-/// read's end throws away.
-pub fn load(out: [][2]f32, page: []const u8, first: usize) void {
+/// (arena.zig, `contents`), whose bytes can change beneath it, so they are read as
+/// volatile: every byte is loaded once, where it is written here, before the read's end.
+/// Every value read becomes a float and nothing is decided from one, so a torn read is
+/// only wrong audio, which the read's end throws away.
+pub fn load(out: [][2]f32, page: []const volatile u8, first: usize) void {
     std.debug.assert(first + out.len <= framesIn(page.len));
     const bytes = page[first * frame_bytes ..][0 .. out.len * frame_bytes];
     for (out, 0..) |*frame, i| {
         const at = bytes[i * frame_bytes ..][0..frame_bytes];
-        const left = std.mem.readInt(i24, at[0..sample_bytes], .little);
-        const right = std.mem.readInt(i24, at[sample_bytes..frame_bytes], .little);
-        frame.* = .{ @as(f32, @floatFromInt(left)) * scale, @as(f32, @floatFromInt(right)) * scale };
+        frame.* = .{ sampleOf(at[0..sample_bytes]), sampleOf(at[sample_bytes..frame_bytes]) };
     }
+}
+
+/// A stored sample as `f32`: its three bytes, each loaded once.
+fn sampleOf(bytes: *const volatile [sample_bytes]u8) f32 {
+    const low: i32 = bytes[0];
+    const middle: i32 = bytes[1];
+    const high: i32 = @as(i8, @bitCast(bytes[2]));
+    return @as(f32, @floatFromInt(high << 16 | middle << 8 | low)) * scale;
 }
 
 const testing = std.testing;

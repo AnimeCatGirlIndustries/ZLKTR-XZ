@@ -23,6 +23,7 @@ thread that fill the arena are stream C's other half
 | Spare | a page held because there is room: the first given up |
 | Share | the arena's pages over its lanes |
 | Shape | the arena's sizes, a compile-time parameter: pages, bytes a page, lanes, the longest track in pages, the most pages being filled at once. Its tests make an arena of sixteen pages |
+| A load | `Loaded`, 32 bits: a lane, and how many times it had been unloaded when its track was loaded. What the disk thread gives a deck with a track, and what the deck reads by: once the lane is unloaded no read by it is given anything, whatever the lane holds next |
 | Ticket | a page being filled, as the disk thread holds it from `take` to `publish` or `abandon`: the page, the lane and the page of its track, and which load of that lane. Unloading a lane makes every ticket for it stale |
 
 ### The disk thread's calls
@@ -39,7 +40,8 @@ The one writer's. None may be made from another thread.
 | `abandon(ticket)` | the page is not going to be filled: free again. `stale` likewise |
 | `demote(lane, track_page)` | a guaranteed page becomes spare |
 | `setPlayhead(lane, track_page)` | where the lane is playing: its spare furthest from there goes first |
-| `release(lane)` | the lane's track is unloaded: every page it held is free, those being filled for it too, whose tickets are stale from then; its reservation is gone |
+| `release(lane)` | the lane's track is unloaded: its load is over from that moment; every page it held is free, those being filled for it too, whose tickets are stale; its reservation is gone |
+| `loaded(lane)` | the lane's present load: the handle given to a deck with the track loaded there |
 | `lookup`, `classOf`, `held`, `freePages` | what the tables say |
 | `residentFrom(lane, track_page, way, most)` | how many pages of the lane's track are resident in unbroken order from that page, it counted, forwards or backwards, up to `most`: where the first missing page is, and how much is resident beyond a playhead |
 
@@ -49,9 +51,11 @@ Safe from any number of threads at once. Never waits and takes no lock.
 
 | Call | Does |
 |---|---|
-| `begin(lane, track_page)` | begins a read of that page of the lane's track: null when the lane holds none or the page is not readable |
-| `contents(reading)` | the page's memory, to copy from. What is copied is only known to be the page's contents when `end` says so |
-| `end(lane, track_page, reading)` | true when what was copied since `begin` is the finished contents of that page of the lane's track |
+| `begin(lane, track_page)` | begins a read of that page of the lane's track: the lane's entry, then the page's generation. Null when the lane holds none or the page is not readable |
+| `beginOn(page)` | the second of those alone, on a page an entry named |
+| `contents(reading)` | the page's memory, to copy from, as volatile bytes: it may change beneath the reader, and every load of it is made once, where it is written. What is copied is only known to be the page's contents when `end` says so |
+| `end(lane, track_page, reading)` | the entry again, then the generation: true when what was copied since `begin` is the finished contents of that page of the lane's track |
+| `isLoaded(load)` | whether a load is still its lane's present one |
 
 ### The format of a page
 
@@ -62,7 +66,7 @@ Safe from any number of threads at once. Never waits and takes no lock.
 | A frame | two samples, left then right; a sample is three bytes, low byte first, a signed whole number with full scale at 2^23. 6 bytes a frame |
 | `store(page, frames)` | fills a page with frames handed over as `[2]i32`, each sample within 24 bits (a 16-bit file's sample times 256, a 24-bit file's as it is), and silence after them |
 | `put(page, first, frames)` | the same frames at a place in a page, the rest of it left as it is |
-| `load(out, page, first)` | frames of a page from its frame `first`, as `f32`: a sample over 2^23, exact |
+| `load(out, page, first)` | frames of a page from its frame `first`, as `f32`: a sample over 2^23, exact. The page is read as volatile bytes, each loaded once |
 
 ### A run of frames
 
@@ -70,7 +74,7 @@ Safe from any number of threads at once. Never waits and takes no lock.
 
 | Call | Does |
 |---|---|
-| `run(A, arena, lane, first, out)` | fills `out` with the frames of the lane's track from frame `first`, as `f32`, across however many pages they lie in. Returns how many were not resident: those are silence in `out` |
+| `run(A, arena, load, first, out)` | fills `out` with the frames of a loaded track from frame `first`, as `f32`, across however many pages they lie in. Returns how many were not resident: those are silence in `out`. All of them when the load is over |
 | `pageFrames(A)` | the frames a page of arena `A` holds: a power of two |
 | `pagesOf(A, frames)` | the most pages a run of that many frames lies in |
 
@@ -158,6 +162,11 @@ and that part is counted. One pass over the pages' bytes; no window is kept and 
 copied twice (zlktr-core's review, R24). Where it ends: one lane's frames. Which lanes a
 deck sums, the spans a block asks for and the resampler are the deck's.
 
+| Rule | |
+|---|---|
+| Which track | a deck reads by the load it was given. The lane's load is looked at before the pages and again after the last page's read has ended. An unload begins by ending the load, before anything is taken back; so a load still present at the end means nothing of the lane was taken back under the run, and every page read was that track's. A load that is over, at either look, makes the whole run silence, every frame counted. A deck is never given frames of a track loaded into its lane after its own, and no order of messages between threads is relied on for it |
+| Past the longest track | a frame whose page is beyond the lane's table is not resident: silence, counted. The run is bounded there in every build, not by an assertion |
+
 ### The read
 
 The order is zlktr-core's, `docs/spec/realtime.md`, "A table that names what a generation
@@ -167,33 +176,50 @@ guards", and the fences are its `rt.Generation`: none is written here.
 |---|---|
 | The writer, publishing | the page is closed since it was taken; it is written; it is opened; then the lane's entry is set to it |
 | The writer, taking a page back | the lane's entry is cleared; then the page is closed |
-| A reader | the lane's entry; `begin` on the page's generation; the copy; `end` on the generation; the entry again |
+| A reader | the lane's entry; `begin` on the page's generation; the copy; the entry again; `end` on the generation |
 
 A read is one attempt. It is good only when the generation did not move across the copy
-and the entry names the same page at the end. Each check catches what the other cannot:
+and the entry named the same page at its second look, which is taken inside that interval:
+before the end, never after it. It is the argument of core's `endNamed`, so it cannot be
+written after.
+
+Why that is enough. The writer sets a lane's entry to a page only after opening the page
+with that entry's contents, and clears the entry before closing the page. So the entry
+naming the page at a moment says the page's last opening before that moment was for this
+entry. The generation unchanged from `begin` to `end` says there was no opening or closing
+between them. The second look lies between them: so the opening it speaks of is the one
+the reader began on, and what was copied is this entry's contents, unchanged.
+
+Why the look must be before the end (found by an independent review, 2026-11-22, in the
+arena as first built and in core's rule as first written). Looked at after the end, the
+entry can name the page again when the copy was another track's: the page was given to
+another track before the reader began on its generation, and came back to the reader's own
+entry after the generation's end and before the look. Both checks pass. Each check still
+catches what the other cannot:
 
 | The writer comes in | Caught by |
 |---|---|
 | The page is given up or its lane unloaded during the read | either |
 | The page leaves the lane and comes back to the same page of its track with new contents, all during the read: the entry is as it was | the generation |
-| The page is another track's, finished, by the time the reader looks at its generation: the generation does not move | the entry |
+| The page is another track's, finished, by the time the reader begins on its generation, and still is at the second look | the entry |
+| The same, and the page is back in the reader's own entry before the second look | the generation: it moved when the page came back |
 
 ## Limits and budgets
 
 | Work | Bound |
 |---|---|
-| A run of `n` frames | `pagesOf` pages at most: two for a run no longer than a page, so two for each of a block's spans at the greatest step (1,144 frames; asserted). A read of each, and `n` frames made `f32` |
-| A read of one page | one entry loaded twice, one generation read and one read-modify-write, and the caller's copy. The read-modify-write writes the generation's cache line without changing it |
+| A run of `n` frames | `pagesOf` pages at most: two for a run no longer than a page, so two for each of a block's spans at the greatest step (1,144 frames; asserted). A read of each, `n` frames made `f32`, each sample three single loads, and the lane's load looked at twice |
+| A read of one page | one entry loaded twice, both with acquire; one generation read and one read-modify-write; and the caller's copy. The read-modify-write writes the generation's cache line without changing it |
 | `take`, `publish`, `abandon`, `demote`, `reserve` | a constant amount (the fills under way and the lanes are each looked through, both small counts of the shape), but for what follows |
 | Giving up a page | each lane's counts looked at once; then the chosen lane's table walked inwards from the ends of its spare pages to the first spare page each way. The bounds stay where the walk left them, so in steady play it is one or two entries a page; at worst the pages of that lane's track |
 | `release` | the lane's table between the first and the last page it has held, once each |
-| What is never looked at | any other lane's table: there is no table of pages (zlktr-core's review, R27). `walked` counts the entries the walks look at |
+| What is never looked at | any other lane's table: there is no table of pages (zlktr-core's review, R27). `walked` counts the entries the walks look at; it and `stale` wrap at 2^32 |
 
 | Rule | How it is met |
 |---|---|
 | No allocation | the tables are inside the arena's value and the pages' memory is handed in |
 | No waiting | no lock and no system call anywhere in it |
-| 32 bits | every count of pages is 32 bits, and every atomic (zlktr-core's O33 and `rt`) |
+| 32 bits | every count the arena keeps is 32 bits, and every atomic (zlktr-core's O33 and `rt`); a sum made in passing on the disk thread, of reservations or of what a lane holds beyond its share, is wider |
 
 The tables, for a shape of `P` pages, `L` lanes and a longest track of `T` pages: a lane's
 table `4T` bytes, its classes `T/8`, and `8P` for the generations and the free stack.
@@ -208,18 +234,35 @@ Pure tests beside the code, in the `deck` test binary, and one system test
 | Checks | Tests |
 |---|---|
 | The pool | reservations that fit and do not; guaranteed up to the reservation; spare into what is free; a guaranteed page always had; which spare page goes, on either side of the playhead and at a tie; guaranteed never given up; spare shared until even; a page moving between classes under a read; a page already held said to be held |
-| Fills | a page being filled counted and unreadable; one handed back; several at once and then `later`; a guaranteed page waiting for the one spare page that is being filled; a lane unloaded with fills under way; a fill that comes back stale, into the same page of the arena and the same page of the lane's next track, reaching nothing |
+| Fills | a page being filled counted and unreadable; one handed back; several at once and then `later`; a guaranteed page waiting for the one spare page that is being filled; a lane unloaded with fills under way; a fill that comes back stale, into the same page of the arena and the same page of the lane's next track, reaching nothing; a spare page that was being filled while another gave way, published and giving way in its turn; the furthest spare page going first though it was being filled at the last give-up; a guaranteed page demoted while being filled |
 | A page's life | the three states above; the life of one page through all of them |
-| The read against the writer | "a read that a writer overtakes ends as a miss, wherever the writer comes in": six places the writer can come in between a read's steps. With the generation's check taken out it fails at the page that came back to its own slot; with the entry's check taken out it fails at the page that was another track's (both tried, 2026-11-22) |
+| The read against the writer | "a read that a writer overtakes ends as a miss, wherever the writer comes in": six places the writer can come in between a read's steps. "a page given to another track and back during one read is a miss, wherever its return falls; a look at the entry after the end would pass it": the review's five steps, with the wrong order shown by its steps to pass both checks on another lane's audio. With the generation's check taken out of the first it fails at the page that came back to its own slot; with the entry's taken out, at the page that was another track's (both tried, 2026-11-22) |
 | The cost of the walks | "giving up a page and unloading a lane look only at that lane's own table": three entries a page given up in forward play, and the lane's own span at an unload |
 | The bookkeeping, at length | 20,000 loads, fills left under way and finished later or stale, demotions, hand-backs, reservations and unloads at random, the arena's counts held after every one against a full count of its tables: each lane's pages by class, no page held twice, every page somebody's or free, a free page and one being filled unreadable and a resident one readable, every stale ticket counted |
 | Two threads | one thread gives pages new contents as fast as it can while another reads: every read it is given whole is the page it asked for |
 | The page's format | a sample's bytes and their order; full scale; a 16-bit file's sample at the same part of full scale; every 24-bit value back as it was; silence after the frames given; frames from any place in a page |
-| A run | inside one page; across an edge; a page not resident as silence and counted with its neighbours read; a page being filled; each lane its own track; a track unloaded and its pages another's; a long run |
+| A run | inside one page; across an edge; a page not resident as silence and counted with its neighbours read; a page being filled; each lane its own track; a track unloaded and its pages another's; a deck reading by a load that is over, with another track's pages at the same places; a run past the longest track and at the top of 32 bits of frames; a long run |
 | The walk of residency | unbroken order each way, the count asked, a gap, a page being filled, the ends of the longest track |
 | The deck's arena | its numbers above |
 | A page from a file | the rates taken; what a page needs at the arena's rate and at 48,000 and 96,000 Hz, worked by hand; a stored page as the file's frames with silence past its end; storing as the conversion made cheaply; a 1 kHz tone at 48,000 Hz as a 1 kHz tone at its level across four pages made in another order, within 0.0001 of full scale; a page the same whenever it is made and a block at its exact place; overshoot held and counted; no page asking for a frame the file lacks |
 | A track's life | `life.zig`, "the life of a track: loaded, converted and placed in the arena, rendered for playback, unloaded, and its pages given to another": a 48,000 Hz file reserved, converted page by page out of order, read by a deck's run and put through `resample` at a speed of 1, at 1.5 and backwards, each held to the tone it should be; unloaded, every page free and the deck given silence; and the same pages given to a second track, whose deck reads its own audio and nothing of the first's. With a page's place worked from a rate one hertz out it fails (tried, 2026-11-22) |
+
+### Checked independently
+
+The pool and the read were reviewed on 2026-11-22 by a reader given the code, this spec and
+core's `rt.Generation`, and not the reasoning behind them, who wrote its own model check
+and stress. It found the read's second look placed after the end (a page reused twice
+within one read passed as good), the spare bounds walked past a page being filled, and two
+counters that would trap at 2^32; each is fixed, with its reproduction a test here. Its
+model check, enumerating a reader's five steps among the writer's: with the look after the
+end, 10 violations in 4,551,459 schedules at one depth and 450 in 62,196,797 at the next;
+with the look before the end, none in either. Found sound: the writer's order; a page
+reused once at any point of a read; a reader meeting a page being written; stale tickets;
+the pool's counts (a stress of 40 million reads, no page lost or held twice); the walks.
+
+Not checked by anyone: what the unit's processor reorders (nothing has run there, and
+neither a host nor the emulator reorders as it does); a generation wrapping after 2^31
+fills of one page; what a read costs when decks and the disk thread meet on one cache line.
 
 What the two-thread test cannot show is that the fences are needed: neither the host nor
 the emulator's machine reorders stores and loads as the unit's processor does. That rests
@@ -230,6 +273,9 @@ on the order above and on the unit.
 | Decision | Because |
 |---|---|
 | A page being filled is not in its lane's table | the writer's order is core's: a reader that finds an entry finds finished contents |
+| The lane's account of its spare pages holds resident ones only | a spare page being filled joins it when it is published. The bounds first took a page in as it was taken, and a walk then moved past it while it was being filled: once published it lay outside them, and the next walk ran off the lane's table (found by the independent review) |
+| The arena tells one load of a lane from the next, and the read checks it | otherwise a deck reading across an unload and a reload of its lane is given the new track's pages as good, unless three threads keep an order nothing in a type holds. With the load in the handle a wrong sample is not possible, and a load's handle is what a deck is sent anyway (zlktr-core's review, R22) |
+| A page's bytes are read as volatile | they may be written while they are read. Zig states no memory model; under LLVM a racing plain load is an undefined value and may be moved past an atomic on another address. Volatile makes each load happen once, where it is written, as core's `Published` copies. Today's generated code for the deck was sound either way (the review compared them: every byte loaded once, before the end's barrier); the type now holds it |
 | Several pages may be being filled, and one being filled never gives way | the loader has several reads under way at once. A page with a read under way is not a candidate to give up, so `take` may answer `later`; it does so only until a fill finishes |
 | A ticket names the load of its lane, and a stale one changes nothing | a lane may be unloaded while a read for it is still with the kernel. The page is free at once and may be another fill's by the time the read comes back: the ticket is how the arena tells, and the count `stale` says how often |
 | A stale ticket is safe only because a read never lands in a page's memory | the file's bytes arrive in the loader's own buffers, and a page is written only by the disk thread, between `take` and `publish`, through the arena's calls. Were a read to land in a page directly, one that came back after its lane was unloaded would write into a page that is free or another fill's. The loader's plan holds that rule ([the seam](../notes/cache-plan.md#the-seam-with-the-loader)) |
@@ -237,7 +283,7 @@ on the order above and on the unit.
 | The class is the disk thread's alone, a bit a page of the track | a deck's read does not depend on it, so changing it cannot fail a read |
 | A page that leaves a lane is closed at once, though the entry's check alone would catch its reader | a free page is then never readable, which the tests can hold the arena to |
 | The arena's sizes are a compile-time shape | its tests make one of sixteen pages; the program's is made from `config` |
-| `take` answers with a union the caller switches on in full | the caller fills only what is fresh; xzii's returned the same thing for a page already held |
+| `take` answers with a union the caller switches on in full | the caller fills only what is fresh; xzii's returned the same thing for a page already held. Asked as spare, it answers `none` both when nobody has a page to give and when the only pages that could give way are being filled: either way the reader asks again later |
 
 ## Gaps
 
