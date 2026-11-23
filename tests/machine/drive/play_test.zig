@@ -27,8 +27,10 @@ const rate = deck.config.arena.rate;
 const tone_hertz = 1000;
 const tone_level = 4_194_304;
 const tone_period = 441;
-/// Twenty seconds: longer than a case plays it for on an emulator that stalls.
-const track_frames = 20 * rate;
+/// Forty seconds, as the deck's cases have it: longer than this case plays it for on an
+/// emulator that stalls, where each of its waits may take twenty seconds and the deck plays
+/// on through them. A track that ran out under it fails by name, never as a wrong tone.
+const track_frames = 40 * rate;
 
 var file_bytes: [44 + track_frames * 4]u8 = undefined;
 

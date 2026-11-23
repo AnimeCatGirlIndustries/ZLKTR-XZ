@@ -486,3 +486,56 @@ test "a page's read that fails is asked again, and the load goes on; reads that 
     far.stickPull(.port_2);
     _ = try bench.awaitState(shared, .port_2, .absent);
 }
+
+/// Where the tests' initramfs has the measuring program (zbuild/emulator.zig).
+const measure = "/fixtures/measure";
+
+/// The measuring program run with these arguments, and how it ended; null when it was still
+/// running at the limit, and was ended.
+fn ran(argv: [*:null]const ?[*:0]const u8) ?os.process.Ended.How {
+    const envp = [_:null]?[*:0]const u8{};
+    const pid = os.process.spawn(measure, argv, &envp).?;
+    const began = os.sys.monotonicNs();
+    while (os.sys.monotonicNs() - began < within_ns) {
+        if (os.process.reap()) |child| {
+            if (child.pid == pid) return child.how;
+        }
+        far.sleepMs(20);
+    }
+    _ = os.process.signal(pid, .KILL);
+    return null;
+}
+
+test "the loader's reading (measure load), with the program's own disk thread: a stick whose root holds no WAV is refused, status 1; with one, it is loaded whole and read, status 0" {
+    const load = [_:null]?[*:0]const u8{ measure, "load" };
+    // the stick's root made by a disk thread of this case's: no file but one that is no
+    // audio; then let go, so that the program's own thread finds it already in
+    {
+        var running: bench.Running = undefined;
+        try running.begin();
+        defer running.end();
+        far.stickPlug(.port_1);
+        _ = try bench.awaitState(&running.shared, .port_1, .present);
+        try clearRoot("/run/stick/1");
+        try putFile("/run/stick/1/readme.txt", "no audio here");
+    }
+    errdefer far.stickPull(.port_1);
+    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 1 }), ran(&load));
+    {
+        var running: bench.Running = undefined;
+        try running.begin();
+        defer running.end();
+        _ = try bench.awaitState(&running.shared, .port_1, .present);
+        try putFile("/run/stick/1/a tone.wav", makeWav(&file_bytes, 44_100, long_frames));
+    }
+    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 0 }), ran(&load));
+    // the stick put back as it was
+    var running: bench.Running = undefined;
+    try running.begin();
+    defer running.end();
+    _ = try bench.awaitState(&running.shared, .port_1, .present);
+    try takeFile("/run/stick/1/a tone.wav");
+    try takeFile("/run/stick/1/readme.txt");
+    far.stickPull(.port_1);
+    _ = try bench.awaitState(&running.shared, .port_1, .absent);
+}
