@@ -47,11 +47,11 @@ development session of this project is running.
 
 | Session | Stopped at |
 |---|---|
-| Coordinator (the main checkout) | everything merged but `test-budgets`; this file |
-| Development (streams A to F, H) | `test-budgets` as above; next was stream C, plan first. Its brief: only what xzii's running program reached moves; the disk thread goes on the thread frame; files at another rate converted to 44,100 Hz by the disk thread with sinc's `resample`; stored positions through core's `units.framesAt`; first runnable thing a WAV on an emulated stick read into the arena and checked by a machine test, with no engine |
+| Coordinator (the main checkout) | everything merged; this file |
+| Development (streams A to F, H) | archived; all of its work is merged. Next was stream C, plan first. Its brief: only what xzii's running program reached moves; the disk thread goes on the thread frame; files at another rate converted to 44,100 Hz by the disk thread with sinc's `resample`; stored positions through core's `units.framesAt`; first runnable thing a WAV on an emulated stick read into the arena and checked by a machine test, with no engine |
 | Sinc engine | part A merged. Waiting on Colin: S1's remaining numbers, S2 to S6, S8 |
 | Prototype plan | merged; its P0 (a sitting at the unit) is the services session's to schedule |
-| Machine setup | stopped, everything of its on main. One change it owed is now nobody's: take the blank NAND image (`blankNand`, `nand_bytes`, the 277 MB written each start) out of `tools/emu_test.zig` once xz-emu makes `--nand` optional on `direct`; the runner must still be able to be given an image, for the identity test. The emulator session announces that build to the coordinator, who gives the change to a session |
+| Machine setup | done: the runner's blank NAND image is gone (`runner-no-nand`, merged). Nothing owed |
 
 ## Waiting on other projects
 
