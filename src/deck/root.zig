@@ -12,6 +12,7 @@
 //!   sinc        the windowed-sinc engine: a track's frames resampled to a block at the deck's speed
 //!   arena       the deck's cache of audio: a pool of pages the disk thread fills and the decks read
 //!   files       files on a drive or another device: what is asked of one, and the ring that asks, never waiting
+//!   disk        drives and what is loaded from them; so far, what a block device in a socket holds
 pub const core = @import("zlktr_core");
 pub const config = @import("config.zig");
 pub const Thread = @import("app/Thread.zig");
@@ -22,6 +23,7 @@ pub const dsp = @import("dsp/root.zig");
 pub const sinc = @import("sinc/root.zig");
 pub const arena = @import("arena/root.zig");
 pub const files = @import("files/root.zig");
+pub const disk = @import("disk/root.zig");
 
 test {
     _ = core;
@@ -33,6 +35,7 @@ test {
     _ = sinc;
     _ = arena;
     _ = files;
+    _ = disk;
 }
 
 test "zlktr-core is the module this build found" {

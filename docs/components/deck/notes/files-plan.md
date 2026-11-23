@@ -107,7 +107,7 @@ To measure, each by the program of step T3 unless it says otherwise:
 | V6 | A stick pulled at each call of a write: the file old or new, the file system clean | whether the write sequence holds on the unit (D28, unproven) |
 | V7 | A 9P read's round trip and rate over the unit's network, one and several in flight | reads in flight a peer; the deadline; the window a peer's lane keeps |
 | V8 | Mount and unmount, a healthy stick and a failing one; a directory read | whether one helper thread is enough ([what has no completion](#what-the-kernel-gives-no-completion-for)) |
-| V9 | An unmount straight after the last file is closed on a ring that read it | xzii closed its whole ring first: the unmount was refused as busy on the emulator (X14). With two drives a ring cannot be closed for one |
+| V9 | An unmount straight after the last file is closed on a ring that read it | xzii closed its whole ring first: the unmount was refused as busy on the emulator (X14). With two drives a ring cannot be closed for one. On the emulator, 2026-11-23 (`tests/machine/drive/`, the lock's kernel): with each file closed by a ring request and that request's completion taken, the unmount is not refused, the ring still open, after a write and after a pull. Not yet known: what xzii's sequence was that this is not, and the unit |
 
 ## What was found in xzii
 
@@ -522,7 +522,7 @@ Each is a branch handed to the coordinator with what ran.
 |---|---|---|---|
 | T0 | Asked: of core, the client's machine; of the arena's session, the seam (agreed, 2026-11-22); of the coordinator, the changes in `src/os/` and the runner; of xz-emu's session through the coordinator, whether the throttle can hold a write and whether a guest may reach a server on the runner's host (both answered, a stall's shape measured) | their answers | |
 | T1 | `files/op`, `Flights`, `Window`, `files/drive`, the helper; `Thread.Spec`'s default class | pure and system tests | the coordinator's word on `src/os/` |
-| T2 | The runner's stick: the image maker, plug and pull by a marked line | a machine test: a stick plugged is seen as a block device on its slot, pulled is gone | T1 |
+| T2 | The runner's stick: the image maker, plug and pull by a marked line. **Built**: the image is the exFAT tools' own formatter's empty volume behind a partition table (`zbuild/stick.zig`), and a test writes its files through the kernel on the emulator; the runner's `stick plug`, `pull`, `slow` and `clean` | a machine test: a stick plugged is seen as a block device on its slot, pulled is gone | T1 |
 | T3 | The measuring program | its readings on the emulator, for what is right; on the unit, for what it costs (Y4) | T1 |
 | T4 | A volume's life: events, the check, the mount, the pull, the stop | pure tests; machine tests with one stick and two | T2 |
 | T5 | `codec/`: WAV and AIFF over a window; the points and the grid through core's readers | pure tests | T1 |

@@ -47,6 +47,7 @@ const tests = @import("zbuild/tests.zig");
 const container = @import("zbuild/container.zig");
 const emulator = @import("zbuild/emulator.zig");
 const root = @import("zbuild/root.zig");
+const stick = @import("zbuild/stick.zig");
 
 pub fn build(b: *std.Build) void {
     const host = target.host(b);
@@ -101,7 +102,7 @@ pub fn build(b: *std.Build) void {
     }
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
-    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .deck = host_library, .supervisor = host_supervisor }, filters, .host);
+    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .deck = host_library, .supervisor = host_supervisor, .far = program.far(b, host_os, host_board) }, filters, .host);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
     const all_compile = b.step("test-compile", "Compile the pure and the system tests for the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
@@ -113,7 +114,7 @@ pub fn build(b: *std.Build) void {
         for (of_kind) |t| suite_compile.dependOn(&t.step);
         if (kind == .pure) {
             // and the build's own tools', which run where they do: on this machine
-            for ([_]*std.Build.Step.Compile{ emulator.runnerTests(b), root.toolTests(b) }) |tool_tests| {
+            for ([_]*std.Build.Step.Compile{ emulator.runnerTests(b), root.toolTests(b), stick.toolTests(b) }) |tool_tests| {
                 suite.dependOn(&b.addRunArtifact(tool_tests).step);
                 suite_compile.dependOn(&tool_tests.step);
             }
@@ -126,7 +127,7 @@ pub fn build(b: *std.Build) void {
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (default 120; 0: refused at once when none is free)") orelse 120;
     const area_names = b.option([]const []const u8, "test-area", "Run on the emulator only the binaries of this area (" ++ tests.Area.all_names ++ "); as many as wanted") orelse &.{};
-    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .deck = deck_library, .supervisor = deck_supervisor }, filters, .deck);
+    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .deck = deck_library, .supervisor = deck_supervisor, .far = program.far(b, deck_os, deck_board) }, filters, .deck);
     const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
     if (tests.Area.chosen(area_names)) |areas| {
@@ -141,6 +142,9 @@ pub fn build(b: *std.Build) void {
 
     // ---- the utility root image (zbuild/root.zig): only when asked for
     root.steps(b, deck_supervisor_installed, deck_release);
+
+    // ---- the emulator's stick image (zbuild/stick.zig): only when asked for
+    stick.steps(b);
 
     // ---- format
     const fmt = b.addFmt(.{ .paths = &.{ b.path("build.zig"), b.path("build.zig.zon"), b.path("zbuild"), b.path("src"), b.path("tests"), b.path("tools") }, .check = true });

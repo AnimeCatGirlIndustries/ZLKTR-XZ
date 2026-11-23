@@ -11,7 +11,7 @@
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");
-const far = @import("far.zig");
+const far = @import("far");
 
 const testing = std.testing;
 const touch = deck.links.touch;
