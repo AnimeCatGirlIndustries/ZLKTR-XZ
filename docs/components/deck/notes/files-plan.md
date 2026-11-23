@@ -33,7 +33,7 @@ asked of Colin. `R` is zlktr-core's review, `D` its review of the shared specs, 
 | | |
 |---|---|
 | In | The file interface (`files/`). A drive: found, checked, mounted, pulled, ejected. A peer: what a 9P source is to the same interface. The containers' headers and decoding (`codec/`). What a track reserves, the order of reading, the reader (`reader/`). A lane's life from a load to its unload, and the thread (`disk/`, `threads/disk`). A file written whole. The runner's stick. A program that measures |
-| Not in: the arena session's | `src/deck/arena/`: the pool, a page's life, the deck's read, the page's format, the conversion of a page. [The seam](#the-seam-with-the-arena) is settled between the two sessions and written in both plans in the same words (the coordinator, 2026-11-22) |
+| Not in: the arena session's | `src/deck/arena/`: the pool, a page's life, the deck's read, the page's format, the conversion of a page. [The seam](#the-seam-with-the-arena) is agreed between the two sessions and written in both plans in the same words, as the coordinator asked |
 | Not in: Colin's, in a session of its own | The library's first form (Q2): what a row is made from. A load here names a file; what puts the name there is behind one type ([requests](#what-it-is-asked-and-what-it-says)) |
 | Not in: zlktr-core's | The 9P client's machine, the seal, pairing and keying (parked and being rethought, core's O42). Asked of core, not written here (T0) |
 | Not in: later | The database, the scan, a pushed file, analysis, MP3 |
@@ -61,6 +61,7 @@ What "fast enough" is. A lane is one stereo stream at 44,100 Hz in the arena.
 | One lane at a speed of 1, a 16-bit file | 176 kB a second | arithmetic |
 | One lane, a 24-bit file | 265 kB a second | arithmetic |
 | One lane, a 24-bit file at 96,000 Hz | 576 kB a second read, the same 265 into the arena | arithmetic; C1 |
+| Into the arena, a lane, whatever the file | 265 kB a second: a page is 24 bits for every file (Colin's answer to the cache plan's A2) | [the seam](#the-seam-with-the-arena) |
 | Two lanes (the prototype) at 24 bits | 0.53 MB a second | |
 | Sixteen lanes (two decks of eight stems) at 24 bits | 4.2 MB a second | |
 | The same at the greatest step, 8 | 34 MB a second: more than any source gives. A deck at that step plays what is resident (8 s ahead is 1 s there) and is silent past it, counted | C6 |
@@ -261,11 +262,11 @@ rate did not load. Here there is one path, whatever the container and the rate:
 
 | | Step | Whose |
 |---|---|---|
-| 1 | The reader names the page most wanted and takes it in the arena | `reader/`; the arena's `take` |
+| 1 | The reader names the page most wanted and takes it in the arena. `later` is not a refusal: the page is asked for again after the next fill ends | `reader/`; the arena's `take` |
 | 2 | The page's source frames are worked out: the page's own at 44,100 Hz, or for another rate the span the conversion says it needs, its reach either side included | the arena's `convert`, a pure function |
 | 3 | The container says which bytes of the file hold those frames | `codec/`: for PCM arithmetic; for FLAC a search, itself a few reads through a window |
 | 4 | Those bytes are read into a chunk of the thread's own | `files/` |
-| 5 | The container makes source frames of them | `codec/` |
+| 5 | The container makes frames of them, in the one form the arena takes: `[2]i32` at 24-bit scale | `codec/` |
 | 6 | The arena puts them in the page, converted where the rate differs, and the page is published | the arena's `sample` and `convert`, then `publish` |
 
 One copy more than xzii's read into the page, at under 5 MB a second. For it: a late,
@@ -434,6 +435,8 @@ carried as such.
 |---|---|---|
 | Volumes | 3: two sockets and one peer | the unit's two USB-A ports; a choice |
 | Ops in flight, in all; a drive; a peer | 8; 1; 1 | a stick takes one at a time (measured); a peer's is V7 |
+| Pages being filled at once (the arena's `filling`) | 4 | one a volume and one whose bytes have landed; a choice |
+| Tries of a read before its volume is taken for lost | 3 | a choice |
 | A chunk | 64 KiB | a page of a 24-bit file at 96,000 Hz with its reach is 54 kB; under a stick's 120 kB a request |
 | A window's read; reads a load | 16 KiB; 8 | a choice |
 | The tick | 20 ms | xzii `observe_ms` |
@@ -444,18 +447,29 @@ carried as such.
 
 ## The seam with the arena
 
-Proposed to the arena's session on 2026-11-22 and not yet answered; the agreed words
-replace this section in both plans.
+Agreed between the arena's session and the loader's on 2026-11-22, and written in both
+plans in these words (there as "The seam with the loader"). The arena is `src/deck/arena/`;
+the loader is everything that fills it: the reader, a lane's load, the containers, the disk
+thread. The pool's calls are as built on the branch `arena-pool` (`0c0185f`,
+`src/deck/arena/arena.zig`); `sample` and `convert` are the arena's steps B3 and B4, not
+built.
 
 | | |
 |---|---|
-| Taking a page | `take(lane, track_page, class)` gives already held, newly had with a ticket, or none (W9). A ticket is the page and its lane's load: a publish or a hand-back with a ticket whose lane has since been unloaded changes nothing |
-| Filling it | only the disk thread, only between `take` and `publish`, only through the arena's own `sample` and `convert`. This side hands a run of source frames and the page's first frame; the arena never asks for bytes and never sees a file |
-| Which frames a converted page needs | the arena's, a pure function of the page and the two rates; this side fetches what it names |
-| The run's form | asked: the file's own packed samples, or one form the containers all produce (a 32-bit integer a sample). Proposed: the one form, so the arena has one input; it turns on A2 |
-| A read that fails | the page is handed back, counted; the reader asks again up to `config.disk.read_tries`, then the lane's volume is treated as lost. A page past the file's true end is silence and is published: that is the file |
-| What the reader reads of the arena | whether a lane holds a page of its track; the frames resident ahead of and behind a playhead; a lane's counts. And `reserve`, `demote`, the playhead |
-| An unload with pages being filled | legal at any moment (the ticket) |
+| Who calls | every call below is the disk thread's alone. The arena calls nothing of the loader's, asks it for nothing, and never sees a file, a container, an endianness, a depth or a read |
+| A page's format | 24 bits for every file (Colin, 2026-11-22: "24 bit for one format"): stereo, 3 bytes a sample little endian, 6 bytes a frame, 4,096 frames and 24,576 bytes a page. Its packing is the arena's; the loader never writes a page's bytes itself |
+| Reserving | the count is the loader's, from what the track's points and the playhead's spans need; `reserve(lane, count)` only checks that it fits, and gives `reserved`, `out_of_memory` or `below_use` with nothing changed on a refusal |
+| Taking a page | `take(lane, track_page, class)` gives one of: `held` (resident already, nothing to fill); `fresh`, with a ticket (the page is the lane's and is being filled); `filling` (a fill is already under way for it); `none` (asked as spare, and none is to be had); `later` (as many fills are under way as may be, or the only pages that could give way are themselves being filled: ask again after the next `publish` or `abandon`); `over_reservation` (asked as guaranteed, and the lane has all it reserved, which is a defect of the loader's count). Asked as guaranteed, a page held or being filled is guaranteed from then |
+| A ticket | the page, its lane, the page of the track, and the lane's load. `release(lane)` frees at once the pages being filled for the lane, and their tickets are stale from then: `bytes` of a stale ticket is null, and `publish` or `abandon` of one changes nothing and is counted. So an unload is legal at any moment, a fill under way included, and the loader holds no rule of its own for it |
+| What that rests on | a read never lands in a page's memory. The file's bytes arrive in the loader's own buffers, and a page is written only by the disk thread, between `take` and `publish`, through the arena's fill calls. The arena's spec states the dependence |
+| Which frames a page needs | the arena's, a pure function: which of the file's frames page P of this track needs, from the page's first frame, the file's rate and 44,100, the resampler's reach either side included and cut to the file's ends. For a file at 44,100 it answers the page's own 4,096 frames. The loader fetches exactly those; no arithmetic of rates exists on the loader's side. The exact place of a page's first frame is settled by the arena's session with the sinc session before the signature is fixed |
+| The frames handed over | one form whatever the container: stereo frames as `[2]i32`, each sample at 24-bit scale (a 16-bit sample times 256; a 24-bit one as it is). `sample` packs them into the page; `convert` takes the same frames, makes `f32`, resamples, rounds to 24 bits and counts what clipped. The containers give 16 or 24 bits and nothing deeper: a file of any other depth is refused at its load, so nothing is rounded on the way in |
+| Past the file's end | the frames a file does not have are silence, written by the loader's fill through `sample`, and the page is published: that is the file, not a fault |
+| A read that fails | the page is abandoned and counted; the reader asks again, up to a count of `config`, and then the lane's volume is treated as lost. No page is ever published holding what a failed read left |
+| How many fills at once | `shape.filling`, a number of `config` the loader names and the arena takes. A page being filled never gives way to another page: with F fills under way, up to F pages are out of a guaranteed take's reach until one of them finishes (`later`) |
+| What the loader reads of the arena | `lookup(lane, track_page)` (resident or not), `classOf`, `held(lane)` (reserved, guaranteed, spare, pages being filled counted), `freePages()`. And one walk, built with the arena's B2: from a page of a lane's track, one way, how many pages are resident in unbroken order, bounded by a count the caller passes. It answers both of the reader's questions: the first page missing near a playhead, and how much is resident ahead for the write rule |
+| The playhead and the classes | `setPlayhead(lane, track_page)` and `demote(lane, track_page)`: the loader's, from what each deck publishes |
+| Sizes | a page is 4,096 frames; the reach is the sinc kernel's (16 frames either side at a step up to 1, times the step above it: 18 for 48,000 Hz, 35 for 96,000). Whoever moves one tells the other |
 
 ## How it is checked
 
@@ -504,14 +518,14 @@ Each is a branch handed to the coordinator with what ran.
 
 | | Step | Shows it works | Needs |
 |---|---|---|---|
-| T0 | Asked: of core, the client's machine; of the arena's session, the seam; of the coordinator, the changes in `src/os/` and the runner; of xz-emu's session through the coordinator, whether the throttle can hold a write and whether a guest may reach a server on the runner's host (the hub is in place) | their answers | |
+| T0 | Asked: of core, the client's machine; of the arena's session, the seam (agreed, 2026-11-22); of the coordinator, the changes in `src/os/` and the runner; of xz-emu's session through the coordinator, whether the throttle can hold a write and whether a guest may reach a server on the runner's host (the hub is in place) | their answers | |
 | T1 | `files/op`, `Flights`, `Window`, `files/drive`, the helper; `Thread.Spec`'s default class | pure and system tests | the coordinator's word on `src/os/` |
 | T2 | The runner's stick: the image maker, plug and pull by a marked line | a machine test: a stick plugged is seen as a block device on its slot, pulled is gone | T1 |
 | T3 | The measuring program | its readings on the emulator, for what is right; on the unit, for what it costs (Y4) | T1 |
 | T4 | A volume's life: events, the check, the mount, the pull, the stop | pure tests; machine tests with one stick and two | T2 |
 | T5 | `codec/`: WAV and AIFF over a window; the points and the grid through core's readers | pure tests | T1 |
-| T6 | `reader/`: what a track reserves, the order, the reader, against the arena | pure tests | the seam; the arena's B1 |
-| T7 | A lane's life and the thread: a WAV on a stick into the arena | the machine test with no engine | T4, T5, T6 |
+| T6 | `reader/`: what a track reserves, the order, the reader, against the arena | pure tests | the arena's pool (built, on `arena-pool`) and the walk of its B2 |
+| T7 | A lane's life and the thread: a WAV on a stick into the arena | the machine test with no engine | T4, T5, T6; the arena's `sample` (B3) |
 | T8 | FLAC; a file at another rate | pure tests; the machine test with each | T7; the arena's B4 |
 | T9 | A peer: `files/peer`, the session's life, the runner as the server | pure tests; a machine test | T7; core's client machine; Y1 |
 | T10 | A file written whole and its repair | pure tests; the pull at each call (V6) | its first caller |
