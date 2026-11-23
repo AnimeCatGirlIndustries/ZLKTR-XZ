@@ -122,6 +122,13 @@ pub const control = struct {
     /// A choice: how far a slider moves a deck's speed each side, in parts a million: a
     /// tenth. xzii's (deck/config.zig:413, `tempo_range`), the stock unit's middle setting.
     pub const tempo_range_ppm = 100_000;
+
+    /// A choice: how long after the kernel's start the analogue outputs are brought up, in
+    /// milliseconds. Released at 0.7 s and at 2.7 s they gave a clipping transient, at
+    /// 4.9 s a mild click, at about 10 s they were clean; the cause is not known (xzii's
+    /// trials on the unit, in docs/components/deck/notes/deck-thread-plan.md, DI22). A
+    /// first value, proposed there and not yet answered by the owner (its DQ5).
+    pub const outputs_after_ms = 10_000;
 };
 
 /// The deck's audio out.

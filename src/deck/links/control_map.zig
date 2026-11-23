@@ -21,6 +21,11 @@ const links = board.links;
 pub const Control = union(enum) {
     /// A deck's TEMPO slider: 14 bits used, larger towards the top.
     tempo: board.Deck,
+    /// A deck's PLAY key: 1 while it is down. The controller acts on it
+    /// (src/deck/control/step.zig); its row is not in the map until it is charted on the
+    /// unit (docs/components/deck/notes/controls-plan.md, The sitting's script), so nothing
+    /// tells it yet.
+    play: board.Deck,
     /// The browse encoder: a counter around 0x8000.
     browse,
 };
