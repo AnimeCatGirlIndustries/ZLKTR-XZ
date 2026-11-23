@@ -245,6 +245,10 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
             run.addFileArg(tools_package);
             run.addArgs(&.{ "--stick-container", root.alpine.container });
         }
+        // the far end of the sound path, which the far ends' cases ask the runner for
+        if (s.areas.contains(.far)) {
+            run.addArgs(&.{ "--sound", "yes" });
+        }
         var area: ?catalog.Area = null;
         for (s.tests) |t| {
             if (!s.areas.contains(t.spec.area)) continue;

@@ -63,6 +63,45 @@ pub fn stickClean(socket: board.usb.Socket) void {
     say("stick clean {d}", .{port(socket)});
 }
 
+/// The sound path's link a deck's audio goes out on, as the runner's lines name it: 1 or 2.
+fn soundLink(deck: board.Deck) u8 {
+    return @as(u8, @backingInt(deck)) + 1;
+}
+
+/// The clock of a deck's sound link is held (nothing more is taken from the link), or let
+/// run again. Only in a start that was given the sound far end.
+pub fn soundClock(deck: board.Deck, to: enum { run, stop }) void {
+    say("sound clock {d} {t}", .{ soundLink(deck), to });
+}
+
+/// What a deck's sound link is sent from here on is a take, until the line that says what
+/// it was to be.
+pub fn soundTake(deck: board.Deck) void {
+    say("sound take {d}", .{soundLink(deck)});
+}
+
+/// The take ends here: the run fails unless it holds at least `frames` frames and every
+/// word of it is 0.
+pub fn soundSilence(deck: board.Deck, frames: u32) void {
+    say("sound silence {d} {d}", .{ soundLink(deck), frames });
+}
+
+/// A tone a take is to be: its pitch at 44,100 frames a second and how far from it a
+/// stretch's may be, in millihertz; and the size of its greatest sample, of 24 bits.
+pub const Tone = struct {
+    millihertz: u32,
+    within: u32,
+    low: u32,
+    high: u32,
+};
+
+/// The take ends here: the run fails unless it holds at least `frames` frames in stretches
+/// long enough to judge (1,024 frames with no underrun in them), each that tone on both
+/// channels. An underrun breaks a take into stretches and fails nothing by itself.
+pub fn soundTone(deck: board.Deck, frames: u32, tone: Tone) void {
+    say("sound tone {d} {d} {d} {d} {d} {d}", .{ soundLink(deck), frames, tone.millihertz, tone.within, tone.low, tone.high });
+}
+
 pub fn sleepMs(ms: u64) void {
     const t: linux.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * std.time.ns_per_ms) };
     _ = linux.nanosleep(&t, null);

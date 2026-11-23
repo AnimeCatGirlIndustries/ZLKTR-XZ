@@ -7,7 +7,7 @@
 //!
 //!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
 //!   --limit SECONDS --covers TEXT (--area AREA NAME...)...
-//!   [--stick IMAGE --stick-tools APK --stick-container NAME]
+//!   [--stick IMAGE --stick-tools APK --stick-container NAME] [--sound yes]
 //!
 //!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
 //!   --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...] [--also TEXT...]
@@ -58,6 +58,18 @@
 //! is checked once the run is over, by the exFAT tools' own checker (the package APK, run
 //! in the container NAME): the run fails unless that stick was pulled and its volume is
 //! clean.
+//!
+//! With `--sound yes`, this program is also at the far end of the machine's sound path, the
+//! two links a deck's audio goes out on: it is connected to the run directory's `sound`
+//! socket from the start, for the machine's life, and a test may ask that a link's clock be
+//! held or let run, and that what a link is sent from one line to another (a take) be
+//! silence, or a tone of a pitch and a level. The far end is told to send what it sees at
+//! the first take and not before. What a take was to be is judged once the run is over,
+//! from the frames the far end numbered: in stretches of frames that follow one another
+//! with no word missing, so that an underrun, which the emulator's machine has whenever it
+//! stands still, breaks a take into stretches and fails nothing by itself. A start without
+//! `--sound` opens no socket and asks the far end for nothing; a test that asks for sound
+//! in one fails the run.
 //!
 //! With NAMEs, the initramfs is the tests' (tools/initramfs.zig), whose init
 //! (tests/emulator/init.zig) runs each binary and writes how it ended to the console. It
@@ -202,6 +214,8 @@ const Args = struct {
     /// container it is run in.
     stick_tools: []const u8 = "",
     stick_container: []const u8 = "",
+    /// Whether this program is at the far end of the machine's sound path, for a test to ask.
+    sound: bool = false,
     /// The private key the machine is asked with over SSH, and what it is asked.
     ssh_key: []const u8 = "",
     ssh: []const Asked = &.{},
@@ -498,12 +512,25 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     const monitor = try std.fs.path.join(arena, &.{ run_dir, "qmp" });
     // the stick in each of the two sockets, once a test has asked for one
     var sticks: [2]Stick = .{ .{ .port = 1 }, .{ .port = 2 } };
+    // the far end of the sound path, in a start that was given one: connected now, for the
+    // machine's life, and told to send nothing until a test's first take
+    var sound_end: Sound = undefined;
+    var sound: ?*Sound = null;
+    defer if (sound) |s| s.close();
+    if (args.sound) {
+        sound_end.connect(io, try std.fs.path.join(arena, &.{ run_dir, "sound" })) catch |e| {
+            try say.print("test-deck: the far end of the machine's sound path could not be reached ({t})\n", .{e});
+            facts.fell_over = try std.fmt.allocPrint(arena, "the far end of its sound path could not be reached ({t})", .{e});
+            return fell_over_status;
+        };
+        sound = &sound_end;
+    }
     var on_again = false;
     // what the machine was asked over SSH and did not answer as it was to
     var asked_over_ssh = false;
     var ssh_wrong: std.Io.Writer.Allocating = .init(arena);
     const in_order = try std.mem.concat(arena, []const u8, &.{ args.says, args.off_says });
-    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark, no_stick } = watch: while (true) {
+    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark, no_stick, no_sound } = watch: while (true) {
         try console_log.more(arena, io);
         console = console_log.text.items;
         while (nextMark(console, &marks_at)) |text| {
@@ -539,6 +566,19 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                     if (did) |why| {
                         try say.print("test-deck: a test asked for \"{s}{s}\": {s}\n", .{ far_mark, text, why });
                         break :watch .no_stick;
+                    }
+                },
+                .sound => |asked_of| {
+                    const did = if (sound) |s|
+                        s.do(arena, io, monitor, asked_of.link, asked_of.act) catch |e| {
+                            try say.print("test-deck: the machine's monitor did not take what a test asked of the sound path's link {d} ({t})\n", .{ @as(u8, asked_of.link) + 1, e });
+                            break :watch .no_monitor;
+                        }
+                    else
+                        "this start was given no sound far end (--sound)";
+                    if (did) |why| {
+                        try say.print("test-deck: a test asked for \"{s}{s}\": {s}\n", .{ far_mark, text, why });
+                        break :watch .no_sound;
                     }
                 },
             }
@@ -600,7 +640,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         .limit => try say.print("test-deck: not done after {d} s\n", .{args.limit}),
         .gone => try say.print("test-deck: the machine stopped before the tests were done\n", .{}),
         .bad_mark => try say.print("test-deck: a test asked the far ends for something that cannot be read: {s}{s}\n", .{ far_mark, bad_mark }),
-        .no_stick => {},
+        .no_stick, .no_sound => {},
     }
     // a machine that was not there to test: its monitor did not answer, or it ended, or stood
     // still, before the kernel had started its first program
@@ -637,6 +677,15 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         if (try stick.unclean(arena, io, args, run_dir)) |why| {
             passed = false;
             try say.print("test-deck: the stick in port {d} was to be clean at the run's end: {s}\n", .{ stick.port, why });
+        }
+    };
+    // what a test said a take of a sound link was to be: judged now, once what the far end
+    // was still sending has arrived. Only when the machine got as far as running ours
+    if (ours_ran) if (sound) |s| {
+        try s.settle();
+        for (try s.wrong(arena)) |why| {
+            passed = false;
+            try say.print("test-deck: {s}\n", .{why});
         }
     };
     // by this program's own list of what was packed, never by what the machine says it ran:
@@ -866,6 +915,19 @@ fn powerReply(level: enum { on, off }) [links.of(.power).read]u8 {
 ///                                    answered (the emulator project's measurements)
 ///   zlktr-far: stick clean PORT      the run fails unless, at its end, that stick has
 ///                                    been pulled and its volume is clean
+///   zlktr-far: sound clock LINK stop the clock of the sound path's link LINK, 1 or 2 (deck
+///                                    1's, deck 2's), is held: nothing more is taken from it
+///   zlktr-far: sound clock LINK run  and let run again
+///   zlktr-far: sound take LINK       what LINK is sent from here on is a take
+///   zlktr-far: sound silence LINK FRAMES
+///                                    the take ends here, and the run fails unless it holds
+///                                    at least FRAMES frames and every word of it is 0
+///   zlktr-far: sound tone LINK FRAMES MILLIHERTZ WITHIN LOW HIGH
+///                                    the take ends here, and the run fails unless it holds
+///                                    at least FRAMES frames in stretches long enough to
+///                                    judge, each of them on both channels a tone within
+///                                    WITHIN of MILLIHERTZ (at 44,100 frames a second) whose
+///                                    greatest sample, of 24 bits, is from LOW to HIGH
 ///
 /// A line that begins with the mark and is anything else fails the run: a test that asked
 /// for something this program did not do has shown nothing.
@@ -874,6 +936,7 @@ const Mark = union(enum) {
     sent: Frame,
     touch: Touch,
     stick: struct { port: u8, act: Stick.Act },
+    sound: struct { link: u1, act: Sound.Act },
 
     const Frame = struct { link: links.Id, bytes: []const u8 };
     const Touch = union(enum) { at: struct { x: u16, y: u16, ohms: u32 }, up };
@@ -925,6 +988,29 @@ const Mark = union(enum) {
             } else return error.Malformed;
             if (words.next() != null) return error.Malformed;
             return .{ .stick = .{ .port = port, .act = act } };
+        }
+        if (std.mem.eql(u8, verb, "sound")) {
+            const what = words.next() orelse return error.Malformed;
+            const n = try number(u8, words.next() orelse return error.Malformed, 2);
+            if (n == 0) return error.Malformed;
+            const act: Sound.Act = if (std.mem.eql(u8, what, "clock")) clock: {
+                const to = words.next() orelse return error.Malformed;
+                break :clock .{ .clock = if (std.mem.eql(u8, to, "run")) .run else if (std.mem.eql(u8, to, "stop")) .stop else return error.Malformed };
+            } else if (std.mem.eql(u8, what, "take"))
+                .take
+            else if (std.mem.eql(u8, what, "silence"))
+                .{ .is = .{ .silence = .{ .frames = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32)) } } }
+            else if (std.mem.eql(u8, what, "tone")) tone: {
+                const frames = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32));
+                const millihertz = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32));
+                const within = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32));
+                const low = try number(u32, words.next() orelse return error.Malformed, 1 << 23);
+                const high = try number(u32, words.next() orelse return error.Malformed, 1 << 23);
+                if (millihertz == 0 or low > high) return error.Malformed;
+                break :tone .{ .is = .{ .tone = .{ .frames = frames, .millihertz = millihertz, .within = within, .low = low, .high = high } } };
+            } else return error.Malformed;
+            if (words.next() != null) return error.Malformed;
+            return .{ .sound = .{ .link = @intCast(n - 1), .act = act } };
         }
         return error.Malformed;
     }
@@ -1024,6 +1110,282 @@ const Stick = struct {
         } });
         if (checked.term.success()) return null;
         return try std.fmt.allocPrint(arena, "the checker did not find its volume clean:\n{s}{s}", .{ checked.stdout, checked.stderr });
+    }
+};
+
+/// A frame a sound link was sent, as the far end numbered it on its one clock: its two
+/// samples, and whether both its words were there (a word the SoC's FIFO did not have is
+/// sent as 0 and said to be missing: an underrun).
+const Heard = struct { frame: u64, left: i32, right: i32, whole: bool };
+
+/// What a take was to be.
+const Expect = union(enum) {
+    silence: struct { frames: u32 },
+    tone: Tone,
+
+    const Tone = struct {
+        /// The least frames, in stretches long enough to judge.
+        frames: u32,
+        /// The pitch, at 44,100 frames a second, and how far from it a stretch's may be.
+        millihertz: u32,
+        within: u32,
+        /// The greatest sample of a stretch, as its size: from `low` to `high`.
+        low: u32,
+        high: u32,
+    };
+};
+
+/// A word of 24 bits as the sample it is.
+fn signed24(word: u32) i32 {
+    const low: i32 = @intCast(word & 0xff_ffff);
+    return if (low & 0x80_0000 != 0) low - (1 << 24) else low;
+}
+
+/// The frames a second a pitch in a take is stated at: the links' rate.
+const sound_rate = 44_100;
+
+/// The shortest stretch of a take a tone is judged in: 23 ms, twenty-three cycles of a
+/// tone of 1 kHz. A shorter one, between two underruns, is passed over.
+const judged_stretch = 1024;
+
+/// The next stretch of a take at or after `from`, as where it begins and ends: frames
+/// that follow one another on the far end's clock, each with both its words. Null when
+/// there is none.
+fn nextStretch(heard: []const Heard, from: usize) ?[2]usize {
+    var first = from;
+    while (first < heard.len and !heard[first].whole) first += 1;
+    if (first >= heard.len) return null;
+    var end = first + 1;
+    while (end < heard.len and heard[end].whole and heard[end].frame == heard[end - 1].frame + 1) end += 1;
+    return .{ first, end };
+}
+
+/// A stretch's pitch on one channel.
+const Pitch = struct {
+    /// Cycles a frame: one over the middle one of its cycles' lengths, each from one
+    /// crossing of zero going up to the next, a crossing placed between the two frames it
+    /// lies between. The middle one, not the mean: a stretch begins and ends at an
+    /// underrun or at a stream's edge, and beside one the device plays what was left in
+    /// its buffer, which is whole frames of no tone.
+    cycles: f64,
+    /// Cycles whose length is more than a hundredth off the middle one's: where the tone
+    /// is not one tone going on.
+    broken: u32,
+};
+
+/// The cycles a stretch may have that are not the tone's: what the device plays beside
+/// the underrun or the stream's edge at each of its two ends, where a break is two cycles
+/// of a wrong length at the most.
+const broken_at_ends = 4;
+
+/// Null when the stretch crosses zero going up fewer than three times: no tone.
+fn pitchOf(arena: std.mem.Allocator, stretch: []const Heard, channel: u1) !?Pitch {
+    var lengths: std.ArrayList(f64) = .empty;
+    var last: ?f64 = null;
+    for (stretch[0 .. stretch.len - 1], stretch[1..], 0..) |a, b, at| {
+        const before: f64 = @floatFromInt(if (channel == 0) a.left else a.right);
+        const after: f64 = @floatFromInt(if (channel == 0) b.left else b.right);
+        if (before >= 0 or after < 0) continue;
+        const crossing = @as(f64, @floatFromInt(at)) - before / (after - before);
+        if (last) |from| try lengths.append(arena, crossing - from);
+        last = crossing;
+    }
+    if (lengths.items.len < 2) return null;
+    std.mem.sort(f64, lengths.items, {}, std.sort.asc(f64));
+    const middle = lengths.items[lengths.items.len / 2];
+    var broken: u32 = 0;
+    for (lengths.items) |length| broken += @intFromBool(@abs(length - middle) > middle / 100);
+    return .{ .cycles = 1 / middle, .broken = broken };
+}
+
+/// Why a take is not what it was to be, or null when it is.
+fn judge(arena: std.mem.Allocator, heard: []const Heard, is: Expect) !?[]const u8 {
+    var whole: u64 = 0;
+    var stretches: u32 = 0;
+    var judged: u64 = 0;
+    var from: usize = 0;
+    while (nextStretch(heard, from)) |found| {
+        const stretch = heard[found[0]..found[1]];
+        from = found[1];
+        whole += stretch.len;
+        stretches += 1;
+        switch (is) {
+            .silence => for (stretch) |h| {
+                if (h.left != 0 or h.right != 0) return try std.fmt.allocPrint(arena, "frame {d} of the far end's clock was ({d}, {d})", .{ h.frame, h.left, h.right });
+            },
+            .tone => |tone| {
+                if (stretch.len < judged_stretch) continue;
+                judged += stretch.len;
+                for ([_]u1{ 0, 1 }, [_][]const u8{ "left", "right" }) |channel, name| {
+                    var peak: u32 = 0;
+                    for (stretch) |h| peak = @max(peak, @abs(if (channel == 0) h.left else h.right));
+                    const pitch = try pitchOf(arena, stretch, channel) orelse return try std.fmt.allocPrint(arena, "the {d} frames from frame {d} hold no tone on the {s} channel (greatest sample {d})", .{ stretch.len, stretch[0].frame, name, peak });
+                    const millihertz = pitch.cycles * sound_rate * 1000;
+                    if (pitch.broken > broken_at_ends) return try std.fmt.allocPrint(arena, "the {d} frames from frame {d} are not one tone going on: {d} of its cycles on the {s} channel are not the length of the rest", .{ stretch.len, stretch[0].frame, pitch.broken, name });
+                    if (@abs(millihertz - @as(f64, @floatFromInt(tone.millihertz))) > @as(f64, @floatFromInt(tone.within))) return try std.fmt.allocPrint(arena, "the {d} frames from frame {d} are a tone of {d:.1} Hz on the {s} channel", .{ stretch.len, stretch[0].frame, millihertz / 1000, name });
+                    if (peak < tone.low or peak > tone.high) return try std.fmt.allocPrint(arena, "the {d} frames from frame {d} have a greatest sample of {d} on the {s} channel", .{ stretch.len, stretch[0].frame, peak, name });
+                }
+            },
+        }
+    }
+    switch (is) {
+        .silence => |silence| if (whole < silence.frames) return try std.fmt.allocPrint(arena, "it held {d} frames", .{whole}),
+        .tone => |tone| if (judged < tone.frames) return try std.fmt.allocPrint(arena, "it held {d} frames in stretches of at least {d} ({d} frames in {d} stretches in all)", .{ judged, judged_stretch, whole, stretches }),
+    }
+    return null;
+}
+
+/// The far end of the machine's sound path, the mixer's two links, as the emulator's
+/// model tells what they saw: records of 20 bytes on the run directory's `sound` socket
+/// once `capture` of `/machine/sound` is set (the emulator project's spec, the sound path:
+/// the frame on the far end's one clock, 64 bits; a kind and a link, a byte each; flags,
+/// 16 bits; two words; little endian). One connection, made at the machine's start, for
+/// its life: the model keeps nothing for a listener that is not there.
+const Sound = struct {
+    io: Io,
+    stream: Io.net.Stream,
+    receiving: std.Thread,
+    /// Whether the far end has been told to send what it sees: at the first take. The
+    /// run's own thread's.
+    capturing: bool = false,
+    /// Whether a take of each link is begun and not yet said what it was to be. The run's
+    /// own thread's.
+    taking: [2]bool = .{ false, false },
+    lock: Io.Mutex = .init,
+    /// Every take, in the order they were begun. Under `lock`.
+    takes: std.ArrayList(Take) = .empty,
+    /// Each link's last take, which what it is sent goes into. Under `lock`.
+    current: [2]?usize = .{ null, null },
+    /// Records received, of every kind. Under `lock`.
+    records: u64 = 0,
+    /// Records the model could not hand over because this program fell behind. Under `lock`.
+    dropped: u64 = 0,
+
+    const Act = union(enum) {
+        clock: enum { run, stop },
+        take,
+        /// The take ends, and this is what it was to be.
+        is: Expect,
+    };
+
+    const Take = struct {
+        link: u1,
+        heard: std.ArrayList(Heard) = .empty,
+        /// The far end's frame the take ended at, once it has.
+        until: ?u64 = null,
+        is: ?Expect = null,
+    };
+
+    const record_bytes = 20;
+    /// The model's kinds this program reads: a frame the SoC sent, and records dropped
+    /// (their count in the first word).
+    const kind_sent = 1;
+    const kind_dropped = 9;
+
+    fn connect(s: *Sound, io: Io, socket: []const u8) !void {
+        const address = try Io.net.UnixAddress.init(socket);
+        s.* = .{ .io = io, .stream = try address.connect(io), .receiving = undefined };
+        // read as it comes, so that the model's records are never held up
+        s.receiving = try std.Thread.spawn(.{}, receive, .{s});
+    }
+
+    fn close(s: *Sound) void {
+        s.stream.shutdown(s.io, .both) catch {};
+        s.receiving.join();
+        s.stream.close(s.io);
+    }
+
+    fn receive(s: *Sound) void {
+        var buf: [256 * record_bytes]u8 = undefined;
+        var reader = s.stream.reader(s.io, &buf);
+        // to the socket's end: when the machine goes, or this end is shut
+        while (true) {
+            const r = reader.interface.takeArray(record_bytes) catch return;
+            const frame = std.mem.readInt(u64, r[0..8], .little);
+            const kind = r[8];
+            const link = r[9];
+            const flags = std.mem.readInt(u16, r[10..12], .little);
+            const left = std.mem.readInt(u32, r[12..16], .little);
+            const right = std.mem.readInt(u32, r[16..20], .little);
+            s.lock.lockUncancelable(s.io);
+            defer s.lock.unlock(s.io);
+            s.records += 1;
+            if (kind == kind_dropped) s.dropped += left;
+            if (kind != kind_sent or link > 1) continue;
+            const take = &s.takes.items[s.current[link] orelse continue];
+            if (take.until) |until| if (frame > until) continue;
+            take.heard.append(std.heap.smp_allocator, .{ .frame = frame, .left = signed24(left), .right = signed24(right), .whole = flags & 0b11 == 0 }) catch {};
+        }
+    }
+
+    /// Do what a test asked of link `link`. Null when it was done; otherwise why it could
+    /// not be, in words for the report.
+    fn do(s: *Sound, arena: std.mem.Allocator, io: Io, monitor: []const u8, link: u1, act: Act) !?[]const u8 {
+        const n = @as(u8, link) + 1;
+        switch (act) {
+            .clock => |to| return Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-set\",\"arguments\":{{\"path\":\"/machine/sound\",\"property\":\"clock-{d}\",\"value\":{s}}}}}", .{ n, if (to == .run) "true" else "false" })),
+            .take => {
+                if (!s.capturing) {
+                    if (try Qmp.tell(arena, io, monitor, "{\"execute\":\"qom-set\",\"arguments\":{\"path\":\"/machine/sound\",\"property\":\"capture\",\"value\":true}}")) |why| return why;
+                    s.capturing = true;
+                }
+                s.lock.lockUncancelable(s.io);
+                defer s.lock.unlock(s.io);
+                try s.takes.append(std.heap.smp_allocator, .{ .link = link });
+                s.current[link] = s.takes.items.len - 1;
+                s.taking[link] = true;
+            },
+            .is => |expect| {
+                if (!s.taking[link]) return "no take of that link is begun";
+                // where the far end's clock is now: what it numbered after is not the take's
+                const now = try Qmp.ask(arena, io, monitor, u64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/sound\",\"property\":\"frames\"}}");
+                s.lock.lockUncancelable(s.io);
+                defer s.lock.unlock(s.io);
+                const take = &s.takes.items[s.current[link].?];
+                take.until = now;
+                take.is = expect;
+                s.taking[link] = false;
+            },
+        }
+        return null;
+    }
+
+    /// Wait until the far end has sent what it had: nothing new for three looks running,
+    /// or five seconds.
+    fn settle(s: *Sound) !void {
+        var last: u64 = std.math.maxInt(u64);
+        var quiet: u32 = 0;
+        var looks: u32 = 0;
+        while (quiet < 3 and looks < 50) : (looks += 1) {
+            s.lock.lockUncancelable(s.io);
+            const now = s.records;
+            s.lock.unlock(s.io);
+            quiet = if (now == last) quiet + 1 else 0;
+            last = now;
+            try s.io.sleep(.fromMilliseconds(100), .awake);
+        }
+    }
+
+    /// What is wrong with the run's takes, a line each: one that is not what the test said
+    /// it was to be, and one a test began and never said anything of.
+    fn wrong(s: *Sound, arena: std.mem.Allocator) ![]const []const u8 {
+        s.lock.lockUncancelable(s.io);
+        defer s.lock.unlock(s.io);
+        var lines: std.ArrayList([]const u8) = .empty;
+        const fell_behind = if (s.dropped == 0) "" else try std.fmt.allocPrint(arena, "; this program fell behind the far end, which dropped {d} records", .{s.dropped});
+        for (s.takes.items) |take| {
+            const n = @as(u8, take.link) + 1;
+            const is = take.is orelse {
+                try lines.append(arena, try std.fmt.allocPrint(arena, "a take of the sound path's link {d} was begun and never said what it was to be", .{n}));
+                continue;
+            };
+            const why = try judge(arena, take.heard.items, is) orelse continue;
+            try lines.append(arena, switch (is) {
+                .silence => |silence| try std.fmt.allocPrint(arena, "a take of the sound path's link {d} was to be at least {d} frames of silence: {s}{s}", .{ n, silence.frames, why, fell_behind }),
+                .tone => |tone| try std.fmt.allocPrint(arena, "a take of the sound path's link {d} was to be at least {d} frames of a tone within {d}.{d:0>3} Hz of {d}.{d:0>3} Hz, its greatest sample from {d} to {d}: {s}{s}", .{ n, tone.frames, tone.within / 1000, tone.within % 1000, tone.millihertz / 1000, tone.millihertz % 1000, tone.low, tone.high, why, fell_behind }),
+            });
+        }
+        return lines.items;
     }
 };
 
@@ -1327,6 +1689,9 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.stick_tools = value;
         } else if (std.mem.eql(u8, arg, "--stick-container")) {
             args.stick_container = value;
+        } else if (std.mem.eql(u8, arg, "--sound")) {
+            if (!std.mem.eql(u8, value, "yes")) return error.Usage;
+            args.sound = true;
         } else if (std.mem.eql(u8, arg, "--ssh-key")) {
             args.ssh_key = value;
         } else if (std.mem.eql(u8, arg, "--ssh") or std.mem.eql(u8, arg, "--ssh-tty")) {
@@ -1362,6 +1727,8 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     // a stick is its image, and what checks it, together; and only in a start of tests
     if ((args.stick.len != 0) != (args.stick_tools.len != 0) or (args.stick.len != 0) != (args.stick_container.len != 0)) return error.Usage;
     if (args.stick.len != 0 and args.names.len == 0) return error.Usage;
+    // the sound far end is a test's to ask: only in a start of tests
+    if (args.sound and args.names.len == 0) return error.Usage;
     // a restart is a first program's start, and is told when the switch comes back on
     if ((args.ends == .restart) != (args.on_again_at.len != 0)) return error.Usage;
     if (args.ends == .restart and args.names.len != 0) return error.Usage;
@@ -1613,6 +1980,179 @@ test "a stick is its image and what checks it, together, and only in a start of 
     try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--stick", "s.img", "--area", "drive", "drive-machine" })));
     try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--stick-tools", "t.apk", "--stick-container", "c", "--area", "drive", "drive-machine" })));
     try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--stick", "s.img", "--stick-tools", "t.apk", "--stick-container", "c", "--area", "boot", "--says", "x" })));
+}
+
+test "what a test asks of the sound path: a link's clock held and let run, a take, and what the take was to be" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // link 1 is deck 1's, the far end's link 0
+    const stop = (try Mark.parse(arena, "sound clock 1 stop")).sound;
+    try testing.expectEqual(@as(u1, 0), stop.link);
+    try testing.expectEqual(Sound.Act{ .clock = .stop }, stop.act);
+    const run_again = (try Mark.parse(arena, "sound clock 2 run")).sound;
+    try testing.expectEqual(@as(u1, 1), run_again.link);
+    try testing.expectEqual(Sound.Act{ .clock = .run }, run_again.act);
+    try testing.expectEqual(Sound.Act.take, (try Mark.parse(arena, "sound take 2")).sound.act);
+    try testing.expectEqual(Sound.Act{ .is = .{ .silence = .{ .frames = 4410 } } }, (try Mark.parse(arena, "sound silence 1 4410")).sound.act);
+    // a second of a tone within half a hertz of 1 kHz, between a quarter and a half of full scale
+    try testing.expectEqual(
+        Sound.Act{ .is = .{ .tone = .{ .frames = 44_100, .millihertz = 1_000_000, .within = 500, .low = 2_097_152, .high = 4_194_304 } } },
+        (try Mark.parse(arena, "sound tone 1 44100 1000000 500 2097152 4194304")).sound.act,
+    );
+    for ([_][]const u8{
+        "sound",
+        "sound take",
+        // a link there is none of
+        "sound take 0",
+        "sound take 3",
+        "sound take 1 2",
+        "sound clock 1",
+        "sound clock 1 hold",
+        "sound silence 1",
+        "sound silence 1 -5",
+        // a tone is five numbers: no pitch of nothing, no level past full scale, low under high
+        "sound tone 1 44100 1000000 500 2097152",
+        "sound tone 1 44100 0 500 1 2",
+        "sound tone 1 44100 1000000 500 1 8388609",
+        "sound tone 1 44100 1000000 500 9 8",
+        "sound hum 1",
+    }) |text| try testing.expectError(error.Malformed, Mark.parse(arena, text));
+}
+
+test "the sound far end is a start of tests' alone, and asked for by its one word" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const first = [_][]const u8{"emu_test"} ++ common ++ [_][]const u8{ "--covers", "the whole set" };
+    try testing.expectEqual(true, (try parse(arena, &(first ++ [_][]const u8{ "--sound", "yes", "--area", "far", "far-machine" })))[0].sound);
+    try testing.expectEqual(false, (try parse(arena, &(first ++ [_][]const u8{ "--area", "far", "far-machine" })))[0].sound);
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--sound", "no", "--area", "far", "far-machine" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--sound", "yes", "--area", "boot", "--says", "x" })));
+}
+
+/// Frames as a link is sent them, numbered from `first`: a tone of `cycles` a frame at
+/// `level` on the left, and the same turned over on the right.
+fn toneHeard(arena: std.mem.Allocator, first: u64, count: usize, cycles: f64, level: f64) ![]Heard {
+    const heard = try arena.alloc(Heard, count);
+    for (heard, 0..) |*h, i| {
+        const value: i32 = @intFromFloat(@round(level * @sin(2 * std.math.pi * cycles * @as(f64, @floatFromInt(first + i)))));
+        h.* = .{ .frame = first + i, .left = value, .right = -value, .whole = true };
+    }
+    return heard;
+}
+
+test "a word of 24 bits is its sample: the sign is bit 23, and what is above it is not read" {
+    try testing.expectEqual(@as(i32, 0), signed24(0));
+    try testing.expectEqual(@as(i32, 8_388_607), signed24(0x7f_ffff));
+    try testing.expectEqual(@as(i32, -8_388_608), signed24(0x80_0000));
+    try testing.expectEqual(@as(i32, -1), signed24(0xff_ffff));
+    try testing.expectEqual(@as(i32, -1), signed24(0xffff_ffff));
+    try testing.expectEqual(@as(i32, 5), signed24(0xab00_0005));
+}
+
+test "a take that is a tone: its pitch on both channels and its level, read to a tenth of a hertz" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // a second of 1 kHz at half of full scale
+    const heard = try toneHeard(arena, 700_000, 44_100, 1000.0 / 44_100.0, 4_194_304);
+    const is_1k: Expect = .{ .tone = .{ .frames = 44_100, .millihertz = 1_000_000, .within = 100, .low = 4_100_000, .high = 4_300_000 } };
+    try testing.expectEqual(@as(?[]const u8, null), try judge(arena, heard, is_1k));
+    // the same take is not a tone 8% up, nor one at another level
+    var up = is_1k;
+    up.tone.millihertz = 1_080_000;
+    try testing.expectEqualStrings("the 44100 frames from frame 700000 are a tone of 1000.0 Hz on the left channel", (try judge(arena, heard, up)).?);
+    var loud = is_1k;
+    loud.tone.low = 6_000_000;
+    loud.tone.high = 7_000_000;
+    // (its greatest sample is the frame nearest a crest, a little under the level)
+    try testing.expect(std.mem.startsWith(u8, (try judge(arena, heard, loud)).?, "the 44100 frames from frame 700000 have a greatest sample of 41942"));
+    // and a deck playing 8% up is told from one at its own speed
+    const faster = try toneHeard(arena, 0, 44_100, 1080.0 / 44_100.0, 4_194_304);
+    try testing.expectEqual(@as(?[]const u8, null), try judge(arena, faster, up));
+    try testing.expect(try judge(arena, faster, is_1k) != null);
+    // a right channel that is silent is not the tone
+    for (heard) |*h| h.right = 0;
+    try testing.expectEqualStrings("the 44100 frames from frame 700000 hold no tone on the right channel (greatest sample 0)", (try judge(arena, heard, is_1k)).?);
+}
+
+test "an underrun breaks a take into stretches, each judged alone; a take with too little left to judge is said" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // 4,000 frames of the tone; 300 frames where the machine stood still, the first of them
+    // sent with a word missing and the far end's clock 299 on by the next; then the deck's
+    // next 3,000 frames, which go on from where the deck was and so are out of step with the
+    // far end's clock; then a stretch too short to judge
+    const before = try toneHeard(arena, 10_000, 4000, 1000.0 / 44_100.0, 2_000_000);
+    const after = try toneHeard(arena, 14_000, 3000, 1000.0 / 44_100.0, 2_000_000);
+    for (after) |*h| h.frame += 300;
+    const short = try toneHeard(arena, 17_000, 500, 1000.0 / 44_100.0, 2_000_000);
+    for (short) |*h| h.frame += 900;
+    const missing = [_]Heard{.{ .frame = 14_000, .left = 0, .right = 0, .whole = false }};
+    const heard = try std.mem.concat(arena, Heard, &.{ before, &missing, after, short });
+    try testing.expectEqual([2]usize{ 0, 4000 }, nextStretch(heard, 0).?);
+    try testing.expectEqual([2]usize{ 4001, 7001 }, nextStretch(heard, 4000).?);
+    try testing.expectEqual([2]usize{ 7001, 7501 }, nextStretch(heard, 7001).?);
+    try testing.expectEqual(@as(?[2]usize, null), nextStretch(heard, 7501));
+    // the two long stretches are the tone, and are 7,000 frames between them
+    var is: Expect = .{ .tone = .{ .frames = 7000, .millihertz = 1_000_000, .within = 2000, .low = 1_900_000, .high = 2_100_000 } };
+    try testing.expectEqual(@as(?[]const u8, null), try judge(arena, heard, is));
+    is.tone.frames = 7001;
+    try testing.expectEqualStrings("it held 7000 frames in stretches of at least 1024 (7500 frames in 3 stretches in all)", (try judge(arena, heard, is)).?);
+    // nothing sent at all
+    try testing.expectEqualStrings("it held 0 frames in stretches of at least 1024 (0 frames in 0 stretches in all)", (try judge(arena, &.{}, is)).?);
+}
+
+test "what a device plays beside an underrun is not the tone: a broken cycle at a stretch's end is passed over, more than at its two ends is not" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const is: Expect = .{ .tone = .{ .frames = 8000, .millihertz = 1_000_000, .within = 100, .low = 1_900_000, .high = 2_100_000 } };
+    // 8,000 frames of the tone, as the emulator's card gave them when a stream's last
+    // block had gone: the last 60 are frames of its buffer played again, 512 frames old
+    const heard = try toneHeard(arena, 300_000, 8000, 1000.0 / 44_100.0, 2_000_000);
+    for (heard[7940..], heard[7940 - 512 ..][0..60]) |*h, old| {
+        h.left = old.left;
+        h.right = old.right;
+    }
+    try testing.expectEqual(@as(?[]const u8, null), try judge(arena, heard, is));
+    // the pitch is the tone's, whatever the end held
+    try testing.expectApproxEqAbs(@as(f64, 1000.0 / 44_100.0), (try pitchOf(arena, heard, 0)).?.cycles, 1e-7);
+    try testing.expect((try pitchOf(arena, heard, 0)).?.broken <= 2);
+    // the same at its beginning too: still the tone
+    for (heard[0..60], heard[700..][0..60]) |*h, other| {
+        h.left = other.left;
+        h.right = other.right;
+    }
+    try testing.expectEqual(@as(?[]const u8, null), try judge(arena, heard, is));
+    // a twentieth of a second of another tone in the middle of it: not one tone going on
+    const other = try toneHeard(arena, 0, 2205, 1200.0 / 44_100.0, 2_000_000);
+    for (heard[3000..][0..2205], other) |*h, o| {
+        h.left = o.left;
+        h.right = o.right;
+    }
+    const why = (try judge(arena, heard, is)).?;
+    try testing.expect(std.mem.startsWith(u8, why, "the 8000 frames from frame 300000 are not one tone going on: "));
+}
+
+test "a take that is silence: every word 0 and enough of them; a take with nothing in it is silence of no frames" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const heard = try arena.alloc(Heard, 1000);
+    for (heard, 0..) |*h, i| h.* = .{ .frame = 50 + i, .left = 0, .right = 0, .whole = true };
+    try testing.expectEqual(@as(?[]const u8, null), try judge(arena, heard, .{ .silence = .{ .frames = 1000 } }));
+    try testing.expectEqualStrings("it held 1000 frames", (try judge(arena, heard, .{ .silence = .{ .frames = 1001 } })).?);
+    // a frame with a word missing is not counted, though it was sent as 0
+    heard[10].whole = false;
+    try testing.expectEqualStrings("it held 999 frames", (try judge(arena, heard, .{ .silence = .{ .frames = 1000 } })).?);
+    // one sample that is not 0
+    heard[700].right = -3;
+    try testing.expectEqualStrings("frame 750 of the far end's clock was (0, -3)", (try judge(arena, heard, .{ .silence = .{ .frames = 10 } })).?);
+    try testing.expectEqual(@as(?[]const u8, null), try judge(arena, &.{}, .{ .silence = .{ .frames = 0 } }));
+    try testing.expectEqualStrings("it held 0 frames", (try judge(arena, &.{}, .{ .silence = .{ .frames = 1 } })).?);
 }
 
 test "a marked line that is anything else is malformed" {
