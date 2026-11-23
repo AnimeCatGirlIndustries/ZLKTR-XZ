@@ -141,5 +141,6 @@ frames for two lanes. Every track is noise made in the test and placed as a load
 | Coming back to a step of exactly one frame between two frames stays between them, and the filter runs from then on | the sinc plan's S3, the owner's |
 | A sample beyond full scale is not counted here | the output's conversion, the sinc plan's S5 |
 | The wheel: a step that moves inside a block | the prototype plan's P5; the sinc plan's S6 |
-| What a block costs on the unit, and the 27 KiB of stack against the audio core's first-level cache | to measure |
+| The block's working memory is 27 KiB of `f32` on its own stack, on the audio core, whose first-level cache is 32 KiB and is shared by both decks' threads in turn. At a speed of 1 only 3 KiB of it is touched; at the greatest step all of it | the first thing to measure on the unit. If it is too much: the two spans' sums and the stem's run become the deck thread's own memory, reserved and locked at the start and handed in, one set a deck; the call and what it returns do not change |
+| What a block costs on the unit, at each step and count of stems | to measure |
 | Not heard | |
