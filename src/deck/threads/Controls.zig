@@ -92,10 +92,13 @@ pub const Shared = struct {
 /// The ring's words: a link by its place in the board's table, then these.
 const wake_tag = board.links.count;
 const tick_tag = board.links.count + 1;
+/// The taking back of a link's poll, at the stop.
+const let_go_tag = board.links.count + 2;
 const ring_entries = 16;
 
 comptime {
-    std.debug.assert(ring_entries >= board.links.count + 2);
+    // every link's poll and its taking back at once, with the wake and the tick
+    std.debug.assert(ring_entries >= 2 * board.links.count + 2);
 }
 
 shared: *Shared,
@@ -198,8 +201,40 @@ fn run(self: *Controls, thread: *Thread) !void {
             }
         }
     }
+    try letGo(&io, &armed.link);
     self.publish();
     log.info("stopped", .{});
+}
+
+/// The ring lets go of every link before the links are closed. A poll that still waits on
+/// a link's node keeps the node open in the kernel after this thread has closed it, until
+/// the ring itself is gone, which the kernel sees to in its own time; and the driver gives
+/// a node to one opener. So a node closed with its poll still waiting cannot be opened
+/// again at once: by a thread it is lent to, or by whoever opens it after this thread has
+/// stopped. Each poll is taken back here and its completion waited for, which is when the
+/// ring holds the node no longer.
+fn letGo(io: *linux.IoUring, armed: *[board.links.count]bool) !void {
+    var waiting: u32 = 0;
+    for (armed, 0..) |is, i| {
+        if (!is) continue;
+        _ = try io.poll_remove(let_go_tag, i);
+        waiting += 1;
+    }
+    // each poll answers once, taken back or with a record that came meanwhile, and each
+    // taking back answers too: no more completions than that are waited through
+    var turns: u32 = 0;
+    while (waiting != 0 and turns < 2 * board.links.count + 2) : (turns += 1) {
+        var cqes: [ring_entries]linux.io_uring_cqe = undefined;
+        const n = try os.uring.wait(io, &cqes);
+        for (cqes[0..n]) |cqe| {
+            if (cqe.user_data >= board.links.count) continue;
+            const i: usize = @intCast(cqe.user_data);
+            if (!armed[i]) continue;
+            armed[i] = false;
+            waiting -= 1;
+        }
+    }
+    if (waiting != 0) log.warn("{d} links' polls were not taken back: their nodes may not open again at once", .{waiting});
 }
 
 /// A link's records, to a count a wake: each reply to the decoder, each change to the step.
