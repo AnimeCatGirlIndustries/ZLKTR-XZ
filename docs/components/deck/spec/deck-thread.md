@@ -129,6 +129,15 @@ What a turn costs on the unit is **not measured**. On the emulator a cost means 
 A machine case waits for what the deck says of itself, never for a time, and judges a take
 over a run of blocks the deck's own counts say no stall fell in.
 
+What a take near a track's end holds. At a step of exactly one frame from a whole frame the
+block is the track's frames, and its last frame is followed by silence. At any other step
+the sinc engine filters across that cut, reading silence past the end, and the blocks
+around it ring: a 1 kHz tone at half of full scale cut off at +8% peaked 11% over its
+level in its last blocks (seen on the emulator, 2026-11-23). It is the kernel's answer to a
+cut with no band limit, not a fault, and a real track ends in silence. So a case's track
+is longer than the case plays it for (forty seconds), and a track that runs out fails the
+case by name rather than being judged as the tone.
+
 ## Decisions
 
 | Decision | Because |
