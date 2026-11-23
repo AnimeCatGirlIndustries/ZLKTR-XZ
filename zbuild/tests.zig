@@ -124,7 +124,7 @@ pub const specs = [_]Spec{
     .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 18, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
-    .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 60, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // the measuring program started as it is run on the unit, told to read 40 blocks a
     // reading, and held to its whole run: a binary of its own, since its time is the
     // program's and not a test's. With it the area's four binaries took 11.9 s where its

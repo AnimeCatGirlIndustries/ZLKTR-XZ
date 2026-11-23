@@ -32,7 +32,7 @@ a second case beside the drive's and arrive with the session that reaches them (
 
 | Op | Asks | Done |
 |---|---|---|
-| `open { volume, path, access }` | a file held open: `read` (a file that is there), `write_new` (made if not there, emptied if it is), `directory` (to sync its names) | `opened { file, bytes, version }`: its length, and a number that is another when its contents are |
+| `open { volume, path, access }` | a file held open: `read` (a file that is there), `write_new` (made if not there, emptied if it is), `directory` (to sync its names), `device` (a block device's node, read as the device's bytes) | `opened { file, bytes, version }`: its length, and a number that is another when its contents are |
 | `read { file, offset, into }` | bytes of the file from an offset | `read: n`, fewer than asked only at the file's end |
 | `write { file, offset, bytes }` | the bytes at an offset | `wrote`: every byte |
 | `sync file` | a file's bytes, or a directory's names, on the volume | `ok` |
@@ -155,6 +155,34 @@ another, and the asker's ring wakes on a counter (`answered`).
 A helper in a call that does not come back holds the next mount and unmount, and nothing
 else. Reading a directory's entries will be its third call, with the listing.
 
+### The disk thread
+
+`src/deck/threads/Disk.zig`: `deck-disk`, in the default class on the program's core,
+started by the program before its first beat and stopped, its drives let go, before the
+program ends (`src/deck/app/lifecycle.zig`). Today it carries out a drive's life and
+nothing else; loading a track is the next piece.
+
+| On its ring | |
+|---|---|
+| The kernel's device events | its own socket. A block device added to, changed in or removed from a socket is fed to that socket's `Drive` |
+| Every op in flight on a file | through `Files`: today the read of a first sector, an op at a time (open the node under `/dev` as a `device`, read 512 bytes, close) |
+| The helper's answers | the counter `Mounter.answered` |
+| Its wake | `Shared.wake`, added to by whoever wants it: today its stop |
+| A tick of `config.disk.tick_ms` | only while something is owed that no completion brings: a request the helper had no room for, a leaving drive's files, the stop |
+
+| When | The thread |
+|---|---|
+| It starts | opens the events' socket first; attaches `/dev` as a volume of its own; starts the helper and asks it to sweep; has the kernel say again that each block device was added (`os.uevent.replay`), so a stick already in is met as one plugged later; says it is in place |
+| A drive says `check` | reads the device's first sector through `Files` and answers what it holds |
+| A drive says `mount`, `unmount` | asks the helper; its answer is fed back. A mounted drive's root is attached to `Files` at `attach` and closed before the unmount |
+| A drive says `detach` | detaches the volume from `Files`; when nothing of it is in hand (`Files.quiet`) its root is closed and the drive is told `quiet` |
+| A drive's state is another | publishes it in `Shared.drive[socket]`, and says so in the log |
+| It is asked to stop | tells each drive `stop`, goes on turning until each has come to rest or `config.disk.stop_within_ms` has passed, stops the helper, and ends as one asked to |
+| Its ring, its socket or the helper cannot be made, or its wait fails | logs why and ends by itself; the program's start then ends with status 7 |
+
+What another thread reaches is `Disk.Shared`, placed once by the program: each socket's
+drive as an `rt.Published(volume.State)`, read with one attempt, and the wake.
+
 ## Limits and budgets
 
 The table of flights, the files' table and a `Statx` an op in flight are inside the
@@ -188,6 +216,14 @@ that file is held is refused after the whole of its tries and the drive is still
 with the file and the root closed it is unmounted, and asked again answers the same; a
 stick a program before left mounted is swept, and a second sweep finds nothing; a block
 device the kernel will not mount is answered with no root.
+
+Machine, `tests/machine/drive/disk_test.zig`, the disk thread started as the program
+starts it: a stick plugged while it runs is found, mounted at its socket's directory and
+said to be present, the other socket untouched; pulled, it is let go, nothing is left
+mounted and its volume is clean; a stick already in when the thread starts is met the same
+way, by its own name, and at the stop is let go with nothing left mounted and the thread
+ended as one asked to; two sticks, one a socket, each its own drive, and pulling one
+leaves the other present.
 
 System, `tests/system/deck/files_test.zig`, on a real ring against files the test makes in
 a directory of its own, which stands for a drive's root: a file opened with its length,
@@ -226,7 +262,8 @@ closed, and with it closed the mount point is unmounted.
 
 | Gap |
 |---|
-| Nothing calls it: the program makes no `Files` until the disk thread exists |
+| No track is loaded yet: the disk thread carries out a drive's life, and reads no file but a first sector |
+| A check that is in flight when the thread stops leaves its node's descriptor to the program's end |
 | Shown on the emulator only, never on the unit: exFAT under the ring, a pull under an open file, an unmount with the ring still open |
 | An unmount straight after the last file is closed through the ring can be refused as busy: once in about 25 here, where twelve measured after it all succeeded at once. The kernel lets go of a file closed by a ring's request a moment after the request's completion. The machine test asks again for a second at the most; whatever unmounts a drive in the program must do the same (the plan's V9, T4). xzii closed its whole ring instead |
 | A read in flight when the stick is pulled, and a pull during a write that has reached the stick, are not shown: the case here asks after the pull, and what it had not synced had not reached the stick, whose volume the checker found clean |

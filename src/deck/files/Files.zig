@@ -259,6 +259,22 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             }
         }
 
+        /// Whether nothing of a volume is in hand: no op of it in flight, no file of it open.
+        /// A volume that is leaving may be let go of when this is so.
+        pub fn quiet(self: *const Self, volume: op.Volume) bool {
+            if (self.flying.in_volume[volume.index()] != 0) return false;
+            for (&self.file) |*entry| {
+                const of: op.Volume = switch (entry.held) {
+                    .free => continue,
+                    .opening => |held| held.volume,
+                    .open => |held| held.volume,
+                    .closing => |held| held.volume,
+                };
+                if (of == volume) return false;
+            }
+            return true;
+        }
+
         /// The soonest deadline among what is in flight, for the thread's wait.
         pub fn soonest(self: *const Self) ?u64 {
             return self.flying.soonest();
@@ -296,7 +312,12 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                             const facts = &self.facts[id.slot];
                             const is_directory = facts.mode & linux.S.IFMT == linux.S.IFDIR;
                             const is_file = facts.mode & linux.S.IFMT == linux.S.IFREG;
-                            const as_asked = if (o.access == .directory) is_directory else is_file;
+                            const is_device = facts.mode & linux.S.IFMT == linux.S.IFBLK;
+                            const as_asked = switch (o.access) {
+                                .read, .write_new => is_file,
+                                .directory => is_directory,
+                                .device => is_device,
+                            };
                             if (!as_asked) return try self.undo(id, flight, fd, .not_a_file);
                             held.* = .{ .open = .{ .volume = flight.volume, .fd = fd } };
                             const changed: u64 = @as(u64, @bitCast(facts.mtime.sec)) *% std.time.ns_per_s +% facts.mtime.nsec;
@@ -420,6 +441,7 @@ fn how(access: op.Access) *const os.uring.How {
         .read => &read_how,
         .write_new => &write_new_how,
         .directory => &directory_how,
+        .device => &read_how,
     };
 }
 

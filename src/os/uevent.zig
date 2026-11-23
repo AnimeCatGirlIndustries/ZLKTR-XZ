@@ -73,6 +73,41 @@ pub fn next(fd: i32, buf: *[max_message]u8) ?Event {
     }
 }
 
+/// Have the kernel say again that each device of a class was added: `class_dir` is the
+/// class's directory in /sys (`/sys/class/block`), and each device there is told `add`,
+/// which the kernel then says to every listener as it said it the first time. So what was
+/// there before a listener opened its socket is met the same way as what comes after. How
+/// many were told; null when the directory cannot be read.
+pub fn replay(class_dir: [*:0]const u8) ?u32 {
+    const dir = sys.open(class_dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse return null;
+    defer sys.close(dir);
+    var told: u32 = 0;
+    // the kernel's own records of a directory's entries: an inode and an offset of eight
+    // bytes each, the record's length in two, a type in one, then the name and its zero
+    var buf: [2048]u8 align(8) = undefined;
+    while (true) {
+        const got = linux.getdents64(dir, &buf, buf.len);
+        if (sys.failed(got) or got == 0) break;
+        var at: usize = 0;
+        while (at < got) {
+            const len = std.mem.readInt(u16, buf[at + 16 ..][0..2], native_endian);
+            const name = std.mem.sliceTo(buf[at + 19 .. at + len], 0);
+            at += len;
+            if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+            var path_buf: [300]u8 = undefined;
+            const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/uevent", .{name}, 0) catch continue;
+            const rc = linux.openat(dir, path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+            if (sys.failed(rc)) continue;
+            const fd: i32 = @intCast(rc);
+            if (sys.write(fd, "add") == .wrote) told += 1;
+            sys.close(fd);
+        }
+    }
+    return told;
+}
+
+const native_endian = @import("builtin").cpu.arch.endian();
+
 const testing = std.testing;
 
 test "a node's add and remove are read from the kernel's text" {

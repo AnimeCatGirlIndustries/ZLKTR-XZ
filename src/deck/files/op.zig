@@ -65,6 +65,9 @@ pub const Access = enum {
     write_new,
     /// A directory, held so that its names can be synced.
     directory,
+    /// A block device's node, read as the device's own bytes: how a drive's first sector
+    /// is asked for, under the directory the kernel keeps its nodes in.
+    device,
 };
 
 pub const Op = union(enum) {

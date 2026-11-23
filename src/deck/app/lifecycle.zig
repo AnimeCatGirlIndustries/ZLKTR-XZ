@@ -2,11 +2,14 @@
 //! supervisor on a period, and ends when it is told to stop. Its one wait is here: a ring
 //! over the descriptor its signals arrive on and a timer for the next beat.
 //!
-//! There are no threads yet, no audio and no display: what joins them moves in from xzii
-//! with them, and each takes its place between the start and the stop here.
+//! Its one thread beside this one is the disk thread, started before the first beat and
+//! stopped, its drives let go, before the program ends. There is no audio and no display
+//! yet: what joins them moves in with them, and each takes its place between the start and
+//! the stop here.
 const std = @import("std");
 const os = @import("os");
 const config = @import("../config.zig");
+const Disk = @import("../threads/Disk.zig");
 
 const linux = std.os.linux;
 const log = std.log.scoped(.deck);
@@ -21,9 +24,17 @@ pub const Exit = enum(u8) {
     stopped = 0,
     /// The kernel refused what every kernel of ours gives: the signals as a descriptor.
     internal = 1,
-    /// The ring the program waits in could not be set up, or its wait failed.
+    /// A ring the program waits in could not be set up, or its wait failed: this thread's,
+    /// or the disk thread's at its start, as in xzii.
     event_ring = 7,
 };
+
+/// How long the disk thread may take to be in place.
+const disk_in_place_ns = 5 * std.time.ns_per_s;
+
+/// What the program's threads share: placed once, here, and never moved.
+var shared: Disk.Shared = undefined;
+var disk: Disk = undefined;
 
 /// The signals that tell the program to stop: the supervisor's (TERM), and a terminal's
 /// (INT) when it is run by hand.
@@ -48,6 +59,26 @@ pub fn run() Exit {
         return .event_ring;
     };
     defer io.deinit();
+
+    // the disk thread: the first of the program's threads, and the last to be stopped
+    shared.init() catch |e| {
+        log.err("the disk thread's wake cannot be made ({t})", .{e});
+        return .event_ring;
+    };
+    defer shared.deinit();
+    disk.init(&shared);
+    disk.start() catch |e| {
+        log.err("the disk thread cannot be started ({t})", .{e});
+        return .event_ring;
+    };
+    defer disk.stop();
+    switch (disk.thread.awaitInPlace(disk_in_place_ns)) {
+        .in_place => {},
+        .ended, .late => {
+            log.err("the disk thread is not in place", .{});
+            return .event_ring;
+        },
+    }
 
     log.info("started: a beat every {d} ms", .{config.heartbeat.period_ms});
     const period: linux.kernel_timespec = .{ .sec = config.heartbeat.period_ms / 1000, .nsec = (config.heartbeat.period_ms % 1000) * std.time.ns_per_ms };

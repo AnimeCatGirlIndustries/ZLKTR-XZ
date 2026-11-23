@@ -234,4 +234,31 @@ pub const disk = struct {
 
     /// A choice: the helper's stack. It holds a path or two and the kernel's list of mounts.
     pub const helper_stack_bytes = 64 * 1024;
+
+    /// The disk thread's stack (xzii deck/config.zig, `stream.disk_stack_bytes`).
+    pub const stack_bytes = 256 * 1024;
+
+    /// A choice: how often the thread looks again at what is owed while something is: a
+    /// request the helper had no room for, a drive waiting for its files to be closed,
+    /// its stop. xzii's look at the playheads was as often (`stream.observe_ms`).
+    pub const tick_ms = 20;
+
+    /// How long the thread's stop may take to let its drives go: xzii gave a stick four
+    /// seconds, an estimate (its docs/components/deck/notes/stick-plan.md).
+    pub const stop_within_ms = 4000;
+};
+
+/// The files the disk thread has in hand (src/deck/files/, src/deck/threads/Disk.zig).
+pub const files = struct {
+    /// A choice: ops in flight at once, of every volume. A first value
+    /// (docs/components/deck/notes/files-plan.md, Its numbers).
+    pub const in_flight = 8;
+
+    /// A drive's ops in flight at once. A stick takes one request at a time (measured on
+    /// the unit, one stick: xzii docs/components/deck/spec/storage.md, Limits and budgets).
+    pub const drive_in_flight = 1;
+
+    /// A choice: files held open at once: a lane's each, a directory, a first sector's
+    /// node a socket.
+    pub const open = 8;
 };

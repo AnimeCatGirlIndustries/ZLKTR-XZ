@@ -3,5 +3,6 @@
 //! (tools/emu_test.zig, `stick`; the stick is zbuild/stick.zig's). One line a file.
 test {
     _ = @import("mounter_test.zig");
+    _ = @import("disk_test.zig");
     _ = @import("stick_test.zig");
 }

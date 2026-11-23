@@ -97,7 +97,7 @@ narrowed to its area and its case.
 | `src/deck/app/`, `src/deck/timing/`, `src/deck/config.zig`, any other pure part of `src/deck/` | `deck` |
 | `src/draw/` | `deck`: the drawing library, pure, a module of its own |
 | `src/deck/links/` | `deck`, `links`, `far` |
-| `src/deck/files/`, `src/deck/disk/` | `deck`, `drive` |
+| `src/deck/files/`, `src/deck/disk/`, `src/deck/threads/` | `deck`, `drive`, `supervisor`, `boot`, `root`: the disk thread, which the program starts, is made of them |
 | `src/probes/` | the areas of what a probe opens: `src/probes/links-chart/` is `links`, `far` |
 | `src/deck/display/` | `deck`, `display` |
 | `src/supervisor/` | `supervisor`, `boot`, `root` |

@@ -308,3 +308,20 @@ test "a volume that leaves: what was in flight on it is gone, nothing more is as
     const again = (try bench.open("f", .read)).opened;
     try testing.expectEqual(Done.ok, try bench.do(.{ .close = again.file }));
 }
+
+test "nothing of a volume is in hand until a file of it is open or an op in flight, and again when they are done; a file is not a device" {
+    var bench: Bench = undefined;
+    try bench.begin();
+    defer bench.end(&.{"f"});
+    try bench.put("f", "x");
+    try testing.expect(bench.all.quiet(drive));
+    const file = (try bench.open("f", .read)).opened.file;
+    try testing.expect(!bench.all.quiet(drive));
+    // another volume's quiet is its own
+    try testing.expect(bench.all.quiet(other));
+    try testing.expectEqual(Done.ok, try bench.do(.{ .close = file }));
+    try testing.expect(bench.all.quiet(drive));
+    // asked for as a block device's node, a file is not one, and nothing of it is held
+    try testing.expectEqual(Done{ .failed = .not_a_file }, try bench.open("f", .device));
+    try testing.expect(bench.all.quiet(drive));
+}
