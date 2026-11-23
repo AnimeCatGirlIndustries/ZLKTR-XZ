@@ -31,6 +31,8 @@ pub const arena = @import("arena/root.zig");
 pub const control = @import("control/root.zig");
 pub const files = @import("files/root.zig");
 pub const engine = @import("engine/root.zig");
+pub const codec = @import("codec/root.zig");
+pub const waveform = @import("waveform/root.zig");
 pub const disk = @import("disk/root.zig");
 pub const threads = @import("threads/root.zig");
 pub const audio = @import("audio/root.zig");
@@ -49,6 +51,8 @@ test {
     _ = control;
     _ = files;
     _ = engine;
+    _ = codec;
+    _ = waveform;
     _ = disk;
     _ = threads;
     _ = audio;
