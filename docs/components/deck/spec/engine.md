@@ -93,6 +93,14 @@ for it. The block plays on:
 its position moves by the walk, whatever was read. Whether a deck waits for its audio is
 the caller's, from `missing` and `starved`.
 
+### The loop
+
+A held loop is of the set: it has a frame and it ends no later than the set does. The deck
+makes no other: its state's `next` is the one place a loop is made (the deck thread's
+plan; agreed with its session, 2026-11-23). The block asserts it where it takes the loop,
+so a deck that handed another is a named stop and not a walk gone wrong. Below the block,
+the walk takes what is not a loop as none ([the sinc spec](sinc.md#terms)).
+
 ### The length of a set
 
 A set is taken to be no longer than the longest track its arena holds

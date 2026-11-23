@@ -36,10 +36,19 @@ pub const Step = i64;
 /// The step that plays a source as it was recorded: one frame for one.
 pub const unit: Step = 1 << 32;
 
-/// A held loop: the frames from `in` up to, not including, `out`.
+/// A held loop: the frames from `in` up to, not including, `out`. A loop is of its track:
+/// it has a frame, and it ends no later than the track does. What is handed as a loop and
+/// is not one (`of`) is no loop: a walk is made as with none held.
 pub const Loop = struct {
     in: u32,
     out: u32,
+
+    /// The loop a walk through a track of `frames` goes round: `loop`, when it is one of
+    /// that track's; none otherwise.
+    pub fn of(loop: ?Loop, frames: u32) ?Loop {
+        const l = loop orelse return null;
+        return if (l.out > l.in and l.out <= frames) l else null;
+    }
 
     fn low(self: Loop) u64 {
         return @as(u64, self.in) << 32;
@@ -67,10 +76,9 @@ pub const Loop = struct {
 
 /// Where a position that has reached a held loop's far end, the way it is moving, is
 /// played from: forwards, one at or past the loop's end is as far past its start; in
-/// reverse, one before its start is as far before its end. Any other position is itself.
-/// An empty loop wraps nothing.
-pub fn wrapped(at: u64, step: Step, loop: Loop) u64 {
-    if (loop.out <= loop.in) return at;
+/// reverse, one before its start is as far before its end, the place a walk rests at
+/// before its track's first frame among them. Any other position is itself.
+fn wrapped(at: u64, step: Step, loop: Loop) u64 {
     if (step > 0 and at != before_start and at >= loop.high()) return loop.past(at - loop.high());
     if (step < 0 and at == before_start) return loop.below(loop.low() + 1);
     if (step < 0 and at < loop.low()) return loop.below(loop.low() - at);
@@ -92,7 +100,7 @@ pub fn entered(at: Position, step: Step, loop: ?Loop, frames: u32) ?u64 {
         if (frames == 0) return null;
         from = @as(u64, frames - 1) << 32;
     }
-    if (loop) |l| from = wrapped(from, step, l);
+    if (Loop.of(loop, frames)) |l| from = wrapped(from, step, l);
     return if (from == before_start or from >> 32 >= frames) null else from;
 }
 
@@ -111,13 +119,21 @@ pub const Ramp = struct {
     carried: Step = 0,
     frames: Step,
 
+    /// The greatest step a line is made between, either way: 2^29 frames a frame, far past
+    /// any step a block is made at. A step beyond it is held to it, so that the line's
+    /// rise, at most twice it, is a number a step holds and every frame's step is the
+    /// formula's.
+    pub const greatest: Step = 1 << 61;
+
     pub fn of(from: Step, to: Step, frames: usize) Ramp {
         const n: Step = @intCast(@max(frames, 1));
-        const rise = to -| from;
-        return .{ .step = from, .by = @divTrunc(rise, n), .rest = @rem(rise, n), .frames = n };
+        const first = std.math.clamp(from, -greatest, greatest);
+        const rise = std.math.clamp(to, -greatest, greatest) - first;
+        return .{ .step = first, .by = @divTrunc(rise, n), .rest = @rem(rise, n), .frames = n };
     }
 
-    /// The step of the next output frame.
+    /// The step of the next output frame. Past the block's own frames the line goes on as
+    /// it was going, held to what a step holds.
     pub fn next(self: *Ramp) Step {
         const step = self.step;
         self.step +|= self.by;
@@ -156,7 +172,7 @@ pub const Walk = struct {
     /// a held loop's far end is played from inside it.
     pub fn begin(at: Position, step: Step, loop: ?Loop, frames: u32) Walk {
         const from = entered(at, step, loop, frames);
-        return .{ .at = from orelse at.fixed(), .loop = loop, .frames = frames, .ended = from == null };
+        return .{ .at = from orelse at.fixed(), .loop = Loop.of(loop, frames), .frames = frames, .ended = from == null };
     }
 
     /// On by one output frame, of `step`.
@@ -171,7 +187,7 @@ pub const Walk = struct {
         self.wrapped = false;
         if (self.ended or step == 0) return;
         const size = @abs(step);
-        const loop: ?Loop = if (self.loop) |l| (if (l.out > l.in) l else null) else null;
+        const loop = self.loop;
         if (step > 0) {
             // how far ahead the loop's end is, when it is ahead
             const ahead: ?u64 = if (loop) |l| (if (self.at < l.high()) l.high() - self.at else null) else null;
@@ -196,10 +212,10 @@ pub const Walk = struct {
         if (self.at >> 32 >= self.frames) self.end(step);
     }
 
-    /// The walk rests past the end it ran off: past the last frame going forwards (or
-    /// where a loop held past the track's end put it), before the first in reverse.
+    /// The walk rests past the end it ran off: past the last frame going forwards, before
+    /// the first in reverse.
     fn end(self: *Walk, step: Step) void {
-        self.at = if (step < 0 and self.at >> 32 < self.frames) before_start else @as(u64, self.frames) << 32;
+        self.at = if (step < 0) before_start else @as(u64, self.frames) << 32;
         self.ended = true;
     }
 };
@@ -235,9 +251,8 @@ test "a position past a held loop's far end is played from inside it" {
     // a position the loop's far end is still ahead of is itself, whichever side of the loop it is
     try testing.expectEqual(place(50, 0), wrapped(place(50, 0), unit, loop));
     try testing.expectEqual(place(200, 0), wrapped(place(200, 0), -unit, loop));
-    // standing still wraps nothing, and neither does an empty loop
+    // standing still wraps nothing
     try testing.expectEqual(place(200, 0), wrapped(place(200, 0), 0, loop));
-    try testing.expectEqual(place(200, 0), wrapped(place(200, 0), unit, .{ .in = 5, .out = 5 }));
 }
 
 test "a walk goes a step a frame, round a held loop, and ends at either end of the track" {
@@ -324,11 +339,37 @@ test "a walk at rest past an end makes nothing further off, and begins on the ne
     const loop: Loop = .{ .in = 4, .out = 8 };
     try testing.expectEqual(@as(?u64, place(7, std.math.maxInt(u32))), entered(Position.before_start, -unit, loop, 14));
     try testing.expectEqual(@as(?u64, place(6, 0)), entered(end, unit, loop, 14));
-    // a loop held past the track's end: the wrap lands past the end, and the walk rests there
-    w = Walk.begin(.{ .frame = 10 }, -unit, .{ .in = 10, .out = 20 }, 14);
+}
+
+test "a loop is of its track: one with no frame, or that ends past the track's end, is no loop, and the walk is made as with none" {
+    try testing.expectEqual(@as(?Loop, .{ .in = 4, .out = 14 }), Loop.of(.{ .in = 4, .out = 14 }, 14));
+    try testing.expectEqual(@as(?Loop, null), Loop.of(.{ .in = 4, .out = 15 }, 14));
+    try testing.expectEqual(@as(?Loop, null), Loop.of(.{ .in = 5, .out = 5 }, 14));
+    try testing.expectEqual(@as(?Loop, null), Loop.of(.{ .in = 9, .out = 3 }, 14));
+    try testing.expectEqual(@as(?Loop, null), Loop.of(null, 14));
+    // a walk back from the start of what would be a loop past the track's end goes on back: nothing is gone round
+    var w = Walk.begin(.{ .frame = 10 }, -unit, .{ .in = 10, .out = 20 }, 14);
+    w.advance(-unit);
+    try testing.expect(!w.ended and !w.wrapped);
+    try testing.expectEqual(place(9, 0), w.at);
+    // found in review: a walk begun before such a loop heading back ended with its position left inside the track.
+    // With no loop there, it walks back and rests before the first frame, as any walk does
+    try testing.expectEqual(@as(?u64, place(0, 0)), entered(.{ .frame = 0 }, -unit, .{ .in = 1, .out = 2 }, 1));
+    w = Walk.begin(.{ .frame = 0 }, -unit, .{ .in = 1, .out = 2 }, 1);
     w.advance(-unit);
     try testing.expect(w.ended);
-    try testing.expectEqual(place(14, 0), w.at);
+    try testing.expectEqual(Position.before_start.fixed(), w.at);
+    // an empty loop wraps nothing
+    try testing.expectEqual(@as(?u64, place(200, 0)), entered(.{ .frame = 200 }, unit, .{ .in = 5, .out = 5 }, 1000));
+}
+
+test "a step past what a line is made between is held there, and the line is the formula of what it was held to" {
+    // found in review: a rise too great for a step was cut short and the line was then not the formula
+    var line = Ramp.of(std.math.minInt(Step), 0, 1);
+    try testing.expectEqual(-Ramp.greatest, line.next());
+    try testing.expectEqual(@as(Step, 0), line.next());
+    line = Ramp.of(std.math.minInt(Step), std.math.maxInt(Step), 4);
+    try testing.expectEqual([5]Step{ -Ramp.greatest, -Ramp.greatest / 2, 0, Ramp.greatest / 2, Ramp.greatest }, .{ line.next(), line.next(), line.next(), line.next(), line.next() });
 }
 
 test "a loop that ends at the top of 32 bits of frames wraps there, and the track does not end" {

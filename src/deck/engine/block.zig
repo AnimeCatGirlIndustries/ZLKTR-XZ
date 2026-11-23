@@ -97,9 +97,13 @@ fn begins(at: Position, from: Step, to: Step) Position {
 /// line from `from`, the step the deck's last block ended at, to `to`, the step this one
 /// ends at. The same step twice is a step that does not move: a deck at a steady speed,
 /// and the first block after a cue, a jump, a load or a start, which begin at their speed
-/// with no line up to it. `muted` has a bit a stem, by its place in the set: a muted stem
+/// with no line up to it. A loop is of the set (it ends no later than the set does):
+/// the deck makes no other, and one that is not is no loop here. `muted` has a bit a stem, by its place in the set: a muted stem
 /// adds nothing and is not read; its audio and its place are kept.
 pub fn make(comptime A: type, arena: *A, out: *[block_frames][2]f32, stems: []const Stem, muted: u8, at: Position, from: Step, to: Step, loop: ?Loop, frames: u32) Made {
+    // the deck's promise of a loop: a defect of its state if it is broken, said here and
+    // not walked round
+    if (loop) |l| std.debug.assert(l.in < l.out and l.out <= frames);
     // a set is no longer than the longest track the arena holds: a run never asks past it
     const longest = @as(u64, A.max_track_pages) * read.pageFrames(A);
     const track: u32 = @intCast(@min(frames, longest));
