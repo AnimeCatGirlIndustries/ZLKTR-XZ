@@ -75,6 +75,32 @@ pub const deck = struct {
     pub const still_below = 1024;
 };
 
+/// The control surface as the controller reads it (src/deck/control/).
+pub const control = struct {
+    /// One TEMPO slider's readings: at its bottom stop, at rest in its centre, at its top
+    /// stop. A slider's reading is larger towards the top (src/deck/links/control_map.zig).
+    pub const Slider = struct { bottom: u16, centre: u16, top: u16 };
+
+    /// Each deck's slider, the left then the right. xzii's (deck/board.zig:114), measured
+    /// on one unit: the extremes seen in two sweeps of each that the owner confirmed, and
+    /// the middle of the readings taken at rest in the centre (left 8,062 to 8,199; right
+    /// 7,644 and 7,711). Another unit's will differ; the sitting's take of each slider
+    /// (docs/components/deck/notes/controls-plan.md) reads this unit's again.
+    pub const sliders = [_]Slider{
+        .{ .bottom = 17, .centre = 8130, .top = 16354 },
+        .{ .bottom = 15, .centre = 7678, .top = 16337 },
+    };
+
+    /// A choice: readings either side of a slider's centre that are all the track's own
+    /// speed. The slider's detent, wide enough for the spread its readings have at rest
+    /// (the left's ran over 137). xzii's (deck/config.zig:412, `tempo_hold`).
+    pub const tempo_hold = 96;
+
+    /// A choice: how far a slider moves a deck's speed each side, in parts a million: a
+    /// tenth. xzii's (deck/config.zig:413, `tempo_range`), the stock unit's middle setting.
+    pub const tempo_range_ppm = 100_000;
+};
+
 /// The deck's audio out.
 pub const audio = struct {
     /// A choice: the frames of a block, which is what a deck makes and writes at a time:
