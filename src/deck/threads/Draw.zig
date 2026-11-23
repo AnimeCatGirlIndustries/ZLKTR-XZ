@@ -203,6 +203,8 @@ fn run(self: *Draw, thread: *Thread) !void {
 /// once, and the screen built from what was last read whole; the frame's waveforms, by the
 /// deck's number, into `waves`.
 fn frame(self: *Draw, list: *scene.decks.List, waves: *[scene.decks.sources]draw.wave.Source) void {
+    // each deck is drawn where it will be heard when its playhead's row is lit
+    const lit_ns = self.display.litNs(@intCast(scene.decks.playhead_y)) orelse os.sys.monotonicNs();
     var decks: [board.decks]scene.decks.Deck = undefined;
     for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, self.decks) |which, *shown, *report, *said, deck| {
         var read_report: engine.Report = undefined;
@@ -218,7 +220,7 @@ fn frame(self: *Draw, list: *scene.decks.List, waves: *[scene.decks.sources]draw
         waves[scene.decks.overviewSource(which)] = .{ .whole = .{ .filled = overview.filled, .columns = &overview.columns } };
         const rows = self.detailOf(which);
         waves[scene.decks.scrollSource(which)] = .{ .window = .{ .first = rows.first, .columns = &rows.columns, .made = &rows.made.masks } };
-        shown.* = if (report.*) |*r| scene.decks.of(r, said, overview.of, rows.of) else .{};
+        shown.* = if (report.*) |*r| scene.decks.of(r, said, overview.of, rows.of, lit_ns) else .{};
     }
     scene.decks.build(list, &decks);
     self.dropped +%= list.dropped;
