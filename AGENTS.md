@@ -46,6 +46,20 @@ never reads as the whole set. A failure prints the command that runs it again al
 its area and, when it can, the case: run that, not the whole set, while fixing it.
 `-Dtest-filter=TEXT` narrows to the cases whose names hold TEXT.
 
+A test binary has a budget, the seconds it may take on the emulator, stated in its spec: the
+tests' init ends one still running at its budget (`timeout=`), which is a failure of that
+binary, and runs the next. Set a budget to a few times what the binary takes there, and
+make a test cheaper before raising one: every second is a second of a place of the lease.
+
+A failure on the emulator is one of two kinds, and the runner says which. A finding (a
+binary's status, signal or timeout, a line never said, a panic, a reset) is ours and is
+never tried again: a test that fails one time in ten is a broken test. A machine that was
+not there to test (the emulator did not start it, a far end or the monitor could not be
+reached, it ended before its first program) ran nothing of ours: the start is made once
+more, the pass line says so, the fallen start's directory is kept, and a line is added to
+`<projects>/.run/zlktr-xz/fell-over.log`. Twice running is status 69. Several in a day are a
+finding about the emulator or the host, for the coordinator to take to their owners.
+
 ### What a change needs before it is merged
 
 What changed decides it. Nobody runs the emulator for a change that is pure, and nobody
@@ -74,7 +88,7 @@ narrowed to its area and its case.
 | `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`) |
 | `tools/emu_test.zig`, `tools/initramfs.zig`, `tests/emulator/`, `zbuild/`, `build.zig`, `kernel.lock` | all |
 
-A new test binary is a spec in `zbuild/tests.zig` and states its area; a new directory of
+A new test binary is a spec in `zbuild/tests.zig` and states its area and its budget; a new directory of
 the tree gets a row here in the change that adds it.
 
 The lease has two places and other projects use them, sometimes for hours. A start that
