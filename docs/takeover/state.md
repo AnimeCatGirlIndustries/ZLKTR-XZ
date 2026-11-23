@@ -17,6 +17,27 @@ is on `main` or named here; nothing lives only in a conversation.
 | Drawing, the scene, the display, the screen's half of the controller | [ui-plan.md](../components/deck/notes/ui-plan.md) |
 | What stayed in xzii and what brings it back | `src/deck/timing/NOT-MOVED.md`, `src/deck/links/NOT-MOVED.md` |
 
+## The goal (Colin, 2026-11-23)
+
+"I want to load file from a drive, load into a deck, press play sound comes out with temp adj
+changing the pitch. UI can be extremely limited. Track, and stretch goal of wave form,
+scroll. Play again pauses. If we get this, we have this basics." The image is packaged as a
+FIT with that application and booted on the unit.
+
+| On its line | Holder | Where it is |
+|---|---|---|
+| A stick found and mounted, one audio file read into the arena, a lane published as ready | Filesystem session | the drive's life (pure) merged; next the kernel's events and the mount, then the loader |
+| The deck thread, audio out, the deck's state, play and pause, the tempo to a step | Deck thread session | plan merged; code begun on Colin's goal: DS1, DS2, the runner's sound far end (DS3) |
+| The block and the resampler | Sinc session | built; an independent review of the moving step is running |
+| The controls thread: the slider to a tempo, PLAY, LOAD, the outputs brought up | Prototype plan's session, given by the coordinator unless Colin says otherwise | note first |
+| The arena's memory reserved and locked, the start and stop across the threads | nobody yet; the prototype plan's session after the controls | |
+| The screen: a track's name first; the waveform and its scroll the stretch | UI session | `src/draw/` begun (U1); glyphs, the display's driver, the smallest scene next |
+| The image | coordinator, xzii-services | a root is published at each step of the program; the FIT is packaged and booted on the emulator by xzii-services; the unit on Colin's word |
+
+Not known, and on the line: PLAY and LOAD have no charted bytes (the map has the two TEMPO
+sliders and the browse encoder's turn). Proposed: a sitting under our own program, which
+reads the control surface's links already, with Colin pressing each.
+
 ## What is on main and works
 
 `zig build fmt`, `zig build`, `zig build test` and the whole `zig build test-deck` (four
@@ -110,7 +131,9 @@ names has all of it.
 
 Colin's priority (2026-11-22, relayed by the kernel's session): a new zlktr FIT image,
 booted, with the application's lifecycle in place and no graphics. The root published is
-`f798abe8…` (from `f84c2cf`, 1,515,784 bytes), under `/Volumes/PMD/build/root/<sha256>/`.
+`47021ecc…` (from `4fd74b4`, 1,515,451 bytes; the program is still its lifecycle only), under
+`/Volumes/PMD/build/root/<sha256>/`; xzii-services is asked to package it with kernel
+`9f68b230`. Before it, `f798abe8…` (from `f84c2cf`):
 The unit (Colin, 2026-11-23, relayed by core's 9P session: "the unit is available any time
 and may be used") is still used one session at a time through xzii-services' lease, and a
 run of ours through the coordinator. xzii-services packaged the root with kernel `a24a39f1` as `zlktr-utility-emu-919ca6d1bbc9`, which
