@@ -229,7 +229,7 @@ convert once on load."
 | What a page reads | for a page of N frames from a file at rate R: the source frames under it, N x R / 44,100, and the kernel's reach either side, 16 x max(1, R / 44,100): 18 frames at 48,000, 35 at 96,000 |
 | Where a page starts | its first frame's place in the source is worked from the page's index and the two rates by whole-number division, never by a running sum, so pages made apart meet exactly |
 | A deck at a speed of exactly 1 | copies frames, whatever the file's rate was: the filter runs once, at the load, and not again |
-| Points and grids | a stored position is in the file's own frames (zlktr-core's units). The loader turns it into a cache frame (times 44,100 over R, to the nearest frame: under 12 us), and a point set on the deck goes back the other way. Stream C's and core's to settle; named here, not decided |
+| Points and grids | settled with zlktr-core (2026-11-22, on its main): what is stored and sent is always in the file's own frames. The loader turns a position into a cache frame with `units.framesAt(frames, from_hz, to_hz)`, exact and to the nearest frame, and a point set on the deck goes back by the same call; from a file at or above 44,100 Hz a cache frame goes to the file's and comes back to the same frame. A grid's tempo goes by `units.beatFramesAt`. The loader uses those two and does no arithmetic of its own. No rate below 44,100 is built for, since none is proposed to load |
 | What it costs | the disk thread's, not a block's: for a second of 48,000 Hz stereo, 44,100 frames of 35 taps on two channels, 3.1 million multiply-adds. Not measured |
 
 ### What part B needs decided
