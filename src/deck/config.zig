@@ -285,3 +285,38 @@ pub const files = struct {
     /// node a socket.
     pub const open = 8;
 };
+
+/// The loader: a track read from a drive into the arena (src/deck/disk/Loader.zig).
+pub const load = struct {
+    /// Bytes of a file read at once for one page of the arena: the file's frames a page
+    /// needs. The most is a page of a 24-bit file at 96,000 Hz with the conversion's
+    /// reach, 8,985 frames of 6 bytes: 54 kB (the arena's `convert.needs`). Under a
+    /// stick's 120 kB a request (measured on the unit, one stick: xzii's storage spec).
+    pub const chunk_bytes = 64 * 1024;
+
+    /// A choice: bytes of a file's start a header's window holds, in how many reads, and
+    /// how many bytes a read of it asks for at the least.
+    pub const window_bytes = 32 * 1024;
+    pub const window_reads = 8;
+    pub const window_read = 4 * 1024;
+
+    /// A choice: how many files of a drive's root are tried, in the order of their names,
+    /// before a load is refused.
+    pub const candidates = 16;
+
+    /// A choice: pages resident from a track's start before it is said to be ready: two
+    /// seconds, which was xzii's window at a point (its `stream.point_frames`).
+    pub const ready_pages = 22;
+
+    /// A choice: pages kept behind a playhead when a track is longer than its lane may
+    /// hold: four seconds, xzii's reach of a backspin (`stream.behind_frames`).
+    pub const behind_pages = 43;
+
+    /// A choice: reads of one page that may fail one after another before the lane's
+    /// drive is taken for lost.
+    pub const read_tries = 3;
+
+    /// A read's deadline on a drive: over the longest a stick was seen to stall after a
+    /// write (5.9 s; xzii's storage spec). A first value.
+    pub const read_within_ms = 10_000;
+};

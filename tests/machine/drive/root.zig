@@ -4,5 +4,6 @@
 test {
     _ = @import("mounter_test.zig");
     _ = @import("disk_test.zig");
+    _ = @import("load_test.zig");
     _ = @import("stick_test.zig");
 }

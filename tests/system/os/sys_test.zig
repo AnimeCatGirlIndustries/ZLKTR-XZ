@@ -24,6 +24,19 @@ test "a shared mapping is the descriptor's bytes" {
     try testing.expectEqual(@as(u8, 0), bytes[4095]);
 }
 
+test "memory of the program's own is zeros until it is written, and holds what is written; a size no address space holds is refused" {
+    // more than the test's machine would give if every page of it were had at once
+    const size = 512 * 1024 * 1024;
+    const memory = sys.mapAnonymous(size).?;
+    try testing.expectEqual(@as(usize, size), memory.len);
+    try testing.expectEqual(@as(u8, 0), memory[0]);
+    try testing.expectEqual(@as(u8, 0), memory[size - 1]);
+    memory[size - 1] = 0xA5;
+    try testing.expectEqual(@as(u8, 0xA5), memory[size - 1]);
+    try testing.expectEqual(@as(u8, 0), memory[size - 4097]);
+    try testing.expectEqual(@as(?[]u8, null), sys.mapAnonymous(std.math.maxInt(usize) & ~@as(usize, 4095)));
+}
+
 test "the monotonic clock does not go back" {
     const a = sys.monotonicNs();
     const b = sys.monotonicNs();

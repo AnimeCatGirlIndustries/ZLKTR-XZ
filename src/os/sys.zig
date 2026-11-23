@@ -115,6 +115,14 @@ pub fn taken(fd: i32) u64 {
     return if (failed(rc)) 0 else count;
 }
 
+/// Memory of the program's own, `size` bytes of zeros, not yet any page of it: a page is
+/// had when it is first written. Null when the kernel refuses. It is the program's to its
+/// end, which gives it back: nothing here unmaps, since what is asked for is asked once.
+pub fn mapAnonymous(size: usize) ?[]u8 {
+    const rc = linux.mmap(null, size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0);
+    return if (failed(rc)) null else @as([*]u8, @ptrFromInt(rc))[0..size];
+}
+
 /// CLOCK_MONOTONIC in nanoseconds. It cannot fail on our kernel: on 32-bit ARM the standard
 /// library makes the 32-bit-time call, and the kernel is built with `COMPAT_32BIT_TIME` for
 /// it (xz-linux's kernel spec, What user space runs on). A kernel without it is not one this

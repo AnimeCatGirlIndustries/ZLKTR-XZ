@@ -1,0 +1,39 @@
+//! The disk thread's files: who asks an op, which volume is which, and the one `Files` the
+//! thread has. In a file of its own because the thread and the loader both ask ops.
+const std = @import("std");
+const board = @import("board");
+const config = @import("../config.zig");
+const files = @import("../files/root.zig");
+
+const Socket = board.usb.Socket;
+const sockets = board.usb.sockets;
+
+/// Who asked an op of `files`: a result is routed by it.
+pub const Who = union(enum) {
+    /// The read of a block device's first sector, for this socket.
+    check: Socket,
+    /// An op of a lane's load. `epoch` is the lane's count of loads and unloads when it
+    /// was asked: a result for a lane since unloaded is known for one.
+    lane: struct { lane: u8, epoch: u16, what: What },
+    /// A file let go of: its result changes nothing.
+    closed,
+
+    pub const What = enum { open, header, page };
+};
+
+pub const Files = files.Files(Who, .{ .flights = config.files.in_flight, .volumes = sockets + 1, .open = config.files.open });
+
+/// A socket's drive as `files` knows it.
+pub fn volumeOf(socket: Socket) files.Volume {
+    return .of(@backingInt(socket));
+}
+
+/// The directory the kernel keeps its devices' nodes in, as a volume of its own: a first
+/// sector is asked for as any file's bytes are.
+pub const nodes: files.Volume = .of(sockets);
+
+test "a socket's drive and the nodes' directory are each a volume of their own" {
+    try std.testing.expectEqual(@as(usize, 0), volumeOf(.port_1).index());
+    try std.testing.expectEqual(@as(usize, 1), volumeOf(.port_2).index());
+    try std.testing.expectEqual(@as(usize, sockets), nodes.index());
+}
