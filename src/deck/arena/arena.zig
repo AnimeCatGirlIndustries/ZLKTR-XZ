@@ -38,11 +38,14 @@
 //! THE READ, and the order that makes it sound: zlktr-core's docs/spec/realtime.md, "A
 //! table that names what a generation guards". The writer closes a page, writes it, opens
 //! it, then sets the lane's entry; taking it back, it clears the entry first, then closes
-//! the page. A reader loads the entry, begins on the page's generation, copies, ends, and
-//! loads the entry again. The generation unchanged says the page did not change under the
-//! copy; the entry still naming the page says those contents are this lane's page of its
-//! track. Neither check carries the other. The fences are core's (`rt.Generation`); none is
-//! written here.
+//! the page. A reader loads the entry, begins on the page's generation, copies, loads the
+//! entry again, and ends on the generation. The generation unchanged says the page did
+//! not change under the copy; the entry naming the page at a moment inside that interval
+//! says the contents are this lane's page of its track. Neither check carries the other,
+//! and the second look at the entry must come before the end, not after: a page given to
+//! another track and back between an end and a later look would pass both (found by an
+//! independent review, 2026-11-22). The fences and the order are core's (`rt.Generation`,
+//! `endNamed`); none is written here.
 //!
 //! What the disk thread's calls cost. Finding a page to give up and unloading a lane walk
 //! that lane's own table from its ends and look at nothing else of the arena: there is no
@@ -67,10 +70,16 @@ pub const Class = enum(u1) { spare, guaranteed };
 /// A page of the arena, by its place in it.
 pub const Page = u32;
 
+/// One load of a lane: the lane, and how many times it had been unloaded when the track
+/// was loaded. What the disk thread gives a deck with a track, and what the deck reads
+/// by: after the lane is unloaded no read by this handle is given anything, whatever the
+/// lane holds next. 32 bits. The count wraps after 2^24 unloads of one lane.
+pub const Loaded = packed struct(u32) { lane: u8, load: u24 };
+
 /// A page being filled, as the disk thread holds it from `take` to `publish` or `abandon`:
 /// which page of the arena, for which page of which lane's track, and which load of that
 /// lane. A lane's unloading makes every ticket for it stale.
-pub const Ticket = struct { page: Page, lane: u8, track_page: u32, load: u32 };
+pub const Ticket = struct { page: Page, lane: u8, track_page: u32, load: u24 };
 
 pub fn Arena(comptime shape: Shape) type {
     return struct {
@@ -115,12 +124,12 @@ pub fn Arena(comptime shape: Shape) type {
             /// when it has held none since it was last unloaded.
             first: u32 = std.math.maxInt(u32),
             last: u32 = 0,
-            /// While the lane has a spare page, every spare page is between these, both
-            /// included. They may lie outside the spare pages, never inside them.
+            /// While the lane has a resident spare page, every resident spare page is
+            /// between these, both included. They may lie outside those pages, never
+            /// inside them. A spare page being filled is outside this account until it is
+            /// published.
             spare_low: u32 = 0,
             spare_high: u32 = 0,
-            /// How many times the lane has been unloaded: which load a ticket is of.
-            load: u32 = 0,
         };
 
         /// For each lane, which page of the arena holds each page of its track. Written by
@@ -129,6 +138,9 @@ pub fn Arena(comptime shape: Shape) type {
         /// Each page's generation: readable while the page is resident, and moved every
         /// time the page is given new contents.
         generation: [pages]rt.Generation,
+        /// How many times each lane has been unloaded: which load of it is the present
+        /// one. Written by the disk thread as an unload begins, read by both.
+        loads: [lanes]std.atomic.Value(u32),
         // from here on, the disk thread's alone
         /// For each lane, the pages of its track it holds as guaranteed.
         guaranteed: [lanes]std.bit_set.Static(max_track_pages),
@@ -138,10 +150,10 @@ pub fn Arena(comptime shape: Shape) type {
         free_len: u32,
         /// The pages being filled.
         fills: [shape.filling]?Ticket,
-        /// Tickets given back after their lane was unloaded: fills that came to nothing.
+        /// Tickets given back after their lane was unloaded: fills that came to nothing. It wraps.
         stale: u32,
         /// Entries of lanes' tables looked at while finding a page to give up or unloading
-        /// a lane: what those walks cost.
+        /// a lane: what those walks cost. It wraps.
         walked: u32,
         /// The pages' memory: `pages` times `page_bytes`, the program's to reserve and lock.
         memory: []u8,
@@ -152,6 +164,7 @@ pub fn Arena(comptime shape: Shape) type {
             std.debug.assert(memory.len == memory_bytes);
             for (&self.map) |*table| @memset(table, .init(Entry.none));
             @memset(&self.generation, .{});
+            @memset(&self.loads, .init(0));
             @memset(&self.guaranteed, .empty);
             @memset(&self.lane, .{});
             for (&self.free, 0..) |*slot, i| slot.* = @intCast(pages - 1 - i);
@@ -204,7 +217,8 @@ pub fn Arena(comptime shape: Shape) type {
             /// guaranteed, it is guaranteed now.
             filling,
             /// Asked for as spare, and none is to be had: no page is free and nobody
-            /// holds more beyond its share than the lane would.
+            /// holds more beyond its share than the lane would, or the only pages that
+            /// could give way are themselves being filled.
             none,
             /// Not now: as many pages are being filled as may be, or the only pages that
             /// could give way are themselves being filled. The next `publish` or `abandon`
@@ -246,12 +260,12 @@ pub fn Arena(comptime shape: Shape) type {
                     self.guaranteed[l].set(track_page);
                     me.guaranteed += 1;
                 },
-                .spare => countSpare(me, track_page),
+                .spare => me.spare += 1,
             }
             // closed before it is written: a page that left a lane is closed already, one
             // never used since the start is closed here
             self.generation[got].close();
-            const ticket: Ticket = .{ .page = got, .lane = l, .track_page = track_page, .load = me.load };
+            const ticket: Ticket = .{ .page = got, .lane = l, .track_page = track_page, .load = self.loaded(l).load };
             slot.* = ticket;
             return .{ .fresh = ticket };
         }
@@ -278,6 +292,8 @@ pub fn Arena(comptime shape: Shape) type {
             // finished contents
             self.generation[ticket.page].open();
             self.map[ticket.lane][ticket.track_page].store(Entry.of(ticket.page), .release);
+            // still counted among the fills: the lane's other resident spare pages
+            if (!self.guaranteed[ticket.lane].isSet(ticket.track_page)) self.residentSpareAt(ticket.lane, ticket.track_page);
             me.first = @min(me.first, ticket.track_page);
             me.last = @max(me.last, ticket.track_page);
             fill.* = null;
@@ -300,9 +316,12 @@ pub fn Arena(comptime shape: Shape) type {
             std.debug.assert(l < lanes and track_page < max_track_pages);
             if (!self.guaranteed[l].isSet(track_page)) return;
             const me = &self.lane[l];
+            // a resident page joins the lane's resident spare; one being filled does when
+            // it is published
+            if (self.lookup(l, track_page) != null) self.residentSpareAt(l, track_page);
             self.guaranteed[l].unset(track_page);
             me.guaranteed -= 1;
-            countSpare(me, track_page);
+            me.spare += 1;
         }
 
         /// The lane's track is unloaded: every page it held is free, those being filled
@@ -310,10 +329,14 @@ pub fn Arena(comptime shape: Shape) type {
         pub fn release(self: *Self, l: u8) void {
             std.debug.assert(l < lanes);
             const me = &self.lane[l];
+            // the load ends before anything of it is taken back: a deck that finds its
+            // load still the present one after a read knows nothing was taken back under
+            // it; and the next load's tickets and handles are told from this one's
+            self.loads[l].store(@as(u24, self.loaded(l).load +% 1), .release);
             if (me.first <= me.last) {
                 var track_page = me.first;
                 while (true) : (track_page += 1) {
-                    self.walked += 1;
+                    self.walked +%= 1;
                     if (self.lookup(l, track_page)) |page| self.takeBack(l, track_page, page);
                     if (track_page == me.last) break;
                 }
@@ -325,8 +348,20 @@ pub fn Arena(comptime shape: Shape) type {
                 fill.* = null;
             }
             self.guaranteed[l] = .empty;
-            // the next load's tickets are told from this one's
-            me.* = .{ .load = me.load +% 1 };
+            me.* = .{};
+        }
+
+        /// The present load of a lane: what the disk thread gives a deck with the track it
+        /// has loaded there.
+        pub fn loaded(self: *const Self, l: u8) Loaded {
+            std.debug.assert(l < lanes);
+            return .{ .lane = l, .load = @intCast(self.loads[l].load(.acquire)) };
+        }
+
+        /// Whether a load is still its lane's present one: false from the moment the lane
+        /// begins to be unloaded. A deck's, around its reads.
+        pub fn isLoaded(self: *const Self, of: Loaded) bool {
+            return self.loads[of.lane].load(.acquire) == of.load;
         }
 
         /// The page of the arena that holds a page of a lane's track, when it is resident.
@@ -379,7 +414,9 @@ pub fn Arena(comptime shape: Shape) type {
             return count;
         }
 
-        // A deck thread's read of one page.
+        // A deck thread's read of one page: the lane's entry, the page's generation, the
+        // copy, the entry again, the generation again. `begin` is the first two, `end` the
+        // last two; `beginOn` is the second alone, so that a test can come between any two.
 
         /// A read of one page, begun.
         pub const Reading = struct { page: Page, at: u32 };
@@ -387,23 +424,30 @@ pub fn Arena(comptime shape: Shape) type {
         /// Begin to read a page of a lane's track: null when the lane holds none, or the
         /// page it names is not readable. One attempt.
         pub fn begin(self: *const Self, l: u8, track_page: u32) ?Reading {
-            const page = self.lookup(l, track_page) orelse return null;
+            return self.beginOn(self.lookup(l, track_page) orelse return null);
+        }
+
+        /// Begin on a page a lane's entry named: null when the page is not readable.
+        pub fn beginOn(self: *const Self, page: Page) ?Reading {
             const at = self.generation[page].begin() orelse return null;
             return .{ .page = page, .at = at };
         }
 
-        /// The page a read has begun on. What is copied from it is only known to be the
-        /// page's contents when `end` says so: nothing is decided from it before.
-        pub fn contents(self: *const Self, reading: Reading) []const u8 {
+        /// The page a read has begun on. Its bytes may change beneath the reader, so they
+        /// are read as volatile: each load is made, once, where it is written. What is
+        /// copied is only known to be the page's contents when `end` says so: nothing is
+        /// decided from it before.
+        pub fn contents(self: *const Self, reading: Reading) []const volatile u8 {
             return self.memory[@as(usize, reading.page) * page_bytes ..][0..page_bytes];
         }
 
         /// End a read: true when what was copied since `begin` is the finished contents of
         /// that page of the lane's track. False, with the copy not to be used, when the
-        /// page was given new contents or to something else meanwhile.
+        /// page was given new contents or to something else meanwhile. The second look at
+        /// the lane's entry is taken before the generation's end, as core's `endNamed` has
+        /// it: an argument is worked out before the call.
         pub fn end(self: *Self, l: u8, track_page: u32, reading: Reading) bool {
-            if (!self.generation[reading.page].end(reading.at)) return false;
-            return self.lookup(l, track_page) == reading.page;
+            return self.generation[reading.page].endNamed(reading.at, self.lookup(l, track_page) == reading.page);
         }
 
         // What follows is private to the disk thread's calls.
@@ -428,7 +472,7 @@ pub fn Arena(comptime shape: Shape) type {
         }
 
         fn wasStale(self: *Self) Given {
-            self.stale += 1;
+            self.stale +%= 1;
             return .stale;
         }
 
@@ -453,16 +497,17 @@ pub fn Arena(comptime shape: Shape) type {
             self.free_len += 1;
         }
 
-        /// One more spare page for a lane, at `track_page`.
-        fn countSpare(me: *Lane, track_page: u32) void {
-            if (me.spare == 0) {
+        /// A page of a lane's track is about to be one of its resident spare pages: the
+        /// bounds take it in. Called while the page is not yet counted among them.
+        fn residentSpareAt(self: *Self, l: u8, track_page: u32) void {
+            const me = &self.lane[l];
+            if (self.residentSpare(l) == 0) {
                 me.spare_low = track_page;
                 me.spare_high = track_page;
             } else {
                 me.spare_low = @min(me.spare_low, track_page);
                 me.spare_high = @max(me.spare_high, track_page);
             }
-            me.spare += 1;
         }
 
         /// One page fewer for a lane, at `track_page`, in whichever class it held it.
@@ -521,9 +566,9 @@ pub fn Arena(comptime shape: Shape) type {
             // The furthest of a lane's resident spare pages from its playhead is its lowest
             // or its highest. The bounds are brought in to them: the lane has one and every
             // one is between the bounds, so both walks end on one.
-            while (!self.isSpare(v, x.spare_low)) : (x.spare_low += 1) self.walked += 1;
-            while (!self.isSpare(v, x.spare_high)) : (x.spare_high -= 1) self.walked += 1;
-            self.walked += 2;
+            while (!self.isSpare(v, x.spare_low)) : (x.spare_low += 1) self.walked +%= 1;
+            while (!self.isSpare(v, x.spare_high)) : (x.spare_high -= 1) self.walked +%= 1;
+            self.walked +%= 2;
             const below = distance(x.spare_low, x.playhead);
             const above = distance(x.spare_high, x.playhead);
             const track_page = if (above > below) x.spare_high else x.spare_low;
@@ -572,7 +617,7 @@ fn load(a: *Small, l: u8, track_page: u32, class: Class, value: u8) !Page {
 fn read(a: *Small, l: u8, track_page: u32) ?u8 {
     const reading = a.begin(l, track_page) orelse return null;
     var copy: [Small.page_bytes]u8 = undefined;
-    @memcpy(&copy, a.contents(reading));
+    for (&copy, a.contents(reading)) |*c, b| c.* = b;
     if (!a.end(l, track_page, reading)) return null;
     for (copy) |b| std.debug.assert(b == copy[0]);
     return copy[0];
@@ -612,7 +657,7 @@ fn expectConsistent(a: *const Small) !void {
             // a page being filled is not readable, is of this load of its lane, and is
             // not also resident
             try testing.expectEqual(@as(?u32, null), a.generation[ticket.page].begin());
-            try testing.expectEqual(a.lane[l].load, ticket.load);
+            try testing.expectEqual(a.loaded(l).load, ticket.load);
             try testing.expectEqual(@as(?Page, null), a.lookup(l, ticket.track_page));
             if (a.guaranteed[l].isSet(ticket.track_page)) guaranteed += 1 else spare += 1;
         }
@@ -913,6 +958,80 @@ test "a page being filled never gives way: a guaranteed page waits for it, and i
     try expectConsistent(&a);
 }
 
+test "a spare page that was being filled while another gave way is kept in the lane's account: published, it gives way in its turn" {
+    var a: Small = undefined;
+    small(&a);
+    // lane 0: page 5 of its track is being filled as spare, page 10 is a resident spare
+    const filling = a.take(0, 5, .spare).fresh;
+    _ = try load(&a, 0, 10, .spare, 1);
+    // lane 1 holds the other fourteen pages as guaranteed: nothing is free
+    _ = a.reserve(1, 14);
+    for (0..14) |t| _ = try load(&a, 1, @intCast(t), .guaranteed, 2);
+    try testing.expectEqual(@as(u32, 0), a.freePages());
+    // lane 2 needs a guaranteed page: lane 0's resident spare page gives way, not the one
+    // being filled
+    _ = a.reserve(2, 2);
+    _ = try load(&a, 2, 0, .guaranteed, 3);
+    try testing.expectEqual(@as(?Page, null), a.lookup(0, 10));
+    // the fill finishes: page 5 is lane 0's one resident spare page, and is accounted for
+    @memset(a.bytes(filling).?, 1);
+    _ = a.publish(filling);
+    try testing.expectEqual(@as(?u8, 1), read(&a, 0, 5));
+    try expectConsistent(&a);
+    // lane 2's second guaranteed page: page 5 gives way in its turn
+    _ = try load(&a, 2, 1, .guaranteed, 3);
+    try testing.expectEqual(@as(?Page, null), a.lookup(0, 5));
+    try testing.expectEqual(@as(u32, 0), a.held(0).spare);
+    try expectConsistent(&a);
+}
+
+test "the furthest spare page goes first though it was being filled when the lane last gave one up" {
+    var a: Small = undefined;
+    small(&a);
+    // lane 0: page 5 being filled as spare; pages 10, 11 and 12 resident spare; the
+    // playhead in page 12
+    const filling = a.take(0, 5, .spare).fresh;
+    for ([_]u32{ 10, 11, 12 }) |t| _ = try load(&a, 0, t, .spare, 1);
+    a.setPlayhead(0, 12);
+    _ = a.reserve(1, 12);
+    for (0..12) |t| _ = try load(&a, 1, @intCast(t), .guaranteed, 2);
+    try testing.expectEqual(@as(u32, 0), a.freePages());
+    // one given up while page 5 is being filled: of the resident ones the furthest, page 10
+    _ = a.reserve(2, 2);
+    _ = try load(&a, 2, 0, .guaranteed, 3);
+    try testing.expectEqual(@as(?Page, null), a.lookup(0, 10));
+    // page 5 is published: seven pages from the playhead, it is the furthest now, and
+    // goes before page 11
+    @memset(a.bytes(filling).?, 1);
+    _ = a.publish(filling);
+    _ = try load(&a, 2, 1, .guaranteed, 3);
+    try testing.expectEqual(@as(?Page, null), a.lookup(0, 5));
+    try testing.expect(a.lookup(0, 11) != null);
+    try expectConsistent(&a);
+}
+
+test "a guaranteed page demoted while it is being filled is a spare page like any other once published" {
+    var a: Small = undefined;
+    small(&a);
+    _ = a.reserve(0, 1);
+    const filling = a.take(0, 3, .guaranteed).fresh;
+    _ = try load(&a, 0, 20, .spare, 1);
+    a.demote(0, 3);
+    try testing.expectEqual(Small.Held{ .reserved = 1, .guaranteed = 0, .spare = 2 }, a.held(0));
+    try expectConsistent(&a);
+    @memset(a.bytes(filling).?, 1);
+    _ = a.publish(filling);
+    try expectConsistent(&a);
+    // both are in the lane's account: with the playhead in page 20, page 3 goes first
+    a.setPlayhead(0, 20);
+    // fourteen pages are free; lane 1's fifteenth guaranteed page takes one of lane 0's
+    try testing.expectEqual(Small.Reserved.reserved, a.reserve(1, 15));
+    for (0..15) |t| _ = try load(&a, 1, @intCast(t), .guaranteed, 2);
+    try testing.expectEqual(@as(?Page, null), a.lookup(0, 3));
+    try testing.expect(a.lookup(0, 20) != null);
+    try expectConsistent(&a);
+}
+
 test "unloading a lane frees everything it held, the pages being filled for it too, and nothing of another's" {
     var a: Small = undefined;
     small(&a);
@@ -1040,7 +1159,7 @@ test "a read that a writer overtakes ends as a miss, wherever the writer comes i
     // Nothing comes between: the read is good.
     {
         const reading = a.begin(0, 15).?;
-        @memcpy(&copy, a.contents(reading));
+        for (&copy, a.contents(reading)) |*c, b| c.* = b;
         try testing.expect(a.end(0, 15, reading));
     }
     // The page is given up between the reader's look at the table and its copy, and is
@@ -1049,7 +1168,7 @@ test "a read that a writer overtakes ends as a miss, wherever the writer comes i
         const reading = a.begin(0, 15).?;
         const ticket = a.take(1, 0, .guaranteed).fresh;
         try testing.expectEqual(reading.page, ticket.page);
-        @memcpy(&copy, a.contents(reading));
+        for (&copy, a.contents(reading)) |*c, b| c.* = b;
         try testing.expect(!a.end(0, 15, reading));
         @memset(a.bytes(ticket).?, 0x21);
         _ = a.publish(ticket);
@@ -1058,7 +1177,7 @@ test "a read that a writer overtakes ends as a miss, wherever the writer comes i
     // reader's copy and its end: its generation moved.
     {
         const reading = a.begin(0, 14).?;
-        @memcpy(&copy, a.contents(reading));
+        for (&copy, a.contents(reading)) |*c, b| c.* = b;
         const page = try load(&a, 1, 1, .guaranteed, 0x21);
         try testing.expectEqual(reading.page, page);
         try testing.expect(!a.end(0, 14, reading));
@@ -1066,7 +1185,7 @@ test "a read that a writer overtakes ends as a miss, wherever the writer comes i
     // The lane is unloaded under the read: the page is free at the end.
     {
         const reading = a.begin(0, 13).?;
-        @memcpy(&copy, a.contents(reading));
+        for (&copy, a.contents(reading)) |*c, b| c.* = b;
         a.release(0);
         try testing.expect(!a.end(0, 13, reading));
     }
@@ -1076,7 +1195,7 @@ test "a read that a writer overtakes ends as a miss, wherever the writer comes i
     {
         const first = try load(&a, 2, 5, .spare, 0x51);
         const reading = a.begin(2, 5).?;
-        @memcpy(&copy, a.contents(reading));
+        for (&copy, a.contents(reading)) |*c, b| c.* = b;
         a.release(2);
         // the free stack hands the same page of the arena back
         try testing.expectEqual(first, try load(&a, 2, 5, .spare, 0x52));
@@ -1094,10 +1213,66 @@ test "a read that a writer overtakes ends as a miss, wherever the writer comes i
         try testing.expectEqual(mine, try load(&a, 2, 9, .spare, 0x29));
         // what its begin would now find: a readable page, holding lane 2's audio
         const reading: Small.Reading = .{ .page = mine, .at = a.generation[mine].begin().? };
-        @memcpy(&copy, a.contents(reading));
+        for (&copy, a.contents(reading)) |*c, b| c.* = b;
         try testing.expectEqual(@as(u8, 0x29), copy[0]);
         try testing.expect(!a.end(3, 7, reading));
     }
+}
+
+test "a page given to another track and back during one read is a miss, wherever its return falls; a look at the entry after the end would pass it" {
+    // The read's five steps, with the writer between them: the lane's entry; the page's
+    // generation; the copy; the entry again; the generation again. The writer reuses the
+    // page twice: for another lane's track after the reader's first step, and for the
+    // reader's own slot again later.
+    const Stage = struct {
+        /// To the end of the reader's copy: it holds lane 0's entry for page 5 (the page
+        /// `p`), the page was then given to lane 1's page 7 and published, and the reader
+        /// began on it and copied lane 1's audio.
+        fn copied(a: *Small, copy: *[Small.page_bytes]u8) !Small.Reading {
+            small(a);
+            const p = try load(a, 0, 5, .spare, 0xA1);
+            const named = a.lookup(0, 5).?;
+            a.release(0);
+            try testing.expectEqual(p, try load(a, 1, 7, .spare, 0xBB));
+            const reading = a.beginOn(named).?;
+            for (copy, a.contents(reading)) |*c, b| c.* = b;
+            try testing.expectEqual(@as(u8, 0xBB), copy[0]);
+            return reading;
+        }
+
+        /// The page comes back: it leaves lane 1 and is published for lane 0's page 5.
+        fn back(a: *Small, reading: Small.Reading) !void {
+            a.release(1);
+            try testing.expectEqual(reading.page, try load(a, 0, 5, .spare, 0xA2));
+        }
+    };
+    var a: Small = undefined;
+    var copy: [Small.page_bytes]u8 = undefined;
+
+    // The order that is wrong, by its steps: the generation's end, then the page comes
+    // back, then the entry. Both checks pass, on lane 1's audio.
+    {
+        const reading = try Stage.copied(&a, &copy);
+        try testing.expect(a.generation[reading.page].end(reading.at));
+        try Stage.back(&a, reading);
+        try testing.expectEqual(@as(?Page, reading.page), a.lookup(0, 5));
+    }
+    // The read as it is, the page not yet back: the entry does not name it.
+    {
+        const reading = try Stage.copied(&a, &copy);
+        try testing.expect(!a.end(0, 5, reading));
+    }
+    // The read as it is, the page back before the read ends: the entry names it again,
+    // and its generation has moved.
+    {
+        const reading = try Stage.copied(&a, &copy);
+        try Stage.back(&a, reading);
+        try testing.expectEqual(@as(?Page, reading.page), a.lookup(0, 5));
+        try testing.expect(!a.end(0, 5, reading));
+    }
+    // Between the read's second look at the entry and its end nothing can be placed from
+    // here: the look is the argument of the end (zlktr-core's `endNamed`). A page that
+    // came back there would have moved the generation, as above.
 }
 
 test "giving up a page and unloading a lane look only at that lane's own table" {

@@ -35,7 +35,7 @@ test "while pages change hands on one thread, every read another thread is given
                 const l: u8 = @intCast(n % 2);
                 const t = (n / 2) % 20;
                 const reading = arena.begin(l, t) orelse continue;
-                @memcpy(&copy, arena.contents(reading));
+                for (&copy, arena.contents(reading)) |*c, b| c.* = b;
                 if (!arena.end(l, t, reading)) continue;
                 var whole = true;
                 for (copy) |b| whole = whole and b == stamp(l, t);

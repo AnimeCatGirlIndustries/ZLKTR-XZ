@@ -7,6 +7,7 @@ const std = @import("std");
 const units = @import("zlktr_core").units;
 const sinc = @import("../sinc/root.zig");
 const Arena = @import("arena.zig").Arena;
+const Loaded = @import("arena.zig").Loaded;
 const sample = @import("sample.zig");
 const read = @import("read.zig");
 const convert = @import("convert.zig");
@@ -34,11 +35,11 @@ fn place(a: *Small, l: u8, track_page: u32, class: @import("arena.zig").Class, f
 /// What a deck does for one block: ask the resampler which frames it reads, read that run
 /// of its lane from the arena, and make the block. How many of the run's frames were not
 /// resident.
-fn render(a: *Small, l: u8, out: *[block][2]f32, at: Position, step: sinc.position.Step, track_frames: u32) u32 {
+fn render(a: *Small, load: Loaded, out: *[block][2]f32, at: Position, step: sinc.position.Step, track_frames: u32) u32 {
     const spans = sinc.resample.spans(at, step, null, track_frames, block);
     var before: [sinc.resample.spanFrames(block)][2]f32 = undefined;
     const run = before[0..spans.before.count];
-    const missing = read.run(Small, a, l, spans.before.first, run);
+    const missing = read.run(Small, a, load, spans.before.first, run);
     _ = sinc.resample.resample(out, .{ .spans = spans, .before = run, .after = &.{} }, at, step, null, track_frames);
     return missing;
 }
@@ -69,12 +70,14 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     // changed.
     try testing.expectEqual(Small.Reserved.reserved, a.reserve(0, 4));
     try testing.expectEqual(@as(u32, 16), a.freePages());
+    // The deck is given the handle of this load of its lane, and reads by it from now.
+    const first = a.loaded(0);
 
     // CONVERTED AND PLACED. Each page is made alone from the frames of the file it asks
     // for: resampled from 48,000 to 44,100 and stored as 24 bits. Until a page is
     // published the deck is given nothing of it.
     var out: [block][2]f32 = undefined;
-    try testing.expectEqual(@as(u32, 144), render(&a, 0, &out, .{ .frame = 0 }, sinc.position.unit, track_frames));
+    try testing.expectEqual(@as(u32, 144), render(&a, first, &out, .{ .frame = 0 }, sinc.position.unit, track_frames));
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     // the pages it starts in first, as guaranteed; then the rest as spare, the last first:
     // the order a page is made in changes nothing
@@ -92,7 +95,7 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     // resampler names the frames it reads, the arena hands them over as one run, all
     // resident, and the block is the file's tone at 1 kHz and at its level, 44,100 frames
     // a second.
-    try testing.expectEqual(@as(u32, 0), render(&a, 0, &out, .{ .frame = 300 }, sinc.position.unit, track_frames));
+    try testing.expectEqual(@as(u32, 0), render(&a, first, &out, .{ .frame = 300 }, sinc.position.unit, track_frames));
     for (out, 300..) |frame, n| {
         const want: f32 = @floatCast(0.5 * @sin(2 * std.math.pi * 1000.0 * @as(f64, @floatFromInt(n)) / 44_100.0));
         try testing.expectApproxEqAbs(want, frame[0], 0.0002);
@@ -102,7 +105,7 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     // RENDERED, at one and a half times the speed, from frame 600 and a half: the run it
     // reads crosses pages, and the tone is heard at 1.5 kHz.
     const fast = sinc.position.unit + sinc.position.unit / 2;
-    try testing.expectEqual(@as(u32, 0), render(&a, 0, &out, .{ .frame = 600, .part = 1 << 31 }, fast, track_frames));
+    try testing.expectEqual(@as(u32, 0), render(&a, first, &out, .{ .frame = 600, .part = 1 << 31 }, fast, track_frames));
     for (out, 0..) |frame, i| {
         const at = 600.5 + 1.5 * @as(f64, @floatFromInt(i));
         const want: f32 = @floatCast(0.5 * @sin(2 * std.math.pi * 1000.0 * at / 44_100.0));
@@ -110,7 +113,7 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     }
 
     // RENDERED, backwards, from frame 2,000: the same frames in the other order.
-    try testing.expectEqual(@as(u32, 0), render(&a, 0, &out, .{ .frame = 2000 }, -sinc.position.unit, track_frames));
+    try testing.expectEqual(@as(u32, 0), render(&a, first, &out, .{ .frame = 2000 }, -sinc.position.unit, track_frames));
     for (out, 0..) |frame, i| {
         const want: f32 = @floatCast(0.5 * @sin(2 * std.math.pi * 1000.0 * @as(f64, @floatFromInt(2000 - i)) / 44_100.0));
         try testing.expectApproxEqAbs(want, frame[0], 0.0002);
@@ -125,13 +128,14 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     a.release(0);
     try testing.expectEqual(@as(u32, 16), a.freePages());
     try testing.expectEqual(Small.Held{ .reserved = 0, .guaranteed = 0, .spare = 0 }, a.held(0));
-    try testing.expectEqual(@as(u32, 159), render(&a, 0, &out, .{ .frame = 300 }, sinc.position.unit, track_frames));
+    try testing.expectEqual(@as(u32, 159), render(&a, first, &out, .{ .frame = 300 }, sinc.position.unit, track_frames));
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
 
     // FREED TO BE GIVEN AGAIN. Another deck loads another track, at the arena's own rate
     // this time, long enough to take every page of the arena: every frame of it the same
     // two values, so that anything else read would show.
     const other: [16 * page_frames][2]i32 = @splat(.{ 1_000_000, -2_000_000 });
+    const second = a.loaded(1);
     for (0..16) |t| try place(&a, 1, @intCast(t), .spare, &other, convert.rate);
     try testing.expectEqual(@as(u32, 0), a.freePages());
     // every page the first track held is this track's now
@@ -142,8 +146,16 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
         try testing.expect(now);
     }
     // and what its deck reads is its own audio and nothing of the first track's
-    try testing.expectEqual(@as(u32, 0), render(&a, 1, &out, .{ .frame = 300 }, sinc.position.unit, 16 * page_frames));
+    try testing.expectEqual(@as(u32, 0), render(&a, second, &out, .{ .frame = 300 }, sinc.position.unit, 16 * page_frames));
     for (out) |frame| try testing.expectEqual([2]f32{ 1_000_000 * sample.scale, -2_000_000 * sample.scale }, frame);
-    // while the first deck, its track gone, is still given nothing
-    try testing.expectEqual(@as(u32, 159), render(&a, 0, &out, .{ .frame = 300 }, sinc.position.unit, track_frames));
+
+    // AND NEVER THE FIRST DECK'S AGAIN. The first deck's own lane is loaded with a third
+    // track, its pages at the places the first track's were. A deck still holding the
+    // first track's handle is given nothing of it: the handle names a load that is over.
+    const third: [2 * page_frames][2]i32 = @splat(.{ 3_000_000, 3_000_000 });
+    for (0..2) |t| try place(&a, 0, @intCast(t), .spare, &third, convert.rate);
+    try testing.expectEqual(@as(u32, 159), render(&a, first, &out, .{ .frame = 300 }, sinc.position.unit, track_frames));
+    for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
+    try testing.expectEqual(@as(u32, 0), render(&a, a.loaded(0), &out, .{ .frame = 300 }, sinc.position.unit, 2 * page_frames));
+    for (out) |frame| try testing.expectEqual([2]f32{ 3_000_000 * sample.scale, 3_000_000 * sample.scale }, frame);
 }

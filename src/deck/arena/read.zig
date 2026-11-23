@@ -10,10 +10,17 @@
 //! the copy is silence in the run, all of its part of it: nothing of a failed copy is
 //! used. It never waits, allocates nothing and makes no call into the kernel.
 //!
+//! A deck reads by the handle of the load it was given (arena.zig, `Loaded`). The lane's
+//! load is looked at before the pages and again after them: when it is still the present
+//! one at the end, nothing of the lane was taken back under the run, so every page read
+//! was that track's. When it is not, the whole run is silence: a deck is never given the
+//! frames of a track loaded into its lane after its own.
+//!
 //! Where this ends: it gives one lane's frames. Which lanes a deck sums and at what level,
 //! which frames a block asks for and what is made of them are the deck's.
 const std = @import("std");
 const sample = @import("sample.zig");
+const Loaded = @import("arena.zig").Loaded;
 
 /// The frames a page of arena `A` holds: a power of two, so a frame's page is a shift.
 pub fn pageFrames(comptime A: type) comptime_int {
@@ -28,24 +35,28 @@ pub fn pagesOf(comptime A: type, frames: usize) usize {
     return if (frames == 0) 0 else (frames - 1) / pageFrames(A) + 2;
 }
 
-/// Fill `out` with the frames of lane `l`'s track from frame `first` on. Returns how many
-/// of them were not resident: those are silence in `out`. The run lies within the longest
-/// track the arena holds.
-pub fn run(comptime A: type, arena: *A, l: u8, first: u32, out: [][2]f32) u32 {
+/// Fill `out` with the frames of a loaded track from frame `first` on. Returns how many of
+/// them were not resident: those are silence in `out`. All of them, when `of` is not its
+/// lane's present load, at the start or by the end. A frame past the longest track the
+/// arena holds is not resident, in every build: the run is bounded here, not by an
+/// assertion.
+pub fn run(comptime A: type, arena: *A, of: Loaded, first: u32, out: [][2]f32) u32 {
     const page_frames = pageFrames(A);
     const shift = comptime std.math.log2_int(u32, page_frames);
-    std.debug.assert(@as(u64, first) + out.len <= @as(u64, A.max_track_pages) * page_frames);
+    const l = of.lane;
+    if (!arena.isLoaded(of)) return nothing(out);
     var missing: u32 = 0;
     var done: usize = 0;
     while (done < out.len) {
-        const frame = first + @as(u32, @intCast(done));
+        const frame = @as(u64, first) + done;
         const track_page = frame >> shift;
-        const within = frame & (page_frames - 1);
+        const within: usize = @intCast(frame & (page_frames - 1));
         const part = out[done..][0..@min(out.len - done, page_frames - within)];
         const whole = whole: {
-            const reading = arena.begin(l, track_page) orelse break :whole false;
+            if (track_page >= A.max_track_pages) break :whole false;
+            const reading = arena.begin(l, @intCast(track_page)) orelse break :whole false;
             sample.load(part, arena.contents(reading), within);
-            break :whole arena.end(l, track_page, reading);
+            break :whole arena.end(l, @intCast(track_page), reading);
         };
         if (!whole) {
             @memset(part, .{ 0, 0 });
@@ -53,7 +64,15 @@ pub fn run(comptime A: type, arena: *A, l: u8, first: u32, out: [][2]f32) u32 {
         }
         done += part.len;
     }
+    // after the last page's read has ended: the lane was not unloaded under the run
+    if (!arena.isLoaded(of)) return nothing(out);
     return missing;
+}
+
+/// A run of which nothing is the deck's to hear.
+fn nothing(out: [][2]f32) u32 {
+    @memset(out, .{ 0, 0 });
+    return @intCast(out.len);
 }
 
 const testing = std.testing;
@@ -106,11 +125,11 @@ test "a run inside one page is that page's frames, and all of them resident" {
     a.init(&small_memory);
     load(&a, 0, 2);
     var out: [5][2]f32 = undefined;
-    try testing.expectEqual(@as(u32, 0), run(Small, &a, 0, 17, &out));
+    try testing.expectEqual(@as(u32, 0), run(Small, &a, a.loaded(0), 17, &out));
     try expectFrames(0, 17, &out);
     // the whole page, edge to edge
     var whole: [8][2]f32 = undefined;
-    try testing.expectEqual(@as(u32, 0), run(Small, &a, 0, 16, &whole));
+    try testing.expectEqual(@as(u32, 0), run(Small, &a, a.loaded(0), 16, &whole));
     try expectFrames(0, 16, &whole);
 }
 
@@ -121,7 +140,7 @@ test "a run across a page's edge is the end of one page and the start of the nex
     load(&a, 0, 3);
     var out: [6][2]f32 = undefined;
     // frames 21 to 26: three of page 2, three of page 3
-    try testing.expectEqual(@as(u32, 0), run(Small, &a, 0, 21, &out));
+    try testing.expectEqual(@as(u32, 0), run(Small, &a, a.loaded(0), 21, &out));
     try expectFrames(0, 21, &out);
 }
 
@@ -132,12 +151,12 @@ test "a page that is not resident is silence for its part of the run and counted
     load(&a, 0, 3);
     // frames 12 to 27: four of page 1, the eight of page 2, which is not there, four of page 3
     var out: [16][2]f32 = undefined;
-    try testing.expectEqual(@as(u32, 8), run(Small, &a, 0, 12, &out));
+    try testing.expectEqual(@as(u32, 8), run(Small, &a, a.loaded(0), 12, &out));
     try expectFrames(0, 12, out[0..4]);
     try expectSilence(out[4..12]);
     try expectFrames(0, 24, out[12..16]);
     // nothing of the track resident at all: the whole run is silence, every frame counted
-    try testing.expectEqual(@as(u32, 16), run(Small, &a, 1, 12, &out));
+    try testing.expectEqual(@as(u32, 16), run(Small, &a, a.loaded(1), 12, &out));
     try expectSilence(&out);
 }
 
@@ -148,10 +167,10 @@ test "a page being filled is not read, and is read once it is published" {
     const frames: [8][2]i32 = @splat(.{ 7, -7 });
     sample.store(a.bytes(ticket).?, &frames);
     var out: [4][2]f32 = undefined;
-    try testing.expectEqual(@as(u32, 4), run(Small, &a, 0, 2, &out));
+    try testing.expectEqual(@as(u32, 4), run(Small, &a, a.loaded(0), 2, &out));
     try expectSilence(&out);
     _ = a.publish(ticket);
-    try testing.expectEqual(@as(u32, 0), run(Small, &a, 0, 2, &out));
+    try testing.expectEqual(@as(u32, 0), run(Small, &a, a.loaded(0), 2, &out));
     for (out) |frame| try testing.expectEqual([2]f32{ 7 * sample.scale, -7 * sample.scale }, frame);
 }
 
@@ -161,9 +180,9 @@ test "a lane reads its own track: the same frames of another lane's are that lan
     load(&a, 0, 4);
     load(&a, 1, 4);
     var out: [8][2]f32 = undefined;
-    _ = run(Small, &a, 0, 32, &out);
+    _ = run(Small, &a, a.loaded(0), 32, &out);
     try expectFrames(0, 32, &out);
-    _ = run(Small, &a, 1, 32, &out);
+    _ = run(Small, &a, a.loaded(1), 32, &out);
     try expectFrames(1, 32, &out);
 }
 
@@ -172,16 +191,61 @@ test "a track unloaded is silence to its deck from then, and the pages another t
     a.init(&small_memory);
     for (0..8) |t| load(&a, 0, @intCast(t));
     var out: [8][2]f32 = undefined;
-    try testing.expectEqual(@as(u32, 0), run(Small, &a, 0, 20, &out));
+    const unloaded = a.loaded(0);
+    try testing.expectEqual(@as(u32, 0), run(Small, &a, unloaded, 20, &out));
     a.release(0);
-    try testing.expectEqual(@as(u32, 8), run(Small, &a, 0, 20, &out));
+    try testing.expectEqual(@as(u32, 8), run(Small, &a, unloaded, 20, &out));
     try expectSilence(&out);
     // every page of the arena is free again; lane 1's track takes them all
     try testing.expectEqual(@as(u32, 8), a.freePages());
     for (0..8) |t| load(&a, 1, @intCast(t));
-    try testing.expectEqual(@as(u32, 0), run(Small, &a, 1, 20, &out));
+    try testing.expectEqual(@as(u32, 0), run(Small, &a, a.loaded(1), 20, &out));
     try expectFrames(1, 20, &out);
-    try testing.expectEqual(@as(u32, 8), run(Small, &a, 0, 20, &out));
+    try testing.expectEqual(@as(u32, 8), run(Small, &a, a.loaded(0), 20, &out));
+}
+
+test "a deck reads by the load it was given: once its lane is unloaded it is given nothing, whatever the lane holds next" {
+    var a: Small = undefined;
+    a.init(&small_memory);
+    // a track is loaded into lane 0, and its deck is given the handle of that load
+    const first = a.loaded(0);
+    for (0..4) |t| load(&a, 0, @intCast(t));
+    var out: [8][2]f32 = undefined;
+    try testing.expectEqual(@as(u32, 0), run(Small, &a, first, 8, &out));
+    try expectFrames(0, 8, &out);
+    // the lane is unloaded and another track loaded into it, its pages at the same places
+    a.release(0);
+    const second = a.loaded(0);
+    try testing.expect(first != second);
+    for (0..4) |t| {
+        const ticket = a.take(0, @intCast(t), .spare).fresh;
+        const frames: [8][2]i32 = @splat(.{ 5, -5 });
+        sample.store(a.bytes(ticket).?, &frames);
+        _ = a.publish(ticket);
+    }
+    // the first deck, still holding its handle, is given silence: every frame not resident
+    try testing.expectEqual(@as(u32, 8), run(Small, &a, first, 8, &out));
+    try expectSilence(&out);
+    // the deck given the second load reads the second track
+    try testing.expectEqual(@as(u32, 0), run(Small, &a, second, 8, &out));
+    for (out) |frame| try testing.expectEqual([2]f32{ 5 * sample.scale, -5 * sample.scale }, frame);
+    // a handle is 32 bits
+    try testing.expectEqual(4, @sizeOf(Loaded));
+}
+
+test "a run past the longest track is not resident: silence, counted, and nothing read outside the lane's table" {
+    var a: Small = undefined;
+    a.init(&small_memory);
+    // the last page of the longest track, sixteen pages of eight frames
+    load(&a, 0, 15);
+    var out: [12][2]f32 = undefined;
+    // frames 124 to 135: four of the last page, eight past the longest track
+    try testing.expectEqual(@as(u32, 8), run(Small, &a, a.loaded(0), 124, &out));
+    try expectFrames(0, 124, out[0..4]);
+    try expectSilence(out[4..]);
+    // and a run at the very top of 32 bits of frames
+    try testing.expectEqual(@as(u32, 12), run(Small, &a, a.loaded(0), std.math.maxInt(u32) - 3, &out));
+    try expectSilence(&out);
 }
 
 test "a run of no frames reads nothing, and a long run reads every page it lies in" {
@@ -189,8 +253,8 @@ test "a run of no frames reads nothing, and a long run reads every page it lies 
     a.init(&small_memory);
     for (0..8) |t| load(&a, 0, @intCast(t));
     var none: [0][2]f32 = .{};
-    try testing.expectEqual(@as(u32, 0), run(Small, &a, 0, 5, &none));
+    try testing.expectEqual(@as(u32, 0), run(Small, &a, a.loaded(0), 5, &none));
     var out: [60][2]f32 = undefined;
-    try testing.expectEqual(@as(u32, 0), run(Small, &a, 0, 3, &out));
+    try testing.expectEqual(@as(u32, 0), run(Small, &a, a.loaded(0), 3, &out));
     try expectFrames(0, 3, &out);
 }
