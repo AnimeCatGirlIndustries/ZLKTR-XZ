@@ -74,16 +74,23 @@ const Running = struct {
         return error.TestUnexpectedResult;
     }
 
-    /// What the thread last said of itself.
-    fn said(self: *Running) ?Controls.Said {
-        var value: Controls.Said = undefined;
-        return if (self.shared.said.read(&value) != null) value else null;
+    /// What the thread last said of itself. A read is one attempt and gives nothing when it
+    /// meets the thread publishing, which on a machine that stalls can be for a while: it
+    /// is read until it is whole.
+    fn said(self: *Running) !Controls.Said {
+        const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+        while (os.sys.monotonicNs() < until) {
+            var value: Controls.Said = undefined;
+            if (self.shared.said.read(&value) != null) return value;
+            far.sleepMs(1);
+        }
+        return error.TestUnexpectedResult;
     }
 
     fn awaitOutputs(self: *Running, want: deck.control.step.Outputs, within_ms: u64) !void {
         const until = os.sys.monotonicNs() + within_ms * std.time.ns_per_ms;
         while (os.sys.monotonicNs() < until) {
-            if (self.said()) |now| if (now.outputs == want) return;
+            if ((try self.said()).outputs == want) return;
             far.sleepMs(5);
         }
         return error.TestUnexpectedResult;
@@ -107,21 +114,21 @@ test "the controls thread: a slider moved at the power controller's far end is a
     try testing.expect(!running.rings[@backingInt(board.Deck.right)].pop(&command));
 
     // The outputs stay down while no deck has published a block
-    try testing.expectEqual(deck.control.step.Outputs.down, running.said().?.outputs);
+    try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
     // Each deck publishes one, as its thread does once it has its device; the outputs come
     // up when the configuration's time since the kernel's start has passed, and not before
     for (&running.reports) |*report| report.publish(&reportAt(.running));
     const since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     if (since_start_ms + 200 < deck.config.control.outputs_after_ms) {
         far.sleepMs(100);
-        try testing.expectEqual(deck.control.step.Outputs.down, running.said().?.outputs);
+        try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
     }
     try running.awaitOutputs(.up, deck.config.control.outputs_after_ms + 15_000);
 
     // A stop: the decks say they are done, and the outputs are taken down
     for (&running.reports) |*report| report.publish(&reportAt(.done));
     running.controls.stop();
-    const last = running.said().?;
+    const last = try running.said();
     try testing.expectEqual(deck.control.step.Outputs.down, last.outputs);
     try testing.expectEqual(@as(u32, 0), last.dropped);
     try testing.expect(last.sent >= 3);
@@ -132,9 +139,13 @@ test "the controls thread: a slider moved at the power controller's far end is a
     running.shared.deinit();
     os.sys.close(running.disk_wake);
 
-    // and the driver holds what was last asked of the outputs: down
+    // The thread has let go of its links: each can be opened again at once, by a thread
+    // it is lent to or, as here, by whoever comes after. (A poll left waiting in the
+    // thread's ring kept a node open past its close, and the driver gives a node to one
+    // opener: this open was refused one run in three until the ring let go first.)
     var power = deck.links.Link.init(.power);
     try testing.expect(power.open());
+    // and the driver holds what was last asked of the outputs: down
     defer power.close();
     try testing.expectEqual(deck.links.Link.Outputs.down, power.outputsAsked().?);
 }

@@ -99,7 +99,7 @@ thread and the screen share. One wait, in one ring:
 |---|---|
 | A link's node readable | reads its records to a fixed count a wake, feeds each to the decoder, each change to `step`. It owns all five links, as xzii's program did: each is opened, and its idle frame written, once; the mixer's and the panel's among them, whose controls have no rule yet |
 | A tick, `config.control.tick_ms` | reads each lane's published state and each deck's report, once each, and feeds `step`; opens again a link whose node has gone |
-| The frame's stop | feeds `step` the stop, carries out what it says, closes its links, ends |
+| The frame's stop | feeds `step` the stop, carries out what it says; takes back every poll its ring holds on a link and waits for each to answer; then closes its links and ends. A poll left waiting keeps a link's node open in the kernel past the thread's close of it, and the driver gives a node to one opener: without the taking back, a link opened again at once after the stop was refused about one time in three (found by the thread's own machine case, 2026-11-23) |
 
 It is the one producer on each deck's command ring. A command the ring has no room for is
 dropped and counted; a deck owed a tempo is sent the slider's level again at the next tick,
