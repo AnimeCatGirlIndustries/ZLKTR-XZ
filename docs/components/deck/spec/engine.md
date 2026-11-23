@@ -5,9 +5,9 @@
 What a deck plays. This file specifies what is built, under `src/deck/engine/`: a track
 deck's block (`block.zig`), which reads a set's stems from [the arena](arena.md), sums
 them, and makes the deck's block of output frames through [the sinc engine](sinc.md).
-Nothing in the program calls it yet. A deck's state, its commands and its report, the
-thread that calls this and the output it writes to are not built: they are the prototype
-plan's P2, P3 and P5 ([the plan](../notes/prototype-plan.md), The engine), and the sinc
+Its caller is `deck.render` ([a deck's state](deck.md)), which nothing in the program calls
+yet: the thread that holds a deck and the output it writes to are not built. They are
+[the deck thread's plan](../notes/deck-thread-plan.md)'s DS4 and DS5, and the sinc
 plan's part B ([its plan](../notes/sinc-plan.md)).
 
 ## Interfaces
@@ -156,7 +156,7 @@ frames for two lanes. Every track is noise made in the test and placed as a load
 
 | Gap | |
 |---|---|
-| Nothing calls it: no deck thread, no state, no output | the prototype plan's P2, P3 |
+| No deck thread and no output: its one caller, `deck.render`, is itself uncalled | the deck thread's plan, DS4 and DS5 |
 | A sample beyond full scale is not counted here | the output's conversion, the sinc plan's S5 |
 | What makes a step move: the wheel, a brake | the deck's `stepOf` and the wheel's reading: the deck thread's plan; the prototype plan's P5 |
 | The block's working memory is 28 KiB on its own stack (27 of `f32` and its places), on the audio core, whose first-level cache is 32 KiB and is shared by both decks' threads in turn. At a speed of 1 only 3 KiB of it is touched; at the greatest step all of it | the first thing to measure on the unit. If it is too much: the two spans' sums and the stem's run become the deck thread's own memory, reserved and locked at the start and handed in, one set a deck; the call and what it returns do not change |

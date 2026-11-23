@@ -73,6 +73,19 @@ pub const deck = struct {
     /// speed even the top of the band, 20 kHz, comes out at 20 Hz, so nothing that could
     /// be heard is below it.
     pub const still_below = 1024;
+
+    /// A choice: the commands a deck's ring holds (src/deck/engine/command.zig). xzii's
+    /// (deck/config.zig:339, its deck threads' mailbox). A power of two. What sends a deck
+    /// its commands sends a few a block at the most: the power controller answers every
+    /// 2 ms, so a slider gives two tempos a block.
+    pub const command_ring = 64;
+
+    /// A choice: the greatest tempo either way, in parts a million of the track's own
+    /// speed. A tempo is held to it before it is made a step, so that arithmetic has a
+    /// bound whatever was sent; at it a deck is stopped, or at twice its speed. The TEMPO
+    /// slider asks a tenth of it (xzii deck/config.zig:413, `tempo_range`, the stock
+    /// unit's range).
+    pub const tempo_limit_ppm = 1_000_000;
 };
 
 /// The deck's audio out.

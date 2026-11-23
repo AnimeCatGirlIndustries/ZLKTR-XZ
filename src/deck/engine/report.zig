@@ -1,0 +1,232 @@
+//! What a deck says of itself: one value, made once a block by the deck's thread and
+//! published, which every other thread reads in place (zlktr-core's review, R20 and R26).
+//! There is no second snapshot. And what a deck counts: its cuts and what its blocks found.
+//!
+//! Pure: a report is made here from the deck after a block and what the device said; the
+//! thread that publishes it is not here yet (docs/components/deck/notes/deck-thread-plan.md,
+//! DS5).
+const std = @import("std");
+const sinc = @import("../sinc/root.zig");
+const timing = @import("../timing/report.zig");
+const Loaded = @import("../arena/arena.zig").Loaded;
+const block = @import("block.zig");
+const deck = @import("deck.zig");
+
+const Position = sinc.position.Position;
+const Step = sinc.position.Step;
+
+/// What a deck's thread is at with its device (R16).
+pub const Phase = enum(u8) {
+    /// Writing a block a period.
+    running,
+    /// The device's link has no clock: nothing is written, and the deck's position holds.
+    suspended,
+    /// The device prepared again after its clock went away: silence written until it moves.
+    trying,
+    /// Asked to stop: the last blocks, each quieter.
+    fading,
+    /// The fade written: the thread returns.
+    done,
+    /// The device said what the thread cannot go on from: the thread returns.
+    failed,
+};
+
+/// What the deck's thread knows of its device after a block.
+pub const Device = struct {
+    /// The stream, and its last period's end.
+    clock: timing.Report,
+    /// Frames written to the device in this stream, this block included.
+    written: u64,
+    phase: Phase,
+};
+
+/// A deck, as of the block last written.
+///
+/// Where the deck is heard. `at` is where the next block starts, and `written` frames of
+/// this stream have been handed to the device. The device had taken `clock.edge_frames` of
+/// them at `clock.edge_ns`, and takes a frame every 1/44,100 s. So at a time t the frame
+/// leaving the device is `written - (clock.edge_frames + frames from clock.edge_ns to t)`
+/// output frames behind `at`, at `step` a frame. The count is signed: for a t ahead of
+/// what is queued it is negative, and the place is past `at`. It is exact while the step
+/// and the transport hold, and a reader's own reckoning beyond that.
+pub const Report = struct {
+    clock: timing.Report,
+    written: u64,
+    /// The playhead: where the next block starts.
+    at: Position,
+    /// The signed step the last block was made at: 0 for a deck that is not playing.
+    step: Step,
+    /// The load the playhead is of; absent when the deck is empty. It is the value the
+    /// disk thread publishes with the lane's facts: equal means the same load.
+    of: ?Loaded,
+    /// The track's length, in the arena's frames; 0 when the deck is empty.
+    frames: u32,
+    /// The tempo the deck was last sent, in parts a million, whatever the transport makes
+    /// of the step.
+    tempo: i32,
+    transport: deck.Transport,
+    /// A bit a stem: it missed frames in the last block.
+    starved: u8,
+    phase: Phase,
+};
+
+comptime {
+    // one copy a block, read in place: three lines of the deck's cache
+    std.debug.assert(@sizeOf(Report) <= 96);
+}
+
+/// The report of a deck after a block.
+pub fn of(rendered: *const deck.Rendered, device: Device) Report {
+    const loaded: ?deck.Playing = switch (rendered.deck.track) {
+        .empty => null,
+        .loaded => |playing| playing,
+    };
+    return .{
+        .clock = device.clock,
+        .written = device.written,
+        .at = if (loaded) |playing| playing.at else .{ .frame = 0 },
+        .step = rendered.step,
+        .of = if (loaded) |playing| playing.stems[0].of else null,
+        .frames = if (loaded) |playing| playing.frames else 0,
+        .tempo = rendered.deck.tempo,
+        .transport = if (loaded) |playing| playing.transport else .stopped,
+        .starved = rendered.made.starved,
+        .phase = device.phase,
+    };
+}
+
+/// What a deck counts, each from the program's start and wrapping: published when one has
+/// moved, and read by the main thread, which says it in the log.
+///
+/// The cuts are counted by kind so that a click heard on the unit can be put to its cause
+/// (Colin, 2026-11-23: cuts stay exact; "count them, decide by ear").
+pub const Counts = struct {
+    /// A stopped deck began to play.
+    starts: u32 = 0,
+    /// A playing deck was stopped by a press.
+    stops: u32 = 0,
+    /// A playing deck's track was taken from under it.
+    replaced: u32 = 0,
+    /// A playing deck ran off an end of its track.
+    ended: u32 = 0,
+    /// A block put the position on a whole frame before it began.
+    moved: u32 = 0,
+    /// A block's step was past the greatest and was held to it.
+    held: u32 = 0,
+    /// Blocks that asked the arena for frames that were not resident, and those frames.
+    starved: u32 = 0,
+    missing: u32 = 0,
+
+    /// A cut a command made.
+    pub fn cut(self: *Counts, made: deck.Cut) void {
+        switch (made) {
+            .start => self.starts +%= 1,
+            .stop => self.stops +%= 1,
+            .replaced => self.replaced +%= 1,
+        }
+    }
+
+    /// What a block found.
+    pub fn rendered(self: *Counts, r: *const deck.Rendered) void {
+        self.ended +%= @intFromBool(r.ended);
+        self.moved +%= @intFromBool(r.made.moved);
+        self.held +%= @intFromBool(r.made.held);
+        self.starved +%= @intFromBool(r.made.missing != 0);
+        self.missing +%= r.made.missing;
+    }
+};
+
+const testing = std.testing;
+const arena_mod = @import("../arena/arena.zig");
+const sample = @import("../arena/sample.zig");
+
+/// An arena of 16 pages of 256 frames, one lane: a track of up to 4,096 frames.
+const Small = arena_mod.Arena(.{ .pages = 16, .page_bytes = 256 * sample.frame_bytes, .lanes = 1, .max_track_pages = 16, .filling = 1 });
+var memory: [Small.memory_bytes]u8 = undefined;
+
+/// The device as a deck's thread would say it after a block: stream 3, 4,096 frames taken
+/// at the fifth second, 4,608 written.
+const said: Device = .{
+    .clock = .{ .stream = 3, .edge_frames = 4096, .edge_ns = 5_000_000_000 },
+    .written = 4608,
+    .phase = .running,
+};
+
+test "a report is 72 bytes" {
+    try testing.expectEqual(72, @sizeOf(Report));
+}
+
+test "an empty deck's report: no load, no length, stopped, its tempo and the device's clock all the same" {
+    var a: Small = undefined;
+    a.init(&memory);
+    var out: [block.block_frames][2]f32 = undefined;
+    const r = deck.render(Small, &a, &out, .{ .tempo = -40_000 });
+    const report = of(&r, said);
+    try testing.expectEqual(@as(?Loaded, null), report.of);
+    try testing.expectEqual(@as(u32, 0), report.frames);
+    try testing.expectEqual(Position{ .frame = 0 }, report.at);
+    try testing.expectEqual(@as(Step, 0), report.step);
+    try testing.expectEqual(deck.Transport.stopped, report.transport);
+    try testing.expectEqual(@as(i32, -40_000), report.tempo);
+    try testing.expectEqual(said.clock, report.clock);
+    try testing.expectEqual(@as(u64, 4608), report.written);
+    try testing.expectEqual(Phase.running, report.phase);
+}
+
+test "a playing deck's report: its load, its length, where its next block starts and the step the last was made at" {
+    var a: Small = undefined;
+    a.init(&memory);
+    // a track of 3,000 frames, its first page of silence resident: enough for one block
+    const ticket = a.take(0, 0, .spare).fresh;
+    sample.store(a.bytes(ticket).?, &@as([256][2]i32, @splat(.{ 0, 0 })));
+    std.debug.assert(a.publish(ticket) == .done);
+    var d = deck.next(.{}, .{ .load = .{ .of = a.loaded(0), .frames = 3000 } }).deck;
+    d = deck.next(d, .{ .tempo = 100_000 }).deck;
+    d = deck.next(d, .{ .press = .play }).deck;
+    var out: [block.block_frames][2]f32 = undefined;
+    const r = deck.render(Small, &a, &out, d);
+    const report = of(&r, said);
+    try testing.expectEqual(@as(?Loaded, a.loaded(0)), report.of);
+    try testing.expectEqual(@as(u32, 3000), report.frames);
+    try testing.expectEqual(deck.stepOf(100_000), report.step);
+    try testing.expectEqual(r.made.at, report.at);
+    try testing.expectEqual(@as(u32, 140), report.at.frame);
+    try testing.expectEqual(deck.Transport.playing, report.transport);
+    try testing.expectEqual(@as(i32, 100_000), report.tempo);
+    try testing.expectEqual(@as(u8, 0), report.starved);
+    // stopped: the step is 0, the tempo still the deck's, the playhead kept
+    const paused = deck.render(Small, &a, &out, deck.next(r.deck, .{ .press = .play }).deck);
+    const stopped = of(&paused, said);
+    try testing.expectEqual(@as(Step, 0), stopped.step);
+    try testing.expectEqual(@as(i32, 100_000), stopped.tempo);
+    try testing.expectEqual(report.at, stopped.at);
+    try testing.expectEqual(deck.Transport.stopped, stopped.transport);
+}
+
+test "a deck that missed frames says which stem; the counts take each cut by its kind and what each block found" {
+    var a: Small = undefined;
+    a.init(&memory);
+    // a track of 200 frames with nothing of it resident
+    var d = deck.next(.{}, .{ .load = .{ .of = a.loaded(0), .frames = 200 } }).deck;
+    var counts: Counts = .{};
+    const started = deck.next(d, .{ .press = .play });
+    counts.cut(started.cut.?);
+    d = started.deck;
+    var out: [block.block_frames][2]f32 = undefined;
+    // the first block: 128 frames asked and none there
+    const first = deck.render(Small, &a, &out, d);
+    counts.rendered(&first);
+    try testing.expectEqual(@as(u8, 1), of(&first, said).starved);
+    // the second runs off the track's end, 72 frames in
+    const second = deck.render(Small, &a, &out, first.deck);
+    counts.rendered(&second);
+    try testing.expectEqual(true, second.ended);
+    // played again and paused, then a track loaded over a playing deck
+    const again = deck.next(second.deck, .{ .press = .play });
+    counts.cut(again.cut.?);
+    const paused = deck.next(again.deck, .{ .press = .play });
+    counts.cut(paused.cut.?);
+    const over = deck.next(deck.next(paused.deck, .{ .press = .play }).deck, .{ .load = .{ .of = a.loaded(0), .frames = 9 } });
+    counts.cut(over.cut.?);
+    try testing.expectEqual(Counts{ .starts = 2, .stops = 1, .replaced = 1, .ended = 1, .moved = 0, .held = 0, .starved = 2, .missing = 200 }, counts);
+}
