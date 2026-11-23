@@ -57,7 +57,7 @@ development session of this project is running.
 
 | Project | What |
 |---|---|
-| xz-emu | done and in place: the faithful power controller (QEMU `ef945dfdee3b`) and `--nand` optional on `direct`. Still to come: a model of the unit's USB hub (two ports, `1-1.1`, `1-1.2`, high speed), asked for by this project. Each is announced with a build id; run our whole `test-deck` on it before relying on it |
+| xz-emu | done and in place: the faithful power controller (QEMU `ef945dfdee3b`) and `--nand` optional on `direct`. Still to come: the model of the unit's USB hub, proven in the emulator session's own build (released by the kernel's driver; a stick at `1-1.1` and a MIDI device at `1-1.2` together at high speed, pulled and replugged) and landing in one window with a new kernel key from xz-linux (the emulator tree's `usb-hub@44` on) and the loader's repin. The disk stream pins that new key, and plugs with bus `usb-bus.1` and port `1.1` or `1.2`. A third lease place is on trial, to be measured by the emulator session before anyone counts on it |
 | xz-uboot | `xzboot nand-image --out IMG [--env name=value]`, written, landing with its batch: for the test that the supervisor finds and applies an identity. Its campaigns will lease a place a machine start from the next one |
 | zlktr-core | the schema module (the database); distinct unit types (R9) in one commit, announced before it lands since signatures change. This project answers for the deck in core's shared specs (`docs/review-shared-specs.md` there) |
 | xzii-services | the capture sitting under the stock software (PLAY, CUE, a jog's touch, LOAD and the browse press have no charted bytes): needs the stock capture image rebuilt, one emulator boot, then Colin at the unit |
