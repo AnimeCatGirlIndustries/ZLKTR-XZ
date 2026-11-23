@@ -1,6 +1,6 @@
 # Where zlktr-xz stands: for whoever picks it up
 
-Brought up to date 2026-11-23, at the merge of `arena-notes`. Everything a successor needs
+Brought up to date 2026-11-23, at the merge of `drive-whole-set`. Everything a successor needs
 is on `main` or named here; nothing lives only in a conversation.
 
 ## Read first
@@ -19,14 +19,18 @@ is on `main` or named here; nothing lives only in a conversation.
 
 ## What is on main and works
 
-`zig build fmt`, `zig build` and `zig build test` pass on main. The whole `zig build
-test-deck` does **not**: the area `drive` (the stick's machine test, merged with
-`runner-stick`) passes alone and fails in the whole set, repeatably, with "no block device
-was added in 1-1.2 within 15 s". Every other area and the three other starts pass. The file
-layer's session is fixing it on the branch `drive-whole-set`; its merge is completed only
-after the whole set has passed three times running. Kept failed runs are under
-`<projects>/.run/zlktr-xz/`. Since then a merge is made with `git merge --no-ff --no-commit`,
-the checks run on the merged tree, and only then committed.
+`zig build fmt`, `zig build`, `zig build test` and the whole `zig build test-deck` (four
+starts: 12 test binaries, the boot, the restart, the root) pass on main, the whole set three
+times running at the merge of `drive-whole-set`, on kernel `9f68b230` and QEMU `e412e597c3ca`.
+A merge is made with `git merge --no-ff --no-commit`, the checks run on the merged tree, and
+only then committed. Kept failed runs are under `<projects>/.run/zlktr-xz/`.
+
+What the area `drive` found on the way (2026-11-23): Linux suspends an empty hub at once, and
+a stick plugged while the hub was being suspended was never seen on the emulator's machine.
+Whether the unit's hub wakes for such a connect is not known. The kernel no longer
+autosuspends the deck's hub (xz-linux `ebd59b5e`), and a machine case reads the hub active
+with both sockets empty. An unmount straight after a file closed through a ring can be
+refused as busy for a moment (once in about 25): it is asked again for a second at most.
 
 | Stream | State |
 |---|---|
@@ -42,25 +46,25 @@ the checks run on the merged tree, and only then committed.
 | Drawing, scene, display | a plan, merged as notes; nothing built |
 | The 9P client | in zlktr-core, by a session of its own |
 
-`kernel.lock` is at `a24a39f1` (xz-linux `d798e81d`). It moves only on the kernel session's
+`kernel.lock` is at `9f68b230` (xz-linux `ebd59b5e`). It moves only on the kernel session's
 own hand-over of a key (AGENTS.md). xz-emu's build in place is QEMU `e412e597c3ca`, with the
 hub's model: a device plugged over the monitor with bus `usb-bus.1` and port `1.1` or `1.2`
 appears as `1-1.1` or `1-1.2`.
 
 ## Unmerged
 
-`drive-whole-set` (the file layer's session, the fix above), in progress. Nothing else.
+Nothing.
 
 ## The sessions, 2026-11-23
 
 | Session | Holds | Where it is |
 |---|---|---|
 | Coordinator (the main checkout) | reviews, the checks, merges, `docs/takeover/` | this file |
-| Sinc engine build and design | `src/deck/dsp/`, `src/deck/sinc/`, `src/deck/engine/block.zig` | all merged; waits on what the deck thread needs of the block |
-| Prototype refactoring and architecture plan | `src/deck/arena/`, the prototype plan | all merged; has asked Colin which of P3, P2, P1 it takes next |
-| Filesystem and cache abstraction layer | `src/deck/files/`, `src/deck/disk/`, the runner's stick | fixing `drive` in the whole set; then the disk thread and the loader |
+| Sinc engine build and design | `src/deck/dsp/`, `src/deck/sinc/`, `src/deck/engine/block.zig` | all merged; building `sinc-smooth` (a step that moves in a line inside a block, S6, decided) |
+| Prototype refactoring and architecture plan | `src/deck/arena/`, the prototype plan | all merged; takes none of P1 to P3; has asked Colin whether it takes the controls side (P13, P14) or the rest of the runtime |
+| Filesystem and cache abstraction layer | `src/deck/files/`, `src/deck/disk/`, the runner's stick | T1, T2 and the `drive` fix merged; next the disk thread and the loader |
 | UI port development plan | the UI plan | notes merged; waits on Colin's Z1 to Z5 |
-| Deck thread architecture and performance | the deck thread, audio out, the deck's state | writing its plan (`notes/`, a branch handed over); who holds P3 is to be settled between it, the prototype plan's session and Colin |
+| Deck thread architecture and performance | the deck thread, audio out, the deck's state | its plan is on main ([deck-thread-plan.md](../components/deck/notes/deck-thread-plan.md)), agreed with its neighbours; code waits on Colin's read (DQ1 to DQ5); its controls thread (DS7) is held for DQ1 and DQ2; the runner's sound far end (DS3) is its to write |
 | 9p protocol development plan | the 9P client, in zlktr-core | not this repository's |
 
 Beside this project and answering questions: `emu` (the emulator), `linux` and "Linux
@@ -107,7 +111,9 @@ names has all of it.
 Colin's priority (2026-11-22, relayed by the kernel's session): a new zlktr FIT image,
 booted, with the application's lifecycle in place and no graphics. The root published is
 `f798abe8…` (from `f84c2cf`, 1,515,784 bytes), under `/Volumes/PMD/build/root/<sha256>/`.
-xzii-services packaged it with kernel `a24a39f1` as `zlktr-utility-emu-919ca6d1bbc9`, which
+The unit (Colin, 2026-11-23, relayed by core's 9P session: "the unit is available any time
+and may be used") is still used one session at a time through xzii-services' lease, and a
+run of ours through the coordinator. xzii-services packaged the root with kernel `a24a39f1` as `zlktr-utility-emu-919ca6d1bbc9`, which
 booted on the emulator through the loader's route with its address by DHCP, and as
 `zlktr-utility-1f4041c987e6`, which is selected for the unit's TFTP boot. It waits on
 Colin's power cycle of the unit; the services session reports what it sees. Unproven until
@@ -128,7 +134,9 @@ tree live, so a half-finished edit there can break a build here for a moment.
 | Whether DHCP becomes the supervisor's own client or stays the `udhcpc` service it starts | inventory, decision 14 |
 | Whether the four idle frames the program writes at a link's open, copied from what the stock software sent, may stay; the mixer's settings frozen in its idle frame | `src/deck/links/idle_frames.zig` |
 | What "build images" he wants streamlined: the unit's root images, or the containers used to build and test | not written elsewhere |
-| Who takes the deck's state (P3): the deck thread's session or the prototype plan's; and what the prototype plan's session takes next | prototype plan, Steps |
+| The deck thread's DQ1 to DQ5 (what it holds, what load and play are before the sitting, periods a buffer, a core a deck, who brings the outputs up) | deck thread plan, Questions |
+| What the prototype plan's session takes next: the controls side (P13, P14) or the rest of the runtime | prototype plan, Steps |
+| Whether sessions may run unsealed for development (the 9P session's K1) | zlktr-core `docs/ninep-plan.md` |
 | The arena's A1 (a page's width and the double read where pages overlap) | cache plan |
 | The UI plan's Z1 to Z5 | UI plan |
 | Names: the `zlktr.` prefix (recommended), the drive's directory, the services' rename; the answer goes to the kernel's session | asked by the kernel's session |
