@@ -1,8 +1,8 @@
 # The windowed-sinc engine: what it is, what it needs, and the order of work
 
-Working notes of stream S, the sinc engine. Branch `sinc-plan`. A proposal: nothing in it
-is built, and nothing in it is decided unless it says who decided it. It becomes
-`docs/components/deck/spec/sinc.md` piece by piece as each piece is built.
+Working notes of stream S, the sinc engine. A proposal: nothing in it is decided unless it
+says who decided it, and nothing is built unless [Steps](#steps) says so. What is built is
+specified in [`spec/sinc.md`](../spec/sinc.md), which grows as each piece is.
 
 The owner's direction, which this is built to (2026-11-22, to this stream's session): the
 sinc engine is built and wired; it is new work, which leans on the DSP library and extends
@@ -46,8 +46,8 @@ xzii at `bfd982e7`, by reading; nothing of it was built or run.
 | G2 | xzii's ledger says a 48 kHz file plays about 9% fast. Every decoder refuses a file whose rate is not the output's, so on xzii's `main` such a file does not load at all | `stream/wav.zig:70`, `aiff.zig:59`, `flac.zig:106` (`UnsupportedRate`); `storage.md` Gaps ("a file at another rate is refused") | the engine closes the fault only when stream C takes those files and hands their rate on. C1 |
 | G3 | The streaming's windows are counted in frames at 44,100 a second, as literals | `config.zig:355-359`: `point_frames = 2 * 44_100`, `behind_frames`, `ahead_frames`, `max_track_frames` | with a file at its own rate, 8 s ahead is 3.7 s of a 96 kHz file. The windows are times, turned into frames by the file's rate. C2 |
 | G4 | A sinc overshoots where a straight line cannot: between the frames of a loud master the true waveform is above full scale, and a resampler makes those values. The output clamps to full scale as it converts, uncounted | `audio.md`: "A sample is clamped to -1.0..1.0"; "The sum on a pair is not clamped in the block" | off a speed of 1 a loud master clips at the link, where at 1 it does not. S5 |
-| G5 | No speed is the fastest. The wheel's counter is uncharted, no velocity is derived from it, and nothing states the fastest a wheel is spun | `input.md` Gaps: the jog counter "unverified", "No jog velocity is derived" | work a block grows with speed, so a bound needs a greatest speed and a rule above it. S2 |
-| G6 | A deck's speed changes once a block: 344 steps a second. Under a hand that is a staircase of pitch | `lane.zig:150`: `step = rate * tempo`, one a block | how the wheel becomes a speed is the jog path's, not built and held by nobody. S6 |
+| G5 | No speed is the fastest. The wheel's counter is uncharted, no velocity is derived from it, and nothing states the fastest a wheel is spun | `input.md` Gaps: the jog counter "unverified", "No jog velocity is derived" | work a block grows with speed, so a bound needs a greatest speed and a rule above it. S2. Who makes a speed of the wheel is decided: the deck, by a multiplier in its configuration ([part B](#part-b-the-wiring)) |
+| G6 | A deck's speed changes once a block: 344 steps a second. Under a hand that is a staircase of pitch | `lane.zig:150`: `step = rate * tempo`, one a block | how the wheel becomes a speed is the deck's (decided; part B), and not built. S6 |
 | G7 | At a speed of 0 xzii's lane plays the one value under the playhead, every frame: a constant, which is a step on the outputs when it begins and ends | `lane.zig:189-193` with `step == 0` | S4 |
 | G8 | A loop shorter than a block's travel wraps several times a block; at a high speed that is many seams a block. Nothing bounds it | `lane.zig:171-180`, a wrap for each output frame | a block reads at most two spans of the track, whatever the loop ([one block](#one-block)) |
 | G9 | The window xzii's lane copies is refilled every block with up to 256 frames where 129 are used, and switches on the audio and on the depth for every frame | R24 | the run is sized to the block and the speed, and the depth is switched on once a run. C4 |
@@ -64,7 +64,7 @@ General code under `src/deck/dsp/`, and the engine's own under `src/deck/sinc/`.
 | File | Holds |
 |---|---|
 | `src/deck/dsp/window.zig` | the Kaiser window (with the Bessel function it is made from): a function of a place and a shape, no table of its own |
-| `src/deck/dsp/kernel.zig` | the windowed sinc as one table, made at compile time from the numbers it is given, one copy in the program's constants; and the one output frame it makes from the source frames around a place |
+| `src/deck/dsp/kernel.zig` | the windowed sinc as one table, made at compile time from the deck's configuration, one copy in the program's constants; and the one output frame it makes from the source frames around a place |
 | `src/deck/sinc/position.zig` | a position and a speed as whole numbers; a held loop's wrap |
 | `src/deck/sinc/reach.zig` | which frames of the track a block reads: at most two spans |
 | `src/deck/sinc/resample.zig` | `resample`: source frames in, a block out, at a position and a speed. No state |
@@ -72,8 +72,10 @@ General code under `src/deck/dsp/`, and the engine's own under `src/deck/sinc/`.
 
 ### The numbers
 
-Each is declared once, in `src/deck/config.zig`, with its source; the table and every bound
-are made from them at compile time.
+Each is declared once, in `src/deck/config.zig` (`config.sinc`), with its source and its
+standing; the table and every bound are made from them at compile time. The code reads
+them there and takes no description of its sizes: no test makes the kernel at another size
+(Colin, 2026-11-22: AGENTS.md, the program's numbers).
 
 | Number | Proposed | Why |
 |---|---|---|
@@ -149,9 +151,9 @@ The bound, as counts the code enforces:
 | Output frames | the block | 128 |
 | Taps an output frame | 32 times the speed, to the narrowing's limit | 32 at a speed up to 1; 128 at 4 and above |
 | Multiply-adds a block | frames times taps times two channels | 8,192 at up to 1; 32,768 at 4 and above |
-| Source frames a span | the block's travel and the reach on both sides | 160 at 1; 640 at 4; 1,152 at 8 |
+| Source frames a span | the block's travel and the reach on both sides | 159 at 1; 636 at 4; 1,144 at 8 |
 | Spans a block | 2 | a block crosses a long loop's seam once at most; a block that would cross it more than once has a loop shorter than its travel, and then the loop with its reach is one span, no longer than a travel's |
-| Memory | the caller's stack: the source as `f32`, two spans | 2 x 1,152 x 8 bytes: 18 KiB at the greatest speed; 2.5 KiB at 1 |
+| Memory | the caller's stack: the source as `f32`, two spans | 2 x 1,144 x 8 bytes: 18 KiB at the greatest speed; 2.5 KiB at 1 |
 
 Nothing in it is bounded by a file or a device. A speed above the greatest is held at the
 greatest, and counted by the caller.
@@ -202,7 +204,7 @@ it reads stream C's arena; neither exists yet.
 
 | Step of a block | |
 |---|---|
-| The speed | the deck's tempo, its direction and the wheel, times the file's rate over the output's: one `Step` |
+| The speed | the deck's tempo, its direction and the wheel, times the file's rate over the output's: one `Step`. The wheel's part is the deck's own, and a multiplier whose value is a number of the deck's configuration: **decided, Colin, 2026-11-22**, in the coordinator's session and relayed, of who makes a speed of the wheel: "This is going to be the deck and a multiplier tied to a config." What the multiplier multiplies waits on the wheel's counter being charted |
 | The spans | `spans` for the set's one position |
 | The sum | for each span, each sounding stem's frames fetched from the arena, turned to `f32`, scaled by its level, and added into one run on the deck thread's stack; a muted or empty lane adds nothing; a frame that is not resident is silence and counted |
 | The block | at exactly 1 forwards on a whole frame, the sum's frames copied; otherwise `resample` |
@@ -228,7 +230,7 @@ that plays here plays through this. One path.
 | C1 | A file at a rate that is not the output's loads (decided, S7), and its rate reaches the deck with its length and depth. Its frames stay its own: points, grid and waveform are unchanged | proposed: 44,100, 48,000, 88,200, 96,000 Hz |
 | C2 | The windows are times, made frames by the file's rate | 2 s at a point, 4 s behind, 8 s ahead, as xzii's |
 | C3 | The audio at a position is resident when the frames the kernel reads there are: the lane waits for the reach on both sides, not for one frame | 64 frames either side, at any speed |
-| C4 | One call that gives a run of a lane's frames across pages as `f32`, and says which of them were resident. A page is read as zlktr-core's published value is: one attempt, and a read that meets a write may leave its output torn, so a page that misses is not resident for that block and nothing of it is used (the coordinator, 2026-11-22) | a run of up to 1,152 frames: one page's edge at most at 24 bits (4,096 frames a page) |
+| C4 | One call that gives a run of a lane's frames across pages as `f32`, and says which of them were resident. A page is read as zlktr-core's published value is: one attempt, and a read that meets a write may leave its output torn, so a page that misses is not resident for that block and nothing of it is used (the coordinator, 2026-11-22) | a run of up to 1,144 frames: one page's edge at most at 24 bits (4,096 frames a page) |
 | C5 | Calls a block | two spans times eight stems: 16 at most; 8 without a loop's seam |
 | C6 | The playhead a deck publishes carries its speed, not only its direction, so that what is read first is what is needed soonest in time | a block travels up to 1,024 frames at a speed of 8; the 8 s ahead is then 1 s. Past what is resident a lane is silent and counted, as it is today |
 | C7 | One playhead a deck, its stems read in step | the deck-kinds plan's |
@@ -238,7 +240,7 @@ that plays here plays through this. One path.
 | | Question | What is known | Proposed |
 |---|---|---|---|
 | S1 | The kernel: taps and stop band | the table above; cost is the taps | 32 taps, 80 dB, heard on the unit against 64 before it is fixed |
-| S2 | The greatest speed, and what happens above it | the wheel is uncharted (G5). With files at their own rates (S7) the bound is on the step, the speed times the rate's ratio | a step of 8; above it the deck moves at that step and the blocks are counted. Set again from the wheel's fastest spin when the control map's sitting charts it. If a 96,000 Hz file is to spin as fast as a 44,100 Hz one, the step's bound is 17.4 and a span 2,357 frames |
+| S2 | The greatest speed, and what happens above it | the wheel is uncharted (G5). With files at their own rates (S7) the bound is on the step, the speed times the rate's ratio | a step of 8; above it the deck moves at that step and the blocks are counted. Set again from the wheel's fastest spin when the control map's sitting charts it. If a 96,000 Hz file is to spin as fast as a 44,100 Hz one, the step's bound is 17.4 and a span about 2,340 frames |
 | S3 | Coming back to a speed of exactly 1 with the position between two frames (G1) | staying there filters every frame after; moving onto the frame is a cut of less than half a frame, 11 us | the position goes to the nearest whole frame at the edge of the first block at exactly 1, forwards: the one place the engine moves a position, stated once |
 | S4 | A speed of 0 (G7) | a constant on the outputs, or nothing | silence at exactly 0; any other speed, however slow, is rendered as it is. Heard on the unit |
 | S5 | Overshoot (G4) | the mixer's DSP is after the link; a limiter is a shaping nobody asked for | clipped samples counted where the block is converted, and no more, until it is heard; headroom at the link is the alternative, and changes the level the mixer is given |
@@ -254,23 +256,23 @@ spec's change.
 | | Step | Shows it works | Needs |
 |---|---|---|---|
 | 1 | This note, read by Colin, the coordinator and whoever takes streams C, D and K | their word | |
-| 2 | The spec, `docs/components/deck/spec/sinc.md`: the interface, the numbers, the bound, as what is to be | the coordinator's review | S1 to S4, S6 |
-| 3 | `dsp/window.zig`, `dsp/kernel.zig`: the table at compile time | pure tests; the build's time with the table in it | 2 |
-| 4 | `sinc/position.zig`, `sinc/reach.zig`, `sinc/resample.zig` | pure tests on the host and on the deck's build | 3 |
+| 2 | The spec, [`spec/sinc.md`](../spec/sinc.md): what is built, written with it | the coordinator's review | **built** with steps 3 and 4, on the proposed numbers |
+| 3 | `dsp/window.zig`, `dsp/kernel.zig`: the table at compile time | pure tests; the table adds under two seconds to a build | **built** |
+| 4 | `sinc/position.zig`, `sinc/reach.zig`, `sinc/resample.zig` | pure tests on the host and on the deck's build | **built** |
 | 5 | The cost on the unit: a measuring program under `src/measure/` that times a block at each speed, as xzii's `measure engine` did | readings on the unit, mean and worst; the numbers in the spec | 4; the unit's lease and Colin's word |
 | 6 | The sum and the track deck's block; the copy at exactly 1; the report | pure tests; a system test with the arena | 4; stream C's arena; S8, D3; S5 |
 | 7 | Files at their own rates | a pure test from a file's header to the block's pitch; a machine case | 6; C1, C2; S7 |
 | 8 | On the unit: heard at speeds off 1, under the wheel, with a 48,000 Hz file | Colin's ear; the counters | 6; the jog path; the unit |
 | 9 | The seam to resynthesis: which engine is in force | the deck-kinds plan's step 5 | stream K; D4 to D6 |
 
-Steps 2 to 4 need nothing that does not exist. Step 6 is the first that waits on another
-stream.
+Steps 2 to 4 are built, on the proposed numbers, and nothing calls them yet. Step 6 is the
+first that waits on another stream.
 
 ## Not in this plan
 
 | | |
 |---|---|
-| How the wheel becomes a speed | the jog path (xzii's `deck.jog-path`), held by nobody; S6 is its seam with this |
+| Reading the wheel: its link's frames, its counter charted | the links, and the control map's sitting at the unit. What the deck makes of it is part B's ([the speed](#part-b-the-wiring)) |
 | Resynthesis, key lock, key shift | stream K, under xzii's resynthesis plan |
 | The arena, the reader, the decoders | stream C |
 | The deck's kinds, the state machine, the deck thread | stream D |
