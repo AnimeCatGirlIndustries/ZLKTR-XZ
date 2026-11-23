@@ -152,3 +152,45 @@ test "a thread with no deadline is in the default class, whatever class started 
     try testing.expectEqual(@as(?usize, 1), starter.maker);
     try testing.expectEqual(@as(?usize, 0), starter.seen);
 }
+
+/// A body that writes deep into its stack and says how many pages it met for the first
+/// time in doing so.
+const Deep = struct {
+    /// What of the stack the body writes: all but what the frame leaves untouched and
+    /// what the body's own calls take.
+    const written_bytes = deep_stack_bytes - 64 * 1024;
+    faults: isize = -1,
+
+    fn minorFaults() isize {
+        var usage: linux.rusage = undefined;
+        _ = linux.getrusage(linux.rusage.THREAD, &usage);
+        return usage.minflt;
+    }
+
+    noinline fn write() void {
+        var deep: [written_bytes]u8 = undefined;
+        @memset(&deep, 1);
+        std.mem.doNotOptimizeAway(&deep);
+    }
+
+    fn body(self: *Deep, thread: *Thread) Thread.Ended {
+        thread.inPlace();
+        const before = minorFaults();
+        write();
+        self.faults = minorFaults() - before;
+        return .requested;
+    }
+};
+
+const deep_stack_bytes = 256 * 1024;
+
+test "a thread with a deadline has met every page of its stack before its body runs: a deep write there faults on none" {
+    var deep: Deep = .{};
+    var thread: Thread = .init(.{ .name = "frame-deep", .cpu = lastCpu(), .class = .{ .fifo = priority }, .stack_bytes = deep_stack_bytes });
+    try thread.start(Deep, &deep, null, Deep.body);
+    // the body is in place and then done at once: its end is what is waited for
+    thread.join();
+    try testing.expectEqual(Thread.State{ .ended = .requested }, thread.current());
+    // 192 KiB written: 48 pages, each a fault were it met here for the first time
+    try testing.expect(deep.faults >= 0 and deep.faults <= 2);
+}

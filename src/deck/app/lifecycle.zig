@@ -1,43 +1,74 @@
-//! The deck program's life, from its start to its end: it says it has started, beats to the
-//! supervisor on a period, and ends when it is told to stop. Its one wait is here: a ring
-//! over the descriptor its signals arrive on and a timer for the next beat.
+//! The deck program's life, from its start to its end: it makes its memory ready, starts
+//! its threads, says it has started, beats to the supervisor on a period while its decks
+//! go on, and ends when it is told to stop. Its one wait is here: a ring over the
+//! descriptor its signals arrive on and a timer for the next beat.
 //!
-//! Its one thread beside this one is the disk thread, started before the first beat and
-//! stopped, its drives let go, before the program ends. There is no audio and no display
-//! yet: what joins them moves in with them, and each takes its place between the start and
-//! the stop here.
+//! The start, in order:
+//!
+//!   1  the signals as a descriptor, and this thread's ring
+//!   2  the memory the process has locked in place (its code, its data, what its threads
+//!      share), so that a thread with a deadline never meets a page of them for the first
+//!      time; then the arena's memory mapped, which is not locked: its pages are had as the
+//!      disk thread fills them, and a deck reads only what was filled
+//!   3  the disk thread, told where each deck publishes its report
+//!   4  the two decks' threads, each waited for until its device is prepared
+//!   5  the controls thread, which is handed each deck's ring and report and the disk
+//!      thread's requests and lanes
+//!
+//! The stop, in order: both decks asked to stop, which fade and say they are done; the
+//! controls thread, which waits for that, takes the outputs down and ends; the decks waited
+//! for; the disk thread, its drives let go.
+//!
+//! There is no display yet: it moves in with what draws it, and takes its place between
+//! the start and the stop here.
 const std = @import("std");
 const os = @import("os");
+const board = @import("board");
 const config = @import("../config.zig");
-const Disk = @import("../threads/Disk.zig");
 const arena = @import("../arena/root.zig");
+const engine = @import("../engine/root.zig");
+const Disk = @import("../threads/Disk.zig");
+const Controls = @import("../threads/Controls.zig");
+const deck_thread = @import("../threads/deck.zig");
 
 const linux = std.os.linux;
 const log = std.log.scoped(.deck);
 
 /// The program's exit status: 0 for a requested stop, otherwise the class of what failed.
 /// The supervisor reads it. The numbers are published and are xzii's
-/// (deck/runtime/Runtime.zig:58-68), where the whole list is: usage 2, display 3, audio 4
-/// and stop_incomplete 8 are not here because nothing in this program can end with them
-/// yet. Each comes back with its number when its cause does; none is ever given another.
+/// (deck/runtime/Runtime.zig:58-68), where the whole list is: usage 2, display 3 and
+/// stop_incomplete 8 are not here because nothing in this program can end with them yet.
+/// Each comes back with its number when its cause does; none is ever given another.
 pub const Exit = enum(u8) {
     /// It was told to stop, and did.
     stopped = 0,
-    /// The kernel refused what every kernel of ours gives: the signals as a descriptor.
+    /// The kernel refused what every kernel of ours gives: the signals as a descriptor, the
+    /// program's memory locked or its arena mapped, the control surface's links.
     internal = 1,
+    /// A deck's thread is not in place, or ended by itself: its device could not be had,
+    /// or said what the thread cannot go on from.
+    audio = 4,
     /// A ring the program waits in could not be set up, or its wait failed: this thread's,
-    /// or the disk thread's at its start, as in xzii.
+    /// or another thread's at its start, as in xzii.
     event_ring = 7,
 };
 
-/// How long the disk thread may take to be in place.
-const disk_in_place_ns = 5 * std.time.ns_per_s;
+/// How long a thread may take to be in place: the disk thread; a deck's, its device found,
+/// opened and prepared; the controls', its links opened.
+const in_place_ns = 5 * std.time.ns_per_s;
+
+/// A deck's thread over the deck's arena.
+const Deck = deck_thread.Of(arena.Deck);
 
 /// What the program's threads share: placed once, here, and never moved.
 var shared: Disk.Shared = undefined;
 var disk: Disk = undefined;
 /// The arena: its tables here, its pages' memory mapped at the start.
 var tracks: arena.Deck = undefined;
+var decks_shared: [board.decks]deck_thread.Shared = @splat(.{});
+var decks: [board.decks]Deck = undefined;
+var controls_shared: Controls.Shared = undefined;
+var controls: Controls = undefined;
 
 /// The signals that tell the program to stop: the supervisor's (TERM), and a terminal's
 /// (INT) when it is run by hand.
@@ -63,33 +94,95 @@ pub fn run() Exit {
     };
     defer io.deinit();
 
-    // the arena's memory: mapped, each page had when the disk thread first fills it. It is
-    // not locked: the machine has nowhere to page it out to. And it is not unmapped: the
-    // program's end gives it back at once, where taking the mapping away is paid for by
-    // the page (a second for it on the emulator's machine, 2026-11-23)
+    // what the process has, locked in place before any thread exists: its code, its data
+    // and what its threads share, each page present from here on
+    os.sched.lockPresentMemory() catch |e| {
+        log.err("the program's memory cannot be locked ({t})", .{e});
+        return .internal;
+    };
+
+    // the arena's memory: mapped after the lock, so not locked and not yet any page of it:
+    // each page is had when the disk thread first fills it, and the machine has nowhere to
+    // page it out to. And it is not unmapped: the program's end gives it back at once,
+    // where taking the mapping away is paid for by the page (a second for it on the
+    // emulator's machine, 2026-11-23)
     const pages = os.sys.mapAnonymous(arena.Deck.memory_bytes) orelse {
         log.err("the arena's {d} MiB cannot be mapped", .{arena.Deck.memory_bytes / (1024 * 1024)});
         return .internal;
     };
     tracks.init(pages);
 
-    // the disk thread: the first of the program's threads, and the last to be stopped
+    // the disk thread: the first of the program's threads, and the last to be stopped. It
+    // reads each deck's playhead where the deck's thread publishes its report
     shared.init() catch |e| {
         log.err("the disk thread's wake cannot be made ({t})", .{e});
         return .event_ring;
     };
     defer shared.deinit();
+    for (&shared.report, &decks_shared) |*report, *of_deck| report.* = &of_deck.report;
     disk.init(&shared, &tracks);
     disk.start() catch |e| {
         log.err("the disk thread cannot be started ({t})", .{e});
         return .event_ring;
     };
     defer disk.stop();
-    switch (disk.thread.awaitInPlace(disk_in_place_ns)) {
+    switch (disk.thread.awaitInPlace(in_place_ns)) {
         .in_place => {},
         .ended, .late => {
             log.err("the disk thread is not in place", .{});
             return .event_ring;
+        },
+    }
+
+    controls_shared.init() catch |e| {
+        log.err("the controls thread's wake cannot be made ({t})", .{e});
+        return .event_ring;
+    };
+    defer controls_shared.deinit();
+
+    // the stop of the decks and the controls, on every way out from here: the decks asked
+    // first, all of them, so that they fade together; the controls thread, which waits for
+    // the decks to have said they are done and takes the outputs down; then each deck
+    // waited for
+    var decks_started: usize = 0;
+    var controls_started = false;
+    defer {
+        for (decks[0..decks_started]) |*d| d.thread.askToStop();
+        if (controls_started) controls.stop();
+        for (decks[0..decks_started]) |*d| d.thread.join();
+    }
+
+    // the decks' threads: each on the audio core, each with its own device
+    for (std.enums.values(board.Deck), &decks, &decks_shared) |which, *d, *of_deck| {
+        d.init(which, of_deck, &tracks);
+        d.start() catch |e| {
+            log.err("{s}'s thread cannot be started ({t})", .{ deck_thread.name(which), e });
+            return .audio;
+        };
+        decks_started += 1;
+    }
+    for (std.enums.values(board.Deck), &decks) |which, *d| switch (d.thread.awaitInPlace(in_place_ns)) {
+        .in_place => {},
+        .ended, .late => {
+            log.err("{s}'s thread is not in place", .{deck_thread.name(which)});
+            return .audio;
+        },
+    };
+
+    // the controls thread: what reads the control surface and sends each deck its commands
+    var of_decks: [board.decks]Controls.Deck = undefined;
+    for (&of_decks, &decks_shared) |*of, *of_deck| of.* = .{ .commands = &of_deck.commands, .report = &of_deck.report };
+    controls.init(&controls_shared, of_decks, .{ .requests = &shared.requests, .wake = shared.wake, .lanes = &shared.lane });
+    controls.start() catch |e| {
+        log.err("the controls thread cannot be started ({t})", .{e});
+        return .internal;
+    };
+    controls_started = true;
+    switch (controls.thread.awaitInPlace(in_place_ns)) {
+        .in_place => {},
+        .ended, .late => {
+            log.err("the controls thread is not in place", .{});
+            return .internal;
         },
     }
 
@@ -98,6 +191,10 @@ pub fn run() Exit {
     // whether the poll of the signals, and the timer of the next beat, are queued
     var polling = false;
     var timing = false;
+    // what each deck had said at the last beat: its report's generation, and its counts'
+    var reports: [board.decks]u32 = @splat(0);
+    var counts: [board.decks]u32 = @splat(0);
+    var first = true;
     while (true) {
         if (!polling) {
             const poll = io.get_sqe() catch return .event_ring;
@@ -106,8 +203,22 @@ pub fn run() Exit {
             polling = true;
         }
         if (!timing) {
-            // the beat, at the start and then each time its timer has run out
-            os.heartbeat.touch();
+            // the beat, at the start and then each time its timer has run out, while the
+            // decks go on: a deck that has said nothing new since the last beat has hung,
+            // and the supervisor is to see the beat stop
+            var going = true;
+            for (std.enums.values(board.Deck), &decks, &decks_shared, &reports, &counts) |which, *d, *of_deck, *said, *counted| {
+                if (d.thread.current() != .in_place) {
+                    log.err("{s}'s thread has ended by itself", .{deck_thread.name(which)});
+                    return .audio;
+                }
+                const now = of_deck.report.generation();
+                if (now == said.*) going = false;
+                said.* = now;
+                sayCounts(which, of_deck, counted);
+            }
+            if (going or first) os.heartbeat.touch() else log.warn("a deck has said nothing for a beat: no beat", .{});
+            first = false;
             const timer = io.get_sqe() catch return .event_ring;
             timer.prep_timeout(&period, 0, 0);
             timer.user_data = @backingInt(Tag.timer);
@@ -131,8 +242,18 @@ pub fn run() Exit {
     }
 }
 
+/// Say what a deck has counted, when a count has moved since it was last said: what went
+/// wrong at its device and in its turns. The deck's thread says nothing itself.
+fn sayCounts(which: board.Deck, of_deck: *deck_thread.Shared, counted: *u32) void {
+    if (of_deck.counts.generation() == counted.*) return;
+    var c: engine.report.Counts = undefined;
+    counted.* = of_deck.counts.read(&c) orelse return;
+    log.info("{s}: underruns {d}, suspensions {d}, blocks with no room {d}, turns over budget {d} (the longest {d} us), clipped {d}, blocks starved {d}", .{ deck_thread.name(which), c.underruns, c.suspensions, c.no_room, c.over_budget, c.turn_us_most, c.clipped, c.starved });
+}
+
 test "the published statuses keep their numbers" {
     try std.testing.expectEqual(@as(u8, 0), @backingInt(Exit.stopped));
     try std.testing.expectEqual(@as(u8, 1), @backingInt(Exit.internal));
+    try std.testing.expectEqual(@as(u8, 4), @backingInt(Exit.audio));
     try std.testing.expectEqual(@as(u8, 7), @backingInt(Exit.event_ring));
 }

@@ -98,9 +98,10 @@ pub const Spec = struct {
 // 108; os-machine 57 to 59; supervisor-machine 2,246 to 2,344 (it waits for a program's
 // restarts); links-machine 615 to 630 (the driver's 500 ms time-out is in it); far-machine 163
 // to 169 (and it waits on the runner, which looks at the console every 10 ms); os-watchdog
-// 3,029 to 3,039 (it sits out the watchdog's hand-back). Since the deck program's life is
-// run in deck-system, which waits out one of its beats, that one took 1,088 (one run, the
-// same day); supervisor-machine waits out a beat too, half a second more than it did.
+// 3,029 to 3,039 (it sits out the watchdog's hand-back). The deck program's life, which
+// waits out one of its beats, was run in deck-system and took 1,088 there (one run, the
+// same day); it is deck-machine's since it starts the decks' threads on the card.
+// supervisor-machine waits out a beat too, half a second more than it did.
 // drive-machine took 10,358 (one run, 2026-11-23, kernel a24a39f1): a stick plugged three
 // times and pulled three, the kernel finding it and letting it go each time. With the disk
 // thread's cases and the load's, each of which plugs a stick or two, the area's start took
