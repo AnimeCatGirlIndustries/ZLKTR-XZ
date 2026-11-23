@@ -19,7 +19,7 @@ zlktr-core's review, `C` and `S` the [sinc plan](sinc-plan.md)'s, `P` and `Q` th
 
 | He asked | Answer |
 |---|---|
-| Is the caching engine ported | No. Nothing of xzii's `deck/stream/` is in this repository, on `main` or on a branch |
+| Is the caching engine ported | It was not: nothing of xzii's `deck/stream/` was in this repository. Its first piece is built since: the pool, a page's life and a deck's read of a page ([spec](../spec/arena.md); B1) |
 | Frames as 32 bits, not 64 | Decided (zlktr-core's O33; R30), and done where code exists: the sinc engine's position holds a frame in 32 bits. The arena does not exist, so it is done there as it is built: every count of frames and of pages in it is 32 bits, and a track too long for that is refused at the load (B1) |
 | The width and the double read | Not fixed: the code they are in has not moved. Which two faults he means is asked (A1); every candidate is on this plan's list and is done in the rebuild whichever he means ([what was found](#what-was-found-in-xziis-arena): W1, W6, W7, W8) |
 
@@ -50,7 +50,7 @@ xzii at `bfd982e7`, by reading; nothing of it was built or run: `deck/stream/are
 | W4 | The page table's entry is 12 bytes with a sentinel for "nobody's" | `arena.zig:62-66` | gone with the table. A lane's entry is one 32-bit word with a bit for present; a page's class is a bit in a table the disk thread alone reads (R27) |
 | W5 | The arena allocates its largest table itself, after start, and holds 437 KiB of the others inside its own value | `arena.zig:100-108`; `storage.md`, Limits | it is handed its memory and its tables, placed once by the program |
 | W6 | The read is two passes and too wide. `fetch` copies bytes into the lane's window, the lane then reads the window again to make floats, and the window is refilled every block with up to 256 frames where 129 are used (R24) | `arena.zig:194`; xzii `engine/lane.zig:156,227-246` | one call makes a run of frames as `f32` straight from the page, sized by the caller to what the block reads (C4) |
-| W7 | A page's frames depend on the file. A page is 24,576 bytes of the file's own samples, 16 or 24 bits: 6,144 frames or 4,096. So every place a frame becomes a page divides by a number of the lane's, the longest track's table is sized for the deeper format, and the read switches on the depth for every frame | `pcm.zig`; `engine/deck.zig:13-19`; R24 | asked (A2). Whatever the format, a page holds a fixed number of frames, a power of two, so a frame's page is a shift; and where two depths remain the read switches once a run |
+| W7 | A page's frames depend on the file. A page is 24,576 bytes of the file's own samples, 16 or 24 bits: 6,144 frames or 4,096. So every place a frame becomes a page divides by a number of the lane's, the longest track's table is sized for the deeper format, and the read switches on the depth for every frame | `pcm.zig`; `engine/deck.zig:13-19`; R24 | decided (A2): 24 bits for every file. A page is 4,096 frames whatever the file, a frame's page is a shift, and the read has one format |
 | W8 | Frames are 64 bits throughout the bookkeeping | `reservation.zig:17-22,64`; `reader.zig:109` | 32 bits (O33); the file's own byte offsets stay 64, and are the decoders' |
 | W9 | `take` returns the same thing for a page the lane already holds and for one newly had. The caller is told to fill and publish what it is given; publishing a page that was already finished trips an assertion | `arena.zig:149-176,184-187` | the result is a union: already held, newly had, or none to be had |
 | W10 | A page taken and then not filled has no way back: xzii's reader publishes it as silence when a read fails, so a failed read becomes a silent page that looks resident and is never read again | `reader.zig:216-222` | the arena has the way back (a page handed back unfilled is free again). Whether a failed read is silence for good or is asked again is the reader's rule, written when the reader is |
@@ -80,7 +80,7 @@ What the tests are written to show, each row a state and what moves a page out o
 | State | The page | Its count | Leaves by |
 |---|---|---|---|
 | Free | nobody's; on the free stack | odd: not readable | `take`: a lane is given it for a page of its track |
-| Being filled | a lane's, named by that lane's table; the disk thread writes its frames: the file's own, or converted | odd | `publish`: its contents are finished. Or handed back unfilled: free again |
+| Being filled | a lane's and counted against it, not yet named by that lane's table; the disk thread holds a ticket for it and writes its frames: the file's own, or converted. Several may be, at once | odd | `publish`: its contents are finished. Or handed back unfilled: free again. Or its lane is unloaded: free, and its ticket stale |
 | Resident, guaranteed or spare | readable: a deck's read of it gives its frames | even | `demote` and `take` move it between the two classes and change nothing a reader sees. It is given up (spare only: another page is needed) or its lane is unloaded: unreadable from that moment, then free |
 
 A track's life over those: loaded (its guaranteed count reserved, or the load refused with
@@ -92,8 +92,11 @@ frames.
 
 ### The read
 
-A deck reads a run of a lane's frames with one call. For each page the run touches, at most
-two:
+The order is zlktr-core's (`docs/spec/realtime.md` there, "A table that names what a
+generation guards") and the fences are its `rt.Generation`. The writer closes a page,
+writes it, opens it, then sets the lane's entry; taking it back, it clears the entry, then
+closes the page. A deck reads a run of a lane's frames with one call. For each page the run
+touches, at most two:
 
 | | Step | Fails when |
 |---|---|---|
@@ -151,6 +154,30 @@ With whole-number pages a converted file's overshoot above full scale is clipped
 stored, once and for good, and counted there; a page of `f32` would keep it until the
 output (S5). One of the things A2 weighs.
 
+### The page's format
+
+Decided by Colin, 2026-11-22: "24 bit for one format." Every file's frames are held as 24
+bits, three bytes a sample, little endian, stereo: 6 bytes a frame, 4,096 frames and 24,576
+bytes a page, 21,845 pages in 512 MiB.
+
+| | |
+|---|---|
+| A 16-bit file | each sample times 256: exact, and half as large again in the arena as in the file |
+| A 24-bit file | as it is |
+| A file at another rate | the loader holds a page's frames as `f32` while it converts them, since the resampler works in `f32`, and stores them as 24 bits: rounded, held to full scale, the clipped samples counted |
+| A deck's read | one format: three bytes to an `f32`, with no switch on a depth |
+
+What it costs in pages, at xzii's windows (2 s at each point, 4 s behind and 8 s ahead: 114 s
+at the worst, every point set and none near another, 1,228 pages a lane):
+
+| | Guaranteed at the worst | A five-minute track whole (3,230 pages a lane) |
+|---|---|---|
+| Today: two decks, one stereo track each | 2,456 pages, 11% of the arena | 6,460 pages, 30%: both tracks are whole in memory, and each deck has room for about 17 minutes whole |
+| Eight stems a deck: sixteen lanes | 19,648 pages, 90% | 51,680 pages, 237%: no set is whole; each lane holds its windows and what spare the remaining tenth gives |
+
+So one format fits the stem case Colin asked the design to scale to, with a tenth of the
+arena to spare at the worst, and `f32` would not (W12).
+
 ### Its numbers
 
 `config.arena` in `src/deck/config.zig`, each with its source. The arena's type takes its
@@ -194,12 +221,39 @@ life names the test that shows each row.
 | The bounds | a run touches two pages at most; every count is 32 bits and a track past the longest is refused; the sizes of the tables at the deck's numbers, asserted |
 | The conversion | a page of a converted file is the same whether pages are made in order or not; a page's first frame is at its exact place; the frames the conversion asks of the file are all it reads |
 
+## The seam with the loader
+
+Agreed between the arena's session and the loader's on 2026-11-22, and written in both
+plans in these words (there as "The seam with the arena", in
+[files-plan.md](files-plan.md)). The arena is `src/deck/arena/`;
+the loader is everything that fills it: the reader, a lane's load, the containers, the disk
+thread. The pool's calls are as built on the branch `arena-pool` (`0c0185f`,
+`src/deck/arena/arena.zig`); `sample` and `convert` are the arena's steps B3 and B4, not
+built.
+
+| | |
+|---|---|
+| Who calls | every call below is the disk thread's alone. The arena calls nothing of the loader's, asks it for nothing, and never sees a file, a container, an endianness, a depth or a read |
+| A page's format | 24 bits for every file (Colin, 2026-11-22: "24 bit for one format"): stereo, 3 bytes a sample little endian, 6 bytes a frame, 4,096 frames and 24,576 bytes a page. Its packing is the arena's; the loader never writes a page's bytes itself |
+| Reserving | the count is the loader's, from what the track's points and the playhead's spans need; `reserve(lane, count)` only checks that it fits, and gives `reserved`, `out_of_memory` or `below_use` with nothing changed on a refusal |
+| Taking a page | `take(lane, track_page, class)` gives one of: `held` (resident already, nothing to fill); `fresh`, with a ticket (the page is the lane's and is being filled); `filling` (a fill is already under way for it); `none` (asked as spare, and none is to be had); `later` (as many fills are under way as may be, or the only pages that could give way are themselves being filled: ask again after the next `publish` or `abandon`); `over_reservation` (asked as guaranteed, and the lane has all it reserved, which is a defect of the loader's count). Asked as guaranteed, a page held or being filled is guaranteed from then |
+| A ticket | the page, its lane, the page of the track, and the lane's load. `release(lane)` frees at once the pages being filled for the lane, and their tickets are stale from then: `bytes` of a stale ticket is null, and `publish` or `abandon` of one changes nothing and is counted. So an unload is legal at any moment, a fill under way included, and the loader holds no rule of its own for it |
+| What that rests on | a read never lands in a page's memory. The file's bytes arrive in the loader's own buffers, and a page is written only by the disk thread, between `take` and `publish`, through the arena's fill calls. The arena's spec states the dependence |
+| Which frames a page needs | the arena's, a pure function: which of the file's frames page P of this track needs, from the page's first frame, the file's rate and 44,100, the resampler's reach either side included and cut to the file's ends. For a file at 44,100 it answers the page's own 4,096 frames. The loader fetches exactly those; no arithmetic of rates exists on the loader's side. The exact place of a page's first frame is settled by the arena's session with the sinc session before the signature is fixed |
+| The frames handed over | one form whatever the container: stereo frames as `[2]i32`, each sample at 24-bit scale (a 16-bit sample times 256; a 24-bit one as it is). `sample` packs them into the page; `convert` takes the same frames, makes `f32`, resamples, rounds to 24 bits and counts what clipped. The containers give 16 or 24 bits and nothing deeper: a file of any other depth is refused at its load, so nothing is rounded on the way in |
+| Past the file's end | the frames a file does not have are silence, written by the loader's fill through `sample`, and the page is published: that is the file, not a fault |
+| A read that fails | the page is abandoned and counted; the reader asks again, up to a count of `config`, and then the lane's volume is treated as lost. No page is ever published holding what a failed read left |
+| How many fills at once | `shape.filling`, a number of `config` the loader names and the arena takes. A page being filled never gives way to another page: with F fills under way, up to F pages are out of a guaranteed take's reach until one of them finishes (`later`) |
+| What the loader reads of the arena | `lookup(lane, track_page)` (resident or not), `classOf`, `held(lane)` (reserved, guaranteed, spare, pages being filled counted), `freePages()`. And one walk, built with the arena's B2: from a page of a lane's track, one way, how many pages are resident in unbroken order, bounded by a count the caller passes. It answers both of the reader's questions: the first page missing near a playhead, and how much is resident ahead for the write rule |
+| The playhead and the classes | `setPlayhead(lane, track_page)` and `demote(lane, track_page)`: the loader's, from what each deck publishes |
+| Sizes | a page is 4,096 frames; the reach is the sinc kernel's (16 frames either side at a step up to 1, times the step above it: 18 for 48,000 Hz, 35 for 96,000). Whoever moves one tells the other |
+
 ## Asked of Colin
 
 | | Question | What is known | Proposed |
 |---|---|---|---|
 | A1 | Which faults "the width" and "the double read" are | Not written under those names anywhere. Width: frames as 32 bits and not 64 (R30, W8); or a sample's width, 16 or 24 bits by the file, with a page's frames and every read depending on it (R24, W7). Double read: the two passes and the window twice the size it needs (R24, W6); or the read that copies and then rechecks by a plain load (R1, W1) | all four are done in the rebuild whichever he means; his answer says which the tests must name and what "fixed" is for W7 |
-| A2 | The format a page holds | xzii: the file's own, 16 or 24 bits. The choices, with what a track's guaranteed pages are of the arena in xzii's worst case at sixteen lanes (W12): the file's own depth, 60% or 90%, two formats and one switch a run; 24 bits for every file, 90%, one format, a 16-bit file half as large again; `f32` for every file, 114%, one format, no conversion as a deck reads and no clip at a conversion, and it does not fit sixteen lanes at today's windows | the file's own depth, as xzii decided and for its reason, with a page a fixed 4,096 frames whatever the depth, unless "fixed the width" means one format: then 24 bits, which fits |
+| A2 | The format a page holds | xzii: the file's own, 16 or 24 bits. The choices, with what a track's guaranteed pages are of the arena in xzii's worst case at sixteen lanes (W12): the file's own depth, 60% or 90%, two formats and a page whose frames depend on the file; 24 bits for every file, 90%, one format, a 16-bit file half as large again; `f32` for every file, 114%, one format, no conversion as a deck reads and no clip at a conversion, and it does not fit sixteen lanes at today's windows | **Answered, Colin, 2026-11-22: "24 bit for one format."** What it gives is [below](#the-pages-format) |
 
 ## Steps
 
@@ -207,10 +261,10 @@ Each is a branch handed to the coordinator with what ran.
 
 | | Step | Shows it works | Needs |
 |---|---|---|---|
-| B0 | Asked of zlktr-core: the two fences of `rt.Published` as a type of their own, so a part of a value can be read through them | core's tests | core's session; asked 2026-11-22 |
-| B1 | `arena.zig`: the tables and the pool, a page's life on the disk thread's side; `config.arena` | the pool's tests, the page's life | B0 for the count |
-| B2 | `read.zig`: the run, its steps | the read's tests, on one thread and on two | B1; A2 for the frames |
-| B3 | `sample.zig`: the page's format | pure tests | A2 |
+| B0 | Asked of zlktr-core: the two fences of `rt.Published` as a type of their own, so a part of a value can be read through them | core's tests | **done**: `rt.Generation`, on core's main at `063595d`, with the rule for a table that names what a generation guards |
+| B1 | `arena.zig`: the tables and the pool, a page's life, a deck's read of one page | the pool's tests, the page's life, the read against the writer; two threads | **built**: [spec/arena.md](../spec/arena.md) |
+| B2 | `read.zig`: a run of a lane's frames across pages as `f32`; `config.arena` and the page's size | the run's tests | B1, B3 |
+| B3 | `sample.zig`: the page's format, 24 bits: frames into a page, a page's frames out as `f32` | pure tests | |
 | B4 | `convert.zig`: a page from a file at another rate | the conversion's tests | B3; with the sinc session, whose plan's step 7 this is |
 | B5 | The track's life as one test; the spec, `spec/arena.md` | the test | B2, B4 |
 

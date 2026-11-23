@@ -10,6 +10,7 @@
 //!   links       the links to the control surface's microcontrollers, and what comes in over them
 //!   dsp         signal processing with no deck in it: windows, and the windowed-sinc kernel
 //!   sinc        the windowed-sinc engine: a track's frames resampled to a block at the deck's speed
+//!   arena       the deck's cache of audio: a pool of pages the disk thread fills and the decks read
 pub const core = @import("zlktr_core");
 pub const config = @import("config.zig");
 pub const Thread = @import("app/Thread.zig");
@@ -18,6 +19,7 @@ pub const timing = @import("timing/root.zig");
 pub const links = @import("links/root.zig");
 pub const dsp = @import("dsp/root.zig");
 pub const sinc = @import("sinc/root.zig");
+pub const arena = @import("arena/root.zig");
 
 test {
     _ = core;
@@ -27,6 +29,7 @@ test {
     _ = links;
     _ = dsp;
     _ = sinc;
+    _ = arena;
 }
 
 test "zlktr-core is the module this build found" {
