@@ -107,7 +107,7 @@ To measure, each by the program of step T3 unless it says otherwise:
 | V6 | A stick pulled at each call of a write: the file old or new, the file system clean | whether the write sequence holds on the unit (D28, unproven) |
 | V7 | A 9P read's round trip and rate over the unit's network, one and several in flight | reads in flight a peer; the deadline; the window a peer's lane keeps |
 | V8 | Mount and unmount, a healthy stick and a failing one; a directory read | whether one helper thread is enough ([what has no completion](#what-the-kernel-gives-no-completion-for)) |
-| V9 | An unmount straight after the last file is closed on a ring that read it | xzii closed its whole ring first: the unmount was refused as busy on the emulator (X14). With two drives a ring cannot be closed for one. On the emulator, 2026-11-23 (`tests/machine/drive/`, the lock's kernel): with each file closed by a ring request and that request's completion taken, the unmount is not refused, the ring still open, after a write and after a pull. Not yet known: what xzii's sequence was that this is not, and the unit |
+| V9 | An unmount straight after the last file is closed on a ring that read it | xzii closed its whole ring first: the unmount was refused as busy on the emulator (X14). With two drives a ring cannot be closed for one. On the emulator, 2026-11-23 (`tests/machine/drive/`, the lock's kernel): with each file closed by a ring request and that request's completion taken, the unmount was refused as busy once in about 25, and in twelve measured after it succeeded at the first try every time (7 to 52 ms a call), the ring still open, after a write and after a pull. So the refusal is a race: the kernel lets go of such a file a moment after the close's completion. The ring need not be closed: an unmount is asked again while busy, for a bounded time (a second, in the test), and that is the helper thread's rule in T4. Not known: how long the kernel can take, and the unit |
 
 ## What was found in xzii
 
@@ -473,6 +473,22 @@ built.
 | The playhead and the classes | `setPlayhead(lane, track_page)` and `demote(lane, track_page)`: the loader's, from what each deck publishes |
 | Sizes | a page is 4,096 frames; the reach is the sinc kernel's (16 frames either side at a step up to 1, times the step above it: 18 for 48,000 Hz, 35 for 96,000). Whoever moves one tells the other |
 
+## The seams with a deck's thread
+
+Agreed with the deck thread's session on 2026-11-23, and written in its plan
+(`deck-thread-plan.md`, "The seams") in these words.
+
+| | |
+|---|---|
+| The playhead | A deck publishes, in its report, once a block: the load it plays (`of`), where its next block starts (`at`) and the signed step the last was made at (`step`). The disk thread reads the report on its own tick and makes no call into a deck; a playhead whose `of` is not the lane's present load is not applied; the disk thread treats a report it cannot read whole as no report this tick. |
+| A load | The disk thread publishes each lane's state. When a lane is `ready` the controls thread sends that deck `Command.load` with the lane's `Loaded` and the track's length in the arena's frames, both read from what the disk thread published, which also says which request the lane answers. The deck reads nothing the disk thread publishes. An unload is asked of the disk thread and sent to the deck as `unload`; in either order the deck is safe, since a released lane reads as silence. A lane whose volume left is `gone`, not unloaded: the deck plays on what is resident, and nothing is freed until an unload is asked. |
+
+What follows for this side: a `ready` lane's published state carries its `arena.Loaded`,
+its length in the arena's frames (`core.units.framesAt` of the file's frames and rate, 32
+bits) and the number of the request it answers. The report is one
+`rt.Published(engine.Report)` a deck; `at` becomes a page of the lane's track, the sign of
+`step` the way that is read first, its size how soon a page is needed.
+
 ## How it is checked
 
 | Kind | Shows |
@@ -523,7 +539,7 @@ Each is a branch handed to the coordinator with what ran.
 | T0 | Asked: of core, the client's machine; of the arena's session, the seam (agreed, 2026-11-22); of the coordinator, the changes in `src/os/` and the runner; of xz-emu's session through the coordinator, whether the throttle can hold a write and whether a guest may reach a server on the runner's host (both answered, a stall's shape measured) | their answers | |
 | T1 | `files/op`, `Flights`, `Window`, `files/drive`, the helper; `Thread.Spec`'s default class | pure and system tests | the coordinator's word on `src/os/` |
 | T2 | The runner's stick: the image maker, plug and pull by a marked line. **Built**: the image is the exFAT tools' own formatter's empty volume behind a partition table (`zbuild/stick.zig`), and a test writes its files through the kernel on the emulator; the runner's `stick plug`, `pull`, `slow` and `clean` | a machine test: a stick plugged is seen as a block device on its slot, pulled is gone | T1 |
-| T3 | The measuring program | its readings on the emulator, for what is right; on the unit, for what it costs (Y4) | T1 |
+| T3 | The measuring program. Its first 9P readings need no socket (the 9P session's M3, agreed 2026-11-23): in one process against zlktr-core's server machine, on the disk thread's class and core, the opening's `receive` of the challenge and the client's `receive` of a read's reply carrying one page of 24,576 bytes | its readings on the emulator, for what is right; on the unit, for what it costs (Y4) | T1 |
 | T4 | A volume's life: events, the check, the mount, the pull, the stop | pure tests; machine tests with one stick and two | T2 |
 | T5 | `codec/`: WAV and AIFF over a window; the points and the grid through core's readers | pure tests | T1 |
 | T6 | `reader/`: what a track reserves, the order, the reader, against the arena | pure tests | the arena's pool (built, on `arena-pool`) and the walk of its B2 |
