@@ -153,11 +153,11 @@ pub const control = struct {
     /// 4.9 s a mild click, at about 10 s they were clean; the cause is not known (xzii's
     /// trials on the unit, in docs/components/deck/notes/deck-thread-plan.md, DI22).
     ///
-    /// A stand-in, and said to be one: when the outputs may come up is the kernel's to get
-    /// right, in its link driver (Colin, 2026-11-23, of who brings them up and when:
-    /// "kernel ultimately does, driver specifically."). Until the driver does, the program
-    /// keeps this wait; it goes, with the rule that reads it, in the change that takes the
-    /// kernel's.
+    /// The program brings the outputs up and down, through the link driver's call, and the
+    /// driver sends nothing of its own (Colin, 2026-11-23, asked by the kernel's session:
+    /// "keep it as it is"; xz-linux's link spec stands). So the rule stays; this number is
+    /// the stand-in. It is set from a sitting that records the line at releases 3, 5, 7
+    /// and 10 s after a cold power-on, and one warm start against one cold, not by ear.
     pub const outputs_after_ms = 10_000;
 
     /// A choice: the controls thread's tick, in milliseconds: how often it looks at the
