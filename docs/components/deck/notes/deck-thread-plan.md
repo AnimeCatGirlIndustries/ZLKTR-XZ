@@ -130,7 +130,7 @@ In xzii's deck thread, none of which moves:
 | DI15 | A period the device settled above the block broke the buffer's arithmetic | the period asked is the block, exactly, and any other is the open refused by name |
 | DI16 | Every error of a write but one was an underrun: a device gone was "recovered" eight times | one function from the kernel's error to what the device said, switched in full |
 | DI17 | The thread's state was a link enum, an optional fade and a retry time; why it stopped was three enums (R16) | one `Phase` union with a pure `next`; one reason |
-| DI18 | Three reads of the clock and three publishes a block, one of them a snapshot of up to 1 KiB (R26); positions and steps as `f64` (F11) | two reads; one publish of 64 bytes; whole numbers |
+| DI18 | Three reads of the clock and three publishes a block, one of them a snapshot of up to 1 KiB (R26); positions and steps as `f64` (F11) | two reads; one publish of under 96 bytes; whole numbers |
 | DI19 | A command a full ring refused was not counted by its sender; no block's cost was checked against a budget | the sender counts a refusal and sends a level again; a turn over its budget is counted |
 | DI20 | The test build had its own period, 1,024 frames, because the emulator stalls | one configuration. A machine test asserts what a stall cannot change ([how it is checked](#how-it-is-checked)) |
 | DI21 | A thread that failed before its first block published nothing, and the reader's default read as running | "never published" is generation 0 of `rt.Published`, and the frame's state says why a thread ended |
@@ -164,7 +164,7 @@ filter that does arrives with flush-to-zero set on the thread.
 | `engine.Command` | the one union a deck is sent | `engine/command.zig` | the controls thread | the deck's thread | 16 at most |
 | `engine.Transport` | stopped, playing, or held by a button: one union, with the position a fact and not a case (R4) | `engine/deck.zig` | `engine.next` | the report's readers | 2 |
 | `engine.Deck` | a deck's state: `empty`, or `loaded` with its hot part | `engine/deck.zig` | the deck's thread alone, by `engine.next` and after each block | nobody else | 64 at most, the hot part |
-| `engine.Report` | what a deck says of itself, once a block | `engine/report.zig` | the deck's thread | the screen, the disk thread, the controls thread, the main thread, later the timing thread | 64 at most |
+| `engine.Report` | what a deck says of itself, once a block | `engine/report.zig` | the deck's thread | the screen, the disk thread, the controls thread, the main thread, later the timing thread | 96 at most |
 | `timing.Report` | where the device's clock is: the stream, an edge's frames and its time | `timing/report.zig` (built) | a field of `engine.Report` | | 24 |
 | `engine.Counts` | what went wrong, counted: published when one moves | `engine/report.zig` | the deck's thread | the main thread | |
 | `audio.Said` | what the device said to a call: one union | `audio/Output.zig` | | the body | |
@@ -204,14 +204,16 @@ pub const Transport = union(enum) {
 /// One command applied. Pure: what it returns is the whole of what changed.
 pub fn next(deck: Deck, command: Command) Deck
 
-/// What the next block is made with: the stems, the place, the step, the loop, the
-/// length, and the level the block begins and ends at. Pure.
+/// What the next block is made with: the stems, the place, the step, the loop and the
+/// length. Pure.
 pub fn plan(deck: *const Deck) Plan
 
-/// The deck after a block: its position moved, and stopped where the track ended. Pure.
+/// The deck after a block: its position the block's (`made.at`, always), and stopped
+/// where the track ended. Pure.
 pub fn after(deck: Deck, made: block.Made) Deck
 
-/// The step of a tempo: `unit + unit * ppm / 1_000_000`, in whole numbers.
+/// The step of a tempo: the tempo held to `config.deck.tempo_limit_ppm` first, then
+/// `unit + unit * ppm / 1_000_000` in whole numbers. Exactly `unit` at a tempo of 0.
 pub fn stepOf(tempo_ppm: i32) sinc.Step
 ```
 
@@ -219,31 +221,57 @@ The press table is the prototype plan's ([The engine](prototype-plan.md#the-engi
 kept as written. `stepOf` is the one place a speed is made, as a sum: the slider's part now,
 the wheel's bend and a followed clock's later.
 
-An edge of the transport (a play, a stop, a load, a jump) is one block's straight ramp of
-level, from 0 or to 0: `plan` says the two levels and the conversion applies them. A choice,
-128 frames, to tune by ear (DQ6).
+Every edge of the transport is a cut on the frame: a start, a stop, a cue, a jump and a
+loop's seam play exactly as rendered, and nothing shapes the sound that was not asked for.
+Decided by Colin in xzii and kept (xzii `docs/components/deck/spec/audio.md:385`: "Nothing
+but a switch-off fades [...] the instrument does what a control says, when it says it: an
+added fade delays a start and smears a cut, and the player did not ask for it"). The one
+fade is the switch-off's, which is [the phase](#the-phase)'s.
 
 ```zig
-/// What a deck says of itself, once a block. 64 bytes at most, asserted. Read in place.
+/// What a deck says of itself, once a block. 96 bytes at most, asserted. Read in place.
 pub const Report = struct {
     /// The device's clock: the stream, and the last period's end in frames and in time.
     clock: timing.Report,
     /// Frames written to the device in this stream, this block included. With `clock`,
-    /// what is heard now is `written - (edge_frames + frames since edge_ns)` frames behind
-    /// `at`, at `step`: one formula for the screen, for CUE and for timing.
+    /// what is heard at a time t is `written - (edge_frames + frames from edge_ns to t)`
+    /// frames behind `at`, at `step`: one formula for the screen, for CUE and for timing.
+    /// The count is signed: for a t ahead of what is queued it is negative, and the
+    /// place is then past `at`, at `step`.
     written: u64,
     /// The playhead: where the next block starts, and the step this one was made at.
     at: sinc.Position,
     step: sinc.Step,
     /// What is loaded: the load the playhead is of, and its length. Absent when empty.
+    /// The same value the disk thread publishes with the lane's facts: equal means the
+    /// same load.
     of: ?arena.Loaded,
     frames: u32,
+    /// The tempo the deck was last sent: the slider's term of `stepOf`, whatever the
+    /// transport and the wheel make of the step.
+    tempo: i32,
     transport: Transport,
     /// A bit a stem: it missed frames in this block.
     starved: u8,
     phase: Phase.Tag,
 };
 ```
+
+The loop in force arrives in this report with loops, so that a place worked back from `at`
+wraps in the loop its block was made in; and with a set of several stems, a bit a stem that
+is held, beside `starved`.
+
+### What a caller of the block holds to
+
+From the sinc session, 2026-11-23, and kept by `plan` and `after`:
+
+| | |
+|---|---|
+| The position is the block's | `Made.at` is the position, always: the block moves it by a held loop's wrap, to the rest places past either end, and onto a whole frame at exactly its own speed forwards. The deck keeps no position of its own across a block |
+| A speed of exactly 1 | `stepOf` gives exactly `sinc.position.unit` when the slider rests, and every other term of the sum is exactly 0 when it is not acting: one part off and every frame is filtered where a copy was meant |
+| The ends | when `ended`, `made` may still be a whole block, and `at` rests past that end. A further block the same way makes nothing; one the other way sounds at once. `after` is where `ended` becomes the transport's `stopped` |
+| A stopped deck | a block made at a step of 0: silence, and the position held, by the block's own rule for a still deck. One loop for a deck that plays and one that does not |
+| What is not resident | the block never waits: missing frames are silence, counted, and the position moves. A deck does not wait for its audio either, and asks the arena nothing: a load reaches it only when the disk thread has published the lane `ready`, which is the playhead's page and its points' windows resident. Whether a deck holds still at a jump until its audio is there (xzii's lane did) is a case of its state that arrives with the first jump, CUE's, decided from what the disk thread publishes |
 
 ### What the thread owns, and each object's life
 
@@ -292,11 +320,11 @@ silence by the same steps: there is no second loop.
 | 3 | Commands taken from the ring, each applied by `engine.next` | `config.deck.commands_a_turn`; the rest wait a block | |
 | 4 | `engine.plan` | | |
 | 5 | `block.make` | the engine spec's: 2 runs a stem, 1,144 frames a run at most, one resample | |
-| 6 | `engine.after`; the block to the device's words at the plan's levels, clips counted (S5) | 128 frames | |
+| 6 | `engine.after`; the block to the device's words, at the fade's level while fading, clips counted (S5) | 128 frames | |
 | 7 | The write | one call; it cannot wait | one write |
 | 8 | The device's status: its pointer and stamp | | one ioctl |
 | 9 | The clock; the turn's cost against its budget | | one clock read |
-| 10 | The report published; the counts, if one moved | one copy of 64 bytes | |
+| 10 | The report published; the counts, if one moved | one copy of 96 bytes at most | |
 
 After a prepare the device takes `config.audio.periods` blocks before it is full, so up to
 that many turns run without a wait: a bound, not a loop. Three calls into the kernel and
@@ -359,7 +387,7 @@ Each in `src/deck/config.zig` with its source, read from there.
 | `audio.stack_bytes` | 256 KiB | xzii's; held against the measured high-water mark (DM2) |
 | `deck.command_ring` | 64 | xzii's |
 | `deck.commands_a_turn` | 8 | a choice: the power controller answers every 2 ms, so a slider gives two a block at most |
-| `deck.edge_ramp_frames` | 128 | a choice (DQ6) |
+| `deck.tempo_limit_ppm` | 1,000,000 | a choice: a tempo is held to it before it is made a step, so the arithmetic has a bound whatever is sent; the slider gives a tenth of it |
 | `control.tempo_range_ppm` | 100,000 | xzii `config.zig:413`: the stock unit's range, a tenth either way |
 | `control.tempo_hold`, each slider's centre | xzii's | its `board.zig`, measured on one unit; they move with their sources in DS7 |
 
@@ -370,7 +398,7 @@ src/deck/
   audio/
     pcm.zig        the kernel's PCM interface as data: the requests' numbers, the parameter
                    and status records as this machine lays them out, sizes asserted. Pure
-    sample.zig     a block of f32 to the device's words between two levels; clips counted. Pure
+    sample.zig     a block of f32 to the device's words, at a level; clips counted. Pure
     Output.zig     one playback device owned: found, opened, configured, prepared, written,
                    asked its status. Each call returns what the kernel said. No policy
   engine/
@@ -385,7 +413,7 @@ src/deck/
     controls.zig   DS7
   control/
     tempo.zig      a slider's reading to parts a million. Pure
-    step.zig       a change of a control, or of a lane's state, to a command. Pure
+    step.zig       `step(state, input) Effects`: the one writer of the controller's state (R21). Pure
   app/
     memory.zig     everything locked; the arena and the decks' Runtime placed
     lifecycle.zig  grows: the start's steps, the stop's order, the beat tied to the decks
@@ -398,23 +426,24 @@ Who imports whom: `engine` on core, `sinc` and `arena`; `audio` on `os` alone; `
 ## The seams, in the words each neighbour is asked to agree
 
 Sent to each session with this plan; a row is settled when both plans carry it in the same
-words.
+words. Each neighbour answered on 2026-11-23, and what it added is in its row.
 
-| With | The seam |
-|---|---|
-| The files session: the playhead | A deck publishes, in its report, once a block: the load it plays (`of`), where its next block starts (`at`) and the signed step the last was made at (`step`). The disk thread reads the report on its own tick and makes no call into a deck; a playhead whose `of` is not the lane's present load is not applied |
-| The files session: a load | The disk thread publishes each lane's state. When a lane is `ready` the controls thread sends that deck `Command.load` with the lane's `Loaded` and the track's length in the arena's frames, both read from what the disk thread published. The deck reads nothing the disk thread publishes. An unload is asked of the disk thread and sent to the deck as `unload`; in either order the deck is safe, since a released lane reads as silence |
-| The arena's session | A deck only reads, only through `block.make`, by the `Loaded` it was sent; one attempt a block; it holds no page, no slice and no generation across blocks; the arena is handed as `*Arena`. If pages come to overlap, a deck's side does not change |
-| The sinc session | `block.make` is called as it is. The spans move to memory handed in only if DM2 says so. The wheel's ramp (S6) is asked for with the wheel, not before |
-| The screen's session | It reads `engine.Report` in place: the position and the step, whether a track is held and its transport, its length, the stems that missed, and `clock` and `written` to draw the deck where it is heard. No second snapshot exists |
-| The timing work, later | `Report.clock` is `timing.Report`, published from the first block. What timing gives a deck is one published value read once a turn in step 3, and its bend is a term of `stepOf` |
-| The coordinator: the runner | DS3 |
+| With | The seam | Standing |
+|---|---|---|
+| The files session: the playhead | A deck publishes, in its report, once a block: the load it plays (`of`), where its next block starts (`at`) and the signed step the last was made at (`step`). The disk thread reads the report on its own tick and makes no call into a deck; a playhead whose `of` is not the lane's present load is not applied; the disk thread treats a report it cannot read whole as no report this tick | agreed; the last clause is its addition |
+| The files session: a load | The disk thread publishes each lane's state. When a lane is `ready` the controls thread sends that deck `Command.load` with the lane's `Loaded` and the track's length in the arena's frames, both read from what the disk thread published, which also says which request the lane answers. The deck reads nothing the disk thread publishes. An unload is asked of the disk thread and sent to the deck as `unload`; in either order the deck is safe, since a released lane reads as silence. A lane whose volume left is `gone`, not unloaded: the deck plays on what is resident, and nothing is freed until an unload is asked | agreed. The handle exists before `ready`; a deck is sent it at `ready`, so that it can play and jump at once, and "loading" is the controller's to show from the lane's state |
+| The arena's session | A deck only reads, only through `block.make`, by the `Loaded` it was sent; one attempt a block; it holds no page, no slice and no generation across blocks; the arena is handed as `*Arena`. If pages come to overlap, a deck's side does not change | agreed, and in the arena's spec |
+| The sinc session | `block.make` is called as it is, and [what its caller holds to](#what-a-caller-of-the-block-holds-to) is kept. The spans move to memory handed in only if DM2 says so. The wheel's ramp (S6) is asked for with the wheel, not before | agreed |
+| The screen's session | It reads `engine.Report` in place: the position and the step, whether a track is held and its transport, its length, the stems that missed, and `clock` and `written` to draw the deck where it is heard. No second snapshot exists | agreed. It asked for the tempo as a field (in the report), the count behind `at` signed (said there), the loop in force and a bit a held stem when each arrives, and `of` equal to the disk thread's for one load (it is) |
+| The screen's session: the controller | What a control or a touch means is decided in one pure function, `control.step(state, input) Effects`, the only writer of the controller's state (R21); the thread's body routes its effects. Its input is one union (a control's change, a lane's state, later a touch); an effect is one union with `deck: { deck, engine.Command }` and a load asked of the disk thread among its cases; what the controller says of itself is one `rt.Published` | its shape for DS7, so that its half joins without a second path |
+| The timing work, later | `Report.clock` is `timing.Report`, published from the first block. What timing gives a deck is one published value read once a turn in step 3, and its bend is a term of `stepOf` | |
+| The coordinator: the runner | DS3 | this session's to write, once the runner is free; a start that asks for no sound behaves exactly as today |
 
 ## How it is checked
 
 | Kind | What |
 |---|---|
-| Pure, beside the code | The press table, every row; every case of every union; `stepOf` at the range's ends; `plan` and `after` across an end of the track; the phase's every edge; the conversion: full scale, a clip counted, the ramp's ends; the PCM records' sizes and the requests' numbers against the kernel's header; the tempo curve at its centre, its hold's edges and its stops |
+| Pure, beside the code | The press table, every row; every case of every union; `stepOf` at the range's ends; `plan` and `after` across an end of the track; the phase's every edge; the conversion: full scale, a clip counted, the fade's first and last block; the PCM records' sizes and the requests' numbers against the kernel's header; the tempo curve at its centre, its hold's edges and its stops |
 | System | The ring and the published report between two real threads at their classes; the frame touching its stack |
 | Machine, on the emulator: a new binary `deck-machine`, area `deck`, in `tests/machine/deck/` | The device: found, a format it does not take refused, a block written, the pointer moved. Silence: both decks' frames counted at the far end. A stopped clock: suspended, then played again. A stop: a fade, then status 0. A tone: put in the arena by the test, played, its pitch read at the far end at a tempo of 0, of +8% and of -8%, and after `press` play and `press` play again. The thread's page faults and switches over its turns |
 
@@ -436,12 +465,12 @@ DS1 to DS9; DS10 and DS11 are beside it.
 |---|---|---|---|
 | DS0 | This plan read by Colin; the seams sent to each neighbour | their word | |
 | DS1 | `audio/pcm.zig`, `audio/sample.zig` | pure tests | |
-| DS2 | `engine/command.zig`, `deck.zig`, `report.zig`: the data model and its functions | pure tests; sizes asserted | DQ6 for the ramp, which can follow |
-| DS3 | The runner's sound far end: capture begun and ended by a marked line; a link's frames between two marks as a count, a count of flagged gaps, and a tone's zero crossings and peak; a link's clock stopped and returned | its own cases | the coordinator's word on who writes it: `tools/emu_test.zig` is the files session's ground today. The whole `test-deck` |
+| DS2 | `engine/command.zig`, `deck.zig`, `report.zig`: the data model and its functions | pure tests; sizes asserted | |
+| DS3 | The runner's sound far end: capture begun and ended by a marked line; a link's frames between two marks as a count, a count of flagged gaps, and a tone's zero crossings and peak; a link's clock stopped and returned. A start that asks for no sound opens no socket and sets no capture | one machine case that uses it | the coordinator's word that the runner is free (the files session's `drive-whole-set` first). The whole `test-deck` |
 | DS4 | `audio/Output.zig`, and `deck-machine` with the device's cases | the machine cases | DS1, DS3 |
 | DS5 | `threads/deck_phase.zig`; `threads/deck.zig` with an empty deck; `app/memory.zig`; the start, the stop and the beat in `lifecycle.zig`; the frame's stack touched; `--tone` gone | pure tests of the phase; machine cases: silence on both links, a stopped clock, a stop. The areas `deck`, `supervisor`, `boot`, `root`. **The prototype plan's M1** | DS2, DS4 |
 | DS6 | The block in the turn: a loaded deck plays, at its tempo | the machine case of a tone and its pitch. **A pitch moves, on the emulator** | DS5 |
-| DS7 | `control/tempo.zig`, `control/step.zig`, `threads/controls.zig`: the power controller's link read, the sliders to tempos, a `ready` lane to a load, the outputs brought up | pure tests; a `far` case: the runner moves the slider and the pitch at the far end moves | DS6; DQ1, DQ2, DQ5 |
+| DS7 | `control/tempo.zig`, `control/step.zig`, `threads/controls.zig`: the power controller's link read, the sliders to tempos, a `ready` lane to a load, the outputs brought up. Held until DQ1 and DQ2 are answered (the coordinator, 2026-11-23) | pure tests; a `far` case: the runner moves the slider and the pitch at the far end moves | DS6; DQ1, DQ2, DQ5 |
 | DS8 | The flow joined: a WAV made by the test on the runner's stick, loaded by the disk thread, played, the slider moved | one machine case. **The proof of concept, on the emulator** | DS7; the files plan's T7 |
 | DS9 | On the unit: the image packaged and loaded by xzii-services; a track heard; the slider heard | Colin's ear; the counts | DS8; someone able to power-cycle the unit |
 | DS10 | The measuring program, shared with the sinc plan's step 5 and the files plan's T3: DM1 to DM5 | readings on the unit, mean and worst, written into the specs | DS6; the unit |
@@ -459,7 +488,7 @@ By DS10's program on the unit, unless it says otherwise.
 
 | | What | Decides |
 |---|---|---|
-| DM1 | A turn's cost at a step of 1 on a frame, between frames, at 4 and at 8; one deck and both; mean and worst | the budget; `config.sinc`'s taps and narrowing with the sinc session; whether a deck has a core of its own (DQ4) |
+| DM1 | A turn's cost, and the block's alone, at exactly 1 from a whole frame, at 1 between frames, a semitone up (1.0595), at 2, 4 and 8, each with one stem and with eight; one deck and both; mean and worst. With it, for the sinc session, the arena's conversion of one page from 48,000 Hz | the budget; `config.sinc`'s taps and narrowing with the sinc session; whether a deck has a core of its own (DQ4) |
 | DM2 | The same with the spans on the stack and in memory handed in; the stack's high-water mark | DI9; `audio.stack_bytes` |
 | DM3 | Ten minutes at 2 periods with both decks playing and the sliders moving, a stick being read | `audio.periods` (DQ3) |
 | DM4 | The three calls a turn, each; the status as a mapped page | whether the page replaces the call |
@@ -485,4 +514,4 @@ By DS10's program on the unit, unless it says otherwise.
 | DQ3 | Periods a buffer | 4 was xzii's default; 2 ran two minutes clean with four lanes and underran with eight; the ten-minute run waited on you. The stock software runs 64 by 2 | 4 until DM3, then 2 if it holds |
 | DQ4 | Both decks' threads on core 3, or a core each | xzii's trial found a core a deck best for the wake; the sinc block costs more than the lane it replaced; core 2 is the controls', the drawing's and the disk's in the plans | shared until DM1; the board says each deck's core so the change is a number |
 | DQ5 | Who brings the analogue outputs up, and when | released at 0.7 s and 2.7 s after the kernel's start they are loud, at about 10 s clean; cause unknown, the kernel's task. The call is on the power controller's link, which the controls thread holds | the controls thread, once both decks are in place and `config`'s time since the kernel's start has passed (a first value of 10 s); down after both decks have faded at a stop |
-| DQ6 | An edge of the transport as one block's ramp of level | an edge at full level is a click; a ramp of 2.9 ms is not a brake or a spin-up, which are features of their own | yes, 128 frames, tuned by ear on the unit |
+| DQ6 | Withdrawn. It proposed one block's ramp of level at every edge of the transport, which reverses a decision of yours that xzii records and this session had not read: nothing but a switch-off fades, and a start, a stop, a cue and a jump are cuts on the frame (xzii `docs/components/deck/spec/audio.md:385`; the sinc session, 2026-11-23) | | the decision stands and the design follows it |
