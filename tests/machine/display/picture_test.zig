@@ -80,7 +80,7 @@ fn awaitShown(display: *Display) !void {
 /// twice: a flip's event can come a refresh before the panel has taken the buffer (the
 /// display's card says how), so one event does not say the frame is what is scanned out;
 /// the second flip's does, whichever frame's end the first answered.
-fn pictureOf(display: *Display, list: *const List, waves: []const draw.wave.Whole) !void {
+fn pictureOf(display: *Display, list: *const List, waves: []const draw.wave.Source) !void {
     for (0..2) |_| {
         try testing.expectEqual(draw.display.Drawn.queued, try display.draw(list, waves));
         try awaitShown(display);
@@ -169,7 +169,7 @@ test "a picture of each thing a list asks for holds what the list says" {
         column(255, 255), // not made yet: the faint band
         column(255, 255),
     };
-    try pictureOf(&display, &list, &.{.{ .filled = 6, .columns = &columns }});
+    try pictureOf(&display, &list, &.{.{ .whole = .{ .filled = 6, .columns = &columns } }});
     // row 0: the strip's width and not a pixel past it
     for ([_]u16{ 300, 309, 310, 319 }) |x| far.pixel(x, 100, rgb[white]);
     far.pixel(299, 100, rgb[black]);
@@ -191,6 +191,42 @@ test "a picture of each thing a list asks for holds what the list says" {
     far.pixel(319, 107, 0x303030);
     // under the strip, untouched
     far.pixel(310, 108, rgb[black]);
+    try step.caughtUp();
+
+    // a track's rows scrolling down a strip of 20 by 8, time running up: the playhead's row,
+    // row 4, on the strip's row 104, so row 8 is at its top and row 1 at its foot. Of a
+    // window of 16 rows from the track's start, rows 0 to 8 are made but row 4
+    list.reset();
+    list.fill(screen, black, whole);
+    const rows = [16]draw.wave.Column{
+        column(255, 255), column(255, 255), // rows 0 and 1: full bars
+        column(0, 255), // row 2: silence
+        column(255, 255), // row 3
+        column(255, 255), // row 4: not made
+        column(255, 255), column(255, 255), column(255, 255), column(255, 255), // rows 5 to 8
+        column(0, 0),     column(0, 0),     column(0, 0),     column(0, 0),
+        column(0, 0),     column(0, 0),     column(0, 0),
+    };
+    const made = [1]usize{0b1_1110_1111};
+    list.scroll(.{ .x = 500, .y = 100, .w = 20, .h = 8 }, 1, draw.wave.top(4 * draw.wave.one, 100, 104, .up), .up, white, whole);
+    try pictureOf(&display, &list, &.{ .{ .whole = .none }, .{ .window = .{ .first = 0, .columns = &rows, .made = &made } } });
+    // rows 8 down to 5, from the top: full bars
+    for ([_]u16{ 100, 101, 102, 103 }) |y| {
+        far.pixel(500, y, rgb[white]);
+        far.pixel(519, y, rgb[white]);
+    }
+    // row 4, on the playhead's row, not made: the faint band
+    far.pixel(500, 104, 0x303030);
+    far.pixel(519, 104, 0x303030);
+    // row 3: a bar; row 2: silence; row 1: a bar
+    far.pixel(510, 105, rgb[white]);
+    far.pixel(510, 106, rgb[black]);
+    far.pixel(509, 106, rgb[black]);
+    far.pixel(510, 107, rgb[white]);
+    // and nothing past the strip
+    far.pixel(499, 104, rgb[black]);
+    far.pixel(520, 100, rgb[black]);
+    far.pixel(510, 108, rgb[black]);
     try step.caughtUp();
 }
 

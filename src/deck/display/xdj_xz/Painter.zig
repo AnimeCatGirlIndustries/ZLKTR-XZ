@@ -32,10 +32,11 @@ pub const max_commands = 256;
 pub const max_glyphs = 512;
 pub const page_w = 256;
 pub const page_h = 64;
-/// A waveform's slot: the widest strip, the tallest, and how many sources a frame has.
-pub const wave_w = 32;
+/// A waveform's slot: the widest strip, the tallest, and how many sources a frame has: a
+/// deck's overview and its scrolling rows, each, for two decks.
+pub const wave_w = 256;
 pub const wave_h = 512;
-pub const wave_sources = 2;
+pub const wave_sources = 4;
 
 /// A fill is a quad and a glyph is a quad: no frame has more than this.
 pub const max_quads = max_commands + max_glyphs;
@@ -90,7 +91,7 @@ pub fn load(atlas: []u16, page: draw.text.Page) void {
 /// `vertices`, its draws appended to `stream`. `cmds` and `placed` are the list's; `face`
 /// is the one whose page the atlas holds; `palette` gives each ink its colour; `waves` are
 /// the frame's waveforms, by source. False when the list draws nothing.
-pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *const draw.Face, palette: []const Colour, waves: []const draw.wave.Whole, atlas: []u16, vertices: []u32, stream: *Stream, buffers: Buffers) bool {
+pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *const draw.Face, palette: []const Colour, waves: []const draw.wave.Source, atlas: []u16, vertices: []u32, stream: *Stream, buffers: Buffers) bool {
     std.debug.assert(cmds.len <= max_commands and placed.len <= max_glyphs);
     const texture: Stream.Texture = .{ .index = buffers.atlas, .stride_bytes = atlas_w * 2, .width = atlas_w, .height = atlas_h };
     const size = [2]f32{ @floatFromInt(buffers.target.width), @floatFromInt(buffers.target.height) };
@@ -110,13 +111,25 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
                 writeQuad(vertices, quads, size, .{ x, y, x + c.rect.w, y + c.rect.h }, white);
                 quads += 1;
             },
-            .wave_whole => {
-                // a source the frame has no waveform for, or past the slots: nothing
+            .wave_whole, .wave_up, .wave_down => {
+                // a source the frame has no waveform for, past the slots, or of the other
+                // kind: nothing
                 if (c.source >= wave_sources or c.source >= waves.len) continue;
                 const w: u16 = @min(c.rect.w, wave_w);
                 const h: u16 = @min(c.rect.h, wave_h);
                 const slot_x: u32 = waves_x + @as(u32, c.source) * wave_w;
-                writeWave(atlas, slot_x, w, h, waves[c.source]);
+                const shown: Shown = switch (c.op) {
+                    .wave_whole => switch (waves[c.source]) {
+                        .whole => |whole| .{ .whole = whole },
+                        .window => continue,
+                    },
+                    .wave_up, .wave_down => switch (waves[c.source]) {
+                        .window => |window| .{ .window = .{ .of = window, .place = c.place(), .way = if (c.op == .wave_up) .up else .down } },
+                        .whole => continue,
+                    },
+                    .fill, .glyphs => unreachable,
+                };
+                writeWave(atlas, slot_x, w, h, shown);
                 const tex_x: f32 = @floatFromInt(slot_x);
                 writeQuad(vertices, quads, size, .{ x, y, x + w, y + h }, .{
                     tex_x / atlas_w,
@@ -126,7 +139,7 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
                 });
                 quads += 1;
             },
-            .glyphs => for (placed[c.first..][0..c.count]) |p| {
+            .glyphs => for (placed[c.run().first..][0..c.run().count]) |p| {
                 const g = face.glyphs[p.glyph];
                 const left = x + p.dx;
                 const top = y + p.dy;
@@ -146,11 +159,24 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
     return drawn;
 }
 
+/// What a waveform command shows: the whole track, or a window of rows from a place.
+const Shown = union(enum) {
+    whole: draw.wave.Whole,
+    window: struct { of: draw.wave.Window, place: i32, way: draw.wave.Way },
+
+    fn row(self: Shown, k: u16, h: u16) draw.wave.Row {
+        return switch (self) {
+            .whole => |whole| draw.wave.wholeRow(k, h, whole),
+            .window => |w| draw.wave.windowRow(w.place, w.way, k, w.of),
+        };
+    }
+};
+
 /// A waveform's rows into its slot: row `k` of a strip `w` by `h` at texel row `k`, each
 /// pixel it lights at the row's cover, the rest of the row nothing.
-fn writeWave(atlas: []u16, slot_x: u32, w: u16, h: u16, wave: draw.wave.Whole) void {
+fn writeWave(atlas: []u16, slot_x: u32, w: u16, h: u16, shown: Shown) void {
     for (0..h) |k| {
-        const look = draw.wave.look(draw.wave.wholeRow(@intCast(k), h, wave), w);
+        const look = draw.wave.look(shown.row(@intCast(k), h), w);
         for (atlas[k * atlas_w + slot_x ..][0..w], 0..) |*t, x| {
             t.* = if (draw.wave.lit(@intCast(x), w, look.reach)) texel(look.cover) else 0;
         }

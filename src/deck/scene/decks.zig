@@ -1,8 +1,9 @@
 //! The decks' view: the screen with a column down each side and the two decks side by side
 //! between them, each with a band at its top that names its track, says whether it plays
 //! and gives its tempo, and under it, along the deck's outer edge, the whole track's
-//! waveform with a mark where the playhead is. xzii's areas (its ui/Controller.zig,
-//! ui/layout.zig and ui/view.zig); the lanes' scrolling waveforms come after.
+//! waveform with a mark where the playhead is; beside that strip the deck's lane, its
+//! track scrolling past the playhead's line, time running up. xzii's areas (its
+//! ui/Controller.zig, ui/layout.zig and ui/view.zig), with one lane a deck.
 //!
 //! `build` is the whole of it: a list made from what it is given and nothing else.
 const std = @import("std");
@@ -14,6 +15,7 @@ const lane = @import("../disk/lane.zig");
 const Loaded = @import("../arena/root.zig").Loaded;
 const palette = @import("palette.zig");
 const face = @import("face.zig");
+const core = @import("zlktr_core");
 
 const Rect = draw.Rect;
 const whole = draw.cmd.whole;
@@ -30,6 +32,9 @@ pub const Deck = struct {
     /// Whether the frame has the deck's track's overview, as waveform source the deck's
     /// number.
     overview: bool = false,
+    /// Whether the frame has the deck's track's rows about the playhead, as waveform source
+    /// `scrollSource`.
+    detail: bool = false,
     /// The playhead and the track's length, in the arena's frames: where the mark is.
     at: u32 = 0,
     frames: u32 = 0,
@@ -39,10 +44,10 @@ pub const Deck = struct {
 /// thread says of the deck's lane. A deck that holds nothing shows nothing. The track's
 /// name is the lane's only when the lane's load is the one the report's playhead is of:
 /// while a track is being replaced the two may be of different loads, and a name is not
-/// shown over another track's deck; so with the overview, `overview_of` being the load the
-/// published overview is of. The name is read from `said`, which must stay as it is until
-/// the frame is built.
-pub fn of(report: *const engine.Report, said: *const lane.Said, overview_of: ?Loaded) Deck {
+/// shown over another track's deck; so with the overview and the rows about the playhead,
+/// `overview_of` and `detail_of` being the loads those published are of. The name is read
+/// from `said`, which must stay as it is until the frame is built.
+pub fn of(report: *const engine.Report, said: *const lane.Said, overview_of: ?Loaded, detail_of: ?Loaded) Deck {
     const loaded = report.of orelse return .{};
     const track: *const lane.Track = switch (said.*) {
         .ready, .gone => |*t| t,
@@ -57,9 +62,22 @@ pub fn of(report: *const engine.Report, said: *const lane.Said, overview_of: ?Lo
         },
         .tempo_ppm = report.tempo,
         .overview = if (overview_of) |o| std.meta.eql(o, loaded) else false,
+        .detail = if (detail_of) |o| std.meta.eql(o, loaded) else false,
         .at = report.at.frame,
         .frames = report.frames,
     };
+}
+
+/// The frame's waveforms, by their number in a waveform command: each deck's overview, then
+/// each deck's scrolling rows.
+pub const sources = 2 * board.decks;
+
+pub fn overviewSource(deck: board.Deck) u8 {
+    return @backingInt(deck);
+}
+
+pub fn scrollSource(deck: board.Deck) u8 {
+    return @as(u8, board.decks) + @backingInt(deck);
 }
 
 const screen: Rect = .{ .x = 0, .y = 0, .w = config.panel.width, .h = config.panel.height };
@@ -91,6 +109,33 @@ fn strip(deck: board.Deck) Rect {
     };
 }
 
+/// A deck's lanes' area: under its band, between its whole-track strip and its inner edge, a
+/// margin from each. One lane a deck: it is the whole area.
+fn lanes(deck: board.Deck) Rect {
+    const s = strip(deck);
+    const margin = config.screen.lane_margin;
+    return .{
+        .x = switch (deck) {
+            .left => s.x + @as(i16, @intCast(s.w)) + margin,
+            .right => band(deck).x + margin,
+        },
+        .y = s.y,
+        .w = half_w - config.screen.overview_width - 2 * margin,
+        .h = s.h,
+    };
+}
+
+/// The picture's row the playhead is on, across a deck's lanes.
+const playhead_y: i16 = config.screen.header_height + config.screen.playhead_row;
+
+/// Frames of the arena in a detail row: a hundredth of a second (zlktr-core's detail waveform).
+const row_frames: u64 = core.model.waveform.detailRowFrames(config.arena.rate).?;
+
+/// The place in the track a playhead at `frame` is, in 256ths of a row.
+pub fn placeOf(frame: u32) i32 {
+    return @intCast(@as(u64, frame) * draw.wave.one / row_frames);
+}
+
 /// The band holds three lines of text, the space left over shared above, between and below.
 const lines = 3;
 const pad = (config.screen.header_height - lines * face.line) / (lines + 1);
@@ -103,10 +148,10 @@ const paused = "PAUSE";
 const tempo_chars = 7;
 
 /// The frame at its largest, which the list is made to hold: the screen, the two columns,
-/// and for each deck its band, its track's name, whether it plays, its tempo, its strip and
-/// the strip's mark.
+/// and for each deck its band, its track's name, whether it plays, its tempo, its strip, the
+/// strip's mark, its lane's waveform and the playhead's line.
 pub const worst = struct {
-    pub const commands = 3 + board.decks * (1 + 3 + 2);
+    pub const commands = 3 + board.decks * (1 + 3 + 2 + 2);
     pub const glyphs = board.decks * (text_w / face.advance + @max(playing.len, paused.len) + tempo_chars);
 };
 
@@ -134,12 +179,17 @@ pub fn build(list: *List, decks: *const [board.decks]Deck) void {
         // the whole track down its strip, the deck's number its source; and where the
         // playhead is on it: a mark as far down the strip as the playhead is into the track
         const s = strip(which);
-        if (deck.overview) list.wave(s, @backingInt(which), palette.overview, whole);
+        if (deck.overview) list.wave(s, overviewSource(which), palette.overview, whole);
         if (deck.frames != 0) {
             const mark = config.screen.marker_height;
             const down: u32 = @intCast(@as(u64, @min(deck.at, deck.frames)) * (s.h - mark) / deck.frames);
             list.fill(.{ .x = s.x, .y = s.y + @as(i16, @intCast(down)), .w = s.w, .h = mark }, palette.position, whole);
         }
+        // the lane: the track's rows scrolling past the playhead's line, time running up,
+        // and the line over them
+        const l = lanes(which);
+        if (deck.detail) list.scroll(l, scrollSource(which), draw.wave.top(placeOf(deck.at), l.y, playhead_y, .up), .up, palette.lane, whole);
+        list.fill(.{ .x = l.x, .y = playhead_y, .w = l.w, .h = 1 }, palette.playhead, whole);
     }
 }
 
@@ -156,7 +206,7 @@ const testing = std.testing;
 const Cmd = draw.Cmd;
 
 fn fill(rect: Rect, ink: draw.Ink) Cmd {
-    return .{ .op = .fill, .ink = ink, .cover = whole, .source = 0, .rect = rect, .first = 0, .count = 0 };
+    return .{ .op = .fill, .ink = ink, .cover = whole, .source = 0, .rect = rect, .arg = 0 };
 }
 
 test "two decks that hold nothing: the screen, the two columns and each deck's band, and no text" {
@@ -177,25 +227,27 @@ test "a deck that holds a track: its name on the band's first line, whether it p
     // the right deck, playing a track named in four characters, three percent fast
     build(&list, &.{ .{}, .{ .name = "LOOP", .playing = true, .tempo_ppm = 30_000 } });
     const got = list.items();
-    try testing.expectEqual(@as(usize, 5 + 3), got.len);
+    // the band, the three texts and the playhead's line (no strip, no mark: no overview and
+    // no length)
+    try testing.expectEqual(@as(usize, 5 + 3 + 1), got.len);
     // the name: two pixels in from the band's corner, four glyphs a cell each
-    try testing.expectEqual(Cmd{ .op = .glyphs, .ink = palette.label, .cover = whole, .source = 0, .rect = .{ .x = 402, .y = 2, .w = 48, .h = 16 }, .first = 0, .count = 4 }, got[5]);
+    try testing.expectEqual(Cmd{ .op = .glyphs, .ink = palette.label, .cover = whole, .source = 0, .rect = .{ .x = 402, .y = 2, .w = 48, .h = 16 }, .arg = Cmd.ofRun(.{ .first = 0, .count = 4 }) }, got[5]);
     // "PLAY", under it
     try testing.expectEqual(Rect{ .x = 402, .y = 20, .w = 48, .h = 16 }, got[6].rect);
-    try testing.expectEqual(@as(u16, 4), got[6].count);
+    try testing.expectEqual(@as(u16, 4), got[6].run().count);
     // "+3.00%", six glyphs, ending two pixels from the band's right edge
     try testing.expectEqual(Rect{ .x = 680 - 2 - 6 * 12, .y = 20, .w = 6 * 12, .h = 16 }, got[7].rect);
-    try testing.expectEqual(@as(u16, 6), got[7].count);
-    try testing.expectEqual(@as(u16, '+'), list.placed()[got[7].first].glyph);
+    try testing.expectEqual(@as(u16, 6), got[7].run().count);
+    try testing.expectEqual(@as(u16, '+'), list.placed()[got[7].run().first].glyph);
 }
 
 test "a deck that holds a track and does not play says so" {
     var list: List = .empty;
     build(&list, &.{ .{ .name = "A" }, .{} });
     const state = list.items()[5];
-    try testing.expectEqual(@as(u16, paused.len), state.count);
-    try testing.expectEqual(@as(u16, 'P'), list.placed()[state.first].glyph);
-    try testing.expectEqual(@as(u16, 'A'), list.placed()[state.first + 1].glyph);
+    try testing.expectEqual(@as(u16, paused.len), state.run().count);
+    try testing.expectEqual(@as(u16, 'P'), list.placed()[state.run().first].glyph);
+    try testing.expectEqual(@as(u16, 'A'), list.placed()[state.run().first + 1].glyph);
 }
 
 test "a name longer than the band is cut to it" {
@@ -205,7 +257,7 @@ test "a name longer than the band is cut to it" {
     // 276 pixels of text are 23 glyphs' room; the name's first 23 characters, "A TRACK WITH A
     // NAME LON", hold five spaces
     try testing.expectEqual(@as(u16, 23 * 12), name.rect.w);
-    try testing.expectEqual(@as(u16, 23 - 5), name.count);
+    try testing.expectEqual(@as(u16, 23 - 5), name.run().count);
     try testing.expect(@as(i32, name.rect.x) + name.rect.w <= 400 - 2);
 }
 
@@ -213,7 +265,7 @@ test "the frame at its largest fits the list: nothing is dropped" {
     var list: List = .empty;
     // names with no space in them, longer than a band; a tempo of the most characters
     const name: [64]u8 = @splat('W');
-    const full: Deck = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .at = 1, .frames = 2 };
+    const full: Deck = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .detail = true, .at = 1, .frames = 2 };
     build(&list, &.{ full, full });
     try testing.expectEqual(@as(u32, 0), list.dropped);
     try testing.expectEqual(@as(usize, worst.commands), list.items().len);
@@ -256,25 +308,25 @@ fn held(loaded: Loaded, name: []const u8) lane.Track {
 test "a deck is shown from its report and its lane: the lane's name, the report's transport and tempo" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     const said: lane.Said = .{ .ready = held(first, "tone.wav") };
-    const playing_fast = of(&reported(first, .playing, 30_000), &said, null);
+    const playing_fast = of(&reported(first, .playing, 30_000), &said, null, null);
     try testing.expectEqualStrings("tone.wav", playing_fast.name);
     try testing.expect(playing_fast.playing);
     try testing.expectEqual(@as(i32, 30_000), playing_fast.tempo_ppm);
-    try testing.expect(!of(&reported(first, .stopped, 0), &said, null).playing);
+    try testing.expect(!of(&reported(first, .stopped, 0), &said, null, null).playing);
     // a track whose volume has left is still the deck's
-    try testing.expectEqualStrings("tone.wav", of(&reported(first, .stopped, 0), &.{ .gone = held(first, "tone.wav") }, null).name);
+    try testing.expectEqualStrings("tone.wav", of(&reported(first, .stopped, 0), &.{ .gone = held(first, "tone.wav") }, null, null).name);
 }
 
 test "a deck that holds nothing, or whose lane speaks of another load, shows nothing" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     const next: Loaded = .{ .lane = 0, .load = 8 };
     // the deck is empty, whatever its lane says
-    try testing.expectEqual(Deck{}, of(&reported(null, .stopped, 0), &.{ .ready = held(first, "tone.wav") }, null));
+    try testing.expectEqual(Deck{}, of(&reported(null, .stopped, 0), &.{ .ready = held(first, "tone.wav") }, null, null));
     // the lane is ready with the next load while the deck still plays the one before
-    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.{ .ready = held(next, "other.wav") }, null));
+    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.{ .ready = held(next, "other.wav") }, null, null));
     // the lane has nothing to say of a track
-    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.empty, null));
-    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.{ .loading = .{ .request = 2 } }, null));
+    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.empty, null, null));
+    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.{ .loading = .{ .request = 2 } }, null, null));
 }
 
 test "a deck's overview is shown only when it is of the load the deck plays; the mark follows the playhead" {
@@ -284,12 +336,12 @@ test "a deck's overview is shown only when it is of the load the deck plays; the
     var report = reported(first, .playing, 0);
     report.at = .{ .frame = 11_025 };
     report.frames = 44_100;
-    const shown = of(&report, &said, first);
+    const shown = of(&report, &said, first, null);
     try testing.expect(shown.overview);
     try testing.expectEqual(@as(u32, 11_025), shown.at);
     try testing.expectEqual(@as(u32, 44_100), shown.frames);
-    try testing.expect(!of(&report, &said, next).overview);
-    try testing.expect(!of(&report, &said, null).overview);
+    try testing.expect(!of(&report, &said, next, null).overview);
+    try testing.expect(!of(&report, &said, null, null).overview);
 }
 
 test "a deck with its overview: the whole track down the strip on its outer edge, the mark a quarter down when the playhead is a quarter in" {
@@ -299,11 +351,12 @@ test "a deck with its overview: the whole track down the strip on its outer edge
     const got = list.items();
     // after the screen, the columns and the left deck's band and three texts: its strip,
     // on the band's left edge under it, the deck's number its source
-    try testing.expectEqual(Cmd{ .op = .wave_whole, .ink = palette.overview, .cover = whole, .source = 0, .rect = .{ .x = 120, .y = 56, .w = 20, .h = 424 }, .first = 0, .count = 0 }, got[7]);
+    try testing.expectEqual(Cmd{ .op = .wave_whole, .ink = palette.overview, .cover = whole, .source = 0, .rect = .{ .x = 120, .y = 56, .w = 20, .h = 424 }, .arg = 0 }, got[7]);
     // the mark: (424 - 2) * 11,025 / 44,100 = 105.5, so 105 rows down the strip
     try testing.expectEqual(fill(.{ .x = 120, .y = 56 + 105, .w = 20, .h = 2 }, palette.position), got[8]);
-    // the right deck's strip, on its band's right edge, its source 1
-    const right = got[got.len - 2];
+    // the right deck's strip, on its band's right edge, its source 1: before its mark and
+    // its playhead's line
+    const right = got[got.len - 3];
     try testing.expectEqual(@as(u8, 1), right.source);
     try testing.expectEqual(draw.Rect{ .x = 680 - 20, .y = 56, .w = 20, .h = 424 }, right.rect);
 }
@@ -313,5 +366,42 @@ test "a deck at its track's end has its mark at the strip's foot, and with no ov
     build(&list, &.{ .{ .name = "A", .at = 44_100, .frames = 44_100 }, .{} });
     const got = list.items();
     for (got) |c| try testing.expect(c.op != .wave_whole);
-    try testing.expectEqual(fill(.{ .x = 120, .y = 480 - 2, .w = 20, .h = 2 }, palette.position), got[got.len - 2]);
+    // the left deck's mark, then its playhead's line, then the right deck's band
+    try testing.expectEqual(fill(.{ .x = 120, .y = 480 - 2, .w = 20, .h = 2 }, palette.position), got[got.len - 3]);
+}
+
+test "a deck with its rows: its lane beside its strip, scrolling with the playhead's row on the line, and the line over it" {
+    var list: List = .empty;
+    // a quarter of a second in: row 25 of the track
+    build(&list, &.{ .{ .name = "A", .detail = true, .at = 11_025, .frames = 44_100 }, .{} });
+    const got = list.items();
+    // the left deck: its strip's mark, then its lane and the playhead's line
+    const scroll = got[8];
+    try testing.expectEqual(draw.Op.wave_up, scroll.op);
+    try testing.expectEqual(scrollSource(.left), scroll.source);
+    try testing.expectEqual(draw.Rect{ .x = 142, .y = 56, .w = 256, .h = 424 }, scroll.rect);
+    // the place at the lane's top: row 25 at the line, which is 304 rows down, time running
+    // up, so the top is 305 rows later at its top edge
+    try testing.expectEqual(@as(i32, (25 + 305) * draw.wave.one), scroll.place());
+    try testing.expectEqual(@as(i64, 25), draw.wave.rowAt(scroll.place(), .up, 304));
+    try testing.expectEqual(fill(.{ .x = 142, .y = 360, .w = 256, .h = 1 }, palette.playhead), got[9]);
+}
+
+test "the right deck's lane is between its inner edge and its strip, the decks mirrored" {
+    var list: List = .empty;
+    build(&list, &.{ .{}, .{ .name = "B", .detail = true, .at = 0, .frames = 44_100 } });
+    const got = list.items();
+    try testing.expectEqual(draw.Rect{ .x = 402, .y = 56, .w = 256, .h = 424 }, got[got.len - 2].rect);
+    try testing.expectEqual(scrollSource(.right), got[got.len - 2].source);
+    // 402 + 256 + 2 is the strip's left edge: 660
+    try testing.expectEqual(@as(i32, 660), @as(i32, got[got.len - 2].rect.x) + got[got.len - 2].rect.w + 2);
+}
+
+test "a playhead's place is its frames in rows of 441, in 256ths" {
+    try testing.expectEqual(@as(i32, 0), placeOf(0));
+    try testing.expectEqual(@as(i32, 256), placeOf(441));
+    // part way into a row: its 256ths, rounded down (220 of 441 frames is 127.7)
+    try testing.expectEqual(@as(i32, 127), placeOf(220));
+    // an hour of frames is well inside what a place can say
+    try testing.expectEqual(@as(i32, 360_000 * 256), placeOf(3_600 * 44_100));
 }
