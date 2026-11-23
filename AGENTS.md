@@ -71,6 +71,17 @@ holders named; after 120 s without one it is refused (status 75, the holders nam
   never renumbered.
 - A name the inventory's section 7 lists as colliding takes its proposed name as it moves.
 
+## Test data and the program's numbers (Colin, 2026-11-22)
+
+- A test's bytes are made in the test, with the field under test named, so the test says
+  what it is for ("the power controller's reply with the switch byte off"). A direct copy of
+  what was captured from the unit is not a fixture. Where a capture is the only honest
+  witness that our reading of the hardware is right, one captured sample at most, with what
+  it is and why it is there.
+- The deck's numbers live in `src/deck/config.zig`, each with its source, and code reads them
+  there. A type takes its sizes as a compile-time parameter only where its tests need to
+  make it at another size; the program's one instance still takes its values from config.
+
 ## Never in a commit or a message
 
 The unit's Ethernet address or serial number, or any host's address. Anything taken from a
