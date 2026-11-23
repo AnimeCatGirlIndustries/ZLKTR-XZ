@@ -1,12 +1,11 @@
 //! A draw command: one thing a display is asked to draw, as plain data of one fixed size
-//! with no pointer and no float. A list of them is a frame (list.zig), and its bytes are the
-//! same wherever it is made, so a list can be compared, kept and sent as it stands.
+//! with no pointer and no float. A list of them is a frame (list.zig).
 //!
-//! There are three things to draw: a filled rectangle, a run of placed glyphs and a
-//! waveform. Each takes an ink, which is an index into the palette the display was given,
-//! and a cover, which is how much of that ink is laid over what is already there. What a
-//! command looks like is said here and in the files that make one, never left to a display:
-//! every display draws the same picture from the same list.
+//! So far there is one thing to draw, a filled rectangle; a run of placed glyphs and a
+//! waveform arrive with what makes them. A command takes an ink, which is an index into the
+//! palette the display was given, and a cover, which is how much of that ink is laid over
+//! what is already there. What a command looks like is said here and where it is made,
+//! never left to a display: every display draws the same picture from the same list.
 //! docs/components/deck/notes/ui-plan.md, The primitives.
 const std = @import("std");
 
@@ -26,41 +25,24 @@ pub const Rect = extern struct {
     h: u16,
 };
 
-/// What a command draws. The numbers are part of a list's bytes: a case is retired, never
+/// What a command draws. The numbers are a list's own: a case is retired, never
 /// renumbered.
 pub const Op = enum(u8) {
     /// Every pixel of the rectangle takes the ink over what is there, at the cover.
     fill = 0,
-    /// A run of glyphs placed from the rectangle's top left, in the ink: a glyph's own
-    /// coverage at a pixel, from its page, is the ink's cover there, under the command's.
-    glyphs = 1,
-    /// A waveform over the rectangle, one of the track's rows a pixel row: the whole track
-    /// down the rectangle's height.
-    wave_whole = 2,
-    /// A waveform scrolling with time running up the picture: what comes later is above.
-    wave_up = 3,
-    /// The same with time running down the picture.
-    wave_down = 4,
 };
 
 pub const Cmd = extern struct {
     op: Op,
     ink: Ink,
     cover: u8,
-    /// A waveform's source: which of the application's waveform tables it shows. 0 for any
-    /// other command.
-    source: u8,
     rect: Rect,
-    /// `glyphs`: the first of the run's glyphs in the list's own store, in its low half,
-    /// and how many, in its high. A scrolling waveform: the track's row at the rectangle's
-    /// top edge, in 256ths of a row, signed. Otherwise 0.
-    arg: u32,
 };
 
 comptime {
-    // one size, and every byte of it a field's: a list's bytes hold nothing unset
-    std.debug.assert(@sizeOf(Cmd) == 16);
-    std.debug.assert(@sizeOf(Op) + @sizeOf(Ink) + 2 * @sizeOf(u8) + @sizeOf(Rect) + @sizeOf(u32) == @sizeOf(Cmd));
+    // one size, stated where the type is. It grows to 16 bytes with the glyphs' and the
+    // waveform's fields, and then holds no byte that is not a field's
+    std.debug.assert(@sizeOf(Cmd) == 12);
     std.debug.assert(@sizeOf(Rect) == 8);
 }
 
@@ -71,12 +53,8 @@ pub fn under(cover: u8, part: u8) u8 {
 
 const testing = std.testing;
 
-test "the cases keep their numbers" {
+test "a fill keeps its number" {
     try testing.expectEqual(@as(u8, 0), @backingInt(Op.fill));
-    try testing.expectEqual(@as(u8, 1), @backingInt(Op.glyphs));
-    try testing.expectEqual(@as(u8, 2), @backingInt(Op.wave_whole));
-    try testing.expectEqual(@as(u8, 3), @backingInt(Op.wave_up));
-    try testing.expectEqual(@as(u8, 4), @backingInt(Op.wave_down));
 }
 
 test "a part of a cover: the whole of either leaves the other, and none of either leaves none" {

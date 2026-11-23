@@ -89,6 +89,7 @@ narrowed to its area and its case.
 |---|---|
 | `src/os/`, `src/board/` | all: both programs are made of them |
 | `src/deck/app/`, `src/deck/timing/`, `src/deck/config.zig`, any other pure part of `src/deck/` | `deck` |
+| `src/draw/` | `deck`: the drawing library, pure, a module of its own |
 | `src/deck/links/` | `deck`, `links`, `far` |
 | `src/deck/files/`, `src/deck/disk/` | `deck`, `drive` |
 | `src/supervisor/` | `supervisor`, `boot`, `root` |

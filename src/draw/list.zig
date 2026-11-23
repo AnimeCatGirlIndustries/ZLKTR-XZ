@@ -48,7 +48,7 @@ pub fn List(comptime spec: Spec) type {
         /// height or no cover) is not kept.
         pub fn fill(self: *Self, rect: Rect, ink: Ink, cover: u8) void {
             if (rect.w == 0 or rect.h == 0 or cover == 0) return;
-            self.push(.{ .op = .fill, .ink = ink, .cover = cover, .source = 0, .rect = rect, .arg = 0 });
+            self.push(.{ .op = .fill, .ink = ink, .cover = cover, .rect = rect });
         }
 
         /// A line one row tall across `x` to `x + w`, its top edge at `top`: rows from the
@@ -89,7 +89,7 @@ test "commands are kept in the order they were added, each as it was given" {
     list.fill(some, 9, cmd.whole);
     const got = list.items();
     try testing.expectEqual(@as(usize, 2), got.len);
-    try testing.expectEqual(Cmd{ .op = .fill, .ink = 5, .cover = 200, .source = 0, .rect = .{ .x = -3, .y = 7, .w = 100, .h = 2 }, .arg = 0 }, got[0]);
+    try testing.expectEqual(Cmd{ .op = .fill, .ink = 5, .cover = 200, .rect = .{ .x = -3, .y = 7, .w = 100, .h = 2 } }, got[0]);
     try testing.expectEqual(@as(Ink, 9), got[1].ink);
 }
 
@@ -114,15 +114,15 @@ test "a fill that would draw nothing is not kept" {
     try testing.expectEqual(@as(u32, 0), list.dropped);
 }
 
-test "two lists filled alike are the same bytes" {
+test "two lists filled alike are the same list" {
     var a: List(.{ .commands = 4 }) = .empty;
     var b: List(.{ .commands = 4 }) = .empty;
     for ([_]*List(.{ .commands = 4 }){ &a, &b }) |list| {
         list.fill(some, 3, 77);
         list.line(0, 800, 300 * 256 + 64, 4, cmd.whole);
     }
-    try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(a.items()), std.mem.sliceAsBytes(b.items()));
-    try testing.expectEqual(@as(usize, 3 * 16), std.mem.sliceAsBytes(a.items()).len);
+    try testing.expectEqual(@as(usize, 3), a.items().len);
+    try testing.expectEqualSlices(Cmd, a.items(), b.items());
 }
 
 test "a line on a row is that row alone, at the whole of its cover" {
