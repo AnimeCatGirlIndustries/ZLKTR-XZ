@@ -6,12 +6,14 @@
 //! it is given:
 //!
 //!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
-//!   --covers TEXT (--area AREA NAME...)...
+//!   --limit SECONDS --covers TEXT (--area AREA NAME...)...
 //!
 //!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
-//!   --covers TEXT --area AREA --says TEXT... [--off-says TEXT...] [--also TEXT...]
+//!   --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...] [--also TEXT...]
 //!   [--ends restart --on-again-at TEXT]
 //!
+//! `--limit` is how long the machine may take from its start to the last thing it is to say:
+//! for the tests, the boot and every binary's budget (zbuild/tests.zig).
 //! `--covers` is what the start is of all there is to run, said in its pass line: a run
 //! narrowed to some areas or some cases never reads as the whole set. `--area` is the area
 //! (zbuild/tests.zig) of the names after it, or of the start: a failure names the command
@@ -60,7 +62,14 @@
 //! `--also` TEXT anywhere (what another process says in its own time). It passes when it
 //! holds them all, having started once, and the power is then off.
 //!
-//! Everything else is a failure, never a pass and never a skip: no place of the lease within
+//! Everything else is a failure, never a pass and never a skip, and of one of two kinds. A
+//! machine that was not there to test: the emulator did not start it, a far end or the monitor
+//! could not be reached, or it ended before its first program was started. Nothing of ours
+//! ran, so the start is made once more; each such start is said, its run directory kept, and
+//! a line added to `fell-over.log` beside the run directories (when, why, who held it), so
+//! that a machine or a host that falls over is seen and counted and never hidden by the
+//! second try. Twice running, the status is 69. Everything else is a finding and is never
+//! tried again: no place of the lease within
 //! the wait (exit status 75, with the holders' line), a machine that did not start, a kernel panic, a machine that
 //! reset and started again, a run directory whose path is too long for the machine's sockets,
 //! the time limit, a binary with no result or another status, a
@@ -104,9 +113,9 @@ const never_says = [_][]const u8{ "Kernel panic", "ttempted to kill init" };
 /// reset.
 const kernel_starts = "Booting Linux on physical CPU";
 
-/// How long the machine may take from its start to the init's last line, or to the last
-/// text it is to say.
-const limit_seconds = 300;
+/// The kernel's line as it hands the machine to its first program: before it nothing of ours
+/// has run, and a machine that ends before it was not there to test.
+const first_program = "Run /init as init process";
 /// How long the emulator's command may take to start the machine once it has its place.
 const start_seconds = 60;
 /// How long the machine may take from the init's last line to its power going: the guest's
@@ -120,6 +129,12 @@ const run_dir_limit = 80;
 /// The lease's refusal (sysexits' EX_TEMPFAIL), passed on as this program's own status.
 const refused_status = 75;
 
+/// A machine that was not there to test, twice running (sysexits' EX_UNAVAILABLE).
+const fell_over_status = 69;
+
+/// Beside the run directories: a line a start that fell over.
+const fell_over_log = "fell-over.log";
+
 /// What the lease's command begins its one line with when it starts to wait for a place; the
 /// rest of the line is the holders.
 const lease_waits = "waiting for emulator: ";
@@ -132,6 +147,8 @@ const Args = struct {
     runs: []const u8 = "",
     initramfs: []const u8 = "",
     wait: u32 = 0,
+    /// Seconds the machine may take from its start to the last thing it is to say.
+    limit: u32 = 0,
     /// What this start is of all there is to run, for its pass line.
     covers: []const u8 = "",
     /// The test binaries the tests' init is to run, and the area each is of.
@@ -158,8 +175,11 @@ pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const io = init.io;
     const starts = try parse(arena, try init.minimal.args.toSlice(arena));
-    // a start that failed, and one that was refused its place: the first outranks the second
+    const holder = init.environ_map.get("XZII_HOLDER") orelse "nobody named";
+    // a start with a finding, one whose machine was not there twice, and one refused its
+    // place: in that order of rank
     var failed = false;
+    var fell_over = false;
     var refused = false;
     for (starts) |args| {
         if (args.say.len != 0) {
@@ -167,11 +187,23 @@ pub fn main(init: std.process.Init) !u8 {
             continue;
         }
         var report: std.Io.Writer.Allocating = .init(arena);
-        const say = &report.writer;
         var facts: Facts = .{};
-        const status = run(arena, io, args, &facts, say) catch |e| errored: {
-            try say.print("test-deck: {t}\n", .{e});
-            break :errored 1;
+        // why the first try's machine was not there, when a second try was made
+        var first_fell: []const u8 = "";
+        const status = while (true) {
+            report = .init(arena);
+            facts = .{};
+            const say = &report.writer;
+            const status = run(arena, io, args, &facts, say) catch |e| errored: {
+                try say.print("test-deck: {t}\n", .{e});
+                break :errored 1;
+            };
+            if (status != fell_over_status) break status;
+            // seen and counted, whichever try it was
+            fellOver(arena, io, args, &facts, holder) catch |e| std.debug.print("test-deck: {s} could not be added to ({t})\n", .{ fell_over_log, e });
+            if (first_fell.len != 0) break status;
+            first_fell = facts.fell_over;
+            std.debug.print("{s}test-deck: that machine was not there to test ({s}); nothing of ours ran, its directory is kept ({s}), and the start is made once more\n", .{ report.written(), facts.fell_over, facts.run_dir });
         };
         if (status == 0) {
             var what: [200]u8 = undefined;
@@ -181,13 +213,45 @@ pub fn main(init: std.process.Init) !u8 {
                 try std.fmt.bufPrint(&what, "{d} expected lines were said, the kernel was asked to power off with the switch on, and the machine restarted", .{args.says.len + args.off_says.len + args.also.len})
             else
                 try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines and turned the machine off at its switch", .{args.says.len + args.off_says.len + args.also.len});
-            std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s})\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], variant, facts.emulator });
+            const after = if (first_fell.len == 0) "" else try std.fmt.allocPrint(arena, "; after one start that fell over: {s}", .{first_fell});
+            std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], variant, facts.emulator, after });
             continue;
         }
         std.debug.print("{s}", .{report.written()});
-        if (status == refused_status) refused = true else failed = true;
+        switch (status) {
+            refused_status => refused = true,
+            fell_over_status => {
+                fell_over = true;
+                std.debug.print("test-deck: the machine was not there to test twice running; nothing of ours ran. Both directories are kept, and {s}/{s} has a line for each\n", .{ args.runs, fell_over_log });
+            },
+            else => failed = true,
+        }
     }
-    return if (failed) 1 else if (refused) refused_status else 0;
+    return if (failed) 1 else if (fell_over) fell_over_status else if (refused) refused_status else 0;
+}
+
+/// One line for a start whose machine was not there to test, added to the file beside the
+/// run directories: when, why, who held the lease's place, what the start was of, and where
+/// what it left is.
+fn fellOver(arena: std.mem.Allocator, io: Io, args: Args, facts: *const Facts, holder: []const u8) !void {
+    const line = try fellOverLine(arena, @intCast(@divTrunc(Io.Timestamp.now(io, .real).nanoseconds, std.time.ns_per_s)), facts.fell_over, holder, args.covers, facts.run_dir);
+    const path = try std.fs.path.join(arena, &.{ args.runs, fell_over_log });
+    const file = try Io.Dir.cwd().createFile(io, path, .{ .truncate = false });
+    defer file.close(io);
+    try file.writePositionalAll(io, line, try file.length(io));
+}
+
+fn fellOverLine(arena: std.mem.Allocator, epoch_seconds: u64, why: []const u8, holder: []const u8, covers: []const u8, run_dir: []const u8) ![]const u8 {
+    const seconds: std.time.epoch.EpochSeconds = .{ .secs = epoch_seconds };
+    const day = seconds.getEpochDay().calculateYearDay();
+    const month = day.calculateMonthDay();
+    const time = seconds.getDaySeconds();
+    return std.fmt.allocPrint(arena, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z {s}; held by {s}; {s}; {s}\n", .{
+        day.year,               month.month.numeric(),     @as(u32, month.day_index) + 1,
+        time.getHoursIntoDay(), time.getMinutesIntoHour(), time.getSecondsIntoMinute(),
+        why,                    holder,                    covers,
+        run_dir,
+    });
 }
 
 /// The command that runs these areas again alone, and when `case` is given only that case.
@@ -237,6 +301,9 @@ const Facts = struct {
     emulator: []const u8 = "",
     lease_wait_ms: i96 = 0,
     machine_ms: i96 = 0,
+    run_dir: []const u8 = "",
+    /// Why the machine was not there to test, when it was not.
+    fell_over: []const u8 = "",
 };
 
 fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io.Writer) !u8 {
@@ -267,6 +334,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // the run directory, named by the time: refused before anything is made when its path is
     // too long for the sockets the machine is to have inside it
     const run_dir = try std.fmt.allocPrint(arena, "{s}/{x:0>16}", .{ args.runs, @as(u64, @truncate(@as(u96, @bitCast(Io.Timestamp.now(io, .real).nanoseconds)))) });
+    facts.run_dir = run_dir;
     if (run_dir.len >= run_dir_limit) {
         try say.print("test-deck: the run directory's path is {d} bytes, and the machine's sockets inside it need it under {d}: {s}\n", .{ run_dir.len, run_dir_limit, run_dir });
         return 1;
@@ -339,11 +407,13 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                 return refused_status;
             }
             try say.print("test-deck: the machine did not start (status {d}):\n{s}", .{ waiter.status, said });
-            return 1;
+            facts.fell_over = try std.fmt.allocPrint(arena, "the emulator did not start the machine (status {d})", .{waiter.status});
+            return fell_over_status;
         }
         if (asked.untilNow(io, .awake).nanoseconds > start_limit) {
             try say.print("test-deck: no machine after {d} s (log: {s})\n", .{ @divTrunc(start_limit, std.time.ns_per_s), machine_log });
-            return 1;
+            facts.fell_over = try std.fmt.allocPrint(arena, "no machine {d} s after it was asked for", .{@divTrunc(start_limit, std.time.ns_per_s)});
+            return fell_over_status;
         }
         try io.sleep(.fromMilliseconds(100), .awake);
     }
@@ -360,7 +430,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     for (links.table, &far) |link, *f| {
         f.connect(io, link, try std.fs.path.join(arena, &.{ run_dir, link.label })) catch |e| {
             try say.print("test-deck: the machine's {s} microcontroller could not be reached ({t})\n", .{ link.label, e });
-            return 1;
+            facts.fell_over = try std.fmt.allocPrint(arena, "its {s} microcontroller could not be reached ({t})", .{ link.label, e });
+            return fell_over_status;
         };
         connected += 1;
     }
@@ -370,7 +441,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // until what the start is for has been said; then the switch off, and until the power goes
     var console_log = Console.open(io, console_path) catch |e| {
         try say.print("test-deck: the machine's console log could not be opened ({t})\n", .{e});
-        return 1;
+        facts.fell_over = try std.fmt.allocPrint(arena, "its console log could not be opened ({t})", .{e});
+        return fell_over_status;
     };
     defer console_log.close(io);
     var console: []const u8 = "";
@@ -443,7 +515,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             if (done_at.?.untilNow(io, .awake).nanoseconds > off_seconds * std.time.ns_per_s) break .no_end;
         }
         if (waiter.gone.load(.acquire)) break .gone;
-        if (started.untilNow(io, .awake).nanoseconds > limit_seconds * std.time.ns_per_s) break .limit;
+        if (started.untilNow(io, .awake).nanoseconds > @as(i96, args.limit) * std.time.ns_per_s) break .limit;
         try io.sleep(.fromMilliseconds(look_ms), .awake);
     };
     facts.machine_ms = @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
@@ -460,9 +532,23 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         .no_monitor => {},
         .panic => try say.print("test-deck: the kernel panicked\n", .{}),
         .reset => try say.print("test-deck: the machine reset and started again\n", .{}),
-        .limit => try say.print("test-deck: not done after {d} s\n", .{limit_seconds}),
+        .limit => try say.print("test-deck: not done after {d} s\n", .{args.limit}),
         .gone => try say.print("test-deck: the machine stopped before the tests were done\n", .{}),
         .bad_mark => try say.print("test-deck: a test asked the far ends for something that cannot be read: {s}{s}\n", .{ far_mark, bad_mark }),
+    }
+    // a machine that was not there to test: its monitor did not answer, or it ended, or stood
+    // still, before the kernel had started its first program
+    const ours_ran = std.mem.indexOf(u8, console, first_program) != null;
+    switch (outcome) {
+        .no_monitor => {
+            facts.fell_over = "its monitor could not be asked";
+            return fell_over_status;
+        },
+        .gone, .limit, .no_end => if (!ours_ran) {
+            facts.fell_over = if (outcome == .gone) "it ended before its first program was started" else "its first program was not started in time";
+            return fell_over_status;
+        },
+        else => {},
     }
     // what a test said a link must have been sent: judged now, against everything that link's
     // far end received. The test said so after it saw the exchange's effect, so what the SoC
@@ -777,8 +863,10 @@ fn resultOf(console: []const u8, name: []const u8) Result {
         const line_end = std.mem.indexOfScalarPos(u8, console, line_start, '\n') orelse console.len;
         const line = console[line_start..line_end];
         if (std.mem.startsWith(u8, line, name) and line.len > name.len and line[name.len] == ' ') {
-            const how = line[name.len + 1 ..];
-            return .{ .passed = std.mem.eql(u8, how, "exit=0"), .how = how, .output = console[before..at] };
+            // how it ended, then how long it took
+            const said = line[name.len + 1 ..];
+            const how = said[0 .. std.mem.indexOfScalar(u8, said, ' ') orelse said.len];
+            return .{ .passed = std.mem.eql(u8, how, "exit=0"), .how = said, .output = console[before..at] };
         }
         before = line_end;
         from = line_end;
@@ -933,6 +1021,8 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             try also.append(arena, value);
         } else if (std.mem.eql(u8, arg, "--wait")) {
             args.wait = try std.fmt.parseInt(u32, value, 10);
+        } else if (std.mem.eql(u8, arg, "--limit")) {
+            args.limit = try std.fmt.parseInt(u32, value, 10);
         } else return error.Usage;
     }
     args.names = names.items;
@@ -943,7 +1033,7 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     // a group that only says something has nothing else in it
     if (args.say.len != 0) return if (argv.len == 2) args else error.Usage;
     if (args.lock.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.runs.len == 0 or args.initramfs.len == 0) return error.Usage;
-    if (args.covers.len == 0 or args.area.len == 0) return error.Usage;
+    if (args.covers.len == 0 or args.area.len == 0 or args.limit == 0) return error.Usage;
     // one kind of start or the other
     if ((args.names.len == 0) == (args.says.len == 0)) return error.Usage;
     // a restart is a first program's start, and is told when the switch comes back on
@@ -972,7 +1062,7 @@ const sample =
     \\
 ;
 
-const common = [_][]const u8{ "--lock", "l", "--xzk", "x", "--xz-emu", "e", "--runs", "r", "--initramfs", "i", "--wait", "5" };
+const common = [_][]const u8{ "--lock", "l", "--xzk", "x", "--xz-emu", "e", "--runs", "r", "--initramfs", "i", "--wait", "5", "--limit", "60" };
 
 test "the command line is one start or several: binaries each of the area named before them, then the boot" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -1019,6 +1109,16 @@ test "a command line that does not say what it covers, or whose area a binary is
     const restart = try parse(arena, &(first ++ [_][]const u8{ "--ends", "restart", "--on-again-at", "a" }));
     try testing.expect(restart[0].ends == .restart);
     try testing.expectEqualStrings("a", restart[0].on_again_at);
+}
+
+test "a start that fell over is one line: when, why, who held it, what it was of, where it is" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    // 2026-11-22 19:12:24 UTC
+    try testing.expectEqualStrings(
+        "2026-11-22T19:12:24Z no machine 180 s after it was asked for; held by a session; the area boot; /runs/18ea\n",
+        try fellOverLine(arena_state.allocator(), 1795374744, "no machine 180 s after it was asked for", "a session", "the area boot", "/runs/18ea"),
+    );
 }
 
 test "the command that runs a failure again: its area, each once, and the case that failed when its name can be given" {

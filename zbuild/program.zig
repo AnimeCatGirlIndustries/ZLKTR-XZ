@@ -64,10 +64,27 @@ pub fn board(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
 /// The supervisor's module, PID 1: over the kernel's calls and the board's numbers, the same
 /// two modules the deck program is made of. `strip` is for the build that is installed on
 /// the deck; the tests are made of an instance with its symbols. That second instance is a
-/// workaround: Zig 0.17.1 stops (SEGV) compiling a test whose imported module is stripped
-/// when the test's own module is not. It goes with the first Zig in which that compiles:
-/// whoever raises the version tries `strip` on the one module and, when it builds, has the
-/// tests made of the instance that is installed. On the deck
+/// workaround: Zig 0.17.1's LLVM backend stops (SEGV, and nothing said) when a function of a
+/// stripped module inlines an `inline fn` of a module that is not stripped. The standard
+/// library takes the root module's setting, a test's root has its symbols, and the supervisor
+/// calls inline functions of the standard library (`std.mem.readInt`, in reading the
+/// identity): so a stripped supervisor under a test cannot be compiled.
+///
+/// Whether a Zig still has the fault is one command. With a.zig holding
+///     pub inline fn g(x: u32) u32 {
+///         return x;
+///     }
+/// and b.zig holding
+///     const a = @import("a");
+///     test {
+///         _ = a.g(1);
+///     }
+/// this exits 139 with nothing said on 0.17.1, and 0 where it is fixed:
+///     zig test --test-no-exec -fstrip --dep a -Mroot=b.zig -fno-strip -Ma=a.zig
+/// The workaround goes with the first Zig in which that compiles: whoever raises the version
+/// runs it, and when it passes has the tests made of the instance that is installed.
+///
+/// On the deck
 /// it keeps the safety checks on as every build for the deck does: a fault in the first program is then a
 /// named stop and a watchdog reset, not undefined behaviour. That costs size (xzii's
 /// supervisor was 80 KB without the checks and 285 KB with them); the root image has about

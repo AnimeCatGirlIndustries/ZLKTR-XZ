@@ -6,17 +6,22 @@ const os = @import("os");
 
 const testing = std.testing;
 
-test "with no child there is none to take in, waited for or not" {
-    try testing.expectEqual(@as(?os.process.Ended, null), os.process.reap(.look));
-    try testing.expectEqual(@as(?os.process.Ended, null), os.process.reap(.wait));
+test "with no child there is none to take in" {
+    try testing.expectEqual(@as(?os.process.Ended, null), os.process.reap());
 }
 
 test "a program that cannot be run is a child that ends at once with the status for that" {
     const argv = [_:null]?[*:0]const u8{"/no/such/program"};
     const envp = [_:null]?[*:0]const u8{};
     const pid = os.process.spawn("/no/such/program", &argv, &envp).?;
-    const ended = os.process.reap(.wait).?;
+    // it ends in its own time: looked for until it has, for no longer than five seconds
+    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    const ended = while (os.sys.monotonicNs() < until) {
+        if (os.process.reap()) |child| break child;
+        const nap: std.os.linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
+        _ = std.os.linux.nanosleep(&nap, null);
+    } else return error.TestUnexpectedResult;
     try testing.expectEqual(pid, ended.pid);
     try testing.expectEqual(os.process.Ended.How{ .exited = os.process.not_run }, ended.how);
-    try testing.expectEqual(@as(?os.process.Ended, null), os.process.reap(.look));
+    try testing.expectEqual(@as(?os.process.Ended, null), os.process.reap());
 }

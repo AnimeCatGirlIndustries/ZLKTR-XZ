@@ -80,6 +80,15 @@ const boot_also = [_][]const u8{
     "the power switch is off",
 };
 
+/// Seconds the machine may take to boot to its first program: about 4 on a quiet host, and
+/// several times that when both of the lease's places are busy.
+const boot_s = 30;
+
+/// Seconds a start whose first program is the supervisor may take to the last line it is to
+/// say: the boot, the supervisor's two restarts of a service (1.5 s) and, for the restart, the
+/// stand-in's second to stop and the driver's three for the supply.
+const first_program_s = 60;
+
 /// What a run on the emulator is made of.
 pub const Suite = struct {
     os: *std.Build.Module,
@@ -117,19 +126,21 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     pack.addPrefixedArtifactArg("init=", init);
     var list: std.ArrayList(u8) = .empty;
     var packed_count: usize = 0;
+    var budgets_s: u32 = 0;
     for (s.tests) |t| {
         // every binary is compiled whatever is run
         compile_step.dependOn(&t.binary.step);
         if (!s.areas.contains(t.spec.area)) continue;
         pack.addPrefixedArtifactArg(b.fmt("tests/{s}=", .{t.binary.name}), t.binary);
-        list.appendSlice(b.allocator, t.binary.name) catch @panic("OOM");
-        list.append(b.allocator, '\n') catch @panic("OOM");
+        list.appendSlice(b.allocator, b.fmt("{s} {d}\n", .{ t.binary.name, t.spec.budget_s })) catch @panic("OOM");
         packed_count += 1;
+        budgets_s += t.spec.budget_s;
     }
     pack.addArg(b.fmt("tests.list:={s}", .{list.items}));
     pack.addPrefixedArtifactArg("fixtures/deck=", standin);
     if (packed_count != 0) {
-        start(b, run, &groups, tests_initramfs, s.wait, scope(b, s, whole, false));
+        // the machine may take its boot and every binary's budget, and no more
+        start(b, run, &groups, tests_initramfs, s.wait, boot_s + budgets_s, scope(b, s, whole, false));
         var area: ?catalog.Area = null;
         for (s.tests) |t| {
             if (!s.areas.contains(t.spec.area)) continue;
@@ -150,7 +161,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     pack_boot.addPrefixedArtifactArg("init=", s.supervisor);
     pack_boot.addPrefixedArtifactArg("usr/bin/deck=", standin);
     if (s.areas.contains(.boot)) {
-        start(b, run, &groups, boot_initramfs, s.wait, "the area boot");
+        start(b, run, &groups, boot_initramfs, s.wait, first_program_s, "the area boot");
         run.addArgs(&.{ "--area", "boot" });
         for (boot_says) |text| run.addArgs(&.{ "--says", text });
         for (boot_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -164,7 +175,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     pack_restart.addPrefixedArtifactArg("usr/bin/deck=", standin);
     pack_restart.addArg("standin.slow:=1\n");
     if (s.areas.contains(.restart)) {
-        start(b, run, &groups, restart_initramfs, s.wait, "the area restart");
+        start(b, run, &groups, restart_initramfs, s.wait, first_program_s, "the area restart");
         run.addArgs(&.{ "--area", "restart", "--ends", "restart", "--on-again-at", restart_on_again_at });
         for (boot_says) |text| run.addArgs(&.{ "--says", text });
         for (restart_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -208,7 +219,7 @@ fn separate(run: *std.Build.Step.Run, groups: *usize) void {
 
 /// One start of the machine on an initramfs: the arguments every start has. What the start
 /// is to do follows them.
-fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, initramfs: std.Build.LazyPath, wait: u32, covers: []const u8) void {
+fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, initramfs: std.Build.LazyPath, wait: u32, limit_s: u32, covers: []const u8) void {
     separate(run, groups);
     run.addArg("--lock");
     run.addFileArg(b.path("kernel.lock"));
@@ -218,6 +229,7 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, initramfs: std
     run.addArg("--initramfs");
     run.addFileArg(initramfs);
     run.addArgs(&.{ "--wait", b.fmt("{d}", .{wait}) });
+    run.addArgs(&.{ "--limit", b.fmt("{d}", .{limit_s}) });
     run.addArgs(&.{ "--covers", covers });
 }
 
