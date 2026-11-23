@@ -68,6 +68,16 @@ pub const deck = struct {
 
 /// The audio arena, the deck's cache of audio (src/deck/arena/).
 pub const arena = struct {
+    /// The rate of every frame it holds, in hertz: the output's. The links to the mixer
+    /// carry 44,100 Hz and nothing else (xz-linux xz/docs/audio/spec/README.md, "The
+    /// card"), and a file at another rate is converted to it once, as it is loaded (Colin,
+    /// 2026-11-22; docs/components/deck/notes/sinc-plan.md, S7).
+    pub const rate = 44_100;
+
+    /// The rates of the files it takes, in hertz. A proposal: the four of the sinc plan's
+    /// C1, waiting on the owner; a file at any other is refused at its load, by name.
+    pub const file_rates = [_]u32{ 44_100, 48_000, 88_200, 96_000 };
+
     /// Its memory, in bytes: xzii's (deck/config.zig:353, `stream.arena_bytes`), half the
     /// unit's 1 GB (xzii docs/components/deck/spec/board.md:75,79). A first value: xzii's
     /// storage spec names it a guess, measured against one stick.
@@ -80,7 +90,7 @@ pub const arena = struct {
 
     /// The longest track, in frames at the arena's 44,100 Hz: an hour (xzii
     /// deck/config.zig:355, `stream.max_track_frames`). A longer one is refused at its load.
-    pub const max_track_frames = 60 * 60 * 44_100;
+    pub const max_track_frames = 60 * 60 * rate;
 
     /// A choice, the loader's: the most pages being filled at once
     /// (docs/components/deck/notes/files-plan.md: one fill a volume for two drives and a
