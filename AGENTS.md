@@ -92,6 +92,7 @@ narrowed to its area and its case.
 | `src/draw/` | `deck`: the drawing library, pure, a module of its own |
 | `src/deck/links/` | `deck`, `links`, `far` |
 | `src/deck/files/`, `src/deck/disk/` | `deck`, `drive` |
+| `src/probes/` | the areas of what a probe opens: `src/probes/links-chart/` is `links`, `far` |
 | `src/supervisor/` | `supervisor`, `boot`, `root` |
 | `src/deck/main.zig`, `src/deck/app/lifecycle.zig` | `deck`, `supervisor`, `boot`, `root`: the program the supervisor's tests and starts run |
 | `image/`, `zbuild/root.zig`, `tools/root_image.zig` | `root` |

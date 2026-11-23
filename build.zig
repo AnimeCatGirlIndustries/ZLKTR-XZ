@@ -11,6 +11,8 @@
 //!   zig build run -- ARGS     the deck program on this machine (Linux)
 //!   zig build deck            the deck program's two builds, installed
 //!   zig build tools           the supervisor and the recovery tools, installed
+//!   zig build probes          the probes, built for the deck, installed: run by hand on the
+//!                             unit, never put in a root image
 //!
 //! The test suites. Each has a `-compile` twin that builds it and runs nothing, and
 //! `-Dtest-filter=TEXT` narrows any of them to the tests whose names hold TEXT:
@@ -39,6 +41,7 @@
 //!   bin/deck                  the deck program's test build: safety checks, debug information
 //!   release/bin/deck          its release build: safety checks, stripped
 //!   sbin/<tool>               each tool, small and stripped
+//!   probes/<probe>            by `zig build probes`: each probe, for the deck
 //!   root/utility/             by `zig build root`: initramfs.cpio.gz and manifest.json
 const std = @import("std");
 const target = @import("zbuild/target.zig");
@@ -93,6 +96,18 @@ pub fn build(b: *std.Build) void {
     run.addPassthruArgs();
     b.step("run", "Run the deck program on this machine (pass -- its arguments)").dependOn(&run.step);
 
+    // ---- the probes (src/probes/): programs run by hand on the unit, never put in a root
+    // image. Compiled with everything else, so that one cannot rot; installed only when asked
+    const host_chart = program.linksChartModule(b, host_library, host_os, host_board);
+    const deck_chart = program.linksChartModule(b, deck_library, deck_os, deck_board);
+    const deck_chart_program = program.linksChart(b, deck_chart);
+    check.dependOn(&program.linksChart(b, host_chart).step);
+    check.dependOn(&deck_chart_program.step);
+    const install_probes = b.step("probes", "Install the probes, built for the deck, under probes/");
+    install_probes.dependOn(&b.addInstallArtifact(deck_chart_program, .{
+        .dest_dir = .{ .override = .{ .custom = "probes" } },
+    }).step);
+
     // ---- the supervisor and the recovery tools
     const install_tools = b.step("tools", "Install the supervisor and the recovery tools");
     const host_supervisor = program.supervisorModule(b, host_os, host_board, false);
@@ -112,7 +127,7 @@ pub fn build(b: *std.Build) void {
     }
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
-    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .draw = host_draw, .deck = host_library, .supervisor = host_supervisor, .far = program.far(b, host_os, host_board) }, filters, .host);
+    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .draw = host_draw, .deck = host_library, .supervisor = host_supervisor, .far = program.far(b, host_os, host_board), .links_chart = host_chart }, filters, .host);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
     const all_compile = b.step("test-compile", "Compile the pure and the system tests for the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
@@ -137,7 +152,7 @@ pub fn build(b: *std.Build) void {
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (default 120; 0: refused at once when none is free)") orelse 120;
     const area_names = b.option([]const []const u8, "test-area", "Run on the emulator only the binaries of this area (" ++ tests.Area.all_names ++ "); as many as wanted") orelse &.{};
-    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .draw = deck_draw, .deck = deck_library, .supervisor = deck_supervisor, .far = program.far(b, deck_os, deck_board) }, filters, .deck);
+    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .draw = deck_draw, .deck = deck_library, .supervisor = deck_supervisor, .far = program.far(b, deck_os, deck_board), .links_chart = deck_chart }, filters, .deck);
     const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
     if (tests.Area.chosen(area_names)) |areas| {
