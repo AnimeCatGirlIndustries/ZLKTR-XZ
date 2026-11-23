@@ -1,0 +1,307 @@
+//! The utility root image: what the deck boots into for development and at the bench, as
+//! one gzip-compressed cpio archive (newc) the kernel takes as its initramfs, on the unit
+//! and on the emulator alike. This file is the image's one description: everything in it is
+//! in a list here, and nothing gets in another way.
+//!
+//!   zig build root           the image and its manifest, under the prefix:
+//!                            root/utility/initramfs.cpio.gz and root/utility/manifest.json;
+//!                            its path, size and SHA-256 are printed, and whose keys it has
+//!   zig build root-publish   the same, copied to the root store beside the kernel store,
+//!                            <store>/<key>/, where the packaging project reads it; the key
+//!                            is the image's own SHA-256, and what a key holds is never
+//!                            replaced by something else
+//!
+//! Neither is part of `zig build` or `zig build test`: the userland comes from Alpine's
+//! packages, which are fetched (the network, and Docker), each pinned to a version and to
+//! its file's SHA-256. The image is put together in one container (`alpine`, below, on the
+//! build machine's own processor: nothing of the deck's is run there), which writes the
+//! archive to its standard output; Zig keeps it while nothing it was made from has changed.
+//!
+//! What the supervisor's utility plan (src/supervisor/plan.zig) expects at which path, and
+//! what the packaging project's tools run over SSH, is why each entry is here; the
+//! emulator's `root` start (zbuild/emulator.zig) holds a booted image to it.
+//!
+//! SSH is by key only, as root. The keys are a file that is never tracked: by default
+//! `.env/authorized_keys` in the main checkout (`.env/` is ignored), or `-Droot-keys=PATH`.
+//! Without the file the build stops and says where it looked: there is no image without
+//! keys, since nothing could log in to one.
+const std = @import("std");
+const sibling = @import("sibling.zig");
+
+/// Where the userland comes from: Alpine's packages for 32-bit ARM with hardware floating
+/// point (musl), which is what the deck is.
+pub const alpine = struct {
+    /// The container the image is put together in, by its digest: its `apk`, shell and cpio
+    /// are the tools; nothing of it goes into the image.
+    pub const container = "alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab";
+    pub const release = "v3.21";
+    pub const arch = "armv7";
+    pub const mirror = "https://dl-cdn.alpinelinux.org/alpine";
+};
+
+pub const Package = struct {
+    name: []const u8,
+    version: []const u8,
+    repository: enum { main, community },
+    /// Of the package's file, `<name>-<version>.apk`.
+    sha256: []const u8,
+};
+
+/// Every package unpacked, the ones the first three need among them: the list is whole, and
+/// the build stops when what was unpacked is anything else. Alpine keeps one version of a
+/// package in a release: when it moves on, the file is gone, the build says so, and the pin
+/// moves here, by hand.
+pub const packages = [_]Package{
+    // the shell and every small tool, the DHCP client, zcip and getty
+    .{ .name = "busybox", .version = "1.37.0-r14", .repository = .main, .sha256 = "b0f42735369ac6dab41de340bb8489b5bc51c1418b3e40d60f41b0438132a56d" },
+    // the SSH server
+    .{ .name = "dropbear", .version = "2024.86-r0", .repository = .main, .sha256 = "538b9246bb39a16cea3141888ce5f1ece22a48b8d0c86d1b6b3c67d30ab1897f" },
+    // the next kernel started from this one: the packaging project's `xs load`
+    .{ .name = "kexec-tools", .version = "2.0.30-r0", .repository = .community, .sha256 = "d4a6c817a3bfda32fe3d7c06b59ea903d98a2278b025c949c4ea4a1a978eb2ec" },
+    // the C library the three are linked to
+    .{ .name = "musl", .version = "1.2.5-r12", .repository = .main, .sha256 = "3b2ff8a712447dd12eb067708ced90712aedd194ed05069c43884a4360e4b75f" },
+    // dropbear's: the login records' library and what it needs, and zlib (kexec's too)
+    .{ .name = "skalibs-libs", .version = "2.14.3.0-r0", .repository = .main, .sha256 = "c7139a130d42a789777ad02dd20129b33a16e46718fb0dd6c6f332bcb3058841" },
+    .{ .name = "utmps-libs", .version = "0.1.2.3-r2", .repository = .main, .sha256 = "78d9c9bd45cd9b485df94475e28512e8db4a9ad0a9511b1ad68d169d6a38c667" },
+    // kexec's
+    .{ .name = "xz-libs", .version = "5.8.4-r0", .repository = .main, .sha256 = "81040c6019ca46bc88fd0e4a090555b79044e55f4dea617004fccc4405d84aa7" },
+    .{ .name = "zlib", .version = "1.4-r0", .repository = .main, .sha256 = "96e07788380679cc78b24e39cf1128e5ce566cbc0e07cf1ad53e567d91326d70" },
+};
+
+/// What is kept of the packages, as shell patterns from their root: the programs and the
+/// libraries they load. Nothing else of a package is in the image: no package database, no
+/// configuration, no script.
+const kept = [_][]const u8{
+    "bin/busybox",
+    "usr/sbin/dropbear",
+    "usr/sbin/kexec",
+    "lib/ld-musl-armhf.so.1",
+    "lib/libc.musl-armv7.so.1",
+    "usr/lib/lib*.so.*",
+};
+
+/// BusyBox's tools that have a name in the image, each at the path BusyBox's own package
+/// gives it, as a link to /bin/busybox. A tool not named here is not there to run.
+const applets = plan_runs ++ scripts_run ++ tools_run ++ start_asks ++ at_the_shell;
+
+/// What the supervisor's plan starts: the DHCP client, the link-local address, the serial
+/// console's shell.
+const plan_runs = [_][]const u8{ "sbin/udhcpc", "sbin/zcip", "sbin/getty", "bin/sh" };
+
+/// What the network's scripts run (image/net/).
+const scripts_run = [_][]const u8{"sbin/ip"};
+
+/// What the packaging project's tools run over SSH, by name; with kexec, which is its own
+/// program.
+const tools_run = [_][]const u8{
+    "bin/cat",       "bin/uname",         "usr/bin/readlink", "bin/pidof",    "usr/bin/awk",
+    "bin/df",        "usr/bin/sha256sum", "bin/mkdir",        "bin/rm",       "bin/mv",
+    "bin/chmod",     "bin/kill",          "bin/ls",           "usr/bin/test", "bin/umount",
+    "usr/bin/nohup", "bin/sleep",
+};
+
+/// What the emulator's `root` start asks the machine with (zbuild/emulator.zig).
+const start_asks = [_][]const u8{ "bin/grep", "bin/stat", "bin/date", "usr/bin/tty" };
+
+/// For a person at the shell: the kernel's log, what runs, what is mounted, a file looked
+/// at or copied, the network tried.
+const at_the_shell = [_][]const u8{
+    "bin/dmesg",       "bin/ps",       "bin/mount",   "bin/cp",       "bin/ln",
+    "usr/bin/head",    "usr/bin/tail", "usr/bin/top", "usr/bin/free", "usr/bin/find",
+    "usr/bin/hexdump", "bin/ping",     "bin/sync",    "bin/touch",
+};
+
+/// The directories that are there before anything is mounted or written: the supervisor's
+/// mounts make their own, so these are the ones a program expects to find. `root` is the
+/// one account's home, `etc/dropbear` where the SSH server writes its host keys at the
+/// first connection (the image carries none: every boot has its own).
+const directories = [_][]const u8{ "dev", "proc", "sys", "run", "tmp", "root", "etc/dropbear" };
+
+/// What of ours goes in, from this build.
+const Ours = enum { supervisor, deck, udhcpc_script, zcip_script };
+const ours = [_]struct { path: []const u8, from: Ours }{
+    // the first program, where the tools look for it (`readlink /proc/1/exe`)
+    .{ .path = "sbin/supervisor", .from = .supervisor },
+    // the deck program, where the supervisor's plan has it
+    .{ .path = "usr/bin/deck", .from = .deck },
+    // the network's scripts, where the plan's services are given them
+    .{ .path = "usr/share/deck/udhcpc.script", .from = .udhcpc_script },
+    .{ .path = "usr/share/deck/zcip.script", .from = .zcip_script },
+};
+
+/// The kernel's command line has `rdinit=/init`: the supervisor, by a link, so that the
+/// first program's file reads as /sbin/supervisor.
+const links = [_]struct { path: []const u8, to: []const u8 }{
+    .{ .path = "init", .to = "/sbin/supervisor" },
+};
+
+/// The one account: root, with no password that can be given (logins are by key, and the
+/// serial console's shell asks for none).
+const texts = [_]struct { path: []const u8, mode: []const u8, line: []const u8 }{
+    .{ .path = "etc/passwd", .mode = "0644", .line = "root:x:0:0:root:/root:/bin/sh" },
+    .{ .path = "etc/group", .mode = "0644", .line = "root:x:0:" },
+    .{ .path = "etc/shadow", .mode = "0600", .line = "root:*:0:0:99999:7:::" },
+};
+
+/// Where the keys go, for the SSH server to read: root's own, and nobody else's to write.
+const keys_path = "root/.ssh/authorized_keys";
+
+/// Where the image and its manifest are installed, under the prefix.
+const installed = "root/utility";
+
+/// The image's name in a store and under the prefix, and its manifest's.
+pub const image_name = "initramfs.cpio.gz";
+pub const manifest_name = "manifest.json";
+
+/// The most the image may be, compressed: what the packaging project gives a root.
+pub const limit_bytes = 32 * 1024 * 1024;
+
+/// What an image is made from.
+pub const Parts = struct {
+    supervisor: *std.Build.Step.Compile,
+    deck: *std.Build.Step.Compile,
+    /// The public keys that may log in as root.
+    keys: std.Build.LazyPath,
+};
+
+/// The image made from `parts`: the archive, as the container wrote it. Zig makes it again
+/// only when a part, the keys or this description has changed.
+pub fn image(b: *std.Build, parts: Parts) std.Build.LazyPath {
+    const checkout = std.mem.trimEnd(u8, b.run(&.{ "git", "-C", b.root.root_dir.path orelse ".", "rev-parse", "--path-format=absolute", "--show-toplevel" }), "\n");
+    // the checkout is mounted at its own path, read-only: what this build made lies in its
+    // cache, inside it, and has the same path in the container as outside
+    const container = b.addSystemCommand(&.{
+        "docker",   "run",                                        "--rm",
+        "--volume", b.fmt("{s}:{s}:ro", .{ checkout, checkout }), "--workdir",
+        checkout,   alpine.container,                             "sh",
+        "-euc",     script(b),                                    "sh",
+    });
+    container.setName("put the utility root image together (Docker)");
+    for (ours) |entry| switch (entry.from) {
+        .supervisor => container.addArtifactArg(parts.supervisor),
+        .deck => container.addArtifactArg(parts.deck),
+        .udhcpc_script => container.addFileArg(b.path("image/net/udhcpc.script")),
+        .zcip_script => container.addFileArg(b.path("image/net/zcip.script")),
+    };
+    container.addFileArg(parts.keys);
+    return container.captureStdOut(.{ .basename = image_name });
+}
+
+/// The steps `root` and `root-publish`, for the image with the owner's keys.
+pub fn steps(b: *std.Build, supervisor: *std.Build.Step.Compile, deck: *std.Build.Step.Compile) void {
+    const tool = b.addExecutable(.{
+        .name = "root_image",
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/root_image.zig"), .target = b.graph.host, .optimize = .Debug }),
+    });
+    const keys_file = b.option([]const u8, "root-keys", "The SSH public keys a root image lets in as root (default: .env/authorized_keys in the main checkout)") orelse
+        b.pathJoin(&.{ sibling.mainCheckout(b), ".env", "authorized_keys" });
+    const store = b.option([]const u8, "root-store", "Where root-publish puts an image (default: build/root beside the projects' directory)") orelse
+        b.pathJoin(&.{ std.fs.path.dirname(sibling.directory(b)) orelse ".", "build", "root" });
+
+    // the keys, looked at every time: the file is outside what Zig watches, and may be gone
+    const keys = b.addRunArtifact(tool);
+    keys.has_side_effects = true;
+    keys.addArgs(&.{ "keys", keys_file });
+    const checked_keys = keys.addOutputFileArg("authorized_keys");
+
+    const made = image(b, .{ .supervisor = supervisor, .deck = deck, .keys = checked_keys });
+
+    // the manifest, written every time: it names the commit, which is not an input of the image
+    const manifest = b.addRunArtifact(tool);
+    manifest.has_side_effects = true;
+    manifest.stdio = .inherit;
+    manifest.addArg("manifest");
+    manifest.addFileArg(made);
+    manifest.addFileArg(checked_keys);
+    const out = manifest.addOutputDirectoryArg("utility");
+    manifest.addArgs(&.{ installed, b.root.root_dir.path orelse ".", b.fmt("{d}", .{limit_bytes}), alpine.container, alpine.release, alpine.arch });
+    for (packages) |p| manifest.addArgs(&.{ "--package", b.fmt("{s}={s}={s}", .{ p.name, p.version, p.sha256 }) });
+    for (ours) |entry| switch (entry.from) {
+        .supervisor => manifest.addPrefixedArtifactArg(b.fmt("--ours={s}=", .{entry.path}), supervisor),
+        .deck => manifest.addPrefixedArtifactArg(b.fmt("--ours={s}=", .{entry.path}), deck),
+        .udhcpc_script => manifest.addPrefixedFileArg(b.fmt("--ours={s}=", .{entry.path}), b.path("image/net/udhcpc.script")),
+        .zcip_script => manifest.addPrefixedFileArg(b.fmt("--ours={s}=", .{entry.path}), b.path("image/net/zcip.script")),
+    };
+    const install = b.addInstallDirectory(.{ .source_dir = out, .install_dir = .prefix, .install_subdir = installed });
+    b.step("root", "Make the utility root image (needs Docker, the network and the SSH keys' file)").dependOn(&install.step);
+
+    const publish = b.addRunArtifact(tool);
+    publish.has_side_effects = true;
+    publish.stdio = .inherit;
+    publish.addArg("publish");
+    publish.addDirectoryArg(out);
+    publish.addArg(store);
+    publish.step.dependOn(&install.step);
+    b.step("root-publish", "Make the utility root image and copy it to the root store, under its SHA-256").dependOn(&publish.step);
+}
+
+/// The tests of the tool that checks the keys and writes the manifest: run on the machine
+/// the build runs on, where the tool runs.
+pub fn toolTests(b: *std.Build) *std.Build.Step.Compile {
+    return b.addTest(.{
+        .name = "root_image",
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/root_image.zig"), .target = b.graph.host, .optimize = .Debug }),
+    });
+}
+
+/// What the container runs: the description above as a shell script. Its arguments are the
+/// files of `ours`, in order, and then the keys; the archive is its standard output and
+/// everything it says is on its standard error.
+fn script(b: *std.Build) []const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    const add = struct {
+        fn add(list: *std.ArrayList(u8), builder: *std.Build, comptime fmt: []const u8, args: anytype) void {
+            list.appendSlice(builder.allocator, builder.fmt(fmt ++ "\n", args)) catch @panic("OOM");
+        }
+    }.add;
+    add(&text, b, "set -o pipefail", .{});
+    add(&text, b, "fail() {{ echo \"root: $*\" >&2; exit 1; }}", .{});
+    // the files it is given are named from the checkout, where it starts
+    add(&text, b, "for f; do case \"$f\" in /*) ;; *) f=\"$PWD/$f\" ;; esac; set -- \"$@\" \"$f\"; shift; done", .{});
+    add(&text, b, "mkdir /apks /packages /image", .{});
+
+    // the packages: each fetched by its name and version, and held to its SHA-256
+    add(&text, b, "cd /apks", .{});
+    var pinned: std.ArrayList(u8) = .empty;
+    for (packages) |p| {
+        const file = b.fmt("{s}-{s}.apk", .{ p.name, p.version });
+        const url = b.fmt("{s}/{s}/{t}/{s}/{s}", .{ alpine.mirror, alpine.release, p.repository, alpine.arch, file });
+        add(&text, b, "wget -q -O {s} {s} || fail \"{s} is not at {s}: when Alpine has moved on from that version, the pin in zbuild/root.zig moves with it\"", .{ file, url, file, url });
+        add(&text, b, "echo \"{s}  {s}\" | sha256sum -c - >/dev/null 2>&1 || fail \"{s} is not the file that is pinned: its SHA-256 is $(sha256sum < {s} | cut -d' ' -f1)\"", .{ p.sha256, file, file, file });
+        pinned.appendSlice(b.allocator, b.fmt("{s}-{s} ", .{ p.name, p.version })) catch @panic("OOM");
+    }
+    // unpacked for the deck's processor without running anything of theirs, and the set
+    // that is there held to the list: a package that needs another is not let in unseen
+    add(&text, b, "apk add --arch {s} --root /packages --initdb --no-network --no-cache --no-scripts --allow-untrusted /apks/*.apk >/dev/null 2>&1 || fail \"the packages do not unpack together: one needs another that is not pinned\"", .{alpine.arch});
+    add(&text, b, "have=$(apk --root /packages info -v 2>/dev/null | sort | tr '\\n' ' ')", .{});
+    var sorted: [packages.len][]const u8 = undefined;
+    for (packages, &sorted) |p, *s| s.* = b.fmt("{s}-{s}", .{ p.name, p.version });
+    std.mem.sort([]const u8, &sorted, {}, struct {
+        fn before(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.before);
+    add(&text, b, "[ \"$have\" = \"{s} \" ] || fail \"unpacked: $have; pinned: {s}\"", .{ std.mem.join(b.allocator, " ", &sorted) catch @panic("OOM"), pinned.items });
+
+    // what is kept of them
+    add(&text, b, "cd /packages", .{});
+    add(&text, b, "for f in {s}; do [ -e \"$f\" ] || fail \"the packages have no $f\"; mkdir -p \"/image/$(dirname \"$f\")\"; cp -a \"$f\" \"/image/$f\"; done", .{std.mem.join(b.allocator, " ", &kept) catch @panic("OOM")});
+    add(&text, b, "cd /image", .{});
+    add(&text, b, "for a in {s}; do grep -qx \"$a\" /packages/etc/busybox-paths.d/busybox || fail \"BusyBox has no tool at $a\"; mkdir -p \"$(dirname \"$a\")\"; ln -s /bin/busybox \"$a\"; done", .{std.mem.join(b.allocator, " ", &applets) catch @panic("OOM")});
+    add(&text, b, "mkdir -p {s}", .{std.mem.join(b.allocator, " ", &directories) catch @panic("OOM")});
+    add(&text, b, "chmod 0700 root", .{});
+
+    // ours, the links, the account
+    for (ours, 1..) |entry, n| {
+        add(&text, b, "mkdir -p \"$(dirname {s})\"; install -m 0755 \"${d}\" {s}", .{ entry.path, n, entry.path });
+    }
+    for (links) |link| add(&text, b, "ln -s {s} {s}", .{ link.to, link.path });
+    for (texts) |t| add(&text, b, "echo '{s}' > {s}; chmod {s} {s}", .{ t.line, t.path, t.mode, t.path });
+    add(&text, b, "mkdir -m 0700 \"$(dirname {s})\"; install -m 0600 \"${d}\" {s}", .{ keys_path, ours.len + 1, keys_path });
+
+    // the archive: every time stamp the same and the names in order, so that the same
+    // contents are the same archive but for the numbers the container's file system gave
+    add(&text, b, "find . -exec touch -h -d @0 {{}} +", .{});
+    add(&text, b, "find . | sort | cpio -o -H newc 2>/dev/null | gzip -9n", .{});
+    return text.items;
+}

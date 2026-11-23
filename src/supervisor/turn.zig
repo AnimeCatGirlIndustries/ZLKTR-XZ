@@ -65,11 +65,12 @@ pub fn find(sv: plan.Service, args_text: *[services.args_file_max + 1]u8, binary
 }
 
 /// Start a process and put it in its service's cgroup: its process number, or null when no
-/// process could be made.
+/// process could be made. An argument that is the plan's word for the Ethernet interface is
+/// given as that interface's name.
 pub fn spawn(sv: plan.Service, path: [:0]const u8, args: []const [:0]const u8) ?u32 {
     var argv: [services.max_args + 2:null]?[*:0]const u8 = @splat(null);
     argv[0] = path.ptr;
-    for (args[0..@min(args.len, services.max_args)], 1..) |arg, i| argv[i] = arg.ptr;
+    for (args[0..@min(args.len, services.max_args)], 1..) |arg, i| argv[i] = start.interface(arg).ptr;
     const pid = os.process.spawn(path.ptr, &argv, &start.environment) orelse {
         log.warn("spawn {s}: no process could be made", .{sv.name});
         return null;

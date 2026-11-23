@@ -104,6 +104,24 @@ test "a machine whose loader's environment holds no identity: the record says wh
     try testing.expectEqual(supervisor.identity.Missing.@"no-environment", start.applyIdentity(.{ .partition = "no-such-partition", .sectors = 8, .interface = "eth0", .record = "/tmp/start/identity" }).missing);
 }
 
+test "the Ethernet interface is found by the driver that runs it: this machine's two are two names, and a driver that runs none finds none" {
+    // the emulator's machine has the SoC's own controller and the virtio card its network is on
+    var soc: [16]u8 = undefined;
+    const fec = start.findEthernet("fec").?;
+    @memcpy(soc[0..fec.len], fec);
+    try testing.expectEqualStrings(fec, start.interface(plan.ethernet));
+    const card = start.findEthernet("virtio_net").?;
+    try testing.expect(!std.mem.eql(u8, soc[0..fec.len], card));
+    try testing.expect(std.mem.startsWith(u8, card, "eth"));
+    // from here the plan's word is the one found last; any other word is itself
+    try testing.expectEqualStrings(card, start.interface(plan.ethernet));
+    try testing.expectEqualStrings("lo", start.interface("lo"));
+    // none found: the word is passed on as it is, which is no interface's name
+    try testing.expectEqual(@as(?[:0]const u8, null), start.findEthernet("no-such-driver"));
+    try testing.expectEqualStrings(plan.ethernet, start.interface(plan.ethernet));
+    try testing.expect(!start.linkUp(plan.ethernet));
+}
+
 /// Whether the kernel has the interface up: the first bit of its flags.
 fn isUp(comptime interface: []const u8) !bool {
     var buf: [16]u8 = undefined;

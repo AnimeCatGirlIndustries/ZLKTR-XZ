@@ -25,6 +25,12 @@
 //!                             (120; 0 to be refused at once) and saying so when it does,
 //!                             and says what it did in one line
 //!
+//! The utility root image, only when asked for (zbuild/root.zig; Docker, the network, and
+//! the SSH keys' file):
+//!
+//!   zig build root            the image and its manifest, installed
+//!   zig build root-publish    the same, copied to the root store under its SHA-256
+//!
 //! A host suite runs in the test container (zbuild/container.zig) and needs Docker. Neither
 //! `zig build` nor `zig build test` starts the emulator.
 //!
@@ -33,12 +39,14 @@
 //!   bin/deck                  the deck program's test build: safety checks, debug information
 //!   release/bin/deck          its release build: safety checks, stripped
 //!   sbin/<tool>               each tool, small and stripped
+//!   root/utility/             by `zig build root`: initramfs.cpio.gz and manifest.json
 const std = @import("std");
 const target = @import("zbuild/target.zig");
 const program = @import("zbuild/program.zig");
 const tests = @import("zbuild/tests.zig");
 const container = @import("zbuild/container.zig");
 const emulator = @import("zbuild/emulator.zig");
+const root = @import("zbuild/root.zig");
 
 pub fn build(b: *std.Build) void {
     const host = target.host(b);
@@ -104,10 +112,11 @@ pub fn build(b: *std.Build) void {
         suite.dependOn(&container.run(b, host, of_kind).step);
         for (of_kind) |t| suite_compile.dependOn(&t.step);
         if (kind == .pure) {
-            // and the emulator runner's own, which run where it does: on this machine
-            const runner_tests = emulator.runnerTests(b);
-            suite.dependOn(&b.addRunArtifact(runner_tests).step);
-            suite_compile.dependOn(&runner_tests.step);
+            // and the build's own tools', which run where they do: on this machine
+            for ([_]*std.Build.Step.Compile{ emulator.runnerTests(b), root.toolTests(b) }) |tool_tests| {
+                suite.dependOn(&b.addRunArtifact(tool_tests).step);
+                suite_compile.dependOn(&tool_tests.step);
+            }
         }
         all.dependOn(suite);
         all_compile.dependOn(suite_compile);
@@ -129,6 +138,9 @@ pub fn build(b: *std.Build) void {
         on_deck_compile.dependOn(&no_area.step);
     }
     check.dependOn(on_deck_compile);
+
+    // ---- the utility root image (zbuild/root.zig): only when asked for
+    root.steps(b, deck_supervisor_installed, deck_release);
 
     // ---- format
     const fmt = b.addFmt(.{ .paths = &.{ b.path("build.zig"), b.path("build.zig.zon"), b.path("zbuild"), b.path("src"), b.path("tests"), b.path("tools") }, .check = true });
