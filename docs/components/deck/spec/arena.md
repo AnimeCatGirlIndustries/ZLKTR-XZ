@@ -167,6 +167,21 @@ deck sums, the spans a block asks for and the resampler are the deck's.
 | Which track | a deck reads by the load it was given. The lane's load is looked at before the pages and again after the last page's read has ended. An unload begins by ending the load, before anything is taken back; so a load still present at the end means nothing of the lane was taken back under the run, and every page read was that track's. A load that is over, at either look, makes the whole run silence, every frame counted. A deck is never given frames of a track loaded into its lane after its own, and no order of messages between threads is relied on for it |
 | Past the longest track | a frame whose page is beyond the lane's table is not resident: silence, counted. The run is bounded there in every build, not by an assertion |
 
+### What a deck thread does with it
+
+Agreed with the deck thread's session, 2026-11-23, and in its plan
+([deck-thread-plan.md](../notes/deck-thread-plan.md), the seams) in its own words.
+
+| A deck | |
+|---|---|
+| Only reads, and only through `read.run` | which the deck's block calls. Every other call of the arena is the disk thread's alone, its queries included: a deck never asks what is resident, it finds out by what a run returns as not resident |
+| Reads by the `Loaded` it was sent with the track | and never makes one. After the lane is unloaded a run by that handle is silence, every frame counted |
+| Makes one attempt a block | a page that misses is silence for its part of the run; the deck counts it and goes on. It does not retry or wait inside a block |
+| Is handed the arena as `*Arena` | a read ends with a read-modify-write on a page's generation. `run` is safe from both deck threads at once |
+| Holds nothing of the arena across blocks | no page, no slice of `contents`, no generation: everything it needs it reads again each block |
+| Finds the arena in place | the arena's value and its pages are placed, made and locked by the runtime before any deck thread starts, and never moved: nothing a deck touches of it can fault. A block's spans are on the deck thread's own stack, 18 KiB at the greatest step |
+| Publishes its playhead, and is never asked for it | the arena asks nothing of its form: `setPlayhead` and `demote` are the loader's calls, made from what a deck publishes once a block (the load it plays, where its next block starts, its signed step) and the disk thread reads on its own period. A playhead of a load that is not the lane's present one is not applied |
+
 ### The read
 
 The order is zlktr-core's, `docs/spec/realtime.md`, "A table that names what a generation

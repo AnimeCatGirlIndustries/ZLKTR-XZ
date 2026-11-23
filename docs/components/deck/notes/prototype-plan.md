@@ -100,6 +100,14 @@ the first block, since the deck thread fills it from the status call it makes an
 
 ### The engine
 
+A first sketch. The plan that holds the deck thread, its state, its `Command` and its
+`Report` now is [deck-thread-plan.md](deck-thread-plan.md), and where the two differ that
+one stands: `Command` has no `stop` (the stop is the thread frame's), a load carries the
+`Loaded` it reads by and the track's length, `plan` and `after` stand beside `next`, a deck
+publishes one value with its clock inside it, and the jog's step waits for P0. The block is
+built ([spec/engine.md](../spec/engine.md)). What is kept from here: the press table, the
+layout of what is hot as targets, and what is kept open.
+
 Proposed, for the track deck with one stereo file (a set of one stem; D3 as the sinc plan
 proposes it). It is the review's R4, R15, R20 and R23 as written there, cut to what the
 prototype sends.
@@ -214,6 +222,8 @@ published value, never a change to what is already sent.
 | Another device | `display/<device>/` beside `xdj_xz/`; the scene and the list do not change |
 
 ### The wheel
+
+Not on the proof of concept's line: it waits for P0, in the deck thread's plan as here.
 
 Decided by Colin, 2026-11-22: the deck makes a speed of the wheel, by a multiplier that is a
 number of its configuration. Proposed with it:
@@ -444,9 +454,9 @@ coordinator assigns.
 | | Step | Shows it works | Needs |
 |---|---|---|---|
 | P0 | The sitting at the unit, under the stock software: PLAY, CUE, the jog's touch, the jog's counter (direction, rest, one turn, wrap), LOAD 1 and 2, the browse press, which way a TEMPO slider is faster. Its rows go into the control map, each with its standing | the rows, and one captured reply as the witness | Colin at the unit ([the sitting](#the-sitting)); xzii-services, which drives it |
-| P1 | `app/`: the options, the start as a list of steps, the stop, the memory reserved and locked, the stats; `Thread.Spec`'s class as a union | a machine case: started by the supervisor, in place, stopped by SIGTERM with status 0 | |
-| P2 | `audio/output` and the deck thread's body with an empty deck: silence a block at a time, its phase a union, its report published | a machine case: frames counted at the emulator's sound path; an underrun counted and recovered | P1 |
-| P3 | `engine/`: `Command`, `Report`, the unions, `next`, `stepOf` | pure tests: every row of the press table, every case of each union | Q1 |
+| P1 | `app/`: the options, the start as a list of steps, the stop, the memory reserved and locked, the stats; `Thread.Spec`'s class as a union | a machine case: started by the supervisor, in place, stopped by SIGTERM with status 0 |; held: the deck thread's share (its start and stop) is the deck thread's plan's ([deck-thread-plan.md](deck-thread-plan.md)) |
+| P2 | `audio/output` and the deck thread's body with an empty deck: silence a block at a time, its phase a union, its report published | a machine case: frames counted at the emulator's sound path; an underrun counted and recovered | P1; held: the deck thread's plan's ([deck-thread-plan.md](deck-thread-plan.md)) |
+| P3 | `engine/`: `Command`, `Report`, the unions, `next`, `stepOf` | pure tests: every row of the press table, every case of each union | Q1; held: the deck thread's plan's ([deck-thread-plan.md](deck-thread-plan.md)) |
 | P4 | The block: the fetch, the resample, the conversion, the clips counted (the sinc plan's step 6) | pure tests; a system test with an arena | **built** by the sinc session over the arena's `read.run`: `src/deck/engine/block.zig`, [spec/engine.md](../spec/engine.md) |
 | P5 | The wheel: `links/jog`, the deck thread reading its link to a bound, the ramp inside a block | pure tests; a machine case with the runner turning the wheel | P0, P4; S2, S6 |
 | P6 | Stream C, pieces 1 to 5 above | its own plan's | the development session's queue |
