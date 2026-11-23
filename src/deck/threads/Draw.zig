@@ -82,6 +82,9 @@ thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .de
 reports: [board.decks]?engine.Report = @splat(null),
 lanes: [board.decks]loader.lane.Said = @splat(.empty),
 pace: draw.pace.State = .{},
+/// The display, while the thread has it: in the thread's value and not on its stack, since
+/// it holds a frame's command stream.
+display: Display = undefined,
 dropped: u32 = 0,
 missed: u32 = 0,
 
@@ -113,13 +116,14 @@ fn body(self: *Draw, thread: *Thread) Thread.Ended {
 fn run(self: *Draw, thread: *Thread) !void {
     var io = try linux.IoUring.init(ring_entries, 0);
     defer io.deinit();
-    var display = try Display.open(&scene.face.face, scene.face.page, &scene.palette.built_in);
-    defer display.close();
+    self.display = try Display.open(&scene.face.face, scene.face.page, &scene.palette.built_in);
+    defer self.display.close();
+    const display = &self.display;
 
     var list: scene.decks.List = .empty;
     self.frame(&list);
     try display.show(&list);
-    self.publish(&display);
+    self.publish(display);
     thread.inPlace();
     log.info("started: a frame every {d} us", .{display.periodNs() / std.time.ns_per_us});
 
@@ -168,7 +172,7 @@ fn run(self: *Draw, thread: *Thread) !void {
             },
             else => unreachable,
         };
-        self.publish(&display);
+        self.publish(display);
     }
     log.info("stopped: {d} frames, {d} refreshes repeated, {d} periods late", .{ display.frames, display.repeated(), self.pace.late });
 }
