@@ -50,6 +50,15 @@ pub const display = struct {
     /// Bytes read from the card at once: room for several flips' events (xzii
     /// deck/config.zig:383, `display.event_bytes`).
     pub const event_bytes = 256;
+    /// Frames' periods a frame is given to be shown before the draw thread's wait is
+    /// counted as late, and how many such waits in a row are a display that has stopped:
+    /// about two seconds (xzii deck/config.zig:375-376, `display.watchdog_frames` and
+    /// `late_limit`).
+    pub const watch_frames = 2;
+    pub const late_limit = 64;
+    /// A choice: the draw thread's stack. It holds a frame's list and what it read, a
+    /// few kilobytes; the display's own storage is the thread's value, not its stack.
+    pub const stack_bytes = 64 * 1024;
 };
 
 /// The touch controller as the program reads it (xzii deck/board.zig:102-109).
@@ -153,11 +162,11 @@ pub const control = struct {
     /// 4.9 s a mild click, at about 10 s they were clean; the cause is not known (xzii's
     /// trials on the unit, in docs/components/deck/notes/deck-thread-plan.md, DI22).
     ///
-    /// A stand-in, and said to be one: when the outputs may come up is the kernel's to get
-    /// right, in its link driver (Colin, 2026-11-23, of who brings them up and when:
-    /// "kernel ultimately does, driver specifically."). Until the driver does, the program
-    /// keeps this wait; it goes, with the rule that reads it, in the change that takes the
-    /// kernel's.
+    /// The program brings the outputs up and down, through the link driver's call, and the
+    /// driver sends nothing of its own (Colin, 2026-11-23, asked by the kernel's session:
+    /// "keep it as it is"; xz-linux's link spec stands). So the rule stays; this number is
+    /// the stand-in. It is set from a sitting that records the line at releases 3, 5, 7
+    /// and 10 s after a cold power-on, and one warm start against one cold, not by ear.
     pub const outputs_after_ms = 10_000;
 
     /// A choice: the controls thread's tick, in milliseconds: how often it looks at the

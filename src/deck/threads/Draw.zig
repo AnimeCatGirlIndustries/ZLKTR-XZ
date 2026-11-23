@@ -1,0 +1,205 @@
+//! The draw thread: the one thread that has the display. It reads what the decks and the
+//! disk thread publish, makes the screen's frame from it, and gives the frame to the
+//! display; then it waits, in one place, for the frame to be shown or for a frame's time
+//! to pass, and looks then whether it was told to stop. Nothing waits on it: whatever time the graphics core's
+//! kernel calls take is spent here and nowhere else (the prototype plan's Q5).
+//!
+//! A frame is drawn when the one before was shown, and at no other time (`draw.pace`). What
+//! it reads is read once a frame, one attempt each; a read that meets a write keeps last
+//! frame's. The display is opened and the first frame shown before the thread says it is
+//! in place, so the panel goes from what it showed before to a true frame. A display that
+//! cannot be opened, or that shows nothing for a run of periods, ends the thread, and the
+//! program with it.
+//!
+//! In the scheduler's default class on the program's core: it has no deadline the audio
+//! depends on, and runs when the threads that have one wait.
+//! docs/components/deck/notes/ui-plan.md, The draw thread.
+const std = @import("std");
+const os = @import("os");
+const board = @import("board");
+const draw = @import("draw");
+const rt = @import("zlktr_core").rt;
+const config = @import("../config.zig");
+const Thread = @import("../app/Thread.zig");
+const engine = @import("../engine/root.zig");
+const loader = @import("../disk/root.zig");
+const scene = @import("../scene/root.zig");
+const Display = @import("../display/root.zig").xdj_xz.Display;
+
+const linux = std.os.linux;
+const log = std.log.scoped(.draw);
+
+const Draw = @This();
+
+/// The thread's name, as the kernel shows it.
+pub const name = "deck-draw";
+
+/// What the thread is handed of a deck: the report it reads.
+pub const Deck = struct {
+    report: *rt.Published(engine.Report),
+};
+
+/// What the thread is handed of the disk thread: each lane's state as it publishes it.
+pub const Disk = struct {
+    lanes: *[lane_count]rt.Published(loader.lane.Said),
+
+    /// The arena's lanes: a stem of a deck each.
+    pub const lane_count = board.decks * config.deck.stems;
+};
+
+/// What the thread says of itself, published as it changes.
+pub const Said = struct {
+    /// Frames given to the display, and frames not drawn because the one before was not
+    /// shown yet.
+    frames: u32 = 0,
+    busy: u32 = 0,
+    /// Refreshes on which the panel showed a frame again because the next was not ready.
+    repeated: u64 = 0,
+    /// Periods that passed with the frame given not yet shown.
+    late: u32 = 0,
+    /// Commands a frame's list had no room for: 0, since the frame at its largest fits.
+    dropped: u32 = 0,
+    /// Reads of what a deck or a lane publishes that met a write: last frame's was drawn.
+    missed: u32 = 0,
+};
+
+/// What every other thread reaches of this one. Placed once, by whoever starts it.
+pub const Shared = struct {
+    said: rt.Published(Said) = .{},
+};
+
+/// The ring's words.
+const card_tag = 0;
+const watch_tag = 1;
+const ring_entries = 2;
+
+shared: *Shared,
+decks: [board.decks]Deck,
+disk: Disk,
+thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.display.stack_bytes }),
+/// Each deck's report and its lane's state, as last read whole: what a frame is made from.
+/// A deck is empty and its lane says nothing until each has published.
+reports: [board.decks]?engine.Report = @splat(null),
+lanes: [board.decks]loader.lane.Said = @splat(.empty),
+pace: draw.pace.State = .{},
+dropped: u32 = 0,
+missed: u32 = 0,
+
+/// Make the thread's value, in place. Nothing runs until `start`.
+pub fn init(self: *Draw, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk) void {
+    self.* = .{ .shared = shared, .decks = decks, .disk = of_disk };
+}
+
+pub fn start(self: *Draw) std.Thread.SpawnError!void {
+    try self.thread.start(Draw, self, null, body);
+}
+
+/// Ask the thread to stop and wait for it: it looks once a turn, and a turn is a frame
+/// shown or the watch's time at the longest. The display is given back, and the panel
+/// keeps nothing of the program's.
+pub fn stop(self: *Draw) void {
+    self.thread.askToStop();
+    self.thread.join();
+}
+
+fn body(self: *Draw, thread: *Thread) Thread.Ended {
+    self.run(thread) catch |e| {
+        log.err("the display is lost ({t}): nothing is drawn from now", .{e});
+        return .failed;
+    };
+    return .requested;
+}
+
+fn run(self: *Draw, thread: *Thread) !void {
+    var io = try linux.IoUring.init(ring_entries, 0);
+    defer io.deinit();
+    var display = try Display.open(&scene.face.face, scene.face.page, &scene.palette.built_in);
+    defer display.close();
+
+    var list: scene.decks.List = .empty;
+    self.frame(&list);
+    try display.show(&list);
+    self.publish(&display);
+    thread.inPlace();
+    log.info("started: a frame every {d} us", .{display.periodNs() / std.time.ns_per_us});
+
+    // a frame is given this long to be shown before the wait is counted as late
+    const watch_ns = display.periodNs() * config.display.watch_frames;
+    const watch: linux.kernel_timespec = .{ .sec = @intCast(watch_ns / std.time.ns_per_s), .nsec = @intCast(watch_ns % std.time.ns_per_s) };
+    var armed: struct { card: bool = false, watch: bool = false } = .{};
+    // whether a frame was shown since the watch was last set: a watch that ends with none is late
+    var shown_since = false;
+    // the first frame is on the panel: the next is drawn at once
+    var next: draw.pace.Action = .draw;
+    while (!thread.stopAsked()) {
+        switch (next) {
+            .draw => {
+                self.frame(&list);
+                _ = try display.draw(&list);
+            },
+            .wait => {},
+            .lost => return error.NothingShown,
+        }
+        next = .wait;
+
+        if (!armed.card) {
+            _ = try io.poll_add(card_tag, display.fd(), linux.POLL.IN);
+            armed.card = true;
+        }
+        if (!armed.watch) {
+            _ = try io.timeout(watch_tag, &watch, 0, 0);
+            armed.watch = true;
+            shown_since = false;
+        }
+
+        var cqes: [ring_entries]linux.io_uring_cqe = undefined;
+        const n = try os.uring.wait(&io, &cqes);
+        for (cqes[0..n]) |cqe| switch (cqe.user_data) {
+            card_tag => {
+                armed.card = false;
+                if (display.shown() != null) {
+                    shown_since = true;
+                    next = draw.pace.turn(&self.pace, .shown, config.display.late_limit);
+                }
+            },
+            watch_tag => {
+                armed.watch = false;
+                if (!shown_since and draw.pace.turn(&self.pace, .period, config.display.late_limit) == .lost) next = .lost;
+            },
+            else => unreachable,
+        };
+        self.publish(&display);
+    }
+    log.info("stopped: {d} frames, {d} refreshes repeated, {d} periods late", .{ display.frames, display.repeated(), self.pace.late });
+}
+
+/// The frame as things stand: each deck's report and its lane's state read once, and the
+/// screen built from what was last read whole.
+fn frame(self: *Draw, list: *scene.decks.List) void {
+    var decks: [board.decks]scene.decks.Deck = undefined;
+    for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, self.decks) |which, *shown, *report, *said, deck| {
+        var read_report: engine.Report = undefined;
+        if (deck.report.read(&read_report) != null) {
+            report.* = read_report;
+        } else if (deck.report.generation() != 0) self.missed +%= 1;
+        const of_lane = &self.disk.lanes[loader.lane.of(which, 0)];
+        var read_said: loader.lane.Said = undefined;
+        if (of_lane.read(&read_said) != null) {
+            said.* = read_said;
+        } else if (of_lane.generation() != 0) self.missed +%= 1;
+        shown.* = if (report.*) |*r| scene.decks.of(r, said) else .{};
+    }
+    scene.decks.build(list, &decks);
+    self.dropped +%= list.dropped;
+}
+
+fn publish(self: *Draw, display: *const Display) void {
+    self.shared.said.publish(&.{
+        .frames = display.frames,
+        .busy = display.busy,
+        .repeated = display.repeated(),
+        .late = self.pace.late,
+        .dropped = self.dropped,
+        .missed = self.missed,
+    });
+}

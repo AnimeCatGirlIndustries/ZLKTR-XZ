@@ -10,9 +10,11 @@
 //!   text    a run of text as placed glyphs, and the face they are of
 //!   list    a frame's commands, in a store of a fixed size
 //!   display what a target's display is: its limits, and what it says of a frame
+//!   pace    when a frame is drawn: the next when the last was shown
 pub const cmd = @import("cmd.zig");
 pub const list = @import("list.zig");
 pub const display = @import("display.zig");
+pub const pace = @import("pace.zig");
 pub const text = @import("text.zig");
 
 pub const Cmd = cmd.Cmd;
@@ -26,5 +28,6 @@ test {
     _ = cmd;
     _ = list;
     _ = display;
+    _ = pace;
     _ = text;
 }
