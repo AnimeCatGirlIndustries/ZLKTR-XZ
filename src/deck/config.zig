@@ -174,10 +174,13 @@ pub const deck = struct {
         /// 2026-11-23, "nudge is within a few percent"; 4% a first value.
         pub const nudge_most_ppm = 40_000;
 
-        /// A choice: how much CDJ's wheel, a turn of it, adds to the speed it has built up,
-        /// in parts a million of the deck's speed. A first value, to tune by ear. What it
-        /// builds up is held to the tempo's limit either way.
-        pub const cdj_ppm_a_turn = 50_000;
+        /// The blocks a nudge's speed is read over: 8, 23 ms. A jog's board replies only
+        /// when its count moves, so a slow rim leaves blocks with no count: turned slowly at
+        /// the sitting of 2026-11-23, its replies came 1.4 to 4 ms apart, a count each (the
+        /// controls' session, from its probe's log). A nudge read a block at a time would be
+        /// on and off from one block to the next; read over this window it is the rim's
+        /// speed, gone a window after the rim stops.
+        pub const nudge_window_blocks = 8;
 
         /// A choice: the frames one turn moves the track with SHIFT held, scrubbing: 30 s
         /// a turn. A first value, to tune by hand.
@@ -235,6 +238,12 @@ pub const control = struct {
     /// The longest brake or start VINYL SPEED ADJUST sets, at its top, in milliseconds; 0
     /// at its other stop is no time, a cut. Colin, 2026-11-23: "0-5".
     pub const vinyl_most_ms = 5_000;
+
+    /// A choice: how much CDJ mode's jog, turned a whole turn with its top touched, adds to
+    /// its deck's tempo, in parts a million. The deck thread's session's first value
+    /// (2026-11-23), the controller's number since CDJ became a tempo's adjustment; to tune
+    /// by ear.
+    pub const cdj_ppm_a_turn = 50_000;
 
     /// A choice: how long after the kernel's start the analogue outputs are brought up, in
     /// milliseconds. Released at 0.7 s and at 2.7 s they gave a clipping transient, at

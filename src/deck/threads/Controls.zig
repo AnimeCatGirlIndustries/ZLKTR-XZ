@@ -63,8 +63,10 @@ pub const Disk = struct {
 
 /// What the thread says of itself, published at each tick.
 pub const Said = struct {
-    /// Each deck's tempo as its slider last gave it; null until the slider has been read.
+    /// Each deck's tempo as last sent; null until anything has given one.
     tempo: [board.decks]?i32 = @splat(null),
+    /// Each deck's tempo lock: the slider inactive.
+    tempo_locked: [board.decks]bool = @splat(false),
     /// Each deck's jog mode as last set.
     jog_mode: [board.decks]jog.Mode = @splat(.vinyl),
     /// Each deck's brake and start, their mode, the lock and the overlay's times: what the
@@ -369,7 +371,7 @@ pub fn look(self: *Controls) void {
         const d = @backingInt(deck);
         const owed = self.owed[d];
         const surface = &self.state.surface[d];
-        if (owed.tempo) if (self.state.tempo[d]) |level| self.send(deck, .{ .tempo = level });
+        if (owed.tempo) if (self.state.tempo[d].value) |level| self.send(deck, .{ .tempo = level });
         if (owed.vinyl) self.send(deck, .{ .vinyl = surface.brakes.vinyl });
         if (owed.jog) if (surface.sent) |last| self.send(deck, .{ .jog = last });
     }
@@ -405,7 +407,7 @@ fn send(self: *Controls, deck: board.Deck, command: engine.Command) void {
         .tempo => owed.tempo = !pushed,
         .vinyl => owed.vinyl = !pushed,
         .jog => owed.jog = !pushed,
-        .load, .unload, .press, .unbend => {},
+        .load, .unload, .press => {},
     }
 }
 
@@ -427,7 +429,8 @@ fn outputs(self: *Controls, up_or_down: step.Outputs) void {
 
 fn publish(self: *Controls) void {
     var said: Said = .{
-        .tempo = self.state.tempo,
+        .tempo = undefined,
+        .tempo_locked = undefined,
         .jog_mode = undefined,
         .brakes = undefined,
         .knob = undefined,
@@ -440,6 +443,10 @@ fn publish(self: *Controls) void {
         .uncharted = self.decoder.uncharted,
     };
     for (&said.replies, &self.links) |*n, *link| n.* = link.reader.frames;
+    for (&said.tempo, &said.tempo_locked, self.state.tempo) |*level, *locked, t| {
+        level.* = t.value;
+        locked.* = t.locked;
+    }
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     for (&said.jog_mode, &said.brakes, &said.knob, self.state.surface) |*mode, *b, *knob, surface| {
         mode.* = surface.mode;

@@ -17,9 +17,10 @@ pub const Button = enum(u8) {
 
 /// What the jog wheel's movement means to the deck, decided by the thread that reads the
 /// surface from its mode (VINYL or CDJ), its touch, SHIFT and whether the count moved. What
-/// it does to the sound is the deck's. Three states of the deck's own, though the hand
-/// meets two of them at the rim (Colin, 2026-11-23: "internally these are three distinct
-/// states").
+/// it does to the sound is the deck's. CDJ's top turned is not among them: it adjusts the
+/// tempo, which the sending thread sends as it sends the slider's (Colin, 2026-11-24: "it
+/// should cleanly fit into the current abstractions and simply adjust the tempo. tempo
+/// reset then clears it. that's it."); to the deck that wheel is `free`.
 pub const Meaning = enum(u8) {
     /// Nobody acts with it: its count is noted, so that what acts next starts from where
     /// the platter is, and nothing else.
@@ -29,9 +30,6 @@ pub const Meaning = enum(u8) {
     /// The rim turned, in either mode: the deck's speed bent by how fast it turns, within
     /// a few percent, and the bend gone when it stops.
     nudge,
-    /// CDJ, the top touched and turned: the speed bent by the counts turned, summed, so it
-    /// grows faster or slower, and held when the wheel stops until `unbend`.
-    cdj,
     /// SHIFT held and the wheel turned, in any mode: the position moved on in jumps, many
     /// frames a count. It overrides the others; the top still touched when SHIFT is let go
     /// is `hold` again, from where the deck is then.
@@ -73,9 +71,6 @@ pub const Command = union(enum) {
     jog: Jog,
     /// A level, like the tempo: the deck's brake and start from here.
     vinyl: Vinyl,
-    /// The speed CDJ's wheel has built up is gone: the deck at its tempo again. Which
-    /// controls send it is the sending thread's.
-    unbend,
 };
 
 /// The ring a deck's commands come by: pushed by the one thread that sends, popped by the
