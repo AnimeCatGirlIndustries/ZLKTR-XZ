@@ -10,7 +10,9 @@
 //! `config.preferences.write_after_ms` after the last change, and at once to a drive that
 //! comes later. The drive is the first present, USB 1 first, and stays so while it is
 //! present. A write is not begun while that drive is being read for a load. A write that
-//! fails is tried again at the next change or on another drive.
+//! fails is tried again at the next change or on another drive. When the program
+//! stops, what is owed is written at once (Colin, 2026-11-24: "Yes, write at stop"), neither
+//! its wait nor a load waited for.
 //!
 //! The values written are those that are not the table's defaults: a file of the defaults
 //! is empty.
@@ -95,6 +97,8 @@ pub const Keeper = struct {
     failed_on: ?Socket = null,
     /// The write in hand.
     writing: ?Writing = null,
+    /// The program is stopping: what is owed is written now.
+    stopping: bool = false,
     /// The bytes the write in hand writes.
     bytes: [core.config_file.max_bytes]u8 = undefined,
 
@@ -145,7 +149,8 @@ pub const Keeper = struct {
             if (self.failed_on == d) self.failed_on = null;
         };
         if (self.writing) |*w| return if (w.flying) null else w.machine.next();
-        if (!self.owed() or now_ns < self.changed_ns + wait_ns) return null;
+        if (!self.owed()) return null;
+        if (!self.stopping and now_ns < self.changed_ns + wait_ns) return null;
         const d = self.drive orelse first: {
             const socket = for (std.enums.values(Socket)) |s| {
                 if (present[@backingInt(s)]) break s;
@@ -153,13 +158,18 @@ pub const Keeper = struct {
             self.drive = socket;
             break :first socket;
         };
-        if (self.failed_on == d or reading[@backingInt(d)]) return null;
+        if (self.failed_on == d or (!self.stopping and reading[@backingInt(d)])) return null;
         const values = self.held.values();
         const defaults: Table.Values = .defaults();
         // the table's lines, a deck each at most, are far under the file's most
         const text = Codec.write(&values, &defaults, &self.bytes).?;
         self.writing = .{ .socket = d, .machine = .init(io.volumeOf(d), file_name, text), .of = self.held };
         return self.writing.?.machine.next();
+    }
+
+    /// The program stops: from now what is owed is written at once.
+    pub fn stop(self: *Keeper) void {
+        self.stopping = true;
     }
 
     /// The op `next` named is in flight.
@@ -314,4 +324,20 @@ test "a write is not begun while its drive is read for a load; one that fails is
     try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
     k.heard(&brake(800), 3, 61 * sec);
     try testing.expect(k.next(66 * sec, usb_1_only, none) != null);
+}
+
+test "at the stop what is owed is written at once, neither its wait nor a load waited for; with nothing owed nothing is" {
+    var k: Keeper = .{};
+    k.heard(&.{}, 1, 0);
+    k.stop();
+    try testing.expectEqual(@as(?files.Op, null), k.next(1 * sec, usb_1_only, none));
+
+    var owing: Keeper = .{};
+    owing.heard(&.{}, 1, 0);
+    owing.heard(&brake(700), 2, 10 * sec);
+    try testing.expectEqual(@as(?files.Op, null), owing.next(11 * sec, usb_1_only, .{ true, false }));
+    owing.stop();
+    const op = owing.next(11 * sec, usb_1_only, .{ true, false }).?;
+    try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, try through(&owing, op, 11 * sec, usb_1_only, &takes));
+    try testing.expect(owing.writing == null);
 }
