@@ -32,32 +32,73 @@ const limit: i64 = config.deck.tempo_limit_ppm;
 const a_turn: i64 = config.control.cdj_ppm_a_turn;
 const counts_a_turn: i64 = config.deck.jog.counts_a_turn;
 
-/// The most counts the jog's share holds either way: what takes it to the deck's limit
-/// alone, so turning back from any point is felt at once.
-const most_turned: i32 = @intCast(@divTrunc(limit * counts_a_turn, a_turn));
-
-/// A deck's tempo: the slider's share and the jog's.
+/// A deck's tempo, as the controls hold it: the one value the deck is sent, and which
+/// control may write it (docs/components/deck/notes/jog-modes.md, "The tempo, its lock and
+/// TEMPO RESET"). Unlocked, the slider writes it, once it has caught it; locked, the slider
+/// moves nothing. CDJ's top writes it either way, and a hand on it locks it.
 pub const Tempo = struct {
-    /// What the slider last asked, in parts a million; null until it has been read.
+    /// What the deck was last given, in parts a million; null until anything has given one.
+    value: ?i32 = null,
+    /// The slider inactive (Colin: "the slider would be inactive until disabled").
+    locked: bool = false,
+    /// What the slider asks where it stands; null until it has been read.
     slider: ?i32 = null,
-    /// The counts CDJ mode's turns have added since TEMPO RESET, clockwise faster.
+    /// Whether the slider has reached the value since a reset or an unlock left it
+    /// elsewhere: until it has, it moves nothing (LQ2, LQ4: proposed, as the brake knob's).
+    caught: bool = true,
+    /// CDJ's turn: the value when the hand took the top, and the counts turned since,
+    /// clockwise faster, held to what takes the value to the limit either way.
+    base: i32 = 0,
     turned: i32 = 0,
 
-    /// What the deck is sent: the two shares, held to what a deck holds any tempo to. Null
-    /// while neither has given anything.
-    pub fn level(self: Tempo) ?i32 {
-        if (self.slider == null and self.turned == 0) return null;
-        const jog = @divTrunc(@as(i64, self.turned) * a_turn, counts_a_turn);
-        return @intCast(std.math.clamp(@as(i64, self.slider orelse 0) + jog, -limit, limit));
+    /// The slider read at `asked`.
+    pub fn slide(self: *Tempo, asked: i32) void {
+        const was = self.slider;
+        self.slider = asked;
+        if (self.locked) return;
+        if (!self.caught) self.caught = reaches(was, asked, self.value orelse 0);
+        if (self.caught) self.value = asked;
     }
 
-    /// The tempo with `by` more counts turned in CDJ mode.
-    pub fn turn(self: Tempo, by: i32) Tempo {
-        var next = self;
-        next.turned = std.math.clamp(self.turned + by, -most_turned, most_turned);
-        return next;
+    /// A hand on CDJ's top: the lock on, and the turn counted from the value as it is.
+    pub fn take(self: *Tempo) void {
+        self.locked = true;
+        self.base = self.value orelse 0;
+        self.turned = 0;
+    }
+
+    /// CDJ's top turned `by` counts: the counts summed into the tempo at once (Colin:
+    /// "cumulative, in that it gets progressively faster or slower").
+    pub fn turn(self: *Tempo, by: i32) void {
+        const base: i64 = self.base;
+        const lo: i64 = @divTrunc((-limit - base) * counts_a_turn, a_turn);
+        const hi: i64 = @divTrunc((limit - base) * counts_a_turn, a_turn);
+        self.turned = @intCast(std.math.clamp(@as(i64, self.turned) + by, lo, hi));
+        self.value = @intCast(std.math.clamp(base + @divTrunc(@as(i64, self.turned) * a_turn, counts_a_turn), -limit, limit));
+    }
+
+    /// TEMPO RESET pressed (Colin: "the tempo reset is just the tempo lock toggle, normally
+    /// tempo reset sets to zero, shift + reset locks tempo, one click disables"). Locked: the
+    /// lock off, the slider catching up to the value. Else with SHIFT held: the lock on.
+    /// Else: the tempo 0, the slider catching up to it.
+    pub fn reset(self: *Tempo, shift_held: bool) void {
+        if (self.locked) {
+            self.locked = false;
+        } else if (shift_held) {
+            self.locked = true;
+            return;
+        } else {
+            self.value = 0;
+        }
+        self.caught = if (self.slider) |at| at == (self.value orelse 0) else false;
     }
 };
+
+/// Whether the slider, moved from `was` to `now`, reached `v`: on it, or passed over it.
+fn reaches(was: ?i32, now: i32, v: i32) bool {
+    const from = was orelse now;
+    return (from <= v and v <= now) or (now <= v and v <= from);
+}
 
 /// The tempo deck `deck`'s slider asks for at `reading`, in parts a million.
 pub fn of(deck: board.Deck, reading: u16) i32 {
@@ -133,25 +174,63 @@ test "each slider is read by its own centre: one reading is not one tempo on bot
     try testing.expectEqual(@as(i32, -4157), of(.right, 8130));
 }
 
-test "a deck's tempo is the slider's share and the jog's, held to the deck's limit; nothing before either has given one" {
+test "unlocked, the slider writes the tempo; locked, it moves nothing" {
     var t: Tempo = .{};
-    try testing.expectEqual(@as(?i32, null), t.level());
-    t.slider = -12;
-    try testing.expectEqual(@as(?i32, -12), t.level());
-    // a whole turn clockwise adds what a turn adds; back again takes it away
-    t = t.turn(config.deck.jog.counts_a_turn);
-    try testing.expectEqual(@as(?i32, -12 + config.control.cdj_ppm_a_turn), t.level());
-    t = t.turn(-config.deck.jog.counts_a_turn);
-    try testing.expectEqual(@as(?i32, -12), t.level());
-    // turned on and on, the jog's share stops at the limit, and the first turn back is felt
-    t = t.turn(1_000_000_000);
-    try testing.expectEqual(@as(?i32, -12 + config.deck.tempo_limit_ppm), t.level());
-    const top = t.level().?;
-    t = t.turn(-config.deck.jog.counts_a_turn);
-    try testing.expectEqual(@as(?i32, top - config.control.cdj_ppm_a_turn), t.level());
-    // and the two together are held to the limit
-    t = (Tempo{ .slider = 100_000 }).turn(1_000_000_000);
-    try testing.expectEqual(@as(?i32, config.deck.tempo_limit_ppm), t.level());
-    // the jog alone, before the slider is read
-    try testing.expectEqual(@as(?i32, config.control.cdj_ppm_a_turn), (Tempo{}).turn(config.deck.jog.counts_a_turn).level());
+    try testing.expectEqual(@as(?i32, null), t.value);
+    t.slide(-12);
+    try testing.expectEqual(@as(?i32, -12), t.value);
+    t.reset(true);
+    try testing.expect(t.locked);
+    t.slide(50_000);
+    try testing.expectEqual(@as(?i32, -12), t.value);
+}
+
+test "CDJ's top: a hand on it locks the tempo, its counts go into the tempo at once, summed, held to the limit; turning back is felt at once" {
+    var t: Tempo = .{};
+    t.slide(20_000);
+    t.take();
+    try testing.expect(t.locked);
+    t.turn(config.deck.jog.counts_a_turn / 10);
+    try testing.expectEqual(@as(?i32, 20_000 + config.control.cdj_ppm_a_turn / 10), t.value);
+    t.turn(config.deck.jog.counts_a_turn / 10);
+    try testing.expectEqual(@as(?i32, 20_000 + config.control.cdj_ppm_a_turn / 5), t.value);
+    // the slider, locked out
+    t.slide(-90_000);
+    try testing.expectEqual(@as(?i32, 20_000 + config.control.cdj_ppm_a_turn / 5), t.value);
+    // turned on and on: the limit, and the first tenth of a turn back is a tenth's tempo less
+    t.turn(1_000_000_000);
+    try testing.expectEqual(@as(?i32, config.deck.tempo_limit_ppm), t.value);
+    t.turn(-config.deck.jog.counts_a_turn / 10);
+    try testing.expectEqual(@as(?i32, config.deck.tempo_limit_ppm - config.control.cdj_ppm_a_turn / 10), t.value);
+    // a second touch counts from where the tempo is
+    t.take();
+    t.turn(-config.deck.jog.counts_a_turn / 10);
+    try testing.expectEqual(@as(?i32, config.deck.tempo_limit_ppm - config.control.cdj_ppm_a_turn / 5), t.value);
+}
+
+test "TEMPO RESET: unlocked it sets 0 and the slider catches up from there; SHIFT and it locks; locked, one press unlocks and the slider catches up to the value" {
+    var t: Tempo = .{};
+    t.slide(30_000);
+    t.reset(false);
+    try testing.expectEqual(@as(?i32, 0), t.value);
+    try testing.expect(!t.caught);
+    // the slider moved on its side of 0: nothing; across 0: it writes the tempo again
+    t.slide(20_000);
+    try testing.expectEqual(@as(?i32, 0), t.value);
+    t.slide(-5_000);
+    try testing.expectEqual(@as(?i32, -5_000), t.value);
+    // SHIFT and TEMPO RESET: locked, the value kept
+    t.reset(true);
+    try testing.expect(t.locked);
+    try testing.expectEqual(@as(?i32, -5_000), t.value);
+    t.slide(40_000);
+    // TEMPO RESET while locked, with SHIFT or without: unlocked, the value kept, the slider
+    // at 40,000 catching up to -5,000
+    t.reset(true);
+    try testing.expect(!t.locked);
+    try testing.expectEqual(@as(?i32, -5_000), t.value);
+    t.slide(30_000);
+    try testing.expectEqual(@as(?i32, -5_000), t.value);
+    t.slide(-6_000);
+    try testing.expectEqual(@as(?i32, -6_000), t.value);
 }

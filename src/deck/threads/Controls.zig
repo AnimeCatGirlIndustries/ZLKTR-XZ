@@ -59,9 +59,10 @@ pub const Disk = struct {
 
 /// What the thread says of itself, published at each tick.
 pub const Said = struct {
-    /// Each deck's tempo as last sent: its slider's share and the jog's; null until either
-    /// has given one.
+    /// Each deck's tempo as last sent; null until anything has given one.
     tempo: [board.decks]?i32 = @splat(null),
+    /// Each deck's tempo lock: the slider inactive.
+    tempo_locked: [board.decks]bool = @splat(false),
     /// Each deck's jog mode, and its brake and start, as last set.
     jog_mode: [board.decks]jog.Mode = @splat(.vinyl),
     vinyl: [board.decks]engine.command.Vinyl = @splat(.{}),
@@ -316,7 +317,7 @@ pub fn look(self: *Controls) void {
         const d = @backingInt(deck);
         const owed = self.owed[d];
         const surface = &self.state.surface[d];
-        if (owed.tempo) if (self.state.tempo[d].level()) |level| self.send(deck, .{ .tempo = level });
+        if (owed.tempo) if (self.state.tempo[d].value) |level| self.send(deck, .{ .tempo = level });
         if (owed.vinyl) self.send(deck, .{ .vinyl = surface.vinyl });
         if (owed.jog) if (surface.sent) |last| self.send(deck, .{ .jog = last });
     }
@@ -375,6 +376,7 @@ fn outputs(self: *Controls, up_or_down: step.Outputs) void {
 fn publish(self: *Controls) void {
     var said: Said = .{
         .tempo = undefined,
+        .tempo_locked = undefined,
         .jog_mode = undefined,
         .vinyl = undefined,
         .outputs = self.state.outputs,
@@ -386,7 +388,10 @@ fn publish(self: *Controls) void {
         .uncharted = self.decoder.uncharted,
     };
     for (&said.replies, &self.links) |*n, *link| n.* = link.reader.frames;
-    for (&said.tempo, self.state.tempo) |*level, t| level.* = t.level();
+    for (&said.tempo, &said.tempo_locked, self.state.tempo) |*level, *locked, t| {
+        level.* = t.value;
+        locked.* = t.locked;
+    }
     for (&said.jog_mode, &said.vinyl, self.state.surface) |*mode, *vinyl, surface| {
         mode.* = surface.mode;
         vinyl.* = surface.vinyl;

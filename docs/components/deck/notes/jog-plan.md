@@ -21,7 +21,7 @@ And his answers the same evening, his words, or the option he chose where so mar
 |---|---|
 | The modes | "vinyl/cdj, nudge just the rim, but internally these are three distinct states. cdj mode is cumulative, in that it gets progressively faster or slower. nudge is within a few percent. Scrub over rides, but touch is preserved." |
 | CDJ mode's bend when the jog stops | holds until reset (option) |
-| How CDJ fits, and what resets it (JQ2), 2026-11-24, to the coordinator | "I don't like the way the cdj module is architected, it should cleanly fit into the current abstractions and simply adjust the tempo. tempo reset then clears it. that's it." |
+| How CDJ fits, and what resets it (JQ2), 2026-11-24, to the coordinator (since refined in his answers to the modes: [jog-modes.md](jog-modes.md)) | "I don't like the way the cdj module is architected, it should cleanly fit into the current abstractions and simply adjust the tempo. tempo reset then clears it. that's it." |
 | Copied bytes in the jog display's and the idle frames (JQ3), the same day | "Yes, labelled as copied": each copied byte labelled as copied and not understood, until a capture explains it |
 | The platter's scale | "this should be a setting, but 33.3 for now." A turn moves the track as a record at 33 1/3 rpm: 1.8 s |
 | Brake and start | "0-5, but it should show a selector as well for 1/4 1/2 instant lock etc."; 1/4 and 1/2 are fractions of a beat at the track's tempo, instant a cut. What "lock" is he answered on 2026-11-24, to the screen's session: it locks the brake and start settings (the overlay below) |
@@ -83,16 +83,12 @@ case `jog: { count, as: Meaning }`):
 Scrub overrides; the touch is preserved: SHIFT let go with the top still touched goes back to
 `hold`, anchored afresh at the deck's place then, so nothing jumps back.
 
-CDJ mode is no meaning of the jog: its top touched and turned adjusts the deck's tempo
-("cumulative ... progressively faster or slower"), through the one tempo the slider sets.
-The controller holds each deck's tempo as two shares, the slider's and the jog's
-(`control/tempo.zig`, `Tempo`): the jog's share is the counts turned in CDJ mode times
-`config.control.cdj_ppm_a_turn` over the counts a turn, clockwise faster, and the deck is sent
-their sum as `tempo`, held to the deck's limit. TEMPO RESET sets the jog's share to 0, and
-nothing else clears it: not a load, not a let-go. The deck holds nothing of CDJ and is sent
-`jog { count, .free }` meanwhile, so the next hold or scrub starts from where the platter is.
-Agreed with the deck thread's session (its `deck-wheel` 5d9e474: no `Meaning.cdj`, no
-`unbend`).
+CDJ mode is no meaning of the jog: its top touched locks the deck's tempo and its turns go
+into that tempo at once, and TEMPO RESET is the lock's toggle (Colin's answers to the modes,
+2026-11-24). What each mode does, the tempo's lock and TEMPO RESET are in one place, written
+with the deck thread's session: [jog-modes.md](jog-modes.md). The controls hold the deck's
+one tempo and its lock (`control/tempo.zig`, `Tempo`) and send it as `tempo`; the deck is
+sent CDJ's top as `jog { count, .free }`.
 
 ### The surface's state
 
@@ -194,7 +190,7 @@ and a track loaded, on the jog links, the next trip's stock capture.
 | | Question | Proposed |
 |---|---|---|
 | JQ1 | The counts a turn, measured | at the next sitting: one slow whole turn each jog, a mark on the platter |
-| JQ2 | What resets the CDJ bend | answered, Colin, 2026-11-24: CDJ only adjusts the tempo, and TEMPO RESET clears it; built |
+| JQ2 | What resets the CDJ bend | answered, Colin, 2026-11-24, and refined in his answers to the modes: CDJ moves the deck's tempo, locked by a hand on the top; TEMPO RESET is the lock's toggle ([jog-modes.md](jog-modes.md), LQ1 to LQ5 open) |
 | JQ3 | Whether the jog display's frames may carry bytes copied from what the stock software sent where they are not understood | answered, Colin, 2026-11-24: "Yes, labelled as copied" |
 | JQ4 | A knob turned while locked: whether the overlay shows, darkened (the screen's OQ4) | yes, so the hand sees why nothing moved |
 | JQ5 | The knob reads where it stands, so after an unlock, or after a change under SHIFT, its next turn takes the knob's place: a jump from the held value. Or it picks up only once it passes the held value (the screen's OQ5) | pick-up: the setting moves only once the knob has reached it, and the overlay shows the knob's place until then |
