@@ -492,28 +492,51 @@ words where he wrote them):
 | When the overlay is up | while adjusting: it appears when that deck's knob is turned (or SHIFT and it), and hides a few seconds after the last change |
 | One or two | "one per deck shown on that side. it should animate by popping in and out from the deck." |
 
+And to the first questions of this section (OQ1, OQ2), the same day, in his words: "start
+animation immediate on value from the knob, loop back from position, and can complete it if
+continued. 1.5 seconds should be enough, and maybe a setting. q1 1/8 1/4 1/2 1 for now. a
+bank of 2x2. time should have some defaults like immediate, turnable, power of/slow on, When
+the beat mode is selected the time displays "--" and inactive, default time select can be
+switched while beat is enable and takes precedence when disabled. The screen may also be
+called from clicking on the current value/icon on the side information panel on the root
+window." So:
+
+| He said | So |
+|---|---|
+| The pop starts at the knob's value, goes back from where it is, and completes if the knob goes on | as [the seam](#the-seam-agreed) has it: the grow starts at the adjustment; a shrink caught by another adjustment grows back from its size |
+| 1.5 s, maybe a setting | the panel hides 1.5 s after the last adjustment; a number of config until there are settings a player sets |
+| 1/8, 1/4, 1/2, 1, a bank of 2x2 | the beat fractions, four touch targets two by two |
+| Time has defaults: immediate, turntable, power off / slow on | a bank of time presets. Read as each setting brake and start together: IMMEDIATE both 0, TURNTABLE both a turntable's, POWER OFF / SLOW ON a long brake and a slow start (OQ6) |
+| In beat mode the time shows "--", inactive | BEAT is a toggle. While it is on, the brake and start rows show "--" dimmed and the knob's time is not in force |
+| The time preset can be chosen while beat is on, and is in force once beat is off | the presets stay live under BEAT; what was chosen is held and sent when BEAT goes off |
+| The panel can be opened from the current value on the side panel of the main screen | each deck's flank (the column down its side of the screen) shows its brake, start and lock; a touch on that block opens the panel, as an adjustment that changes nothing |
+
 ### What it shows
 
 One panel a deck, over that deck's half, below its band, popping out from the deck's outer
-edge (the side its overview strip is on) and back into it. On it:
+edge, out of the block on its flank that it opens from, and back into it. Six rows:
 
-| Part | Shows | Touch |
+| Row | Parts | Touch |
 |---|---|---|
-| Brake | its value: seconds to two places in time mode ("1.20 s"), a beat fraction in tempo sync ("1/2"), "INSTANT" at 0 | none: the knob sets it |
-| Start | the same | none: the knob with SHIFT sets it |
-| Which the knob sets now | brake, or start while SHIFT is held or in its cool-down: that row marked | none |
-| The mode | TIME and SYNC, the one in force marked | a touch on the other chooses it |
-| The lock | its state | a touch toggles it; the one part not darkened while locked |
+| 1 | BRAKE and START side by side, each its label over its value: seconds to two places ("1.20 S"), "INSTANT" at 0, "--" dimmed while BEAT is on. The one the knob sets now (brake, or start while SHIFT is held or in its cool-down) is marked | none: the knob sets them |
+| 2, 3 | The time presets, two by two: IMMEDIATE, TURNTABLE, POWER OFF / SLOW ON, and a fourth place (OQ7). The preset whose brake and start are those in force is marked | a touch sets brake and start to it; under BEAT, it is held for when BEAT goes off |
+| 4, 5 | The beat fractions, two by two: 1/8, 1/4, 1/2, 1; the one chosen marked | a touch chooses it |
+| 6 | BEAT, on or off; and the lock | a touch toggles either; the lock is the one part not darkened while locked |
+
+The flank's block, a deck each, on the main screen whether or not the panel is up: BRAKE and
+START with their values ("--" under BEAT, the fraction beside it), and the lock's state when
+locked. A touch on it opens the panel.
 
 Proposed, each to say if wrong: a touch on the panel counts as an adjustment, so the panel
-stays up while it is being touched; the panel hides 3 s after the last change, a number of
-config.
+stays up while it is being touched; under BEAT the knob changes nothing, as under the lock,
+and its turn shows the panel (OQ8).
 
-Tempo sync needs the track's tempo, which no deck has until a beat grid does. Until then the
-SYNC choice is drawn dimmed and cannot be chosen, and says why on the panel. That keeps the
-choice where it will be without a mode that does nothing. The beat fractions, and the knob
-stepping through them, are built with the grid and not before: until then nothing would run
-them (the one-path rule). The rows show seconds or INSTANT alone.
+Tempo sync needs the track's tempo, which no deck has until a beat grid does. Until then
+BEAT and the fractions are drawn dimmed and cannot be chosen. That keeps them where they will
+be without a mode that does nothing. What the fractions set is built with the grid and not
+before: until then nothing would run it (the one-path rule).
+
+The face has no "/" yet: it is drawn with the fractions (O2).
 
 ### How it pops
 
@@ -532,27 +555,31 @@ panel but the lock toggle (the cover every command has), the marks fills.
 | What | Whose | Where it reaches the screen |
 |---|---|---|
 | The knob, SHIFT, the cool-down, brake and start in milliseconds, sent to the deck | the controls session (jog plan J2, J3) | the controller's published view |
-| The mode, the lock, which the knob sets now, when the overlay was shown and last adjusted | the controller's state, written by `control.step` alone (R21): a knob turn and a touch are its inputs | the same published view, which the draw thread reads once a frame as it reads the decks' reports |
-| The touches: the touch device read, a touch to a change of the step's state | the controls thread reads the device (the touch decoder is built: `links/touch.zig`); the targets and what each does are this plan's U8, one table the scene draws from and the step hit-tests, so a target is where it is drawn | a case of `control.step`'s input; choosing the mode and toggling the lock are its state, published, not effects (an effect is what another thread carries out) |
+| BEAT, the fraction, the time held, the lock, which the knob sets now, when the overlay was shown and last adjusted | the controller's state, written by `control.step` alone (R21): a knob turn and a touch are its inputs | the same published view, which the draw thread reads once a frame as it reads the decks' reports |
+| The touches: the touch device read, a touch to a change of the step's state | the controls thread reads the device (the touch decoder is built: `links/touch.zig`); the targets and what each does are this plan's U8, one table the scene draws from and the step hit-tests, so a target is where it is drawn | a case of `control.step`'s input; a preset, BEAT, a fraction and the lock are its state, published, not effects (an effect is what another thread carries out) |
 | Brake and start heard: the ramps | the deck thread's session (jog plan J4; the sinc engine's line across a block) | not the screen's |
 
 ### The seam, agreed
 
 Agreed with the controls session on 2026-11-24, against its step as built on `jog-step`.
+Revised the same day for Colin's second answers (`beat`, `fraction`, `time`, the flank's block), to be
+agreed again.
 Each deck's surface is `control/jog.zig`'s `Surface`, written by `control.step` alone and
 published in `Said` at each tick and each wake; the draw thread reads it there.
 
 | Field (a deck each) | What it is |
 |---|---|
 | `vinyl` | brake and start in milliseconds, as sent to the deck. With the grid it becomes `{ brake: Length, start: Length }`, `Length` milliseconds or beats, agreed then with the deck thread's session: beats go to the deck, which knows the track's tempo |
-| `mode` | `time` or `sync`; held at `time` until the deck has a grid, the step refusing SYNC chosen until then |
-| `locked` | while true the knob, with SHIFT or without, changes nothing and sends nothing |
+| `beat` | whether BEAT is on; held off until the deck has a grid, the step refusing it until then. While on, the knob's time is not in force |
+| `fraction` | the beat fraction chosen: 1/8, 1/4, 1/2 or 1. Held with the grid, not before (above) |
+| `time` | brake and start as the knob and the presets last set them: what is sent while BEAT is off, and held while it is on. While BEAT is off it is `vinyl` |
+| `locked` | while true the knob, with SHIFT or without, changes nothing and sends nothing; the presets, BEAT and the fractions are not live |
 | `knob` | `brake` or `start`: which the knob sets now, worked out at publish from SHIFT and its cool-down against the clock |
 | `shown_ns` | when the overlay last began to grow |
 | `adjusted_ns` | the last knob turn or touch on the panel |
 
 The times are monotonic nanoseconds, the clock of a reply's `t_ns` and of `litNs`. Two
-numbers of config both read: `config.control.overlay_hide_ms` (3 s) and
+numbers of config both read: `config.control.overlay_hide_ms` (1.5 s) and
 `config.control.overlay_pop_ms` (150 ms). The hide is not held; it is derived, in one place:
 
 - At a time t the box's size, before the ease, is the least of `(t − shown_ns) / pop` and
@@ -563,7 +590,9 @@ numbers of config both read: `config.control.overlay_hide_ms` (3 s) and
   in grows back from where it is, and a gone one (size 0) from nothing.
 - The panel is whole while the size is 1. Its targets are live then and only then; a touch
   inside the panel then is an adjustment, and anywhere else, or at another time, it is
-  nothing to the overlay.
+  nothing to the overlay, but for the flank's block.
+- A touch on the deck's flank block is an adjustment at any time, locked or not: it opens
+  the panel, or keeps it up.
 - While locked, a turn is an adjustment that changes no value: the panel shows, darkened,
   so the hand sees why nothing moved (proposed, OQ4). While locked the lock toggle is the
   one live target.
@@ -582,7 +611,7 @@ the scene for the box, eased on the scene's side alone. The controls session's s
 | | Step | Shown by | Needs |
 |---|---|---|---|
 | O1 | This section; the view's fields and the touch's input agreed with the controls session in both plans | their word: agreed 2026-11-24 ([the seam](#the-seam-agreed)) | |
-| O2 | The scene: the overlay drawn from a value made in its tests, the pop worked from the two times, the darkening when locked, SYNC dimmed with no grid; the targets table | pure tests on the lists | |
+| O2 | The scene: the overlay drawn from a value made in its tests, the pop worked from the two times, the darkening when locked, BEAT and the fractions dimmed with no grid, "--" under BEAT; the flank's block; "/" in the face; the targets table | pure tests on the lists | |
 | O3 | The touch: the controls thread reading the touch device; the step hit-testing the targets table, live only while the panel is whole | pure tests on the step; a machine case with a touch set at the emulator's controller reaching a target | the controls session's step (`jog-step`), O1, and the table from O2 |
 | O4 | The draw thread reading the controller's view; the overlay in the program | the thread's case: a view published by hand, the panel on the picture, popped and locked | O2, O3 |
 | O5 | Picture cases: the panel at full, mid-pop, locked (the darkened panel by the core's rounding, the lock toggle not darkened) | machine cases | O2 |
@@ -592,11 +621,14 @@ the scene for the box, eased on the scene's side alone. The controls session's s
 
 | | Question | Proposed |
 |---|---|---|
-| OQ1 | The beat fractions in tempo sync (built with the grid, not before) | instant, 1/4, 1/2, 1, 2, 4 beats |
-| OQ2 | How long the panel stays after the last change, and how long a pop takes | 3 s; about 150 ms |
+| OQ1 | The beat fractions in tempo sync | answered: 1/8, 1/4, 1/2, 1, a bank of 2x2 |
+| OQ2 | How long the panel stays after the last change, and how long a pop takes | answered: 1.5 s, maybe a setting; the pop about 150 ms (not said otherwise) |
 | OQ3 | Whether the lock holds over a load (a new track keeps the brake and start it had) | yes: the settings are the deck's, not the track's |
 | OQ4 | Whether a turn while locked shows the overlay | yes, darkened, so the hand sees why nothing moved |
-| OQ5 | The knob is absolute: after an unlock, or after SHIFT, the next turn takes the knob's place, a jump from the value held. Whether it should instead pick up only once it passes the held value | pick-up (the controls session's JQ5): the setting moves only once the knob reaches the held value, and the panel shows the knob's place until then, a field the view gains if Colin agrees |
+| OQ5 | The knob is absolute: after an unlock, or after SHIFT, the next turn takes the knob's place, a jump from the value held. Whether it should instead pick up only once it passes the held value | pick-up (the controls session's JQ5): the setting moves only once the knob reaches the held value, and the panel shows the knob's place until then, a field the view gains if Colin agrees. Matters more now: a preset sets a value the knob is not at |
+| OQ6 | Whether a preset sets brake and start together, and its values | together. IMMEDIATE 0 and 0; TURNTABLE 0.70 s and 0.70 s (a direct-drive deck's start to 33 1/3); POWER OFF / SLOW ON a 4.00 s brake and a 2.00 s start. To tune by ear |
+| OQ7 | The time bank's fourth place | empty until there is a fourth preset |
+| OQ8 | What the knob does under BEAT | nothing, as under the lock; its turn shows the panel |
 
 ## Colin's answers
 
