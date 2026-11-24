@@ -198,7 +198,7 @@ tree live, so a half-finished edit there can break a build here for a moment.
 | The 9P peer | found by discovery on the network; the deck shows the pairing code; LOAD the peer's first file; unsealed sessions for now; "let's just get a proof of concept" (built, held on its branch) |
 | The jog wheel's CDJ mode | "it's temp + bend. it's like speeding up and having the tempo pick up to it. let's make sure we have specs for each mode": a spec of every mode is being written before more wheel code; the wheel's branches are held |
 
-Open: who builds the deck's own 9P server (the peer's product path needs it).
+Since: the deck's own 9P server, discovery, pairing with CANCEL and the peer as a source for LOAD are built (the files session, Colin's choice); the jog wheel to the modes spec (notes/jog-modes.md, every question answered: one tempo a deck, a tempo lock); the brake and start overlay; settings kept in the drive's `deck.conf`; the settings menu with INFO; the jog's display written. What waits on the next trip: MENU and the browse press charted (the menu, PAIR and CANCEL bound), the counts a jog turns, the wheel's feel, the jog display taken, both decks scrolling, DM3, and the 9P runs against Colin's own `zlktr serve` (no tunnel).
 
 ## The development machine
 
