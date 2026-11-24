@@ -583,9 +583,23 @@ pub const net = struct {
     /// A choice: how often the thread looks at a code shown, to say when its minute is out.
     pub const tick_ms = 100;
 
+    /// A choice: how often the thread looks at the address it sends to the mDNS group from:
+    /// a lease that arrives, or changes, is announced within it.
+    pub const address_every_ms = 2000;
+
+    /// A choice: how often the deck asks the link for the service, after its first two
+    /// questions, in seconds. RFC 6762 doubles the gap to an hour; a minute keeps a desktop
+    /// that missed an announcement from waiting long.
+    pub const browse_every_s = 60;
+
+    /// A choice: devices kept from their announcements.
+    pub const peers = 8;
+
     /// A choice: connections waiting to be accepted.
     pub const backlog = 4;
 
-    /// A choice: the thread's stack. Core's machine answers on it, a stat or two at most.
-    pub const stack_bytes = 64 * 1024;
+    /// A choice: the thread's stack. Core's machine answers on it, pairing's arithmetic
+    /// included, and a heard mDNS datagram is decoded on it, sixteen records held by value
+    /// (about 10 KiB, twice over as it is returned): 64 KiB was overrun with both.
+    pub const stack_bytes = 256 * 1024;
 };

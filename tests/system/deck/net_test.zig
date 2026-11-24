@@ -183,3 +183,183 @@ test "a desktop pairs by the code the deck shows, reads the deck's device record
     var guessing: ninep.opening.Opening = .init(desktop_uid, msize, "", .{ .session = &never }, @splat(0));
     try testing.expect((try open(other, &guessing)) == .failed);
 }
+
+const mdns = deck.net.mdns;
+const Peer = deck.net.discovery.Peer;
+
+/// IPv4 multicast routed over the loopback, its source the loopback's address, as the route
+/// for it over the Ethernet is on the unit: asked of the kernel only where there is no route
+/// to the group at all (the emulator's test machine), and taken away after. Whether it was
+/// added here.
+fn routeUp() !bool {
+    if (fromAddress() != null) return false;
+    try testing.expectEqual(@as(i32, 0), route(.add));
+    return true;
+}
+
+/// What `ip route add 224.0.0.0/4 dev lo src 127.0.0.1` asks, or its `del`: one netlink
+/// request, and the kernel's answer to it (0, or its error negated).
+fn route(how: enum { add, delete }) i32 {
+    const Attribute = extern struct { len: u16, type: u16, value: [4]u8 };
+    const Request = extern struct {
+        // nlmsghdr
+        len: u32,
+        type: u16,
+        flags: u16,
+        seq: u32 = 1,
+        pid: u32 = 0,
+        // rtmsg
+        family: u8 = linux.AF.INET,
+        dst_len: u8 = 4,
+        src_len: u8 = 0,
+        tos: u8 = 0,
+        table: u8 = 254, // RT_TABLE_MAIN
+        protocol: u8 = 3, // RTPROT_BOOT
+        scope: u8 = 253, // RT_SCOPE_LINK
+        kind: u8 = 1, // RTN_UNICAST
+        rt_flags: u32 = 0,
+        dst: Attribute,
+        oif: Attribute,
+        prefsrc: Attribute,
+    };
+    var index_text: [16]u8 = undefined;
+    const index = std.fmt.parseInt(u32, std.mem.trimEnd(u8, os.sys.readFile("/sys/class/net/lo/ifindex", &index_text).whole, "\n"), 10) catch return -1;
+    const request: Request = .{
+        .len = @sizeOf(Request),
+        .type = if (how == .add) 24 else 25, // RTM_NEWROUTE, RTM_DELROUTE
+        .flags = if (how == .add) 0x1 | 0x4 | 0x400 | 0x200 else 0x1 | 0x4, // REQUEST, ACK, CREATE, EXCL
+        .dst = .{ .len = 8, .type = 1, .value = .{ 224, 0, 0, 0 } }, // RTA_DST
+        .oif = .{ .len = 8, .type = 4, .value = @bitCast(index) }, // RTA_OIF
+        .prefsrc = .{ .len = 8, .type = 7, .value = .{ 127, 0, 0, 1 } }, // RTA_PREFSRC
+    };
+    const rc = linux.socket(linux.AF.NETLINK, linux.SOCK.RAW | linux.SOCK.CLOEXEC, 0); // NETLINK_ROUTE
+    if (linux.errno(rc) != .SUCCESS) return -1;
+    const fd: i32 = @intCast(rc);
+    defer os.sys.close(fd);
+    const kernel: linux.sockaddr.nl = .{ .pid = 0, .groups = 0 };
+    if (linux.errno(linux.sendto(fd, std.mem.asBytes(&request), @sizeOf(Request), 0, @ptrCast(&kernel), @sizeOf(linux.sockaddr.nl))) != .SUCCESS) return -1;
+    // the answer: a header, then the error (0 for the acknowledgement)
+    var answer: [64]u8 align(4) = undefined;
+    const got = linux.recvfrom(fd, &answer, answer.len, 0, null, null);
+    if (linux.errno(got) != .SUCCESS or got < 20) return -1;
+    return std.mem.readInt(i32, answer[16..20], .native);
+}
+
+/// The address the kernel sends to the mDNS group from, as the deck finds its own.
+fn fromAddress() ?[4]u8 {
+    const rc = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
+    if (linux.errno(rc) != .SUCCESS) return null;
+    const fd: i32 = @intCast(rc);
+    defer os.sys.close(fd);
+    const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = @bitCast(mdns.group) };
+    if (linux.errno(linux.connect(fd, @ptrCast(&to), @sizeOf(linux.sockaddr.in))) != .SUCCESS) return null;
+    var from: linux.sockaddr.in = undefined;
+    var len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
+    if (linux.errno(linux.getsockname(fd, @ptrCast(&from), &len)) != .SUCCESS) return null;
+    return @bitCast(from.addr);
+}
+
+/// A desktop's socket on the group, joined where the deck joins.
+fn desktopSocket(address: [4]u8) !i32 {
+    const rc = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
+    if (linux.errno(rc) != .SUCCESS) return error.TestUnexpectedResult;
+    const fd: i32 = @intCast(rc);
+    const one: c_int = 1;
+    _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, std.mem.asBytes(&one), @sizeOf(c_int));
+    _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEPORT, std.mem.asBytes(&one), @sizeOf(c_int));
+    const bound: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = 0 };
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.bind(fd, @ptrCast(&bound), @sizeOf(linux.sockaddr.in))));
+    const membership = extern struct { multiaddr: [4]u8, interface: [4]u8 }{ .multiaddr = mdns.group, .interface = address };
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.setsockopt(fd, linux.IPPROTO.IP, linux.IP.ADD_MEMBERSHIP, std.mem.asBytes(&membership), @sizeOf(@TypeOf(membership)))));
+    _ = linux.setsockopt(fd, linux.IPPROTO.IP, linux.IP.MULTICAST_IF, &address, 4);
+    return fd;
+}
+
+fn toGroup(fd: i32, bytes: []const u8) !void {
+    const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = @bitCast(mdns.group) };
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.sendto(fd, bytes.ptr, bytes.len, 0, @ptrCast(&to), @sizeOf(linux.sockaddr.in))));
+}
+
+/// The deck's announcement, heard on the group within a few seconds: its records.
+fn awaitAnnouncement(fd: i32) !mdns.Message(.{ .questions = 4, .records = 8 }) {
+    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    var datagram: [mdns.datagram_most]u8 = undefined;
+    while (os.sys.monotonicNs() < until) {
+        var waiting = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
+        if (linux.poll(&waiting, 1, 200) != 1) continue;
+        const rc = linux.recvfrom(fd, &datagram, datagram.len, 0, null, null);
+        if (linux.errno(rc) != .SUCCESS) continue;
+        const m = mdns.Message(.{ .questions = 4, .records = 8 }).decode(datagram[0..rc]) catch continue;
+        if (!m.isResponse()) continue;
+        for (m.recordSlice()) |r| if (r.type == .txt) if (r.data.txt.get("uid")) |uid| {
+            if (std.mem.eql(u8, uid, "0123456789abcdef")) return m;
+        };
+    }
+    return error.TestUnexpectedResult;
+}
+
+fn awaitPeer(uid: core.ids.Uid) !Peer {
+    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    var list: [deck.config.net.peers]Peer = undefined;
+    while (os.sys.monotonicNs() < until) {
+        if (shared.peers.read(&list)) |got| for (list[0..got.len]) |held| if (held.uid == uid) return held;
+        os.sys.sleepNs(5 * std.time.ns_per_ms);
+    }
+    return error.TestUnexpectedResult;
+}
+
+test "the deck announces itself on the mDNS group, its uid, kind, port and address; answers a question for the service; and keeps a desktop that announces itself" {
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    const routed = try routeUp();
+    defer if (routed) {
+        _ = route(.delete);
+    };
+    const address = fromAddress().?;
+    const desktop = try desktopSocket(address);
+    defer os.sys.close(desktop);
+
+    try shared.init();
+    defer shared.deinit();
+    thread.init(&shared, deck_uid, "test-build");
+    try thread.start();
+    defer thread.stop();
+    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+
+    // announced
+    const announced = try awaitAnnouncement(desktop);
+    var port: ?u16 = null;
+    var a: ?[4]u8 = null;
+    for (announced.recordSlice()) |r| switch (r.data) {
+        .srv => |s| port = s.port,
+        .a => |got| a = got,
+        .txt => |t| try testing.expectEqualStrings("deck", t.get("kind").?),
+        else => {},
+    };
+    try testing.expectEqual(@as(?u16, deck.config.net.port), port);
+    try testing.expectEqual(@as(?[4]u8, address), a);
+
+    // a desktop announces itself, as one answering a question for the service writes it
+    const service: mdns.Name = try .of(&.{ "_zlktr", "_tcp", "local" });
+    const instance: mdns.Name = try .of(&.{ "Studio", "_zlktr", "_tcp", "local" });
+    const host: mdns.Name = try .of(&.{ "studio", "local" });
+    var out: [512]u8 = undefined;
+    var w: mdns.Writer(16) = try .init(&out, 0, mdns.response_flags);
+    try w.record(&.{ .name = service, .type = .ptr, .ttl = 4500, .data = .{ .ptr = instance } });
+    try w.record(&.{ .name = instance, .type = .srv, .flush = true, .ttl = 120, .data = .{ .srv = .{ .port = 5640, .target = host } } });
+    try w.record(&.{ .name = instance, .type = .txt, .flush = true, .ttl = 4500, .data = .{ .txt = try .of(&.{ "uid=fedcba9876543210", "kind=desktop", "name=Studio" }) } });
+    try w.record(&.{ .name = host, .type = .a, .flush = true, .ttl = 120, .data = .{ .a = .{ 192, 0, 2, 20 } } });
+    try toGroup(desktop, w.finish());
+    const found = try awaitPeer(.from(0xFEDC_BA98_7654_3210));
+    try testing.expectEqual(Peer.Kind.desktop, found.kind);
+    try testing.expectEqualStrings("Studio", found.nameText());
+    try testing.expectEqual(@as(u16, 5640), found.port);
+    try testing.expectEqual([4]u8{ 192, 0, 2, 20 }, found.address);
+
+    // a question for the service: the deck answers
+    var q: [128]u8 = undefined;
+    var asking: mdns.Writer(8) = try .init(&q, 0, 0);
+    try asking.question(.{ .name = service, .type = .ptr });
+    try toGroup(desktop, asking.finish());
+    _ = try awaitAnnouncement(desktop);
+}

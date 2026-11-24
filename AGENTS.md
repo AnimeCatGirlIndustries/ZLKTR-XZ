@@ -111,6 +111,7 @@ narrowed to its area and its case.
 | `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`, `tests/machine/drive/` is `drive`, `tests/machine/measure/` and `tests/machine/deck/` are `deck`, `tests/machine/display/` is `display`) |
 | `tools/emu_test.zig`, `tools/initramfs.zig`, `tests/emulator/`, `zbuild/`, `build.zig`, `kernel.lock` | all |
 | `vendor/minimp3/` | `deck`, `drive`: the MP3 decoder, compiled into the deck's library; and `codec-encoded` |
+| `tools/mdns_vectors.py` | none: run by hand (`uv run tools/mdns_vectors.py src/deck/net/testdata/mdns.txt`) to make the mDNS codec's vectors with python-zeroconf; the vectors are read by `src/deck/net/`'s pure tests |
 | `tests/encoded/`, `tools/tones.zig`, `tools/tone_wav.zig` | none on the emulator: the decoders against the reference encoders' files, run by `zig build test` alone (`codec-encoded`, zbuild/encoded.zig) |
 
 `kernel.lock` moves only to a key the kernel's session has handed over by its own message
