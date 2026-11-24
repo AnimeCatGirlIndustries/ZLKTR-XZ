@@ -3,7 +3,8 @@
 A proposal, for Colin to read before any more of the wheel's code, by the deck thread's
 session with the controls' session, 2026-11-24. Once read and answered it becomes the
 spec (`spec/deck.md` for the deck's half, the controls' spec for theirs) and this note is
-removed. Ids are its own: `MQ` a question for Colin, each with a proposal.
+removed. Ids are its own: `MQ` a question for Colin, each with a proposal, all of them
+at [the end](#asked-of-colin-in-the-order-to-answer-them).
 
 Colin, 2026-11-24, of where CDJ had gone: "I don't think I'm explaining the cdj it's temp +
 bend. it's like speeding up and having the tempo pick up to it. let's make sure we have
@@ -101,26 +102,12 @@ tempo's in the end.
 | TEMPO RESET | the adjustment and the bend are 0: the speed is the slider's tempo |
 
 Example, with the tempo picking up over 1 s (MQ1): the slider at 0, the top turned a quarter
-turn clockwise (1,750 counts) in 0.25 s. The bend rises to about +1.1% under the hand (a
-little of it has already moved into the tempo), and the speed with it: the deck speeds up.
-Let go, the speed stays at +1.25% while the tempo shown climbs to meet it: +0.8% after 1 s,
+turn clockwise (1,750 counts) in 0.25 s. The speed rises to +1.25% under the hand: the deck
+speeds up. Of that, the bend is about +1.1% and the tempo already +0.14%, picked up while
+the hand turned. Let go, the speed stays at +1.25% while the tempo shown climbs to meet it: +0.8% after 1 s,
 +1.1% after 2 s, +1.2% after 3 s, the bend going as it climbs. A second quarter turn, later,
 adds as much again: +2.5%. The slider moved to +2% then plays at +4.5%. TEMPO RESET: +2%,
 the slider's.
-
-### Asked of Colin
-
-| | Question | Proposed |
-|---|---|---|
-| MQ1 | How fast the tempo picks up to the bend | a share each block that moves it in about a second (it is 63% there after 1 s, 95% after 3 s), a number of config to tune by ear |
-| MQ2 | Whether the bend goes as the tempo arrives, the speed held; or the speed returns as a nudge's does, the tempo moving only part way | the bend goes into the tempo, the speed held: what the hand made stays, as "holds until reset" says |
-| MQ3 | What letting go does | nothing of its own: the tempo goes on picking up; a touch again adds to what is left of the bend |
-| MQ4 | How much a turn adds | 5% a turn, a number of config to tune by ear; the adjustment held to the tempo's limit, ±100% with the slider |
-| MQ5 | TEMPO RESET's change of speed: at once, or over the start time | over the start time when one is set, at once when it is 0, as every change of the tempo is today (below) |
-| MQ6 | Where the bend and the adjustment are held | in the deck, beside the slider's tempo: the bend changes the speed block by block, and the tempo picking up must stay in step with it so the speed does not jump, which one thread does with no messages between two. The deck's report says the tempo with its adjustment, so the screen and the jog show it climbing. The controls send the slider's tempo as now and TEMPO RESET as a press |
-| MQ7 | A stopped deck's top turned in CDJ mode | nothing heard: the bend is of the motor's speed, and a stopped motor has none; the bend is still built and picked up |
-| MQ12 | Whether the bend is the counts turned, summed, or the platter's speed while it turns (a bend that is there only while the top moves, the tempo picking up to it meanwhile) | the counts summed: "cumulative ... progressively faster or slower" and "holds until reset" |
-| MQ13 | Whether a move of the slider keeps the difference CDJ made, or the slider's tempo takes over and the adjustment is gone | kept: the slider moves its own share and the adjustment stays on top, until TEMPO RESET |
 
 ## Scrub (SHIFT and the wheel, either mode)
 
@@ -132,15 +119,11 @@ Built.
 | The speed, block to block | unchanged: a playing deck plays on from where each jump left it, a stopped one stays stopped |
 | The tempo | untouched |
 | Held, and what clears it | nothing: each reply with a moved count jumps the position by its counts, held to the track's first frame and to just past its last |
-| A cut | each jump, counted ("jumps" in the counts line) |
+| A cut | each jump, counted ("jumps" in the counts line); what is heard is MQ8 |
 | TEMPO RESET | the tempo's adjustment cleared, as anywhere |
 
 Example: a tenth of a turn (700 counts) moves the position 3 s; at a reply every 2 ms of 2
 counts, that is a jump of 8.6 ms of the track every 2 ms while it turns, each one a cut.
-
-| | Question | Proposed |
-|---|---|---|
-| MQ8 | What is heard while scrubbing: the jumps, each a cut, or silence until the hand stops | the jumps, as built, decided by ear on the unit (cuts stay exact, counted) |
 
 ## Brake (PLAY pressed on a playing deck)
 
@@ -174,11 +157,6 @@ Built.
 Example: a start of 500 ms: the speed rises from 0 to 1.0 in 172 blocks; at a tempo of +8%,
 to 1.08 in 540 ms.
 
-| | Question | Proposed |
-|---|---|---|
-| MQ9 | A change of the tempo while playing, the slider's or TEMPO RESET's, goes to its new speed at the start's rate when a start time is set (as built), or always at once | as built: with a start time it glides, with none it is exact |
-| MQ10 | The beat fractions (1/4, 1/2) and lock | with the grid, as Colin said; until then milliseconds |
-
 ## TEMPO RESET in each mode
 
 | Mode | What it does |
@@ -190,6 +168,23 @@ to 1.08 in 540 ms.
 | Scrub | nothing else |
 | Brake, start | the speed they go to, or come from, is the slider's tempo |
 
-| | Question | Proposed |
-|---|---|---|
-| MQ11 | Whether TEMPO RESET also sets aside the slider's own tempo (a deck at 0% until the slider is moved), or clears only CDJ's adjustment | only CDJ's adjustment, as "tempo reset then clears it" says; the slider's tempo is where the slider is |
+## Asked of Colin, in the order to answer them
+
+CDJ's first, as they decide what is built; then those that confirm what is built. Each is a
+choice, the proposal first.
+
+| | Question | Proposed | Or |
+|---|---|---|---|
+| MQ12 | CDJ's bend: the counts turned, summed, or the platter's speed while it turns | the counts summed ("cumulative", "holds until reset") | a bend only while the top moves, the tempo picking up to it meanwhile |
+| MQ2 | As the tempo picks up, the bend goes into it and the speed holds; or the speed falls back as a nudge's does | the bend goes into the tempo, the speed held | the speed falls back, the tempo moving part way |
+| MQ1 | How fast the tempo picks up to the bend | most of the way in about a second (63% in 1 s, 95% in 3 s), tuned by ear | another time; or at once, the tempo the bend |
+| MQ3 | What letting go of the top does in CDJ | nothing of its own: the tempo goes on picking up | the pick-up waits for the hand to let go |
+| MQ4 | How much a turn of the top adds | 5% a turn, tuned by ear | another rate |
+| MQ13 | A move of the slider after CDJ has moved the tempo | keeps CDJ's difference on top, until TEMPO RESET | the slider takes over and the difference is gone |
+| MQ11 | What TEMPO RESET clears | CDJ's difference only: the slider's tempo is where the slider is | the slider's too: 0% until the slider is moved |
+| MQ5 | TEMPO RESET's change of speed | over the start time when one is set, at once when it is 0 | always at once |
+| MQ6 | Where CDJ's bend and the tempo's adjustment are held | in the deck, beside the slider's tempo, so the speed never jumps between two threads; the controls send TEMPO RESET as a press | in the controls, summed into the tempo they send |
+| MQ7 | CDJ's top turned on a stopped deck | nothing heard; the bend is still built | it moves the stopped deck, as a search |
+| MQ9 | A change of the tempo while playing (the slider's) | over the start time when one is set, at once when it is 0 (as built) | always at once |
+| MQ8 | What is heard while scrubbing | each jump, an exact cut, decided by ear (as built) | silence until the hand stops |
+| MQ10 | The brake's and start's beat fractions and lock | with the grid; milliseconds until then | |
