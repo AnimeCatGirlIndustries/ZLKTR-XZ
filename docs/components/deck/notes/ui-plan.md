@@ -572,7 +572,10 @@ The touch input is `touch: ?links.touch.Point`, null when let go, a touch-down o
 its action. `links.touch.Point` is a pixel of the panel from its top left, and the screen is
 drawn in the panel's pixels, so a target's rectangle is the same numbers the scene draws.
 The table is `src/deck/scene/targets.zig`: each deck's targets as rectangles and what each
-does, pure data importing only config, so `control` depends on it and not on the scene.
+does, pure data importing only config, so `control` depends on it and not on the scene. The
+size above is one function beside it: the step calls it for whether the targets are live,
+the scene for the box, eased on the scene's side alone. The controls session's side is
+[jog-plan.md](jog-plan.md), "The brake and start overlay: the seam with the screen".
 
 ### The steps
 
@@ -593,7 +596,7 @@ does, pure data importing only config, so `control` depends on it and not on the
 | OQ2 | How long the panel stays after the last change, and how long a pop takes | 3 s; about 150 ms |
 | OQ3 | Whether the lock holds over a load (a new track keeps the brake and start it had) | yes: the settings are the deck's, not the track's |
 | OQ4 | Whether a turn while locked shows the overlay | yes, darkened, so the hand sees why nothing moved |
-| OQ5 | The knob is absolute: after an unlock, or after SHIFT, the next turn takes the knob's place, a jump from the value held. Whether it should instead pick up only once it passes the held value | the controls session's to propose; the screen draws whichever |
+| OQ5 | The knob is absolute: after an unlock, or after SHIFT, the next turn takes the knob's place, a jump from the value held. Whether it should instead pick up only once it passes the held value | pick-up (the controls session's JQ5): the setting moves only once the knob reaches the held value, and the panel shows the knob's place until then, a field the view gains if Colin agrees |
 
 ## Colin's answers
 
