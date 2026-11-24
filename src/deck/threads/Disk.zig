@@ -353,10 +353,10 @@ fn apply(self: *Disk, all: *Files, socket: Socket, effects: volume.Effects) !voi
     if (self.said[s] == std.meta.activeTag(state.*)) return;
     self.said[s] = std.meta.activeTag(state.*);
     switch (state.*) {
-        .present => |device| log.info("socket {d}: {s} is present", .{ @as(u8, s) + 1, device.slice() }),
-        .refused => |refused| log.info("socket {d}: {s} is not a drive ({t})", .{ @as(u8, s) + 1, refused.name.slice(), refused.why }),
-        .stuck => |device| log.err("socket {d}: {s} would not unmount", .{ @as(u8, s) + 1, device.slice() }),
-        .ejected => |device| log.info("socket {d}: {s} is let go and may be pulled", .{ @as(u8, s) + 1, device.slice() }),
+        .present => |device| log.info("USB {d}: {s} is present", .{ socket.label(), device.slice() }),
+        .refused => |refused| log.info("USB {d}: {s} is not a drive ({t})", .{ socket.label(), refused.name.slice(), refused.why }),
+        .stuck => |device| log.err("USB {d}: {s} would not unmount", .{ socket.label(), device.slice() }),
+        .ejected => |device| log.info("USB {d}: {s} is let go and may be pulled", .{ socket.label(), device.slice() }),
         .absent, .checking, .mounting, .leaving => {},
     }
 }

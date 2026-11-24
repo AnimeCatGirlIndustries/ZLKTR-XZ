@@ -123,7 +123,7 @@ var written: [300_000]u8 = undefined;
 var read_back: [300_000]u8 = undefined;
 
 test "a stick in a socket: found at high speed, mounted, a file written whole; pulled and plugged again, the file read back from the stick" {
-    const socket: Socket = .port_1;
+    const socket: Socket = .usb_1;
     const events = try os.uevent.open();
     defer os.sys.close(events);
     pattern(&written);
@@ -168,7 +168,7 @@ test "a stick in a socket: found at high speed, mounted, a file written whole; p
 
 test "a stick pulled under a file held open: what is asked of the file then fails at once, the file is still closed, and the drive is let go" {
     // the other socket
-    const socket: Socket = .port_2;
+    const socket: Socket = .usb_2;
     const events = try os.uevent.open();
     defer os.sys.close(events);
     pattern(written[0..200_000]);

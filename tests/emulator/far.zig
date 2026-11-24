@@ -35,9 +35,10 @@ pub fn touchUp() void {
     say("touch up", .{});
 }
 
-/// The hub's port a socket is on, as the runner's lines name it: 1 or 2.
+/// The hub's port a socket is on, as the runner's lines name it: 1 or 2. The panel's USB 1
+/// is the hub's port 2 (`board.usb`).
 fn port(socket: board.usb.Socket) u8 {
-    return @as(u8, @backingInt(socket)) + 1;
+    return socket.hubPort();
 }
 
 /// The start's stick is plugged into a socket: an exFAT volume behind a partition table,

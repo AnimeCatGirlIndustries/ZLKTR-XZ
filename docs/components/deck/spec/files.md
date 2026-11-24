@@ -149,7 +149,7 @@ another, and the asker's ring wakes on a counter (`answered`).
 | Asked | Does | Answers |
 |---|---|---|
 | `sweep` | unmounts whatever is mounted under the sticks' directory (`board.usb.sticks_dir`): a program that ended without its stop left it | `swept`: how many were unmounted, how many would not be |
-| `mount { socket, name }` | makes the socket's directory (`/run/stick/1`, `/run/stick/2`), mounts the block device there as exFAT with `nosuid`, `nodev`, `noexec`, `noatime`, and opens its root | `mounted`: the root's descriptor, the asker's to give to `files` and to close; none when it was not mounted |
+| `mount { socket, name }` | makes the socket's directory (`/run/stick/1` for the panel's USB 1, the hub's port 2; `/run/stick/2` for USB 2), mounts the block device there as exFAT with `nosuid`, `nodev`, `noexec`, `noatime`, and opens its root | `mounted`: the root's descriptor, the asker's to give to `files` and to close; none when it was not mounted |
 | `unmount socket` | unmounts it, asked again every `config.disk.unmount_again_ms` while the kernel answers busy, for `config.disk.unmount_within_ms` at the most. Nothing mounted there is the same end | `unmounted`: made, or refused to the end of its tries |
 | `first socket` | reads every entry of the drive's root directory and keeps the file whose name is the least, by the names' bytes, of those after the name the asker left in the socket's `Names.after` (empty: the first of all). A directory is not a file | `found`: the name's length, the name in the socket's `Names.found`; 0 when there is none, or the directory cannot be read |
 
@@ -222,7 +222,7 @@ thread alone pushes to, the thread's wake after it:
 
 | Request | Asks |
 |---|---|
-| `load { deck, request }` | a track loaded into the deck's lane; `request` is the asker's number and comes back in the lane's state. Until there is a browser the track is the first file in the drive's root directory, in the order of the names' bytes, that the loader takes; with a drive in each socket, the lower socket's. A lane that holds a track lets it go first |
+| `load { deck, request }` | a track loaded into the deck's lane; `request` is the asker's number and comes back in the lane's state. Until there is a browser the track is the first file in the drive's root directory, in the order of the names' bytes, that the loader takes; with a drive in each socket, USB 1's. A lane that holds a track lets it go first |
 | `unload { deck }` | the lane lets its track go |
 
 The disk thread loads nothing unasked.

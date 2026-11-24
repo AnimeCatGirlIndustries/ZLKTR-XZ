@@ -157,8 +157,8 @@ const idle_ns = 200 * std.time.ns_per_ms;
 /// Where a socket's drive is mounted.
 pub fn dirOf(socket: Socket) [:0]const u8 {
     return switch (socket) {
-        .port_1 => board.usb.sticks_dir ++ "1",
-        .port_2 => board.usb.sticks_dir ++ "2",
+        .usb_1 => board.usb.sticks_dir ++ "1",
+        .usb_2 => board.usb.sticks_dir ++ "2",
     };
 }
 
@@ -265,7 +265,7 @@ fn sweep() Answer {
 const testing = std.testing;
 
 test "a socket's drive is mounted in a directory of its own under the sticks' directory" {
-    try testing.expectEqualStrings("/run/stick/1", dirOf(.port_1));
-    try testing.expectEqualStrings("/run/stick/2", dirOf(.port_2));
-    try testing.expect(std.mem.startsWith(u8, dirOf(.port_2), board.usb.sticks_dir));
+    try testing.expectEqualStrings("/run/stick/1", dirOf(.usb_1));
+    try testing.expectEqualStrings("/run/stick/2", dirOf(.usb_2));
+    try testing.expect(std.mem.startsWith(u8, dirOf(.usb_2), board.usb.sticks_dir));
 }
