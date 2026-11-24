@@ -276,12 +276,12 @@ test "a file at 48,000 Hz is converted as it is loaded: its length is in the are
     try testing.expectEqual(@as(u32, 4), nothing.request);
     try testing.expectEqual(deck.core.Refusal.unknown_item, nothing.why);
 
-    // one file that is not a WAV: nothing is loaded, and why is said
+    // one file that is no container the loader takes: nothing is loaded, and why is said
     try putFile("/run/stick/2/readme.txt", "no audio here");
     try ask(shared, .{ .load = .{ .deck = .right, .request = 5 } });
     const refused = (try awaitLane(shared, right, .refused, 5)).refused;
     try testing.expectEqual(@as(u32, 5), refused.request);
-    try testing.expectEqual(deck.core.Refusal.not_wav, refused.why);
+    try testing.expectEqual(deck.core.Refusal.unknown_format, refused.why);
 
     // a second of the tone at 48,000 Hz: 44,100 of the arena's frames
     try putFile("/run/stick/2/b at 48.wav", makeWav(&file_bytes, 48_000, 48_000));

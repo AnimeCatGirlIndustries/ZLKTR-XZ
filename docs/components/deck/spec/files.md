@@ -412,7 +412,7 @@ a deck reads it (`arena.read.run`) is the file's frames, sample for sample; the 
 fills to its last column, of that load, with the tone's peaks at its first and middle
 columns; the track's last frame is resident; unloaded, the lane is empty and its handle
 reads nothing. On the other socket: a root that holds only a directory refuses with
-`unknown_item`; a drive whose one file is not a WAV refuses with `not_wav`; a second of the tone at 48,000 Hz loads as 44,100 frames, resident and at the
+`unknown_item`; a drive whose one file is no container taken (a text file) refuses with `unknown_format`; a second of the tone at 48,000 Hz loads as 44,100 frames, resident and at the
 tone's level; the stick pulled with no word, the lane says `gone` and what is resident
 still reads. And the order whatever the playhead: an eight-second WAV loaded from the
 stick slowed to 200,000 bytes a second, read from the stick and not from the kernel's
