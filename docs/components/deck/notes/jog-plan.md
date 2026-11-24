@@ -123,7 +123,7 @@ software's start and a track loaded, on the jog links: the next trip's stock cap
 | | Step | Shows it works | Needs |
 |---|---|---|---|
 | J1 | This note; the seam agreed with the deck thread's session in both plans | their word | |
-| J2 | `links/jog.zig`: a jog's reply as a place, a direction, a touch and a period, pure; the rows for SHIFT, JOG MODE, VINYL SPEED ADJUST, TEMPO RESET and the jog's touch | pure tests, bytes made in the test | |
+| J2 | The rows of the control map for the jog's CUE, direction, touch and place, and for SHIFT, JOG MODE, VINYL SPEED ADJUST and TEMPO RESET, as known bytes: the one decoder reads a jog's reply as it reads every other, and a row gets its control in the change that binds it (J3) | pure tests, bytes made in the test | **built** |
 | J3 | The step: the jog mode, SHIFT and its cool-down, the meanings, brake and start; the thread sending `jog` and `vinyl` | pure tests; a far case turning a jog at the far end and a `jog` on the deck's ring | the deck thread's `engine.Command` cases |
 | J4 | The deck's half | its own | the deck thread's session |
 | J5 | At the unit: the counts a turn measured; scratch, spins, slow moves, nudge, CDJ, scrub, brake and start heard and tuned | Colin's ear | J3, J4; a trip |
