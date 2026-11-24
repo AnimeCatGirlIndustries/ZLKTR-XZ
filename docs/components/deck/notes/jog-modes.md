@@ -1,11 +1,10 @@
-# The jog's modes: a spec of each, proposed
+# The jog's modes: a spec of each, answered
 
-A proposal, for Colin to read before any more of the wheel's code, by the deck thread's
-session (what the deck does) with the controls' session (what the surface sends, and its
-state), 2026-11-24. Once read and answered it becomes the
-spec (`spec/deck.md` for the deck's half, the controls' spec for theirs) and this note is
-removed. Ids are its own: `MQ` a question for Colin, each with a proposal, all of them
-at [the end](#asked-of-colin-in-the-order-to-answer-them).
+By the deck thread's session (what the deck does) with the controls' session (what the
+surface sends, and its state), 2026-11-24, and answered by Colin the same day (his choices
+and words [at the end](#decided-by-colin-2026-11-24)), but for the questions still open
+there (`LQ`). Once those are answered it becomes the spec (`spec/deck.md` for the deck's
+half, the controls' spec for theirs) and this note is removed.
 
 Colin, 2026-11-24, of where CDJ had gone: "I don't think I'm explaining the cdj it's temp +
 bend. it's like speeding up and having the tempo pick up to it. let's make sure we have
@@ -14,9 +13,9 @@ internally these are three distinct states. cdj mode is cumulative, in that it g
 progressively faster or slower. nudge is within a few percent. Scrub over rides, but touch
 is preserved." His other answers are in [the jog's plan](jog-plan.md).
 
-What is built, on the held branch `deck-wheel`: hold, nudge, scrub, the brake and the start,
-each as its section says ("Built"). CDJ is not built: the branch's first CDJ (a bend held
-until a reset) and its second (a tempo the controls summed) are both not what Colin means.
+What is built, on the branch `deck-wheel`: hold, nudge, scrub, the brake and the start, each
+as its section says ("Built"), and every change of the tempo at once. CDJ's turn, the tempo
+lock and TEMPO RESET are the controls' (`jog-step`, to be reworked to this).
 
 ## The numbers the examples use
 
@@ -27,7 +26,7 @@ until a reset) and its second (a tempo the controls summed) are both not what Co
 | A turn held | 79,380 frames, 1.8 s of the track | Colin: 33 1/3 rpm, "a setting, but 33.3 for now" |
 | Nudge | 250,000 ppm for a turn a second, at most 40,000 (4%), read over 8 blocks (23 ms) | first values; the 4% from "within a few percent" |
 | Scrub | 30 s of the track a turn: 189 frames, 4.3 ms, a count | a first value |
-| CDJ's bend | 50,000 ppm (5%) a turn: 7 ppm a count | a first value |
+| CDJ's turn | 50,000 ppm (5%) of the tempo a turn: 7 ppm a count | a first value (MQ4) |
 | Brake and start | 0 to 5,000 ms each | Colin: "0-5" |
 
 A speed below is the track's own times so much: 1.0 is as recorded, +2.5% is 1.025.
@@ -38,7 +37,7 @@ The controls decide it from the surface and send it with each count (`jog { coun
 
 | The surface | VINYL | CDJ |
 |---|---|---|
-| The top touched, turned or not | hold | CDJ |
+| The top touched, turned or not | hold | CDJ: the tempo locked, and turned it moves the tempo |
 | The top not touched, the rim turned | nudge | nudge |
 | SHIFT held, the wheel turned (or in SHIFT's 0.5 s cool-down) | scrub | scrub |
 | Nothing | free: the count noted | free |
@@ -55,6 +54,8 @@ The surface's state, each deck's, written by the controls' step alone:
 | SHIFT | up, down, or cooling until 0.5 s after it was let go; down and cooling are both held, for the wheel and for the knob |
 | The touch | the top touched or not |
 | The last `jog` sent | its count and meaning: what the still wheel's meaning is compared with |
+| The tempo | the deck's one tempo, the last sent: the controls are its one writer |
+| The tempo lock | on or off: on, the slider moves nothing ([below](#the-tempo-its-lock-and-tempo-reset)) |
 | The brake and start | as the overlay has them: its lock, its presets and the knob's catch-up are the jog plan's "The brake and start overlay" (the controls' session's) |
 
 ### What the surface sends, in every mode
@@ -64,7 +65,8 @@ The surface's state, each deck's, written by the controls' step alone:
 - A change of what the still wheel means, at once at the last count though the count did
   not move: the top touched or let go, JOG MODE pressed with the top held, a scrub's end.
 - A link's first reply, or the first after lost replies, as what the still wheel means at
-  that count: `free`, or `hold` or CDJ with a hand already on the top.
+  that count: `free`, or `hold` with a hand already on the top (CDJ's top is `free` to the
+  deck).
 - Nothing while the count and the meaning stand. The board replies only on a change, at
   least 1 ms apart: about 1.9 ms a count turned slowly, 13 to 90 ms rocked a count at a
   time. A count missed is carried by the next, since the deck takes differences.
@@ -84,7 +86,7 @@ Built.
 | The tempo | untouched, and not heard while held |
 | Held, and what clears it | the place: where the hold began plus every count since, summed whole, so a late or lost reply loses nothing and nothing drifts. Let go, the motor takes the hand's speed and goes from it to what the deck wants: on a playing deck the tempo's speed, over the start time; on a stopped deck nothing, over the brake time, so with a brake of 0 the record stays where the hand left it (at once when the time is 0) |
 | A cut | none: every block's speed runs in a line from the last one's. Run back off the track's start, the deck rests on its first frame, its transport kept |
-| TEMPO RESET | clears the tempo's adjustment (CDJ's, below); heard only once let go |
+| TEMPO RESET | as anywhere ([below](#the-tempo-its-lock-and-tempo-reset)); a new tempo is heard once let go |
 
 Example: the top held, then moved a quarter turn forward (1,750 counts) in 0.5 s: 0.45 s of
 the track in 0.5 s, a speed of 0.90. Held still: within 5 blocks (15 ms) the deck is within
@@ -106,7 +108,7 @@ Built.
 | The tempo | untouched |
 | Held, and what clears it | nothing is held: the bend goes once the rim's last count is 8 blocks old (23 ms) |
 | A cut | none: a block's speed slides while the bend moves |
-| TEMPO RESET | the tempo's adjustment cleared; the nudge goes on on top of what is left |
+| TEMPO RESET | as anywhere; the nudge goes on, on top of the tempo |
 
 Example: at a tempo of 0, the rim turned a tenth of a turn a second (700 counts a second,
 about 2 a block): a speed of 1.025 for as long as it turns, back to 1.0 within 23 ms of its
@@ -114,29 +116,26 @@ stopping. Turned at a fifth of a turn a second it asks for 5% and gets 4%: 1.04.
 
 ## CDJ (the top touched, CDJ mode)
 
-Not built. Colin's words are the requirement: "temp + bend ... like speeding up and having the
-tempo pick up to it", "cumulative, in that it gets progressively faster or slower", the bend
-"holds until reset", and "tempo reset then clears it". What follows reads them as a bend the
-hand builds, which the tempo then moves to meet, so the speed the hand made stays and is the
-tempo's in the end.
+The controls'. The deck holds nothing of it: to the deck the top is `free`, and what it
+does is a tempo like any other. Colin: "temp + bend", the bend going into the tempo at
+once, the speed held; "cumulative, in that it gets progressively faster or slower"; "tempo
+lock should engage when a hand touches the top".
 
 | | |
 |---|---|
-| The hand | turns the top: each count adds to the bend, 7 ppm a count, clockwise faster |
-| The surface sends | under MQ6: the top touched, `jog { last count, cdj }`; each count after, `cdj`; let go, `free`; JOG MODE pressed with the top held, the other mode's meaning at once. TEMPO RESET pressed, `press tempo_reset`; the slider's tempo alone, as now |
-| The speed, block to block | the slider's tempo, the tempo's adjustment and the bend, summed: `slider + adjustment + bend`. While the hand turns, the speed changes as the bend does, sliding across each block |
-| The tempo | picks up to the bend: each block a share of the bend moves into the adjustment, so the adjustment rises as the bend falls and the speed does not move while it does (MQ1, MQ2) |
-| Held, and what clears it | the adjustment, until TEMPO RESET. Not a load, not a touch, not the slider (the slider moves its own share, and the adjustment stays on top of it: MQ13) |
-| A cut | none from the hand. TEMPO RESET is a change of speed: MQ5 |
-| TEMPO RESET | the adjustment and the bend are 0: the speed is the slider's tempo |
+| The hand | touches the top, which locks the tempo; turns it, and each count moves the tempo 7 ppm, clockwise faster |
+| The surface sends | the top touched: `jog { last count, free }`, and the lock is on in the controls; each count after, `free` to the deck, and the tempo moved by its counts sent as `tempo`, held to the tempo's limit; let go, nothing of its own (the lock stays on) |
+| The speed, block to block | the tempo's, from the block after each `tempo`: an exact step each time, of 14 ppm at 2 counts a reply |
+| The tempo | moved by the counts, summed, at once: it is the bend |
+| Held, and what clears it | the tempo, as any tempo is; the lock, until TEMPO RESET is pressed (below) |
+| A cut | none: a change of the tempo is an exact step, too small to hear count by count |
+| TEMPO RESET | releases the lock (below) |
 
-Example, with the tempo picking up over 1 s (MQ1): the slider at 0, the top turned a quarter
-turn clockwise (1,750 counts) in 0.25 s. The speed rises to +1.25% under the hand: the deck
-speeds up. Of that, the bend is about +1.1% and the tempo already +0.14%, picked up while
-the hand turned. Let go, the speed stays at +1.25% while the tempo shown climbs to meet it: +0.8% after 1 s,
-+1.1% after 2 s, +1.2% after 3 s, the bend going as it climbs. A second quarter turn, later,
-adds as much again: +2.5%. The slider moved to +2% then plays at +4.5%. TEMPO RESET: +2%,
-the slider's.
+Example: the slider at +2%, the top touched: the lock is on. A quarter turn clockwise (1,750
+counts) in 0.25 s: the tempo goes from +2% to +3.25% as the top turns, in steps of a reply,
+and the deck's speed with it. Let go: +3.25%, the lock still on. The slider moved to +5%:
+nothing, the slider is inactive. TEMPO RESET: the lock is off, the tempo still +3.25%, and
+the slider takes it again once it reaches +3.25% (LQ2). TEMPO RESET once more: 0%.
 
 ## Scrub (SHIFT and the wheel, either mode)
 
@@ -150,7 +149,7 @@ Built.
 | The tempo | untouched |
 | Held, and what clears it | nothing: each reply with a moved count jumps the position by its counts, held to the track's first frame and to just past its last |
 | A cut | each jump, counted ("jumps" in the counts line); what is heard is MQ8 |
-| TEMPO RESET | the tempo's adjustment cleared, as anywhere |
+| TEMPO RESET | as anywhere |
 
 Example: a tenth of a turn (700 counts) moves the position 3 s; at a reply every 2 ms of 2
 counts, that is a jump of 8.6 ms of the track every 2 ms while it turns, each one a cut.
@@ -167,7 +166,7 @@ Built.
 | The tempo | untouched |
 | Held, and what clears it | the transport says stopped at once; PLAY again while it falls starts from the speed it has reached |
 | A cut | none with a brake time; with 0, the stop is a cut, counted |
-| TEMPO RESET | moves where a start goes, not a brake |
+| TEMPO RESET | a new tempo moves where a start or a let-go goes; a brake goes to nothing whatever the tempo |
 
 Example: a brake of 1,000 ms at a tempo of 0: the speed falls by 0.0029 a block for 345
 blocks (1.0 s), the track moving 0.5 s while it does. At +8% it takes 1.08 s.
@@ -180,43 +179,60 @@ Built.
 |---|---|
 | The hand | presses PLAY, or lets the platter go on a playing deck; the start's time is VINYL SPEED ADJUST with SHIFT (or in its cool-down), 0 to 5,000 ms, or a preset |
 | The surface sends | as the brake's |
-| The speed, block to block | rises in a straight line from where it is to the tempo's, as fast as a speed of 1.0 rises in the start's time |
+| The speed, block to block | rises in a straight line from where it is to the tempo's, as fast as a speed of 1.0 rises in the start's time; a tempo changed meanwhile is where it goes, and once there a change of the tempo is at once |
 | The tempo | untouched |
 | Held, and what clears it | nothing held; PLAY again while it rises brakes from the speed it reached |
 | A cut | none with a start time; with 0, the start is a cut, counted |
-| TEMPO RESET | the tempo's change while playing goes at the start's rate too (MQ9) |
+| TEMPO RESET | its new tempo is where the start goes |
 
 Example: a start of 500 ms: the speed rises from 0 to 1.0 in 172 blocks; at a tempo of +8%,
 to 1.08 in 540 ms.
 
-## TEMPO RESET in each mode
+## The tempo, its lock and TEMPO RESET
 
-| Mode | What it does |
-|---|---|
-| Any | the tempo's adjustment and CDJ's bend are 0; the slider's tempo stays (MQ11) |
-| Hold | heard once let go |
-| Nudge | the nudge goes on, on top of the slider's tempo |
-| CDJ | the bend and the adjustment are 0 |
-| Scrub | nothing else |
-| Brake, start | the speed they go to, or come from, is the slider's tempo |
+One tempo a deck, `Deck.tempo`, in the deck's report: the controls are its one writer,
+through `tempo`, and the deck takes every change at once (Colin: "this all should be
+working on the deck's tempo value, not cdj mode value or something"; "Always at once").
 
-## Asked of Colin, in the order to answer them
+| Event | Unlocked | Locked |
+|---|---|---|
+| The slider moved | the tempo is the slider's | nothing |
+| CDJ's top touched | the lock is on | |
+| CDJ's top turned | | the tempo moved by its counts |
+| TEMPO RESET pressed | the tempo is 0 (the slider after it: LQ4) | the lock is off; the tempo stays (the slider after it: LQ2) |
+| SHIFT and TEMPO RESET | the lock is on | the lock is off, as a press alone |
+| The top let go | nothing | nothing: the lock stays ("inactive until disabled") |
+| A load | nothing | nothing (LQ3) |
 
-CDJ's first, as they decide what is built; then those that confirm what is built. Each is a
-choice, the proposal first.
+Colin: "the tempo reset is just the tempo lock toggle, normally tempo reset sets to zero,
+shift + reset locks tempo, one click disables"; "tempo lock should engage when a hand
+touches the top, the slider would be inactive until disabled".
+
+At the deck, in every mode: a playing deck whose motor is at the tempo's speed is at the new
+one from the next block, an exact step; a start, a brake or a platter let go goes on at its
+own rate, to the new tempo or to nothing. A held platter, a nudge's bend and a scrub's jumps
+are as their sections say, on top of whatever the tempo is.
+
+## Decided by Colin, 2026-11-24
+
+| | Question | His answer |
+|---|---|---|
+| MQ12 | CDJ's bend: the counts summed, or the platter's speed | the counts summed |
+| MQ2 | The bend goes into the tempo, the speed held; or falls back | the bend goes into the tempo, the speed held |
+| MQ1 | How fast the tempo picks up to the bend | at once: the tempo is the bend |
+| MQ3 | What letting go of the top does | nothing of its own |
+| MQ13 | A move of the slider after CDJ moved the tempo | "tempo lock should engage when a hand touches the top, the slider would be inactive until disabled" |
+| MQ11 | What TEMPO RESET clears | "the tempo reset is just the tempo lock toggle, normally tempo reset sets to zero, shift + reset locks tempo, one click disables. this all should be working on the deck's tempo value, not cdj mode value or something." |
+| MQ5, MQ9 | A change of the tempo while playing, TEMPO RESET's or the slider's | "Always at once." |
+| MQ6 | Where CDJ is held | falls out: the tempo is one value, the deck's; the controls write it, with the lock, since the lock says which control may (both sessions, 2026-11-24) |
+| MQ4, MQ7, MQ8, MQ10 | 5% a turn; nothing heard on a stopped deck; a scrub's jumps heard, exact; the beat fractions with the grid | as proposed |
+
+## Still open, for Colin
 
 | | Question | Proposed | Or |
 |---|---|---|---|
-| MQ12 | CDJ's bend: the counts turned, summed, or the platter's speed while it turns | the counts summed ("cumulative", "holds until reset") | a bend only while the top moves, the tempo picking up to it meanwhile |
-| MQ2 | As the tempo picks up, the bend goes into it and the speed holds; or the speed falls back as a nudge's does | the bend goes into the tempo, the speed held | the speed falls back, the tempo moving part way |
-| MQ1 | How fast the tempo picks up to the bend | most of the way in about a second (63% in 1 s, 95% in 3 s), tuned by ear | another time; or at once, the tempo the bend |
-| MQ3 | What letting go of the top does in CDJ | nothing of its own: the tempo goes on picking up | the pick-up waits for the hand to let go |
-| MQ4 | How much a turn of the top adds | 5% a turn, tuned by ear | another rate |
-| MQ13 | A move of the slider after CDJ has moved the tempo | keeps CDJ's difference on top, until TEMPO RESET | the slider takes over and the difference is gone |
-| MQ11 | What TEMPO RESET clears | CDJ's difference only: the slider's tempo is where the slider is | the slider's too: 0% until the slider is moved |
-| MQ5 | TEMPO RESET's change of speed | over the start time when one is set, at once when it is 0 | always at once |
-| MQ6 | Where CDJ's bend and the tempo's adjustment are held | in the deck, beside the slider's tempo, so the speed never jumps between two threads; the controls send TEMPO RESET as a press | in the controls, summed into the tempo they send |
-| MQ7 | CDJ's top turned on a stopped deck | nothing heard; the bend is still built | it moves the stopped deck, as a search |
-| MQ9 | A change of the tempo while playing (the slider's) | over the start time when one is set, at once when it is 0 (as built) | always at once |
-| MQ8 | What is heard while scrubbing | each jump, an exact cut, decided by ear (as built) | silence until the hand stops |
-| MQ10 | The brake's and start's beat fractions and lock | with the grid; milliseconds until then | |
+| LQ1 | Does a touch on the top lock the tempo in VINYL too | CDJ only: in VINYL the touch holds the record | in both modes |
+| LQ2 | After an unlock, the slider standing elsewhere than the tempo | the slider catches up: it moves nothing until it reaches the tempo, as the brake's knob does | the tempo jumps to the slider, at once or at its next move |
+| LQ3 | Do the lock and the tempo hold over a load | yes: the tempo is the deck's, not the track's | a load releases the lock |
+| LQ4 | After TEMPO RESET sets 0, the slider standing elsewhere | the slider catches up from 0, as in LQ2 | it jumps to where it stands at its next move |
+| LQ5 | TEMPO RESET pressed in SHIFT's 0.5 s cool-down: lock or reset | reset: the cool-down is for knobs and the jog ("shift + pot/encoder"); a button needs SHIFT held | lock |
