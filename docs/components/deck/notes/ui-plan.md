@@ -754,6 +754,48 @@ written, and the controls' plans link here.
 | MNQ3 | What "status of networks" covers beyond the Ethernet interface: the link to the development machine, a library's server, the 9P share | Colin | the Ethernet interface now; each later network as its own rows when it exists |
 | MNQ4 | Whether the drive's rows and the network's address are fit to show on the screen (the address is never put in a commit or a message; the screen is neither) | Colin | yes, on the screen only |
 
+## The pairing code
+
+The deck's own 9P server pairs with a desktop by a six-digit code the deck shows and the
+person types at the desktop: the files session's ([peer-plan.md](peer-plan.md), where the
+fields the screen draws from are agreed, "What the screen shows"). Colin's answers, 2026-11-24:
+
+| Asked | Answer |
+|---|---|
+| Which control asks to pair (PQ5) | a PAIR row in the settings menu's SYSTEM tab, touched, its first row |
+| Where the code is drawn (PQ6) | a box centred across both decks under their bands, over the decks and the settings menu; the brake and start panels pop over it, as they do over everything |
+| Whether it has a CANCEL (PQ6) | yes: a touch on CANCEL ends the code at once, and the desktop is told it was refused |
+
+### What it shows
+
+While a code stands: "TYPE THIS CODE ON THE DESKTOP"; the six digits large, each seven
+fills in the way of a seven-segment figure, since the face's 12 by 16 cannot be read across
+a booth and fills need no page of their own; the seconds left, counted from the code's
+deadline at the frame's lit time, so it moves every frame though the network thread
+publishes only on a change; the tries left; and CANCEL. When the code ends, for a few
+seconds (`config.screen.pairing_said_ms`), why: PAIRED, TIMED OUT, TOO MANY TRIES or
+CANCELLED. The PAIR row in SYSTEM says what touching it does, and dim when the deck is not
+serving (a unit with no uid, the emulator's machine).
+
+### Who holds what
+
+| What | Whose |
+|---|---|
+| The code, its deadline, the tries, why it ended, the peer paired: published by the deck-net thread | the files session |
+| The PAIR row's touch and CANCEL's touch, each a request on the deck-net thread's ring | the controls session, with the menu's rules once MENU is charted |
+| The box's place, CANCEL's and the PAIR row's: `targets.pairing`, `targets.pairingHit`, `targets.menuHit` | this plan |
+| The box drawn, the PAIR row drawn | this plan, from what the deck-net thread publishes, handed to the draw thread only when the deck serves |
+
+The order a touch is offered in follows what is drawn on top, written here once: the scene
+draws the decks, then the menu, then the code's box, then the brake and start panels and the
+flank's blocks. So a touch goes first to a whole brake and start panel, then a flank's
+block, then the code's box while it is up, then the menu. The box takes every touch on it
+(`targets.pairingHit`: CANCEL, or the rest of the box, which does nothing), so a finger
+near CANCEL never changes a tab or asks to pair again. The box is up while a code stands and
+for `pairing_said_ms` after one ends (`targets.pairingUp`), from what the deck-net thread
+publishes; the controller holds nothing of the code, and reads the published `Pairing` on
+its tick to route touches by it. CANCEL is live only while a code stands.
+
 ## Colin's answers
 
 Asked 2026-11-22, answered 2026-11-23, each in his words.

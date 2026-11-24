@@ -192,10 +192,11 @@ pub fn rowBox(n: u16) Box {
     };
 }
 
-/// A tab's rows: none yet but INFO's.
+/// A tab's rows: none yet on DECK and MIXER.
 pub fn rows(t: Tab) u16 {
     return switch (t) {
-        .deck, .mixer, .system => 0,
+        .deck, .mixer => 0,
+        .system => std.enums.values(SystemRow).len,
         .info => std.enums.values(InfoRow).len,
     };
 }
@@ -203,6 +204,67 @@ pub fn rows(t: Tab) u16 {
 /// The furthest a tab scrolls: its rows less those that fit, and none for a tab that fits.
 pub fn scrollMost(t: Tab) u16 {
     return rows(t) -| rows_fit;
+}
+
+/// What a touch on the open menu's rows acts on: SYSTEM's PAIR row, the first of its rows.
+pub const MenuPart = enum(u8) { pair };
+
+/// SYSTEM's rows, top to bottom.
+pub const SystemRow = enum(u8) { pair };
+
+/// The menu's row a touch at x, y on the open menu on `t` is on, of those a touch acts on:
+/// none off them. The rows a touch acts on are not scrolled: SYSTEM's fit.
+pub fn menuHit(t: Tab, x: i32, y: i32) ?MenuPart {
+    return switch (t) {
+        .system => if (rowBox(@backingInt(SystemRow.pair)).holds(x, y)) .pair else null,
+        .deck, .mixer, .info => null,
+    };
+}
+
+/// The pairing code's box, while a code stands: centred across both decks under the bands.
+pub const pairing: Box = .{
+    .x = (config.panel.width - screen.pairing_width) / 2,
+    .y = screen.header_height + (config.panel.height - screen.header_height - screen.pairing_height) / 2,
+    .w = screen.pairing_width,
+    .h = screen.pairing_height,
+};
+
+/// What a touch on the code's box acts on: its CANCEL; or the box, which takes a touch that
+/// is not on CANCEL and does nothing with it, so that it never reaches what is beneath.
+pub const PairingPart = enum(u8) { cancel, box };
+
+/// A part's place: CANCEL across the box's middle at its foot, the menu's space below it;
+/// the box, the whole of it.
+pub fn pairingBox(part: PairingPart) Box {
+    return switch (part) {
+        .box => pairing,
+        .cancel => .{
+            .x = pairing.x + (pairing.w - screen.pairing_cancel_width) / 2,
+            .y = pairing.y + @as(i16, @intCast(pairing.h - screen.menu_pad - screen.menu_tab)),
+            .w = screen.pairing_cancel_width,
+            .h = screen.menu_tab,
+        },
+    };
+}
+
+/// The part of the code's box a touch at x, y is on, while the box is up (`pairingUp`): CANCEL,
+/// the rest of the box, or null off it, when the touch goes on to what is beneath.
+pub fn pairingHit(x: i32, y: i32) ?PairingPart {
+    if (pairingBox(.cancel).holds(x, y)) return .cancel;
+    if (pairing.holds(x, y)) return .box;
+    return null;
+}
+
+/// How long the box stays saying why a code ended.
+pub const pairing_said_ns: u64 = config.screen.pairing_said_ms * std.time.ns_per_ms;
+
+/// Whether the code's box is up at `t_ns`: while a code stands, and for `pairing_said_ns`
+/// after one ended at `ended_ns` (null when none has). The scene draws it then, and the
+/// controller gives it the touches on it then; CANCEL is live only while a code stands.
+pub fn pairingUp(standing: bool, ended_ns: ?u64, t_ns: u64) bool {
+    if (standing) return true;
+    const ended = ended_ns orelse return false;
+    return t_ns -% ended < pairing_said_ns;
 }
 
 /// How long the panel stays after its last adjustment, and how long a pop takes.
@@ -393,4 +455,38 @@ test "the rows under the tabs, fifteen at once; INFO's nineteen scroll four, the
     try testing.expectEqual(@as(u16, 19), rows(.info));
     try testing.expectEqual(@as(u16, 4), scrollMost(.info));
     for ([_]Tab{ .deck, .mixer, .system }) |t| try testing.expectEqual(@as(u16, 0), scrollMost(t));
+    try testing.expectEqual(@as(u16, 1), rows(.system));
+}
+
+test "SYSTEM's PAIR row is its first, touched; no other tab's rows act on a touch" {
+    const pair = rowBox(0);
+    try testing.expectEqual(@as(?MenuPart, .pair), menuHit(.system, pair.x, pair.y));
+    try testing.expectEqual(@as(?MenuPart, .pair), menuHit(.system, @as(i32, pair.x) + pair.w - 1, @as(i32, pair.y) + pair.h - 1));
+    try testing.expectEqual(@as(?MenuPart, null), menuHit(.system, pair.x, @as(i32, pair.y) + pair.h));
+    try testing.expectEqual(@as(?MenuPart, null), menuHit(.info, pair.x, pair.y));
+    try testing.expectEqual(@as(?MenuPart, null), menuHit(.deck, pair.x, pair.y));
+}
+
+test "the code's box is centred across both decks under the bands, its CANCEL at its foot" {
+    try testing.expectEqual(Box{ .x = 160, .y = 156, .w = 480, .h = 224 }, pairing);
+    try testing.expectEqual(Box{ .x = 320, .y = 156 + 224 - 8 - 40, .w = 160, .h = 40 }, pairingBox(.cancel));
+    try testing.expectEqual(@as(?PairingPart, .cancel), pairingHit(320, 332));
+    try testing.expectEqual(@as(?PairingPart, .cancel), pairingHit(479, 371));
+    // the rest of the box takes the touch and does nothing; off it, nothing of the box
+    try testing.expectEqual(@as(?PairingPart, .box), pairingHit(319, 340));
+    try testing.expectEqual(@as(?PairingPart, .box), pairingHit(400, 200));
+    try testing.expectEqual(@as(?PairingPart, .box), pairingHit(160, 156));
+    try testing.expectEqual(@as(?PairingPart, null), pairingHit(159, 200));
+    try testing.expectEqual(@as(?PairingPart, null), pairingHit(400, 380));
+}
+
+test "the box is up while a code stands, and for a few seconds after one ends, saying why" {
+    const t: u64 = 100 * std.time.ns_per_s;
+    try testing.expect(pairingUp(true, null, t));
+    try testing.expect(!pairingUp(false, null, t));
+    try testing.expect(pairingUp(false, t, t));
+    try testing.expect(pairingUp(false, t, t + pairing_said_ns - 1));
+    try testing.expect(!pairingUp(false, t, t + pairing_said_ns));
+    // a new code stands whatever ended before it
+    try testing.expect(pairingUp(true, t - 60 * std.time.ns_per_s, t));
 }
