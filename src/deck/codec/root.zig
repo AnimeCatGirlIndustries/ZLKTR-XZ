@@ -6,26 +6,47 @@
 //!   pcm   what every container holds: integer PCM, stereo, 16 or 24 bits; its frames out of its bytes
 //!   wav   a RIFF/WAVE file
 //!   aiff  a FORM/AIFF or AIFF-C file, uncompressed
+//!   flac  a FLAC file: its header, and a frame decoded
 const std = @import("std");
 const core = @import("zlktr_core");
 
 pub const pcm = @import("pcm.zig");
 pub const wav = @import("wav.zig");
 pub const aiff = @import("aiff.zig");
+pub const flac = @import("flac.zig");
 
-pub const Info = pcm.Info;
+/// What a file's header says: its samples as they lie (a WAV's, an AIFF's), where a run of
+/// frames is found by arithmetic; or a FLAC's, which are decoded in order.
+pub const Header = union(enum) {
+    pcm: pcm.Info,
+    flac: flac.Info,
 
-pub const Error = wav.Error || aiff.Error || error{
+    /// Frames of audio, of the file's own rate.
+    pub fn frames(header: Header) u32 {
+        return switch (header) {
+            inline else => |info| info.frames,
+        };
+    }
+
+    pub fn rate(header: Header) u32 {
+        return switch (header) {
+            inline else => |info| info.rate,
+        };
+    }
+};
+
+pub const Error = wav.Error || aiff.Error || flac.Error || error{
     /// None of the containers taken.
     UnknownFormat,
 };
 
 /// Read a file's header through `source`, by the container its first four bytes name.
-pub fn parse(source: anytype) Error!Info {
+pub fn parse(source: anytype) Error!Header {
     var magic: [4]u8 = undefined;
     if (try source.readAt(0, &magic) != magic.len) return error.UnknownFormat;
-    if (std.mem.eql(u8, &magic, "RIFF")) return wav.parse(source);
-    if (std.mem.eql(u8, &magic, "FORM")) return aiff.parse(source);
+    if (std.mem.eql(u8, &magic, "RIFF")) return .{ .pcm = try wav.parse(source) };
+    if (std.mem.eql(u8, &magic, "FORM")) return .{ .pcm = try aiff.parse(source) };
+    if (std.mem.eql(u8, &magic, "fLaC")) return .{ .flac = try flac.parse(source) };
     return error.UnknownFormat;
 }
 
@@ -35,6 +56,8 @@ pub fn refusal(e: Error) core.Refusal {
         error.UnknownFormat => .unknown_format,
         error.NotWav => .not_wav,
         error.NotAiff => .not_aiff,
+        error.NotFlac => .not_flac,
+        error.UnsupportedBlock => .unsupported_block,
         error.Incomplete => .incomplete,
         error.UnsupportedEncoding => .unsupported_encoding,
         error.UnsupportedChannels => .unsupported_channels,
@@ -62,13 +85,16 @@ const Bytes = struct {
 test "a file is read by the container its first four bytes name, and one of none taken is refused" {
     try testing.expectError(error.NotWav, parse(Bytes{ .bytes = "RIFF\x00\x00\x00\x00AVI " }));
     try testing.expectError(error.NotAiff, parse(Bytes{ .bytes = "FORM\x00\x00\x00\x008SVX" }));
-    try testing.expectError(error.UnknownFormat, parse(Bytes{ .bytes = "fLaC\x00\x00\x00\x22" }));
+    try testing.expectError(error.NotFlac, parse(Bytes{ .bytes = "fLaC\x00\x00\x00\x22" }));
+    try testing.expectError(error.UnknownFormat, parse(Bytes{ .bytes = "OggS" }));
     try testing.expectError(error.UnknownFormat, parse(Bytes{ .bytes = "ID3" }));
 }
 
 test "each fault is a refusal of the shared set" {
     try testing.expectEqual(core.Refusal.not_wav, refusal(error.NotWav));
     try testing.expectEqual(core.Refusal.not_aiff, refusal(error.NotAiff));
+    try testing.expectEqual(core.Refusal.not_flac, refusal(error.NotFlac));
+    try testing.expectEqual(core.Refusal.unsupported_block, refusal(error.UnsupportedBlock));
     try testing.expectEqual(core.Refusal.unknown_format, refusal(error.UnknownFormat));
     try testing.expectEqual(core.Refusal.unsupported_rate, refusal(error.UnsupportedRate));
     try testing.expectEqual(core.Refusal.read_failed, refusal(error.ReadFailed));
@@ -78,4 +104,5 @@ test {
     _ = pcm;
     _ = wav;
     _ = aiff;
+    _ = flac;
 }

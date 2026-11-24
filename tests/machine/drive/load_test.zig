@@ -539,7 +539,9 @@ test "the loader's reading (measure load), with the program's own disk thread: a
 /// Thirty-two seconds: 5.6 MB, more than the load window holds, so the bytes a page still
 /// needs are moved to the window's start as the file is read.
 const window_frames = 32 * 44_100;
-var long_file: [44 + window_frames * 4]u8 = undefined;
+/// Room for the tone as a WAV, or as a FLAC of verbatim frames: their headers and checks, a
+/// few kB, beyond the samples.
+var long_file: [64 * 1024 + window_frames * 4]u8 = undefined;
 
 test "a file bigger than the load window is read through it: every page of its track is the file's, at its place" {
     comptime std.debug.assert(long_file.len > deck.config.load.window_bytes);
@@ -635,6 +637,130 @@ test "an AIFF on the stick is loaded as a WAV is: its big-endian frames are the 
     for (0..pages) |page| {
         const first = page * 4096;
         const last = @min(first + 4095, tone_frames - 1);
+        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, @intCast(first), heard[0 .. last - first + 1]));
+        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(first)) * 256)) * deck.arena.sample.scale, heard[0][0]);
+        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, -sampleOf(last)) * 256)) * deck.arena.sample.scale, heard[last - first][1]);
+    }
+
+    try ask(shared, .{ .unload = .{ .deck = .left } });
+    _ = try awaitLane(shared, left, .empty, null);
+    try takeFile(path);
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+}
+
+/// A 16-bit stereo FLAC at 44,100 Hz whose frame i is (sampleOf(i), -sampleOf(i)): the
+/// "fLaC" mark and its stream's facts, then frames of 4,000 samples each channel written
+/// as they are (FLAC's verbatim subframes), each frame with its header's check and its
+/// own. 4,000 and not the page's 4,096, so a page's frames lie across two of the file's and
+/// what was decoded past one page is kept for the next. Written here so the case is about the loader's way through a compressed file, not
+/// about an encoder; the decoder's reading of the reference encoder's output is
+/// `codec-encoded`'s.
+fn makeFlac(buf: []u8, frames: u32) []const u8 {
+    const block = 4000;
+    @memcpy(buf[0..4], "fLaC");
+    // the stream's facts: the last metadata block, 34 bytes
+    buf[4] = 0x80;
+    std.mem.writeInt(u24, buf[5..8], 34, .big);
+    std.mem.writeInt(u16, buf[8..10], block, .big);
+    std.mem.writeInt(u16, buf[10..12], block, .big);
+    std.mem.writeInt(u24, buf[12..15], 0, .big);
+    std.mem.writeInt(u24, buf[15..18], 0, .big);
+    // the rate (20 bits), the channels less one (3), the bits less one (5), the frames (36)
+    std.mem.writeInt(u64, buf[18..26], (@as(u64, 44_100) << 44) | (@as(u64, 1) << 41) | (@as(u64, 15) << 36) | frames, .big);
+    @memset(buf[26..42], 0);
+    var at: usize = 42;
+    var first: u32 = 0;
+    var number: u32 = 0;
+    while (first < frames) : ({
+        first += block;
+        number += 1;
+    }) {
+        const n = @min(block, frames - first);
+        const start = at;
+        // the sync code and a fixed block size; the size given at the header's end (7), the
+        // rate the stream's (0); independent channels (1), 16 bits (4)
+        buf[at] = 0xFF;
+        buf[at + 1] = 0xF8;
+        buf[at + 2] = 0x70;
+        buf[at + 3] = 0x18;
+        at += 4;
+        // the frame's number, as UTF-8 writes a character
+        if (number < 0x80) {
+            buf[at] = @intCast(number);
+            at += 1;
+        } else {
+            buf[at] = @intCast(0xC0 | (number >> 6));
+            buf[at + 1] = @intCast(0x80 | (number & 0x3F));
+            at += 2;
+        }
+        std.mem.writeInt(u16, buf[at..][0..2], @intCast(n - 1), .big);
+        at += 2;
+        buf[at] = crc8(buf[start..at]);
+        at += 1;
+        for (0..2) |ch| {
+            // a verbatim subframe, no wasted bits
+            buf[at] = 0x02;
+            at += 1;
+            for (0..n) |i| {
+                const s = sampleOf(first + i);
+                std.mem.writeInt(i16, buf[at..][0..2], if (ch == 0) s else -s, .big);
+                at += 2;
+            }
+        }
+        std.mem.writeInt(u16, buf[at..][0..2], crc16(buf[start..at]), .big);
+        at += 2;
+    }
+    return buf[0..at];
+}
+
+fn crc8(bytes: []const u8) u8 {
+    var crc: u8 = 0;
+    for (bytes) |b| {
+        crc ^= b;
+        for (0..8) |_| crc = if (crc & 0x80 != 0) (crc << 1) ^ 0x07 else crc << 1;
+    }
+    return crc;
+}
+
+fn crc16(bytes: []const u8) u16 {
+    var crc: u16 = 0;
+    for (bytes) |b| {
+        crc ^= @as(u16, b) << 8;
+        for (0..8) |_| crc = if (crc & 0x8000 != 0) (crc << 1) ^ 0x8005 else crc << 1;
+    }
+    return crc;
+}
+
+test "a FLAC on the stick, bigger than the load window, is decoded as it is read: every page of its track is the file's, at its place" {
+    var running: bench.Running = undefined;
+    try running.begin();
+    defer running.end();
+    const shared = &running.shared;
+    const left = lane.of(.left, 0);
+    const path = "/run/stick/1/a flac tone.flac";
+
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    try clearRoot("/run/stick/1");
+    const flac = makeFlac(&long_file, window_frames);
+    try testing.expect(flac.len > deck.config.load.window_bytes);
+    try putFile(path, flac);
+    try forgetFiles();
+    try ask(shared, .{ .load = .{ .deck = .left, .request = 61 } });
+    const ready = (try awaitLane(shared, left, .ready, 61)).ready;
+    try testing.expectEqual(@as(u32, window_frames), ready.frames);
+    const until = os.sys.monotonicNs() + within_ns;
+    var overview: deck.waveform.Overview = undefined;
+    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
+        if (shared.overview[left].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
+    }
+    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    const pages = (window_frames + 4095) / 4096;
+    for (0..pages) |page| {
+        const first = page * 4096;
+        const last = @min(first + 4095, window_frames - 1);
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, @intCast(first), heard[0 .. last - first + 1]));
         try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(first)) * 256)) * deck.arena.sample.scale, heard[0][0]);
         try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, -sampleOf(last)) * 256)) * deck.arena.sample.scale, heard[last - first][1]);
