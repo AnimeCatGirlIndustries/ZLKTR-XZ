@@ -1,5 +1,8 @@
-//! A TEMPO slider's reading as a deck's tempo: parts a million of the track's own speed, 0
-//! as recorded, which is what a deck is sent (`engine.Command.tempo`).
+//! A deck's tempo as the controller holds it: parts a million of the track's own speed, 0
+//! as recorded, which is what a deck is sent (`engine.Command.tempo`). It is the TEMPO
+//! slider's share and the jog's: CDJ mode's turns adjust the tempo, and TEMPO RESET clears
+//! what they added (Colin, 2026-11-24: "it should cleanly fit into the current abstractions
+//! and simply adjust the tempo. tempo reset then clears it. that's it.").
 //!
 //! Within the hold of the slider's centre the tempo is exactly 0, so the deck's step is
 //! exactly the track's and its block copies frames where it would otherwise filter them.
@@ -24,6 +27,37 @@ comptime {
     // each slider has room either side of its hold: the lines below divide by it
     for (sliders) |s| std.debug.assert(@as(i32, s.bottom) < @as(i32, s.centre) - hold and @as(i32, s.centre) + hold < @as(i32, s.top));
 }
+
+const limit: i64 = config.deck.tempo_limit_ppm;
+const a_turn: i64 = config.control.cdj_ppm_a_turn;
+const counts_a_turn: i64 = config.deck.jog.counts_a_turn;
+
+/// The most counts the jog's share holds either way: what takes it to the deck's limit
+/// alone, so turning back from any point is felt at once.
+const most_turned: i32 = @intCast(@divTrunc(limit * counts_a_turn, a_turn));
+
+/// A deck's tempo: the slider's share and the jog's.
+pub const Tempo = struct {
+    /// What the slider last asked, in parts a million; null until it has been read.
+    slider: ?i32 = null,
+    /// The counts CDJ mode's turns have added since TEMPO RESET, clockwise faster.
+    turned: i32 = 0,
+
+    /// What the deck is sent: the two shares, held to what a deck holds any tempo to. Null
+    /// while neither has given anything.
+    pub fn level(self: Tempo) ?i32 {
+        if (self.slider == null and self.turned == 0) return null;
+        const jog = @divTrunc(@as(i64, self.turned) * a_turn, counts_a_turn);
+        return @intCast(std.math.clamp(@as(i64, self.slider orelse 0) + jog, -limit, limit));
+    }
+
+    /// The tempo with `by` more counts turned in CDJ mode.
+    pub fn turn(self: Tempo, by: i32) Tempo {
+        var next = self;
+        next.turned = std.math.clamp(self.turned + by, -most_turned, most_turned);
+        return next;
+    }
+};
 
 /// The tempo deck `deck`'s slider asks for at `reading`, in parts a million.
 pub fn of(deck: board.Deck, reading: u16) i32 {
@@ -97,4 +131,27 @@ test "each slider is read by its own centre: one reading is not one tempo on bot
     // readings past the hold's edge of the 8,563 to its top stop
     try testing.expectEqual(@as(i32, 0), of(.left, 8130));
     try testing.expectEqual(@as(i32, -4157), of(.right, 8130));
+}
+
+test "a deck's tempo is the slider's share and the jog's, held to the deck's limit; nothing before either has given one" {
+    var t: Tempo = .{};
+    try testing.expectEqual(@as(?i32, null), t.level());
+    t.slider = -12;
+    try testing.expectEqual(@as(?i32, -12), t.level());
+    // a whole turn clockwise adds what a turn adds; back again takes it away
+    t = t.turn(config.deck.jog.counts_a_turn);
+    try testing.expectEqual(@as(?i32, -12 + config.control.cdj_ppm_a_turn), t.level());
+    t = t.turn(-config.deck.jog.counts_a_turn);
+    try testing.expectEqual(@as(?i32, -12), t.level());
+    // turned on and on, the jog's share stops at the limit, and the first turn back is felt
+    t = t.turn(1_000_000_000);
+    try testing.expectEqual(@as(?i32, -12 + config.deck.tempo_limit_ppm), t.level());
+    const top = t.level().?;
+    t = t.turn(-config.deck.jog.counts_a_turn);
+    try testing.expectEqual(@as(?i32, top - config.control.cdj_ppm_a_turn), t.level());
+    // and the two together are held to the limit
+    t = (Tempo{ .slider = 100_000 }).turn(1_000_000_000);
+    try testing.expectEqual(@as(?i32, config.deck.tempo_limit_ppm), t.level());
+    // the jog alone, before the slider is read
+    try testing.expectEqual(@as(?i32, config.control.cdj_ppm_a_turn), (Tempo{}).turn(config.deck.jog.counts_a_turn).level());
 }

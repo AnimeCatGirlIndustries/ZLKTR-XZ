@@ -59,7 +59,8 @@ pub const Disk = struct {
 
 /// What the thread says of itself, published at each tick.
 pub const Said = struct {
-    /// Each deck's tempo as its slider last gave it; null until the slider has been read.
+    /// Each deck's tempo as last sent: its slider's share and the jog's; null until either
+    /// has given one.
     tempo: [board.decks]?i32 = @splat(null),
     /// Each deck's jog mode, and its brake and start, as last set.
     jog_mode: [board.decks]jog.Mode = @splat(.vinyl),
@@ -315,7 +316,7 @@ pub fn look(self: *Controls) void {
         const d = @backingInt(deck);
         const owed = self.owed[d];
         const surface = &self.state.surface[d];
-        if (owed.tempo) if (self.state.tempo[d]) |level| self.send(deck, .{ .tempo = level });
+        if (owed.tempo) if (self.state.tempo[d].level()) |level| self.send(deck, .{ .tempo = level });
         if (owed.vinyl) self.send(deck, .{ .vinyl = surface.vinyl });
         if (owed.jog) if (surface.sent) |last| self.send(deck, .{ .jog = last });
     }
@@ -373,7 +374,7 @@ fn outputs(self: *Controls, up_or_down: step.Outputs) void {
 
 fn publish(self: *Controls) void {
     var said: Said = .{
-        .tempo = self.state.tempo,
+        .tempo = undefined,
         .jog_mode = undefined,
         .vinyl = undefined,
         .outputs = self.state.outputs,
@@ -385,6 +386,7 @@ fn publish(self: *Controls) void {
         .uncharted = self.decoder.uncharted,
     };
     for (&said.replies, &self.links) |*n, *link| n.* = link.reader.frames;
+    for (&said.tempo, self.state.tempo) |*level, t| level.* = t.level();
     for (&said.jog_mode, &said.vinyl, self.state.surface) |*mode, *vinyl, surface| {
         mode.* = surface.mode;
         vinyl.* = surface.vinyl;

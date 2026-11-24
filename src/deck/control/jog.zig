@@ -16,7 +16,8 @@ pub const Meaning = command.Meaning;
 pub const Mode = enum(u8) {
     /// The top held is the record held: the platter is the position.
     vinyl,
-    /// The top held and turned bends the speed, summed, and the bend holds.
+    /// The top held and turned adjusts the deck's tempo, and TEMPO RESET clears what it
+    /// added (Colin, 2026-11-24): to the deck the platter means nothing then.
     cdj,
 };
 
@@ -61,8 +62,8 @@ pub const Surface = struct {
         };
     }
 
-    /// What the platter's movement means when its count moved at `now_ms`. SHIFT overrides:
-    /// a scrub. Else a hand on the top: the mode's. Else the rim: a nudge.
+    /// What the platter's movement means to the deck when its count moved at `now_ms`. SHIFT
+    /// overrides: a scrub. Else a hand on the top: the mode's. Else the rim: a nudge.
     pub fn turned(surface: Surface, now_ms: u64) Meaning {
         if (surface.shifted(now_ms)) return .scrub;
         if (surface.touched) return surface.held();
@@ -78,10 +79,18 @@ pub const Surface = struct {
         return if (surface.touched) surface.held() else .free;
     }
 
+    /// Whether the platter's movement at `now_ms` adjusts the deck's tempo: CDJ mode, the
+    /// top touched, SHIFT not held.
+    pub fn adjusting(surface: Surface, now_ms: u64) bool {
+        return surface.mode == .cdj and surface.touched and !surface.shifted(now_ms);
+    }
+
+    /// A hand on the top: the record held in VINYL mode; in CDJ mode the turns are the
+    /// tempo's, and the deck only notes the count.
     fn held(surface: Surface) Meaning {
         return switch (surface.mode) {
             .vinyl => .hold,
-            .cdj => .cdj,
+            .cdj => .free,
         };
     }
 };
@@ -121,7 +130,8 @@ test "a turn means a scrub with SHIFT held, the mode's with the top held, a nudg
     s.touched = true;
     try testing.expectEqual(Meaning.hold, s.turned(0));
     s.mode = .cdj;
-    try testing.expectEqual(Meaning.cdj, s.turned(0));
+    try testing.expectEqual(Meaning.free, s.turned(0));
+    try testing.expect(s.adjusting(0));
     s.shift = .down;
     try testing.expectEqual(Meaning.scrub, s.turned(0));
     s.touched = false;
@@ -147,8 +157,13 @@ test "a jog still: a scrub while SHIFT holds; then the hand on the top, or nobod
     s.sent = .{ .count = 9, .as = .nudge };
     try testing.expectEqual(Meaning.free, s.still(0));
     // the top touched with SHIFT held and not turned is the mode's, not a scrub
-    s = .{ .touched = true, .shift = .down, .mode = .cdj, .sent = .{ .count = 1, .as = .free } };
-    try testing.expectEqual(Meaning.cdj, s.still(0));
+    s = .{ .touched = true, .shift = .down, .mode = .vinyl, .sent = .{ .count = 1, .as = .free } };
+    try testing.expectEqual(Meaning.hold, s.still(0));
+    // in CDJ mode a hand on the top means nothing to the deck; turned with SHIFT, a scrub
+    s.mode = .cdj;
+    try testing.expectEqual(Meaning.free, s.still(0));
+    try testing.expectEqual(Meaning.scrub, s.turned(0));
+    try testing.expect(!s.adjusting(0));
 }
 
 test "VINYL SPEED ADJUST is no time at 0, the longest at its top and past it, a line between" {

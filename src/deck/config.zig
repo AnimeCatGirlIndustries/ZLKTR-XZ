@@ -226,6 +226,12 @@ pub const control = struct {
     /// at its other stop is no time, a cut. Colin, 2026-11-23: "0-5".
     pub const vinyl_most_ms = 5_000;
 
+    /// A choice: how much CDJ mode's jog, turned a whole turn with its top touched, adds to
+    /// its deck's tempo, in parts a million. The deck thread's session's first value
+    /// (2026-11-23), the controller's number since CDJ became a tempo's adjustment; to tune
+    /// by ear.
+    pub const cdj_ppm_a_turn = 50_000;
+
     /// A choice: how long after the kernel's start the analogue outputs are brought up, in
     /// milliseconds. Released at 0.7 s and at 2.7 s they gave a clipping transient, at
     /// 4.9 s a mild click, at about 10 s they were clean; the cause is not known (xzii's
