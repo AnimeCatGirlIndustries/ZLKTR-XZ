@@ -10,6 +10,7 @@
 //!   decks     the decks' view: each deck's band, with its track's name, whether it plays and its tempo
 //!   overlay   each deck's brake and start overlay: its flank's block and its panel
 //!   menu      the settings menu, its tabs and INFO's rows
+//!   pairing   the pairing code's box, the code large, CANCEL
 //!   targets   the brake and start overlay's places and times, which the controller reads too
 pub const palette = @import("palette.zig");
 pub const face = @import("face.zig");
@@ -17,6 +18,7 @@ pub const screen = @import("screen.zig");
 pub const decks = @import("decks.zig");
 pub const overlay = @import("overlay.zig");
 pub const menu = @import("menu.zig");
+pub const pairing = @import("pairing.zig");
 pub const targets = @import("targets.zig");
 
 test {
@@ -26,5 +28,6 @@ test {
     _ = decks;
     _ = overlay;
     _ = menu;
+    _ = pairing;
     _ = targets;
 }

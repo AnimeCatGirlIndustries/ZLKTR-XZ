@@ -61,6 +61,15 @@ pub const screen = struct {
     pub const menu_row = 24;
     pub const menu_pad = 8;
 
+    /// The pairing code's box, centred across both decks under their bands
+    /// (docs/components/deck/notes/ui-plan.md, "The pairing code"). Each a choice: its size;
+    /// its CANCEL's width, its height a touch target's; how long the box stays saying why a
+    /// code ended.
+    pub const pairing_width = 480;
+    pub const pairing_height = 224;
+    pub const pairing_cancel_width = 160;
+    pub const pairing_said_ms = 3_000;
+
     /// A choice: how dark the overlay is drawn while locked, but for the lock's toggle: the
     /// background's ink over it at this cover of 255.
     pub const overlay_dark = 176;

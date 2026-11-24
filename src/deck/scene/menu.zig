@@ -2,7 +2,7 @@
 //! four tabs along its top, the one shown marked, and the tab's rows under them, scrolled
 //! (docs/components/deck/notes/ui-plan.md, "The settings menu"). Where each part is, and
 //! how far a tab scrolls, are `targets`'; what INFO says is `info`'s, gathered by the main
-//! thread. DECK, MIXER and SYSTEM hold nothing yet and say so.
+//! thread. SYSTEM has its PAIR row; DECK and MIXER hold nothing yet and say so.
 //!
 //! The face has capitals, digits and ". + - % /": every value is said in those, a space
 //! between its parts.
@@ -26,6 +26,8 @@ pub const Shown = struct {
     menu: targets.Menu,
     versions: *const info.Versions,
     status: *const info.Status,
+    /// Whether the deck serves: its PAIR row can ask for a code only then.
+    serving: bool = false,
 };
 
 /// The width a row's label has, and its value the rest, right of it.
@@ -54,6 +56,12 @@ pub fn build(list: *List, shown: Shown) void {
     const rows = targets.rows(shown.menu.tab);
     if (rows == 0) {
         line(list, 0, "NOTHING HERE YET", null, palette.dim);
+        return;
+    }
+    if (shown.menu.tab == .system) {
+        // PAIR, a row to touch: what it does, or that the deck does not serve
+        list.fill(rect(targets.rowBox(@backingInt(targets.SystemRow.pair))), palette.cell, whole);
+        if (shown.serving) line(list, 0, "PAIR", "WITH THE DESKTOP", palette.label) else line(list, 0, "PAIR", "NOT SERVING", palette.dim);
         return;
     }
     const first = @min(shown.menu.scroll, targets.scrollMost(shown.menu.tab));
@@ -308,4 +316,21 @@ test "what each row says of the hardware and the network, and dim where nothing 
     try testing.expectEqualStrings("eth0 DOWN", value(.ethernet, &versions, &s, &buf).text.?);
     s.temperature_mc = -1_250;
     try testing.expectEqualStrings("-1.2 C", value(.temperature, &versions, &s, &buf).text.?);
+}
+
+test "SYSTEM: its PAIR row, a cell to touch, saying what it does, or dim when the deck does not serve" {
+    var list: List = .empty;
+    var buf: [2][draw.text.run_most]u8 = undefined;
+    build(&list, .{ .menu = .{ .tab = .system }, .versions = &versions, .status = &.{}, .serving = true });
+    const pair = rowTexts(&list, 0, &buf);
+    try testing.expectEqualStrings("PAIR", pair[0].?);
+    try testing.expectEqualStrings("WITHTHEDESKTOP", pair[1].?);
+    var cell = false;
+    for (list.items()) |c| {
+        if (c.op == .fill and c.ink == palette.cell and std.meta.eql(c.rect, rect(targets.rowBox(0)))) cell = true;
+    }
+    try testing.expect(cell);
+    list.reset();
+    build(&list, .{ .menu = .{ .tab = .system }, .versions = &versions, .status = &.{} });
+    try testing.expectEqualStrings("NOTSERVING", rowTexts(&list, 0, &buf)[1].?);
 }

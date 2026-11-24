@@ -31,6 +31,8 @@ var controls: rt.Published(Controls.Said) = .{};
 /// And what the main thread would say for INFO.
 var versions: deck.info.Versions = .{ .build = .of("0123456789AB"), .changed = false, .kernel = .of("6.6.0"), .loader = null };
 var status: rt.Published(deck.info.Status) = .{};
+/// And what the deck-net thread would say of pairing.
+var pairing: rt.Published(deck.scene.pairing.Pairing) = .{};
 var shared: Draw.Shared = .{};
 var thread: Draw = undefined;
 
@@ -77,7 +79,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     for (0..300) |r| rows.made.set(r);
     details[left].publish(&rows);
 
-    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes, .overviews = &overviews, .details = &details }, &controls, .{ .versions = &versions, .status = &status });
+    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes, .overviews = &overviews, .details = &details }, &controls, .{ .versions = &versions, .status = &status }, &pairing);
     try thread.start();
     defer if (thread.thread.current() != .ended) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -204,6 +206,27 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(122, 300, 0x101010);
+    try step.caughtUp();
+
+    // a pairing code standing, as the deck-net thread says it: its box across both decks
+    // under the bands, the first figure an eight, its top stroke lit; the second a one, its
+    // right stroke lit and its top not; CANCEL's cell
+    const in_a_minute = os.sys.monotonicNs() + 60 * std.time.ns_per_s;
+    pairing.publish(&.{ .code = .{ 8, 1, 2, 3, 4, 5 }, .until_ns = in_a_minute, .tries = 3 });
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(162, 158, 0x2C2C2C);
+    far.pixel(260, 198, 0xE0E0E0);
+    far.pixel(332, 210, 0xE0E0E0);
+    far.pixel(310, 198, 0x2C2C2C);
+    far.pixel(322, 334, 0x3C3C3C);
+    try step.caughtUp();
+
+    // no code, and none ended: no box, the decks' view under it again
+    pairing.publish(&.{});
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(162, 158, 0x101010);
     try step.caughtUp();
 
     thread.stop();
