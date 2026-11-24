@@ -34,13 +34,19 @@ One tagged union on one ring, from one thread (`command.Command`, 12 bytes;
 
 Colin, 2026-11-23: "vinyl/cdj, nudge just the rim, but internally these are three distinct
 states. cdj mode is cumulative, in that it gets progressively faster or slower. nudge is
-within a few percent. Scrub over rides, but touch is preserved." CDJ's top turned is not a
-meaning of the deck's: it adjusts the tempo, and the controls send that tempo, the slider's
-and the wheel's summed, as they send the slider's alone (Colin, 2026-11-24, of the first
-build, which held a CDJ bend in the deck: "I don't like the way the cdj module is
-architected, it should cleanly fit into the current abstractions and simply adjust the
-tempo. tempo reset then clears it. that's it."). To the deck that wheel is `free`, its
-count noted for the next hold or scrub.
+within a few percent. Scrub over rides, but touch is preserved."
+
+CDJ's top turned is not a meaning of the deck's: it moves the deck's tempo, at once. A deck
+has one tempo, `Deck.tempo`, in its report, and the controls are its one writer, through
+`tempo`: the slider, CDJ's turn (its counts summed, 5% a turn) and TEMPO RESET each move
+that one value, and the tempo lock, which says whether the slider may, is the surface's
+(the jog's modes). Colin, 2026-11-24: "it should cleanly fit into the current abstractions
+and simply adjust the tempo"; of the bend, that it goes into the tempo at once and the
+speed is held; "tempo lock should engage when a hand touches the top, the slider would be
+inactive until disabled"; "the tempo reset is just the tempo lock toggle, normally tempo
+reset sets to zero, shift + reset locks tempo, one click disables. this all should be
+working on the deck's tempo value, not cdj mode value or something." To the deck CDJ's
+wheel is `free`, its count noted for the next hold or scrub.
 
 A case is here when something sends it. CUE, and a button let go, arrive with the control
 that is bound to them.
@@ -98,7 +104,7 @@ turns over budget and the longest turn.
 | `press` PLAY | stopped | plays from the playhead: the motor rises to the tempo's step over the start's time | a start, when the time is 0 |
 | `press` PLAY | playing | stops, the playhead kept: the motor falls to nothing over the brake's time | a stop, when the time is 0 |
 | `press` PLAY | empty | nothing | |
-| `tempo` | any | the deck's tempo from the next block | |
+| `tempo` | any | the deck's tempo, at once (Colin, 2026-11-24: "Always at once"): a playing deck whose motor is at the tempo's speed is at the new one from the next block, an exact step; a start, a brake or a platter let go goes on to the new speed at its own rate | |
 | `vinyl` | any | the brake's and start's times from the next block | |
 | `jog` `hold` | loaded | taken hold of: the platter's place is where the deck is (its anchor). Then its counts are summed whole, and the place is the anchor and that sum at `config.deck.jog.turn_frames` a turn | |
 | `jog` `nudge` | any | the counts are added to those the rim moved this block | |
@@ -180,7 +186,7 @@ an arena of 256-frame pages.
 |---|---|
 | A tempo as a step | 0 is exactly the track's own; a tenth either way; one part in a million; the limit; anything an `i32` holds is held to it |
 | Commands | a load from the first frame, stopped, keeping the tempo; an unload; PLAY plays, PLAY again pauses with the playhead kept, and plays on from there; PLAY on an empty deck; a tempo changes nothing else; each cut by its kind |
-| Brake and start | with a brake's time PLAY again is no cut: the step falls in a line, a brake's share a block, to nothing in that time, and the deck is then still with its place kept; with a start's time it rises to the tempo's step and holds |
+| Brake and start | with a brake's time PLAY again is no cut: the step falls in a line, a brake's share a block, to nothing in that time, and the deck is then still with its place kept; with a start's time it rises to the tempo's step and holds; with a start time, a tempo moved while playing is the new step at the next block, at both its ends, and one moved during a start is where the start goes |
 | The wheel | held: the place is the anchor and the counts summed whole, through uneven counts and the wrap round 16 bits, to within a frame, silent at rest, and back to the frame it began on; spun past the greatest step, held to it and said, and let go, the motor goes on from the hand's step to the tempo's in a block; a slow rim's counts every other block a steady nudge once the window is full, the other way backwards, held to its most, gone once its last count has left the window; a scrub's jump, held to the track at both ends, a cut, and none when no count moved; the wheel on an empty deck notes its count |
 | A block | an empty and a stopped deck silent by the same call, the stopped deck's place kept; a playing deck at a tempo of 0 gives its track's frames as they are, block after block, from its first frame; paused and played again it goes on from where it was; a tempo moves the playhead by its step; a track's end stops the deck once; PLAY at the end stays at the end; a lane unloaded under a deck is silence, counted |
 | The report | an empty deck's; a playing deck's load, length, playhead and step; a stopped deck's step of 0 with its tempo; the stem that missed; the counts after a run of cuts and blocks |
