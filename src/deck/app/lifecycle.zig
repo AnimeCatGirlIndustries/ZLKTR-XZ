@@ -32,6 +32,7 @@ const Disk = @import("../threads/Disk.zig");
 const Controls = @import("../threads/Controls.zig");
 const deck_thread = @import("../threads/deck.zig");
 const Draw = @import("../threads/Draw.zig");
+const build_version = @import("build_version");
 
 const linux = std.os.linux;
 const log = std.log.scoped(.deck);
@@ -97,6 +98,7 @@ pub fn run() Exit {
         return .internal;
     };
     defer os.sys.close(told);
+    log.info("build {s}{s}", .{ build_version.commit, if (build_version.changed) ", with changes" else "" });
     var io = linux.IoUring.init(ring_entries, 0) catch |e| {
         log.err("io_uring cannot be set up ({t})", .{e});
         return .event_ring;
