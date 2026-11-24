@@ -192,7 +192,11 @@ block, not 159. A test holds it to the whole kernel, value for value.
 | A constant bound | every loop is bounded by `out.len` or by the reach, which `narrowing` bounds; a step past `greatest_step` is held at it |
 | Memory | the caller keeps two spans of `spanFrames` frames: 2 x 1,144 x 8 bytes, 18 KiB, on its stack |
 
-What a block costs on the unit is **not measured** ([Gaps](#gaps)).
+What a block costs on the unit, measured with the deck's block around it (the arena's
+reads and the sum of stems), is in [the engine's spec](engine.md#what-a-block-costs-on-the-unit):
+at a step just over 1 the kernel is 113 us of a 128-frame block, about 14 ns a multiply-add
+with its table read on the unit's A9; at the greatest step a block with one stem is 550 us
+mean, 627 us worst, of the block's 2,902 us.
 
 ## How it is checked
 
@@ -257,7 +261,6 @@ machine when they were written (2026-11-22), levels against the source's tone:
 | Gap | |
 |---|---|
 | Nothing calls it: there is no deck, arena or output here yet | the plan's part B; streams C and D |
-| A block's cost on the unit is not measured, at any step. The plan's figures are estimates from the counts | a measuring program and the unit (the plan's step 5) |
 | Every number of `config.sinc` is a proposal; the taps are the number to build on, not yet heard | S1, S2 |
 | A step of 0 gives a constant here, and a position between two frames stays there at any step: the deck's block makes a still deck silent and puts a deck back at its own speed on a whole frame ([the engine](engine.md)). A block that clips at the link is not counted (S5): the output's | S5 |
 | Not heard: no ear has been put to it, on recorded music or on the unit | the plan's step 8 |
