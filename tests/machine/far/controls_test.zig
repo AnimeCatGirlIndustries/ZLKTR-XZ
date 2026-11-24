@@ -149,3 +149,98 @@ test "the controls thread: a slider moved at the power controller's far end is a
     defer power.close();
     try testing.expectEqual(deck.links.Link.Outputs.down, power.outputsAsked().?);
 }
+
+/// A reply of a link with one row's bits set, or none: the power controller's with its
+/// switch on, as every reply of it is in these cases.
+fn replyWith(link: links.Id, row: ?deck.links.control_map.Row) [links.max_read]u8 {
+    var frame: [links.max_read]u8 = @splat(0);
+    if (link == .power) frame[links.power_switch_byte] = 1;
+    if (row) |r| switch (r.field) {
+        .bits => |mask| frame[r.offset] |= mask,
+        .byte => frame[r.offset] = 1,
+        .word => std.mem.writeInt(u16, frame[r.offset..][0..2], 1, .big),
+    };
+    links.stamp(frame[0..links.of(link).read]);
+    return frame;
+}
+
+/// How many replies of a link the thread has read, as it last said.
+fn repliesOf(running: *Running, link: links.Id) !u32 {
+    return (try running.said()).replies[@backingInt(link)];
+}
+
+/// Press a row's key at its link's far end. A press is a change, so the thread must have
+/// read the key up before it reads it down: the reply at rest is sent and waited for as a
+/// reply read (or, if the thread already holds it, nothing comes and nothing is owed),
+/// and only then the reply with the key down. If the down reply is read as the key as it
+/// stands (after a gap) it is let go and pressed again, up to a few times.
+fn press(running: *Running, row: deck.links.control_map.Row, seen: *const fn (*Running, board.Deck) bool, of: board.Deck) !void {
+    const len = links.of(row.link).read;
+    var tries: u32 = 0;
+    while (tries < 4) : (tries += 1) {
+        const before = try repliesOf(running, row.link);
+        far.reply(row.link, replyWith(row.link, null)[0..len]);
+        // the reply at rest read; a polled link that already stood at it gives nothing new,
+        // so the wait has a limit and is not a failure
+        const rest_until = os.sys.monotonicNs() + 2 * std.time.ns_per_s;
+        while (os.sys.monotonicNs() < rest_until and try repliesOf(running, row.link) == before) far.sleepMs(2);
+        far.reply(row.link, replyWith(row.link, row)[0..len]);
+        const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+        while (os.sys.monotonicNs() < until) {
+            if (seen(running, of)) return;
+            far.sleepMs(2);
+        }
+    }
+    std.debug.print("the key of the map's row at {t} byte {d} was pressed at the far end and the thread did nothing\n", .{ row.link, row.offset });
+    return error.TestUnexpectedResult;
+}
+
+/// Whether a press of play has reached a deck's ring; tempos and anything else before it
+/// are passed over.
+fn playPressed(running: *Running, of: board.Deck) bool {
+    var command: engine.Command = undefined;
+    while (running.rings[@backingInt(of)].pop(&command)) {
+        if (command == .press and command.press == .play) return true;
+    }
+    return false;
+}
+
+/// Whether a load for a deck has been asked of the disk thread, with its wake.
+fn loadAsked(running: *Running, of: board.Deck) bool {
+    var request: deck.disk.Request = undefined;
+    while (running.requests.pop(&request)) {
+        if (request == .load and request.load.deck == of) return os.sys.taken(running.disk_wake) != 0;
+    }
+    return false;
+}
+
+test "PLAY pressed at its link's far end is a press on its deck's ring; LOAD pressed is a load asked of the disk thread, with its wake: for every row the map binds to either" {
+    var bound: u32 = 0;
+    for (deck.links.control_map.map) |row| {
+        if (row.reads != .control) continue;
+        switch (row.reads.control) {
+            .play, .load => bound += 1,
+            .tempo, .browse => {},
+        }
+    }
+    if (bound == 0) {
+        std.debug.print("no row of the control map is bound to PLAY or LOAD yet: they are bound from the sitting's log\n", .{});
+        return error.TestUnexpectedResult;
+    }
+
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.controls.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    for (deck.links.control_map.map) |row| {
+        if (row.reads != .control) continue;
+        switch (row.reads.control) {
+            .play => |of| try press(&running, row, &playPressed, of),
+            .load => |of| try press(&running, row, &loadAsked, of),
+            .tempo, .browse => {},
+        }
+    }
+}
