@@ -1,10 +1,10 @@
 # The jog's modes: a spec of each, answered
 
 By the deck thread's session (what the deck does) with the controls' session (what the
-surface sends, and its state), 2026-11-24, and answered by Colin the same day (his choices
-and words [at the end](#decided-by-colin-2026-11-24)), but for the questions still open
-there (`LQ`). Once those are answered it becomes the spec (`spec/deck.md` for the deck's
-half, the controls' spec for theirs) and this note is removed.
+surface sends, and its state), 2026-11-24, and answered by Colin the same day, every
+question (his choices and words [at the end](#decided-by-colin-2026-11-24)). When the
+wheel's code lands it becomes the spec (`spec/deck.md` for the deck's half, the controls'
+spec for theirs) and this note is removed.
 
 Colin, 2026-11-24, of where CDJ had gone: "I don't think I'm explaining the cdj it's temp +
 bend. it's like speeding up and having the tempo pick up to it. let's make sure we have
@@ -135,7 +135,8 @@ Example: the slider at +2%, the top touched: the lock is on. A quarter turn cloc
 counts) in 0.25 s: the tempo goes from +2% to +3.25% as the top turns, in steps of a reply,
 and the deck's speed with it. Let go: +3.25%, the lock still on. The slider moved to +5%:
 nothing, the slider is inactive. TEMPO RESET: the lock is off, the tempo still +3.25%, and
-the slider takes it again once it reaches +3.25% (LQ2). TEMPO RESET once more: 0%.
+the slider takes it again once it is brought back to +3.25% (LQ2). TEMPO RESET once more:
+0%, and the slider takes it again once it is brought to 0 (LQ4).
 
 ## Scrub (SHIFT and the wheel, either mode)
 
@@ -197,12 +198,13 @@ working on the deck's tempo value, not cdj mode value or something"; "Always at 
 | Event | Unlocked | Locked |
 |---|---|---|
 | The slider moved | the tempo is the slider's | nothing |
-| CDJ's top touched | the lock is on | |
+| CDJ's top touched (CDJ mode only, LQ1) | the lock is on | |
 | CDJ's top turned | | the tempo moved by its counts |
-| TEMPO RESET pressed | the tempo is 0 (the slider after it: LQ4) | the lock is off; the tempo stays (the slider after it: LQ2) |
-| SHIFT and TEMPO RESET | the lock is on | the lock is off, as a press alone |
+| TEMPO RESET pressed | the tempo is 0; the slider moves nothing until it reaches 0 (LQ4) | the lock is off; the tempo stays, and the slider moves nothing until it reaches it (LQ2) |
+| SHIFT held and TEMPO RESET | the lock is on | the lock is off, as a press alone |
+| TEMPO RESET in SHIFT's cool-down | as a press alone: the tempo is 0 (LQ5) | as a press alone: the lock is off |
 | The top let go | nothing | nothing: the lock stays ("inactive until disabled") |
-| A load | nothing | nothing (LQ3) |
+| A load | nothing | nothing: the lock and the tempo stay (LQ3) |
 
 Colin: "the tempo reset is just the tempo lock toggle, normally tempo reset sets to zero,
 shift + reset locks tempo, one click disables"; "tempo lock should engage when a hand
@@ -226,13 +228,8 @@ are as their sections say, on top of whatever the tempo is.
 | MQ5, MQ9 | A change of the tempo while playing, TEMPO RESET's or the slider's | "Always at once." |
 | MQ6 | Where CDJ is held | falls out: the tempo is one value, the deck's; the controls write it, with the lock, since the lock says which control may (both sessions, 2026-11-24) |
 | MQ4, MQ7, MQ8, MQ10 | 5% a turn; nothing heard on a stopped deck; a scrub's jumps heard, exact; the beat fractions with the grid | as proposed |
-
-## Still open, for Colin
-
-| | Question | Proposed | Or |
-|---|---|---|---|
-| LQ1 | Does a touch on the top lock the tempo in VINYL too | CDJ only: in VINYL the touch holds the record | in both modes |
-| LQ2 | After an unlock, the slider standing elsewhere than the tempo | the slider catches up: it moves nothing until it reaches the tempo, as the brake's knob does | the tempo jumps to the slider, at once or at its next move |
-| LQ3 | Do the lock and the tempo hold over a load | yes: the tempo is the deck's, not the track's | a load releases the lock |
-| LQ4 | After TEMPO RESET sets 0, the slider standing elsewhere | the slider catches up from 0, as in LQ2 | it jumps to where it stands at its next move |
-| LQ5 | TEMPO RESET pressed in SHIFT's 0.5 s cool-down: lock or reset | reset: the cool-down is for knobs and the jog ("shift + pot/encoder"); a button needs SHIFT held | lock |
+| LQ1 | Does a touch on the top lock the tempo in VINYL too | no: CDJ only; in VINYL the touch holds the record (as proposed) |
+| LQ2 | After an unlock, the slider standing elsewhere than the tempo | the slider catches up: it moves nothing until it reaches the tempo (as proposed) |
+| LQ3 | Do the lock and the tempo hold over a load | yes (as proposed) |
+| LQ4 | After TEMPO RESET sets 0, the slider standing elsewhere | the slider catches up from 0 (as proposed) |
+| LQ5 | TEMPO RESET pressed in SHIFT's 0.5 s cool-down | a reset: a button needs SHIFT held (as proposed) |
