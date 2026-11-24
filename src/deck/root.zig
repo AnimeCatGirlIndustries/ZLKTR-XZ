@@ -23,6 +23,7 @@ pub const core = @import("zlktr_core");
 pub const config = @import("config.zig");
 pub const Thread = @import("app/Thread.zig");
 pub const lifecycle = @import("app/lifecycle.zig");
+pub const info = @import("app/info.zig");
 pub const timing = @import("timing/root.zig");
 pub const links = @import("links/root.zig");
 pub const dsp = @import("dsp/root.zig");
@@ -43,6 +44,7 @@ test {
     _ = core;
     _ = Thread;
     _ = lifecycle;
+    _ = info;
     _ = timing;
     _ = links;
     _ = dsp;

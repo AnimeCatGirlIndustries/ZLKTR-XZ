@@ -101,9 +101,6 @@ pub fn audioInterrupt(a: plan.AudioInterrupt) AudioInterrupt {
 var ethernet_name: [16:0]u8 = undefined;
 var ethernet: ?[:0]const u8 = null;
 
-/// The network interfaces looked through for the Ethernet one's.
-const interfaces_dir = "/sys/class/net";
-
 /// Find the Ethernet interface: the one run by the first of `drivers` that runs any
 /// (`/sys/class/net/<name>/device/driver`). Its name, which `interface` gives from here
 /// wherever the plan has `plan.ethernet`; null, and said, when no interface is any of
@@ -123,34 +120,7 @@ pub fn findEthernet(drivers: []const []const u8) ?[:0]const u8 {
 /// The interface the kernel's driver named `driver` runs, kept as the Ethernet interface;
 /// null when it runs none.
 fn runBy(driver: []const u8) ?[:0]const u8 {
-    const dir = os.sys.open(interfaces_dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse {
-        log.warn("{s} cannot be read: no network interface is found", .{interfaces_dir});
-        return null;
-    };
-    defer os.sys.close(dir);
-    var entries: [2048]u8 align(@alignOf(linux.dirent64)) = undefined;
-    while (ethernet == null) {
-        const got = linux.getdents64(dir, &entries, entries.len);
-        if (os.sys.failed(got) or got == 0) break;
-        var at: usize = 0;
-        while (at < got) {
-            const entry: *align(1) linux.dirent64 = @ptrCast(&entries[at]);
-            at += entry.reclen;
-            const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0);
-            if (name.len == 0 or name[0] == '.' or name.len >= ethernet_name.len) continue;
-            var path: [path_max]u8 = undefined;
-            const link = std.fmt.bufPrintSentinel(&path, interfaces_dir ++ "/{s}/device/driver", .{name}, 0) catch continue;
-            var target: [path_max]u8 = undefined;
-            // an interface that is no device's (the loopback) has no such link
-            const len = linux.readlinkat(linux.AT.FDCWD, link, &target, target.len);
-            if (os.sys.failed(len)) continue;
-            if (!std.mem.eql(u8, std.fs.path.basename(target[0..len]), driver)) continue;
-            @memcpy(ethernet_name[0..name.len], name);
-            ethernet_name[name.len] = 0;
-            ethernet = ethernet_name[0..name.len :0];
-            break;
-        }
-    }
+    ethernet = os.net.runBy(driver, &ethernet_name);
     return ethernet;
 }
 

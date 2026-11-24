@@ -28,6 +28,7 @@ const waveform = @import("../waveform/overview.zig");
 const detail = @import("../waveform/detail.zig");
 const Display = @import("../display/root.zig").xdj_xz.Display;
 const Controls = @import("Controls.zig");
+const info = @import("../app/info.zig");
 
 const linux = std.os.linux;
 const log = std.log.scoped(.draw);
@@ -69,6 +70,15 @@ pub const Said = struct {
     missed: u32 = 0,
     /// The parts of a frame, each the longest yet: the display's (`Display.Times`).
     times: Display.Times = .{},
+    /// The panel's refresh, in microseconds: 0 until the display is open.
+    refresh_us: u32 = 0,
+};
+
+/// What the thread is handed of INFO: the versions, read before it starts and never changed,
+/// and the status the main thread publishes at each beat.
+pub const Info = struct {
+    versions: *const info.Versions,
+    status: *rt.Published(info.Status),
 };
 
 /// What every other thread reaches of this one. Placed once, by whoever starts it.
@@ -84,8 +94,11 @@ const ring_entries = 2;
 shared: *Shared,
 decks: [board.decks]Deck,
 disk: Disk,
-/// What the controls thread publishes: each deck's brake and start, which its overlay shows.
+/// What the controls thread publishes: each deck's brake and start, which its overlay shows,
+/// and the settings menu's state.
 controls: *rt.Published(Controls.Said),
+/// What the settings menu's INFO says, as the main thread has it.
+of_info: Info,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.display.stack_bytes }),
 /// Each deck's report and its lane's state, as last read whole: what a frame is made from.
 /// A deck is empty and its lane says nothing until each has published.
@@ -103,6 +116,10 @@ detail_now: [board.decks]u1 = @splat(0),
 detail_generation: [board.decks]u32 = @splat(0),
 /// Each deck's overlay as the controls thread last published it, read whole.
 overlays: [board.decks]scene.overlay.Deck = @splat(.{}),
+/// The settings menu as the controls thread last published it: null while it is closed. And
+/// INFO's status as last read whole, read while the menu is open.
+menu: ?scene.targets.Menu = null,
+status: info.Status = .{},
 /// The refresh the display last said it showed a frame on: what the blink is counted from.
 last_shown: ?draw.display.Shown = null,
 pace: draw.pace.State = .{},
@@ -116,8 +133,8 @@ dropped: u32 = 0,
 missed: u32 = 0,
 
 /// Make the thread's value, in place. Nothing runs until `start`.
-pub fn init(self: *Draw, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk, controls: *rt.Published(Controls.Said)) void {
-    self.* = .{ .shared = shared, .decks = decks, .disk = of_disk, .controls = controls };
+pub fn init(self: *Draw, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk, controls: *rt.Published(Controls.Said), of_info: Info) void {
+    self.* = .{ .shared = shared, .decks = decks, .disk = of_disk, .controls = controls, .of_info = of_info };
 }
 
 pub fn start(self: *Draw) std.Thread.SpawnError!void {
@@ -232,13 +249,22 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         waves[scene.decks.scrollSource(which)] = .{ .window = .{ .key = key, .first = rows.first, .columns = &rows.columns, .made = &rows.made.masks } };
         shown.* = if (report.*) |*r| scene.decks.of(r, said, overview.of, rows.of, lit_ns) else .{};
     }
-    // each deck's overlay, as the controls thread last said it
+    // each deck's overlay and the settings menu, as the controls thread last said them
     var controls: Controls.Said = undefined;
     if (self.controls.read(&controls) != null) {
         for (&self.overlays, controls.brakes, controls.knob) |*o, b, knob| o.* = .{ .brakes = b, .knob = knob };
+        self.menu = controls.menu;
     } else if (self.controls.generation() != 0) self.missed +%= 1;
+    // INFO's status, while the menu is open
+    if (self.menu != null) {
+        var read_status: info.Status = undefined;
+        if (self.of_info.status.read(&read_status) != null) {
+            self.status = read_status;
+        } else if (self.of_info.status.generation() != 0) self.missed +%= 1;
+    }
+    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
-    scene.screen.build(list, &decks, &self.overlays, at);
+    scene.screen.build(list, &decks, open, &self.overlays, at);
     self.dropped +%= list.dropped;
 }
 
@@ -297,5 +323,6 @@ fn publish(self: *Draw, display: *const Display) void {
         .dropped = self.dropped,
         .missed = self.missed,
         .times = display.times,
+        .refresh_us = @intCast(display.periodNs() / std.time.ns_per_us),
     });
 }

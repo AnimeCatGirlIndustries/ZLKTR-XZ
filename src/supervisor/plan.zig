@@ -225,12 +225,6 @@ const governor: Write = .{ .path = "/sys/devices/system/cpu/cpufreq/policy0/scal
 /// given it says so.
 pub const ethernet = "@ethernet";
 
-/// The kernel's drivers of the interface the network may be on, the first that runs one
-/// being it: the SoC's Ethernet controller (`fec`), the unit's one interface and the
-/// emulated machine's on both of its starts (xz-emu 7948bad put the direct start's network
-/// on it, 2026-11-23, where a virtio card had carried it).
-const ethernet_drivers = [_][]const u8{"fec"};
-
 /// The name the deck asks its address by, sent to the DHCP server: how a unit is found on
 /// a network (the packaging project's tools look for it).
 pub const hostname = "xdj-xz";
@@ -291,7 +285,7 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
 
         // which interface the network is on; the unit's identity, before anything uses
         // the network; then the link
-        list = list ++ [_]Step{.{ .find_ethernet = &ethernet_drivers }};
+        list = list ++ [_]Step{.{ .find_ethernet = &board.ethernet_drivers }};
         list = list ++ [_]Step{.{ .identity = identity }};
         for (interfaces) |name| list = list ++ [_]Step{.{ .link_up = name }};
         if (has_program) {

@@ -1,4 +1,5 @@
-//! A network interface: its hardware address, and bringing it up.
+//! A network interface: its hardware address, bringing it up, finding it by its driver, and
+//! its address.
 const std = @import("std");
 const sys = @import("sys.zig");
 
@@ -48,4 +49,59 @@ pub fn bringUp(interface: []const u8) linux.E {
     if (got != .SUCCESS) return got;
     request.flags |= flag_up;
     return sys.ioctl(@intCast(sock), set_flags, @intFromPtr(&request));
+}
+
+/// The network interfaces, as the kernel lists them.
+const interfaces_dir = "/sys/class/net";
+
+/// The longest path read under `interfaces_dir`.
+const path_max = 192;
+
+/// The name of the interface the kernel's driver named `driver` runs
+/// (`/sys/class/net/<name>/device/driver`), written into `name`; null when it runs none or
+/// the interfaces cannot be read. An interface that is no device's (the loopback) has no
+/// driver and is never it.
+pub fn runBy(driver: []const u8, name: *[16:0]u8) ?[:0]const u8 {
+    const dir = sys.open(interfaces_dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse return null;
+    defer sys.close(dir);
+    var entries: [2048]u8 align(@alignOf(linux.dirent64)) = undefined;
+    while (true) {
+        const got = linux.getdents64(dir, &entries, entries.len);
+        if (sys.failed(got) or got == 0) return null;
+        var at: usize = 0;
+        while (at < got) {
+            const entry: *align(1) linux.dirent64 = @ptrCast(&entries[at]);
+            at += entry.reclen;
+            const each = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0);
+            if (each.len == 0 or each[0] == '.' or each.len >= name.len) continue;
+            var path: [path_max]u8 = undefined;
+            const link = std.fmt.bufPrintSentinel(&path, interfaces_dir ++ "/{s}/device/driver", .{each}, 0) catch continue;
+            var target: [path_max]u8 = undefined;
+            const len = linux.readlinkat(linux.AT.FDCWD, link, &target, target.len);
+            if (sys.failed(len)) continue;
+            if (!std.mem.eql(u8, std.fs.path.basename(target[0..len]), driver)) continue;
+            @memcpy(name[0..each.len], each);
+            name[each.len] = 0;
+            return name[0..each.len :0];
+        }
+    }
+}
+
+/// The kernel's request for an interface's IPv4 address (SIOCGIFADDR).
+const get_address = 0x8915;
+
+/// The IPv4 address the interface named `interface` has, its bytes in the order written;
+/// null when it has none, or there is no interface of that name.
+pub fn address(interface: []const u8) ?[4]u8 {
+    // struct ifreq: the name, then a sockaddr_in: family, port, address
+    var request: extern struct { name: [16]u8, family: u16, port: u16, addr: [4]u8, pad: [16]u8 } = undefined;
+    @memset(std.mem.asBytes(&request), 0);
+    if (interface.len >= request.name.len) return null;
+    @memcpy(request.name[0..interface.len], interface);
+    request.family = linux.AF.INET;
+    const sock = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
+    if (sys.failed(sock)) return null;
+    defer sys.close(@intCast(sock));
+    if (sys.ioctl(@intCast(sock), get_address, @intFromPtr(&request)) != .SUCCESS) return null;
+    return request.addr;
 }

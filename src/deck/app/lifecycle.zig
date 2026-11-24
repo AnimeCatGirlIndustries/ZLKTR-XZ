@@ -33,6 +33,8 @@ const Controls = @import("../threads/Controls.zig");
 const deck_thread = @import("../threads/deck.zig");
 const Draw = @import("../threads/Draw.zig");
 const build_version = @import("build_version");
+const info = @import("info.zig");
+const rt = @import("zlktr_core").rt;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.deck);
@@ -78,6 +80,10 @@ var decks: [board.decks]Deck = undefined;
 var controls_shared: Controls.Shared = undefined;
 var controls: Controls = undefined;
 var draw_shared: Draw.Shared = .{};
+/// What the settings menu's INFO says: the versions, read once at the start, and the status,
+/// gathered at each beat; the draw thread reads both.
+var versions: info.Versions = undefined;
+var status_shared: rt.Published(info.Status) = .{};
 var drawing: Draw = undefined;
 
 /// The signals that tell the program to stop: the supervisor's (TERM), and a terminal's
@@ -99,6 +105,8 @@ pub fn run() Exit {
     };
     defer os.sys.close(told);
     log.info("build {s}{s}", .{ build_version.commit, if (build_version.changed) ", with changes" else "" });
+    versions = info.readVersions();
+    log.info("kernel {s}, boot loader {s}", .{ versions.kernel.slice(), if (versions.loader) |*l| l.slice() else "not said" });
     var io = linux.IoUring.init(ring_entries, 0) catch |e| {
         log.err("io_uring cannot be set up ({t})", .{e});
         return .event_ring;
@@ -212,7 +220,7 @@ pub fn run() Exit {
     // the draw thread: what makes the screen from what the decks and the disk thread say
     var draw_decks: [board.decks]Draw.Deck = undefined;
     for (&draw_decks, &decks_shared) |*of, *of_deck| of.* = .{ .report = &of_deck.report };
-    drawing.init(&draw_shared, draw_decks, .{ .lanes = &shared.lane, .overviews = &shared.overview, .details = &shared.detail }, &controls_shared.said);
+    drawing.init(&draw_shared, draw_decks, .{ .lanes = &shared.lane, .overviews = &shared.overview, .details = &shared.detail }, &controls_shared.said, .{ .versions = &versions, .status = &status_shared });
     drawing.start() catch |e| {
         log.err("the draw thread cannot be started ({t})", .{e});
         return .display;
@@ -238,6 +246,8 @@ pub fn run() Exit {
     var first = true;
     // what the draw thread had said when it was last said in the log
     var drawn: Draw.Said = .{};
+    // each controller link's count of replies at the last beat, for INFO's replies a second
+    var replies: [board.links.count]u32 = @splat(0);
     while (true) {
         if (!polling) {
             const poll = io.get_sqe() catch return .event_ring;
@@ -277,6 +287,7 @@ pub fn run() Exit {
                 return .display;
             }
             sayDrawn(&drawn);
+            gather(&replies, &counts);
             if (going or first) os.heartbeat.touch() else log.warn("a deck has said nothing for a beat: no beat", .{});
             first = false;
             const timer = io.get_sqe() catch return .event_ring;
@@ -300,6 +311,39 @@ pub fn run() Exit {
             .timer => timing = false,
         };
     }
+}
+
+/// INFO's status as of this beat, published for the draw thread: what the controls thread,
+/// the decks, the draw thread and the disk thread last said, the SoC's temperature and the
+/// network's interface. `replies` is each link's count at the last beat, moved on to this
+/// one's; `counts` each deck's counts as last said in the log.
+fn gather(replies: *[board.links.count]u32, counts: *const [board.decks]engine.report.Counts) void {
+    var status: info.Status = .{};
+    var said: Controls.Said = undefined;
+    if (controls_shared.said.read(&said) != null) {
+        for (&status.replies, said.replies, replies) |*per, now, *last| {
+            per.* = info.perSecond(now, last.*, config.heartbeat.period_ms);
+            last.* = now;
+        }
+        status.touch = said.touch;
+    }
+    for (&status.sound, &decks_shared, counts) |*sound, *of_deck, *counted| {
+        var report: engine.Report = undefined;
+        if (of_deck.report.read(&report) != null) sound.phase = report.phase;
+        sound.underruns = counted.underruns;
+    }
+    var drawn: Draw.Said = undefined;
+    if (draw_shared.said.read(&drawn) != null) {
+        status.refresh_us = drawn.refresh_us;
+        status.repeated = drawn.repeated;
+    }
+    for (&status.drives, &shared.drive) |*drive, *published| {
+        var state: @TypeOf(drive.*) = undefined;
+        if (published.read(&state) != null) drive.* = state;
+    }
+    status.temperature_mc = info.readTemperature();
+    status.network = info.readNetwork();
+    status_shared.publish(&status);
 }
 
 /// Say what the draw thread has counted and timed, when a count of trouble or a longest time
