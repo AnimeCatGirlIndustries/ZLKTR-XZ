@@ -142,17 +142,27 @@ reading is to be measured on the unit (R29).
 
 ### How a page is filled
 
-The disk thread's, pure functions of what they are given: a decoder's frames in, a page's
-frames out.
+Decided by Colin, 2026-11-23, replacing the page-by-page conversion built first (`arena/convert.zig`):
+"Ok, so the convertor using the area I don't love. We are going to need a buffer and cache
+for this. It's going to need to handle a number of formats which ultimately end up 44100
+24bit, but the intermediary buffer can be an mp3, wav, etc. The lifetime for this is
+strict, it's not in the hot path, and only isolated to one thread, if we allocate space
+needed for the file and then whatever scratch is need to process to the target format."
+And, of the options put to him the same evening: one file at a time; a track converted
+whole into the arena from its start, one longer than its lane's share refused ("Whole
+track in cache for now"; streaming the arena is decided later from the unit's
+measurements); WAV, AIFF, FLAC and MP3 now, MP3 by a small public-domain C decoder
+vendored in. The file's bytes are not held whole but stream through a window read ahead
+of the decoder, for every format, so no file is refused for its size: "I would rather a
+window if that's feasible. We can then expand total memory. I have a feeling our numbers
+will tell use we can largely stream." (He had first chosen a whole-file region of
+256 MiB.)
 
-| File | A page is |
+| | |
 |---|---|
-| At 44,100 Hz | the file's frames for that page, put in the page's format |
-| At another rate | made with `sinc.resample`, from the file's frames under the page and the kernel's reach either side, at a step of the file's rate over 44,100 ([the sinc plan](sinc-plan.md#a-file-at-another-rate-converted-once-on-load)). Each page starts from its own exact place, worked in whole numbers from the page's first frame, so a page is made alone, pages in any order, and nothing drifts along a track |
-
-With whole-number pages a converted file's overshoot above full scale is clipped as it is
-stored, once and for good, and counted there; a page of `f32` would keep it until the
-output (S5). One of the things A2 weighs.
+| Where it is done | the loader's stage on the disk thread (the files session's): the file's bytes read through a window ahead of the decoder, decoded, resampled to 44,100 Hz by the sinc engine's resampler run straight through, and stored into the arena's pages |
+| The arena's part | its door alone: `take`, `bytes`, `publish`, and `sample.store`, which takes 44,100 Hz frames at 24-bit scale. The arena knows no file, rate or format |
+| What goes | `arena/convert.zig` (`needs`, `make`) and the seam "which of a file's frames a page needs", in the change that replaces their callers |
 
 ### The page's format
 
@@ -266,7 +276,7 @@ Each is a branch handed to the coordinator with what ran.
 | B1 | `arena.zig`: the tables and the pool, a page's life, a deck's read of one page | the pool's tests, the page's life, the read against the writer; two threads | **built**: [spec/arena.md](../spec/arena.md) |
 | B2 | `read.zig`: a run of a lane's frames across pages as `f32`; the walk of residency; `config.arena` and the deck's arena at its sizes | the run's tests | **built** |
 | B3 | `sample.zig`: the page's format, 24 bits: frames into a page, a page's frames out as `f32` | pure tests | **built** |
-| B4 | `convert.zig`: which of a file's frames a page needs, and the page made from them, converted where the rate differs | the conversion's tests | **built**: the place of a page's first frame is the sinc plan's rule (whole-number division from the frame's own number), taken from its plan and spec, its session being away |
+| B4 | `convert.zig`: which of a file's frames a page needs, and the page made from them, converted where the rate differs | the conversion's tests | built, and **superseded** by Colin's decision of 2026-11-23 ([How a page is filled](#how-a-page-is-filled)): it goes when the loader's stage replaces it |
 | B5 | The track's life as one test; the spec, `spec/arena.md` | the test | **built**: `src/deck/arena/life.zig` |
 | B6 | The independent review's findings: the read's second look at the entry before the generation's end (core's `endNamed`); the lane's account of spare pages holding resident ones only; counters that wrap; a page's bytes read as volatile; a run bounded past the longest track; and a lane's load in the handle a deck reads by, asked for by the sinc session, which builds the block over `run` | each finding's reproduction as a test | **built** |
 
