@@ -505,22 +505,23 @@ edge (the side its overview strip is on) and back into it. On it:
 | The mode | TIME and SYNC, the one in force marked | a touch on the other chooses it |
 | The lock | its state | a touch toggles it; the one part not darkened while locked |
 
-Proposed, each to say if wrong: the beat fractions a knob steps through in tempo sync are
-instant, 1/4, 1/2, 1, 2 and 4 beats, a number of config; a touch on the panel counts as an
-adjustment, so the panel stays up while it is being touched; the panel hides 3 s after the
-last change, a number of config.
+Proposed, each to say if wrong: a touch on the panel counts as an adjustment, so the panel
+stays up while it is being touched; the panel hides 3 s after the last change, a number of
+config.
 
 Tempo sync needs the track's tempo, which no deck has until a beat grid does. Until then the
 SYNC choice is drawn dimmed and cannot be chosen, and says why on the panel. That keeps the
-choice where it will be without a mode that does nothing.
+choice where it will be without a mode that does nothing. The beat fractions, and the knob
+stepping through them, are built with the grid and not before: until then nothing would run
+them (the one-path rule). The rows show seconds or INSTANT alone.
 
 ### How it pops
 
 The panel's box grows out of the deck's outer edge to its full width over a short time, and
 back in when it hides: an ease-out, about 150 ms, a number of config. The scene is a function
-of what it is given (the plan's first rule), so the animation is the scene's from two times:
-when the overlay was last shown or hidden, which the controller says, and when the frame is
-lit, which the draw thread gives it already (`Display.litNs`). The panel's text is drawn once
+of what it is given (the plan's first rule), so the animation is the scene's, worked from
+the two times the controller says ([the seam](#the-seam-agreed)) and when the frame is lit,
+which the draw thread gives it already (`Display.litNs`). The panel's text is drawn once
 the box is whole and goes before it shrinks: the primitives draw glyphs at their size and
 have no clipping, so text never shows outside a box still moving. No new primitive is
 needed: the box is fills, the darkening a fill of the background's ink at a cover over the
@@ -531,17 +532,55 @@ panel but the lock toggle (the cover every command has), the marks fills.
 | What | Whose | Where it reaches the screen |
 |---|---|---|
 | The knob, SHIFT, the cool-down, brake and start in milliseconds, sent to the deck | the controls session (jog plan J2, J3) | the controller's published view |
-| The mode (time or sync), the beat fractions chosen, the lock, which the knob sets now, when the overlay was last shown or hidden | the controller's state, written by `control.step` alone (R21): a knob turn and a touch are its inputs | the same published view, which the draw thread reads once a frame as it reads the decks' reports |
-| The touches: the touch device read, a touch to an action | the controls thread reads the device (the touch decoder is built: `links/touch.zig`); the targets and what each does are this plan's U8, drawn from one table so a target is where it is drawn | a case of `control.step`'s input, and the actions cases of its effects, as agreed with the controls session (ui plan, The controller's half) |
+| The mode, the lock, which the knob sets now, when the overlay was shown and last adjusted | the controller's state, written by `control.step` alone (R21): a knob turn and a touch are its inputs | the same published view, which the draw thread reads once a frame as it reads the decks' reports |
+| The touches: the touch device read, a touch to a change of the step's state | the controls thread reads the device (the touch decoder is built: `links/touch.zig`); the targets and what each does are this plan's U8, one table the scene draws from and the step hit-tests, so a target is where it is drawn | a case of `control.step`'s input; choosing the mode and toggling the lock are its state, published, not effects (an effect is what another thread carries out) |
 | Brake and start heard: the ramps | the deck thread's session (jog plan J4; the sinc engine's line across a block) | not the screen's |
+
+### The seam, agreed
+
+Agreed with the controls session on 2026-11-24, against its step as built on `jog-step`.
+Each deck's surface is `control/jog.zig`'s `Surface`, written by `control.step` alone and
+published in `Said` at each tick and each wake; the draw thread reads it there.
+
+| Field (a deck each) | What it is |
+|---|---|
+| `vinyl` | brake and start in milliseconds, as sent to the deck. With the grid it becomes `{ brake: Length, start: Length }`, `Length` milliseconds or beats, agreed then with the deck thread's session: beats go to the deck, which knows the track's tempo |
+| `mode` | `time` or `sync`; held at `time` until the deck has a grid, the step refusing SYNC chosen until then |
+| `locked` | while true the knob, with SHIFT or without, changes nothing and sends nothing |
+| `knob` | `brake` or `start`: which the knob sets now, worked out at publish from SHIFT and its cool-down against the clock |
+| `shown_ns` | when the overlay last began to grow |
+| `adjusted_ns` | the last knob turn or touch on the panel |
+
+The times are monotonic nanoseconds, the clock of a reply's `t_ns` and of `litNs`. Two
+numbers of config both read: `config.control.overlay_hide_ms` (3 s) and
+`config.control.overlay_pop_ms` (150 ms). The hide is not held; it is derived, in one place:
+
+- At a time t the box's size, before the ease, is the least of `(t − shown_ns) / pop` and
+  `(adjusted_ns + hide + pop − t) / pop`, held to 0 to 1: it grows from `shown_ns` and
+  shrinks from `adjusted_ns + hide`.
+- An adjustment that comes once the shrink has begun (t at or past `adjusted_ns + hide`)
+  sets `shown_ns` to t less the size then times the pop time, so a panel caught on its way
+  in grows back from where it is, and a gone one (size 0) from nothing.
+- The panel is whole while the size is 1. Its targets are live then and only then; a touch
+  inside the panel then is an adjustment, and anywhere else, or at another time, it is
+  nothing to the overlay.
+- While locked, a turn is an adjustment that changes no value: the panel shows, darkened,
+  so the hand sees why nothing moved (proposed, OQ4). While locked the lock toggle is the
+  one live target.
+
+The touch input is `touch: ?links.touch.Point`, null when let go, a touch-down on a target
+its action. `links.touch.Point` is a pixel of the panel from its top left, and the screen is
+drawn in the panel's pixels, so a target's rectangle is the same numbers the scene draws.
+The table is `src/deck/scene/targets.zig`: each deck's targets as rectangles and what each
+does, pure data importing only config, so `control` depends on it and not on the scene.
 
 ### The steps
 
 | | Step | Shown by | Needs |
 |---|---|---|---|
-| O1 | This section; the view's fields and the touch's input agreed with the controls session in both plans | their word | |
-| O2 | The scene: the overlay drawn from a value made in its tests, the pop worked from two times, the darkening when locked, SYNC dimmed with no grid | pure tests on the lists | |
-| O3 | The touch: the controls thread reading the touch device; the overlay's targets (mode, lock) as a table the scene draws from and the step hit-tests, active only while the panel is whole | pure tests on the step; a machine case with a touch set at the emulator's controller reaching a target | the controls session's step, and O1 |
+| O1 | This section; the view's fields and the touch's input agreed with the controls session in both plans | their word: agreed 2026-11-24 ([the seam](#the-seam-agreed)) | |
+| O2 | The scene: the overlay drawn from a value made in its tests, the pop worked from the two times, the darkening when locked, SYNC dimmed with no grid; the targets table | pure tests on the lists | |
+| O3 | The touch: the controls thread reading the touch device; the step hit-testing the targets table, live only while the panel is whole | pure tests on the step; a machine case with a touch set at the emulator's controller reaching a target | the controls session's step (`jog-step`), O1, and the table from O2 |
 | O4 | The draw thread reading the controller's view; the overlay in the program | the thread's case: a view published by hand, the panel on the picture, popped and locked | O2, O3 |
 | O5 | Picture cases: the panel at full, mid-pop, locked (the darkened panel by the core's rounding, the lock toggle not darkened) | machine cases | O2 |
 | O6 | At the unit: the knob turned with and without SHIFT, the panel up and away, the lock tried | Colin's eye | J3, O4; a trip |
@@ -550,9 +589,11 @@ panel but the lock toggle (the cover every command has), the marks fills.
 
 | | Question | Proposed |
 |---|---|---|
-| OQ1 | The beat fractions in tempo sync | instant, 1/4, 1/2, 1, 2, 4 beats |
+| OQ1 | The beat fractions in tempo sync (built with the grid, not before) | instant, 1/4, 1/2, 1, 2, 4 beats |
 | OQ2 | How long the panel stays after the last change, and how long a pop takes | 3 s; about 150 ms |
 | OQ3 | Whether the lock holds over a load (a new track keeps the brake and start it had) | yes: the settings are the deck's, not the track's |
+| OQ4 | Whether a turn while locked shows the overlay | yes, darkened, so the hand sees why nothing moved |
+| OQ5 | The knob is absolute: after an unlock, or after SHIFT, the next turn takes the knob's place, a jump from the value held. Whether it should instead pick up only once it passes the held value | the controls session's to propose; the screen draws whichever |
 
 ## Colin's answers
 
