@@ -190,7 +190,7 @@ and a track loaded, on the jog links, the next trip's stock capture.
 | | Question | Proposed |
 |---|---|---|
 | JQ1 | The counts a turn, measured | at the next sitting: one slow whole turn each jog, a mark on the platter |
-| JQ2 | What resets the CDJ bend | answered, Colin, 2026-11-24, and refined in his answers to the modes: CDJ moves the deck's tempo, locked by a hand on the top; TEMPO RESET is the lock's toggle ([jog-modes.md](jog-modes.md), LQ1 to LQ5 open) |
+| JQ2 | What resets the CDJ bend | answered, Colin, 2026-11-24, and refined in his answers to the modes: CDJ moves the deck's tempo, locked by a hand on the top; TEMPO RESET is the lock's toggle ([jog-modes.md](jog-modes.md); LQ1 to LQ5 answered as proposed); built |
 | JQ3 | Whether the jog display's frames may carry bytes copied from what the stock software sent where they are not understood | answered, Colin, 2026-11-24: "Yes, labelled as copied" |
 | JQ4 | A knob turned while locked: whether the overlay shows, darkened (the screen's OQ4) | yes, so the hand sees why nothing moved |
 | JQ5 | The knob reads where it stands, so after an unlock, or after a change under SHIFT, its next turn takes the knob's place: a jump from the held value. Or it picks up only once it passes the held value (the screen's OQ5) | pick-up: the setting moves only once the knob has reached it, and the overlay shows the knob's place until then |
