@@ -548,3 +548,44 @@ pub const preferences = struct {
         if (at_stop_within_ms <= 0) @compileError("the stop leaves no time for the settings' write");
     }
 };
+
+/// The deck's own 9P server (src/deck/net/, src/deck/threads/Net.zig;
+/// docs/components/deck/notes/peer-plan.md).
+pub const net = struct {
+    /// 9P's registered port, which a controller serves on (zlktr-core's tree.md). The deck
+    /// program runs as root under the supervisor, so it may bind it (the coordinator,
+    /// 2026-11-24).
+    pub const port = 564;
+
+    /// Where the supervisor records the unit's identity at the start, which the deck's uid
+    /// is made from (src/supervisor/plan.zig, its `identity.record`).
+    pub const identity_record = "/run/deck.identity";
+
+    /// A choice: connections served at once: a desktop and another deck (the peer plan's
+    /// PQ4; xzii's streaming plan had 4).
+    pub const connections = 2;
+
+    /// A choice: session keys kept, by the client's uid, in memory only (Colin,
+    /// 2026-11-23); a new one gives up the oldest (PQ4).
+    pub const keys = 4;
+
+    /// The message size the deck offers: a page of the arena and its header with room to
+    /// spare (xzii's streaming plan). Core asks 1 MiB and takes no less than 32 KiB.
+    pub const msize = 64 * 1024;
+
+    /// A choice: fids one connection may hold, the auth fid included.
+    pub const fids = 16;
+
+    /// The name the deck gives of itself, the same on every unit until there is a way to
+    /// set one (the peer plan's PQ2, the coordinator's word, 2026-11-24).
+    pub const name = "DECK";
+
+    /// A choice: how often the thread looks at a code shown, to say when its minute is out.
+    pub const tick_ms = 100;
+
+    /// A choice: connections waiting to be accepted.
+    pub const backlog = 4;
+
+    /// A choice: the thread's stack. Core's machine answers on it, a stat or two at most.
+    pub const stack_bytes = 64 * 1024;
+};

@@ -11,6 +11,8 @@
 //!      time; then the arena's memory mapped, which is not locked: its pages are had as the
 //!      disk thread fills them, and a deck reads only what was filled
 //!   3  the disk thread, told where each deck publishes its report
+//!   3b the network thread, the deck's own 9P server, when the unit has a uid: one that
+//!      cannot be had is said, and the deck plays on without it
 //!   4  the two decks' threads, each waited for until its device is prepared
 //!   5  the controls thread, which is handed each deck's ring and report and the disk
 //!      thread's requests and lanes
@@ -20,8 +22,8 @@
 //!
 //! The stop, in order: both decks asked to stop, which fade and say they are done; the
 //! controls thread, which waits for that, takes the outputs down and ends; the decks waited
-//! for; the draw thread, whose frames go on through the decks' fade; the disk thread, its
-//! drives let go.
+//! for; the draw thread, whose frames go on through the decks' fade; the network thread,
+//! its connections closed; the disk thread, its drives let go.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -32,6 +34,8 @@ const Disk = @import("../threads/Disk.zig");
 const Controls = @import("../threads/Controls.zig");
 const deck_thread = @import("../threads/deck.zig");
 const Draw = @import("../threads/Draw.zig");
+const Net = @import("../threads/Net.zig");
+const identity = @import("../net/identity.zig");
 const build_version = @import("build_version");
 const info = @import("info.zig");
 const rt = @import("zlktr_core").rt;
@@ -73,6 +77,9 @@ const Deck = deck_thread.Of(arena.Deck);
 /// What the program's threads share: placed once, here, and never moved.
 var shared: Disk.Shared = undefined;
 var disk: Disk = undefined;
+/// The network thread and what it shares: placed here, as the disk thread's are.
+var net_shared: Net.Shared = undefined;
+var network: Net = undefined;
 /// The arena: its tables here, its pages' memory mapped at the start.
 var tracks: arena.Deck = undefined;
 var decks_shared: [board.decks]deck_thread.Shared = @splat(.{});
@@ -166,6 +173,43 @@ pub fn run() Exit {
             log.err("the disk thread is not in place", .{});
             return .event_ring;
         },
+    }
+
+    // the network thread, the deck's own 9P server, when the unit has a uid. A deck that
+    // cannot serve still plays: nothing of it ends the program
+    var serving = false;
+    defer if (serving) {
+        network.stop();
+        net_shared.deinit();
+    };
+    serve: {
+        var record_bytes: [256]u8 = undefined;
+        const record = switch (os.sys.readFile(config.net.identity_record, &record_bytes)) {
+            .whole => |whole| whole,
+            .too_long, .err => {
+                log.warn("the unit's identity cannot be read: the deck serves nothing", .{});
+                break :serve;
+            },
+        };
+        const uid = switch (identity.of(record)) {
+            .uid => |uid| uid,
+            .missing => |why| {
+                log.warn("the unit has no uid ({s}): the deck serves nothing", .{why});
+                break :serve;
+            },
+        };
+        net_shared.init() catch |e| {
+            log.warn("the network thread's wake cannot be made ({t}): the deck serves nothing", .{e});
+            break :serve;
+        };
+        network.init(&net_shared, uid, build_version.commit);
+        network.start() catch |e| {
+            log.warn("the network thread cannot be started ({t}): the deck serves nothing", .{e});
+            net_shared.deinit();
+            break :serve;
+        };
+        serving = true;
+        if (network.thread.awaitInPlace(in_place_ns) != .in_place) log.warn("the network thread is not in place: the deck serves nothing", .{});
     }
 
     // the stop of the decks and the controls, on every way out from here: the decks asked

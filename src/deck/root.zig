@@ -17,6 +17,7 @@
 //!   scene       the screen as data: a list of draw commands made from what the decks report
 //!   display     what draws on a target's panel; the XDJ-XZ's so far is its card and the panel's mode
 //!   disk        drives and what is loaded from them: a drive's life in a socket, the helper thread that mounts one
+//!   net         the deck on the network: its own 9P server, pairing, its uid
 //!   threads     the program's threads' bodies; so far the disk thread
 //!   audio       the deck's audio out: the kernel's PCM interface as data, and a block as the device's words
 pub const core = @import("zlktr_core");
@@ -35,6 +36,7 @@ pub const engine = @import("engine/root.zig");
 pub const codec = @import("codec/root.zig");
 pub const waveform = @import("waveform/root.zig");
 pub const disk = @import("disk/root.zig");
+pub const net = @import("net/root.zig");
 pub const threads = @import("threads/root.zig");
 pub const audio = @import("audio/root.zig");
 pub const scene = @import("scene/root.zig");
@@ -56,6 +58,7 @@ test {
     _ = codec;
     _ = waveform;
     _ = disk;
+    _ = net;
     _ = threads;
     _ = audio;
     _ = scene;
