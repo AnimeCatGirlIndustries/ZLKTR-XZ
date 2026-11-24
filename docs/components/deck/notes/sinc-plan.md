@@ -55,7 +55,7 @@ xzii at `bfd982e7`, by reading; nothing of it was built or run.
 | G10 | xzii's renderer held its own sine table by value: four renderers, four copies | the resynthesis plan, "16,976 bytes" | the kernel's table is one constant in the program, read by both decks |
 | G11 | The utility lane's sampler plays a sample "at its own rate", and the preview streams a file: either can be a file at another rate | `audio.md` Decisions | withdrawn as a gap: everything in the cache is 44,100 Hz, a sample and a preview too. The resampler holds no state, which is what lets the loader call it |
 | G12 | Resynthesis works in hops of 256 source frames and speaks at the output's rate; with a file at its own rate its model is in the file's frames | the resynthesis plan | withdrawn: the cache holds 44,100 Hz frames, so a model is in the output's frames |
-| G13 | There is no way to say what a block costs on the unit: xzii's `measure` has not moved, the emulator proves what is right and never how long it takes, and the unit needs its lease and Colin's word | the coordinator, 2026-11-22 | every cost below is a count or an estimate marked as one, until a measuring program runs on the unit (step 5) |
+| G13 | There is no way to say what a block costs on the unit: xzii's `measure` has not moved, the emulator proves what is right and never how long it takes, and the unit needs its lease and Colin's word | the coordinator, 2026-11-22 | closed: the measuring program (`src/measure/`) ran on the unit, 2026-11-23 ([the readings](../spec/engine.md#what-a-block-costs-on-the-unit)) |
 
 ## Part A: the resampler
 
@@ -161,21 +161,15 @@ greatest, and counted by the caller.
 
 ### What it costs
 
-Not measured: no code exists and nothing here can be timed on the unit yet (G13). What
-xzii measured on the unit, for scale: a lane read between frames by a straight line cost
-52 us a block, 1.8% of the block's 2,902 us; eight lanes of a deck, 293 us.
-
-An estimate from the counts, to be replaced by step 5's readings: if a multiply-add with
-its table read costs 10 to 20 cycles on the A9 at 996 MHz, one deck's block is 80 to
-160 us at a speed up to 1 (3 to 6% of the block) and 330 to 660 us at 4 and above (11 to
-23%), in one loop of plain code for every speed. That is one resampler a deck, not one a
-lane. A deck that follows a clock is seldom at exactly 1, so the filter's cost is the cost
-to plan on, as xzii's spec said of the straight line.
-
-If the reading is too high, in order: the taps (the numbers above are a configuration);
-then a second loop for speeds up to 1, where every tap shares one place between entries and
-four taps go in one vector. It is not proposed first: it is a second loop for one result,
-and the first reading may show it is not needed.
+Measured on the unit, 2026-11-23, by `measure 20000`: the readings and what they say are in
+[the engine's spec](../spec/engine.md#what-a-block-costs-on-the-unit). Against the estimate
+this section gave from the counts (80 to 160 us at a speed up to 1, 330 to 660 us at 4 and
+above, at 10 to 20 cycles a multiply-add): a stereo file at a semitone is 168 us mean, 248 us
+worst; at 4 it is 519 us, at 8 it is 550 us; a multiply-add with its table read is about 14
+cycles. The estimate held. One plain loop for every speed stays: a stereo file off a speed
+of 1 is under a tenth of the block. Eight stems at the greatest step on both decks on one
+core is the one case that is too close, and it is not in the prototype; its levers, in
+order, are a core a deck, the narrowing, then vectors.
 
 ### How it is checked
 
@@ -258,7 +252,7 @@ convert once on load."
 
 | | Question | What is known | Proposed |
 |---|---|---|---|
-| S1 | The kernel: taps and stop band | the table above; cost is the taps | 32 taps, 80 dB. **Colin, 2026-11-22: "32 is probable also fine."** Taken as the number to build on; heard on the unit against 64 before it is called settled |
+| S1 | The kernel: taps and stop band | the table above; cost is the taps | 32 taps, 80 dB. **Colin, 2026-11-22: "32 is probable also fine."** Taken as the number to build on; heard on the unit against 64 before it is called settled. Its cost, measured: the kernel is 113 us of a block at 32 taps, so 64 would be about 113 us more at a speed up to 1 (the filter's part doubled), a stereo file at a semitone then about 280 us of the 2,902 |
 | S2 | The greatest speed, and what happens above it | the wheel is uncharted (G5). The cache holds one rate (S7), so the step is the deck's speed and the bound is the same for every file | a step of 8; above it the deck moves at that step and the blocks are counted. Set again from the wheel's fastest spin when the control map's sitting charts it |
 | S3 | Coming back to a speed of exactly 1 with the position between two frames (G1) | staying there filters every frame after; moving onto the frame is a cut of less than half a frame, 11 us | **Decided, Colin, 2026-11-22: "yes on whole frame. I was thinkng about this, and I don't think it's optimal, but it works for now, if you have suggestions, let me know."** Built in the block: at exactly 1 forwards the block begins on the nearest whole frame. Suggested to him in its place and withdrawn: the step bent for one block so that the position arrives on a whole frame. His answer when it and two other ramps were put to him, 2026-11-23: "no ramp, if something is a cue, it starts playing from there, filter and catch artifacts." The move is counted (`Made.moved`) |
 | S4 | A speed of 0 (G7) | a constant on the outputs, or nothing | **Decided, Colin, 2026-11-22: "we can tun this as some slow speed stuff wil be wanted, but silence and a certain thresh hold works. we can tune later."** A deck slower than a step that is a number of the configuration makes silence, its position still moving; any speed above it is rendered. Built in the block (`config.deck.still_below`, a first value of a thousandth of the deck's speed, to tune by ear) |
@@ -278,7 +272,7 @@ spec's change.
 | 2 | The spec, [`spec/sinc.md`](../spec/sinc.md): what is built, written with it | the coordinator's review | **built** with steps 3 and 4, on the proposed numbers |
 | 3 | `dsp/window.zig`, `dsp/kernel.zig`: the table at compile time | pure tests; the table adds under two seconds to a build | **built** |
 | 4 | `sinc/position.zig`, `sinc/reach.zig`, `sinc/resample.zig` | pure tests on the host and on the deck's build | **built** |
-| 5 | The cost on the unit: a measuring program under `src/measure/` that times a block at each speed, as xzii's `measure engine` did | readings on the unit, mean and worst; the numbers in the spec | 4; the unit's lease and Colin's word |
+| 5 | The cost on the unit: the measuring program, `src/measure/` | readings on the unit, mean and worst | **done**: `measure 20000`, 2026-11-23, by xzii-services; [the readings](../spec/engine.md#what-a-block-costs-on-the-unit) |
 | 6 | The sum and the track deck's block; the copy at exactly 1; the report | pure tests on a small arena | **built**: `src/deck/engine/block.zig`, [its spec](../spec/engine.md); S5 is the output's |
 | 7 | Files at other rates, converted on load: the loader's call of `resample` and a page's exact place, with stream C | a pure test from a page's index to its frames; a system test from a file's header to the cache | stream C's loader; C1 |
 | 8 | On the unit: heard at speeds off 1, under the wheel, with a 48,000 Hz file | Colin's ear; the counters | 6; the jog path; the unit |
