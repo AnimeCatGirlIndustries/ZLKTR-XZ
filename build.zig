@@ -55,6 +55,7 @@ const container = @import("zbuild/container.zig");
 const emulator = @import("zbuild/emulator.zig");
 const root = @import("zbuild/root.zig");
 const stick = @import("zbuild/stick.zig");
+const encoded = @import("zbuild/encoded.zig");
 
 pub fn build(b: *std.Build) void {
     const host = target.host(b);
@@ -154,10 +155,15 @@ pub fn build(b: *std.Build) void {
         for (of_kind) |t| suite_compile.dependOn(&t.step);
         if (kind == .pure) {
             // and the build's own tools', which run where they do: on this machine
-            for ([_]*std.Build.Step.Compile{ emulator.runnerTests(b), root.toolTests(b), stick.toolTests(b) }) |tool_tests| {
+            for ([_]*std.Build.Step.Compile{ emulator.runnerTests(b), root.toolTests(b), stick.toolTests(b), encoded.toolTests(b) }) |tool_tests| {
                 suite.dependOn(&b.addRunArtifact(tool_tests).step);
                 suite_compile.dependOn(&tool_tests.step);
             }
+            // and the decoders against the reference encoders' files, which only running
+            // makes (zbuild/encoded.zig: Docker, and the network the first time)
+            const checker = encoded.check(b, host, host_core);
+            suite_compile.dependOn(&checker.step);
+            suite.dependOn(&encoded.run(b, host, checker).step);
         }
         all.dependOn(suite);
         all_compile.dependOn(suite_compile);

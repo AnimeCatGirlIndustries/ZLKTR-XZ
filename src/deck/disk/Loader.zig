@@ -53,6 +53,10 @@ const Rows = detail.Builder(config.waveform.detail_rows, detail.row_frames, page
 /// conversion's reach either side (a test below holds it to that).
 const source_most = 9 * 1024;
 
+/// A compressed file's decoded frames held at once: what a page needs and one frame more,
+/// so the frames a page needs are there with what the last frame decoded held past them.
+const decoded_most = source_most + codec.flac.max_block;
+
 const Lane = struct {
     state: enum {
         /// Nothing loaded, nothing asked.
@@ -115,7 +119,16 @@ const Load = struct {
     /// Reads that failed one after another.
     failures: u8 = 0,
     /// Its header, once parsed: the lane is committed from then.
-    info: ?codec.Info = null,
+    info: ?codec.Header = null,
+    /// No page can be made until more of the file arrives.
+    stalled: bool = false,
+    /// A compressed file's decoding: the byte its next frame begins at, and the frames
+    /// decoded and still held, `decoded_count` of them from the file's frame `decoded_from`.
+    cursor: u64 = 0,
+    decoded_from: u64 = 0,
+    decoded_count: usize = 0,
+    /// Every frame of it has been decoded.
+    decoded_end: bool = false,
     /// The next page of the track to make.
     next_page: u32 = 0,
     /// Samples a conversion made beyond full scale and held to it.
@@ -147,6 +160,10 @@ closes: [2 * lanes]?files.File = @splat(null),
 /// frames, for its overview. Used within one call.
 staging: [source_most][2]i32 = undefined,
 pcm: [page_frames][2]f32 = undefined,
+/// A compressed file's decoded frames, at 24-bit scale, and the block one frame is decoded
+/// into: the load's, used by one load at a time.
+decoded: [decoded_most][2]i32 = undefined,
+block: codec.flac.Block = undefined,
 
 /// Make the loader's value, in place. Every lane says it is empty.
 pub fn init(self: *Loader, arena: *Arena, all: *io.Files, mounter: *Mounter, drives: *const [sockets]volume.Drive, said: *[lanes]rt.Published(Said), overviews: *[lanes]rt.Published(waveform.Overview), details: *[lanes]rt.Published(detail.Detail), region: []u8) void {
@@ -169,10 +186,8 @@ pub fn holding(self: *const Loader) bool {
 /// Whether a page could be made now: the thread then turns again at once, not on a tick.
 pub fn busy(self: *const Loader) bool {
     const load = self.active orelse return false;
-    const info = load.info orelse return false;
-    const lane = &self.lane[load.lane];
-    if (load.next_page >= lane.pages) return false;
-    return self.arrivedFor(&load, info, load.next_page);
+    if (load.info == null or load.stalled) return false;
+    return load.next_page < self.lane[load.lane].pages;
 }
 
 /// A request of the controls thread.
@@ -316,6 +331,7 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
             .read => |n| {
                 load.arrived += n;
                 load.failures = 0;
+                load.stalled = false;
                 // fewer than asked only at the file's end: `Files` asks on after a short read
                 if (n == 0 or load.arrived >= load.file_bytes) {
                     load.read_end = true;
@@ -385,9 +401,9 @@ fn parse(self: *Loader, l: u8) void {
         }
         return self.reject(l, codec.refusal(e));
     };
-    if (!convert.takes(info.rate)) return self.reject(l, .unsupported_rate);
+    if (!convert.takes(info.rate())) return self.reject(l, .unsupported_rate);
     // its length in the arena's frames, by the one conversion every program shares
-    const converted = core.units.framesAt(info.frames, info.rate, convert.rate);
+    const converted = core.units.framesAt(info.frames(), info.rate(), convert.rate);
     if (converted == 0) return self.reject(l, .empty);
     if (converted > config.arena.max_track_frames) return self.reject(l, .too_long);
     const frames: u32 = @intCast(converted);
@@ -402,6 +418,14 @@ fn parse(self: *Loader, l: u8) void {
     load.info = info;
     load.next_page = 0;
     load.clipped = 0;
+    load.stalled = false;
+    load.cursor = switch (info) {
+        .flac => |f| f.audio_offset,
+        .pcm => 0,
+    };
+    load.decoded_from = 0;
+    load.decoded_count = 0;
+    load.decoded_end = false;
     lane.frames = frames;
     lane.pages = pages;
     lane.loaded = self.arena.loaded(l);
@@ -413,7 +437,10 @@ fn parse(self: *Loader, l: u8) void {
     lane.rows_changed = false;
     self.details[l].publish(&lane.rows.view);
     lane.state = .filling;
-    log.info("lane {d}: {s}: {d} frames at {d} Hz, {d} bits: {d} pages", .{ l, lane.path[0..lane.path_len], info.frames, info.rate, @as(u32, if (info.depth == .s16) 16 else 24), pages });
+    const depth = switch (info) {
+        inline else => |i| i.depth,
+    };
+    log.info("lane {d}: {s}: {t}, {d} frames at {d} Hz, {d} bits: {d} pages", .{ l, lane.path[0..lane.path_len], std.meta.activeTag(info), info.frames(), info.rate(), @as(u32, if (depth == .s16) 16 else 24), pages });
 }
 
 /// The file tried is not one the loader takes: the next of the drive's root is tried.
@@ -437,13 +464,78 @@ fn refuse(self: *Loader, l: u8, why: core.Refusal) void {
     self.say(l, .{ .refused = .{ .request = asked, .why = why } });
 }
 
-/// Whether the bytes a page needs are in the region, or no more will come.
-fn arrivedFor(self: *const Loader, load: *const Load, info: codec.Info, track_page: u32) bool {
-    _ = self;
-    if (load.read_end) return true;
-    const needs = convert.needs(Arena, track_page, info.rate, info.frames);
-    const bytes = info.bytesOf(needs.first, needs.count);
-    return bytes.offset + bytes.len <= load.arrived;
+/// Whether a page's source frames could be had: had (in `out`); not until more of the
+/// file arrives; or never, the file's bytes ending before them.
+const Supply = enum { ready, wait, lost };
+
+/// A page's source frames, `needs`, into `out`: unpacked from the window for samples that
+/// lie as they are, decoded in order for a compressed file.
+fn supply(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frames, out: [][2]i32) Supply {
+    switch (header) {
+        .pcm => |info| {
+            const bytes = info.bytesOf(needs.first, needs.count);
+            const end = bytes.offset + bytes.len;
+            if (end > load.arrived) {
+                if (!load.read_end) return .wait;
+                // nothing more arrives, and the file had more than this: the drive left, or
+                // its reads failed to the end
+                if (load.arrived < load.file_bytes) return .lost;
+            }
+            // what the file ends short of its header's word is silence
+            const have: usize = @intCast(@min(end, load.arrived) -| bytes.offset);
+            const at: usize = @intCast(bytes.offset - load.base);
+            codec.pcm.unpack(info, self.region[at..][0..@min(have, bytes.len)], out);
+            return .ready;
+        },
+        .flac => |info| return self.decode(load, info, needs, out),
+    }
+}
+
+/// A compressed file's frames for a page: what is held of frames before them let go, its
+/// frames decoded from the window in order until they reach the page's last, and the page's
+/// copied out. A frame not wholly arrived waits for more of the file.
+fn decode(self: *Loader, load: *Load, info: codec.flac.Info, needs: convert.Frames, out: [][2]i32) Supply {
+    // the frames before this page's first are no page's from here
+    if (needs.first > load.decoded_from) {
+        const drop: usize = @intCast(@min(needs.first - load.decoded_from, load.decoded_count));
+        std.mem.copyForwards([2]i32, self.decoded[0 .. load.decoded_count - drop], self.decoded[drop..load.decoded_count]);
+        load.decoded_from += drop;
+        load.decoded_count -= drop;
+    }
+    const scale: i32 = if (info.depth == .s16) 256 else 1;
+    while (load.decoded_from + load.decoded_count < @as(u64, needs.first) + needs.count and !load.decoded_end) {
+        const at: usize = @intCast(load.cursor - load.base);
+        const bytes = self.region[at..@intCast(load.arrived - load.base)];
+        const frame = codec.flac.decode(&info, bytes, &self.block) catch |e| switch (e) {
+            error.Truncated => {
+                if (!load.read_end) return .wait;
+                if (load.arrived < load.file_bytes) return .lost;
+                // the file ends inside a frame: what it does not hold is silence
+                load.decoded_end = true;
+                break;
+            },
+            error.BadFrame, error.BadChecksum, error.Mismatch => {
+                log.warn("lane {d}: the frame at byte {d} does not decode ({t}): nothing more of the file is read", .{ load.lane, load.cursor, e });
+                return .lost;
+            },
+        };
+        load.cursor += frame.bytes;
+        if (load.decoded_count == 0) load.decoded_from = frame.first;
+        // frames come in order, each where the last ended
+        if (frame.first != load.decoded_from + load.decoded_count or load.decoded_count + frame.samples > self.decoded.len) {
+            log.warn("lane {d}: the frame at byte {d} is not where the last ended: nothing more of the file is read", .{ load.lane, load.cursor });
+            return .lost;
+        }
+        for (self.decoded[load.decoded_count..][0..frame.samples], self.block[0][0..frame.samples], self.block[1][0..frame.samples]) |*f, on_left, on_right| {
+            f.* = .{ on_left * scale, on_right * scale };
+        }
+        load.decoded_count += frame.samples;
+        if (frame.first + frame.samples >= info.frames) load.decoded_end = true;
+    }
+    for (out, needs.first..) |*f, frame| {
+        f.* = if (frame >= load.decoded_from and frame < load.decoded_from + load.decoded_count) self.decoded[@intCast(frame - load.decoded_from)] else .{ 0, 0 };
+    }
+    return .ready;
 }
 
 /// Pages of the load that holds the region, in order from its next, as many as have their
@@ -456,14 +548,15 @@ fn makePages(self: *Loader) void {
     const until = os.sys.monotonicNs() + config.load.turn_budget_us * std.time.ns_per_us;
     while (load.next_page < lane.pages) {
         const p = load.next_page;
-        const needs = convert.needs(Arena, p, info.rate, info.frames);
-        const bytes = info.bytesOf(needs.first, needs.count);
-        const end = bytes.offset + bytes.len;
-        if (end > load.arrived) {
-            if (!load.read_end) return;
-            // nothing more arrives, and the file had more than this: the drive left, or its
-            // reads failed to the end
-            if (load.arrived < load.file_bytes) return self.lost(l);
+        const needs = convert.needs(Arena, p, info.rate(), info.frames());
+        const source = self.staging[0..needs.count];
+        switch (self.supply(load, info, needs, source)) {
+            .ready => {},
+            .wait => {
+                load.stalled = true;
+                return;
+            },
+            .lost => return self.lost(l),
         }
         const ticket = switch (self.arena.take(l, p, .guaranteed)) {
             .fresh => |ticket| ticket,
@@ -471,12 +564,7 @@ fn makePages(self: *Loader) void {
             .held, .filling, .later, .none, .over_reservation => return,
         };
         const page = self.arena.bytes(ticket) orelse return;
-        const source = self.staging[0..needs.count];
-        // what the file ends short of its header's word is silence
-        const have: usize = @intCast(@min(end, load.arrived) -| bytes.offset);
-        const at: usize = @intCast(bytes.offset - load.base);
-        codec.pcm.unpack(info, self.region[at..][0..@min(have, bytes.len)], source);
-        const made = convert.make(Arena, page, source, p, info.rate, info.frames);
+        const made = convert.make(Arena, page, source, p, info.rate(), info.frames());
         load.clipped +|= made.clipped;
         const here = @min(page_frames, lane.frames - p * page_frames);
         arena_module.sample.load(self.pcm[0..here], page, 0);
@@ -589,10 +677,13 @@ pub fn turn(self: *Loader) !void {
 fn room(self: *Loader, load: *Load) usize {
     const free = self.region.len - @as(usize, @intCast(load.arrived - load.base));
     if (free >= config.load.read_bytes or load.info == null) return free;
-    const info = load.info.?;
     const lane = &self.lane[load.lane];
-    // the first byte any page from the next on needs: the next's first source frame
-    const keep_from = if (load.next_page >= lane.pages) load.arrived else @min(load.arrived, info.bytesOf(convert.needs(Arena, load.next_page, info.rate, info.frames).first, 0).offset);
+    // the first byte any page from the next on needs: the next's first source frame, or a
+    // compressed file's next frame to decode
+    const keep_from = if (load.next_page >= lane.pages) load.arrived else switch (load.info.?) {
+        .pcm => |info| @min(load.arrived, info.bytesOf(convert.needs(Arena, load.next_page, info.rate, info.frames).first, 0).offset),
+        .flac => @min(load.arrived, load.cursor),
+    };
     if (keep_from > load.base) {
         const from: usize = @intCast(keep_from - load.base);
         const to: usize = @intCast(load.arrived - load.base);

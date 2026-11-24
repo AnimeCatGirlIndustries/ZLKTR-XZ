@@ -111,7 +111,10 @@ pub const Spec = struct {
 // to 200,000 bytes a second and plugs it twice more (the host's load from 15 to 8; one run
 // each, 2026-11-23). With the fifth, a track loaded and played by a deck's thread (a few
 // seconds of playing), the area's start took 64.5 s whole, the machine's own start in it
-// (the host's load from 16 to 9; one run). Its budget is a few times the binary's time:
+// (the host's load from 16 to 9; one run). With the load stage's cases (a file bigger than
+// the load window, an AIFF, a FLAC, two of them 5.6 MB written to the stick and read back),
+// the area's start took 82.1 s whole (the host's load at 6.5; one run, 2026-11-23). Its
+// budget is a few times the binary's time:
 // that time is the kernel's finding and letting go of sticks and a slowed stick's reads,
 // not the program's.
 pub const specs = [_]Spec{
@@ -153,7 +156,7 @@ pub const specs = [_]Spec{
     .{ .name = "deck-machine", .kind = .machine, .area = .deck, .budget_s = 60, .root = .{ .file = .{ .path = "tests/machine/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
-    .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 120, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 200, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // the measuring program started as it is run on the unit, told to read 40 blocks a
     // reading, and held to its whole run: a binary of its own, since its time is the
     // program's and not a test's. With it the area's four binaries took 11.9 s where its

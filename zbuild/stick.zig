@@ -58,17 +58,26 @@ pub const image_name = "stick.img";
 /// The exFAT tools' package, fetched and held to its pin: the file itself, for the
 /// formatter's step here and for the runner's checker.
 pub fn package(b: *std.Build) std.Build.LazyPath {
-    const file = b.fmt("{s}-{s}.apk", .{ tools.name, tools.version });
-    const url = b.fmt("{s}/{s}/{s}/{s}/{s}", .{ root.alpine.mirror, root.alpine.release, tools.repository, tools.arch, file });
+    return fetch(b, .{ .name = tools.name, .version = tools.version, .repository = tools.repository, .sha256 = tools.sha256, .pinned_in = "zbuild/stick.zig" });
+}
+
+/// An Alpine package for this processor (`tools.arch`), fetched in the container and held
+/// to its SHA-256: the file itself. `pinned_in` is the file whose pin moves when Alpine has
+/// moved on from that version.
+pub const Apk = struct { name: []const u8, version: []const u8, repository: []const u8, sha256: []const u8, pinned_in: []const u8 };
+
+pub fn fetch(b: *std.Build, apk: Apk) std.Build.LazyPath {
+    const file = b.fmt("{s}-{s}.apk", .{ apk.name, apk.version });
+    const url = b.fmt("{s}/{s}/{s}/{s}/{s}", .{ root.alpine.mirror, root.alpine.release, apk.repository, tools.arch, file });
     const script = b.fmt(
-        \\fail() {{ echo "stick: $*" >&2; exit 1; }}
-        \\wget -q -O /package.apk {s} || fail "{s} is not at {s}: when Alpine has moved on from that version, the pin in zbuild/stick.zig moves with it"
+        \\fail() {{ echo "fetch: $*" >&2; exit 1; }}
+        \\wget -q -O /package.apk {s} || fail "{s} is not at {s}: when Alpine has moved on from that version, the pin in {s} moves with it"
         \\echo "{s}  /package.apk" | sha256sum -c - >/dev/null 2>&1 || fail "{s} is not the file that is pinned: its SHA-256 is $(sha256sum < /package.apk | cut -d' ' -f1)"
         \\cat /package.apk
-    , .{ url, file, url, tools.sha256, file });
-    const fetch = b.addSystemCommand(&.{ "docker", "run", "--rm", "--platform", tools.platform, root.alpine.container, "sh", "-euc", script });
-    fetch.setName("fetch the exFAT tools' package (Docker, the network)");
-    return fetch.captureStdOut(.{ .basename = file });
+    , .{ url, file, url, apk.pinned_in, apk.sha256, file });
+    const step = b.addSystemCommand(&.{ "docker", "run", "--rm", "--platform", tools.platform, root.alpine.container, "sh", "-euc", script });
+    step.setName(b.fmt("fetch {s} (Docker, the network)", .{file}));
+    return step.captureStdOut(.{ .basename = file });
 }
 
 /// The image: the formatter's volume behind a partition table. Zig makes it again only
