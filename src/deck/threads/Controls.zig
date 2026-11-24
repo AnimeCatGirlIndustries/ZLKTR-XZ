@@ -101,6 +101,8 @@ pub const Said = struct {
     uncharted: u32 = 0,
     /// Replies read, a link: what the stats print as each link's frames.
     replies: [board.links.count]u32 = @splat(0),
+    /// Frames written, a link: what the stats print as each link's `written`.
+    written: [board.links.count]u32 = @splat(0),
 };
 
 /// What every other thread reaches of this one. Placed once, by whoever starts it.
@@ -404,7 +406,9 @@ fn onTick(self: *Controls) void {
             // a jog opened again is told what its deck holds afresh, its records numbered on
             .jog_l, .jog_r => |id| {
                 const jog_of = &self.jogs[@backingInt(deckOfJog(id))];
-                jog_of.* = .{ .sender = .{ .number = jog_of.sender.number }, .view = jog_of.view };
+                // a record never sent keeps its number, whichever of the link's polls answered first
+                const number = if (jog_of.pending) |kept| kept.number else jog_of.sender.number;
+                jog_of.* = .{ .sender = .{ .number = number }, .view = jog_of.view };
             },
             .power, .panel, .mixer => {},
         };
@@ -571,7 +575,10 @@ fn publish(self: *Controls) void {
         .unruled = self.state.unruled,
         .uncharted = self.decoder.uncharted,
     };
-    for (&said.replies, &self.links) |*n, *link| n.* = link.reader.frames;
+    for (&said.replies, &said.written, &self.links) |*n, *w, *link| {
+        n.* = link.reader.frames;
+        w.* = link.written;
+    }
     for (&said.tempo, &said.tempo_locked, self.state.tempo) |*level, *locked, t| {
         level.* = t.value;
         locked.* = t.locked;

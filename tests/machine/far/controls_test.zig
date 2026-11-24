@@ -395,6 +395,48 @@ test "each jog is written its deck's display: the left, holding a track, the rec
     far.sent(.jog_r, &buf);
 }
 
+test "the right jog's device removed while its display's frame waits to go out, and added again: the thread opens its link again, reads it and writes it its display" {
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.controls.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    const jog_r = @backingInt(links.Id.jog_r);
+    // the thread writes the right jog once the node takes a frame: once a frame an earlier
+    // case's thread wrote, which stands across opens, has gone out with a transfer, which a
+    // reply at the far end asks for. Then the frame it writes waits, nothing at the far end
+    // asking for another transfer, and the poll for the next stays armed
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    var period: u16 = 1500;
+    while ((try running.said()).written[jog_r] == 0) : (period += 1) {
+        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
+        far.reply(.jog_r, &periodReply(.jog_r, period));
+        far.sleepMs(50);
+    }
+    far.sleepMs(50);
+    const before = try running.said();
+
+    // the device goes, under both of the thread's polls, and comes back. A poll that held
+    // the node would keep the driver from giving it to the thread's next open
+    try far.unbind(.jog_r);
+    far.sleepMs(100);
+    try far.bind(.jog_r);
+    // opened again on a tick, it reads what its far end sends and is written again
+    var i: u16 = 0;
+    while (true) : (i += 1) {
+        const now = try running.said();
+        if (now.replies[jog_r] > before.replies[jog_r] and now.written[jog_r] > before.written[jog_r]) break;
+        if (os.sys.monotonicNs() >= until + 15 * std.time.ns_per_s) {
+            std.debug.print("the right jog after its device came back: replies {d} (were {d}), frames written {d} (were {d})\n", .{ now.replies[jog_r], before.replies[jog_r], now.written[jog_r], before.written[jog_r] });
+            return error.TestUnexpectedResult;
+        }
+        far.reply(.jog_r, &periodReply(.jog_r, 2000 + i));
+        far.sleepMs(50);
+    }
+}
+
 /// The power controller's reply with the left deck's VINYL SPEED ADJUST at `reading`, its
 /// switch on, the rest at 0.
 fn knobReply(reading: u16) [links.of(.power).read]u8 {
