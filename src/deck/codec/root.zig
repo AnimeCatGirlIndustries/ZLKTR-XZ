@@ -7,6 +7,7 @@
 //!   wav   a RIFF/WAVE file
 //!   aiff  a FORM/AIFF or AIFF-C file, uncompressed
 //!   flac  a FLAC file: its header, and a frame decoded
+//!   mp3   an MP3 file (MPEG Layer III): its header, and its frames decoded by the vendored minimp3
 const std = @import("std");
 const core = @import("zlktr_core");
 
@@ -14,12 +15,14 @@ pub const pcm = @import("pcm.zig");
 pub const wav = @import("wav.zig");
 pub const aiff = @import("aiff.zig");
 pub const flac = @import("flac.zig");
+pub const mp3 = @import("mp3.zig");
 
 /// What a file's header says: its samples as they lie (a WAV's, an AIFF's), where a run of
-/// frames is found by arithmetic; or a FLAC's, which are decoded in order.
+/// frames is found by arithmetic; or a FLAC's or an MP3's, which are decoded in order.
 pub const Header = union(enum) {
     pcm: pcm.Info,
     flac: flac.Info,
+    mp3: mp3.Info,
 
     /// Frames of audio, of the file's own rate.
     pub fn frames(header: Header) u32 {
@@ -33,9 +36,19 @@ pub const Header = union(enum) {
             inline else => |info| info.rate,
         };
     }
+
+    /// Bits a sample as the file holds them; none for a file whose samples are made by its
+    /// decoder (an MP3's).
+    pub fn bits(header: Header) ?u8 {
+        return switch (header) {
+            .pcm => |info| if (info.depth == .s16) 16 else 24,
+            .flac => |info| info.bits(),
+            .mp3 => null,
+        };
+    }
 };
 
-pub const Error = wav.Error || aiff.Error || flac.Error || error{
+pub const Error = wav.Error || aiff.Error || flac.Error || mp3.Error || error{
     /// None of the containers taken.
     UnknownFormat,
 };
@@ -47,6 +60,8 @@ pub fn parse(source: anytype) Error!Header {
     if (std.mem.eql(u8, &magic, "RIFF")) return .{ .pcm = try wav.parse(source) };
     if (std.mem.eql(u8, &magic, "FORM")) return .{ .pcm = try aiff.parse(source) };
     if (std.mem.eql(u8, &magic, "fLaC")) return .{ .flac = try flac.parse(source) };
+    // an ID3v2 tag, or a frame's sync at the file's start
+    if (std.mem.eql(u8, magic[0..3], "ID3") or (magic[0] == 0xFF and magic[1] & 0xE0 == 0xE0)) return .{ .mp3 = try mp3.parse(source) };
     return error.UnknownFormat;
 }
 
@@ -57,6 +72,8 @@ pub fn refusal(e: Error) core.Refusal {
         error.NotWav => .not_wav,
         error.NotAiff => .not_aiff,
         error.NotFlac => .not_flac,
+        // the shared set has no word for an MP3 that is not one
+        error.NotMp3 => .unknown_format,
         error.UnsupportedBlock => .unsupported_block,
         error.Incomplete => .incomplete,
         error.UnsupportedEncoding => .unsupported_encoding,
@@ -105,4 +122,5 @@ test {
     _ = wav;
     _ = aiff;
     _ = flac;
+    _ = mp3;
 }

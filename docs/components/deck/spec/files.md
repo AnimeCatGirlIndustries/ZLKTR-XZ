@@ -268,6 +268,8 @@ thread turns again at once while a page could be made (it does not wait on its t
 A page is made in one pass: its source frames (`convert.needs`) had: for a WAV or an AIFF
 unpacked from the window where they lie (`pcm.Info.bytesOf`, `pcm.unpack`); for a FLAC
 decoded in order from the window into a ring of frames (a page's and one FLAC frame more),
+each format a step of its own (an MP3's samples placed where the last ended, its delay
+passed over, its floats made 24-bit, held at full scale and counted),
 what is before the page's first let go, each frame decoded from the byte the last ended at
 (a frame not wholly arrived waits for more of the file; one that does not decode, or is not
 where the last ended, leaves the lane `gone`), and the window keeping the bytes from the
@@ -318,9 +320,10 @@ measuring program times it (`measure BLOCKS`, a page from 48,000 Hz).
 ### The loader's pure pieces
 
 `src/deck/codec/`: the containers the loader takes, chosen by a file's first four bytes
-(`codec.parse`: `RIFF` a WAV, `FORM` an AIFF, `fLaC` a FLAC, anything else
-`unknown_format`), each giving a `Header`: for a WAV or an AIFF `pcm.Info` (where the audio
-is, its frames, its rate, its depth and its byte order), for a FLAC `flac.Info`. Every
+(`codec.parse`: `RIFF` a WAV, `FORM` an AIFF, `fLaC` a FLAC, an ID3v2 tag or a frame's sync
+an MP3, anything else `unknown_format`), each giving a `Header`: for a WAV or an AIFF
+`pcm.Info` (where the audio is, its frames, its rate, its depth and its byte order), for a
+FLAC `flac.Info`, for an MP3 `mp3.Info`. Every
 fault is a refusal of zlktr-core's set (`codec.refusal`). Which rates load is the loader's
 to say (`convert.takes`), not the header's.
 
@@ -337,6 +340,14 @@ to say (`convert.takes`), not the header's.
   check); its header gives the file's rate, depth, frames and block sizes, stereo 16 or 24
   bits, frames of at most 16,384 samples (`unsupported_block` past it), and a file that does
   not say its length is `incomplete`.
+- `mp3.zig`: MPEG Layer III (MPEG-1, 2 and 2.5), its frames decoded one at a time by the
+  vendored minimp3 (`vendor/minimp3/`, CC0, compiled freestanding into the deck's library),
+  which this file alone calls. Its header: the first frame after an ID3v2 tag, and in it the
+  encoder's Xing or Info tag (how many frames follow) and LAME tag (the encoder's delay and
+  padding), so its length is exact and its first decoded samples, the encoder's delay and
+  the decoder's 529, are passed over; a file without that tag is `incomplete`. Short of the
+  file's end minimp3 is given a frame only when the whole of it has arrived, since it passes
+  over a part of one as no audio. One channel is both channels.
 - `pcm.zig`: the frames out of the bytes (`unpack`: `[2]i32` at 24-bit scale, a 16-bit
   sample times 256, in the file's byte order, silence for a frame the bytes do not hold),
   which is the form the arena takes.
@@ -462,7 +473,18 @@ at 48,000 Hz) written as a WAV by a tool of ours and encoded by the pinned refer
 encoder (1.4.3) at `-0`, `-5` and `-8`, decoded from its first frame to its last, every
 sample of both channels the tone's own, recomputed from the catalog. Broken on purpose
 (the middle-and-difference form put back a sample off), it failed at the first file and
-sample that differed. `codec/flac.zig`'s own tests: the header at each depth with a block
+sample that differed. The same check takes the reference MP3 encoder's (LAME 3.100, 192
+kbit/s, two of the tones): each decoded whole, its length the tone's exactly, every sample
+within 0.02 of full scale of the tone's (a sample's misplacement by one at 1 kHz is about
+0.07), each channel's pitch from its rising crossings of zero within 1 Hz; broken on
+purpose (the decoder's delay taken as 528), it failed at the first sample judged. An MP3
+written by the test (100 silent frames after an Info and LAME tag frame) is loaded from the
+stick: its length its tags' less the delay and padding, every page made and silence;
+broken on purpose (each sample made one step off silence), the case failed.
+`codec/mp3.zig`'s own tests: the header past an ID3v2 tag and the encoder's frame, the
+length its tags say; a file with no frame, with no tag, with nothing in it, each refused by
+name; silence decoded to silence a frame at a time, and a frame not wholly given asked for.
+`codec/flac.zig`'s own tests: the header at each depth with a block
 before it passed over; each thing not taken by name; a frame's header checked against
 itself, a byte changed failing its check and one cut short asking for more. Broken on purpose on the stage (one try a read; the
 window's start set a frame off), each case failed.
@@ -536,7 +558,8 @@ closed, and with it closed the mount point is unmounted.
 
 | Gap |
 |---|
-| A WAV, an AIFF or a FLAC loads, and only as the first file of a drive's root that the loader takes: MP3 is next (Colin: "All four now"); no browser's choice, no points, no grid |
+| A WAV, an AIFF, a FLAC or an MP3 loads, and only as the first file of a drive's root that the loader takes; no browser's choice, no points, no grid |
+| An MP3 without the encoder's Xing or Info tag is refused `incomplete`: its length is not known until it is decoded whole. An MP3 that is not silence is decoded on the emulator by no test; the reference encoder's is decoded on the host by `codec-encoded`. The decoding's cost on the unit is not measured |
 | A FLAC is decoded on the emulator only as written by the test's own writer (verbatim frames); the reference encoder's output is decoded on the host by `codec-encoded`, never on the 32-bit machine, and the decoding's cost on the unit is not measured |
 | A track is made whole from its start, whatever the playhead: a jump far into a track still loading plays silence until the pages there are made. A track longer than its lane's share (about 17 minutes) is refused (Colin, 2026-11-23: "Whole track in cache for now"; streaming the arena is decided later from the unit's measurements) |
 | A header with more before its audio than the load window holds (a large picture in its metadata) is refused `incomplete` |

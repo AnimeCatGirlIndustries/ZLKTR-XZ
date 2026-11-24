@@ -33,16 +33,27 @@ pub const Tone = struct {
     /// fixed polynomials only; `-5` (its default) and `-8` with coefficients of the frame's
     /// own, to higher orders, choosing how to write the two channels.
     flac: []const []const u8 = &.{},
+    /// The reference MP3 encoder's settings, each a file of its own: `<name>-<tag>.mp3`.
+    mp3: []const Mp3 = &.{},
 };
+
+pub const Mp3 = struct {
+    tag: []const u8,
+    /// The encoder's arguments, as one would type them.
+    args: []const u8,
+};
+
+/// A constant 192 kbit/s, the encoder choosing how to write the two channels.
+const cbr192: Mp3 = .{ .tag = "192k", .args = "--cbr -b 192" };
 
 pub const all = [_]Tone{
     // two sines a channel apart, at the arena's rate and 16 bits
-    .{ .name = "sines16-44k", .rate = 44_100, .bits = 16, .frames = 3 * 44_100, .left = .{ .wave = .sine, .hz = 1000, .level = 0.5 }, .right = .{ .wave = .sine, .hz = 1500, .level = 0.4 }, .flac = &.{ "-0", "-5", "-8" } },
+    .{ .name = "sines16-44k", .rate = 44_100, .bits = 16, .frames = 3 * 44_100, .left = .{ .wave = .sine, .hz = 1000, .level = 0.5 }, .right = .{ .wave = .sine, .hz = 1500, .level = 0.4 }, .flac = &.{ "-0", "-5", "-8" }, .mp3 = &.{cbr192} },
     // noise, which no predictor narrows, at the highest rate and depth taken
     .{ .name = "noise24-96k", .rate = 96_000, .bits = 24, .frames = 96_000, .left = .{ .wave = .noise, .level = 0.25 }, .right = .{ .wave = .noise, .level = 0.25 }, .flac = &.{ "-5", "-8" } },
     // the same sine on both channels, its low four bits always zero: the difference of the
     // channels is nothing, and the encoder leaves the zero bits out
-    .{ .name = "wasted16-48k", .rate = 48_000, .bits = 16, .frames = 48_000, .left = .{ .wave = .sine, .hz = 440, .level = 0.5, .quantum = 16 }, .right = .{ .wave = .sine, .hz = 440, .level = 0.5, .quantum = 16 }, .flac = &.{"-5"} },
+    .{ .name = "wasted16-48k", .rate = 48_000, .bits = 16, .frames = 48_000, .left = .{ .wave = .sine, .hz = 440, .level = 0.5, .quantum = 16 }, .right = .{ .wave = .sine, .hz = 440, .level = 0.5, .quantum = 16 }, .flac = &.{"-5"}, .mp3 = &.{cbr192} },
 };
 
 /// A tone by its name.

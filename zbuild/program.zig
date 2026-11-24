@@ -39,7 +39,7 @@ pub fn draw(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
 /// whatever is shared; what sharing saves is the C the library links. When SQLite and the
 /// Link SDK arrive, each is compiled once per target and not once per build.
 pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module, draw_module: *std.Build.Module) *std.Build.Module {
-    return b.createModule(.{
+    const library = b.createModule(.{
         .root_source_file = b.path("src/deck/root.zig"),
         .target = core_module.resolved_target,
         .optimize = core_module.optimize,
@@ -50,6 +50,16 @@ pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *st
             .{ .name = "draw", .module = draw_module },
         },
     });
+    minimp3(b, library);
+    return library;
+}
+
+/// The vendored MP3 decoder (vendor/minimp3/), compiled into a module whose codec calls it
+/// (src/deck/codec/mp3.zig): freestanding, against our two stand-ins for the C library's
+/// headers, with nothing of a C library linked.
+pub fn minimp3(b: *std.Build, module: *std.Build.Module) void {
+    module.addIncludePath(b.path("vendor/minimp3/include"));
+    module.addCSourceFile(.{ .file = b.path("vendor/minimp3/minimp3.c"), .flags = &.{ "-std=c99", "-ffreestanding", "-fno-sanitize=undefined" } });
 }
 
 /// The deck program over its library, and over the kernel's calls for where its lines go.
