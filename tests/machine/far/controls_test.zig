@@ -330,3 +330,69 @@ test "the left jog touched and turned at its far end is held on its deck's ring;
     try awaitJog(&running, 1300, .free);
     try testing.expectEqual(@as(u32, 0), (try running.said()).dropped);
 }
+
+/// The power controller's reply with the left deck's VINYL SPEED ADJUST at `reading`, its
+/// switch on, the rest at 0.
+fn knobReply(reading: u16) [links.of(.power).read]u8 {
+    var frame: [links.of(.power).read]u8 = @splat(0);
+    std.mem.writeInt(u16, frame[0..2], reading, .big);
+    frame[links.power_switch_byte] = 1;
+    links.stamp(&frame);
+    return frame;
+}
+
+/// The touch controller's raw X and Y for a pixel of the panel: the measured line run
+/// backwards. Held to what the pixel is: the line forwards gives it back.
+fn rawOf(x: i32, y: i32) struct { u16, u16 } {
+    const t = deck.config.touch;
+    const raw_x: u16 = @intFromFloat(@round((@as(f32, @floatFromInt(x)) - t.x_at_zero) / t.x_per_raw));
+    const raw_y: u16 = @intFromFloat(@round((@as(f32, @floatFromInt(y)) - t.y_at_zero) / t.y_per_raw));
+    return .{ raw_x, raw_y };
+}
+
+test "the left deck's knob turned at the power controller's far end shows its overlay; a touch on its lock at the touch controller locks it" {
+    const targets = deck.scene.targets;
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.controls.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    // the knob as it stands, then turned: the overlay up
+    try powerRead(&running, &knobReply(0));
+    try powerRead(&running, &knobReply(512));
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while ((try running.said()).brakes[0].overlay.adjusted_ns == 0) {
+        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
+        far.sleepMs(2);
+    }
+    try testing.expectEqual(deck.control.brakes.Knob.brake, (try running.said()).knob[0]);
+
+    const lock = targets.box(.left, .lock);
+    const cx = lock.x + @as(i32, lock.w / 2);
+    const cy = lock.y + @as(i32, lock.h / 2);
+    const raw = rawOf(cx, cy);
+    try testing.expectEqual(deck.links.touch.Point{ .x = cx, .y = cy }, deck.links.touch.calibrate(raw[0], raw[1]));
+    // A touch put down on it while the panel is whole, a few times at most: the emulator's
+    // controller may give a first report with one axis of the touch before (seen in the
+    // touch's own case), which puts the touch down off the target
+    var tries: u32 = 0;
+    while (tries < 3) : (tries += 1) {
+        const said = try running.said();
+        try testing.expect(!said.brakes[0].locked);
+        // the panel whole: turned again if it is near hiding, then a pop's time and a little
+        const times = said.brakes[0].overlay;
+        if (os.sys.monotonicNs() + 1_000 * std.time.ns_per_ms > times.adjusted_ns + targets.hide_ns) try powerRead(&running, &knobReply(512 + @as(u16, @intCast(tries)) + 1));
+        far.sleepMs(deck.config.control.overlay_pop_ms + 50);
+        far.touch(raw[0], raw[1], 300);
+        const press_until = os.sys.monotonicNs() + 2 * std.time.ns_per_s;
+        while (os.sys.monotonicNs() < press_until and !(try running.said()).brakes[0].locked) far.sleepMs(5);
+        far.touchUp();
+        if ((try running.said()).brakes[0].locked) break;
+    } else {
+        std.debug.print("a touch at the left deck's lock did not lock it\n", .{});
+        return error.TestUnexpectedResult;
+    }
+    try testing.expect(!(try running.said()).brakes[1].locked);
+}

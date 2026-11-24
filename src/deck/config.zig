@@ -255,6 +255,11 @@ pub const control = struct {
     /// thread.
     pub const tick_ms = 10;
 
+    /// A choice: how often the controls thread looks for the touch screen's input device
+    /// while it is not open, in milliseconds: finding it reads the names of the kernel's
+    /// input devices, too much to do at every tick.
+    pub const touch_seek_ms = 1_000;
+
     /// A choice: records taken from one link at one wake, so that a link that will not
     /// stop talking does not keep the others from being read. A polled link gives one a
     /// change at most every 2 ms.

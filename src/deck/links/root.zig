@@ -8,12 +8,14 @@
 //!   idle_frames the frame written to a link at each open
 //!   control_map which bytes of which reply are which control, and the decoder that reads them
 //!   touch       the touch controller's events as reports, and a report as a pixel of the panel
+//!   TouchDevice the touch controller's input device owned: found by its name, read, closed
 pub const record = @import("record.zig");
 pub const Reader = @import("Reader.zig");
 pub const Link = @import("Link.zig");
 pub const idle_frames = @import("idle_frames.zig");
 pub const control_map = @import("control_map.zig");
 pub const touch = @import("touch.zig");
+pub const TouchDevice = @import("TouchDevice.zig");
 
 test {
     _ = record;
@@ -22,4 +24,5 @@ test {
     _ = idle_frames;
     _ = control_map;
     _ = touch;
+    _ = TouchDevice;
 }

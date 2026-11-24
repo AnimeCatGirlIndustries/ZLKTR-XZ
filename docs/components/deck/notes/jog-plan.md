@@ -180,7 +180,7 @@ software's start and a track loaded, on the jog links: the next trip's stock cap
 | J4 | The deck's half | its own | the deck thread's session |
 | J5 | At the unit: the counts a turn measured; scratch, spins, slow moves, nudge, CDJ, scrub, brake and start heard and tuned | Colin's ear | J3, J4; a trip |
 | J6 | The jog display: the status record's fields written by name | far cases; the jog's screen at the unit | JQ3; the stock capture for the length and the dial |
-| J7 | The overlay's half here: `mode`, `locked`, `knob`, `shown_ns`, `adjusted_ns` in the step and published; the touch device read in the thread's ring; a touch hit-tested against the screen's targets | pure tests on the step; with the screen's O3, a machine case with a touch at the emulator's controller reaching a target | the screen's `scene/targets.zig` (its O2) |
+| J7 | The overlay's half here: `mode`, `locked`, `knob`, `shown_ns`, `adjusted_ns` in the step and published; the touch device read in the thread's ring; a touch hit-tested against the screen's targets | pure tests on the step; with the screen's O3, a machine case with a touch at the emulator's controller reaching a target | **built**: `control/brakes.zig` (a deck's brake and start, their mode, the lock, the overlay's times), the step's rules for the knob and the touch, `links/TouchDevice.zig` (the device found by its name, owned, read; the far touch case uses it too), the thread reading it in its ring and publishing `brakes` and `knob`. A knob turned while locked shows the overlay and sends nothing (JQ4 as proposed); after an unlock the knob jumps (JQ5 waits) |
 
 ## Asked of Colin
 
