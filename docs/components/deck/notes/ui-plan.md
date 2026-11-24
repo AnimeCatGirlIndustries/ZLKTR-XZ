@@ -774,7 +774,7 @@ a booth and fills need no page of their own; the seconds left, counted from the 
 deadline at the frame's lit time, so it moves every frame though the network thread
 publishes only on a change; the tries left; and CANCEL. When the code ends, for a few
 seconds (`config.screen.pairing_said_ms`), why: PAIRED, TIMED OUT, TOO MANY TRIES or
-CANCELLED. The PAIR row in SYSTEM says what touching it does, and dim when the deck is not
+CANCELLED (the deck-net thread's `Ended`). The PAIR row in SYSTEM says what touching it does, and dim when the deck is not
 serving (a unit with no uid, the emulator's machine).
 
 ### Who holds what

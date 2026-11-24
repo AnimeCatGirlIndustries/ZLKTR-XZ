@@ -99,6 +99,8 @@ disk: Disk,
 controls: *rt.Published(Controls.Said),
 /// What the settings menu's INFO says, as the main thread has it.
 of_info: Info,
+/// What the deck-net thread publishes of pairing: null when the deck does not serve.
+pairing: ?*rt.Published(scene.pairing.Pairing),
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.display.stack_bytes }),
 /// Each deck's report and its lane's state, as last read whole: what a frame is made from.
 /// A deck is empty and its lane says nothing until each has published.
@@ -120,6 +122,8 @@ overlays: [board.decks]scene.overlay.Deck = @splat(.{}),
 /// INFO's status as last read whole, read while the menu is open.
 menu: ?scene.targets.Menu = null,
 status: info.Status = .{},
+/// The pairing as the deck-net thread last published it, read whole.
+code: scene.pairing.Pairing = .{},
 /// The refresh the display last said it showed a frame on: what the blink is counted from.
 last_shown: ?draw.display.Shown = null,
 pace: draw.pace.State = .{},
@@ -133,8 +137,8 @@ dropped: u32 = 0,
 missed: u32 = 0,
 
 /// Make the thread's value, in place. Nothing runs until `start`.
-pub fn init(self: *Draw, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk, controls: *rt.Published(Controls.Said), of_info: Info) void {
-    self.* = .{ .shared = shared, .decks = decks, .disk = of_disk, .controls = controls, .of_info = of_info };
+pub fn init(self: *Draw, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk, controls: *rt.Published(Controls.Said), of_info: Info, pairing: ?*rt.Published(scene.pairing.Pairing)) void {
+    self.* = .{ .shared = shared, .decks = decks, .disk = of_disk, .controls = controls, .of_info = of_info, .pairing = pairing };
 }
 
 pub fn start(self: *Draw) std.Thread.SpawnError!void {
@@ -262,9 +266,16 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
             self.status = read_status;
         } else if (self.of_info.status.generation() != 0) self.missed +%= 1;
     }
-    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status } else null;
+    // the pairing, when the deck serves
+    if (self.pairing) |published| {
+        var read_code: scene.pairing.Pairing = undefined;
+        if (published.read(&read_code) != null) {
+            self.code = read_code;
+        } else if (published.generation() != 0) self.missed +%= 1;
+    }
+    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status, .serving = self.pairing != null } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
-    scene.screen.build(list, &decks, open, &self.overlays, at);
+    scene.screen.build(list, &decks, open, if (self.pairing != null) &self.code else null, &self.overlays, at);
     self.dropped +%= list.dropped;
 }
 

@@ -1,6 +1,6 @@
-//! The whole screen: the decks' view, the settings menu over it while it is open, and each
-//! deck's brake and start overlay over both. The frame's list is made to hold all three at
-//! their largest. And the frame's place in time: when
+//! The whole screen: the decks' view, the settings menu over it while it is open, the pairing
+//! code's box over that while it is up, and each deck's brake and start overlay over all.
+//! The frame's list is made to hold all of them at their largest. And the frame's place in time: when
 //! it is lit, and which of the panel's refreshes it is, which the screen's one blink counts.
 const std = @import("std");
 const draw = @import("draw");
@@ -9,10 +9,11 @@ const config = @import("../config.zig");
 const decks = @import("decks.zig");
 const overlay = @import("overlay.zig");
 const menu = @import("menu.zig");
+const pairing = @import("pairing.zig");
 
 pub const List = draw.List(.{
-    .commands = decks.worst.commands + menu.worst.commands + overlay.worst.commands,
-    .glyphs = decks.worst.glyphs + menu.worst.glyphs + overlay.worst.glyphs,
+    .commands = decks.worst.commands + menu.worst.commands + pairing.worst.commands + overlay.worst.commands,
+    .glyphs = decks.worst.glyphs + menu.worst.glyphs + pairing.worst.glyphs + overlay.worst.glyphs,
 });
 
 /// A frame's place in time.
@@ -39,11 +40,12 @@ pub fn refreshOf(shown: ?draw.display.Shown, period_ns: u64, t_ns: u64) u64 {
     return @as(u64, last.count) + ahead;
 }
 
-/// The frame for these decks, the menu if it is open, and the decks' overlays, written into
-/// `list` from nothing.
-pub fn build(list: *List, shown: *const [board.decks]decks.Deck, open: ?menu.Shown, overlays: *const [board.decks]overlay.Deck, frame: Frame) void {
+/// The frame for these decks, the menu if it is open, the pairing code's box if it is up, and
+/// the decks' overlays, written into `list` from nothing: in that order, each over the last.
+pub fn build(list: *List, shown: *const [board.decks]decks.Deck, open: ?menu.Shown, code: ?*const pairing.Pairing, overlays: *const [board.decks]overlay.Deck, frame: Frame) void {
     decks.build(list, shown);
     if (open) |m| menu.build(list, m);
+    if (code) |p| pairing.build(list, p, frame.lit_ns);
     overlay.build(list, overlays, frame);
 }
 
@@ -71,7 +73,7 @@ test "a time's refresh: the last shown, and a refresh a period on, to the neares
     try testing.expectEqual(@as(u64, 300), refreshOf(last, period, last.at_ns - period));
 }
 
-test "the frame at its largest, both decks, the menu open on INFO and both overlays, fits the list: nothing is dropped" {
+test "the frame at its largest, both decks, the menu open on INFO, a code standing and both overlays, fits the list: nothing is dropped" {
     var list: List = .empty;
     const name: [64]u8 = @splat('W');
     const full: decks.Deck = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .detail = true, .at = 1, .frames = 2 };
@@ -83,9 +85,10 @@ test "the frame at its largest, both decks, the menu open on INFO and both overl
     const long: [info.Text.max]u8 = @splat('W');
     const versions: info.Versions = .{ .build = .of(&long), .changed = true, .kernel = .of(&long), .loader = .of(&long) };
     const status: info.Status = .{ .network = .{ .name = .of(&long), .state = .up, .speed_mbps = 4_000_000_000, .address = .{ 255, 255, 255, 255 } } };
-    build(&list, &.{ full, full }, .{ .menu = .{ .tab = .info }, .versions = &versions, .status = &status }, &.{ up, up }, .{ .lit_ns = t + std.time.ns_per_s, .refresh = 0 });
+    const code: pairing.Pairing = .{ .code = .{ 8, 8, 8, 8, 8, 8 }, .until_ns = t + 30 * std.time.ns_per_s, .tries = 3 };
+    build(&list, &.{ full, full }, .{ .menu = .{ .tab = .info }, .versions = &versions, .status = &status }, &code, &.{ up, up }, .{ .lit_ns = t + std.time.ns_per_s, .refresh = 0 });
     try testing.expectEqual(@as(u32, 0), list.dropped);
     // the decks and overlays at their largest exactly; the menu within its own
-    try testing.expect(list.items().len <= decks.worst.commands + menu.worst.commands + overlay.worst.commands);
+    try testing.expect(list.items().len <= decks.worst.commands + menu.worst.commands + pairing.worst.commands + overlay.worst.commands);
     try testing.expect(list.items().len > decks.worst.commands + overlay.worst.commands);
 }
