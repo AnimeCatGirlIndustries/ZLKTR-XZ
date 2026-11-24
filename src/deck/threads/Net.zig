@@ -202,6 +202,7 @@ fn run(self: *Net, thread: *Thread) !void {
                             self.host.pairs.pair(random, os.sys.monotonicNs());
                             log.info("a pairing code is shown", .{});
                         },
+                        .cancel => self.host.pairs.cancel(os.sys.monotonicNs()),
                     };
                 },
                 .tick => armed.tick = false,
@@ -209,6 +210,43 @@ fn run(self: *Net, thread: *Thread) !void {
                     armed.mdns = false;
                     if (cqe.res > 0) self.discovery.heard(self.datagram_in[0..@intCast(cqe.res)], os.sys.monotonicNs());
                 },
+            }
+        }
+    }
+
+    // what is in flight on a socket is ended and waited for, so that every socket is let go
+    // before the thread ends: a request still queued holds its socket past its close until
+    // the ring's teardown, which the kernel finishes later, and a start straight after would
+    // find the port held
+    _ = linux.shutdown(listener, linux.SHUT.RDWR);
+    _ = linux.shutdown(group, linux.SHUT.RDWR);
+    for (&self.connections) |*c| if (c.fd) |fd| {
+        _ = linux.shutdown(fd, linux.SHUT.RDWR);
+    };
+    const until = os.sys.monotonicNs() + config.net.stop_within_ms * std.time.ns_per_ms;
+    while (armed.accept or armed.mdns or self.inFlight()) {
+        if (os.sys.monotonicNs() >= until) {
+            log.warn("what was in flight did not end within {d} ms of the stop", .{config.net.stop_within_ms});
+            break;
+        }
+        var cqes: [ring_entries]linux.io_uring_cqe = undefined;
+        const n = try os.uring.wait(&io, &cqes);
+        for (cqes[0..n]) |cqe| {
+            if (cqe.user_data >= connection_base) {
+                const c = &self.connections[@intCast((cqe.user_data - connection_base) / 2)];
+                switch (@as(Op, @fromBackingInt(@intCast((cqe.user_data - connection_base) % 2)))) {
+                    .receive => c.receiving = false,
+                    .send => c.sending = false,
+                }
+                continue;
+            }
+            switch (@as(Tag, @fromBackingInt(@intCast(cqe.user_data)))) {
+                .accept => {
+                    armed.accept = false;
+                    if (cqe.res >= 0) os.sys.close(cqe.res);
+                },
+                .mdns => armed.mdns = false,
+                .wake, .tick => {},
             }
         }
     }
@@ -428,4 +466,10 @@ fn discover(self: *Net, group: i32, now: u64) void {
         };
         _ = self.shared.peers.publish(list[0..n]);
     }
+}
+
+/// Whether a connection has a receive or a send in flight.
+fn inFlight(self: *const Net) bool {
+    for (&self.connections) |*c| if (c.receiving or c.sending) return true;
+    return false;
 }

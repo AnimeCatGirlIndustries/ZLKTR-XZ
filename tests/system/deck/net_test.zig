@@ -133,6 +133,10 @@ fn pairedNow(view: Pairing) bool {
     return view.ended == .paired;
 }
 
+fn cancelledNow(view: Pairing) bool {
+    return view.ended == .cancelled;
+}
+
 test "a desktop pairs by the code the deck shows, reads the deck's device record, and comes back with the key it was given; a key the deck never gave is refused" {
     const brought = try loopbackUp();
     defer if (brought) loopbackDown();
@@ -362,4 +366,32 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
     try asking.question(.{ .name = service, .type = .ptr });
     try toGroup(desktop, asking.finish());
     _ = try awaitAnnouncement(desktop);
+}
+
+test "a code ended at the deck is said cancelled, and a desktop that types it then is refused" {
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    try shared.init();
+    defer shared.deinit();
+    thread.init(&shared, deck_uid, "test-build");
+    try thread.start();
+    defer thread.stop();
+    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+
+    try testing.expect(shared.requests.push(&.pair));
+    os.sys.signal(shared.wake);
+    const shown = try awaitPairing(&codeShown);
+    var typed: [6]u8 = undefined;
+    for (&typed, shown.code.?) |*t, d| t.* = '0' + d;
+
+    // CANCEL touched, as the controls thread asks
+    try testing.expect(shared.requests.push(&.cancel));
+    os.sys.signal(shared.wake);
+    const gone = try awaitPairing(&cancelledNow);
+    try testing.expectEqual(@as(?[6]u8, null), gone.code);
+
+    const fd = try connect();
+    defer os.sys.close(fd);
+    var opening: ninep.opening.Opening = .init(desktop_uid, msize, "", .{ .code = &typed }, @splat(0x42));
+    try testing.expect((try open(fd, &opening)) == .failed);
 }

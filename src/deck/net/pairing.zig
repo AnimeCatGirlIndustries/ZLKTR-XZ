@@ -33,7 +33,9 @@ pub const Pairing = struct {
     /// The last peer that paired.
     paired: ?Uid = null,
 
-    pub const Ended = enum { paired, expired, refused };
+    /// Paired by it; its minute out; its tries spent; ended by a person at the deck
+    /// (CANCEL: Colin, 2026-11-24).
+    pub const Ended = enum { paired, expired, refused, cancelled };
 };
 
 const Kept = struct { client: Uid, key: Key };
@@ -105,6 +107,12 @@ pub const Pairs = struct {
         return self.view;
     }
 
+    /// A person at the deck ended the code shown, if one is: a client that answers it now is
+    /// refused, as with no code shown.
+    pub fn cancel(self: *Pairs, now_ns: u64) void {
+        if (self.shown != null) self.end(.cancelled, now_ns);
+    }
+
     /// Whether a code is shown: its minute is to be watched.
     pub fn showing(self: *const Pairs) bool {
         return self.shown != null;
@@ -174,4 +182,18 @@ test "an accepted pairing's key is kept by the client's uid and the code is gone
     }
     try testing.expectEqual(@as(?Key, null), p.keyFor(.from(0xA)));
     try testing.expect(p.keyFor(.from(0xA + config.net.keys)) != null);
+}
+
+test "a code ended at the deck is gone at once, said cancelled; with none shown, nothing changes" {
+    var p: Pairs = .{};
+    p.cancel(1 * sec);
+    try testing.expectEqual(@as(?Pairing, null), p.take());
+    p.pair(1, 0);
+    _ = p.take();
+    p.cancel(3 * sec);
+    const gone = p.take().?;
+    try testing.expectEqual(Pairing.Ended.cancelled, gone.ended.?);
+    try testing.expectEqual(3 * sec, gone.ended_ns);
+    try testing.expectEqual(@as(?[6]u8, null), gone.code);
+    try testing.expect(!p.showing());
 }
