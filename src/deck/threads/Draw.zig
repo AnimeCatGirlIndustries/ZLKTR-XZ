@@ -29,6 +29,7 @@ const detail = @import("../waveform/detail.zig");
 const Display = @import("../display/root.zig").xdj_xz.Display;
 const Controls = @import("Controls.zig");
 const info = @import("../app/info.zig");
+const links = @import("../links/root.zig");
 
 const linux = std.os.linux;
 const log = std.log.scoped(.draw);
@@ -121,6 +122,8 @@ overlays: [board.decks]scene.overlay.Deck = @splat(.{}),
 /// The settings menu as the controls thread last published it: null while it is closed. And
 /// INFO's status as last read whole, read while the menu is open.
 menu: ?scene.targets.Menu = null,
+/// The jogs' display's mode, as the controls thread last published it: DECK's row.
+jog_display: links.jog_display.Mode = .simple,
 status: info.Status = .{},
 /// The pairing as the deck-net thread last published it, read whole.
 code: scene.pairing.Pairing = .{},
@@ -258,6 +261,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     if (self.controls.read(&controls) != null) {
         for (&self.overlays, controls.brakes, controls.knob) |*o, b, knob| o.* = .{ .brakes = b, .knob = knob };
         self.menu = controls.menu;
+        self.jog_display = controls.jog_display;
     } else if (self.controls.generation() != 0) self.missed +%= 1;
     // INFO's status, while the menu is open
     if (self.menu != null) {
@@ -273,7 +277,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
             self.code = read_code;
         } else if (published.generation() != 0) self.missed +%= 1;
     }
-    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status, .pairing = if (self.pairing != null) &self.code else null } else null;
+    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status, .pairing = if (self.pairing != null) &self.code else null, .jog_display = self.jog_display } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
     scene.screen.build(list, &decks, open, if (self.pairing != null) &self.code else null, &self.overlays, at);
     self.dropped +%= list.dropped;
