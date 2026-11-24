@@ -211,6 +211,21 @@ pub const control = struct {
     /// tenth. xzii's (deck/config.zig:413, `tempo_range`), the stock unit's middle setting.
     pub const tempo_range_ppm = 100_000;
 
+    /// How long after SHIFT is let go a knob or the jog still takes its shifted meaning, in
+    /// milliseconds: a hand leaving SHIFT a moment before the knob does not set what the
+    /// knob sets unshifted. Colin, 2026-11-23: "allow a 0.5 sec cool down on shift +
+    /// pot/encoder controls".
+    pub const shift_cool_down_ms = 500;
+
+    /// VINYL SPEED ADJUST's reading at the far stop from 0: about 0x3ff, 10 bits, turned
+    /// slowly to each stop and back at the sitting of 2026-11-23. A reading above it is
+    /// taken as it.
+    pub const vinyl_top = 1023;
+
+    /// The longest brake or start VINYL SPEED ADJUST sets, at its top, in milliseconds; 0
+    /// at its other stop is no time, a cut. Colin, 2026-11-23: "0-5".
+    pub const vinyl_most_ms = 5_000;
+
     /// A choice: how long after the kernel's start the analogue outputs are brought up, in
     /// milliseconds. Released at 0.7 s and at 2.7 s they gave a clipping transient, at
     /// 4.9 s a mild click, at about 10 s they were clean; the cause is not known (xzii's
@@ -224,8 +239,10 @@ pub const control = struct {
     pub const outputs_after_ms = 10_000;
 
     /// A choice: the controls thread's tick, in milliseconds: how often it looks at the
-    /// decks' reports, sends again a tempo a ring had no room for, and tries a link whose
-    /// node went. Nothing a player does waits on it: a control's change wakes the thread.
+    /// decks' reports, sends again what a ring had no room for, ends a SHIFT's cool-down,
+    /// and tries a link whose node went. Nothing a player does waits on it but the jog's
+    /// going back from a scrub when SHIFT's cool-down ends: a control's change wakes the
+    /// thread.
     pub const tick_ms = 10;
 
     /// A choice: records taken from one link at one wake, so that a link that will not

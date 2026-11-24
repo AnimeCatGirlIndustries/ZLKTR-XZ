@@ -8,7 +8,7 @@
 //! this thread is the one producer; a load it names is asked of the disk thread, on that
 //! thread's ring, of which this thread is the one sender too. On the tick it reads each
 //! deck's lane as the disk thread published it and the decks' reports, for the step's
-//! sake, sends again a tempo a ring had no room for, and opens again a link whose node
+//! sake, sends again a level a ring had no room for, and opens again a link whose node
 //! went.
 //!
 //! It owns all five links, as xzii's program did: each is opened once, with its idle frame
@@ -27,6 +27,7 @@ const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
 const control_links = @import("../links/root.zig");
 const step = @import("../control/step.zig");
+const jog = @import("../control/jog.zig");
 
 const linux = std.os.linux;
 const log = std.log.scoped(.controls);
@@ -60,6 +61,9 @@ pub const Disk = struct {
 pub const Said = struct {
     /// Each deck's tempo as its slider last gave it; null until the slider has been read.
     tempo: [board.decks]?i32 = @splat(null),
+    /// Each deck's jog mode, and its brake and start, as last set.
+    jog_mode: [board.decks]jog.Mode = @splat(.vinyl),
+    vinyl: [board.decks]engine.command.Vinyl = @splat(.{}),
     /// What was last asked of the analogue outputs.
     outputs: step.Outputs = .down,
     /// Commands put on a deck's ring, and commands a ring had no room for.
@@ -91,6 +95,17 @@ pub const Shared = struct {
     }
 };
 
+/// A deck's commands that are levels, or that the next would not carry: owed the deck again
+/// at the tick when its ring had no room. A jog's count is carried by the next jog, but its
+/// meaning is not when the platter is still: a hold let go and lost would leave the record
+/// held.
+const Owed = packed struct(u8) {
+    tempo: bool = false,
+    vinyl: bool = false,
+    jog: bool = false,
+    _: u5 = 0,
+};
+
 /// The ring's words: a link by its place in the board's table, then these.
 const wake_tag = board.links.count;
 const tick_tag = board.links.count + 1;
@@ -110,8 +125,9 @@ thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .de
 links: [board.links.count]Link = undefined,
 decoder: control_map.Decoder = .{},
 state: step.State = .{},
-/// A deck whose tempo found no room in its ring: it is sent the slider's level again.
-owed: [board.decks]bool = @splat(false),
+/// What a deck's ring found no room for, of what is sent again: its tempo, its brake and
+/// start, and its jog, each as the step last gave it.
+owed: [board.decks]Owed = @splat(.{}),
 /// What is still to be asked of the outputs: the power controller's node was not open.
 outputs_owed: ?step.Outputs = null,
 /// Each deck's phase as its report last gave it; null until it has published one.
@@ -297,8 +313,11 @@ pub fn look(self: *Controls) void {
     self.feed(.{ .decks = .{ .in_place = in_place, .since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
     for (std.enums.values(board.Deck)) |deck| {
         const d = @backingInt(deck);
-        if (!self.owed[d]) continue;
-        if (self.state.tempo[d]) |level| self.send(deck, .{ .tempo = level });
+        const owed = self.owed[d];
+        const surface = &self.state.surface[d];
+        if (owed.tempo) if (self.state.tempo[d]) |level| self.send(deck, .{ .tempo = level });
+        if (owed.vinyl) self.send(deck, .{ .vinyl = surface.vinyl });
+        if (owed.jog) if (surface.sent) |last| self.send(deck, .{ .jog = last });
     }
     if (self.outputs_owed) |owed| self.outputs(owed);
 }
@@ -321,13 +340,19 @@ fn apply(self: *Controls, effects: step.Effects) void {
     };
 }
 
-/// A command onto its deck's ring. One it has no room for is counted; a tempo is a level,
-/// and is owed the deck again.
+/// A command onto its deck's ring. One it has no room for is counted; a tempo, a vinyl
+/// and a jog are owed the deck again.
 fn send(self: *Controls, deck: board.Deck, command: engine.Command) void {
     const d = @backingInt(deck);
     const pushed = self.decks[d].commands.push(&command);
     if (pushed) self.sent +%= 1 else self.dropped +%= 1;
-    if (command == .tempo) self.owed[d] = !pushed;
+    const owed = &self.owed[d];
+    switch (command) {
+        .tempo => owed.tempo = !pushed,
+        .vinyl => owed.vinyl = !pushed,
+        .jog => owed.jog = !pushed,
+        .load, .unload, .press, .unbend => {},
+    }
 }
 
 /// A request onto the disk thread's ring, and the thread woken. One the ring has no room
@@ -349,6 +374,8 @@ fn outputs(self: *Controls, up_or_down: step.Outputs) void {
 fn publish(self: *Controls) void {
     var said: Said = .{
         .tempo = self.state.tempo,
+        .jog_mode = undefined,
+        .vinyl = undefined,
         .outputs = self.state.outputs,
         .sent = self.sent,
         .dropped = self.dropped,
@@ -358,5 +385,9 @@ fn publish(self: *Controls) void {
         .uncharted = self.decoder.uncharted,
     };
     for (&said.replies, &self.links) |*n, *link| n.* = link.reader.frames;
+    for (&said.jog_mode, &said.vinyl, self.state.surface) |*mode, *vinyl, surface| {
+        mode.* = surface.mode;
+        vinyl.* = surface.vinyl;
+    }
     self.shared.said.publish(&said);
 }

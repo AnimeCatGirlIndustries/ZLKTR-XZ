@@ -1,8 +1,9 @@
 //! The controls thread on the machine, started as the program will start it: a slider moved
 //! at the power controller's far end is a tempo on that deck's ring; the outputs are
 //! brought up once the decks have published and the time since the kernel's start has
-//! passed; a stop takes them down. It runs after the links' own cases and the charting
-//! probe's, on links they have closed.
+//! passed; a stop takes them down; a jog touched and turned at its far end is a jog on its
+//! deck's ring, and SHIFT a scrub that its cool-down ends on the thread's tick. It runs
+//! after the links' own cases and the charting probe's, on links they have closed.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -53,8 +54,9 @@ const Running = struct {
     }
 
     /// The next tempo a deck is sent that is `want`, waited for; tempos before it (the
-    /// slider as it stood) are passed over. What is waited for is the command, not a time:
-    /// the limit is only how long a machine that has stalled under a busy host is given.
+    /// slider as it stood) and the brake and start (the power controller's knob as it
+    /// stands) are passed over. What is waited for is the command, not a time: the limit is
+    /// only how long a machine that has stalled under a busy host is given.
     fn awaitTempo(self: *Running, of: board.Deck, want: i32) !void {
         const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
         var last: ?engine.Command = null;
@@ -67,6 +69,7 @@ const Running = struct {
             last = command;
             switch (command) {
                 .tempo => |got| if (got == want) return,
+                .vinyl => {},
                 else => return error.TestUnexpectedResult,
             }
         }
@@ -109,9 +112,10 @@ test "the controls thread: a slider moved at the power controller's far end is a
     // The left slider to its bottom stop (17): a tenth faster, to the left deck alone
     far.reply(.power, &sliders(17, 7678));
     try running.awaitTempo(.left, 100_000);
+    // and the right deck nothing more than its knob as it stood
     far.sleepMs(50);
     var command: engine.Command = undefined;
-    try testing.expect(!running.rings[@backingInt(board.Deck.right)].pop(&command));
+    while (running.rings[@backingInt(board.Deck.right)].pop(&command)) try testing.expect(command == .vinyl);
 
     // The outputs stay down while no deck has published a block
     try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
@@ -220,7 +224,7 @@ test "PLAY pressed at its link's far end is a press on its deck's ring; LOAD pre
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .play, .load => bound += 1,
-            .tempo, .browse => {},
+            .tempo, .browse, .jog, .jog_touch, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
         }
     }
     if (bound == 0) {
@@ -240,7 +244,89 @@ test "PLAY pressed at its link's far end is a press on its deck's ring; LOAD pre
         switch (row.reads.control) {
             .play => |of| try press(&running, row, &playPressed, of),
             .load => |of| try press(&running, row, &loadAsked, of),
-            .tempo, .browse => {},
+            .tempo, .browse, .jog, .jog_touch, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
         }
     }
+}
+
+/// The left jog's reply: its platter at `count`, its top touched or not.
+fn jogReply(count: u16, touched: bool) [links.of(.jog_l).read]u8 {
+    var frame: [links.of(.jog_l).read]u8 = @splat(0);
+    frame[7] = @intFromBool(touched);
+    std.mem.writeInt(u16, frame[8..10], count, .big);
+    links.stamp(&frame);
+    return frame;
+}
+
+/// The power controller's reply with the left deck's SHIFT down or up, its switch on, the
+/// sliders and the rest at 0.
+fn shiftReply(down: bool) [links.of(.power).read]u8 {
+    var frame: [links.of(.power).read]u8 = @splat(0);
+    frame[11] = @intFromBool(down);
+    frame[links.power_switch_byte] = 1;
+    links.stamp(&frame);
+    return frame;
+}
+
+/// A jog at `count` meaning `as` on the left deck's ring, waited for, or at `count` meaning
+/// anything when `as` is null; any other command before it is passed over: a jog's reply
+/// missed is a level, which the step sends as the still jog, and the pure tests hold what
+/// each reply means. This holds that the path carries it.
+fn awaitJog(running: *Running, count: u16, as: ?engine.command.Meaning) !void {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    var last: ?engine.Command = null;
+    while (os.sys.monotonicNs() < until) {
+        var command: engine.Command = undefined;
+        if (!running.rings[@backingInt(board.Deck.left)].pop(&command)) {
+            far.sleepMs(1);
+            continue;
+        }
+        last = command;
+        if (command == .jog and command.jog.count == count and (as == null or command.jog.as == as.?)) return;
+    }
+    std.debug.print("the left deck was not sent a jog at {d} meaning {any}; the last it was sent: {any}\n", .{ count, as, last });
+    return error.TestUnexpectedResult;
+}
+
+/// A reply of the power controller sent and read by the thread.
+fn powerRead(running: *Running, frame: []const u8) !void {
+    const before = try repliesOf(running, .power);
+    far.reply(.power, frame);
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) {
+        if (try repliesOf(running, .power) != before) return;
+        far.sleepMs(2);
+    }
+    return error.TestUnexpectedResult;
+}
+
+test "the left jog touched and turned at its far end is held on its deck's ring; turned with SHIFT a scrub; SHIFT let go, the thread's tick ends the scrub with the top still held" {
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.controls.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    // the platter at rest at 1,000: noted as the link's first reply, or a nudge from the
+    // count an earlier case left standing at the far end if the thread read that first
+    far.reply(.jog_l, &jogReply(1000, false));
+    try awaitJog(&running, 1000, null);
+    // a hand on the top: the record held where it is, then turned with it
+    far.reply(.jog_l, &jogReply(1000, true));
+    try awaitJog(&running, 1000, .hold);
+    far.reply(.jog_l, &jogReply(1100, true));
+    try awaitJog(&running, 1100, .hold);
+    // SHIFT down and the platter turned on: a scrub
+    try powerRead(&running, &shiftReply(true));
+    far.reply(.jog_l, &jogReply(1300, true));
+    try awaitJog(&running, 1300, .scrub);
+    // SHIFT let go with the hand still on the top: held again, from the tick after the
+    // cool-down, with no reply of the jog
+    try powerRead(&running, &shiftReply(false));
+    try awaitJog(&running, 1300, .hold);
+    // let go: nobody on it
+    far.reply(.jog_l, &jogReply(1300, false));
+    try awaitJog(&running, 1300, .free);
+    try testing.expectEqual(@as(u32, 0), (try running.said()).dropped);
 }

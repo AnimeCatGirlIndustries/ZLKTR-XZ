@@ -84,10 +84,10 @@ test "the power controller: a slider moved at its far end is a change of that de
     defer link.close();
     var decoder: control_map.Decoder = .{};
     var out: [control_map.max_changes]control_map.Change = undefined;
-    // the reply standing: both sliders as they stand, at 0
+    // the reply standing: every control on the link as it stands, the sliders first, all at 0
     const levels = decoder.feed(.power, try awaitFrame(&link), &out);
-    try testing.expectEqual(@as(usize, 2), levels.len);
-    try testing.expect(levels[0].level and levels[0].value == 0);
+    try testing.expectEqual(@as(usize, control_map.max_changes), levels.len);
+    for (levels) |level| try testing.expect(level.level and level.value == 0);
 
     // the right deck's slider, bytes 14 and 15, with the switch still on. Every reply is
     // given to the decoder, as the program gives them: the one that was waiting from

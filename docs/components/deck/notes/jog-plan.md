@@ -1,6 +1,7 @@
 # The jog: scratch, nudge, CDJ bend, scrub, brake and start, and the jog display
 
-A short plan, by the controls session, 2026-11-23. A proposal: nothing in it is built.
+A short plan, by the controls session, 2026-11-23. J2 and J3 are built (the steps below);
+the rest is a proposal.
 The deck's half is the deck thread's session's ([deck-thread-plan.md](deck-thread-plan.md)),
 which has taken it; the seam between the two is written here and in its plan in the same
 words once agreed. Ids are its own: `J` a step, `JQ` a question for Colin.
@@ -71,7 +72,9 @@ Scrub overrides; the touch is preserved: SHIFT let go with the top still touched
 `hold`, anchored afresh at the deck's place then, so nothing jumps back.
 
 What resets the CDJ bend is not said by Colin; proposed: TEMPO RESET, and a touch in VINYL
-mode (JQ2).
+mode (JQ2). The deck thread's session made it a command of its own, `unbend`, so that a
+tempo level never resets the bend, and a load resets it too; TEMPO RESET pressed sends it
+today, and a touch in VINYL mode waits for Colin's answer.
 
 ### The surface's state
 
@@ -122,9 +125,9 @@ software's start and a track loaded, on the jog links: the next trip's stock cap
 
 | | Step | Shows it works | Needs |
 |---|---|---|---|
-| J1 | This note; the seam agreed with the deck thread's session in both plans | their word | |
+| J1 | This note; the seam agreed with the deck thread's session in both plans | their word | **done**: `jog: { count, as }`, `vinyl: { brake_ms, start_ms }`, `unbend` (its `deck-wheel`) |
 | J2 | The rows of the control map for the jog's CUE, direction, touch and place, and for SHIFT, JOG MODE, VINYL SPEED ADJUST and TEMPO RESET, as known bytes: the one decoder reads a jog's reply as it reads every other, and a row gets its control in the change that binds it (J3) | pure tests, bytes made in the test | **built** |
-| J3 | The step: the jog mode, SHIFT and its cool-down, the meanings, brake and start; the thread sending `jog` and `vinyl` | pure tests; a far case turning a jog at the far end and a `jog` on the deck's ring | the deck thread's `engine.Command` cases |
+| J3 | The step: the jog mode, SHIFT and its cool-down, the meanings, brake and start; the thread sending `jog` and `vinyl` | pure tests; a far case turning a jog at the far end and a `jog` on the deck's ring | **built**: `control/jog.zig` (a deck's surface and what it means), the step's rules, the thread owing a `jog` and a `vinyl` again when a ring is full, as a tempo. A jog is sent at each count the decoder tells and at each change of what the still jog means; a scrub ends at the platter's next count or at the tick after SHIFT's cool-down. VINYL SPEED ADJUST is a line from 0 ms at its 0 to 5,000 at its top; which way the knob turns for longer is not known (the sitting did not note which stop is 0) |
 | J4 | The deck's half | its own | the deck thread's session |
 | J5 | At the unit: the counts a turn measured; scratch, spins, slow moves, nudge, CDJ, scrub, brake and start heard and tuned | Colin's ear | J3, J4; a trip |
 | J6 | The jog display: the status record's fields written by name | far cases; the jog's screen at the unit | JQ3; the stock capture for the length and the dial |

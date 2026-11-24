@@ -1,13 +1,16 @@
 //! What a control means: the controller's half of the deck program. This file is the map:
-//! one line a file. The thread that feeds the step and carries out what it says is not here
-//! yet (docs/components/deck/notes/controls-plan.md).
+//! one line a file. The thread that feeds the step and carries out what it says is
+//! `threads/Controls.zig` (docs/components/deck/notes/controls-plan.md).
 //!
 //!   tempo   a TEMPO slider's reading as a deck's tempo
+//!   jog     a deck's surface around its jog, and what the jog's movement means from it
 //!   step    what every input means: the one function that decides, and the controller's state
 pub const tempo = @import("tempo.zig");
+pub const jog = @import("jog.zig");
 pub const step = @import("step.zig");
 
 test {
     _ = tempo;
+    _ = jog;
     _ = step;
 }
