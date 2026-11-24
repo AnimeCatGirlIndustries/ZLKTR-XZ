@@ -113,9 +113,10 @@ pub fn mountedAt(dir: []const u8) bool {
 
 /// The arena's tables: one for every case, made again by each.
 var tracks: deck.arena.Deck = undefined;
-/// The arena's pages' memory: mapped by the first case and kept, as the program keeps its
-/// own to its end.
+/// The arena's pages' memory, and the load region: mapped by the first case and kept, as
+/// the program keeps its own to its end.
 var pages: ?[]u8 = null;
+var region: ?[]u8 = null;
 
 /// The thread, started as the program starts it.
 pub const Running = struct {
@@ -137,11 +138,12 @@ pub const Running = struct {
     /// when there are decks' threads; with the case's own otherwise.
     pub fn beginWith(self: *Running, decks: ?*[board.decks]deck.threads.deck.Shared) !void {
         if (pages == null) pages = os.sys.mapAnonymous(deck.arena.Deck.memory_bytes).?;
+        if (region == null) region = os.sys.mapAnonymous(deck.config.load.window_bytes).?;
         tracks.init(pages.?);
         try self.shared.init();
         self.reports = @splat(.{});
         for (&self.shared.report, &self.reports, 0..) |*where, *report, d| where.* = if (decks) |of| &of[d].report else report;
-        self.disk.init(&self.shared, &tracks);
+        self.disk.init(&self.shared, &tracks, region.?);
         try self.disk.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.disk.thread.awaitInPlace(5 * std.time.ns_per_s));
     }

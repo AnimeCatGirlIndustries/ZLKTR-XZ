@@ -1,8 +1,9 @@
 //! The life of a track in the arena, from its load to the day its pages are another's, as
 //! one test: what every part of the arena does, in the order a track meets them. Each
-//! part's own tests are beside it (arena.zig, sample.zig, read.zig, convert.zig); this is
-//! the whole of it once through, with the sinc engine at both of its places: converting
-//! the file as it is loaded, and making the deck's block as it is played.
+//! part's own tests are beside it (arena.zig, sample.zig, read.zig); this is the whole of it
+//! once through: the track's frames stored as the disk thread's load stage makes them, at
+//! the arena's rate, and the deck's block made from them with the sinc engine as it is
+//! played.
 const std = @import("std");
 const units = @import("zlktr_core").units;
 const sinc = @import("../sinc/root.zig");
@@ -10,7 +11,7 @@ const Arena = @import("arena.zig").Arena;
 const Loaded = @import("arena.zig").Loaded;
 const sample = @import("sample.zig");
 const read = @import("read.zig");
-const convert = @import("convert.zig");
+const rate = @import("../config.zig").arena.rate;
 
 const testing = std.testing;
 const Position = sinc.position.Position;
@@ -22,13 +23,17 @@ const block = 128;
 
 var memory: [Small.memory_bytes]u8 = undefined;
 
-/// What the loader does for one page of a lane's track: take it, ask which of the file's
-/// frames it needs, hand exactly those over, publish it.
-fn place(a: *Small, l: u8, track_page: u32, class: @import("arena.zig").Class, file: []const [2]i32, file_rate: u32) !void {
+/// What the disk thread does for one page of a lane's track: take it, store the track's
+/// frames of that page at the arena's rate (silence past the track's end), publish it.
+fn place(a: *Small, l: u8, track_page: u32, class: @import("arena.zig").Class, track: []const [2]i32) !void {
     const ticket = a.take(l, track_page, class).fresh;
-    const named = convert.needs(Small, track_page, file_rate, @intCast(file.len));
-    const made = convert.make(Small, a.bytes(ticket).?, file[named.first..][0..named.count], track_page, file_rate, @intCast(file.len));
-    try testing.expectEqual(@as(u32, 0), made.clipped);
+    var frames: [page_frames][2]i32 = @splat(.{ 0, 0 });
+    const first = @as(usize, track_page) * page_frames;
+    if (first < track.len) {
+        const n = @min(page_frames, track.len - first);
+        @memcpy(frames[0..n], track[first..][0..n]);
+    }
+    sample.store(a.bytes(ticket).?, &frames);
     try testing.expectEqual(Small.Given.done, a.publish(ticket));
 }
 
@@ -49,19 +54,18 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     var a: Small = undefined;
     a.init(&memory);
 
-    // THE FILE. A 1 kHz tone at half of full scale, 16 bits, at 48,000 Hz, 3,000 frames
-    // long; the right channel is the left's negative. The loader hands its samples over at
-    // 24-bit scale: a 16-bit sample times 256.
-    const file_rate = 48_000;
-    var file: [3000][2]i32 = undefined;
+    // THE TRACK. A 1 kHz tone at half of full scale, 16 bits, at the arena's 44,100 Hz,
+    // 2,756 frames long; the right channel is the left's negative, at 24-bit scale: a
+    // 16-bit sample times 256, as the load stage hands frames over.
+    const file_rate = rate;
+    var file: [2756][2]i32 = undefined;
     for (&file, 0..) |*f, i| {
         const x = 0.5 * @sin(2 * std.math.pi * 1000.0 * @as(f64, @floatFromInt(i)) / @as(f64, file_rate));
         const sixteen: i32 = @intFromFloat(@round(x * 32_767.0));
         f.* = .{ sixteen * 256, -sixteen * 256 };
     }
-    // In the arena it is 44,100 Hz: 3,000 x 44,100 / 48,000 frames, to the nearest, by
-    // core's own conversion. Eleven pages.
-    const track_frames: u32 = @intCast(units.framesAt(file.len, file_rate, convert.rate));
+    // Eleven pages.
+    const track_frames: u32 = @intCast(units.framesAt(file.len, file_rate, rate));
     try testing.expectEqual(@as(u32, 2756), track_frames);
     const track_pages = (track_frames + page_frames - 1) / page_frames;
     try testing.expectEqual(@as(u32, 11), track_pages);
@@ -74,20 +78,19 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     // The deck is given the handle of this load of its lane, and reads by it from now.
     const first = a.loaded(0);
 
-    // CONVERTED AND PLACED. Each page is made alone from the frames of the file it asks
-    // for: resampled from 48,000 to 44,100 and stored as 24 bits. Until a page is
-    // published the deck is given nothing of it.
+    // PLACED. Each page is stored alone from the track's frames, as 24 bits. Until a page
+    // is published the deck is given nothing of it.
     var out: [block][2]f32 = undefined;
     // a block at a speed of 1 from a whole frame reads its own frames and no other
     try testing.expectEqual(@as(u32, block), render(&a, first, &out, .{ .frame = 0 }, sinc.position.unit, track_frames));
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     // the pages it starts in first, as guaranteed; then the rest as spare, the last first:
     // the order a page is made in changes nothing
-    for (0..4) |p| try place(&a, 0, @intCast(p), .guaranteed, &file, file_rate);
+    for (0..4) |p| try place(&a, 0, @intCast(p), .guaranteed, &file);
     var p: u32 = track_pages;
     while (p > 4) {
         p -= 1;
-        try place(&a, 0, p, .spare, &file, file_rate);
+        try place(&a, 0, p, .spare, &file);
     }
     try testing.expectEqual(Small.Held{ .reserved = 4, .guaranteed = 4, .spare = 7 }, a.held(0));
     try testing.expectEqual(@as(u32, 5), a.freePages());
@@ -138,7 +141,7 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     // two values, so that anything else read would show.
     const other: [16 * page_frames][2]i32 = @splat(.{ 1_000_000, -2_000_000 });
     const second = a.loaded(1);
-    for (0..16) |t| try place(&a, 1, @intCast(t), .spare, &other, convert.rate);
+    for (0..16) |t| try place(&a, 1, @intCast(t), .spare, &other);
     try testing.expectEqual(@as(u32, 0), a.freePages());
     // every page the first track held is this track's now
     for (held) |page| {
@@ -155,7 +158,7 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     // track, its pages at the places the first track's were. A deck still holding the
     // first track's handle is given nothing of it: the handle names a load that is over.
     const third: [2 * page_frames][2]i32 = @splat(.{ 3_000_000, 3_000_000 });
-    for (0..2) |t| try place(&a, 0, @intCast(t), .spare, &third, convert.rate);
+    for (0..2) |t| try place(&a, 0, @intCast(t), .spare, &third);
     try testing.expectEqual(@as(u32, block), render(&a, first, &out, .{ .frame = 300 }, sinc.position.unit, track_frames));
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try testing.expectEqual(@as(u32, 0), render(&a, a.loaded(0), &out, .{ .frame = 300 }, sinc.position.unit, 2 * page_frames));

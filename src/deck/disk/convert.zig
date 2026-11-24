@@ -20,8 +20,8 @@
 const std = @import("std");
 const config = @import("../config.zig");
 const sinc = @import("../sinc/root.zig");
-const sample = @import("sample.zig");
-const read = @import("read.zig");
+const sample = @import("../arena/sample.zig");
+const read = @import("../arena/read.zig");
 
 const Position = sinc.position.Position;
 const Step = sinc.position.Step;
@@ -167,7 +167,7 @@ fn rounded(x: f32, made: *Made) i32 {
 }
 
 const testing = std.testing;
-const Arena = @import("arena.zig").Arena;
+const Arena = @import("../arena/arena.zig").Arena;
 
 /// An arena whose page is 256 frames, two blocks: only its sizes are used here.
 const Small = Arena(.{ .pages = 4, .page_bytes = 256 * sample.frame_bytes, .lanes = 1, .max_track_pages = 64, .filling = 1 });

@@ -18,7 +18,7 @@ pub const Who = union(enum) {
     /// A file let go of: its result changes nothing.
     closed,
 
-    pub const What = enum { open, header, page };
+    pub const What = enum { open, read };
 };
 
 pub const Files = files.Files(Who, .{ .flights = config.files.in_flight, .volumes = sockets + 1, .open = config.files.open });

@@ -37,6 +37,20 @@ test "memory of the program's own is zeros until it is written, and holds what i
     try testing.expectEqual(@as(?[]u8, null), sys.mapAnonymous(std.math.maxInt(usize) & ~@as(usize, 4095)));
 }
 
+test "pages given back to the kernel read as zeros, and are had again when written" {
+    const size = 1024 * 1024;
+    const memory = sys.mapAnonymous(size).?;
+    @memset(memory, 0x5A);
+    sys.forgetPages(memory[0 .. size / 2]);
+    // the half given back is zeros; the half kept is as it was written
+    try testing.expectEqual(@as(u8, 0), memory[0]);
+    try testing.expectEqual(@as(u8, 0), memory[size / 2 - 1]);
+    try testing.expectEqual(@as(u8, 0x5A), memory[size / 2]);
+    try testing.expectEqual(@as(u8, 0x5A), memory[size - 1]);
+    memory[1] = 7;
+    try testing.expectEqual(@as(u8, 7), memory[1]);
+}
+
 test "the monotonic clock does not go back" {
     const a = sys.monotonicNs();
     const b = sys.monotonicNs();

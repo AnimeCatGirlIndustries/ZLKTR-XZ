@@ -367,17 +367,23 @@ pub const waveform = struct {
 
 /// The loader: a track read from a drive into the arena (src/deck/disk/Loader.zig).
 pub const load = struct {
-    /// Bytes of a file read at once for one page of the arena: the file's frames a page
-    /// needs. The most is a page of a 24-bit file at 96,000 Hz with the conversion's
-    /// reach, 8,985 frames of 6 bytes: 54 kB (the arena's `convert.needs`). Under a
-    /// stick's 120 kB a request (measured on the unit, one stick: xzii's storage spec).
-    pub const chunk_bytes = 64 * 1024;
+    /// The load region: a window of a file's bytes, read ahead of the decoder, one load at
+    /// a time (Colin, 2026-11-23: "I would rather a window if that's feasible", and one
+    /// load at a time). A choice: room for sixteen reads, and for a header whose chunks
+    /// before the audio (a picture in its metadata) are a few MiB.
+    pub const window_bytes = 4 * 1024 * 1024;
 
-    /// A choice: bytes of a file's start a header's window holds, in how many reads, and
-    /// how many bytes a read of it asks for at the least.
-    pub const window_bytes = 32 * 1024;
-    pub const window_reads = 8;
-    pub const window_read = 4 * 1024;
+    /// A choice: bytes of a file asked for in one read. Two of the kernel's 128 KiB
+    /// read-aheads, so a read is a few of a stick's requests of at most 120 kB (measured
+    /// on the unit, one stick: xzii's storage spec), and the first pages are made from the
+    /// first read, about 27 ms of a stick read at 9.6 MB a second (measured on the unit,
+    /// 2026-11-23: docs/components/deck/notes/files-plan.md, The numbers).
+    pub const read_bytes = 256 * 1024;
+
+    /// A choice: how long a turn of the disk thread may spend making pages before it looks
+    /// at its ring again: a 96,000 Hz page took about 10 ms on the unit, so a turn makes
+    /// one or a few, and a request, a helper's answer or an op's result waits no longer.
+    pub const turn_budget_us = 5_000;
 
     /// A choice: how many files of a drive's root are tried, in the order of their names,
     /// before a load is refused.
@@ -387,12 +393,8 @@ pub const load = struct {
     /// seconds, which was xzii's window at a point (its `stream.point_frames`).
     pub const ready_pages = 22;
 
-    /// A choice: pages kept behind a playhead when a track is longer than its lane may
-    /// hold: four seconds, xzii's reach of a backspin (`stream.behind_frames`).
-    pub const behind_pages = 43;
-
-    /// A choice: reads of one page that may fail one after another before the lane's
-    /// drive is taken for lost.
+    /// A choice: reads of a file that may fail one after another before nothing more of it
+    /// is read.
     pub const read_tries = 3;
 
     /// A read's deadline on a drive: over the longest a stick was seen to stall after a

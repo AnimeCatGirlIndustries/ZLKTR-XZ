@@ -304,7 +304,7 @@ test "a file at 48,000 Hz is converted as it is loaded: its length is in the are
     _ = try bench.awaitState(shared, .port_2, .absent);
 }
 
-test "pages are made from where the deck's report says its playhead is: moved far into a track a slow stick is still giving, the pages there are resident long before those between; then from the track's start" {
+test "a track is made from its start whatever its deck's playhead: moved far into a track a slow stick is still giving, the pages before it are made first; the detail rows follow the playhead" {
     var running: bench.Running = undefined;
     try running.begin();
     defer running.end();
@@ -328,25 +328,20 @@ test "pages are made from where the deck's report says its playhead is: moved fa
     try testing.expect(resident(arena, ready.loaded, 0));
     try testing.expect(!resident(arena, ready.loaded, 70));
 
-    // a report of another load is not this lane's playhead; this load's is
-    var other = ready.loaded;
-    other.load +%= 1;
-    running.reports[0].publish(&reportAt(other, long_frames, 80 * 4096));
-    far.sleepMs(200);
-    try testing.expect(!resident(arena, ready.loaded, 80));
+    // the playhead moved to page 70: the track is still made in the file's order, so when
+    // page 70 is there every page before it is (Colin, 2026-11-23: converted whole from
+    // the start, for now)
     running.reports[0].publish(&reportAt(ready.loaded, long_frames, 70 * 4096 + 17));
-    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    const until = os.sys.monotonicNs() + within_ns;
     while (os.sys.monotonicNs() < until and !resident(arena, ready.loaded, 70)) far.sleepMs(5);
     try testing.expect(resident(arena, ready.loaded, 70));
-    // the pages between were not waited for: in the file's order the playhead's page is
-    // some four seconds' reading at the stick's rate, and page 50 two of them
-    try testing.expect(!resident(arena, ready.loaded, 50));
+    for (0..70) |page| try testing.expect(resident(arena, ready.loaded, @intCast(page)));
     // what is there is the file's: the page's first frame is the tone's at its place
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 70 * 4096, &heard));
     try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(70 * 4096)) * 256)) * deck.arena.sample.scale, heard[0][0]);
 
-    // the stick at its own rate again: on to the track's end, then from its start to what
-    // was left out, until every column of the overview is finished
+    // the stick at its own rate again: on to the track's end, until every column of the
+    // overview is finished
     far.stickSlow(.port_1, 0, 0);
     const by = os.sys.monotonicNs() + within_ns;
     var overview: deck.waveform.Overview = undefined;
@@ -404,13 +399,14 @@ fn pageAt(page: u64) u64 {
     return 44 + page * 4096 * 4;
 }
 
-/// Failed reads of the disk that make one read of a page fail, when they hold the sector
-/// the read begins at: the kernel's read ahead, which it does not ask again, then the read
-/// of that page of its cache and the five times its disk driver asks an aborted command
-/// again (the emulator's disk answers a failed read as one: the emulator project's word,
-/// measured with a plain read on 2026-11-23, which 6 failed reads did not fail and 8 did).
-/// A read that fails part of the way is asked on by `Files` and is not a failure.
-const reads_a_failure = 7;
+/// Failed reads of the disk at one sector that make exactly one of the loader's reads fail.
+/// A loader's read of 256 KiB that meets the sector part of the way comes back short and is
+/// asked on by `Files` from there; the kernel reads ahead, which it does not ask again, and
+/// asks the page's own read again five times, the emulator's disk answering a failed read
+/// as an aborted command (the emulator project's word). Measured on the emulator,
+/// 2026-11-23, a load from the stick each: 8 and 12 failed reads made no failure the loader
+/// saw, 14 to 24 made one, 26 to 36 two, and 40 three. The middle of the one-failure band.
+const one_failure = 18;
 
 test "a page's read that fails is asked again, and the load goes on; reads that fail every time a page is asked leave the track gone, what is resident still reading" {
     var running: bench.Running = undefined;
@@ -437,7 +433,7 @@ test "a page's read that fails is asked again, and the load goes on; reads that 
 
     // the playhead moved to page 70, whose first sector fails enough reads for its read to
     // fail once and not twice: it is asked again, and the track follows to its end
-    far.stickFail(.port_2, at_70, reads_a_failure + 3);
+    far.stickFail(.port_2, at_70, one_failure);
     // the runner acts on a mark in its own time, and says nothing back
     far.sleepMs(500);
     running.reports[1].publish(&reportAt(ready.loaded, long_frames, 70 * 4096));
@@ -538,4 +534,50 @@ test "the loader's reading (measure load), with the program's own disk thread: a
     try takeFile("/run/stick/1/readme.txt");
     far.stickPull(.port_1);
     _ = try bench.awaitState(&running.shared, .port_1, .absent);
+}
+
+/// Thirty-two seconds: 5.6 MB, more than the load window holds, so the bytes a page still
+/// needs are moved to the window's start as the file is read.
+const window_frames = 32 * 44_100;
+var long_file: [44 + window_frames * 4]u8 = undefined;
+
+test "a file bigger than the load window is read through it: every page of its track is the file's, at its place" {
+    comptime std.debug.assert(long_file.len > deck.config.load.window_bytes);
+    var running: bench.Running = undefined;
+    try running.begin();
+    defer running.end();
+    const shared = &running.shared;
+    const left = lane.of(.left, 0);
+    const path = "/run/stick/1/a window's tone.wav";
+
+    far.stickPlug(.port_1);
+    errdefer far.stickPull(.port_1);
+    _ = try bench.awaitState(shared, .port_1, .present);
+    try putFile(path, makeWav(&long_file, 44_100, window_frames));
+    try forgetFiles();
+    try ask(shared, .{ .load = .{ .deck = .left, .request = 41 } });
+    const ready = (try awaitLane(shared, left, .ready, 41)).ready;
+    try testing.expectEqual(@as(u32, window_frames), ready.frames);
+    // whole: every column of its overview finished
+    const until = os.sys.monotonicNs() + within_ns;
+    var overview: deck.waveform.Overview = undefined;
+    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
+        if (shared.overview[left].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
+    }
+    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    // each page's first frame and its last are the file's, at their places
+    const pages = (window_frames + 4095) / 4096;
+    for (0..pages) |page| {
+        const first = page * 4096;
+        const last = @min(first + 4095, window_frames - 1);
+        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, @intCast(first), heard[0 .. last - first + 1]));
+        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(first)) * 256)) * deck.arena.sample.scale, heard[0][0]);
+        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, -sampleOf(last)) * 256)) * deck.arena.sample.scale, heard[last - first][1]);
+    }
+
+    try ask(shared, .{ .unload = .{ .deck = .left } });
+    _ = try awaitLane(shared, left, .empty, null);
+    try takeFile(path);
+    far.stickPull(.port_1);
+    _ = try bench.awaitState(shared, .port_1, .absent);
 }

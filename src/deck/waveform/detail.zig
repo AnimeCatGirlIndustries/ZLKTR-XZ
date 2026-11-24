@@ -15,7 +15,7 @@ const overview = @import("overview.zig");
 pub const Column = overview.Column;
 
 /// Frames of the arena in a row: a hundredth of a second at its rate, whatever the file's.
-pub const row_frames: u32 = core.model.waveform.detailRowFrames(arena.convert.rate).?;
+pub const row_frames: u32 = core.model.waveform.detailRowFrames(config.arena.rate).?;
 
 /// The program's window: `config.waveform.detail_rows` rows.
 pub const Detail = View(config.waveform.detail_rows);
@@ -191,7 +191,7 @@ fn rising(level: f32) [32][2]f32 {
 
 test "the program's row is a hundredth of a second of the arena's frames" {
     try testing.expectEqual(@as(u32, 441), row_frames);
-    try testing.expectEqual(@as(u32, 100), arena.convert.rate / row_frames);
+    try testing.expectEqual(@as(u32, 100), config.arena.rate / row_frames);
 }
 
 test "rows within one page are made with it, each the largest sample of its frames; a row across two pages waits for both" {

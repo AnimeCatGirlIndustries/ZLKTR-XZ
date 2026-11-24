@@ -6,8 +6,9 @@ A track's frames become a block of output frames at the deck's speed: forwards o
 backwards, from a stop to the greatest step, pitch following speed. The same engine is
 what a file at another rate is converted with, once, as it is loaded into the cache. This
 file specifies what is built: the kernel (`src/deck/dsp/`) and the resampler
-(`src/deck/sinc/`). Two things call it: the arena's conversion of a file at another rate
-([the arena](arena.md#a-page-from-a-file)) and the deck's block ([the engine](engine.md)).
+(`src/deck/sinc/`). Two things call it: the disk thread's conversion of a file at another rate as it is loaded
+([the files' loader](files.md#the-loader), `src/deck/disk/convert.zig`) and the deck's block
+([the engine](engine.md)).
 The decisions still open are in [the plan](../notes/sinc-plan.md).
 
 ## Interfaces

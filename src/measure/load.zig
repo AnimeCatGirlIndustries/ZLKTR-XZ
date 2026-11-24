@@ -40,12 +40,16 @@ pub fn run() bool {
         return false;
     };
     tracks.init(pages);
+    const region = os.sys.mapAnonymous(deck.config.load.window_bytes) orelse {
+        log.err("the load region's {d} MiB could not be mapped", .{deck.config.load.window_bytes / (1024 * 1024)});
+        return false;
+    };
     shared.init() catch {
         log.err("the disk thread's wake could not be made", .{});
         return false;
     };
     defer shared.deinit();
-    disk.init(&shared, &tracks);
+    disk.init(&shared, &tracks, region);
     disk.start() catch {
         log.err("the disk thread could not be started", .{});
         return false;
