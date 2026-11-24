@@ -279,6 +279,8 @@ go with the drives.
 
 A lane's source is a socket's drive or the peer (`Loader.Source`): USB 1's drive if it is present, else USB 2's, else the peer's files when they may be read (Colin, 2026-11-23: LOAD takes a peer's first loadable file). A peer's file is found by listing through `files`: `lib/`, whose first directory by name is the library, then the library's `audio/`, whose first file after the one last tried, in the order of the names' bytes, is opened; one the loader does not take is passed over for the next, as on a drive. The peer going leaves its tracks `gone` and refuses a load under way `no_stick`, as a pulled drive does. A track is named by its file's last name.
 
+The picture embedded in the file (the jog display plan's JD6; Colin: embedded art only, passed through as is) is looked for as the file is read (`codec/picture.zig`): a FLAC's PICTURE block, an MP3's ID3v2 tag (`APIC`, v2.2's `PIC`), a WAV's `id3 ` or `ID3 ` chunk, an AIFF's `ID3 ` chunk, wherever among the chunks, a chunk after the audio waited for until its bytes arrive. A front cover is taken over any other, else the first; only a JPEG whose bytes fit `config.load.artwork_most` (32 KiB) whole. Its bytes are copied as they lie into the lane's slot, `Disk.Shared.artwork[lane]` (`lane.Artwork`: `of`, the load as `ready` names it; `len`, 0 for none; the bytes), published at the lane's ready and again when found later. Nothing here reads a JPEG: the jog display checks the form before it sends.
+
 `src/deck/disk/Loader.zig`: a lane's load, from the request to a track a deck can play. The
 disk thread's; nothing in it waits. A file is asked of through `Files`; a name of the
 drive's root is the helper's to find. Only a deck's first lane is loaded: a deck's second

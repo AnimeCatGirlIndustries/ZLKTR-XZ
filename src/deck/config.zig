@@ -546,6 +546,11 @@ pub const load = struct {
     /// A choice: a peer's directory read at once, to find a file in: its first entries,
     /// about a hundred and fifty of a stat each.
     pub const listing_bytes = 16 * 1024;
+
+    /// The most bytes of a picture embedded in a file that are passed to the jog: a lane's
+    /// slot. xzii's figure; the largest a stock unit was seen to send was 17,958 bytes (the
+    /// jog display plan's JD6).
+    pub const artwork_most = 32 * 1024;
 };
 
 /// A DJ's settings kept on a drive's `deck.conf` (src/deck/disk/preferences.zig).

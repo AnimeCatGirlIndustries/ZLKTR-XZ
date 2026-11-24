@@ -35,6 +35,25 @@ pub const Name = struct {
 };
 
 /// A track a lane holds, as a deck is given it.
+/// A track's picture, as the loader found it embedded in its file (the jog display plan's
+/// JD6): a JPEG's bytes as they lie, `len` 0 for none. Published once a load, at its ready,
+/// and again when one is found only later, in a chunk after the audio; `of` is the load it
+/// is of, as the lane's `ready` names it. A read copies it whole: read it when its generation
+/// moves.
+pub const Artwork = struct {
+    of: ?arena.Loaded = null,
+    len: u16 = 0,
+    bytes: [config.load.artwork_most]u8 = undefined,
+
+    pub fn jpeg(self: *const Artwork) []const u8 {
+        return self.bytes[0..self.len];
+    }
+};
+
+comptime {
+    std.debug.assert(config.load.artwork_most <= std.math.maxInt(u16));
+}
+
 pub const Track = struct {
     /// The number of the request this answers: the asker's own.
     request: u32,
