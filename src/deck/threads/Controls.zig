@@ -30,6 +30,7 @@ const control_links = @import("../links/root.zig");
 const step = @import("../control/step.zig");
 const jog = @import("../control/jog.zig");
 const brakes = @import("../control/brakes.zig");
+const targets = @import("../scene/targets.zig");
 const touch_input = control_links.touch;
 const TouchDevice = control_links.TouchDevice;
 
@@ -76,6 +77,12 @@ pub const Said = struct {
     brakes: [board.decks]brakes.Brakes = @splat(.{}),
     /// Which each deck's VINYL SPEED ADJUST sets as this was published.
     knob: [board.decks]brakes.Knob = @splat(.brake),
+    /// The settings menu, null while it is closed. Nothing opens it until MENU is charted
+    /// and bound (the next sitting), when its rules come with MENU's row: the tab touched
+    /// and the browse encoder's scroll.
+    menu: ?targets.Menu = null,
+    /// Whether the touch screen's input device is open.
+    touch: bool = false,
     /// What was last asked of the analogue outputs.
     outputs: step.Outputs = .down,
     /// Commands put on a deck's ring, and commands a ring had no room for.
@@ -460,6 +467,7 @@ fn publish(self: *Controls) void {
         .jog_mode = undefined,
         .brakes = undefined,
         .knob = undefined,
+        .touch = self.touch.fd != null,
         .outputs = self.state.outputs,
         .sent = self.sent,
         .dropped = self.dropped,
