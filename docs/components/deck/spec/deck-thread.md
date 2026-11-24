@@ -84,7 +84,9 @@ to the decks' reports so that it is the watchdog's (the plan, the start and stop
 onto a whole frame, held steps, blocks and frames not resident, clipped samples,
 underruns, suspensions, blocks with no room, turns over budget, the longest turn, and the
 turns made with their time all told (a mean). The counts move every turn; the program's line
-for a deck is said only when a count of trouble or the longest turn has moved.
+for a deck, with every count by name, is said at the beat when a cut, a count of trouble or
+the longest turn has moved: so a cut is in the log to the second it was made in (Colin,
+2026-11-23: cuts stay exact, "count them and log where they happen").
 
 ### In the program
 
