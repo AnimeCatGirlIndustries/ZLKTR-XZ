@@ -28,6 +28,9 @@ var lanes: [Draw.Disk.lane_count]rt.Published(lane.Said) = @splat(.{});
 var overviews: [Draw.Disk.lane_count]rt.Published(deck.waveform.Overview) = @splat(.{});
 var details: [Draw.Disk.lane_count]rt.Published(deck.waveform.Detail) = @splat(.{});
 var controls: rt.Published(Controls.Said) = .{};
+/// And what the main thread would say for INFO.
+var versions: deck.info.Versions = .{ .build = .of("0123456789AB"), .changed = false, .kernel = .of("6.6.0"), .loader = null };
+var status: rt.Published(deck.info.Status) = .{};
 var shared: Draw.Shared = .{};
 var thread: Draw = undefined;
 
@@ -74,7 +77,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     for (0..300) |r| rows.made.set(r);
     details[left].publish(&rows);
 
-    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes, .overviews = &overviews, .details = &details }, &controls);
+    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes, .overviews = &overviews, .details = &details }, &controls, .{ .versions = &versions, .status = &status });
     try thread.start();
     defer if (thread.thread.current() != .ended) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -156,7 +159,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // / 255 = 30
     const now = os.sys.monotonicNs();
     var said: Controls.Said = .{};
-    said.brakes[0] = .{ .vinyl = .{ .brake_ms = 700, .start_ms = 700 }, .locked = true, .overlay = .{ .shown_ns = now - std.time.ns_per_s, .adjusted_ns = now + 30 * std.time.ns_per_s } };
+    said.brakes[0] = .{ .vinyl = .{ .brake_ms = 700, .start_ms = 700 }, .locked = true, .overlay = .{ .shown_ns = now -| std.time.ns_per_s, .adjusted_ns = now + 30 * std.time.ns_per_s } };
     controls.publish(&said);
     try awaitFrames(frames(), 3);
     far.picture();
@@ -169,15 +172,38 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(690, 62, 0x3C3C3C);
     try step.caughtUp();
 
-    // adjusted ten seconds ago: the panel is gone, the lane's ground under it again; the
-    // block stays, dark while locked
-    said.brakes[0].overlay = .{ .shown_ns = now - 11 * std.time.ns_per_s, .adjusted_ns = now - 10 * std.time.ns_per_s };
+    // the overlay's times as they start, never adjusted: the panel is gone whatever the
+    // machine's clock (this case may run seconds after its boot), the lane's ground under it
+    // again; the block stays, dark while locked
+    said.brakes[0].overlay = .{};
     controls.publish(&said);
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(200, 200, 0x101010);
     far.pixel(258, 310, 0x101010);
     far.pixel(10, 62, 0x1E1E1E);
+    try step.caughtUp();
+
+    // the settings menu open on INFO, as the controls thread will say it once MENU is bound:
+    // its ground between the side columns under the bands, the INFO tab marked along its
+    // foot, the DECK tab not; the flank's block still over its column
+    status.publish(&.{ .temperature_mc = 48_250 });
+    said.menu = .{ .tab = .info };
+    controls.publish(&said);
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(122, 300, 0x2C2C2C);
+    far.pixel(600, 103, 0xFFB300);
+    far.pixel(190, 103, 0x3C3C3C);
+    far.pixel(10, 62, 0x1E1E1E);
+    try step.caughtUp();
+
+    // closed: the decks' view again
+    said.menu = null;
+    controls.publish(&said);
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(122, 300, 0x101010);
     try step.caughtUp();
 
     thread.stop();

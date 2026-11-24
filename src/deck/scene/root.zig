@@ -9,12 +9,14 @@
 //!   screen    the whole frame: its list, the decks' view and the overlays over it, the blink
 //!   decks     the decks' view: each deck's band, with its track's name, whether it plays and its tempo
 //!   overlay   each deck's brake and start overlay: its flank's block and its panel
+//!   menu      the settings menu, its tabs and INFO's rows
 //!   targets   the brake and start overlay's places and times, which the controller reads too
 pub const palette = @import("palette.zig");
 pub const face = @import("face.zig");
 pub const screen = @import("screen.zig");
 pub const decks = @import("decks.zig");
 pub const overlay = @import("overlay.zig");
+pub const menu = @import("menu.zig");
 pub const targets = @import("targets.zig");
 
 test {
@@ -23,5 +25,6 @@ test {
     _ = screen;
     _ = decks;
     _ = overlay;
+    _ = menu;
     _ = targets;
 }

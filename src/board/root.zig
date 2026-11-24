@@ -50,6 +50,13 @@ pub const decks = std.enums.values(Deck).len;
 /// The control surface's microcontrollers and the links to them.
 pub const links = @import("links.zig");
 
+/// The kernel's drivers of the interface the network may be on, the first that runs one
+/// being it: the SoC's Ethernet controller (`fec`), the unit's one interface and the
+/// emulated machine's on both of its starts (xz-emu 7948bad put the direct start's network
+/// on it, 2026-11-23, where a virtio card had carried it). The supervisor stands the
+/// network up on it; the deck program says its state.
+pub const ethernet_drivers = [_][]const u8{"fec"};
+
 /// The two USB-A sockets, and which is which in the kernel's names.
 pub const usb = @import("usb.zig");
 
