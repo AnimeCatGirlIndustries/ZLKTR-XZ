@@ -1,7 +1,7 @@
 //! The face the screen's text is set in until fonts are baked: xzii's stand-in (its
 //! deck/gfx/font.zig and the cells its painter laid out, display/Painter.zig:41-73), as a
 //! `draw.Face`. It has a space, the digits, the capitals and the marks numbers are written
-//! with (. + - %): five by seven drawings, each drawn twice its size in a cell 12 wide and 16
+//! with (. + - % /): five by seven drawings, each drawn twice its size in a cell 12 wide and 16
 //! tall with a pixel's margin. A small letter is its capital. What it lacks is the box.
 //!
 //! Here are the face's measures (where each glyph is in the face's page and how the pen
@@ -17,9 +17,9 @@ const margin = 1;
 /// Cells across the page.
 const across = 16;
 
-/// The face's drawings, in the page's order: a space, the digits, the capitals, the four
+/// The face's drawings, in the page's order: a space, the digits, the capitals, the five
 /// marks, then the box.
-const drawings = 1 + 10 + 26 + 4 + 1;
+const drawings = 1 + 10 + 26 + 5 + 1;
 const box_drawing = drawings - 1;
 
 /// The page's size: every drawing in its cell, `across` a row.
@@ -70,6 +70,8 @@ const drawn = [drawings][7]u5{
     .{ 0, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0 },
     .{ 0, 0, 0, 0b11111, 0, 0, 0 },
     .{ 0b11000, 0b11001, 0b00010, 0b00100, 0b01000, 0b10011, 0b00011 },
+    // a slash, for the beat fractions (new)
+    .{ 0b00001, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b10000 },
     // the box: what is drawn for a character the face lacks
     .{ 0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111 },
 };
@@ -107,6 +109,7 @@ fn drawing(c: u8) ?u8 {
         '+' => 38,
         '-' => 39,
         '%' => 40,
+        '/' => 41,
         else => null,
     };
 }
@@ -186,13 +189,16 @@ fn covered(g: Glyph, x: usize, y: usize) bool {
     return page.coverage[(g.y + y) * page.width + g.x + x] != 0;
 }
 
-test "the page holds each drawing twice its size: a one's stem, a minus across the middle, the box's edge" {
+test "the page holds each drawing twice its size: a one's stem, a minus across the middle, a slash, the box's edge" {
     // the stem of a 1 is its middle column: pixels 4 and 5 of ten, all the way down
     const one = face.glyphs['1'];
     try testing.expect(covered(one, 4, 6) and covered(one, 5, 7) and !covered(one, 0, 6) and !covered(one, 9, 6));
     // a minus is one row of the seven, the fourth: rows 6 and 7 of fourteen, edge to edge
     const minus = face.glyphs['-'];
     try testing.expect(covered(minus, 0, 6) and covered(minus, 9, 7) and !covered(minus, 4, 5) and !covered(minus, 4, 8));
+    // a slash runs from the foot on the left to the top on the right
+    const slash = face.glyphs['/'];
+    try testing.expect(covered(slash, 0, 13) and covered(slash, 9, 0) and !covered(slash, 0, 0) and !covered(slash, 9, 13));
     // the box is its outline: its corners and edges, and nothing inside
     const box = face.glyphs[face.box];
     try testing.expect(covered(box, 0, 0) and covered(box, 9, 13) and covered(box, 0, 7) and !covered(box, 4, 6));

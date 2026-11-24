@@ -17,6 +17,7 @@ const Step = @import("step.zig");
 
 const testing = std.testing;
 const Draw = deck.threads.Draw;
+const Controls = deck.threads.Controls;
 const engine = deck.engine;
 const lane = deck.disk.lane;
 const Loaded = deck.arena.Loaded;
@@ -26,6 +27,7 @@ var reports: [board.decks]rt.Published(engine.Report) = @splat(.{});
 var lanes: [Draw.Disk.lane_count]rt.Published(lane.Said) = @splat(.{});
 var overviews: [Draw.Disk.lane_count]rt.Published(deck.waveform.Overview) = @splat(.{});
 var details: [Draw.Disk.lane_count]rt.Published(deck.waveform.Detail) = @splat(.{});
+var controls: rt.Published(Controls.Said) = .{};
 var shared: Draw.Shared = .{};
 var thread: Draw = undefined;
 
@@ -72,7 +74,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     for (0..300) |r| rows.made.set(r);
     details[left].publish(&rows);
 
-    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes, .overviews = &overviews, .details = &details });
+    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes, .overviews = &overviews, .details = &details }, &controls);
     try thread.start();
     defer if (thread.thread.current() != .ended) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -87,6 +89,8 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.picture();
     far.pixel(123, 21, label);
     far.pixel(135, 21, column);
+    // the left deck's flank block, the controls thread not heard from: a cell, unlocked
+    far.pixel(10, 62, 0x3C3C3C);
     try step.caughtUp();
 
     // the deck plays now, a little fast: the panel follows within a few frames
@@ -145,12 +149,43 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(131, 4, column);
     try step.caughtUp();
 
+    // the left deck's brake and start locked, its panel whole for half a minute: drawn dark
+    // but for the lock's toggle, and its flank's block dark. The background's ink at the
+    // overlay's cover of 176 over each, by the core's rounding: over the panel's 0x2C,
+    // (16 * 176 + 44 * 79 + 127) / 255 = 25; over a cell's 0x3C, (16 * 176 + 60 * 79 + 127)
+    // / 255 = 30
+    const now = os.sys.monotonicNs();
+    var said: Controls.Said = .{};
+    said.brakes[0] = .{ .vinyl = .{ .brake_ms = 700, .start_ms = 700 }, .locked = true, .overlay = .{ .shown_ns = now - std.time.ns_per_s, .adjusted_ns = now + 30 * std.time.ns_per_s } };
+    controls.publish(&said);
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(122, 62, 0x191919);
+    far.pixel(130, 70, 0x1E1E1E);
+    far.pixel(10, 62, 0x1E1E1E);
+    // the lock's cell as it is, and its mark along its foot; the right deck's block as it is
+    far.pixel(258, 310, 0x3C3C3C);
+    far.pixel(300, 347, 0xFFB300);
+    far.pixel(690, 62, 0x3C3C3C);
+    try step.caughtUp();
+
+    // adjusted ten seconds ago: the panel is gone, the lane's ground under it again; the
+    // block stays, dark while locked
+    said.brakes[0].overlay = .{ .shown_ns = now - 11 * std.time.ns_per_s, .adjusted_ns = now - 10 * std.time.ns_per_s };
+    controls.publish(&said);
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(200, 200, 0x101010);
+    far.pixel(258, 310, 0x101010);
+    far.pixel(10, 62, 0x1E1E1E);
+    try step.caughtUp();
+
     thread.stop();
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
-    var said: Draw.Said = undefined;
-    try testing.expect(shared.said.read(&said) != null);
-    try testing.expectEqual(@as(u32, 0), said.dropped);
+    var drawn: Draw.Said = undefined;
+    try testing.expect(shared.said.read(&drawn) != null);
+    try testing.expectEqual(@as(u32, 0), drawn.dropped);
     // each part of a frame was timed: something, and less than a second
-    for ([_]u32{ said.times.paint_us, said.times.submit_us, said.times.commit_us, said.times.shown_us }) |us| try testing.expect(us > 0 and us < std.time.us_per_s);
-    std.debug.print("the longest: painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us\n", .{ said.times.paint_us, said.times.submit_us, said.times.commit_us, said.times.shown_us });
+    for ([_]u32{ drawn.times.paint_us, drawn.times.submit_us, drawn.times.commit_us, drawn.times.shown_us }) |us| try testing.expect(us > 0 and us < std.time.us_per_s);
+    std.debug.print("the longest: painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us\n", .{ drawn.times.paint_us, drawn.times.submit_us, drawn.times.commit_us, drawn.times.shown_us });
 }

@@ -1,0 +1,81 @@
+//! The whole screen: the decks' view, and each deck's brake and start overlay over it. The
+//! frame's list is made to hold both at their largest. And the frame's place in time: when
+//! it is lit, and which of the panel's refreshes it is, which the screen's one blink counts.
+const std = @import("std");
+const draw = @import("draw");
+const board = @import("board");
+const config = @import("../config.zig");
+const decks = @import("decks.zig");
+const overlay = @import("overlay.zig");
+
+pub const List = draw.List(.{
+    .commands = decks.worst.commands + overlay.worst.commands,
+    .glyphs = decks.worst.glyphs + overlay.worst.glyphs,
+});
+
+/// A frame's place in time.
+pub const Frame = struct {
+    /// When the frame is lit, on the monotonic clock.
+    lit_ns: u64,
+    /// Which of the panel's refreshes it is lit on (`refreshOf`).
+    refresh: u64,
+
+    /// Whether the screen's blink is on in this frame: on for `config.screen.blink_frames`
+    /// refreshes, off for as many. Everything that blinks asks this, so all of it turns on
+    /// and off on the same refresh.
+    pub fn blinkOn(self: Frame) bool {
+        return self.refresh / config.screen.blink_frames % 2 == 0;
+    }
+};
+
+/// The refresh a time falls on, counted as the display counts them: from the last one it
+/// said it showed a frame on, a period a refresh, to the nearest. Before it has said one,
+/// the first.
+pub fn refreshOf(shown: ?draw.display.Shown, period_ns: u64, t_ns: u64) u64 {
+    const last = shown orelse return 0;
+    const ahead = (t_ns -| last.at_ns + period_ns / 2) / period_ns;
+    return @as(u64, last.count) + ahead;
+}
+
+/// The frame for these decks and their overlays, written into `list` from nothing.
+pub fn build(list: *List, shown: *const [board.decks]decks.Deck, overlays: *const [board.decks]overlay.Deck, frame: Frame) void {
+    decks.build(list, shown);
+    overlay.build(list, overlays, frame);
+}
+
+const testing = std.testing;
+
+test "the blink is on for its count of refreshes and off for as many, from the first" {
+    const n = config.screen.blink_frames;
+    try testing.expect((Frame{ .lit_ns = 0, .refresh = 0 }).blinkOn());
+    try testing.expect((Frame{ .lit_ns = 0, .refresh = n - 1 }).blinkOn());
+    try testing.expect(!(Frame{ .lit_ns = 0, .refresh = n }).blinkOn());
+    try testing.expect(!(Frame{ .lit_ns = 0, .refresh = 2 * n - 1 }).blinkOn());
+    try testing.expect((Frame{ .lit_ns = 0, .refresh = 2 * n }).blinkOn());
+}
+
+test "a time's refresh: the last shown, and a refresh a period on, to the nearest" {
+    const period = 16_666_667;
+    const last: draw.display.Shown = .{ .at_ns = 5_000_000_000, .count = 300 };
+    try testing.expectEqual(@as(u64, 0), refreshOf(null, period, 5_000_000_000));
+    try testing.expectEqual(@as(u64, 300), refreshOf(last, period, last.at_ns));
+    try testing.expectEqual(@as(u64, 301), refreshOf(last, period, last.at_ns + period));
+    // a little off the refresh either way is still it
+    try testing.expectEqual(@as(u64, 302), refreshOf(last, period, last.at_ns + 2 * period - 1_000_000));
+    try testing.expectEqual(@as(u64, 302), refreshOf(last, period, last.at_ns + 2 * period + 1_000_000));
+    // a time before the last is the last
+    try testing.expectEqual(@as(u64, 300), refreshOf(last, period, last.at_ns - period));
+}
+
+test "the frame at its largest, both decks and both overlays, fits the list: nothing is dropped" {
+    var list: List = .empty;
+    const name: [64]u8 = @splat('W');
+    const full: decks.Deck = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .detail = true, .at = 1, .frames = 2 };
+    // locked, whole, at the IMMEDIATE preset (both values "INSTANT"), the knob not caught
+    const t: u64 = 100 * std.time.ns_per_s;
+    const up: overlay.Deck = .{ .brakes = .{ .locked = true, .overlay = (@import("targets.zig").Times{}).adjust(t), .knob_ms = 0, .caught = false } };
+    build(&list, &.{ full, full }, &.{ up, up }, .{ .lit_ns = t + std.time.ns_per_s, .refresh = 0 });
+    try testing.expectEqual(@as(u32, 0), list.dropped);
+    try testing.expectEqual(@as(usize, decks.worst.commands + overlay.worst.commands), list.items().len);
+    try testing.expectEqual(@as(usize, decks.worst.glyphs + overlay.worst.glyphs), list.placed().len);
+}

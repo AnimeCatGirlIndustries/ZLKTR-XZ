@@ -27,6 +27,7 @@ const scene = @import("../scene/root.zig");
 const waveform = @import("../waveform/overview.zig");
 const detail = @import("../waveform/detail.zig");
 const Display = @import("../display/root.zig").xdj_xz.Display;
+const Controls = @import("Controls.zig");
 
 const linux = std.os.linux;
 const log = std.log.scoped(.draw);
@@ -83,6 +84,8 @@ const ring_entries = 2;
 shared: *Shared,
 decks: [board.decks]Deck,
 disk: Disk,
+/// What the controls thread publishes: each deck's brake and start, which its overlay shows.
+controls: *rt.Published(Controls.Said),
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.display.stack_bytes }),
 /// Each deck's report and its lane's state, as last read whole: what a frame is made from.
 /// A deck is empty and its lane says nothing until each has published.
@@ -98,6 +101,10 @@ overview_generation: [board.decks]u32 = @splat(0),
 details: [board.decks][2]detail.Detail = @splat(@splat(.{})),
 detail_now: [board.decks]u1 = @splat(0),
 detail_generation: [board.decks]u32 = @splat(0),
+/// Each deck's overlay as the controls thread last published it, read whole.
+overlays: [board.decks]scene.overlay.Deck = @splat(.{}),
+/// The refresh the display last said it showed a frame on: what the blink is counted from.
+last_shown: ?draw.display.Shown = null,
 pace: draw.pace.State = .{},
 /// Why the body ended by itself: set before it returns, so read once the thread's state
 /// says it has ended.
@@ -109,8 +116,8 @@ dropped: u32 = 0,
 missed: u32 = 0,
 
 /// Make the thread's value, in place. Nothing runs until `start`.
-pub fn init(self: *Draw, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk) void {
-    self.* = .{ .shared = shared, .decks = decks, .disk = of_disk };
+pub fn init(self: *Draw, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk, controls: *rt.Published(Controls.Said)) void {
+    self.* = .{ .shared = shared, .decks = decks, .disk = of_disk, .controls = controls };
 }
 
 pub fn start(self: *Draw) std.Thread.SpawnError!void {
@@ -141,7 +148,7 @@ fn run(self: *Draw, thread: *Thread) !void {
     defer self.display.close();
     const display = &self.display;
 
-    var list: scene.decks.List = .empty;
+    var list: scene.screen.List = .empty;
     var waves: [scene.decks.sources]draw.wave.Source = undefined;
     self.frame(&list, &waves);
     try display.show(&list, &waves);
@@ -183,7 +190,8 @@ fn run(self: *Draw, thread: *Thread) !void {
         for (cqes[0..n]) |cqe| switch (cqe.user_data) {
             card_tag => {
                 armed.card = false;
-                if (display.shown() != null) {
+                if (display.shown()) |s| {
+                    self.last_shown = s;
                     shown_since = true;
                     next = draw.pace.turn(&self.pace, .shown, config.display.late_limit);
                 }
@@ -202,7 +210,7 @@ fn run(self: *Draw, thread: *Thread) !void {
 /// The frame as things stand: each deck's report, its lane's state and its overview read
 /// once, and the screen built from what was last read whole; the frame's waveforms, by the
 /// deck's number, into `waves`.
-fn frame(self: *Draw, list: *scene.decks.List, waves: *[scene.decks.sources]draw.wave.Source) void {
+fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]draw.wave.Source) void {
     // each deck is drawn where it will be heard when its playhead's row is lit
     const lit_ns = self.display.litNs(@intCast(scene.decks.playhead_y)) orelse os.sys.monotonicNs();
     var decks: [board.decks]scene.decks.Deck = undefined;
@@ -224,7 +232,13 @@ fn frame(self: *Draw, list: *scene.decks.List, waves: *[scene.decks.sources]draw
         waves[scene.decks.scrollSource(which)] = .{ .window = .{ .key = key, .first = rows.first, .columns = &rows.columns, .made = &rows.made.masks } };
         shown.* = if (report.*) |*r| scene.decks.of(r, said, overview.of, rows.of, lit_ns) else .{};
     }
-    scene.decks.build(list, &decks);
+    // each deck's overlay, as the controls thread last said it
+    var controls: Controls.Said = undefined;
+    if (self.controls.read(&controls) != null) {
+        for (&self.overlays, controls.brakes, controls.knob) |*o, b, knob| o.* = .{ .brakes = b, .knob = knob };
+    } else if (self.controls.generation() != 0) self.missed +%= 1;
+    const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
+    scene.screen.build(list, &decks, &self.overlays, at);
     self.dropped +%= list.dropped;
 }
 
