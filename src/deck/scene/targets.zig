@@ -117,6 +117,11 @@ pub fn opener(deck: board.Deck) Box {
 /// The settings menu's tabs, left to right.
 pub const Tab = enum(u8) { deck, mixer, system, info };
 
+/// The settings menu while it is open: the tab shown, and how many rows it is scrolled
+/// from the top. The controller holds it and the scene draws it (ui-plan.md, "The menu's
+/// seam, agreed").
+pub const Menu = struct { tab: Tab, scroll: u16 = 0 };
+
 /// INFO's rows, top to bottom: a heading before each group. A fixed list, so its count is
 /// known here, where the controller holds the scroll to it.
 pub const InfoRow = enum(u8) {

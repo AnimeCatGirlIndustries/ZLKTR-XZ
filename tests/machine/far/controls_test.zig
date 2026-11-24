@@ -374,6 +374,8 @@ test "the left deck's knob turned at the power controller's far end shows its ov
         far.sleepMs(2);
     }
     try testing.expectEqual(deck.control.brakes.Knob.brake, (try running.said()).knob[0]);
+    // the emulator's machine has the touch controller: the thread says its device is open
+    try testing.expect((try running.said()).touch);
 
     const lock = targets.box(.left, .lock);
     const cx = lock.x + @as(i32, lock.w / 2);
