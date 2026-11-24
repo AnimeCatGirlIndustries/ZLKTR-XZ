@@ -5,7 +5,7 @@ and the deck can then play the desktop's files. The deck shows a code and the pe
 it on the desktop; the session key is kept in memory only; LOAD takes a peer's first
 loadable file; unsealed sessions are allowed for now (Colin, 2026-11-23, recorded in
 [files-plan.md](files-plan.md#asked-of-colin)). Colin gave this to the files session (through the
-coordinator, 2026-11-24). P1 and P2 are built ([the spec](../spec/net.md)); the rest is proposed. The files plan's
+coordinator, 2026-11-24). P1, P2 and P4 are built ([the spec](../spec/net.md)); the rest is proposed. The files plan's
 peer-read readings ([V7](files-plan.md#the-numbers)) are taken against Colin's own server and are not
 steps here.
 
@@ -39,7 +39,7 @@ steps here.
 | P1 | **Built.** The deck's identity: its uid (core's O32 hash of `/run/deck.identity`), its kind, its name; the `device` value as core's records write it | pure tests with a record made in the test | core's records for `Device` (asked if not there) |
 | P2 | **Built**, the system test with core's opening as the client; `files/peer.zig` waits for P5, its first caller. `deck-net` serving: 564 bound, connections accepted up to a `config.net` count, each on core's `Server` with our `Host` (`device` and the auth file); pairing judged on the deck's `Shown`; the key kept | pure tests of the `Host` over core's machine; a system test on a real kernel in which core's client, through `files/peer.zig`, pairs over loopback with a code, reads `device`, and comes back resuming with the key | P1; `peer-volume` merged under this caller |
 | P3 | Pairing asked at the deck: a control asks, the code is shown for its minute, three tries; what the screen shows published | pure tests of the state; on the emulator, the runner as the desktop pairing with the code the deck published | the controls' and the screen's sessions (the seam below) |
-| P4 | Discovery: the codec; the deck announced (`_zlktr._tcp`, its port, TXT `uid`, `kind`, `name`) and answering; desktops browsed and kept while their records live | pure tests of the codec, every record made in the test; a system test on loopback multicast; on the emulator, if its network carries multicast (asked of the emulator's session) | P1 |
+| P4 | **Built**, the machine case deck to deck on `--wire` left for when the runner starts two machines; the system test is on one machine's loopback. Discovery: the codec; the deck announced (`_zlktr._tcp`, its port, TXT `uid`, `kind`, `name`) and answering; desktops browsed and kept while their records live | pure tests of the codec, every record made in the test; a system test on loopback multicast; on the emulator, if its network carries multicast (asked of the emulator's session) | P1 |
 | P5 | Connecting out: a desktop found whose uid has a key is opened by the disk thread as a volume (`files/peer.zig`, resuming); LOAD takes its first loadable file when no stick has one; the session's end is a pull | on the emulator, the runner serving with core's machine and announcing itself; a load and a cut cable | P2, P4 |
 | P6 | On the unit: Colin pairs his desktop with the code on the deck's screen, the deck finds it, LOAD plays from it; the server's and mDNS's cost a turn | readings in the files plan | P5; Colin's server, wired and on Wi-Fi |
 
@@ -78,5 +78,5 @@ a privileged port, as it is started: to check in P2. If it may not, a `config.ne
 | PQ2 | The name a deck announces | the name `device` gives, from config, the same on every unit until there is a way to set it |
 | PQ3 | Whether the emulator's network carries multicast between the machine and the runner | answered by the emulator's session (2026-11-24): not between the machine and the host (QEMU's user network). Two machines on one wire (`--wire`) carry it between them, so P4's machine case is deck to deck; a runner-side end on the wire is the emulator session's to add when a test asks |
 | PQ4 | How many connections the deck serves and how many keys it keeps | 2 and 4, first values in `config.net`, each a page's message size of 64 KiB (xzii's plan) |
-| PQ5 | Which control asks the deck to pair | Colin's. The controls' session proposes a PAIR row in the settings menu's SYSTEM tab, touched (seen, and the code is shown on the same screen); the other is SHIFT+MENU, hidden. Put to him at P3 |
+| PQ5 | Which control asks the deck to pair | **Answered, Colin, 2026-11-24: a PAIR row in the settings menu's SYSTEM tab**, with the menu's rules once MENU is charted. Was: Colin's. The controls' session proposes a PAIR row in the settings menu's SYSTEM tab, touched (seen, and the code is shown on the same screen); the other is SHIFT+MENU, hidden. Put to him at P3 |
 | PQ6 | Where the code is drawn, and whether it has a CANCEL | Colin's, put to him by the screen's session: a box across both decks under the bands, over the decks and the settings menu, under the brake and start panels. A CANCEL would be a controls input and a second request case here |
