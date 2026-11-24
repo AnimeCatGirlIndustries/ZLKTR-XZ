@@ -640,6 +640,7 @@ closed, and with it closed the mount point is unmounted.
 | A directory's entries are not read here: the kernel's ring has no request for it, and it arrives with the helper thread and the listing |
 | A peer's directory is read once, its first `config.load.listing_bytes`: a library with more entries than that has the rest unseen |
 | One peer at a time, the first desktop found with a key; a deck is never connected to as a peer |
+| A picture is found in tags written to the ID3v2 and FLAC specifications by the tests, not in real taggers' files: a tag made with unsynchronisation, and a picture whose MIME, kind and description run past its frame's first 256 bytes, are passed over and show nothing. A few of Colin's own files are to be tried on the next trip to the unit |
 | A peer's deadline is a drive's (`config.load.read_within_ms`), unmeasured over a network (the files plan's V7) |
 | No number here is measured on the unit |
 | The program does not yet read `Shared.read`: what a drive says is applied when the controls thread's change reads it and its step applies it |
