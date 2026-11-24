@@ -45,12 +45,17 @@ that is bound to them.
 
 ### A deck's state
 
-`deck.Deck`: the tempo and the brake's and start's times last sent; the wheel (its last
-count, its meaning, the counts it moved since the last block, the counts CDJ built up,
-and while held its anchor and the counts since); and a track: `empty`, or `loaded` with
-the set's stems, its length, where the next block starts, its transport (`stopped` or
-`playing`), the motor's step, the step the last block ended at and whether it slid. Held
-by the deck's thread alone; 96 bytes at most, asserted.
+`deck.Deck`: the tempo and the brake's and start's times last sent; the wheel; and a
+track: `empty`, or `loaded` with the set's stems, its length, where the next block
+starts, its transport (`stopped` or `playing`), the motor's step, the step the last block
+ended at and whether it slid. Held by the deck's thread alone; 128 bytes at most, two
+lines, asserted.
+
+The wheel is its last count; `hand`, a union whose tag is the meaning and whose payload is
+what that meaning keeps (`hold`: the anchor, the counts since and those the last block
+saw; `nudge` and `cdj`: the counts turned since the last block); and what outlives a
+meaning: the counts CDJ built up, and the nudge's window. A field cannot be read in a
+meaning it does not belong to, and each meaning entered starts afresh.
 
 | Call | Does |
 |---|---|
@@ -142,6 +147,7 @@ A block's step is the platter's while it is held, else the motor's bent by the w
 |---|---|
 | The motor | goes a block towards what it wants: the tempo's step when playing, nothing when stopped. At most `unit * 128 / (44,100 * time)` a block, `time` the start's going up and the brake's going down, so a change of a speed of one takes that time; at once when the time is 0 |
 | The wheel's bend | parts a million of the motor's step: a nudge, `config.deck.jog.nudge_ppm_a_turn_a_second` a turn a second, held to `nudge_most_ppm`; and CDJ's, `cdj_ppm_a_turn` a turn built up. A still deck is not bent into moving |
+| The nudge's speed | the rim's counts over the last `config.deck.jog.nudge_window_blocks` blocks (23 ms), not one block's: a jog's board replies only when its count moves, and a slow rim's counts come less often than a block (1.4 to 4 ms apart at the sitting of 2026-11-23), which read a block at a time would bend the speed on and off |
 | The platter held | the platter's own speed, the counts it moved since the last block, and `config.deck.jog.follow` of the way still to its place. A block's step runs in a line from the last one's, so a block moves by half the two steps' sum; the share is the one that settles fastest with no overshoot (its derivation is in the configuration). Nothing is lost: what a block missed, the next takes up, since the place is absolute |
 
 Any step past the greatest (8) is held to it, and the block says so.
@@ -175,7 +181,7 @@ an arena of 256-frame pages.
 | A tempo as a step | 0 is exactly the track's own; a tenth either way; one part in a million; the limit; anything an `i32` holds is held to it |
 | Commands | a load from the first frame, stopped, keeping the tempo; an unload; PLAY plays, PLAY again pauses with the playhead kept, and plays on from there; PLAY on an empty deck; a tempo changes nothing else; each cut by its kind |
 | Brake and start | with a brake's time PLAY again is no cut: the step falls in a line, a brake's share a block, to nothing in that time, and the deck is then still with its place kept; with a start's time it rises to the tempo's step and holds |
-| The wheel | held: the place is the anchor and the counts summed whole, through uneven counts and the wrap round 16 bits, to within a frame, silent at rest, and back to the frame it began on; spun past the greatest step, held to it and said, and let go, the motor goes on from the hand's step to the tempo's in a block; a nudge by how fast the rim turns, either way, held to its most, gone when it stops; CDJ's built up from counts in several goes, held when it stops, slower turned back, held to the tempo's limit, stopped by a pause, gone at `unbend`; a scrub's jump, held to the track at both ends, a cut, and none when no count moved; the wheel on an empty deck notes its count |
+| The wheel | held: the place is the anchor and the counts summed whole, through uneven counts and the wrap round 16 bits, to within a frame, silent at rest, and back to the frame it began on; spun past the greatest step, held to it and said, and let go, the motor goes on from the hand's step to the tempo's in a block; a slow rim's counts every other block a steady nudge once the window is full, the other way backwards, held to its most, gone once its last count has left the window; CDJ's built up from counts in several goes, held when it stops, slower turned back, held to the tempo's limit, stopped by a pause, gone at `unbend`; a scrub's jump, held to the track at both ends, a cut, and none when no count moved; the wheel on an empty deck notes its count |
 | A block | an empty and a stopped deck silent by the same call, the stopped deck's place kept; a playing deck at a tempo of 0 gives its track's frames as they are, block after block, from its first frame; paused and played again it goes on from where it was; a tempo moves the playhead by its step; a track's end stops the deck once; PLAY at the end stays at the end; a lane unloaded under a deck is silence, counted |
 | The report | an empty deck's; a playing deck's load, length, playhead and step; a stopped deck's step of 0 with its tempo; the stem that missed; the counts after a run of cuts and blocks |
 
