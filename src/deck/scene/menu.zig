@@ -12,6 +12,7 @@ const board = @import("board");
 const engine = @import("../engine/root.zig");
 const volume = @import("../disk/volume.zig");
 const info = @import("../app/info.zig");
+const net_pairing = @import("../net/pairing.zig");
 const palette = @import("palette.zig");
 const face = @import("face.zig");
 const targets = @import("targets.zig");
@@ -26,8 +27,9 @@ pub const Shown = struct {
     menu: targets.Menu,
     versions: *const info.Versions,
     status: *const info.Status,
-    /// Whether the deck serves: its PAIR row can ask for a code only then.
-    serving: bool = false,
+    /// What the deck-net thread says of pairing: null when the deck does not serve, when its
+    /// PAIR row can ask for nothing and INFO has no peer to name.
+    pairing: ?*const net_pairing.Pairing = null,
 };
 
 /// The width a row's label has, and its value the rest, right of it.
@@ -61,7 +63,7 @@ pub fn build(list: *List, shown: Shown) void {
     if (shown.menu.tab == .system) {
         // PAIR, a row to touch: what it does, or that the deck does not serve
         list.fill(rect(targets.rowBox(@backingInt(targets.SystemRow.pair))), palette.cell, whole);
-        if (shown.serving) line(list, 0, "PAIR", "WITH THE DESKTOP", palette.label) else line(list, 0, "PAIR", "NOT SERVING", palette.dim);
+        if (shown.pairing != null) line(list, 0, "PAIR", "WITH THE DESKTOP", palette.label) else line(list, 0, "PAIR", "NOT SERVING", palette.dim);
         return;
     }
     const first = @min(shown.menu.scroll, targets.scrollMost(shown.menu.tab));
@@ -69,7 +71,7 @@ pub fn build(list: *List, shown: Shown) void {
     while (n < targets.rows_fit and first + n < rows) : (n += 1) {
         const row: InfoRow = @fromBackingInt(@intCast(first + n));
         var buf: [value_w / face.advance]u8 = undefined;
-        const said = value(row, shown.versions, shown.status, &buf);
+        const said = value(row, shown.versions, shown.status, shown.pairing, &buf);
         line(list, n, labelOf(row), said.text, said.ink);
     }
 }
@@ -115,6 +117,7 @@ pub fn labelOf(row: InfoRow) []const u8 {
         .network => "NETWORK",
         .ethernet => "ETHERNET",
         .address => "ADDRESS",
+        .peer => "PEER",
     };
 }
 
@@ -123,7 +126,7 @@ pub fn labelOf(row: InfoRow) []const u8 {
 pub const Said = struct { text: ?[]const u8, ink: draw.Ink = palette.label };
 
 /// What a row says, written into `buf` where it is made.
-pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, buf: []u8) Said {
+pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairing: ?*const net_pairing.Pairing, buf: []u8) Said {
     return switch (row) {
         .versions, .hardware, .network => .{ .text = null },
         .build => .{ .text = print(buf, "{s}{s}", .{ v.build.slice(), if (v.changed) " CHANGED" else "" }) },
@@ -149,6 +152,7 @@ pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, buf: 
             .other => print(buf, "{s} NOT READY", .{n.name.slice()}),
         } } else .{ .text = "NOT FOUND", .ink = palette.dim },
         .address => if (s.network) |*n| (if (n.address) |a| .{ .text = print(buf, "{d}.{d}.{d}.{d}", .{ a[0], a[1], a[2], a[3] }) } else .{ .text = "NONE", .ink = palette.dim }) else none(),
+        .peer => if (pairing) |p| (if (p.paired == null) .{ .text = "NONE", .ink = palette.dim } else if (p.paired_name_len == 0) .{ .text = "UNNAMED" } else .{ .text = face.fold(p.pairedName(), buf) }) else .{ .text = "NOT SERVING", .ink = palette.dim },
     };
 }
 
@@ -272,7 +276,8 @@ test "scrolled, INFO's rows move up; a scroll past the furthest is held to it" {
     try testing.expectEqualStrings("ADDRESS", rowTexts(&list, 14, &buf)[0].?);
     list.reset();
     build(&list, .{ .menu = .{ .tab = .info, .scroll = 400 }, .versions = &versions, .status = &.{} });
-    try testing.expectEqualStrings("HARDWARE", rowTexts(&list, 0, &buf)[0].?);
+    try testing.expectEqualStrings("LINKPOWER", rowTexts(&list, 0, &buf)[0].?);
+    try testing.expectEqualStrings("PEER", rowTexts(&list, 14, &buf)[0].?);
 }
 
 test "a tab with nothing yet says so, dim, and has no rows" {
@@ -288,40 +293,40 @@ test "what each row says of the hardware and the network, and dim where nothing 
     var buf: [value_w / face.advance]u8 = undefined;
     const nothing: info.Status = .{};
     // nothing said yet: links silent, no refresh, no touch, empty sockets, no zone, no network
-    try testing.expectEqual(Said{ .text = "SILENT", .ink = palette.dim }, value(.link_mixer, &versions, &nothing, &buf));
-    try testing.expectEqualStrings("--", value(.display, &versions, &nothing, &buf).text.?);
-    try testing.expectEqualStrings("NOT FOUND", value(.touch, &versions, &nothing, &buf).text.?);
-    try testing.expectEqualStrings("EMPTY", value(.usb_2, &versions, &nothing, &buf).text.?);
-    try testing.expectEqualStrings("--", value(.temperature, &versions, &nothing, &buf).text.?);
-    try testing.expectEqualStrings("NOT FOUND", value(.ethernet, &versions, &nothing, &buf).text.?);
-    try testing.expectEqual(palette.dim, value(.address, &versions, &nothing, &buf).ink);
-    try testing.expectEqual(@as(?[]const u8, null), value(.hardware, &versions, &nothing, &buf).text);
+    try testing.expectEqual(Said{ .text = "SILENT", .ink = palette.dim }, value(.link_mixer, &versions, &nothing, null, &buf));
+    try testing.expectEqualStrings("--", value(.display, &versions, &nothing, null, &buf).text.?);
+    try testing.expectEqualStrings("NOT FOUND", value(.touch, &versions, &nothing, null, &buf).text.?);
+    try testing.expectEqualStrings("EMPTY", value(.usb_2, &versions, &nothing, null, &buf).text.?);
+    try testing.expectEqualStrings("--", value(.temperature, &versions, &nothing, null, &buf).text.?);
+    try testing.expectEqualStrings("NOT FOUND", value(.ethernet, &versions, &nothing, null, &buf).text.?);
+    try testing.expectEqual(palette.dim, value(.address, &versions, &nothing, null, &buf).ink);
+    try testing.expectEqual(@as(?[]const u8, null), value(.hardware, &versions, &nothing, null, &buf).text);
     // a working unit
     var s: info.Status = .{ .refresh_us = 16_667, .repeated = 3, .touch = true, .temperature_mc = 48_250 };
     s.replies[@backingInt(board.links.Id.mixer)] = 500;
     s.sound = .{ .{ .phase = .running, .underruns = 1 }, .{ .phase = .running, .underruns = 2 } };
     s.drives[0] = .{ .present = volume.Name.of("sda1").? };
     s.network = .{ .name = .of("eth0"), .state = .up, .speed_mbps = 100, .address = .{ 10, 0, 0, 7 } };
-    try testing.expectEqualStrings("500/S", value(.link_mixer, &versions, &s, &buf).text.?);
-    try testing.expectEqualStrings("RUNNING RUNNING UNDERRUNS 3", value(.sound, &versions, &s, &buf).text.?);
-    try testing.expectEqualStrings("60.0 HZ REPEATED 3", value(.display, &versions, &s, &buf).text.?);
-    try testing.expectEqualStrings("FOUND", value(.touch, &versions, &s, &buf).text.?);
-    try testing.expectEqualStrings("PRESENT sda1", value(.usb_1, &versions, &s, &buf).text.?);
-    try testing.expectEqualStrings("48.3 C", value(.temperature, &versions, &s, &buf).text.?);
-    try testing.expectEqualStrings("eth0 UP 100 MB/S", value(.ethernet, &versions, &s, &buf).text.?);
-    try testing.expectEqualStrings("10.0.0.7", value(.address, &versions, &s, &buf).text.?);
+    try testing.expectEqualStrings("500/S", value(.link_mixer, &versions, &s, null, &buf).text.?);
+    try testing.expectEqualStrings("RUNNING RUNNING UNDERRUNS 3", value(.sound, &versions, &s, null, &buf).text.?);
+    try testing.expectEqualStrings("60.0 HZ REPEATED 3", value(.display, &versions, &s, null, &buf).text.?);
+    try testing.expectEqualStrings("FOUND", value(.touch, &versions, &s, null, &buf).text.?);
+    try testing.expectEqualStrings("PRESENT sda1", value(.usb_1, &versions, &s, null, &buf).text.?);
+    try testing.expectEqualStrings("48.3 C", value(.temperature, &versions, &s, null, &buf).text.?);
+    try testing.expectEqualStrings("eth0 UP 100 MB/S", value(.ethernet, &versions, &s, null, &buf).text.?);
+    try testing.expectEqualStrings("10.0.0.7", value(.address, &versions, &s, null, &buf).text.?);
     // a link that is down has no speed; below freezing is signed
     s.network.?.state = .down;
     s.network.?.speed_mbps = null;
-    try testing.expectEqualStrings("eth0 DOWN", value(.ethernet, &versions, &s, &buf).text.?);
+    try testing.expectEqualStrings("eth0 DOWN", value(.ethernet, &versions, &s, null, &buf).text.?);
     s.temperature_mc = -1_250;
-    try testing.expectEqualStrings("-1.2 C", value(.temperature, &versions, &s, &buf).text.?);
+    try testing.expectEqualStrings("-1.2 C", value(.temperature, &versions, &s, null, &buf).text.?);
 }
 
 test "SYSTEM: its PAIR row, a cell to touch, saying what it does, or dim when the deck does not serve" {
     var list: List = .empty;
     var buf: [2][draw.text.run_most]u8 = undefined;
-    build(&list, .{ .menu = .{ .tab = .system }, .versions = &versions, .status = &.{}, .serving = true });
+    build(&list, .{ .menu = .{ .tab = .system }, .versions = &versions, .status = &.{}, .pairing = &.{} });
     const pair = rowTexts(&list, 0, &buf);
     try testing.expectEqualStrings("PAIR", pair[0].?);
     try testing.expectEqualStrings("WITHTHEDESKTOP", pair[1].?);
@@ -333,4 +338,18 @@ test "SYSTEM: its PAIR row, a cell to touch, saying what it does, or dim when th
     list.reset();
     build(&list, .{ .menu = .{ .tab = .system }, .versions = &versions, .status = &.{} });
     try testing.expectEqualStrings("NOTSERVING", rowTexts(&list, 0, &buf)[1].?);
+}
+
+test "INFO's PEER: the last desktop paired by its name folded to the face, none, unnamed, or not serving" {
+    var buf: [value_w / face.advance]u8 = undefined;
+    const s: info.Status = .{};
+    try testing.expectEqual(Said{ .text = "NOT SERVING", .ink = palette.dim }, value(.peer, &versions, &s, null, &buf));
+    var p: net_pairing.Pairing = .{};
+    try testing.expectEqual(Said{ .text = "NONE", .ink = palette.dim }, value(.peer, &versions, &s, &p, &buf));
+    p.paired = .from(0xA);
+    try testing.expectEqualStrings("UNNAMED", value(.peer, &versions, &s, &p, &buf).text.?);
+    const name = "lee's laptop";
+    @memcpy(p.paired_name[0..name.len], name);
+    p.paired_name_len = name.len;
+    try testing.expectEqualStrings("lee-s laptop", value(.peer, &versions, &s, &p, &buf).text.?);
 }

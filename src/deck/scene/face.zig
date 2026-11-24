@@ -98,6 +98,15 @@ const coverage: [page_w * page_h]u8 = made: {
 /// The face's page, as a display is given it.
 pub const page: draw.text.Page = .{ .width = page_w, .height = page_h, .coverage = &coverage };
 
+/// `bytes` as the face can draw them, written into `out` as far as it holds: a character the
+/// face lacks becomes a minus, so a name from elsewhere (a desktop's, as it announces it)
+/// reads as itself where it can and never as boxes.
+pub fn fold(bytes: []const u8, out: []u8) []const u8 {
+    const n = @min(bytes.len, out.len);
+    for (bytes[0..n], out[0..n]) |c, *o| o.* = if (drawing(c) != null) c else '-';
+    return out[0..n];
+}
+
 /// Which drawing a character is; null for one the face lacks.
 fn drawing(c: u8) ?u8 {
     return switch (c) {
@@ -204,4 +213,13 @@ test "the page holds each drawing twice its size: a one's stem, a minus across t
     try testing.expect(covered(box, 0, 0) and covered(box, 9, 13) and covered(box, 0, 7) and !covered(box, 4, 6));
     // a cell's margin is never covered, so no glyph touches its neighbour
     try testing.expect(page.coverage[(one.y - 1) * page.width + one.x] == 0 and page.coverage[one.y * page.width + one.x - 1] == 0);
+}
+
+test "a name folded to the face: what it can draw kept, small letters among it, anything else a minus" {
+    var out: [32]u8 = undefined;
+    try testing.expectEqualStrings("Studio Mac-2", fold("Studio Mac-2", &out));
+    try testing.expectEqualStrings("lee-s laptop", fold("lee's laptop", &out));
+    try testing.expectEqualStrings("caf--", fold("caf\xc3\xa9", &out));
+    var short: [4]u8 = undefined;
+    try testing.expectEqualStrings("DESK", fold("DESKTOP", &short));
 }
