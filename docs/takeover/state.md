@@ -26,6 +26,16 @@ changing the pitch. UI can be extremely limited. Track, and stretch goal of wave
 scroll. Play again pauses. If we get this, we have this basics." The image is packaged as a
 FIT with that application and booted on the unit.
 
+**Heard on the unit, 2026-11-23 about 22:45**, image `zlktr-utility-939c14fd1b2e` (root
+`06518fc4…`, main `fb1b0a2`) by TFTP: LOAD on the left deck loaded a 96 kHz 24-bit tone from a
+stick (ready 1,058 ms after the press, whole in 37.6 s), PLAY played it, the TEMPO slider moved
+its pitch ("no click or pops on pitch either"), the waveform scrolled with its mark, and PLAY
+again paused and resumed ("state between pause and start behave correctly"). The deck: 0
+underruns at two periods, mean turn 44 us; the screen: no refresh repeated, no period late,
+the longest submit 16.4 ms. Readings in the specs (engine.md, deck-thread.md, arena.md, the
+files plan). What follows: the load stage's formats (AIFF, FLAC, MP3), the sockets named by the
+panel, the 9P peer, and DM3 (ten minutes, both decks).
+
 | On its line | Holder | Where it is (2026-11-23, evening) |
 |---|---|---|
 | A stick found and mounted, one audio file read into the arena, a lane published as ready | Filesystem session | done on the emulator: the disk thread mounts a stick, the loader reads a WAV's pages into the arena from the playhead, retries a failing read, publishes the lane, the overview and a window of detail rows |
