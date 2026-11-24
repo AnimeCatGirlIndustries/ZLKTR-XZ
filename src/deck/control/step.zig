@@ -167,7 +167,7 @@ pub fn step(state: *State, input: Input) Effects {
                 }
             },
             // TEMPO RESET pressed: the tempo lock's toggle. Locked, it unlocks; with SHIFT
-            // held (not its cool-down, which is the knobs' and the jog's: LQ5, proposed) it
+            // held (not its cool-down, which is the knobs' and the jog's: Colin, LQ5) it
             // locks; else it sets the tempo to 0.
             .tempo_reset => |deck| {
                 if (!change.level and change.value != 0) {

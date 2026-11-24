@@ -35,7 +35,8 @@ const counts_a_turn: i64 = config.deck.jog.counts_a_turn;
 /// A deck's tempo, as the controls hold it: the one value the deck is sent, and which
 /// control may write it (docs/components/deck/notes/jog-modes.md, "The tempo, its lock and
 /// TEMPO RESET"). Unlocked, the slider writes it, once it has caught it; locked, the slider
-/// moves nothing. CDJ's top writes it either way, and a hand on it locks it.
+/// moves nothing. CDJ's top writes it either way, and a hand on it locks it, in CDJ mode
+/// only (LQ1).
 pub const Tempo = struct {
     /// What the deck was last given, in parts a million; null until anything has given one.
     value: ?i32 = null,
@@ -44,7 +45,8 @@ pub const Tempo = struct {
     /// What the slider asks where it stands; null until it has been read.
     slider: ?i32 = null,
     /// Whether the slider has reached the value since a reset or an unlock left it
-    /// elsewhere: until it has, it moves nothing (LQ2, LQ4: proposed, as the brake knob's).
+    /// elsewhere: until it has, it moves nothing, as the brake knob's (Colin, LQ2 and LQ4 of
+    /// jog-modes.md, 2026-11-24). A load leaves the tempo and its lock as they are (LQ3).
     caught: bool = true,
     /// CDJ's turn: the value when the hand took the top, and the counts turned since,
     /// clockwise faster, held to what takes the value to the limit either way.
