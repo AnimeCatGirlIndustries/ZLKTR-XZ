@@ -15,6 +15,8 @@ pub const Who = union(enum) {
     /// An op of a lane's load. `epoch` is the lane's count of loads and unloads when it
     /// was asked: a result for a lane since unloaded is known for one.
     lane: struct { lane: u8, epoch: u16, what: What },
+    /// An op of the settings' write to a drive (`preferences.zig`).
+    preferences,
     /// A file let go of: its result changes nothing.
     closed,
 

@@ -177,7 +177,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     // left deck's thread over the arena the disk thread fills
     decks = @splat(.{});
     var running: bench.Running = undefined;
-    try running.beginWith(&decks);
+    try running.beginWith(&decks, null);
     defer running.end();
     left.init(.left, &decks[0], running.arena());
     try left.start();

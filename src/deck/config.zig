@@ -418,3 +418,14 @@ pub const load = struct {
     /// write (5.9 s; xzii's storage spec). A first value.
     pub const read_within_ms = 10_000;
 };
+
+/// A DJ's settings kept on a drive's `deck.conf` (src/deck/disk/preferences.zig).
+pub const preferences = struct {
+    /// How long after the last change a hand made the settings are written (Colin, OQ3:
+    /// "synced to user preferences on drive. after ~5 seconds").
+    pub const write_after_ms = 5000;
+
+    /// An op's deadline in a write: a drive read's, which is over the longest a stick was
+    /// seen to stall after a write.
+    pub const op_within_ms = load.read_within_ms;
+};

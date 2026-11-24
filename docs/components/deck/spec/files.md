@@ -170,7 +170,7 @@ controls thread's requests, and loads a track into a lane (The loader, below).
 | Every op in flight on a file | through `Files` (`src/deck/disk/io.zig`: the thread's one `Files`, and who each op is for): the read of a first sector, an op at a time (open the node under `/dev` as a `device`, read 512 bytes, close), and a lane's open and reads |
 | The helper's answers | the counter `Mounter.answered` |
 | Its wake | `Shared.wake`, added to by whoever wants it: a request pushed to `Shared.requests`, and its stop |
-| A tick of `config.disk.tick_ms` | only while something is owed that no completion brings: a request the helper had no room for, a leaving drive's files, the stop; and while any lane holds or is loading a track, since a deck's playhead is read on it |
+| A tick of `config.disk.tick_ms` | only while something is owed that no completion brings: a request the helper had no room for, a leaving drive's files, the stop; and while any lane holds or is loading a track, since a deck's playhead is read on it; and while a write of the settings is in hand or waits out its time after a change |
 
 | When | The thread |
 |---|---|
@@ -179,7 +179,7 @@ controls thread's requests, and loads a track into a lane (The loader, below).
 | A drive says `mount`, `unmount` | asks the helper; its answer is fed back. A mounted drive's root is attached to `Files` at `attach` and closed before the unmount |
 | A drive says `detach` | tells the loader the drive left (a loaded track is `gone`, a load under way is refused), then detaches the volume from `Files`; when nothing of it is in hand (`Files.quiet`) its root is closed and the drive is told `quiet` |
 | It is woken | takes every request there is and hands each to the loader |
-| Each turn | reads each deck's playhead from what the deck publishes, and has the loader do what each lane does next |
+| Each turn | reads each deck's playhead from what the deck publishes, and has the loader do what each lane does next; reads the settings the controls thread holds when their generation moved, and asks the next op of their write when one is owed ([The settings kept on a drive](#the-settings-kept-on-a-drive)) |
 | A drive's state is another | publishes it in `Shared.drive[socket]`, and says so in the log |
 | It is asked to stop | tells each drive `stop`, goes on turning until each has come to rest or `config.disk.stop_within_ms` has passed, stops the helper, and ends as one asked to |
 | Its ring, its socket or the helper cannot be made, or its wait fails | logs why and ends by itself; the program's start then ends with status 7 |
@@ -194,11 +194,31 @@ What another thread reaches is `Disk.Shared`, placed once by the program:
 | `detail[lane.of(deck, stem)]` | each lane's detail rows around its deck's playhead, an `rt.Published(waveform.Detail)` | the same |
 | `requests` | the ring of `Request` | the controls thread alone pushes, then adds to `wake` (`os.sys.signal`) |
 | `report[deck]` | where each deck's `rt.Published(engine.Report)` is, or none | set by the program before the thread starts; the disk thread reads it, one attempt a tick |
+| `preferences` | where the controls thread publishes the settings it holds, an `rt.Published(preferences.Preferences)`, or none | set by the program before the thread starts; the controls thread publishes once at its start and at each change a hand makes, then adds to `wake`; the disk thread reads it when its generation moved |
 | `wake` | the counter the thread's ring wakes on | anyone adds |
 
 The arena (`arena.Deck`) is given to the thread at its `init`: the disk thread alone fills
 it. The program maps its memory at its start (`os.sys.mapAnonymous`, 512 MiB, a page had
 when it is first filled, not locked) and never unmaps it: the program's end gives it back.
+
+### The settings kept on a drive
+
+`src/deck/disk/preferences.zig`, pure, run by the disk thread (Colin, OQ3: "synced to user
+preferences on drive. after ~5 seconds"). What the controls thread holds,
+`Preferences` (each deck's `brake_ms`, `start_ms` and `locked`, no rules), is written to
+`deck.conf` in a drive's root in zlktr-core's form: its `settings` table
+(`vinyl.brake_ms`, `vinyl.start_ms`, `vinyl.locked`, each a deck's) and its `config_file`
+codec, which writes what is not the table's default, a value both decks share once and one
+they do not a line a deck (`deck2.vinyl.brake_ms = 700`). A file of the defaults is empty.
+
+| When | The keeper |
+|---|---|
+| The controls thread's first value | is the start's: nothing is written for it |
+| A hand changes something (the generation moves) | the whole held value is owed to the drive, `config.preferences.write_after_ms` (5 s) after the last change; a change in the wait starts it again; a value changed back to what the drive holds is not owed |
+| The wait is out | the drive is the one already kept on while it is present, else the first present, USB 1 first; the write is begun unless a load is reading that drive (`Loader.reading`) |
+| The write | `disk/whole.zig`, core's rule (a part file, synced and closed; renamed to its staged name, the directory synced; renamed over the file, the directory synced), an op at a time through `Files`, each with `config.preferences.op_within_ms`. Said in the log: kept, with its bytes, or why not |
+| It fails | its files are let go; not tried again on that drive until the next change |
+| The drive kept on is let go | what a drive holds is not known: owed settings go to the next present drive, at once |
 
 ### What a lane says, and what the thread is asked
 
@@ -423,7 +443,10 @@ said to be present, the other socket untouched; pulled, it is let go, nothing is
 mounted and its volume is clean; a stick already in when the thread starts is met the same
 way, by its own name, and at the stop is let go with nothing left mounted and the thread
 ended as one asked to; two sticks, one a socket, each its own drive, and pulling one
-leaves the other present.
+leaves the other present. And the settings: with the controls thread's first value published
+and a stick present, a change (deck 2's brake 700 ms, deck 1 locked) leaves no `deck.conf` a
+second before the wait ends, and then the file is `deck2.vinyl.brake_ms = 700` and
+`deck1.vinyl.locked = on`, with no part or staged name left; the stick pulled, its volume clean.
 
 Machine, `tests/machine/drive/load_test.zig`, the disk thread started the same way with
 the arena, and asked as the controls thread asks. With no stick a load is refused
@@ -538,7 +561,8 @@ On the emulator's machine the same system tests run in the deck's own 32-bit bui
 Machine, `tests/machine/drive/stick_test.zig`, on a stick the test runner plugs into the
 emulator's machine (an empty exFAT volume behind a partition table, `zbuild/stick.zig`):
 the stick found by its socket and its first sector, at high speed; mounted; a file written
-whole through the ring (a part file, synced, given its name, the directory synced); the
+whole through the ring by `disk/whole.zig` (a part file, synced, renamed to its staged name, the
+directory synced, renamed over the file, the directory synced; neither name left after); the
 drive let go with the ring still open; the stick pulled, plugged again, and the file read
 back from it byte for byte; its volume clean by the exFAT tools' checker at the run's end.
 And a stick pulled under a file held open: a read asked then fails within a second as
@@ -578,3 +602,7 @@ closed, and with it closed the mount point is unmounted.
 | A directory's entries are not read here: the kernel's ring has no request for it, and it arrives with the helper thread and the listing |
 | Another device's files: the second case, with zlktr-core's 9P client (its branch `ninep-client`) |
 | No number here is measured on the unit |
+| The settings are written and not yet read back: no drive's `deck.conf` is applied at the start, and what reads it will first remove a part file and give a staged file the file's name (core's rule) |
+| The program does not yet set `Shared.preferences`: the controls thread's publishing comes with its change that takes `Preferences`. Until then nothing is written |
+| A change made in the last 5 s before the program stops is not written |
+| A pull at each step of the write is not shown on the emulator: the pure tests show a failing op lets the write's files go, and the stick's case one write whole |

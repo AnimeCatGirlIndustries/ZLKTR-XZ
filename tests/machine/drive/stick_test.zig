@@ -95,22 +95,11 @@ const Mounted = struct {
         return self.do(.{ .open = .{ .volume = volume, .path = path, .access = access } });
     }
 
-    /// A file written whole, as a drive's files are to be: into a part file, synced,
-    /// given its name, the directory synced.
-    fn put(self: *Mounted, comptime path: files.Path, bytes: []const u8) !void {
-        const part = (try self.open(path ++ ".part", .write_new)).opened;
-        var at: usize = 0;
-        while (at < bytes.len) {
-            const n = @min(bytes.len - at, 64 * 1024);
-            try testing.expectEqual(Done.wrote, try self.do(.{ .write = .{ .file = part.file, .offset = at, .bytes = bytes[at..][0..n] } }));
-            at += n;
-        }
-        try testing.expectEqual(Done.ok, try self.do(.{ .sync = part.file }));
-        try testing.expectEqual(Done.ok, try self.do(.{ .close = part.file }));
-        try testing.expectEqual(Done.ok, try self.do(.{ .rename = .{ .volume = volume, .from = path ++ ".part", .to = path } }));
-        const root = (try self.open(files.op.root, .directory)).opened;
-        try testing.expectEqual(Done.ok, try self.do(.{ .sync = root.file }));
-        try testing.expectEqual(Done.ok, try self.do(.{ .close = root.file }));
+    /// A file written whole, as the program writes a drive's files (`deck.disk.whole`).
+    fn put(self: *Mounted, comptime path: []const u8, bytes: []const u8) !void {
+        var w: deck.disk.whole.Write = .init(volume, path, bytes);
+        while (w.next()) |op| w.done(try self.do(op));
+        try testing.expectEqual(deck.disk.whole.Outcome.done, w.outcome);
     }
 };
 
@@ -148,8 +137,9 @@ test "a stick in a socket: found at high speed, mounted, a file written whole; p
     try stick.begin(socket, &second);
     const tone = (try stick.open("tone.bin", .read)).opened;
     try testing.expectEqual(@as(u64, written.len), tone.bytes);
-    // the part's name went with the rename
+    // the part's name and the staged name went with the renames
     try testing.expectEqual(Done{ .failed = .not_found }, try stick.open("tone.bin.part", .read));
+    try testing.expectEqual(Done{ .failed = .not_found }, try stick.open("tone.bin.new", .read));
     var at: usize = 0;
     while (at < read_back.len) {
         const n = @min(read_back.len - at, 64 * 1024);

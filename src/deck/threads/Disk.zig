@@ -31,6 +31,7 @@ const asking = @import("../disk/request.zig");
 const disk_io = @import("../disk/io.zig");
 const Loader = @import("../disk/Loader.zig");
 const Mounter = @import("../disk/Mounter.zig");
+const preferences = @import("../disk/preferences.zig");
 
 const linux = std.os.linux;
 const log = std.log.scoped(.disk);
@@ -56,6 +57,10 @@ pub const Shared = struct {
     /// Each deck's report, where its thread publishes one: the thread reads the playhead
     /// from it on its tick. Set by the program before the thread starts.
     report: [board.decks]?*rt.Published(engine.Report) = @splat(null),
+    /// The settings the controls thread holds, where it publishes them: once at its start
+    /// and at each change a hand makes, adding to `wake` after. The thread keeps them on a
+    /// drive (`disk/preferences.zig`). Set by the program before the thread starts.
+    preferences: ?*rt.Published(preferences.Preferences) = null,
     /// The counter the thread's ring wakes on: added to by whoever wants its attention.
     wake: i32,
 
@@ -127,6 +132,8 @@ swept: bool = false,
 passed_over: u32 = 0,
 /// What each drive was last said to be, so that a state is logged when it is come to.
 said: [sockets]std.meta.Tag(volume.State) = @splat(.absent),
+/// The settings kept on a drive.
+keeper: preferences.Keeper = .{},
 
 /// Make the thread's value, in place: `tracks` is the arena, placed by the program and
 /// this thread's alone to write; `region` the load region (`config.load.region_bytes`),
@@ -214,7 +221,7 @@ fn run(self: *Disk, thread: *Thread) !void {
         // with something owed that no completion will bring, an op in flight whose deadline
         // nothing else marks, or a track in hand whose deck's playhead moves without a
         // word, looked at again shortly
-        if (!armed.tick and (stop_by != null or self.owes() or all.soonest() != null or self.loader.holding())) {
+        if (!armed.tick and (stop_by != null or self.owes() or all.soonest() != null or self.loader.holding() or self.keeper.waiting(os.sys.monotonicNs()))) {
             _ = try io.timeout(@backingInt(Tag.tick), &tick, 0, 0);
             armed.tick = true;
         }
@@ -278,6 +285,41 @@ fn turn(self: *Disk, all: *Files) !void {
                 self.asked[s] = true;
             }
         }
+    }
+    try self.keep(all);
+}
+
+/// The settings kept on a drive: what the controls thread published, read when it moved,
+/// and the op of a write asked when one is owed.
+fn keep(self: *Disk, all: *Files) !void {
+    const now = os.sys.monotonicNs();
+    if (self.shared.preferences) |held| {
+        if (self.keeper.seen == null or self.keeper.seen.? != held.generation()) {
+            var value: preferences.Preferences = undefined;
+            if (held.read(&value)) |generation| self.keeper.heard(&value, generation, now);
+        }
+    }
+    var present: [sockets]bool = undefined;
+    var reading: [sockets]bool = undefined;
+    for (std.enums.values(Socket)) |socket| {
+        const s = @backingInt(socket);
+        present[s] = self.drives[s].state == .present;
+        reading[s] = self.loader.reading(socket);
+    }
+    const op = self.keeper.next(now, present, reading) orelse return;
+    switch (try all.submit(op, .preferences, now + config.preferences.op_within_ms * std.time.ns_per_ms)) {
+        .flying => self.keeper.asked(),
+        // no room now: asked again next turn
+        .full => {},
+        .refused => |fault| kept(self.keeper.done(.{ .failed = fault })),
+    }
+}
+
+/// How a write of the settings ended, said.
+fn kept(ended: ?preferences.Ended) void {
+    switch (ended orelse return) {
+        .kept => |k| log.info("USB {d}: the settings are kept in {s} ({d} bytes)", .{ k.socket.label(), preferences.file_name, k.bytes }),
+        .failed => |f| log.warn("USB {d}: the settings could not be kept ({t}); tried again at the next change", .{ f.socket.label(), f.why }),
     }
 }
 
@@ -423,6 +465,7 @@ const check_within_ns = 10 * std.time.ns_per_s;
 fn done(self: *Disk, all: *Files, who: Who, result: files.Done) !void {
     switch (who) {
         .closed => {},
+        .preferences => kept(self.keeper.done(result)),
         .lane => |of| self.loader.done(of.lane, of.epoch, of.what, result),
         .check => |socket| {
             const s = @backingInt(socket);
