@@ -323,13 +323,13 @@ fn sayDrawn(last: *Draw.Said) void {
 fn sayCounts(which: board.Deck, of_deck: *deck_thread.Shared, said: *engine.report.Counts) void {
     var c: engine.report.Counts = undefined;
     _ = of_deck.counts.read(&c) orelse return;
-    const cut = c.starts != said.starts or c.stops != said.stops or c.replaced != said.replaced or c.ended != said.ended or c.moved != said.moved;
+    const cut = c.starts != said.starts or c.stops != said.stops or c.replaced != said.replaced or c.jumps != said.jumps or c.ended != said.ended or c.moved != said.moved;
     const trouble = c.underruns != said.underruns or c.suspensions != said.suspensions or c.no_room != said.no_room or
         c.over_budget != said.over_budget or c.turn_us_most != said.turn_us_most or c.clipped != said.clipped or c.starved != said.starved;
     if (!cut and !trouble) return;
     said.* = c;
     const mean = if (c.turns == 0) 0 else c.turn_us_total / c.turns;
-    log.info("{s}: cuts: starts {d}, stops {d}, tracks replaced {d}, ends {d}, moved onto a frame {d}; underruns {d}, suspensions {d}, blocks with no room {d}, turns over budget {d} (the mean {d} us, the longest {d} us), clipped {d}, blocks starved {d}", .{ deck_thread.name(which), c.starts, c.stops, c.replaced, c.ended, c.moved, c.underruns, c.suspensions, c.no_room, c.over_budget, mean, c.turn_us_most, c.clipped, c.starved });
+    log.info("{s}: cuts: starts {d}, stops {d}, tracks replaced {d}, jumps {d}, ends {d}, moved onto a frame {d}; underruns {d}, suspensions {d}, blocks with no room {d}, turns over budget {d} (the mean {d} us, the longest {d} us), clipped {d}, blocks starved {d}", .{ deck_thread.name(which), c.starts, c.stops, c.replaced, c.jumps, c.ended, c.moved, c.underruns, c.suspensions, c.no_room, c.over_budget, mean, c.turn_us_most, c.clipped, c.starved });
 }
 
 test "the published statuses keep their numbers" {

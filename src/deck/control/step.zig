@@ -18,11 +18,13 @@ const engine = @import("../engine/root.zig");
 const control_map = @import("../links/control_map.zig");
 const disk = @import("../disk/root.zig");
 const tempo = @import("tempo.zig");
+const jog = @import("jog.zig");
 
 pub const State = struct {
-    /// Each deck's tempo as its slider last gave it, in parts a million; null until the
-    /// slider has been read. What a deck is sent again when a tempo found no room in its ring.
-    tempo: [board.decks]?i32 = @splat(null),
+    /// Each deck's tempo: its slider's share and the jog's, which CDJ mode's turns add and
+    /// TEMPO RESET clears. Its level is what a deck is sent, and sent again when a tempo
+    /// found no room in its ring.
+    tempo: [board.decks]tempo.Tempo = @splat(.{}),
     /// What was last asked of the analogue outputs.
     outputs: Outputs = .down,
     /// The number given to the load last asked of the disk thread, by any deck: the next
@@ -33,6 +35,9 @@ pub const State = struct {
     asked: [board.decks]?u32 = @splat(null),
     /// The load each deck was last sent, by its number; null while the deck holds none.
     holds: [board.decks]?u32 = @splat(null),
+    /// Each deck's surface around its jog: its mode, SHIFT, the touch, the jog last sent,
+    /// the brake and start.
+    surface: [board.decks]jog.Surface = @splat(.{}),
     /// Changes of a control this function has no rule for.
     unruled: u32 = 0,
 };
@@ -47,7 +52,8 @@ pub const Input = union(enum) {
     /// same state told again changes nothing.
     lane: struct { deck: board.Deck, said: disk.lane.Said },
     /// The decks as the thread found them on its tick: whether each has its device and has
-    /// published a block, and how long it is since the kernel's start.
+    /// published a block, and how long it is since the kernel's start (the monotonic clock,
+    /// the one a reply's time is on).
     decks: struct { in_place: bool, since_start_ms: u64 },
     /// The program is stopping and the decks have said they are done.
     stopped,
@@ -62,12 +68,13 @@ pub const Effect = union(enum) {
     outputs: Outputs,
 };
 
-/// What one input leaves to be done: one effect at most, today.
+/// What one input leaves to be done: one effect at most, but on a tick, which may bring the
+/// outputs up and end each deck's scrub.
 pub const Effects = struct {
     list: [max]Effect = undefined,
     len: u8 = 0,
 
-    pub const max = 1;
+    pub const max = 1 + board.decks;
 
     pub fn slice(self: *const Effects) []const Effect {
         return self.list[0..self.len];
@@ -84,15 +91,15 @@ pub fn step(state: *State, input: Input) Effects {
     var effects: Effects = .{};
     switch (input) {
         .control => |change| switch (change.control) {
-            // A slider is where it stands. Its tempo is sent when it is a level (the
-            // link's first reply, or the first after replies were lost) and when it is not
-            // the tempo last given: a slider's readings wander at rest, and most of that
-            // wandering is the same tempo.
+            // A slider is where it stands. Unlocked and caught up, it writes the tempo,
+            // which is sent when the slider is a level (the link's first reply, or the first
+            // after replies were lost) and when it is not the tempo last given: a slider's
+            // readings wander at rest, and most of that wandering is the same tempo.
             .tempo => |deck| {
-                const d = @backingInt(deck);
-                const asked = tempo.of(deck, change.value);
-                if (change.level or state.tempo[d] != asked) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .tempo = asked } } });
-                state.tempo[d] = asked;
+                const t = &state.tempo[@backingInt(deck)];
+                const was = t.value;
+                t.slide(tempo.of(deck, change.value));
+                sendTempo(t, was, &effects, deck, change.level and !t.locked and t.caught);
             },
             // A press is the key going down, seen as a change. As a level it is not one:
             // after a gap in a link's replies a key that is down was not pressed just now.
@@ -112,6 +119,75 @@ pub fn step(state: *State, input: Input) Effects {
                 }
             },
             .browse => state.unruled +%= 1,
+            // The platter moved: the deck is sent its count and what the movement means.
+            // As a level (the link's first reply, or the first after a gap) it is not a
+            // movement seen: it means what a still jog means, so the deck notes the count.
+            // In CDJ mode with the top touched the counts turned go into the deck's tempo at
+            // once, clockwise faster, the tempo locked, and the deck only notes the count.
+            .jog => |deck| {
+                const d = @backingInt(deck);
+                const surface = &state.surface[d];
+                const now_ms = change.t_ns / std.time.ns_per_ms;
+                if (!change.level and surface.adjusting(now_ms)) if (surface.sent) |last| {
+                    const t = &state.tempo[d];
+                    if (!t.locked) t.take();
+                    const was = t.value;
+                    t.turn(@as(i16, @bitCast(change.value -% last.count)));
+                    sendTempo(t, was, &effects, deck, false);
+                };
+                sendJog(surface, &effects, deck, change.value, if (change.level) surface.still(now_ms) else surface.turned(now_ms));
+            },
+            // The top touched or let go: what the still jog means now, sent if it changed
+            // (a hold begun or ended), and always as a level.
+            // In CDJ mode a hand on the top locks the tempo (Colin: "tempo lock should engage
+            // when a hand touches the top"); letting go leaves it locked.
+            .jog_touch => |deck| {
+                const surface = &state.surface[@backingInt(deck)];
+                surface.touched = change.value != 0;
+                if (surface.touched and surface.mode == .cdj) state.tempo[@backingInt(deck)].take();
+                restate(surface, &effects, deck, change.t_ns / std.time.ns_per_ms, change.level);
+            },
+            // SHIFT: held, or let go into its cool-down. A scrub it leaves ends at the tick
+            // after the cool-down, or at the platter's next movement.
+            .shift => |deck| {
+                const surface = &state.surface[@backingInt(deck)];
+                surface.shift = surface.shiftTo(change.value != 0, change.t_ns / std.time.ns_per_ms);
+            },
+            // JOG MODE pressed toggles the mode; a hand on the top then means the other. The
+            // mode means nothing to a jog nobody holds.
+            .jog_mode => |deck| {
+                if (!change.level and change.value != 0) {
+                    const surface = &state.surface[@backingInt(deck)];
+                    surface.mode = switch (surface.mode) {
+                        .vinyl => .cdj,
+                        .cdj => .vinyl,
+                    };
+                    if (surface.touched and surface.mode == .cdj) state.tempo[@backingInt(deck)].take();
+                    if (surface.touched) restate(surface, &effects, deck, change.t_ns / std.time.ns_per_ms, false);
+                }
+            },
+            // TEMPO RESET pressed: the tempo lock's toggle. Locked, it unlocks; with SHIFT
+            // held (not its cool-down, which is the knobs' and the jog's: Colin, LQ5) it
+            // locks; else it sets the tempo to 0.
+            .tempo_reset => |deck| {
+                if (!change.level and change.value != 0) {
+                    const t = &state.tempo[@backingInt(deck)];
+                    const was = t.value;
+                    t.reset(state.surface[@backingInt(deck)].shift == .down);
+                    sendTempo(t, was, &effects, deck, false);
+                }
+            },
+            // VINYL SPEED ADJUST sets the brake; with SHIFT held, or in its cool-down, the
+            // start. The knob is where it stands, so moved under SHIFT the start takes its
+            // place, and the brake takes the knob's place at its next move without.
+            .vinyl_speed => |deck| {
+                const surface = &state.surface[@backingInt(deck)];
+                const ms = jog.vinylMs(change.value);
+                var vinyl = surface.vinyl;
+                if (surface.shifted(change.t_ns / std.time.ns_per_ms)) vinyl.start_ms = ms else vinyl.brake_ms = ms;
+                if (change.level or !std.meta.eql(vinyl, surface.vinyl)) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .vinyl = vinyl } } });
+                surface.vinyl = vinyl;
+            },
         },
         .lane => |lane| {
             const d = @backingInt(lane.deck);
@@ -143,6 +219,12 @@ pub fn step(state: *State, input: Input) Effects {
                 state.outputs = .up;
                 effects.add(.{ .outputs = .up });
             }
+            // A scrub whose SHIFT has cooled down ends with the jog still: the record held
+            // again if the top is touched, else nobody on it.
+            for (&state.surface, std.enums.values(board.Deck)) |*surface, deck| {
+                const sent = surface.sent orelse continue;
+                if (sent.as == .scrub) restate(surface, &effects, deck, decks.since_start_ms, false);
+            }
         },
         .stopped => {
             if (state.outputs == .up) {
@@ -152,6 +234,28 @@ pub fn step(state: *State, input: Input) Effects {
         },
     }
     return effects;
+}
+
+/// The deck's tempo, moved from `was`: sent when it changed, or always when `again`, once it
+/// has one.
+fn sendTempo(t: *const tempo.Tempo, was: ?i32, effects: *Effects, deck: board.Deck, again: bool) void {
+    const ppm = t.value orelse return;
+    if (again or was != ppm) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .tempo = ppm } } });
+}
+
+/// The deck sent the platter's count and its meaning, and the surface told what was sent.
+fn sendJog(surface: *jog.Surface, effects: *Effects, deck: board.Deck, count: u16, as: jog.Meaning) void {
+    const sent: engine.command.Jog = .{ .count = count, .as = as };
+    surface.sent = sent;
+    effects.add(.{ .deck = .{ .deck = deck, .command = .{ .jog = sent } } });
+}
+
+/// What the still jog means at `now_ms`, sent at the count last sent when it is not what
+/// was last sent, or always when `again`. Nothing before the platter's count is known.
+fn restate(surface: *jog.Surface, effects: *Effects, deck: board.Deck, now_ms: u64, again: bool) void {
+    const sent = surface.sent orelse return;
+    const as = surface.still(now_ms);
+    if (again or as != sent.as) sendJog(surface, effects, deck, sent.count, as);
 }
 
 const testing = std.testing;
@@ -179,8 +283,8 @@ test "a TEMPO slider moved sends its deck the tempo its reading asks, and the ot
     var state: State = .{};
     // the left slider at its top stop: a tenth slower
     try expectCommand(.left, .{ .tempo = -100_000 }, step(&state, changed(.{ .tempo = .left }, 16354)));
-    try testing.expectEqual(@as(?i32, -100_000), state.tempo[0]);
-    try testing.expectEqual(@as(?i32, null), state.tempo[1]);
+    try testing.expectEqual(@as(?i32, -100_000), state.tempo[0].value);
+    try testing.expectEqual(@as(?i32, null), state.tempo[1].value);
     // the right slider at its bottom stop: a tenth faster
     try expectCommand(.right, .{ .tempo = 100_000 }, step(&state, changed(.{ .tempo = .right }, 15)));
 }
@@ -339,6 +443,205 @@ test "a drive that left and a load refused send a deck nothing" {
     try testing.expectEqual(@as(?u32, null), state.holds[1]);
 }
 
+/// A control's change told at `ms` milliseconds of the monotonic clock.
+fn changedAt(control: control_map.Control, value: u16, ms: u64) Input {
+    return .{ .control = .{ .control = control, .value = value, .t_ns = ms * std.time.ns_per_ms, .level = false } };
+}
+
+/// The thread's tick at `ms`, the decks in place.
+fn tickAt(ms: u64) Input {
+    return .{ .decks = .{ .in_place = true, .since_start_ms = ms } };
+}
+
+fn expectJog(deck: board.Deck, count: u16, as: jog.Meaning, effects: Effects) !void {
+    try expectCommand(deck, .{ .jog = .{ .count = count, .as = as } }, effects);
+}
+
+test "the jog's first reply notes the platter's count: nobody on it, or the record held if the top is touched" {
+    var state: State = .{};
+    // a touch told before any count: nothing to send it at
+    try expectNothing(step(&state, level(.{ .jog_touch = .left }, 0)));
+    try expectJog(.left, 0x1234, .free, step(&state, level(.{ .jog = .left }, 0x1234)));
+    // the right jog's link answers with a hand already on its top
+    _ = step(&state, level(.{ .jog_touch = .right }, 1));
+    try expectJog(.right, 77, .hold, step(&state, level(.{ .jog = .right }, 77)));
+}
+
+test "VINYL mode: the top touched holds the record at the count last read; turned, each count is held; let go, nobody on it" {
+    var state: State = .{};
+    _ = step(&state, level(.{ .jog = .left }, 1000));
+    try expectJog(.left, 1000, .hold, step(&state, changedAt(.{ .jog_touch = .left }, 1, 10)));
+    // a slow move and a spin are the same to this side: each count as it reads, the wrap included
+    try expectJog(.left, 1001, .hold, step(&state, changedAt(.{ .jog = .left }, 1001, 11)));
+    try expectJog(.left, 0xfffe, .hold, step(&state, changedAt(.{ .jog = .left }, 0xfffe, 12)));
+    try expectJog(.left, 3, .hold, step(&state, changedAt(.{ .jog = .left }, 3, 13)));
+    try expectJog(.left, 3, .free, step(&state, changedAt(.{ .jog_touch = .left }, 0, 14)));
+    // a touch told again as a level is sent again, though nothing changed
+    try expectJog(.left, 3, .free, step(&state, level(.{ .jog_touch = .left }, 0)));
+}
+
+fn expectTempoAndJog(deck: board.Deck, ppm: i32, count: u16, as: jog.Meaning, effects: Effects) !void {
+    try testing.expectEqual(@as(usize, 2), effects.slice().len);
+    try testing.expectEqual(Effect{ .deck = .{ .deck = deck, .command = .{ .tempo = ppm } } }, effects.slice()[0]);
+    try testing.expectEqual(Effect{ .deck = .{ .deck = deck, .command = .{ .jog = .{ .count = count, .as = as } } } }, effects.slice()[1]);
+}
+
+test "CDJ mode: a hand on the top locks the tempo and its turns go into the tempo at once; letting go leaves it locked; TEMPO RESET unlocks, and the slider catches up" {
+    var state: State = .{};
+    const turn = config.deck.jog.counts_a_turn;
+    const a_turn = config.control.cdj_ppm_a_turn;
+    const tenth: u16 = turn / 10;
+    // the right slider at rest in its centre: the track's own speed
+    try expectCommand(.right, .{ .tempo = 0 }, step(&state, level(.{ .tempo = .right }, 7678)));
+    _ = step(&state, level(.{ .jog = .right }, 500));
+    try expectJog(.right, 510, .nudge, step(&state, changedAt(.{ .jog = .right }, 510, 1)));
+    // JOG MODE pressed: CDJ. Let go, and found down after a gap, it toggles nothing
+    try expectNothing(step(&state, changedAt(.{ .jog_mode = .right }, 1, 2)));
+    try expectNothing(step(&state, changedAt(.{ .jog_mode = .right }, 0, 3)));
+    try expectNothing(step(&state, level(.{ .jog_mode = .right }, 1)));
+    try testing.expectEqual(jog.Mode.cdj, state.surface[1].mode);
+    // the rim in CDJ mode nudges, and the tempo is as it was, unlocked
+    try expectJog(.right, 520, .nudge, step(&state, changedAt(.{ .jog = .right }, 520, 4)));
+    try testing.expect(!state.tempo[1].locked);
+    // the top touched: the lock on; to the deck nothing but the count
+    try expectJog(.right, 520, .free, step(&state, changedAt(.{ .jog_touch = .right }, 1, 5)));
+    try testing.expect(state.tempo[1].locked);
+    // a tenth of a turn clockwise: a tenth of a turn's tempo faster, at once
+    try expectTempoAndJog(.right, a_turn / 10, 520 + tenth, .free, step(&state, changedAt(.{ .jog = .right }, 520 + tenth, 6)));
+    // back past where it began and across the count's wrap: as much slower
+    try expectTempoAndJog(.right, -a_turn / 10, @as(u16, 520) -% tenth, .free, step(&state, changedAt(.{ .jog = .right }, @as(u16, 520) -% tenth, 7)));
+    // let go: nothing, and still locked; the slider moves nothing under the lock
+    try expectNothing(step(&state, changedAt(.{ .jog_touch = .right }, 0, 8)));
+    try testing.expect(state.tempo[1].locked);
+    try expectNothing(step(&state, changedAt(.{ .tempo = .right }, 15, 9)));
+    // TEMPO RESET: unlocked, the tempo kept at a tenth of a turn's slower; the slider, at its
+    // bottom stop (+10%), catches up to it only once it passes it, towards the top
+    try expectNothing(step(&state, changedAt(.{ .tempo_reset = .right }, 1, 10)));
+    try testing.expect(!state.tempo[1].locked);
+    try testing.expectEqual(@as(?i32, -a_turn / 10), state.tempo[1].value);
+    try expectNothing(step(&state, changedAt(.{ .tempo_reset = .right }, 0, 11)));
+    try expectNothing(step(&state, changedAt(.{ .tempo = .right }, 7678, 12)));
+    try expectCommand(.right, .{ .tempo = tempo.of(.right, 7678 + 600) }, step(&state, changedAt(.{ .tempo = .right }, 7678 + 600, 13)));
+    try expectCommand(.right, .{ .tempo = tempo.of(.right, 7678 + 200) }, step(&state, changedAt(.{ .tempo = .right }, 7678 + 200, 14)));
+    // the left deck's tempo was never touched
+    try testing.expectEqual(@as(?i32, null), state.tempo[0].value);
+}
+
+test "TEMPO RESET: unlocked it sets the tempo to 0; SHIFT held and TEMPO RESET locks it, SHIFT's cool-down does not; a press found down after a gap does nothing" {
+    var state: State = .{};
+    const cool = config.control.shift_cool_down_ms;
+    // the left slider at its bottom stop: a tenth faster
+    try expectCommand(.left, .{ .tempo = 100_000 }, step(&state, level(.{ .tempo = .left }, 17)));
+    try expectCommand(.left, .{ .tempo = 0 }, step(&state, changedAt(.{ .tempo_reset = .left }, 1, 1)));
+    _ = step(&state, changedAt(.{ .tempo_reset = .left }, 0, 2));
+    try expectNothing(step(&state, level(.{ .tempo_reset = .left }, 1)));
+    // the slider moved on its side of 0 does not take it back yet
+    try expectNothing(step(&state, changedAt(.{ .tempo = .left }, 1000, 3)));
+    // SHIFT let go a moment ago: TEMPO RESET is a reset, not the lock
+    _ = step(&state, changedAt(.{ .shift = .left }, 1, 4));
+    _ = step(&state, changedAt(.{ .shift = .left }, 0, 5));
+    _ = step(&state, changedAt(.{ .tempo_reset = .left }, 0, 5 + cool - 2));
+    try expectNothing(step(&state, changedAt(.{ .tempo_reset = .left }, 1, 5 + cool - 1)));
+    try testing.expect(!state.tempo[0].locked);
+    _ = step(&state, changedAt(.{ .tempo_reset = .left }, 0, 5 + cool));
+    // SHIFT held: locked, the tempo kept
+    _ = step(&state, changedAt(.{ .shift = .left }, 1, 5 + cool + 1));
+    try expectNothing(step(&state, changedAt(.{ .tempo_reset = .left }, 1, 5 + cool + 2)));
+    try testing.expect(state.tempo[0].locked);
+    try testing.expectEqual(@as(?i32, 0), state.tempo[0].value);
+}
+
+test "JOG MODE pressed with the top touched: the hand means the other mode at once" {
+    var state: State = .{};
+    _ = step(&state, level(.{ .jog = .left }, 40));
+    try expectJog(.left, 40, .hold, step(&state, changedAt(.{ .jog_touch = .left }, 1, 1)));
+    try expectJog(.left, 40, .free, step(&state, changedAt(.{ .jog_mode = .left }, 1, 2)));
+    _ = step(&state, changedAt(.{ .jog_mode = .left }, 0, 3));
+    try expectJog(.left, 40, .hold, step(&state, changedAt(.{ .jog_mode = .left }, 1, 4)));
+    // untouched, the mode changes what nobody on the jog means not at all
+    _ = step(&state, changedAt(.{ .jog_touch = .left }, 0, 5));
+    _ = step(&state, changedAt(.{ .jog_mode = .left }, 0, 6));
+    try expectNothing(step(&state, changedAt(.{ .jog_mode = .left }, 1, 7)));
+}
+
+test "SHIFT and the jog scrub, overriding the touch; SHIFT let go, the scrub lasts its cool-down, then the hand on the top holds the record again" {
+    var state: State = .{};
+    const cool = config.control.shift_cool_down_ms;
+    _ = step(&state, level(.{ .jog = .left }, 100));
+    _ = step(&state, changedAt(.{ .jog_touch = .left }, 1, 1_000));
+    try expectNothing(step(&state, changedAt(.{ .shift = .left }, 1, 1_001)));
+    try expectJog(.left, 150, .scrub, step(&state, changedAt(.{ .jog = .left }, 150, 1_002)));
+    // the touch let go and taken again under SHIFT does not end the scrub
+    try expectNothing(step(&state, changedAt(.{ .jog_touch = .left }, 0, 1_003)));
+    try expectNothing(step(&state, changedAt(.{ .jog_touch = .left }, 1, 1_004)));
+    try expectNothing(step(&state, changedAt(.{ .shift = .left }, 0, 1_010)));
+    // in the cool-down a turn is still a scrub, and a tick ends nothing
+    try expectJog(.left, 160, .scrub, step(&state, changedAt(.{ .jog = .left }, 160, 1_010 + cool - 1)));
+    try expectNothing(step(&state, tickAt(1_010 + cool - 1)));
+    // the tick at its end: the top still touched, the record held from where the deck is
+    try expectJog(.left, 160, .hold, step(&state, tickAt(1_010 + cool)));
+    try expectNothing(step(&state, tickAt(1_010 + cool + 10)));
+    try expectJog(.left, 161, .hold, step(&state, changedAt(.{ .jog = .left }, 161, 1_010 + cool + 11)));
+}
+
+test "a scrub ended by the platter's next movement before any tick: what that movement means without SHIFT" {
+    var state: State = .{};
+    const cool = config.control.shift_cool_down_ms;
+    _ = step(&state, level(.{ .jog = .right }, 0));
+    _ = step(&state, changedAt(.{ .shift = .right }, 1, 0));
+    try expectJog(.right, 0xffff, .scrub, step(&state, changedAt(.{ .jog = .right }, 0xffff, 5)));
+    _ = step(&state, changedAt(.{ .shift = .right }, 0, 10));
+    // nobody on the top: the rim
+    try expectJog(.right, 0xfff0, .nudge, step(&state, changedAt(.{ .jog = .right }, 0xfff0, 10 + cool)));
+    // and with the scrub ended a tick sends nothing
+    try expectNothing(step(&state, tickAt(10 + cool + 5)));
+}
+
+test "a scrub ended with nobody on the top: nobody on it, at the tick" {
+    var state: State = .{};
+    const cool = config.control.shift_cool_down_ms;
+    _ = step(&state, level(.{ .jog = .left }, 9));
+    _ = step(&state, changedAt(.{ .shift = .left }, 1, 0));
+    _ = step(&state, changedAt(.{ .jog = .left }, 90, 1));
+    _ = step(&state, changedAt(.{ .shift = .left }, 0, 2));
+    try expectJog(.left, 90, .free, step(&state, tickAt(2 + cool)));
+}
+
+test "VINYL SPEED ADJUST sets the brake; with SHIFT held, or in its cool-down, the start; the same time again sends nothing" {
+    var state: State = .{};
+    const cool = config.control.shift_cool_down_ms;
+    // the knob's first reading, at 0: a level, sent though it is the deck's own
+    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = 0, .start_ms = 0 } }, step(&state, level(.{ .vinyl_speed = .left }, 0)));
+    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = config.control.vinyl_most_ms, .start_ms = 0 } }, step(&state, changedAt(.{ .vinyl_speed = .left }, config.control.vinyl_top, 1)));
+    // a reading past the top, the same time: nothing
+    try expectNothing(step(&state, changedAt(.{ .vinyl_speed = .left }, config.control.vinyl_top + 1, 2)));
+    _ = step(&state, changedAt(.{ .shift = .left }, 1, 3));
+    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = config.control.vinyl_most_ms, .start_ms = 2_497 } }, step(&state, changedAt(.{ .vinyl_speed = .left }, 511, 4)));
+    _ = step(&state, changedAt(.{ .shift = .left }, 0, 5));
+    // the hand leaves SHIFT a moment before the knob: still the start
+    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = config.control.vinyl_most_ms, .start_ms = 0 } }, step(&state, changedAt(.{ .vinyl_speed = .left }, 0, 5 + cool - 1)));
+    // past the cool-down: the brake
+    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = 4, .start_ms = 0 } }, step(&state, changedAt(.{ .vinyl_speed = .left }, 1, 5 + cool)));
+    // and the other deck's is its own
+    try testing.expectEqual(engine.command.Vinyl{}, state.surface[1].vinyl);
+}
+
+test "the most a tick does: the outputs up and both decks' scrubs ended, in that order" {
+    var state: State = .{};
+    const at = config.control.outputs_after_ms;
+    for (std.enums.values(board.Deck)) |deck| {
+        _ = step(&state, level(.{ .jog = deck }, 1));
+        _ = step(&state, changedAt(.{ .shift = deck }, 1, 0));
+        _ = step(&state, changedAt(.{ .jog = deck }, 2, 1));
+        _ = step(&state, changedAt(.{ .shift = deck }, 0, 2));
+    }
+    const effects = step(&state, tickAt(at));
+    try testing.expectEqual(@as(usize, Effects.max), effects.slice().len);
+    try testing.expectEqual(Effect{ .outputs = .up }, effects.slice()[0]);
+    try testing.expectEqual(Effect{ .deck = .{ .deck = .left, .command = .{ .jog = .{ .count = 2, .as = .free } } } }, effects.slice()[1]);
+    try testing.expectEqual(Effect{ .deck = .{ .deck = .right, .command = .{ .jog = .{ .count = 2, .as = .free } } } }, effects.slice()[2]);
+}
+
 test "no input leaves more to be done than an input may" {
     // every input the function takes, on a state at its start and on one with the outputs up
     const inputs = [_]Input{
@@ -347,6 +650,13 @@ test "no input leaves more to be done than an input may" {
         changed(.browse, 1),                                     .{ .decks = .{ .in_place = true, .since_start_ms = 1 << 40 } },
         .stopped,                                                changed(.{ .load = .left }, 1),
         laneSaid(.left, .{ .ready = trackOf(.left, 1, 1, 10) }), laneSaid(.left, .empty),
+        level(.{ .jog = .left }, 1),                             level(.{ .jog = .right }, 1),
+        changed(.{ .shift = .left }, 1),                         changed(.{ .shift = .right }, 1),
+        changed(.{ .jog = .left }, 2),                           changed(.{ .jog = .right }, 2),
+        changedAt(.{ .shift = .left }, 0, 1),                    changedAt(.{ .shift = .right }, 0, 1),
+        changed(.{ .jog_touch = .left }, 1),                     changed(.{ .jog_mode = .right }, 1),
+        changed(.{ .tempo_reset = .left }, 1),                   changed(.{ .vinyl_speed = .right }, 700),
+        tickAt(1 << 40),
     };
     for (inputs) |first| {
         var state: State = .{};

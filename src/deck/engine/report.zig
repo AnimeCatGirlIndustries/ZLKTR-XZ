@@ -119,6 +119,8 @@ pub const Counts = struct {
     stops: u32 = 0,
     /// A playing deck's track was taken from under it.
     replaced: u32 = 0,
+    /// The wheel scrubbed the position on.
+    jumps: u32 = 0,
     /// A playing deck ran off an end of its track.
     ended: u32 = 0,
     /// A block put the position on a whole frame before it began.
@@ -151,6 +153,7 @@ pub const Counts = struct {
             .start => self.starts +%= 1,
             .stop => self.stops +%= 1,
             .replaced => self.replaced +%= 1,
+            .jump => self.jumps +%= 1,
         }
     }
 

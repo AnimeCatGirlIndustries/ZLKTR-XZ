@@ -27,6 +27,19 @@ pub const Control = union(enum) {
     load: board.Deck,
     /// The browse encoder: a counter around 0x8000.
     browse,
+    /// A deck's platter: a count rising clockwise and wrapping at 16 bits, on its jog's link.
+    jog: board.Deck,
+    /// A deck's jog top: 1 while a hand is on it.
+    jog_touch: board.Deck,
+    /// A deck's SHIFT key: 1 while it is down, on the power controller's link, as are the
+    /// three below.
+    shift: board.Deck,
+    /// A deck's JOG MODE key: 1 while it is down.
+    jog_mode: board.Deck,
+    /// A deck's TEMPO RESET key: 1 while it is down.
+    tempo_reset: board.Deck,
+    /// A deck's VINYL SPEED ADJUST knob: 10 bits, 0 at one stop.
+    vinyl_speed: board.Deck,
 };
 
 pub const Field = union(enum) {
@@ -91,8 +104,7 @@ pub const map = [_]Row{
     .{ .link = .jog_r, .offset = 10, .field = .word, .reads = .{ .jog_period = .right } },
 
     // The rest, candidates: seen at the sitting of 2026-11-23, one control moved at a time,
-    // in one run, not yet in the held-out repeat. Known and bound to nothing until the
-    // jog's step binds them (docs/components/deck/notes/jog-plan.md, J3).
+    // in one run, not yet in the held-out repeat.
     //
     // Each deck's CUE, 1 while it is down: three presses each, each held a second
     .{ .link = .jog_l, .offset = 5, .field = .{ .bits = 0x01 }, .reads = .charted },
@@ -101,25 +113,27 @@ pub const map = [_]Row{
     // of a platter rocked one count at a time. What the place's counts say already
     .{ .link = .jog_l, .offset = 6, .field = .{ .bits = 0x01 }, .reads = .charted },
     .{ .link = .jog_r, .offset = 6, .field = .{ .bits = 0x01 }, .reads = .charted },
-    // The jog's top touched, 1 while a hand is on it: three touches each, not turned
-    .{ .link = .jog_l, .offset = 7, .field = .{ .bits = 0x01 }, .reads = .charted },
-    .{ .link = .jog_r, .offset = 7, .field = .{ .bits = 0x01 }, .reads = .charted },
+    // The jog's top touched, 1 while a hand is on it: three touches each, not turned. Before
+    // the place, so that a touch and a turn in one reply are told the touch first
+    .{ .link = .jog_l, .offset = 7, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .jog_touch = .left } } },
+    .{ .link = .jog_r, .offset = 7, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .jog_touch = .right } } },
     // The platter's place: a count rising clockwise and wrapping, high byte first; about
     // 1,720 to 1,750 counts in each of two quarter turns, the counts a turn not yet measured
-    .{ .link = .jog_l, .offset = 8, .field = .word, .reads = .charted },
-    .{ .link = .jog_r, .offset = 8, .field = .word, .reads = .charted },
+    .{ .link = .jog_l, .offset = 8, .field = .word, .reads = .{ .control = .{ .jog = .left } } },
+    .{ .link = .jog_r, .offset = 8, .field = .word, .reads = .{ .control = .{ .jog = .right } } },
+    // SHIFT, JOG MODE, TEMPO RESET: each 1 while it is down, pressed twice a second apart;
+    // the right deck's each the left's byte plus 12. SHIFT before VINYL SPEED ADJUST, so
+    // that SHIFT and the knob in one reply are told SHIFT first
+    .{ .link = .power, .offset = 11, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .left } } },
+    .{ .link = .power, .offset = 23, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .right } } },
+    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .left } } },
+    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .right } } },
+    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .left } } },
+    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .right } } },
     // VINYL SPEED ADJUST: 10 bits, high byte first, 0 at one stop and about 1,023 at the
     // other, turned slowly to each and back. Which stop is 0 is not recorded
-    .{ .link = .power, .offset = 0, .field = .word, .reads = .charted },
-    .{ .link = .power, .offset = 12, .field = .word, .reads = .charted },
-    // JOG MODE, TEMPO RESET, SHIFT: each 1 while it is down, pressed twice a second apart;
-    // the right deck's each the left's byte plus 12
-    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x08 }, .reads = .charted },
-    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x08 }, .reads = .charted },
-    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x80 }, .reads = .charted },
-    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x80 }, .reads = .charted },
-    .{ .link = .power, .offset = 11, .field = .{ .bits = 0x01 }, .reads = .charted },
-    .{ .link = .power, .offset = 23, .field = .{ .bits = 0x01 }, .reads = .charted },
+    .{ .link = .power, .offset = 0, .field = .word, .reads = .{ .control = .{ .vinyl_speed = .left } } },
+    .{ .link = .power, .offset = 12, .field = .word, .reads = .{ .control = .{ .vinyl_speed = .right } } },
 };
 
 /// The bytes of a link's reply before its check.
@@ -283,10 +297,12 @@ test "a reply off the unit passes the check and gives both tempo sliders where t
     const first = onTheWire(unit_reply);
     try testing.expect(links.checked(&first));
     const levels = d.feed(.power, .{ .t_ns = 5, .seq = 40, .bytes = &first }, &out);
-    // the link's first reply: both sliders as they stand
-    try testing.expectEqual(@as(usize, 2), levels.len);
+    // the link's first reply: every control on it as it stands, the sliders first
+    try testing.expectEqual(@as(usize, 10), levels.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 8156, .t_ns = 5, .level = true }, levels[0]);
     try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 0, .t_ns = 5, .level = true }, levels[1]);
+    // its keys up and its knobs at 0
+    for (levels[2..]) |level| try testing.expectEqual(@as(u16, 0), level.value);
     try testing.expectEqual(@as(u32, 1), d.ok[power]);
 }
 
@@ -319,8 +335,8 @@ test "a reply that repeats tells nothing; a reply after a gap tells levels" {
     try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &same }, &out).len);
     // seq 2 was never read: nothing is known of what happened between
     const after = d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = &same }, &out);
-    try testing.expectEqual(@as(usize, 2), after.len);
-    try testing.expect(after[0].level and after[1].level);
+    try testing.expectEqual(@as(usize, 10), after.len);
+    for (after) |change| try testing.expect(change.level);
 }
 
 test "a reply that fails its check changes nothing" {
@@ -369,15 +385,16 @@ test "the browse encoder is told; a byte the map knows and binds to nothing is n
     try testing.expectEqual(@as(u32, 1), d.uncharted);
 }
 
-test "a jog's reply sets its deck's period, and of its controls tells only its PLAY key" {
+test "a jog's reply sets its deck's period, kept and not told; its first reply tells its PLAY key, its touch and its platter as they stand" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
-    // 289 as two bytes, high first
-    const l = reply(.jog_l, &.{ .{ 10, 0x01 }, .{ 11, 0x21 } });
-    // the link's first reply: its PLAY key as it stands, up; the period is kept, not told
+    // a period of 289 and the platter at 0x1234, each two bytes, high first
+    const l = reply(.jog_l, &.{ .{ 8, 0x12 }, .{ 9, 0x34 }, .{ 10, 0x01 }, .{ 11, 0x21 } });
     const first = d.feed(.jog_l, .{ .t_ns = 77, .seq = 0, .bytes = &l }, &out);
-    try testing.expectEqual(@as(usize, 1), first.len);
+    try testing.expectEqual(@as(usize, 3), first.len);
     try testing.expectEqual(Change{ .control = .{ .play = .left }, .value = 0, .t_ns = 77, .level = true }, first[0]);
+    try testing.expectEqual(Change{ .control = .{ .jog_touch = .left }, .value = 0, .t_ns = 77, .level = true }, first[1]);
+    try testing.expectEqual(Change{ .control = .{ .jog = .left }, .value = 0x1234, .t_ns = 77, .level = true }, first[2]);
     try testing.expectEqual([board.decks]u16{ 289, 0 }, d.jog_period);
     var r = reply(.jog_r, &.{.{ 11, 150 }});
     _ = d.feed(.jog_r, .{ .t_ns = 1, .seq = 0, .bytes = &r }, &out);
@@ -391,32 +408,36 @@ test "a jog's reply sets its deck's period, and of its controls tells only its P
     try testing.expectEqual(@as(u32, 1), d.ok[@backingInt(links.Id.jog_r)]);
 }
 
-test "a jog turned, touched and its CUE pressed, and the power controller's jog keys and knob moved, are known: none is uncharted, none is told" {
+test "a jog touched and turned in one reply is told the touch first, then the platter; its CUE and its direction are known and not told" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
-    // the left jog at rest, its platter at count 0x1234
     _ = d.feed(.jog_l, .{ .t_ns = 0, .seq = 0, .bytes = &reply(.jog_l, &.{ .{ 8, 0x12 }, .{ 9, 0x34 } }) }, &out);
     // touched, turned back a count (the direction byte set), and CUE down
     const turned = reply(.jog_l, &.{ .{ 5, 0x01 }, .{ 6, 0x01 }, .{ 7, 0x01 }, .{ 8, 0x12 }, .{ 9, 0x33 } });
-    try testing.expectEqual(@as(usize, 0), d.feed(.jog_l, .{ .t_ns = 1, .seq = 1, .bytes = &turned }, &out).len);
-    // the count past its wrap: 0x0000 to 0xffff
+    const told = d.feed(.jog_l, .{ .t_ns = 1, .seq = 1, .bytes = &turned }, &out);
+    try testing.expectEqual(@as(usize, 2), told.len);
+    try testing.expectEqual(Change{ .control = .{ .jog_touch = .left }, .value = 1, .t_ns = 1, .level = false }, told[0]);
+    try testing.expectEqual(Change{ .control = .{ .jog = .left }, .value = 0x1233, .t_ns = 1, .level = false }, told[1]);
+    // the count past its wrap, 0x0000 to 0xffff, is told as it reads: the wrap is the step's
     _ = d.feed(.jog_l, .{ .t_ns = 2, .seq = 2, .bytes = &reply(.jog_l, &.{}) }, &out);
-    _ = d.feed(.jog_l, .{ .t_ns = 3, .seq = 3, .bytes = &reply(.jog_l, &.{ .{ 6, 0x01 }, .{ 8, 0xff }, .{ 9, 0xff } }) }, &out);
+    const wrapped = d.feed(.jog_l, .{ .t_ns = 3, .seq = 3, .bytes = &reply(.jog_l, &.{ .{ 6, 0x01 }, .{ 8, 0xff }, .{ 9, 0xff } }) }, &out);
+    try testing.expectEqual(@as(u16, 0xffff), wrapped[0].value);
     try testing.expectEqual(@as(u32, 0), d.uncharted);
-
-    // the power controller: both sliders at rest, then each deck's VINYL SPEED ADJUST at its
-    // far stop (0x3ff), JOG MODE, TEMPO RESET and SHIFT down; nothing told but no slider moved
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &sliders(8156, 8095) }, &out);
-    const keys = reply(.power, &.{
-        .{ 0, 0x03 },  .{ 1, 0xff },  .{ 2, 0x1f },  .{ 3, 0xdc },  .{ 9, 0x88 },  .{ 11, 0x01 },
-        .{ 12, 0x03 }, .{ 13, 0xff }, .{ 14, 0x1f }, .{ 15, 0x9f }, .{ 21, 0x88 }, .{ 23, 0x01 },
-    });
-    try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &keys }, &out).len);
-    try testing.expectEqual(@as(u32, 0), d.uncharted);
-
     // a bit of the touch's byte beside the touch is no row's
     _ = d.feed(.jog_l, .{ .t_ns = 4, .seq = 4, .bytes = &reply(.jog_l, &.{.{ 7, 0x02 }}) }, &out);
     try testing.expectEqual(@as(u32, 1), d.uncharted);
+}
+
+test "SHIFT and VINYL SPEED ADJUST moved in one reply are told SHIFT first" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &sliders(8156, 8095) }, &out);
+    // the right deck's SHIFT down and its knob at its far stop, the sliders where they were
+    const keys = reply(.power, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ 12, 0x03 }, .{ 13, 0xff }, .{ 14, 0x1f }, .{ 15, 0x9f }, .{ 23, 0x01 } });
+    const told = d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &keys }, &out);
+    try testing.expectEqual(@as(usize, 2), told.len);
+    try testing.expectEqual(Change{ .control = .{ .shift = .right }, .value = 1, .t_ns = 1, .level = false }, told[0]);
+    try testing.expectEqual(Change{ .control = .{ .vinyl_speed = .right }, .value = 0x3ff, .t_ns = 1, .level = false }, told[1]);
 }
 
 test "every row bound to a control is told, with its value, when its own bytes change, and no other control is" {
@@ -474,6 +495,6 @@ test "every row lies inside its link's checked bytes and no two rows of a link r
             try testing.expect(apart or bits_apart);
         }
     }
-    // the mixer's three: the browse encoder and the two LOAD keys
-    try testing.expectEqual(@as(usize, 3), max_changes);
+    // the power controller's ten: each deck's slider, SHIFT, JOG MODE, TEMPO RESET and knob
+    try testing.expectEqual(@as(usize, 10), max_changes);
 }

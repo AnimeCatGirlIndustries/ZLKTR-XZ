@@ -161,6 +161,50 @@ pub const deck = struct {
     /// slider asks a tenth of it (xzii deck/config.zig:413, `tempo_range`, the stock
     /// unit's range).
     pub const tempo_limit_ppm = 1_000_000;
+
+    /// The jog wheel as a record: how its count becomes frames (src/deck/engine/deck.zig).
+    pub const jog = struct {
+        /// The count's steps in one turn of the platter. About 7,000, from quarter turns
+        /// read on the unit by the controls' session, 2026-11-23; a first value, to be
+        /// measured over whole turns.
+        pub const counts_a_turn = 7_000;
+
+        /// The frames one turn of a held platter moves the track, as a record at 33 1/3
+        /// turns a minute: 1.8 s of audio a turn at the arena's rate. Colin, 2026-11-23:
+        /// "this should be a setting, but 33.3 for now".
+        pub const turn_frames = arena.rate * 9 / 5;
+
+        /// A choice: how much the rim, turned, nudges the deck's speed: a turn a second
+        /// bends it by this many parts a million of its speed. A first value, to tune by ear.
+        pub const nudge_ppm_a_turn_a_second = 250_000;
+
+        /// The most a nudge bends the speed either way, in parts a million: Colin,
+        /// 2026-11-23, "nudge is within a few percent"; 4% a first value.
+        pub const nudge_most_ppm = 40_000;
+
+        /// The blocks a nudge's speed is read over: 8, 23 ms. A jog's board replies only
+        /// when its count moves, so a slow rim leaves blocks with no count: turned slowly at
+        /// the sitting of 2026-11-23, its replies came 1.4 to 4 ms apart, a count each (the
+        /// controls' session, from its probe's log). A nudge read a block at a time would be
+        /// on and off from one block to the next; read over this window it is the rim's
+        /// speed, gone a window after the rim stops.
+        pub const nudge_window_blocks = 8;
+
+        /// A choice: the frames one turn moves the track with SHIFT held, scrubbing: 30 s
+        /// a turn. A first value, to tune by hand.
+        pub const scrub_turn_frames = arena.rate * 30;
+
+        /// The share of the way still to a held platter's place a block's step takes, beside
+        /// the platter's own speed. A block's step runs in a line from the last one's, so a
+        /// block moves by half the two steps' sum, and what is left after block k is
+        /// e(k+1) = (1 - c/2) e(k) - (c/2) e(k-1). Its two roots meet, the fastest settling
+        /// with no overshoot, at c = 6 - 4 sqrt 2 = 0.3431: then each block leaves 0.41 of
+        /// what was left. Derived, not tuned.
+        pub const follow = struct {
+            pub const parts = 3_431;
+            pub const whole = 10_000;
+        };
+    };
 };
 
 /// The control surface as the controller reads it (src/deck/control/).
@@ -188,6 +232,27 @@ pub const control = struct {
     /// tenth. xzii's (deck/config.zig:413, `tempo_range`), the stock unit's middle setting.
     pub const tempo_range_ppm = 100_000;
 
+    /// How long after SHIFT is let go a knob or the jog still takes its shifted meaning, in
+    /// milliseconds: a hand leaving SHIFT a moment before the knob does not set what the
+    /// knob sets unshifted. Colin, 2026-11-23: "allow a 0.5 sec cool down on shift +
+    /// pot/encoder controls".
+    pub const shift_cool_down_ms = 500;
+
+    /// VINYL SPEED ADJUST's reading at the far stop from 0: about 0x3ff, 10 bits, turned
+    /// slowly to each stop and back at the sitting of 2026-11-23. A reading above it is
+    /// taken as it.
+    pub const vinyl_top = 1023;
+
+    /// The longest brake or start VINYL SPEED ADJUST sets, at its top, in milliseconds; 0
+    /// at its other stop is no time, a cut. Colin, 2026-11-23: "0-5".
+    pub const vinyl_most_ms = 5_000;
+
+    /// A choice: how much CDJ mode's jog, turned a whole turn with its top touched, adds to
+    /// its deck's tempo, in parts a million. The deck thread's session's first value
+    /// (2026-11-23), the controller's number since CDJ became a tempo's adjustment; to tune
+    /// by ear.
+    pub const cdj_ppm_a_turn = 50_000;
+
     /// A choice: how long after the kernel's start the analogue outputs are brought up, in
     /// milliseconds. Released at 0.7 s and at 2.7 s they gave a clipping transient, at
     /// 4.9 s a mild click, at about 10 s they were clean; the cause is not known (xzii's
@@ -201,8 +266,10 @@ pub const control = struct {
     pub const outputs_after_ms = 10_000;
 
     /// A choice: the controls thread's tick, in milliseconds: how often it looks at the
-    /// decks' reports, sends again a tempo a ring had no room for, and tries a link whose
-    /// node went. Nothing a player does waits on it: a control's change wakes the thread.
+    /// decks' reports, sends again what a ring had no room for, ends a SHIFT's cool-down,
+    /// and tries a link whose node went. Nothing a player does waits on it but the jog's
+    /// going back from a scrub when SHIFT's cool-down ends: a control's change wakes the
+    /// thread.
     pub const tick_ms = 10;
 
     /// A choice: records taken from one link at one wake, so that a link that will not
