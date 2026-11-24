@@ -43,6 +43,10 @@ pub const State = struct {
     surface: [board.decks]jog.Surface = @splat(.{}),
     /// A finger on the touch screen, as its last report said.
     touching: bool = false,
+    /// Changes a hand has made to what is kept on a drive (brake, start, the lock): a knob's
+    /// turn, a preset, the lock touched. Not a level, not what a drive's file brought. While
+    /// it is 0 nothing was changed since the start, and a drive's file is applied.
+    changed: u32 = 0,
     /// Changes of a control this function has no rule for.
     unruled: u32 = 0,
 };
@@ -63,6 +67,8 @@ pub const Input = union(enum) {
     /// The touch screen: a finger at a pixel of the panel, or lifted, and when it was read
     /// (the monotonic clock).
     touch: struct { at: ?touch.Point, t_ns: u64 },
+    /// The settings read from a drive's `deck.conf`, as the disk thread published them.
+    preferences: disk.preferences.Preferences,
     /// The program is stopping and the decks have said they are done.
     stopped,
 };
@@ -210,7 +216,9 @@ pub fn step(state: *State, input: Input) Effects {
                             .brake => vinyl.brake_ms = at,
                             .start => vinyl.start_ms = at,
                         }
-                        if (change.level or !std.meta.eql(vinyl, b.vinyl)) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .vinyl = vinyl } } });
+                        const moved = !std.meta.eql(vinyl, b.vinyl);
+                        if (change.level or moved) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .vinyl = vinyl } } });
+                        if (moved and !change.level) state.changed +%= 1;
                         b.vinyl = vinyl;
                     }
                 }
@@ -281,6 +289,7 @@ pub fn step(state: *State, input: Input) Effects {
                 const preset: brakes.Preset = switch (part) {
                     .lock => {
                         b.locked = !b.locked;
+                        state.changed +%= 1;
                         if (!b.locked) uncatch(b);
                         continue;
                     },
@@ -292,7 +301,23 @@ pub fn step(state: *State, input: Input) Effects {
                     .brake, .start => continue,
                 };
                 b.vinyl = preset.vinyl();
+                state.changed +%= 1;
                 effects.add(.{ .deck = .{ .deck = deck, .command = .{ .vinyl = b.vinyl } } });
+                uncatch(b);
+            }
+        },
+        // A drive's settings, applied only if no hand has changed anything since the start
+        // (else what is held stands, and the disk thread writes it over the file): each
+        // deck's brake and start sent, its lock as the file has it, and the knob catching up
+        // to the values. Not a hand's change.
+        .preferences => |read| {
+            if (state.changed != 0) return effects;
+            for (&state.surface, read.deck, std.enums.values(board.Deck)) |*surface, of, deck| {
+                const b = &surface.brakes;
+                const vinyl: engine.command.Vinyl = .{ .brake_ms = of.brake_ms, .start_ms = of.start_ms };
+                if (!std.meta.eql(vinyl, b.vinyl)) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .vinyl = vinyl } } });
+                b.vinyl = vinyl;
+                b.locked = of.locked;
                 uncatch(b);
             }
         },
@@ -304,6 +329,17 @@ pub fn step(state: *State, input: Input) Effects {
         },
     }
     return effects;
+}
+
+/// What the controller holds of the settings kept on a drive, as the disk thread is given it.
+pub fn preferences(state: *const State) disk.preferences.Preferences {
+    var out: disk.preferences.Preferences = .{};
+    for (&out.deck, state.surface) |*d, surface| d.* = .{
+        .brake_ms = surface.brakes.vinyl.brake_ms,
+        .start_ms = surface.brakes.vinyl.start_ms,
+        .locked = surface.brakes.locked,
+    };
+    return out;
 }
 
 /// What the knob sets at `now_ms`, and whether it has caught it, worked out again when
@@ -849,6 +885,60 @@ test "a touch on a deck's block on its flank opens its overlay at any time, lock
     _ = step(&state, touchAt(opener.x + 1, opener.y + 1, later));
     try testing.expectEqual(targets.Times{ .shown_ns = later, .adjusted_ns = later }, state.surface[0].brakes.overlay);
     try testing.expect(state.surface[0].brakes.locked);
+}
+
+test "the knob's place at power-on sets nothing: the held value stands, and the knob catches up to it" {
+    var state: State = .{};
+    // the knob at about 2.5 s when the program starts: a level, and not the brake's 0
+    try expectNothing(step(&state, level(.{ .vinyl_speed = .left }, 511)));
+    try testing.expectEqual(engine.command.Vinyl{}, state.surface[0].brakes.vinyl);
+    try testing.expect(!state.surface[0].brakes.caught);
+    // turned down through 0: caught, then it sets the brake
+    try expectNothing(step(&state, knobAt(.left, 0, 5 * std.time.ns_per_s)));
+    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = 488, .start_ms = 0 } }, step(&state, knobAt(.left, 100, 6 * std.time.ns_per_s)));
+}
+
+test "a hand's change is counted: a knob's turn that sets a value, a preset, the lock; not a level, not a turn that sets nothing" {
+    var state: State = .{};
+    _ = step(&state, level(.{ .vinyl_speed = .right }, 0));
+    try testing.expectEqual(@as(u32, 0), state.changed);
+    const t: u64 = 5 * std.time.ns_per_s;
+    _ = step(&state, knobAt(.right, 100, t));
+    try testing.expectEqual(@as(u32, 1), state.changed);
+    // locked: a turn sets nothing and is not counted
+    const whole = t + targets.pop_ns;
+    _ = step(&state, touchOn(.right, .lock, whole));
+    _ = step(&state, lifted(whole));
+    try testing.expectEqual(@as(u32, 2), state.changed);
+    _ = step(&state, knobAt(.right, 300, whole + 1));
+    try testing.expectEqual(@as(u32, 2), state.changed);
+    _ = step(&state, touchOn(.right, .lock, whole + 2));
+    _ = step(&state, lifted(whole + 2));
+    _ = step(&state, touchOn(.right, .power, whole + 3));
+    _ = step(&state, lifted(whole + 3));
+    try testing.expectEqual(@as(u32, 4), state.changed);
+    try testing.expectEqual(disk.preferences.Preferences.Deck{ .brake_ms = 4_000, .start_ms = 2_000, .locked = false }, preferences(&state).deck[1]);
+}
+
+test "a drive's settings are applied while no hand has changed anything: each deck's brake and start sent, its lock set, the knob to catch up; after a hand's change, not" {
+    var state: State = .{};
+    _ = step(&state, level(.{ .vinyl_speed = .left }, 0));
+    var read: disk.preferences.Preferences = .{};
+    read.deck[0] = .{ .brake_ms = 1_000, .start_ms = 500, .locked = true };
+    read.deck[1] = .{ .brake_ms = 0, .start_ms = 0, .locked = false };
+    // the right deck's are its own already: only the left is sent
+    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = 1_000, .start_ms = 500 } }, step(&state, .{ .preferences = read }));
+    try testing.expect(state.surface[0].brakes.locked);
+    try testing.expect(!state.surface[0].brakes.caught);
+    try testing.expectEqual(@as(u32, 0), state.changed);
+    // a hand's change on the right deck (its knob read on its 0 first); then another
+    // drive's file: not applied to either
+    _ = step(&state, level(.{ .vinyl_speed = .right }, 0));
+    _ = step(&state, knobAt(.right, 100, 5 * std.time.ns_per_s));
+    try testing.expectEqual(@as(u32, 1), state.changed);
+    read.deck[0].brake_ms = 3_000;
+    try expectNothing(step(&state, .{ .preferences = read }));
+    try testing.expectEqual(@as(u16, 1_000), state.surface[0].brakes.vinyl.brake_ms);
 }
 
 test "the most a tick does: the outputs up and both decks' scrubs ended, in that order" {

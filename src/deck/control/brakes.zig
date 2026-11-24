@@ -45,8 +45,10 @@ pub const Brakes = struct {
     /// Whether the knob has reached the value it sets (`sets`) since that last changed under
     /// it: an unlock, a preset, or the knob going over from brake to start or back. Until it
     /// has, a turn moves nothing: the knob is absolute, and a value does not jump to it
-    /// (Colin: "cool down, and then catch up").
-    caught: bool = true,
+    /// (Colin: "cool down, and then catch up"). Not caught at the start: the knob's place at
+    /// power-on sets nothing, the held value stands (the defaults, or a drive's), and the
+    /// knob catches up to it (the coordinator's default, 2026-11-24, told to Colin).
+    caught: bool = false,
     /// Which the knob set when `caught` was last worked out.
     sets: Knob = .brake,
 
