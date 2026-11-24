@@ -1,19 +1,27 @@
 //! A frame's list as the 3D core draws it: one texture, the atlas, and one stream of draws.
 //! A fill is two triangles over the atlas's white block; a run of glyphs is two triangles a
 //! glyph over the glyph's place in the face's page; a waveform is two triangles over its
-//! slot of the atlas, whose rows are written for the frame, a texel a pixel. Each is multiplied by its command's
+//! slot of the atlas, a texel a pixel. Each is multiplied by its command's
 //! ink at its cover and blended over what is below it, in the list's order. Commands one
 //! after another in one ink at one cover are one draw: the first draw of a frame carries
 //! the whole state and each later one only its colour.
 //!
 //! The atlas is two bytes a texel, a value and a coverage, sampled at the nearest texel.
 //! From the left: a block of full value and coverage, which a fill samples; then the
-//! face's page, the value full and the coverage the page's; then a slot a waveform source,
-//! its rows written each frame from the waveform's columns (`draw.wave`): at most a slot's
-//! width by the atlas's height a source, the bound on what a frame writes there.
+//! face's page, the value full and the coverage the page's; then a slot a waveform source.
+//! A whole track's slot is written each frame from its columns (`draw.wave`), a texel row a
+//! pixel row from the top. A scrolling slot is a ring of the track's rows: texel row `r`
+//! modulo the atlas's height holds the track's row `r`, the texture repeats down its
+//! height, and what each texel row holds is kept across frames (`Slots`), so a frame writes
+//! only the rows that came into sight or changed: one or two a lane while it plays, its
+//! whole height after a jump or a load. At most a slot's width by its height a source in a
+//! frame, the bound on what a frame writes there. (The unit, 2026-11-23: both lanes written
+//! whole each frame cost the painting 10.3 ms and the panel 15 repeated refreshes in three
+//! minutes.)
 //!
 //! Pure but for the memory it is given: the atlas's texels and the vertices are the
-//! graphics cores', mapped; this writes them and builds the stream. A frame's work is
+//! graphics cores', mapped, and what the scrolling slots hold is the caller's to keep; this
+//! writes them and builds the stream. A frame's work is
 //! bounded by the list's two sizes and the waveforms' slots, which a display states. It is
 //! called only once the frame before has been shown, which was after the core had drawn
 //! it, so nothing it writes is being read. xzii deck/display/Painter.zig,
@@ -55,6 +63,37 @@ const page_x = white_x + white_w;
 const waves_x = page_x + page_w;
 pub const atlas_w = waves_x + wave_sources * wave_w;
 pub const atlas_h = @max(page_h, wave_h);
+
+comptime {
+    // a scrolling slot's ring is the texture's own repeat: its rows are the atlas's height
+    std.debug.assert(atlas_h == wave_h);
+}
+
+/// What each scrolling slot's texel rows hold, kept by the caller from frame to frame: the
+/// track's row, and as what it was written. A slot is forgotten when its window's key or
+/// its strip's width changes.
+pub const Slots = struct {
+    held: [wave_sources][wave_h]Held = @splat(@splat(.nothing)),
+    key: [wave_sources]u64 = @splat(0),
+    width: [wave_sources]u16 = @splat(0),
+    /// The waveforms' rows written in the last frame painted: of the scrolling slots and the
+    /// whole tracks' together.
+    written: u32 = 0,
+
+    pub const Held = struct {
+        row: i32,
+        as: As,
+
+        pub const nothing: Held = .{ .row = std.math.minInt(i32), .as = .outside };
+    };
+    pub const As = enum(u8) { read, unread, outside };
+
+    fn forget(self: *Slots, source: u8, key: u64, width: u16) void {
+        self.held[source] = @splat(.nothing);
+        self.key[source] = key;
+        self.width[source] = width;
+    }
+};
 pub const atlas_texels = atlas_w * atlas_h;
 pub const atlas_bytes = atlas_texels * 2;
 
@@ -91,9 +130,11 @@ pub fn load(atlas: []u16, page: draw.text.Page) void {
 /// `vertices`, its draws appended to `stream`. `cmds` and `placed` are the list's; `face`
 /// is the one whose page the atlas holds; `palette` gives each ink its colour; `waves` are
 /// the frame's waveforms, by source. False when the list draws nothing.
-pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *const draw.Face, palette: []const Colour, waves: []const draw.wave.Source, atlas: []u16, vertices: []u32, stream: *Stream, buffers: Buffers) bool {
+pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *const draw.Face, palette: []const Colour, waves: []const draw.wave.Source, atlas: []u16, slots: *Slots, vertices: []u32, stream: *Stream, buffers: Buffers) bool {
     std.debug.assert(cmds.len <= max_commands and placed.len <= max_glyphs);
-    const texture: Stream.Texture = .{ .index = buffers.atlas, .stride_bytes = atlas_w * 2, .width = atlas_w, .height = atlas_h };
+    // repeating down its height: the scrolling slots' rings
+    const texture: Stream.Texture = .{ .index = buffers.atlas, .stride_bytes = atlas_w * 2, .width = atlas_w, .height = atlas_h, .repeat_v = true };
+    slots.written = 0;
     const size = [2]f32{ @floatFromInt(buffers.target.width), @floatFromInt(buffers.target.height) };
     var quads: u32 = 0;
     var run: ?Run = null;
@@ -118,25 +159,39 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
                 const w: u16 = @min(c.rect.w, wave_w);
                 const h: u16 = @min(c.rect.h, wave_h);
                 const slot_x: u32 = waves_x + @as(u32, c.source) * wave_w;
-                const shown: Shown = switch (c.op) {
-                    .wave_whole => switch (waves[c.source]) {
-                        .whole => |whole| .{ .whole = whole },
-                        .window => continue,
+                const tex_x: f32 = @floatFromInt(slot_x);
+                const u1_: f32 = (tex_x + @as(f32, @floatFromInt(w))) / atlas_w;
+                switch (c.op) {
+                    .wave_whole => {
+                        const whole = switch (waves[c.source]) {
+                            .whole => |whole| whole,
+                            .window => continue,
+                        };
+                        writeWhole(atlas, slot_x, w, h, whole);
+                        slots.written += h;
+                        writeQuad(vertices, quads, size, .{ x, y, x + w, y + h }, .{ tex_x / atlas_w, 0, u1_, @as(f32, @floatFromInt(h)) / atlas_h });
                     },
-                    .wave_up, .wave_down => switch (waves[c.source]) {
-                        .window => |window| .{ .window = .{ .of = window, .place = c.place(), .way = if (c.op == .wave_up) .up else .down } },
-                        .whole => continue,
+                    .wave_up, .wave_down => {
+                        const window = switch (waves[c.source]) {
+                            .window => |window| window,
+                            .whole => continue,
+                        };
+                        const way: draw.wave.Way = if (c.op == .wave_up) .up else .down;
+                        writeScroll(atlas, slots, c.source, slot_x, w, h, window, c.place(), way);
+                        // the strip's top row at its texel row, whole turns of the ring taken
+                        // off to keep the coordinate near 0; down the strip the rows fall
+                        // (time running up) or rise. A pixel's centre samples its texel's
+                        const row0 = draw.wave.rowAt(c.place(), way, 0);
+                        const r0: f32 = @floatFromInt(@mod(row0, wave_h));
+                        const hf: f32 = @floatFromInt(h);
+                        const v0: f32, const v1: f32 = switch (way) {
+                            .up => .{ (r0 + 1) / atlas_h, (r0 + 1 - hf) / atlas_h },
+                            .down => .{ r0 / atlas_h, (r0 + hf) / atlas_h },
+                        };
+                        writeQuad(vertices, quads, size, .{ x, y, x + w, y + h }, .{ tex_x / atlas_w, v0, u1_, v1 });
                     },
                     .fill, .glyphs => unreachable,
-                };
-                writeWave(atlas, slot_x, w, h, shown);
-                const tex_x: f32 = @floatFromInt(slot_x);
-                writeQuad(vertices, quads, size, .{ x, y, x + w, y + h }, .{
-                    tex_x / atlas_w,
-                    0,
-                    (tex_x + @as(f32, @floatFromInt(w))) / atlas_w,
-                    @as(f32, @floatFromInt(h)) / atlas_h,
-                });
+                }
                 quads += 1;
             },
             .glyphs => for (placed[c.run().first..][0..c.run().count]) |p| {
@@ -159,27 +214,41 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
     return drawn;
 }
 
-/// What a waveform command shows: the whole track, or a window of rows from a place.
-const Shown = union(enum) {
-    whole: draw.wave.Whole,
-    window: struct { of: draw.wave.Window, place: i32, way: draw.wave.Way },
-
-    fn row(self: Shown, k: u16, h: u16) draw.wave.Row {
-        return switch (self) {
-            .whole => |whole| draw.wave.wholeRow(k, h, whole),
-            .window => |w| draw.wave.windowRow(w.place, w.way, k, w.of),
-        };
+/// A row's look across a slot's texel row: each pixel it lights at the row's cover, the
+/// rest of the row nothing.
+fn writeRow(atlas: []u16, texel_row: u32, slot_x: u32, w: u16, row: draw.wave.Row) void {
+    const look = draw.wave.look(row, w);
+    for (atlas[texel_row * atlas_w + slot_x ..][0..w], 0..) |*t, x| {
+        t.* = if (draw.wave.lit(@intCast(x), w, look.reach)) texel(look.cover) else 0;
     }
-};
+}
 
-/// A waveform's rows into its slot: row `k` of a strip `w` by `h` at texel row `k`, each
-/// pixel it lights at the row's cover, the rest of the row nothing.
-fn writeWave(atlas: []u16, slot_x: u32, w: u16, h: u16, shown: Shown) void {
+/// A whole track's rows into its slot: row `k` of a strip `h` tall at texel row `k`.
+fn writeWhole(atlas: []u16, slot_x: u32, w: u16, h: u16, whole: draw.wave.Whole) void {
+    for (0..h) |k| writeRow(atlas, @intCast(k), slot_x, w, draw.wave.wholeRow(@intCast(k), h, whole));
+}
+
+/// A scrolling strip's rows into its slot's ring: each track row in sight at its texel row,
+/// written only when that texel row holds another row, or the same row as something else
+/// (not yet made then, made now). The slot is forgotten first when the window's key or the
+/// strip's width is not what it was.
+fn writeScroll(atlas: []u16, slots: *Slots, source: u8, slot_x: u32, w: u16, h: u16, window: draw.wave.Window, place: i32, way: draw.wave.Way) void {
+    if (slots.key[source] != window.key or slots.width[source] != w) slots.forget(source, window.key, w);
     for (0..h) |k| {
-        const look = draw.wave.look(shown.row(@intCast(k), h), w);
-        for (atlas[k * atlas_w + slot_x ..][0..w], 0..) |*t, x| {
-            t.* = if (draw.wave.lit(@intCast(x), w, look.reach)) texel(look.cover) else 0;
-        }
+        const track_row = draw.wave.rowAt(place, way, @intCast(k));
+        const row = draw.wave.windowRow(place, way, @intCast(k), window);
+        const as: Slots.As = switch (row) {
+            .read => .read,
+            .unread => .unread,
+            .outside => .outside,
+        };
+        const texel_row: u32 = @intCast(@mod(track_row, wave_h));
+        const held = &slots.held[source][texel_row];
+        const now: Slots.Held = .{ .row = std.math.lossyCast(i32, track_row), .as = as };
+        if (std.meta.eql(held.*, now)) continue;
+        writeRow(atlas, texel_row, slot_x, w, row);
+        held.* = now;
+        slots.written += 1;
     }
 }
 
@@ -231,6 +300,7 @@ const testing = std.testing;
 const Frame = struct {
     vertices: [vertex_bytes / 4]u32 = undefined,
     atlas: [atlas_texels]u16 = @splat(0),
+    slots: Slots = .{},
     words: [stream_words]u32 = undefined,
     relocs: [stream_relocs]Stream.Reloc = undefined,
 
@@ -254,7 +324,7 @@ const List = draw.List(.{ .commands = 8, .glyphs = 8 });
 
 fn painted(frame: *Frame, list: *const List) struct { drawn: bool, stream: Stream } {
     var stream = Stream.init(&frame.words, &frame.relocs);
-    const drawn = paint(list.items(), list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.vertices, &stream, Frame.buffers);
+    const drawn = paint(list.items(), list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.slots, &frame.vertices, &stream, Frame.buffers);
     return .{ .drawn = drawn, .stream = stream };
 }
 
@@ -322,7 +392,7 @@ test "commands in one ink at one cover are one draw; another ink or cover is a r
     list.text(&sample, 0, 0, "AA", 800, 1, 255);
     list.fill(r, 1, 128);
     var stream = Stream.init(&frame.words, &frame.relocs);
-    _ = paint(list.items()[0..2], list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.vertices, &stream, Frame.buffers);
+    _ = paint(list.items()[0..2], list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.slots, &frame.vertices, &stream, Frame.buffers);
     const one_run = stream.items().len;
     const got = painted(&frame, &list);
     const w = got.stream.items();
@@ -360,8 +430,52 @@ test "the frame at the list's largest fits the vertices and the stream" {
     const frame = try testing.allocator.create(Frame);
     defer testing.allocator.destroy(frame);
     var stream = Stream.init(&frame.words, &frame.relocs);
-    try testing.expect(paint(list.items(), list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.vertices, &stream, Frame.buffers));
+    try testing.expect(paint(list.items(), list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.slots, &frame.vertices, &stream, Frame.buffers));
     // and the resolve after it
     stream.resolveTarget(Frame.buffers.target, .{ .index = 3, .stride_bytes = 3200, .width = 800, .height = 480, .format = .xrgb8888 });
     try testing.expect(!stream.overflow);
+}
+
+test "a scrolling slot is a ring of the track's rows: a frame writes only what came into sight or changed" {
+    const frame = try testing.allocator.create(Frame);
+    defer testing.allocator.destroy(frame);
+    frame.* = .{};
+    // a window of 64 rows from the track's start, all made, each a full bar
+    var columns: [64]draw.wave.Column = @splat(.{ .peak = 255, .low = 0, .mid = 0, .high = 255 });
+    const words = 64 / @bitSizeOf(usize);
+    const made: [words]usize = @splat(std.math.maxInt(usize));
+    const waves = [_]draw.wave.Source{ .{ .whole = .none }, .{ .window = .{ .key = 7, .first = 0, .columns = &columns, .made = &made } } };
+    const strip: draw.Rect = .{ .x = 0, .y = 0, .w = 16, .h = 8 };
+    const List8 = draw.List(.{ .commands = 2, .glyphs = 2 });
+    const Paint = struct {
+        fn at(f: *Frame, ws: []const draw.wave.Source, place: i32) u32 {
+            var list: List8 = .empty;
+            list.scroll(strip, 1, place, .up, 1, 255);
+            var stream = Stream.init(&f.words, &f.relocs);
+            _ = paint(list.items(), list.placed(), &sample, &inks, ws, &f.atlas, &f.slots, &f.vertices, &stream, Frame.buffers);
+            return f.slots.written;
+        }
+    };
+    // the playhead on row 20 at the strip's foot: rows 27 down to 20 in sight, all written
+    const t = draw.wave.top(20 * draw.wave.one, 0, 7, .up);
+    try testing.expectEqual(@as(u32, 8), Paint.at(frame, &waves, t));
+    // the same frame again: nothing
+    try testing.expectEqual(@as(u32, 0), Paint.at(frame, &waves, t));
+    // two rows on: the two that came into sight at the top, 28 and 29
+    try testing.expectEqual(@as(u32, 2), Paint.at(frame, &waves, t + 2 * draw.wave.one));
+    // row 28 is at texel row 28 of the slot, lit across: the ring is the track's rows
+    const slot_x = waves_x + 1 * wave_w;
+    try testing.expectEqual(texel(255), frame.atlas[28 * atlas_w + slot_x]);
+    try testing.expectEqual(texel(255), frame.atlas[28 * atlas_w + slot_x + 15]);
+    // another load: the slot forgotten, all eight written again
+    var other = waves;
+    other[1].window.key = 8;
+    try testing.expectEqual(@as(u32, 8), Paint.at(frame, &other, t + 2 * draw.wave.one));
+    // a row made since it was written as unmade is written again
+    var unmade: [words]usize = @splat(0);
+    var partly = other;
+    partly[1].window.made = &unmade;
+    try testing.expectEqual(@as(u32, 8), Paint.at(frame, &partly, t + 2 * draw.wave.one));
+    unmade[0] |= @as(usize, 1) << 25;
+    try testing.expectEqual(@as(u32, 1), Paint.at(frame, &partly, t + 2 * draw.wave.one));
 }

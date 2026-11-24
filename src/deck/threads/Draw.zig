@@ -219,7 +219,9 @@ fn frame(self: *Draw, list: *scene.decks.List, waves: *[scene.decks.sources]draw
         const overview = self.overviewOf(which);
         waves[scene.decks.overviewSource(which)] = .{ .whole = .{ .filled = overview.filled, .columns = &overview.columns } };
         const rows = self.detailOf(which);
-        waves[scene.decks.scrollSource(which)] = .{ .window = .{ .first = rows.first, .columns = &rows.columns, .made = &rows.made.masks } };
+        // the window's key is its load: a made row of one load and one number does not change
+        const key: u64 = if (rows.of) |o| @as(u32, @bitCast(o)) + @as(u64, 1) else 0;
+        waves[scene.decks.scrollSource(which)] = .{ .window = .{ .key = key, .first = rows.first, .columns = &rows.columns, .made = &rows.made.masks } };
         shown.* = if (report.*) |*r| scene.decks.of(r, said, overview.of, rows.of, lit_ns) else .{};
     }
     scene.decks.build(list, &decks);
