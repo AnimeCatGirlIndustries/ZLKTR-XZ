@@ -230,81 +230,87 @@ The disk thread loads nothing unasked.
 ### The loader
 
 `src/deck/disk/Loader.zig`: a lane's load, from the request to a track a deck can play. The
-disk thread's; nothing in it waits. A file is asked of through `Files`, one op a lane in
-flight at a time; a name of the drive's root is the helper's to find. Only a deck's first
-lane is loaded: a deck's second stem has no file yet.
+disk thread's; nothing in it waits. A file is asked of through `Files`; a name of the
+drive's root is the helper's to find. Only a deck's first lane is loaded: a deck's second
+stem has no file yet.
+
+One load at a time holds the load region, a window of the file's bytes read ahead of the
+pages made from them (Colin, 2026-11-23: one load at a time; "I would rather a window if
+that's feasible"; "Whole track in cache for now"). A second deck's load waits its turn,
+saying `loading`. The region (`config.load.window_bytes`, 4 MiB) is mapped by the program
+at its start beside the arena; its pages are had while a track loads and given back to the
+kernel when it is whole (`os.sys.forgetPages`).
 
 | A lane is | Until |
 |---|---|
-| `empty` | a load is asked. With no drive present it is refused `no_stick`; otherwise the lane says `loading` |
+| `empty` | a load is asked: the lane says `loading` and waits |
+| `waiting` | the region is free and its turn has come. With no drive present it is refused `no_stick` |
 | `finding` | the helper answers with the next name of the root after the one last tried. None: the load is refused with why the last file tried was not taken, or `unknown_item` when the root held no file |
-| `opening` | the file is open: its length makes the header's window. Not opened: the next name is tried |
-| `header` | the header's parser, run over the window after each read of what it wanted, gives the file's facts, or a refusal by name: the next name is tried. At most `config.load.candidates` files are tried |
-| `filling` | as many pages are resident from the playhead on as `config.load.ready_pages`, or all there are to the track's end: the lane says `ready` |
-| `ready` | an unload, another load, or its drive leaving. The rest of its pages go on being made |
+| `opening` | the file is open: its length is kept. Not opened: the next name is tried |
+| `reading` | the header's parser, run over what has arrived each time more has, gives the file's facts, or a refusal by name: the next name is tried. At most `config.load.candidates` files are tried. A header with more before its audio than the window holds is refused `incomplete` |
+| `filling` | its first `config.load.ready_pages` pages are made, or all there are: the lane says `ready` |
+| `ready` | an unload, another load, or its drive leaving. The rest of its pages go on being made until the track is whole |
 | `gone` | an unload or another load. Nothing more is read; what is resident still reads |
 
-The one point a lane is committed is the header's end: the rate is one the arena takes
+The one point a lane is committed is the header's end: the rate is one taken
 (`convert.takes`), the length in the arena's frames (zlktr-core's `units.framesAt`) is not
-0 and not past `config.arena.max_track_frames`, and the lane's pages are reserved in the
-arena (all of them, or the lane's share for a longer track). Until then nothing of the lane
-has changed but what it says.
+0, the track is no longer than its lane's share (`too_long`: it is converted whole), and
+the lane's pages are reserved in the arena. Until then nothing of the lane has changed but
+what it says.
 
-A page is made in one pass (`make`): the bytes read are the file's frames a page needs
-(`convert.needs`, `wav.Info.bytesOf`), read into the lane's chunk and never into the page;
-unpacked (`wav.unpack`); made into the page the arena gave (`convert.make`); its frames
-read back (`sample.load`); the page published; then its part of the overview and the
-detail rows taken (`Builder.page`), the overview published when more columns are finished
-from the start. The page goes first, so whoever sees a column or a row finished finds
-the page's frames: the other way round, a reader of an overview just finished could find
-its last page not yet resident (seen once on the emulator, 2026-11-23). A page whose frames
-the file does not hold, having ended short of its header's word, is silence there.
+The file is read front to back in reads of `config.load.read_bytes`, one in flight, into
+the window after the bytes it holds. When the next read would not fit, the bytes from the
+next page's first source frame on are moved to the window's start; before the header is
+known nothing is moved. Pages are made in order from the track's start, each as soon as the
+bytes it needs have arrived, as many a turn as `config.load.turn_budget_us` allows, and the
+thread turns again at once while a page could be made (it does not wait on its tick).
 
-Which page is next: the first not resident from the playhead's page to the track's end,
-then the first not resident from the track's start, so a file is read the way it lies and
-the overview's finished run grows as it is. It is taken as one of the lane's guaranteed
-pages; past the reservation as a spare one, while a page is free or another lane holds
-more beyond its share (a spare take never gives up the asker's own page). When neither,
-the guaranteed page farthest behind the playhead, beyond `config.load.behind_pages` of
-it, is demoted: the next guaranteed take is then within the reservation, and gives up the
-lane's own spare page farthest from the playhead. The playhead's page is where the deck's
-report says it is, when the report is of this load.
+A page is made in one pass: its source frames (`convert.needs`, `wav.Info.bytesOf`) unpacked
+from the window (`wav.unpack`); made into the page the arena gave (`convert.make`, the page
+stored, or converted from another rate with the sinc engine's resampler); its frames read
+back (`sample.load`); the page published; then its part of the overview and the detail rows
+taken (`Builder.page`), the overview published when more columns are finished from the
+start. The page goes first, so whoever sees a column or a row finished finds the page's
+frames: the other way round, a reader of an overview just finished could find its last page
+not yet resident (seen once on the emulator, 2026-11-23). A page whose frames the file does
+not hold, having ended short of its header's word, is silence there.
 
-The lane's detail rows (`waveform.detail`, below) are made in the same pass as the
-overview, from each page as it is made. When the deck's report moves the window, the rows
-it gains are made at once from the pages of the window already resident (`arena.read`), and
-the rest as their pages are made. A gone track's window still follows its playhead, made
-from what is resident. What changed is published once a turn.
+The lane's detail rows (`waveform.detail`, below) follow its deck's playhead, which is where
+the deck's report says it is when the report is of this load. When the report moves the
+window, the rows it gains are made at once from the pages of the window already resident
+(`arena.read`), and the rest as their pages are made. A gone track's window still follows its
+playhead, made from what is resident. What changed is published once a turn. The pages are
+made in the file's order whatever the playhead.
 
 | When | The lane |
 |---|---|
-| A read of a page fails | gives the page back to the arena and asks again; after `config.load.read_tries` one after another, it is as if its drive had left |
-| Its drive leaves while it is `filling` or `ready` | gives back a page being made, lets its file go, and says `gone` |
+| A read fails | asked again from the same byte; after `config.load.read_tries` one after another nothing more is read: before the header is known the file is not taken (`read_failed`), after it what has arrived is made into pages and the lane is `gone` at the first page it does not hold |
+| Its drive leaves while it holds the region and is committed | nothing more is read; the same as above |
 | Its drive leaves before it is committed | says `refused`, `no_stick` |
-| It is unloaded, or another load is asked | frees its pages in the arena (`release`), lets its file go, clears its overview, and says `empty`; a result still to come for it reaches nothing, and a file such a result opened is closed |
+| Its drive leaves when its track is whole | says `gone`: what is resident still reads |
+| It is unloaded, or another load is asked | frees its pages in the arena (`release`), ends its load if it holds the region (the next waiting lane's turn), leaves the queue if it waits, clears its overview and rows, and says `empty`; a result still to come for it reaches nothing, and a file such a result opened is closed |
 
 Every op has `config.load.read_within_ms` to be answered: each turn the thread gives up
 every op past its deadline (`Files.overdue`), and ticks while any op is in flight. A given-up
-op's result still comes, `late` unless the kernel had finished it, and a lane waits for it
-before its chunk is read into again. A file is closed by an op of its own, kept until
+op's result still comes, `late` unless the kernel had finished it, and the load waits for it
+before the window is read into again. A file is closed by an op of its own, kept until
 `Files` has room for it.
 
 What the log says of a load, for reading a drive's speed where the program runs: the file
 taken, with its frames, rate, depth and pages; `ready` with the milliseconds since the
-request and the bytes of pages read by then; the whole track resident with the
-milliseconds, the bytes and their rate in kB/s (a track longer than its lane's share never
-is); a page's read that failed, with why and which try.
+request and the file's bytes read by then; the whole track resident with the milliseconds,
+the bytes and their rate in kB/s; samples held to full scale, when any were; a read that
+failed, with why and which try.
+
+`src/deck/disk/convert.zig`: which of a file's frames a page needs, and the page made from
+them: stored as it is for a file at the arena's rate, converted once with the sinc engine's
+`resample` for one at another (Colin, 2026-11-22: "we'll use the same engine, but convert
+once on load"). A page is made alone, each block from its own exact place by whole-number
+division, so pages meet exactly at their edges and nothing drifts. It moved here from the
+arena when the arena came to take only its own rate's frames (Colin, 2026-11-23); the
+measuring program times it (`measure BLOCKS`, a page from 48,000 Hz).
 
 ### The loader's pure pieces
-
-`src/deck/files/Window.zig`: what has arrived of a file, for a header's parser to read
-through. A parser is plain code over a source that gives bytes at an offset; the window is
-that source over what the thread holds. A read of bytes it holds is answered; one it does
-not hold fails, and the window says which bytes were wanted (`wanted`, widened so the next
-few reads are answered too, and cut to the file's end). The thread reads those through
-`Files` into the place the window gives (`arrived`) and runs the parser again from its
-start. A window holds a fixed number of bytes in a fixed number of stretches; a header that
-wants more is one this program does not take.
 
 `src/deck/codec/wav.zig`: a WAV's header (`parse`: RIFF/WAVE, the format and the data
 chunks found among at most 32, the plain and the extensible forms; integer PCM, stereo, 16
@@ -342,10 +348,11 @@ The table of flights, the files' table and a `Statx` an op in flight are inside 
 is allocated. The program's own sizes are `config.files`, `config.disk` and `config.load`
 in `src/deck/config.zig`, each with its source.
 
-A lane of the loader holds a chunk of `config.load.chunk_bytes` (64 KiB: a page of a
-24-bit file at 96,000 Hz needs 54 kB of it, which a pure test holds it to) and a header's
-window of `config.load.window_bytes`; the loader, the frames of one page twice over. All
-of it is in the thread's own value, placed by the program.
+The loader holds a page's source frames (at most a page at 96,000 Hz with the conversion's
+reach, which a pure test holds it to) and a page's own frames; its lanes, their overviews
+and rows. All of it is in the thread's own value, placed by the program. The load region,
+`config.load.window_bytes`, is mapped by the program at its start, its pages had only while
+a track loads.
 
 Taking a mapping away is paid for by the page on the emulator's machine: 1.0 s for 512 MiB
 never written, 0.25 s for 64 MiB written at both ends (2026-11-23, one run). Not measured
@@ -398,12 +405,11 @@ columns; the track's last frame is resident; unloaded, the lane is empty and its
 reads nothing. On the other socket: a root that holds only a directory refuses with
 `unknown_item`; a drive whose one file is not a WAV refuses with `not_wav`; a second of the tone at 48,000 Hz loads as 44,100 frames, resident and at the
 tone's level; the stick pulled with no word, the lane says `gone` and what is resident
-still reads. And the playhead followed: an eight-second WAV loaded from the stick slowed
-to 200,000 bytes a second, read from the stick and not from the kernel's cache; a report of
-another load moves nothing; this load's report at page 70 has that page resident within
-five seconds while page 50 is not; at the stick's own rate again, every column of the
-overview finishes and the pages between and the last are resident. The detail rows of the
-same case: page 70's row (650) is inside the window from row 0, which stays; at the track's
+still reads. And the order whatever the playhead: an eight-second WAV loaded from the
+stick slowed to 200,000 bytes a second, read from the stick and not from the kernel's
+cache; a report moving the playhead to page 70; when page 70 is resident every page before
+it is; at the stick's own rate again, every column of the overview finishes and the last
+page is resident. The detail rows of the same case: page 70's row (650) is inside the window from row 0, which stays; at the track's
 end every row of it is made, each the largest sample of the file's frames in its hundredth
 of a second, and those past row 800 silent; a report at row 790 moves the window to start
 at row 278, and back at the start moves it back, each time every row made at once from the
@@ -411,15 +417,16 @@ resident pages (the move to all made within 17.3 ms of the report, a tick of 20 
 included, the host's load at 22; one run). Broken on purpose (the rows not made again after
 a move), the case failed with 746 of 1,024 rows made. And a read that
 fails: the runner's stick made to fail the reads of the disk that hold the sector where
-page 70's bytes begin (found by the kernel's FIBMAP and the partition's start), and the
-playhead moved there. With enough failed reads for one of the loader's reads to fail (one
-read of a page through the kernel's cache is about seven of the disk's: its read ahead,
-then the page's read and the five times the disk driver asks an aborted command again),
-the page is asked again, the lane stays ready and every page is the file's; with more
-than its tries can outlast, the lane says `gone` and what was resident still reads, the
-drive itself still present. A read the kernel cuts short part of the way is asked on by
-`Files`, and is not a failure. Broken on purpose (a page's read begun one frame late; the
-loader ignoring every report; one try a page), each case failed.
+page 70's bytes begin (found by the kernel's FIBMAP and the partition's start). With
+enough failed reads for one of the loader's reads to fail and not two (18, the middle of
+the 14 to 24 that made one on the emulator: a read of 256 KiB that meets the sector comes
+back short, is asked on by `Files`, and the kernel reads ahead and asks the page's read
+again five times), the read is asked again, the lane stays ready and every page is the
+file's; with more than its tries can outlast (64), what arrived is made into pages, the
+lane says `gone` and what was resident still reads, the drive itself still present. A
+file bigger than the load window (32 s, 5.6 MB) is read through it: every page's first and
+last frame is the file's at its place. Broken on purpose on the stage (one try a read; the
+window's start set a frame off), each case failed.
 
 Machine, `tests/machine/drive/play_test.zig`: the disk thread and a deck's thread joined as
 the program's start joins them (the deck's report where the disk thread reads it, one
@@ -441,9 +448,7 @@ ends with status 0.
 System, `tests/system/os/sys_test.zig`: memory of the program's own is zeros until
 written, holds what is written, and a size no address space holds is refused.
 
-`files/Window.zig`: a read answered from what is held, and one that is not, with which
-bytes; a read at the file's end short and past it nothing; a header that wants more than
-the window holds. `codec/wav.zig`: a plain file at each depth; chunks before the audio and
+`codec/wav.zig`: a plain file at each depth; chunks before the audio and
 an odd one's padding; the extensible form, and its floating-point sub-format refused; each
 thing not taken by name and as a shared refusal; frames out of bytes at each depth and
 past what the bytes hold. `waveform/overview.zig`: pages in order; out of order; a column
@@ -487,9 +492,9 @@ closed, and with it closed the mount point is unmounted.
 
 | Gap |
 |---|
-| Only a WAV loads, and only as the first file of a drive's root that the loader takes: no AIFF, no FLAC, no browser's choice, no points, no grid |
-| The order pages are made in is the simplest: from the playhead on, then from the track's start. The plan's windows at a track's points and its write rule are not built, and nothing is kept nearest behind the playhead for a deck played backwards |
-| A track longer than its lane's share of the arena (about 17 minutes) is loaded by letting pages far behind the playhead go: written, and never run by a test |
+| Only a WAV loads, and only as the first file of a drive's root that the loader takes: AIFF, FLAC and MP3 are next (Colin: "All four now"); no browser's choice, no points, no grid |
+| A track is made whole from its start, whatever the playhead: a jump far into a track still loading plays silence until the pages there are made. A track longer than its lane's share (about 17 minutes) is refused (Colin, 2026-11-23: "Whole track in cache for now"; streaming the arena is decided later from the unit's measurements) |
+| A header with more before its audio than the load window holds (a large picture in its metadata) is refused `incomplete` |
 | A deck's playhead is followed only once the program sets `Shared.report`; the machine case publishes the report itself |
 | A cancel's effect on a read the stick holds up is the plan's V2, unknown: a read given up for its deadline may not come back until the stick answers |
 | A read that fails on the emulator is an aborted command, which the kernel asks again five times; a stick's own failures may be another error, asked again or not, and are not shown |

@@ -6,7 +6,6 @@
 //!   arena   the pool: its tables, a page's life, the disk thread's calls, a deck's read of a page
 //!   sample  the format of a page: 24-bit frames in, `f32` out
 //!   read    what a deck reads: a run of a lane's frames across pages, and what was not resident
-//!   convert which of a file's frames a page needs, and the page made from them: stored, or converted from another rate
 //!   life    a track's whole life in the arena, as one test
 const std = @import("std");
 const board = @import("board");
@@ -15,7 +14,6 @@ const config = @import("../config.zig");
 pub const arena = @import("arena.zig");
 pub const sample = @import("sample.zig");
 pub const read = @import("read.zig");
-pub const convert = @import("convert.zig");
 
 pub const Arena = arena.Arena;
 pub const Shape = arena.Shape;
@@ -38,7 +36,6 @@ test {
     _ = arena;
     _ = sample;
     _ = read;
-    _ = convert;
     _ = @import("life.zig");
 }
 

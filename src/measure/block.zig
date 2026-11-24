@@ -1,7 +1,7 @@
 //! The block's readings: `engine.block.make` at each step that matters, with one stem and
 //! with eight, every block timed alone; the stack one call uses; the clock's own cost; and
-//! a page of the arena converted from 48,000 Hz, which is the same kernel on the disk
-//! thread.
+//! a page converted from 48,000 Hz by the disk thread's converter (`deck.disk.convert`),
+//! which is the same kernel.
 //!
 //! The audio is noise this program makes and places in an arena of its own: the deck's
 //! pages and its longest track, eight lanes for eight stems, and only as many pages as the
@@ -220,9 +220,9 @@ fn conversion(pages: u32) void {
     var clipped: u64 = 0;
     for (0..pages) |index| {
         const track_page: u32 = @intCast(10 + index % 1000);
-        const named = arena.convert.needs(Cache, track_page, file_rate, file_frames);
+        const named = deck.disk.convert.needs(Cache, track_page, file_rate, file_frames);
         const before = os.sys.monotonicNs();
-        const made = arena.convert.make(Cache, &made_page, file[0..named.count], track_page, file_rate, file_frames);
+        const made = deck.disk.convert.make(Cache, &made_page, file[0..named.count], track_page, file_rate, file_frames);
         const taken = os.sys.monotonicNs() - before;
         sum += taken;
         worst = @max(worst, taken);

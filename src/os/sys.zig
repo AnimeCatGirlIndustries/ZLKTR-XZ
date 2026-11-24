@@ -115,6 +115,14 @@ pub fn taken(fd: i32) u64 {
     return if (failed(rc)) 0 else count;
 }
 
+/// The pages of memory of the program's own given back to the kernel: from then they read
+/// as zeros, and a page is had again when it is next written. `memory` starts and ends at
+/// a page's edge. What the kernel says is not the caller's to act on: a range it refuses
+/// is still the program's, which is no fault of it.
+pub fn forgetPages(memory: []u8) void {
+    _ = linux.madvise(memory.ptr, memory.len, linux.MADV.DONTNEED);
+}
+
 /// Memory of the program's own, `size` bytes of zeros, not yet any page of it: a page is
 /// had when it is first written. Null when the kernel refuses. It is the program's to its
 /// end, which gives it back: nothing here unmaps, since what is asked for is asked once.

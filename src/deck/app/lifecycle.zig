@@ -120,6 +120,12 @@ pub fn run() Exit {
         return .internal;
     };
     tracks.init(pages);
+    // the load region, a window of a file's bytes: mapped the same way, its pages had while
+    // a track loads and given back when it is whole
+    const region = os.sys.mapAnonymous(config.load.window_bytes) orelse {
+        log.err("the load region's {d} MiB cannot be mapped", .{config.load.window_bytes / (1024 * 1024)});
+        return .internal;
+    };
 
     // the disk thread: the first of the program's threads, and the last to be stopped. It
     // reads each deck's playhead where the deck's thread publishes its report
@@ -129,7 +135,7 @@ pub fn run() Exit {
     };
     defer shared.deinit();
     for (&shared.report, &decks_shared) |*report, *of_deck| report.* = &of_deck.report;
-    disk.init(&shared, &tracks);
+    disk.init(&shared, &tracks, region);
     disk.start() catch |e| {
         log.err("the disk thread cannot be started ({t})", .{e});
         return .event_ring;

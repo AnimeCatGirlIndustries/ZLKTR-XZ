@@ -75,7 +75,7 @@ const nodes = disk_io.nodes;
 const nodes_dir = "/dev";
 
 /// The ring's own requests: every other word on it is a file's op (`files.files.mark`).
-const Tag = enum(u64) { events = 1, wake = 2, helper = 3, tick = 4 };
+const Tag = enum(u64) { events = 1, wake = 2, helper = 3, tick = 4, now = 5 };
 
 /// What is queued at once: the ops in flight and their givings up, and the four above. A
 /// ring's size is a power of two.
@@ -106,6 +106,8 @@ const Check = struct {
 shared: *Shared,
 /// The arena, placed by the program: this thread is its one writer.
 tracks: *arena.Deck,
+/// The load region, mapped by the program: a file's bytes, one load at a time.
+region: []u8,
 loader: Loader = undefined,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.disk.stack_bytes }),
 mounter: Mounter = undefined,
@@ -127,9 +129,10 @@ passed_over: u32 = 0,
 said: [sockets]std.meta.Tag(volume.State) = @splat(.absent),
 
 /// Make the thread's value, in place: `tracks` is the arena, placed by the program and
-/// this thread's alone to write. Nothing runs until `start`.
-pub fn init(self: *Disk, shared: *Shared, tracks: *arena.Deck) void {
-    self.* = .{ .shared = shared, .tracks = tracks };
+/// this thread's alone to write; `region` the load region (`config.load.region_bytes`),
+/// mapped by the program. Nothing runs until `start`.
+pub fn init(self: *Disk, shared: *Shared, tracks: *arena.Deck, region: []u8) void {
+    self.* = .{ .shared = shared, .tracks = tracks, .region = region };
 }
 
 pub fn start(self: *Disk) std.Thread.SpawnError!void {
@@ -169,7 +172,7 @@ fn run(self: *Disk, thread: *Thread) !void {
     defer self.mounter.stop();
     // what a program before this one left mounted is taken away before anything is mounted
     _ = self.mounter.ask(.sweep);
-    self.loader.init(self.tracks, &all, &self.mounter, &self.drives, &self.shared.lane, &self.shared.overview, &self.shared.detail);
+    self.loader.init(self.tracks, &all, &self.mounter, &self.drives, &self.shared.lane, &self.shared.overview, &self.shared.detail, self.region);
 
     for (std.enums.values(Socket)) |socket| self.shared.drive[@backingInt(socket)].publish(&self.drives[@backingInt(socket)].state);
     // every block device there is, said again: a stick already in is met as one plugged now
@@ -177,8 +180,9 @@ fn run(self: *Disk, thread: *Thread) !void {
     thread.inPlace();
     log.info("started", .{});
 
-    var armed: struct { events: bool = false, wake: bool = false, helper: bool = false, tick: bool = false } = .{};
+    var armed: struct { events: bool = false, wake: bool = false, helper: bool = false, tick: bool = false, now: bool = false } = .{};
     const tick: linux.kernel_timespec = .{ .sec = 0, .nsec = config.disk.tick_ms * std.time.ns_per_ms };
+    const at_once: linux.kernel_timespec = .{ .sec = 0, .nsec = 0 };
     var stop_by: ?u64 = null;
     while (true) {
         // the stop: each drive is let go, once
@@ -210,9 +214,15 @@ fn run(self: *Disk, thread: *Thread) !void {
         // with something owed that no completion will bring, an op in flight whose deadline
         // nothing else marks, or a track in hand whose deck's playhead moves without a
         // word, looked at again shortly
-        if (!armed.tick and (stop_by != null or self.owes() or all.soonest() != null or self.loader.active())) {
+        if (!armed.tick and (stop_by != null or self.owes() or all.soonest() != null or self.loader.holding())) {
             _ = try io.timeout(@backingInt(Tag.tick), &tick, 0, 0);
             armed.tick = true;
+        }
+        // with a page that could be made now, the wait is no wait: the ring is looked at
+        // and the next turn makes it
+        if (!armed.now and self.loader.busy()) {
+            _ = try io.timeout(@backingInt(Tag.now), &at_once, 0, 0);
+            armed.now = true;
         }
 
         var cqes: [ring_entries]linux.io_uring_cqe = undefined;
@@ -237,6 +247,7 @@ fn run(self: *Disk, thread: *Thread) !void {
                     while (self.mounter.answer()) |answer| try self.answered(&all, answer);
                 },
                 .tick => armed.tick = false,
+                .now => armed.now = false,
             },
         };
     }
