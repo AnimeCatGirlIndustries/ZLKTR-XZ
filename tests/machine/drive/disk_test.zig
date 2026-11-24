@@ -133,3 +133,37 @@ test "settings a hand changed are kept on the stick: deck.conf written whole in 
     _ = try awaitState(&running.shared, .usb_1, .absent);
     far.stickClean(.usb_1);
 }
+
+test "settings changed just before the stop are written at the stop, the wait not waited for; started again, the stick holds them" {
+    var held: deck.core.rt.Published(Preferences) = .{};
+    held.publish(&.{});
+    var running: Running = undefined;
+    try running.beginWith(null, &held);
+    far.stickPlug(.usb_1);
+    _ = try awaitState(&running.shared, .usb_1, .present);
+
+    // a hand's change, and the program stopped straight after it
+    var changed: Preferences = .{};
+    changed.deck[0].start_ms = 1200;
+    held.publish(&changed);
+    os.sys.signal(running.shared.wake);
+    const at = os.sys.monotonicNs();
+    running.end();
+    try testing.expect(os.sys.monotonicNs() - at < wait_ms * std.time.ns_per_ms);
+    try testing.expect(!mountedAt("/run/stick/1"));
+
+    // the stick still in: met at the next start, its file read as the program's own
+    try running.begin();
+    defer running.end();
+    _ = try awaitState(&running.shared, .usb_1, .present);
+    var buf: [256]u8 = undefined;
+    const text = switch (os.sys.readFile("/run/stick/1/deck.conf", &buf)) {
+        .whole => |whole| whole,
+        else => return error.TestUnexpectedResult,
+    };
+    try testing.expectEqualStrings("deck1.vinyl.start_ms = 1200\n", text);
+
+    far.stickPull(.usb_1);
+    _ = try awaitState(&running.shared, .usb_1, .absent);
+    far.stickClean(.usb_1);
+}

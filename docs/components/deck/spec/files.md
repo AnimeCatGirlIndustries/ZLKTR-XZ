@@ -181,7 +181,7 @@ controls thread's requests, and loads a track into a lane (The loader, below).
 | It is woken | takes every request there is and hands each to the loader |
 | Each turn | reads each deck's playhead from what the deck publishes, and has the loader do what each lane does next; reads the settings the controls thread holds when their generation moved, and asks the next op of their write when one is owed ([The settings kept on a drive](#the-settings-kept-on-a-drive)) |
 | A drive's state is another | publishes it in `Shared.drive[socket]`, and says so in the log |
-| It is asked to stop | tells each drive `stop`, goes on turning until each has come to rest or `config.disk.stop_within_ms` has passed, stops the helper, and ends as one asked to |
+| It is asked to stop | writes the settings that are owed at once (below), waiting for that write at most `config.preferences.at_stop_within_ms` (the stop less an unmount's time); then tells each drive `stop`, goes on turning until each has come to rest or `config.disk.stop_within_ms` has passed, stops the helper, and ends as one asked to |
 | Its ring, its socket or the helper cannot be made, or its wait fails | logs why and ends by itself; the program's start then ends with status 7 |
 
 What another thread reaches is `Disk.Shared`, placed once by the program:
@@ -219,6 +219,7 @@ they do not a line a deck (`deck2.vinyl.brake_ms = 700`). A file of the defaults
 | The write | `disk/whole.zig`, core's rule (a part file, synced and closed; renamed to its staged name, the directory synced; renamed over the file, the directory synced), an op at a time through `Files`, each with `config.preferences.op_within_ms`. Said in the log: kept, with its bytes, or why not |
 | It fails | its files are let go; not tried again on that drive until the next change |
 | The drive kept on is let go | what a drive holds is not known: owed settings go to the next present drive, at once |
+| The program stops | what is owed is written at once, neither its wait nor a load waited for (Colin, 2026-11-24: "Yes, write at stop"); a write not done within `config.preferences.at_stop_within_ms` is cut short by the drives' letting go, which leaves the file as it was |
 
 ### What a lane says, and what the thread is asked
 
@@ -446,7 +447,9 @@ ended as one asked to; two sticks, one a socket, each its own drive, and pulling
 leaves the other present. And the settings: with the controls thread's first value published
 and a stick present, a change (deck 2's brake 700 ms, deck 1 locked) leaves no `deck.conf` a
 second before the wait ends, and then the file is `deck2.vinyl.brake_ms = 700` and
-`deck1.vinyl.locked = on`, with no part or staged name left; the stick pulled, its volume clean.
+`deck1.vinyl.locked = on`, with no part or staged name left; the stick pulled, its volume clean. And
+a change published just before the thread is stopped is on the stick when the thread is started
+again, the stop having taken less than the wait.
 
 Machine, `tests/machine/drive/load_test.zig`, the disk thread started the same way with
 the arena, and asked as the controls thread asks. With no stick a load is refused
@@ -604,5 +607,4 @@ closed, and with it closed the mount point is unmounted.
 | No number here is measured on the unit |
 | The settings are written and not yet read back: no drive's `deck.conf` is applied at the start, and what reads it will first remove a part file and give a staged file the file's name (core's rule) |
 | The program does not yet set `Shared.preferences`: the controls thread's publishing comes with its change that takes `Preferences`. Until then nothing is written |
-| A change made in the last 5 s before the program stops is not written |
 | A pull at each step of the write is not shown on the emulator: the pure tests show a failing op lets the write's files go, and the stick's case one write whole |

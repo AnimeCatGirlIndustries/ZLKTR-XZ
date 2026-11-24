@@ -191,15 +191,24 @@ fn run(self: *Disk, thread: *Thread) !void {
     const tick: linux.kernel_timespec = .{ .sec = 0, .nsec = config.disk.tick_ms * std.time.ns_per_ms };
     const at_once: linux.kernel_timespec = .{ .sec = 0, .nsec = 0 };
     var stop_by: ?u64 = null;
+    var write_by: u64 = 0;
+    var let_go = false;
     while (true) {
-        // the stop: each drive is let go, once
+        // the stop: the settings that are owed written first, then each drive let go, once
         if (thread.stopAsked() and stop_by == null) {
-            stop_by = os.sys.monotonicNs() + config.disk.stop_within_ms * std.time.ns_per_ms;
-            for (std.enums.values(Socket)) |socket| try self.apply(&all, socket, self.drives[@backingInt(socket)].on(.stop));
+            const now = os.sys.monotonicNs();
+            stop_by = now + config.disk.stop_within_ms * std.time.ns_per_ms;
+            write_by = now + config.preferences.at_stop_within_ms * std.time.ns_per_ms;
+            self.keeper.stop();
         }
         try self.turn(&all);
         if (stop_by) |by| {
-            if (self.settled()) break;
+            if (!let_go and (self.keeper.writing == null or os.sys.monotonicNs() >= write_by)) {
+                if (self.keeper.writing != null) log.err("the settings were not written within {d} ms of the stop: the drives are let go without them", .{config.preferences.at_stop_within_ms});
+                for (std.enums.values(Socket)) |socket| try self.apply(&all, socket, self.drives[@backingInt(socket)].on(.stop));
+                let_go = true;
+            }
+            if (let_go and self.settled()) break;
             if (os.sys.monotonicNs() >= by) {
                 log.err("its drives were not let go within {d} ms: stopping without them", .{config.disk.stop_within_ms});
                 break;

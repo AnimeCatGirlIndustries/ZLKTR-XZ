@@ -428,4 +428,13 @@ pub const preferences = struct {
     /// An op's deadline in a write: a drive read's, which is over the longest a stick was
     /// seen to stall after a write.
     pub const op_within_ms = load.read_within_ms;
+
+    /// How long the stop waits for a write of what is owed before its drives are let go
+    /// without it: the thread's stop less what an unmount may take, so the drives are still
+    /// let go within the stop. A write cut short leaves the file as it was.
+    pub const at_stop_within_ms = disk.stop_within_ms - disk.unmount_within_ms;
+
+    comptime {
+        if (at_stop_within_ms <= 0) @compileError("the stop leaves no time for the settings' write");
+    }
 };
