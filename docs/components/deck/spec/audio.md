@@ -110,8 +110,9 @@ frames judges a tone only as far as its first broken cycle (the test runner does
 `words.make`, `write` and `status` are a deck's hot path: one pass over 128 frames, one
 write and one request, no allocation, nothing shared, and no call that waits. `open` and
 `prepare` may wait on the card and are never in a turn that is to be short. What any of it
-costs on the unit is **not measured**; xzii's conversion, which did less, took 25 us a
-block there.
+costs on the unit alone is **not measured**: a whole turn of the deck's thread is, a mean of
+89 to 320 us on the unit ([the deck's thread](deck-thread.md#limits-and-budgets));
+xzii's conversion, which did less, took 25 us a block there.
 
 The records' sizes and the requests' numbers are asserted at compile time for the machine
 being built for: 604, 104 and 128 bytes on the deck for the three records.
@@ -169,6 +170,6 @@ on another core: the unit's ten minutes (the plan's DM3) decide the number.
 | Gap | |
 |---|---|
 | Nothing in the program opens a device | the plan's DS5 |
-| Never run on the unit: the plain write, the stamps' clock by the stream's record, two periods | the plan's DS9, DM3 |
+| On the unit: a block by a plain write and two periods ran 160,000 turns a deck at four tempos with no underrun and no suspension, the deck program held (`measure 20000`, 2026-11-23, [the deck's thread](deck-thread.md#limits-and-budgets)); the stamps' clock by the stream's record is read by nothing there yet, and the ten minutes with the whole program are the plan's DM3 |  |
 | An open that fails does not say whether the device was missing or held | `os.sys.open` gives no error; told apart when something needs to |
-| What a block's conversion, write and status cost on the unit | the plan's DM1, DM4 |
+| Each call's own cost (the conversion, the write, the status) on the unit: a whole turn is measured, the parts are not | the plan's DM4 |
