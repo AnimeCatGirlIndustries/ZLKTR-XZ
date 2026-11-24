@@ -288,7 +288,11 @@ fn awaitJog(running: *Running, count: u16, as: ?engine.command.Meaning) !void {
     return error.TestUnexpectedResult;
 }
 
-/// A reply of the power controller sent and read by the thread.
+/// A reply of the power controller sent and read by the thread. The frame must differ from
+/// the one standing at the far end, which an earlier case may have left there: the driver
+/// hands over a polled link's reply when it changes, and once after an open, so a frame
+/// the same as the one standing is read or not by whether the thread's open came after
+/// it, and the wait below meets that race (one whole run in three, 2026-11-24).
 fn powerRead(running: *Running, frame: []const u8) !void {
     const before = try repliesOf(running, .power);
     far.reply(.power, frame);
@@ -359,8 +363,9 @@ test "the left deck's knob turned at the power controller's far end shows its ov
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
-    // the knob as it stands, then turned: the overlay up
-    try powerRead(&running, &knobReply(0));
+    // the knob at 1, and turned to 512: the overlay up. Neither is the all-zero frame the jog's
+    // case leaves standing (`powerRead`)
+    try powerRead(&running, &knobReply(1));
     try powerRead(&running, &knobReply(512));
     const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     while ((try running.said()).brakes[0].overlay.adjusted_ns == 0) {
@@ -374,23 +379,20 @@ test "the left deck's knob turned at the power controller's far end shows its ov
     const cy = lock.y + @as(i32, lock.h / 2);
     const raw = rawOf(cx, cy);
     try testing.expectEqual(deck.links.touch.Point{ .x = cx, .y = cy }, deck.links.touch.calibrate(raw[0], raw[1]));
-    // A touch put down on it while the panel is whole, a few times at most: the emulator's
-    // controller may give a first report with one axis of the touch before (seen in the
-    // touch's own case), which puts the touch down off the target
-    var tries: u32 = 0;
-    while (tries < 3) : (tries += 1) {
-        const said = try running.said();
-        try testing.expect(!said.brakes[0].locked);
-        // the panel whole: turned again if it is near hiding, then a pop's time and a little
-        const times = said.brakes[0].overlay;
-        if (os.sys.monotonicNs() + 1_000 * std.time.ns_per_ms > times.adjusted_ns + targets.hide_ns) try powerRead(&running, &knobReply(512 + @as(u16, @intCast(tries)) + 1));
-        far.sleepMs(deck.config.control.overlay_pop_ms + 50);
-        far.touch(raw[0], raw[1], 300);
-        const press_until = os.sys.monotonicNs() + 2 * std.time.ns_per_s;
-        while (os.sys.monotonicNs() < press_until and !(try running.said()).brakes[0].locked) far.sleepMs(5);
-        far.touchUp();
-        if ((try running.said()).brakes[0].locked) break;
-    } else {
+    // The panel whole when the finger goes down: a pop's time after the last turn, well
+    // before it hides. A machine slowed past that by its host is turned once more first
+    var times = (try running.said()).brakes[0].overlay;
+    if (os.sys.monotonicNs() + 500 * std.time.ns_per_ms > times.adjusted_ns + targets.hide_ns) {
+        try powerRead(&running, &knobReply(513));
+        while ((try running.said()).brakes[0].overlay.adjusted_ns == times.adjusted_ns) far.sleepMs(2);
+        times = (try running.said()).brakes[0].overlay;
+    }
+    while (os.sys.monotonicNs() < times.adjusted_ns + targets.pop_ns) far.sleepMs(2);
+    far.touch(raw[0], raw[1], 300);
+    const press_until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < press_until and !(try running.said()).brakes[0].locked) far.sleepMs(5);
+    far.touchUp();
+    if (!(try running.said()).brakes[0].locked) {
         std.debug.print("a touch at the left deck's lock did not lock it\n", .{});
         return error.TestUnexpectedResult;
     }
