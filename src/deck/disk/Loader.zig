@@ -57,6 +57,27 @@ const source_most = 9 * 1024;
 /// so the frames a page needs are there with what the last frame decoded held past them.
 const decoded_most = source_most + codec.flac.max_block;
 
+/// Where a lane's track is read from: a socket's drive, or the peer (Colin, 2026-11-23: LOAD
+/// takes a peer's first loadable file).
+pub const Source = union(enum) {
+    drive: Socket,
+    peer,
+
+    pub fn volume(self: Source) files.Volume {
+        return switch (self) {
+            .drive => |socket| io.volumeOf(socket),
+            .peer => io.peer,
+        };
+    }
+
+    pub fn eql(a: Source, b: Source) bool {
+        return switch (a) {
+            .drive => |s| b == .drive and b.drive == s,
+            .peer => b == .peer,
+        };
+    }
+};
+
 const Lane = struct {
     state: enum {
         /// Nothing loaded, nothing asked.
@@ -80,7 +101,10 @@ const Lane = struct {
     epoch: u16 = 0,
     /// The asker's number for the load.
     request: u32 = 0,
-    socket: Socket = .usb_1,
+    source: Source = .{ .drive = .usb_1 },
+    /// A peer's library the file is found in: its uid as its directory names it.
+    library: [16]u8 = undefined,
+    library_len: u8 = 0,
     /// The file tried: its name in the drive's root.
     path: [files.op.name_bytes:0]u8 = undefined,
     path_len: u16 = 0,
@@ -136,6 +160,8 @@ const Load = struct {
     next_page: u32 = 0,
     /// Samples a conversion made beyond full scale and held to it.
     clipped: u32 = 0,
+    /// A peer's directory open while it is listed.
+    listing: ?files.File = null,
 };
 
 arena: *Arena,
@@ -154,6 +180,12 @@ lane: [lanes]Lane = @splat(.{}),
 active: ?Load = null,
 queue: [lanes]u8 = undefined,
 queued: u8 = 0,
+/// Whether the peer's files may be read: the disk thread says.
+peer_present: bool = false,
+/// A peer's directory as read, to find a file in.
+listing: [config.load.listing_bytes]u8 = undefined,
+/// The directory being listed, while its open is in flight.
+listing_path: [32:0]u8 = undefined,
 /// Which lane's finding of a name each socket's helper call is for, and under which
 /// count of that lane's: an answer for a load since let go is not the next load's.
 finding: [sockets]?struct { lane: u8, epoch: u16 } = @splat(null),
@@ -190,7 +222,7 @@ pub fn holding(self: *const Loader) bool {
 /// Whether a load is reading a socket's drive now: a write to it waits.
 pub fn reading(self: *const Loader, socket: Socket) bool {
     const load = self.active orelse return false;
-    return self.lane[load.lane].socket == socket and !load.read_end;
+    return self.lane[load.lane].source.eql(.{ .drive = socket }) and !load.read_end;
 }
 
 /// Whether a page could be made now: the thread then turns again at once, not on a tick.
@@ -263,10 +295,10 @@ fn endLoad(self: *Loader) void {
 
 /// A drive is leaving: what was loaded from it is gone, and a load from it is refused or
 /// goes on with the bytes that arrived.
-pub fn left(self: *Loader, socket: Socket) void {
+pub fn left(self: *Loader, source: Source) void {
     if (self.active) |*load| {
         const lane = &self.lane[load.lane];
-        if (lane.socket == socket) switch (lane.state) {
+        if (lane.source.eql(source)) switch (lane.state) {
             .finding, .opening, .reading => {
                 const asked = lane.request;
                 const l = load.lane;
@@ -285,7 +317,7 @@ pub fn left(self: *Loader, socket: Socket) void {
         };
     }
     for (&self.lane, 0..) |*lane, i| {
-        if (lane.socket != socket) continue;
+        if (!lane.source.eql(source)) continue;
         const holds_region = if (self.active) |load| load.lane == i else false;
         if (holds_region) continue;
         if (lane.state == .ready) {
@@ -303,11 +335,55 @@ pub fn found(self: *Loader, socket: Socket, len: u16) void {
     const l = asked.lane;
     const lane = &self.lane[l];
     // the lane moved on while the helper looked: a load since asked asks again on its turn
-    if (lane.epoch != asked.epoch or lane.state != .finding or lane.socket != socket) return;
+    if (lane.epoch != asked.epoch or lane.state != .finding or !lane.source.eql(.{ .drive = socket })) return;
     if (len == 0) return self.refuse(l, lane.last);
     @memcpy(lane.path[0..len], self.mounter.names[s].found[0..len]);
     lane.path[len] = 0;
     lane.path_len = len;
+    lane.tried += 1;
+    lane.state = .opening;
+}
+
+/// The peer's files may be read now, or may not: the disk thread says. Going, what was
+/// loaded from it is gone as a pulled drive's is.
+pub fn peerPresent(self: *Loader, present: bool) void {
+    self.peer_present = present;
+    if (!present) self.left(.peer);
+}
+
+/// A peer's directory read: the first of its entries the lane is after. In `lib/`, the first
+/// library, by its directory's name; in a library's `audio/`, the first file after the one
+/// last tried, in the order of the names' bytes, as a drive's root is taken.
+fn listed(self: *Loader, l: u8, entries: []const u8) void {
+    const lane = &self.lane[l];
+    const in_lib = lane.library_len == 0;
+    // the name last tried: what the next is after
+    const after: []const u8 = if (in_lib) "" else after: {
+        const tried = lane.path[0..lane.path_len];
+        break :after if (std.mem.lastIndexOfScalar(u8, tried, '/')) |slash| tried[slash + 1 ..] else "";
+    };
+    var best: ?[]const u8 = null;
+    var at: usize = 0;
+    while (at < entries.len) {
+        const entry = core.ninep.codec.decodeStat(entries[at..]) catch break;
+        at += entry.len;
+        const name = entry.stat.name;
+        const directory = entry.stat.qid.type & core.ninep.protocol.qid_type.dir != 0;
+        if (in_lib != directory or name.len == 0) continue;
+        if (!in_lib and std.mem.order(u8, name, after) != .gt) continue;
+        if (in_lib and name.len > lane.library.len) continue;
+        if (best == null or std.mem.order(u8, name, best.?) == .lt) best = name;
+    }
+    const name = best orelse return self.refuse(l, lane.last);
+    if (in_lib) {
+        @memcpy(lane.library[0..name.len], name);
+        lane.library_len = @intCast(name.len);
+        // the library's audio is listed next, at the lane's next turn
+        return;
+    }
+    const path = std.fmt.bufPrint(&lane.path, "lib/{s}/audio/{s}", .{ lane.library[0..lane.library_len], name }) catch return self.refuse(l, lane.last);
+    lane.path[path.len] = 0;
+    lane.path_len = @intCast(path.len);
     lane.tried += 1;
     lane.state = .opening;
 }
@@ -352,6 +428,22 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
             },
             .failed => |fault| self.readFailed(l, fault),
             .opened, .wrote, .ok => self.readFailed(l, .refused),
+        },
+        .list_open => switch (result) {
+            .opened => |opened| {
+                load.listing = opened.file;
+                self.ask(l, .list_read, .{ .read = .{ .file = opened.file, .offset = 0, .into = &self.listing } }) catch return self.refuse(l, .read_failed);
+            },
+            // no library, or none with audio: nothing on the peer is loaded
+            else => self.refuse(l, lane.last),
+        },
+        .list_read => {
+            if (load.listing) |file| self.close(file);
+            load.listing = null;
+            switch (result) {
+                .read => |n| self.listed(l, self.listing[0..n]),
+                else => self.refuse(l, .read_failed),
+            }
         },
     }
 }
@@ -724,14 +816,22 @@ pub fn turn(self: *Loader) !void {
     const l = load.lane;
     const lane = &self.lane[l];
     switch (lane.state) {
-        .finding => {
-            const s = @backingInt(lane.socket);
-            if (self.finding[s] != null) return;
-            self.mounter.names[s].setAfter(lane.path[0..lane.path_len]);
-            if (self.mounter.ask(.{ .first = lane.socket })) self.finding[s] = .{ .lane = l, .epoch = lane.epoch };
+        .finding => switch (lane.source) {
+            .drive => |socket| {
+                const s = @backingInt(socket);
+                if (self.finding[s] != null) return;
+                self.mounter.names[s].setAfter(lane.path[0..lane.path_len]);
+                if (self.mounter.ask(.{ .first = socket })) self.finding[s] = .{ .lane = l, .epoch = lane.epoch };
+            },
+            // a peer's directory is listed through `files`: its library's first, then its audio
+            .peer => if (!load.flying and load.listing == null) {
+                // the path is kept in the loader's value: a request borrows it until its result
+                const path = if (lane.library_len == 0) "lib" else std.fmt.bufPrintSentinel(&self.listing_path, "lib/{s}/audio", .{lane.library[0..lane.library_len]}, 0) catch unreachable;
+                try self.ask(l, .list_open, .{ .open = .{ .volume = io.peer, .path = path, .access = .directory } });
+            },
         },
         .opening => if (!load.flying) {
-            try self.ask(l, .open, .{ .open = .{ .volume = io.volumeOf(lane.socket), .path = lane.path[0..lane.path_len :0], .access = .read } });
+            try self.ask(l, .open, .{ .open = .{ .volume = lane.source.volume(), .path = lane.path[0..lane.path_len :0], .access = .read } });
         },
         .reading, .filling, .ready => {
             if (!load.flying and !load.read_end) if (load.file) |file| {
@@ -769,21 +869,23 @@ fn room(self: *Loader, load: *Load) usize {
     return self.region.len - @as(usize, @intCast(load.arrived - load.base));
 }
 
-/// The first waiting lane takes the region, on USB 1's drive if it is present, else USB 2's.
+/// The first waiting lane takes the region, on USB 1's drive if it is present, else USB 2's,
+/// else the peer's files when they may be read.
 fn begin(self: *Loader) void {
     while (self.queued != 0) {
         const l = self.queue[0];
         std.mem.copyForwards(u8, self.queue[0 .. self.queued - 1], self.queue[1..self.queued]);
         self.queued -= 1;
         const lane = &self.lane[l];
-        lane.socket = for (std.enums.values(Socket)) |socket| {
-            if (self.drives[@backingInt(socket)].state == .present) break socket;
-        } else {
+        lane.source = for (std.enums.values(Socket)) |socket| {
+            if (self.drives[@backingInt(socket)].state == .present) break .{ .drive = socket };
+        } else if (self.peer_present) .peer else {
             const asked = lane.request;
             lane.state = .empty;
             self.say(l, .{ .refused = .{ .request = asked, .why = .no_stick } });
             continue;
         };
+        lane.library_len = 0;
         self.active = .{ .lane = l };
         lane.state = .finding;
         return;
@@ -832,7 +934,10 @@ fn close(self: *Loader, file: files.File) void {
 
 fn track(self: *const Loader, lane: *const Lane) lane_module.Track {
     _ = self;
-    return .{ .request = lane.request, .loaded = lane.loaded, .frames = lane.frames, .name = .of(lane.path[0..lane.path_len]) };
+    // a peer's file is named by its last name, as a drive's, which is in its root
+    const path = lane.path[0..lane.path_len];
+    const name = if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| path[slash + 1 ..] else path;
+    return .{ .request = lane.request, .loaded = lane.loaded, .frames = lane.frames, .name = .of(name) };
 }
 
 fn say(self: *Loader, l: u8, what: Said) void {

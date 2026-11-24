@@ -253,7 +253,31 @@ thread alone pushes to, the thread's wake after it:
 
 The disk thread loads nothing unasked.
 
+### A peer
+
+Another device's files, read through the same `Files` on the same ring (the peer plan's P5).
+`Files` takes a peer volume (`attachPeer`): a connected socket and a `Link`, the caller's, holding
+one 9P session (`files/peer.zig`: zlktr-core's opening and then its client machine). An open
+of a file or a directory, a read and a close on it are the client's requests; a write, a
+sync, a rename or a removal is refused `read_only`. The socket's sends and receives are on
+the same ring (`pump`, every turn); a peer's results and its news (`opened`, `ended`) are
+taken after the completions that brought them (`take`). A request borrows its path and
+its `into` until its result: the client writes its message when it is sent. An op past its
+deadline ends the session (core's rule); the session's end, for any reason, fails every op
+of the volume `gone` and leaves it absent, as a pull does; its socket is the caller's to
+close once nothing of it is in flight (`quiet`).
+
+The disk thread reads the devices the network thread found (`Disk.Shared.peers`, each with
+the key a pairing kept for it) and, with no peer, connects on its ring to the first
+desktop it holds a key for, its socket non-blocking, then attaches it, resuming with the
+key (`Disk.Shared.ours` is the deck's uid). Its state is published (`Disk.Shared.peer`:
+`none`, `reaching`, `present`, with the desktop's uid and name). One that could not be
+reached, or went, is tried again after `config.net.reconnect_ms`. At the stop it is let
+go with the drives.
+
 ### The loader
+
+A lane's source is a socket's drive or the peer (`Loader.Source`): USB 1's drive if it is present, else USB 2's, else the peer's files when they may be read (Colin, 2026-11-23: LOAD takes a peer's first loadable file). A peer's file is found by listing through `files`: `lib/`, whose first directory by name is the library, then the library's `audio/`, whose first file after the one last tried, in the order of the names' bytes, is opened; one the loader does not take is passed over for the next, as on a drive. The peer going leaves its tracks `gone` and refuses a load under way `no_stick`, as a pulled drive does. A track is named by its file's last name.
 
 `src/deck/disk/Loader.zig`: a lane's load, from the request to a track a deck can play. The
 disk thread's; nothing in it waits. A file is asked of through `Files`; a name of the
@@ -612,7 +636,9 @@ closed, and with it closed the mount point is unmounted.
 | A read in flight when the stick is pulled, and a pull during a write that has reached the stick, are not shown: the case here asks after the pull, and what it had not synced had not reached the stick, whose volume the checker found clean |
 | Whether a cancel frees a kernel worker held by a stick that neither answers nor leaves is not known (the plan's V2) |
 | A directory's entries are not read here: the kernel's ring has no request for it, and it arrives with the helper thread and the listing |
-| Another device's files: the second case, with zlktr-core's 9P client (its branch `ninep-client`) |
+| A peer's directory is read once, its first `config.load.listing_bytes`: a library with more entries than that has the rest unseen |
+| One peer at a time, the first desktop found with a key; a deck is never connected to as a peer |
+| A peer's deadline is a drive's (`config.load.read_within_ms`), unmeasured over a network (the files plan's V7) |
 | No number here is measured on the unit |
 | The program does not yet read `Shared.read`: what a drive says is applied when the controls thread's change reads it and its step applies it |
 | The drive kept on is the first with a file to be looked at, which is the first to be present: with both sticks in at the start, USB 1 is looked at first only if it is mounted first. A drive that comes later is not looked at while another is kept on |

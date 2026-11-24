@@ -33,6 +33,9 @@ pub const Peer = struct {
     port: u16,
     /// When its records run out, on the monotonic clock.
     until_ns: u64,
+    /// The session key the deck kept for it at a pairing, where it is published for the
+    /// disk thread to connect with (the network thread fills it); none here.
+    key: ?[64]u8 = null,
 
     pub const Kind = enum { desktop, deck, other };
 

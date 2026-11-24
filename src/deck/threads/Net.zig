@@ -149,6 +149,8 @@ fn run(self: *Net, thread: *Thread) !void {
         self.host.pairs.settle(now);
         if (self.host.pairs.take()) |view| {
             self.shared.pairing.publish(&view);
+            // a key kept: the devices are published again with it
+            if (view.ended == .paired and view.code == null) self.discovery.changed = true;
             if (view.ended) |why| if (view.code == null) log.info("the pairing code is gone: {t}", .{why});
         }
         self.discover(group, now);
@@ -462,6 +464,7 @@ fn discover(self: *Net, group: i32, now: u64) void {
         var n: usize = 0;
         for (self.discovery.peers) |p| if (p) |held| {
             list[n] = held;
+            list[n].key = self.host.pairs.keyFor(held.uid);
             n += 1;
         };
         _ = self.shared.peers.publish(list[0..n]);

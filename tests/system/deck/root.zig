@@ -6,4 +6,5 @@ test {
     _ = @import("controls_test.zig");
     _ = @import("files_test.zig");
     _ = @import("net_test.zig");
+    _ = @import("peer_test.zig");
 }

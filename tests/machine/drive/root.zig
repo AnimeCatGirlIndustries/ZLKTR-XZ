@@ -7,4 +7,5 @@ test {
     _ = @import("load_test.zig");
     _ = @import("play_test.zig");
     _ = @import("stick_test.zig");
+    _ = @import("peer_test.zig");
 }

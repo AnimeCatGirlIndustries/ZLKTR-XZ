@@ -1,0 +1,345 @@
+//! A track loaded from another device: the disk thread handed a desktop the network thread
+//! found, with the key a pairing gave, connects to it on the loopback, resumes, and LOAD
+//! with no stick in takes the desktop's first loadable file (Colin, 2026-11-23). The far
+//! end is zlktr-core's server machine on a thread of the test's, serving a library whose
+//! files the test makes, as a desktop's `zlktr serve` serves `lib/<library>/audio/`.
+const std = @import("std");
+const os = @import("os");
+const deck = @import("deck");
+const far = @import("far");
+const bench = @import("bench.zig");
+
+const linux = std.os.linux;
+const testing = std.testing;
+const core = deck.core;
+const ninep = core.ninep;
+const p = ninep.protocol;
+const server = ninep.server;
+const Disk = deck.threads.Disk;
+const lane = deck.disk.lane;
+const Arena = deck.arena.Deck;
+const Peer = deck.net.discovery.Peer;
+
+const msize = deck.config.net.msize;
+const port = 5641;
+const ours: core.ids.Uid = .from(0x0123_4567_89AB_CDEF);
+const theirs: core.ids.Uid = .from(0x0FED_CBA9_8765_4321);
+const key: ninep.pairing.Key = @splat(0x6B);
+const library = "aaaabbbbccccdddd";
+
+/// The tone: two seconds at 44,100 Hz, 16 bits, stereo; the left channel a saw that says
+/// where it is, the right its negative.
+const tone_frames = 2 * 44_100;
+var tone: [44 + tone_frames * 4]u8 = undefined;
+
+fn sampleOf(i: usize) i16 {
+    return @intCast(@as(i32, @intCast(i % 20_000)) - 10_000);
+}
+
+/// A WAV of the tone: its RIFF header (a `fmt ` chunk of PCM, 2 channels, 44,100 Hz, 16
+/// bits) and its frames.
+fn makeTone() void {
+    const h = tone[0..44];
+    @memcpy(h[0..4], "RIFF");
+    std.mem.writeInt(u32, h[4..8], @intCast(tone.len - 8), .little);
+    @memcpy(h[8..16], "WAVEfmt ");
+    std.mem.writeInt(u32, h[16..20], 16, .little);
+    std.mem.writeInt(u16, h[20..22], 1, .little);
+    std.mem.writeInt(u16, h[22..24], 2, .little);
+    std.mem.writeInt(u32, h[24..28], 44_100, .little);
+    std.mem.writeInt(u32, h[28..32], 44_100 * 4, .little);
+    std.mem.writeInt(u16, h[32..34], 4, .little);
+    std.mem.writeInt(u16, h[34..36], 16, .little);
+    @memcpy(h[36..40], "data");
+    std.mem.writeInt(u32, h[40..44], tone_frames * 4, .little);
+    for (0..tone_frames) |i| {
+        std.mem.writeInt(i16, tone[44 + i * 4 ..][0..2], sampleOf(i), .little);
+        std.mem.writeInt(i16, tone[44 + i * 4 + 2 ..][0..2], -sampleOf(i), .little);
+    }
+}
+
+/// The far end's tree: `lib/`, the library's directory, its `audio/`, and in it a text file
+/// whose name comes first and the tone.
+const Far = struct {
+    pub const Node = u8;
+    const root: Node = 0;
+    const lib: Node = 1;
+    const lib_dir: Node = 2;
+    const audio: Node = 3;
+    const notes: Node = 4;
+    const wav: Node = 5;
+    const notes_text = "not a wave file";
+
+    fn isDir(node: Node) bool {
+        return node <= audio;
+    }
+
+    fn nameOf(node: Node) []const u8 {
+        return switch (node) {
+            root => "/",
+            lib => "lib",
+            lib_dir => library,
+            audio => "audio",
+            notes => "0 notes.txt",
+            else => "a tone.wav",
+        };
+    }
+
+    fn bytesOf(node: Node) []const u8 {
+        return switch (node) {
+            notes => notes_text,
+            wav => &tone,
+            else => "",
+        };
+    }
+
+    fn children(node: Node) []const Node {
+        return switch (node) {
+            root => &.{lib},
+            lib => &.{lib_dir},
+            lib_dir => &.{audio},
+            audio => &.{ wav, notes },
+            else => &.{},
+        };
+    }
+
+    fn qid(node: Node) p.Qid {
+        return .{ .type = if (isDir(node)) p.qid_type.dir else p.qid_type.file, .version = 1, .path = node };
+    }
+
+    fn statOf(node: Node, text: []u8) p.Stat {
+        const n = nameOf(node);
+        @memcpy(text[0..n.len], n);
+        return .{ .type = 0, .dev = 0, .qid = qid(node), .mode = if (isDir(node)) p.dm.dir | 0o555 else 0o444, .atime = 0, .mtime = 0, .length = bytesOf(node).len, .name = text[0..n.len], .uid = "", .gid = "", .muid = "" };
+    }
+
+    pub fn attach(_: *Far, _: []const u8, _: server.Peer, _: server.Token) server.Answer(server.Attached(Node)) {
+        return .{ .done = .{ .node = root, .qid = qid(root) } };
+    }
+
+    pub fn walk(_: *Far, _: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, _: server.Token) server.Answer(server.Walked(Node)) {
+        var at = from;
+        for (names, 0..) |name, i| {
+            const next = for (children(at)) |c| {
+                if (std.mem.eql(u8, nameOf(c), name)) break c;
+            } else return if (i == 0) .{ .refused = .no_such_file } else .{ .done = .{ .count = @intCast(i), .node = at } };
+            at = next;
+            qids[i] = qid(at);
+        }
+        return .{ .done = .{ .count = @intCast(names.len), .node = at } };
+    }
+
+    pub fn stat(_: *Far, node: Node, text: []u8, _: server.Token) server.Answer(p.Stat) {
+        return .{ .done = statOf(node, text) };
+    }
+
+    pub fn open(_: *Far, node: Node, _: u8, _: server.Token) server.Answer(server.Opened(Node)) {
+        return .{ .done = .{ .node = node, .qid = qid(node), .iounit = 0 } };
+    }
+
+    pub fn create(_: *Far, _: Node, _: []const u8, _: u32, _: u8, _: server.Token) server.Answer(server.Opened(Node)) {
+        return .{ .refused = .read_only };
+    }
+
+    pub fn read(_: *Far, node: Node, offset: u64, into: []u8, _: server.Token) server.Answer(u32) {
+        if (isDir(node)) {
+            // a directory's entries, whole, from the start
+            if (offset != 0) return .{ .done = 0 };
+            var n: usize = 0;
+            for (children(node)) |c| {
+                var text: [32]u8 = undefined;
+                const entry = ninep.codec.encodeStat(into[n..], statOf(c, &text)) catch break;
+                n += entry.len;
+            }
+            return .{ .done = @intCast(n) };
+        }
+        const bytes = bytesOf(node);
+        if (offset >= bytes.len) return .{ .done = 0 };
+        const at: usize = @intCast(offset);
+        const n = @min(into.len, bytes.len - at);
+        @memcpy(into[0..n], bytes[at..][0..n]);
+        return .{ .done = @intCast(n) };
+    }
+
+    pub fn write(_: *Far, _: Node, _: u64, _: []const u8, _: server.Token) server.Answer(u32) {
+        return .{ .refused = .read_only };
+    }
+
+    pub fn remove(_: *Far, _: Node, _: server.Token) server.Answer(void) {
+        return .{ .refused = .read_only };
+    }
+
+    pub fn wstat(_: *Far, _: Node, _: p.Stat, _: server.Token) server.Answer(void) {
+        return .{ .refused = .read_only };
+    }
+
+    pub fn clunk(_: *Far, _: Node) void {}
+    pub fn forget(_: *Far, _: server.Token) void {}
+
+    pub fn pairing(_: *Far, _: core.ids.Uid) server.Pairing {
+        return .{ .server = theirs, .shown = null, .session = key, .now = .from(1), .random = @splat(0x5A) };
+    }
+
+    pub fn keepSession(_: *Far, _: core.ids.Uid, _: *const ninep.pairing.Key) void {}
+};
+
+const FarServer = server.Server(Far, .{ .fids = 16, .pending = 1 });
+
+/// The far end: one connection accepted on the loopback and answered until it ends.
+const FarEnd = struct {
+    listener: i32,
+    connection: std.atomic.Value(i32) = .init(-1),
+    far: Far = .{},
+    machine: FarServer = .init(msize),
+    in: [msize]u8 = undefined,
+    out: [FarServer.outBytes(msize)]u8 = undefined,
+
+    fn run(self: *FarEnd) void {
+        const rc = linux.accept4(self.listener, null, null, linux.SOCK.CLOEXEC);
+        if (linux.errno(rc) != .SUCCESS) return;
+        const fd: i32 = @intCast(rc);
+        self.connection.store(fd, .release);
+        defer os.sys.close(fd);
+        while (true) {
+            if (!readAll(fd, self.in[0..4])) return;
+            const size = std.mem.readInt(u32, self.in[0..4], .little);
+            if (size < 7 or size > msize or !readAll(fd, self.in[4..size])) return;
+            switch (self.machine.answer(&self.far, self.in[0..size], &self.out)) {
+                .reply => |bytes| if (!writeAll(fd, bytes)) return,
+                .pending, .drop => return,
+            }
+        }
+    }
+
+    fn readAll(fd: i32, into: []u8) bool {
+        var at: usize = 0;
+        while (at < into.len) {
+            const rc = linux.read(fd, into[at..].ptr, into.len - at);
+            if (linux.errno(rc) != .SUCCESS or rc == 0) return false;
+            at += rc;
+        }
+        return true;
+    }
+
+    fn writeAll(fd: i32, bytes: []const u8) bool {
+        var at: usize = 0;
+        while (at < bytes.len) {
+            const rc = linux.write(fd, bytes[at..].ptr, bytes.len - at);
+            if (linux.errno(rc) != .SUCCESS) return false;
+            at += rc;
+        }
+        return true;
+    }
+};
+
+var far_end: FarEnd = undefined;
+var heard: [4096][2]f32 = undefined;
+
+/// The loopback up for the case where it is down, as on the emulator's test machine, and
+/// down again after: whether it was brought up here.
+fn loopbackUp() !bool {
+    var flags: [16]u8 = undefined;
+    const text = std.mem.trimEnd(u8, os.sys.readFile("/sys/class/net/lo/flags", &flags).whole, "\n");
+    if (try std.fmt.parseInt(u32, text[2..], 16) & 1 == 1) return false;
+    try testing.expectEqual(linux.E.SUCCESS, os.net.bringUp("lo"));
+    return true;
+}
+
+fn loopbackDown() void {
+    var request: extern struct { name: [16]u8, flags: u16, pad: [22]u8 } = undefined;
+    @memset(std.mem.asBytes(&request), 0);
+    @memcpy(request.name[0..2], "lo");
+    const sock = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
+    if (linux.errno(sock) != .SUCCESS) return;
+    defer os.sys.close(@intCast(sock));
+    if (os.sys.ioctl(@intCast(sock), 0x8913, @intFromPtr(&request)) != .SUCCESS) return;
+    request.flags &= ~@as(u16, 1);
+    _ = os.sys.ioctl(@intCast(sock), 0x8914, @intFromPtr(&request));
+}
+
+fn saidOf(shared: *Disk.Shared, l: u8) ?lane.Said {
+    var said: lane.Said = undefined;
+    return if (shared.lane[l].read(&said) != null) said else null;
+}
+
+fn awaitLane(shared: *Disk.Shared, l: u8, want: std.meta.Tag(lane.Said)) !lane.Said {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) {
+        if (saidOf(shared, l)) |said| if (said == want) return said;
+        far.sleepMs(5);
+    }
+    const last = saidOf(shared, l);
+    std.debug.print("lane {d}: wanted {t}, last said {?t}\n", .{ l, want, if (last) |s| std.meta.activeTag(s) else null });
+    if (last) |s| if (s == .refused) std.debug.print("refused: {t}\n", .{s.refused.why});
+    return error.TestUnexpectedResult;
+}
+
+fn awaitPeer(shared: *Disk.Shared, want: Disk.Peer.State) !Disk.Peer {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    var is: Disk.Peer = undefined;
+    while (os.sys.monotonicNs() < until) {
+        if (shared.peer.read(&is) != null and is.state == want) return is;
+        far.sleepMs(5);
+    }
+    return error.TestUnexpectedResult;
+}
+
+test "a desktop found with a key is reached; LOAD with no stick in takes its library's first file the loader takes, its frames the file's; the far end going leaves the track gone" {
+    makeTone();
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+
+    // the far end, listening on the loopback
+    const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
+    const listener: i32 = @intCast(rc);
+    defer os.sys.close(listener);
+    const one: c_int = 1;
+    _ = linux.setsockopt(listener, linux.SOL.SOCKET, linux.SO.REUSEADDR, std.mem.asBytes(&one), @sizeOf(c_int));
+    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = std.mem.nativeToBig(u32, 0x7F00_0001) };
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.bind(listener, @ptrCast(&address), @sizeOf(linux.sockaddr.in))));
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
+    far_end = .{ .listener = listener };
+    const thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
+    // on every way out: a far end still waiting to accept is woken, and joined
+    defer {
+        _ = linux.shutdown(listener, linux.SHUT.RDWR);
+        thread.join();
+    }
+
+    // the desktop as the network thread publishes it: found, with the key a pairing gave
+    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
+    var desktop: Peer = .{ .uid = theirs, .kind = .desktop, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64), .key = key };
+    @memcpy(desktop.name[0..6], "Studio");
+    desktop.name_len = 6;
+    try testing.expect(peers.publish(&.{desktop}));
+
+    var running: bench.Running = undefined;
+    try running.beginWith(.{ .peers = &peers, .ours = ours });
+    defer running.end();
+    const shared = &running.shared;
+    const reached = try awaitPeer(shared, .present);
+    try testing.expectEqualStrings("Studio", reached.name[0..reached.name_len]);
+
+    // LOAD, no stick in: the library's first file is a text file, which is not taken; the
+    // tone after it is
+    const left = lane.of(.left, 0);
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 3 } }));
+    os.sys.signal(shared.wake);
+    const ready = (try awaitLane(shared, left, .ready)).ready;
+    try testing.expectEqual(@as(u32, 3), ready.request);
+    try testing.expectEqual(@as(u32, tone_frames), ready.frames);
+    try testing.expectEqualStrings("a tone.wav", ready.name.slice());
+    const arena = running.arena();
+    try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
+    for (heard[0..4096], 0..) |frame, i| {
+        const want: f32 = @as(f32, @floatFromInt(@as(i32, sampleOf(i)) * 256)) * deck.arena.sample.scale;
+        try testing.expectEqual(want, frame[0]);
+        try testing.expectEqual(-want, frame[1]);
+    }
+
+    // the cable cut: the far end's connection ends; the peer goes, and its track is gone
+    _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);
+    _ = try awaitPeer(shared, .none);
+    _ = try awaitLane(shared, left, .gone);
+}

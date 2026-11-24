@@ -26,7 +26,7 @@ What another thread reaches is `Net.Shared`, placed once by the program:
 | Field | Is | Whose |
 |---|---|---|
 | `pairing` | an `rt.Published(Pairing)`: `code` (the six digits as values 0 to 9 while shown), `until_ns` (when it stops standing, monotonic), `tries`, `ended` (`paired`, `expired`, `refused` for tries spent, `cancelled` at the deck) with `ended_ns`, `paired` (the last client's uid) | the thread publishes when it changes; the screen reads |
-| `peers` | an `rt.PublishedList(Peer, config.net.peers)`: each device found, its uid, kind (`desktop`, `deck`, `other`), name, address, port and when its records run out | the thread publishes when they change; the disk thread (P5) and the screen read |
+| `peers` | an `rt.PublishedList(Peer, config.net.peers)`: each device found, its uid, kind (`desktop`, `deck`, `other`), name, address, port and when its records run out, and the session key kept for it at a pairing, when one is (published again when a pairing keeps one) | the thread publishes when they change; the disk thread (P5) and the screen read |
 | `requests` | the ring of `Request` | the controls thread alone pushes, then adds to `wake` |
 | `wake` | the counter the thread's ring wakes on | anyone adds |
 
