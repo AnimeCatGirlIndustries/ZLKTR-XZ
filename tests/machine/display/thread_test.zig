@@ -198,6 +198,17 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(600, 103, 0xFFB300);
     far.pixel(190, 103, 0x3C3C3C);
     far.pixel(10, 62, 0x1E1E1E);
+    // INFO's first row is a heading, on the menu's ground
+    far.pixel(130, 114, 0x2C2C2C);
+    try step.caughtUp();
+
+    // on DECK: its JOG DISPLAY row a cell to touch
+    said.menu = .{ .tab = .deck };
+    said.jog_display = .artwork;
+    controls.publish(&said);
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(130, 114, 0x3C3C3C);
     try step.caughtUp();
 
     // closed: the decks' view again

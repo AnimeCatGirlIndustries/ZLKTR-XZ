@@ -193,10 +193,11 @@ pub fn rowBox(n: u16) Box {
     };
 }
 
-/// A tab's rows: none yet on DECK and MIXER.
+/// A tab's rows: none yet on MIXER.
 pub fn rows(t: Tab) u16 {
     return switch (t) {
-        .deck, .mixer => 0,
+        .mixer => 0,
+        .deck => std.enums.values(DeckRow).len,
         .system => std.enums.values(SystemRow).len,
         .info => std.enums.values(InfoRow).len,
     };
@@ -207,18 +208,24 @@ pub fn scrollMost(t: Tab) u16 {
     return rows(t) -| rows_fit;
 }
 
-/// What a touch on the open menu's rows acts on: SYSTEM's PAIR row, the first of its rows.
-pub const MenuPart = enum(u8) { pair };
+/// What a touch on the open menu's rows acts on: DECK's JOG DISPLAY row and SYSTEM's PAIR
+/// row, each the first of its tab's rows.
+pub const MenuPart = enum(u8) { pair, jog_display };
+
+/// DECK's rows, top to bottom: the jogs' display's mode, one for the machine (the jog display
+/// session's JD8; Colin, 2026-11-24, JDQ2: a setting of the menu's, SIMPLE by default).
+pub const DeckRow = enum(u8) { jog_display };
 
 /// SYSTEM's rows, top to bottom.
 pub const SystemRow = enum(u8) { pair };
 
 /// The menu's row a touch at x, y on the open menu on `t` is on, of those a touch acts on:
-/// none off them. The rows a touch acts on are not scrolled: SYSTEM's fit.
+/// none off them. The rows a touch acts on are not scrolled: DECK's and SYSTEM's fit.
 pub fn menuHit(t: Tab, x: i32, y: i32) ?MenuPart {
     return switch (t) {
+        .deck => if (rowBox(@backingInt(DeckRow.jog_display)).holds(x, y)) .jog_display else null,
         .system => if (rowBox(@backingInt(SystemRow.pair)).holds(x, y)) .pair else null,
-        .deck, .mixer, .info => null,
+        .mixer, .info => null,
     };
 }
 
@@ -457,15 +464,19 @@ test "the rows under the tabs, fifteen at once; INFO's twenty scroll five, the e
     try testing.expectEqual(@as(u16, 5), scrollMost(.info));
     for ([_]Tab{ .deck, .mixer, .system }) |t| try testing.expectEqual(@as(u16, 0), scrollMost(t));
     try testing.expectEqual(@as(u16, 1), rows(.system));
+    try testing.expectEqual(@as(u16, 1), rows(.deck));
 }
 
-test "SYSTEM's PAIR row is its first, touched; no other tab's rows act on a touch" {
+test "SYSTEM's PAIR row and DECK's JOG DISPLAY row are each its tab's first, touched; MIXER's and INFO's rows act on none" {
     const pair = rowBox(0);
     try testing.expectEqual(@as(?MenuPart, .pair), menuHit(.system, pair.x, pair.y));
     try testing.expectEqual(@as(?MenuPart, .pair), menuHit(.system, @as(i32, pair.x) + pair.w - 1, @as(i32, pair.y) + pair.h - 1));
     try testing.expectEqual(@as(?MenuPart, null), menuHit(.system, pair.x, @as(i32, pair.y) + pair.h));
     try testing.expectEqual(@as(?MenuPart, null), menuHit(.info, pair.x, pair.y));
-    try testing.expectEqual(@as(?MenuPart, null), menuHit(.deck, pair.x, pair.y));
+    try testing.expectEqual(@as(?MenuPart, null), menuHit(.mixer, pair.x, pair.y));
+    // DECK's first row is the jogs' display's mode, in the same place
+    try testing.expectEqual(@as(?MenuPart, .jog_display), menuHit(.deck, pair.x, pair.y));
+    try testing.expectEqual(@as(?MenuPart, null), menuHit(.deck, pair.x, @as(i32, pair.y) + pair.h));
 }
 
 test "the code's box is centred across both decks under the bands, its CANCEL at its foot" {

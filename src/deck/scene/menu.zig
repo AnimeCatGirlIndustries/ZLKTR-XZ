@@ -2,7 +2,8 @@
 //! four tabs along its top, the one shown marked, and the tab's rows under them, scrolled
 //! (docs/components/deck/notes/ui-plan.md, "The settings menu"). Where each part is, and
 //! how far a tab scrolls, are `targets`'; what INFO says is `info`'s, gathered by the main
-//! thread. SYSTEM has its PAIR row; DECK and MIXER hold nothing yet and say so.
+//! thread. DECK has its JOG DISPLAY row, SYSTEM its PAIR row; MIXER holds nothing yet and
+//! says so.
 //!
 //! The face has capitals, digits and ". + - % /": every value is said in those, a space
 //! between its parts.
@@ -13,6 +14,7 @@ const engine = @import("../engine/root.zig");
 const volume = @import("../disk/volume.zig");
 const info = @import("../app/info.zig");
 const net_pairing = @import("../net/pairing.zig");
+const jog_display = @import("../links/jog_display.zig");
 const palette = @import("palette.zig");
 const face = @import("face.zig");
 const targets = @import("targets.zig");
@@ -30,6 +32,8 @@ pub const Shown = struct {
     /// What the deck-net thread says of pairing: null when the deck does not serve, when its
     /// PAIR row can ask for nothing and INFO has no peer to name.
     pairing: ?*const net_pairing.Pairing = null,
+    /// The jogs' display's mode, as the controller publishes it: DECK's JOG DISPLAY row.
+    jog_display: jog_display.Mode = .simple,
 };
 
 /// The width a row's label has, and its value the rest, right of it.
@@ -58,6 +62,16 @@ pub fn build(list: *List, shown: Shown) void {
     const rows = targets.rows(shown.menu.tab);
     if (rows == 0) {
         line(list, 0, "NOTHING HERE YET", null, palette.dim);
+        return;
+    }
+    if (shown.menu.tab == .deck) {
+        // JOG DISPLAY, a row to touch: the jogs' display's mode as the controller holds it
+        list.fill(rect(targets.rowBox(@backingInt(targets.DeckRow.jog_display))), palette.cell, whole);
+        line(list, 0, "JOG DISPLAY", switch (shown.jog_display) {
+            .info => "INFO",
+            .simple => "SIMPLE",
+            .artwork => "ARTWORK",
+        }, palette.label);
         return;
     }
     if (shown.menu.tab == .system) {
@@ -358,4 +372,21 @@ test "INFO's PEER: the last desktop paired by its name folded to the face, none,
     @memcpy(p.paired_name[0..name.len], name);
     p.paired_name_len = name.len;
     try testing.expectEqualStrings("lee-s laptop", value(.peer, &versions, &s, &p, &buf).text.?);
+}
+
+test "DECK: its JOG DISPLAY row, a cell to touch, saying the mode the controller holds" {
+    var list: List = .empty;
+    var buf: [2][draw.text.run_most]u8 = undefined;
+    build(&list, .{ .menu = .{ .tab = .deck }, .versions = &versions, .status = &.{}, .jog_display = .artwork });
+    const row = rowTexts(&list, 0, &buf);
+    try testing.expectEqualStrings("JOGDISPLAY", row[0].?);
+    try testing.expectEqualStrings("ARTWORK", row[1].?);
+    var cell = false;
+    for (list.items()) |c| {
+        if (c.op == .fill and c.ink == palette.cell and std.meta.eql(c.rect, rect(targets.rowBox(0)))) cell = true;
+    }
+    try testing.expect(cell);
+    list.reset();
+    build(&list, .{ .menu = .{ .tab = .deck }, .versions = &versions, .status = &.{}, .jog_display = .simple });
+    try testing.expectEqualStrings("SIMPLE", rowTexts(&list, 0, &buf)[1].?);
 }
