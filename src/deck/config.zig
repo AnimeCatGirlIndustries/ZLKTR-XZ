@@ -52,6 +52,14 @@ pub const screen = struct {
     pub const overlay_width = 264;
     pub const overlay_row = 40;
     pub const overlay_pad = 8;
+
+    /// The settings menu, between the side columns under the decks' bands
+    /// (docs/components/deck/notes/ui-plan.md, "The settings menu"). Each a choice: a tab's
+    /// height, a touch target's as the overlay's cells are; a row's, a line of text and
+    /// the space between; the space round its parts.
+    pub const menu_tab = 40;
+    pub const menu_row = 24;
+    pub const menu_pad = 8;
 };
 
 /// The display's card, as the program asks the kernel for it.

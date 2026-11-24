@@ -5,6 +5,8 @@
 //! "The seam, agreed"). Pure data and arithmetic: nothing of drawing is imported, so the
 //! controller depends on this and not on the scene.
 //!
+//! And the settings menu's: where its tabs and rows are, and how far each tab scrolls.
+//!
 //! Places are in the panel's pixels from its top left, which is what the scene draws in and
 //! what a touch's point is (`links.touch.Point`).
 const std = @import("std");
@@ -54,9 +56,9 @@ fn place(part: Part) struct { row: u16, column: u16 } {
 }
 
 /// The panel: six rows of two cells, the space round and between them.
-const rows = 6;
+const panel_rows = 6;
 const width = screen.overlay_width;
-const height = rows * screen.overlay_row + (rows + 1) * screen.overlay_pad;
+const height = panel_rows * screen.overlay_row + (panel_rows + 1) * screen.overlay_pad;
 const cell_w = (width - 3 * screen.overlay_pad) / 2;
 
 comptime {
@@ -110,6 +112,91 @@ pub fn opener(deck: board.Deck) Box {
         .w = screen.flank_width - 2 * screen.overlay_pad,
         .h = 2 * screen.overlay_row + screen.overlay_pad,
     };
+}
+
+/// The settings menu's tabs, left to right.
+pub const Tab = enum(u8) { deck, mixer, system, info };
+
+/// INFO's rows, top to bottom: a heading before each group. A fixed list, so its count is
+/// known here, where the controller holds the scroll to it.
+pub const InfoRow = enum(u8) {
+    versions,
+    build,
+    kernel,
+    loader,
+    hardware,
+    link_power,
+    link_panel,
+    link_mixer,
+    link_jog_l,
+    link_jog_r,
+    sound,
+    display,
+    touch,
+    drive,
+    temperature,
+    network,
+    ethernet,
+    address,
+};
+
+/// The menu when open: between the side columns, under the decks' bands.
+pub const menu: Box = .{
+    .x = screen.flank_width,
+    .y = screen.header_height,
+    .w = config.panel.width - 2 * screen.flank_width,
+    .h = config.panel.height - screen.header_height,
+};
+
+const tabs = std.enums.values(Tab).len;
+const tab_w = (menu.w - (tabs + 1) * screen.menu_pad) / tabs;
+/// Where the rows are: under the tabs to the menu's foot, the space round them.
+const rows_top = menu.y + screen.menu_pad + screen.menu_tab + screen.menu_pad;
+const rows_h = menu.y + menu.h - screen.menu_pad - rows_top;
+
+/// The rows a tab shows at once.
+pub const rows_fit: u16 = rows_h / screen.menu_row;
+
+/// A tab's place along the menu's top.
+pub fn tabBox(t: Tab) Box {
+    return .{
+        .x = menu.x + @as(i16, @intCast(screen.menu_pad + @as(u16, @backingInt(t)) * (tab_w + screen.menu_pad))),
+        .y = menu.y + screen.menu_pad,
+        .w = tab_w,
+        .h = screen.menu_tab,
+    };
+}
+
+/// The tab a touch at x, y on the open menu is on: none off them.
+pub fn tab(x: i32, y: i32) ?Tab {
+    for (std.enums.values(Tab)) |t| {
+        if (tabBox(t).holds(x, y)) return t;
+    }
+    return null;
+}
+
+/// The place of the row shown `n` rows from the top, of `rows_fit`.
+pub fn rowBox(n: u16) Box {
+    std.debug.assert(n < rows_fit);
+    return .{
+        .x = menu.x + screen.menu_pad,
+        .y = rows_top + @as(i16, @intCast(n * screen.menu_row)),
+        .w = menu.w - 2 * screen.menu_pad,
+        .h = screen.menu_row,
+    };
+}
+
+/// A tab's rows: none yet but INFO's.
+pub fn rows(t: Tab) u16 {
+    return switch (t) {
+        .deck, .mixer, .system => 0,
+        .info => std.enums.values(InfoRow).len,
+    };
+}
+
+/// The furthest a tab scrolls: its rows less those that fit, and none for a tab that fits.
+pub fn scrollMost(t: Tab) u16 {
+    return rows(t) -| rows_fit;
 }
 
 /// How long the panel stays after its last adjustment, and how long a pop takes.
@@ -271,4 +358,33 @@ test "adjusted on its way in, it grows back from where it is; adjusted once gone
     const again = once.adjust(t0 + 10_000 * ms);
     try testing.expectEqual(Times{ .shown_ns = t0 + 10_000 * ms, .adjusted_ns = t0 + 10_000 * ms }, again);
     try testing.expectEqual(@as(u64, 0), again.grown(t0 + 10_000 * ms));
+}
+
+test "the menu is between the side columns under the bands; its four tabs along its top, none overlapping" {
+    try testing.expectEqual(Box{ .x = 120, .y = 56, .w = 560, .h = 424 }, menu);
+    try testing.expectEqual(Box{ .x = 128, .y = 64, .w = 130, .h = 40 }, tabBox(.deck));
+    try testing.expectEqual(Box{ .x = 266, .y = 64, .w = 130, .h = 40 }, tabBox(.mixer));
+    try testing.expectEqual(Box{ .x = 404, .y = 64, .w = 130, .h = 40 }, tabBox(.system));
+    try testing.expectEqual(Box{ .x = 542, .y = 64, .w = 130, .h = 40 }, tabBox(.info));
+    try testing.expect(@as(i32, tabBox(.info).x) + tabBox(.info).w <= @as(i32, menu.x) + menu.w);
+}
+
+test "a touch on the open menu is on the tab it falls in; between tabs, under them, or off the menu, on none" {
+    try testing.expectEqual(@as(?Tab, .deck), tab(128, 64));
+    try testing.expectEqual(@as(?Tab, .info), tab(542 + 129, 64 + 39));
+    try testing.expectEqual(@as(?Tab, .mixer), tab(300, 80));
+    try testing.expectEqual(@as(?Tab, null), tab(260, 80));
+    try testing.expectEqual(@as(?Tab, null), tab(300, 120));
+    try testing.expectEqual(@as(?Tab, null), tab(60, 80));
+}
+
+test "the rows under the tabs, fifteen at once; INFO's eighteen scroll three, the empty tabs none" {
+    try testing.expectEqual(@as(u16, 15), rows_fit);
+    try testing.expectEqual(Box{ .x = 128, .y = 112, .w = 544, .h = 24 }, rowBox(0));
+    try testing.expectEqual(Box{ .x = 128, .y = 112 + 14 * 24, .w = 544, .h = 24 }, rowBox(14));
+    // the last row ends inside the menu, the space at its foot
+    try testing.expect(@as(i32, rowBox(rows_fit - 1).y) + screen.menu_row <= @as(i32, menu.y) + menu.h - screen.menu_pad);
+    try testing.expectEqual(@as(u16, 18), rows(.info));
+    try testing.expectEqual(@as(u16, 3), scrollMost(.info));
+    for ([_]Tab{ .deck, .mixer, .system }) |t| try testing.expectEqual(@as(u16, 0), scrollMost(t));
 }
