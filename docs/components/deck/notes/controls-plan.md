@@ -19,6 +19,7 @@ Its ids are its own: `K` a step, `KQ` a question for Colin.
 | In | A TEMPO slider made a tempo. PLAY made play or pause. LOAD made a load of the lane the disk thread has published as ready. The analogue outputs brought up and taken down. One pure function that decides all of it, and the thread that feeds it and carries out what it says. The smallest program that charts the controls not yet charted |
 | Not in | A bindings table, MIDI, the browse encoder, a second view, a touch (the screen's plan, U8, adds its half to the same function), the wheel (the deck thread's, after P0), CUE, anything a second deck needs beyond what falls out of two decks through one path |
 | Not in, others' | `engine.Command` and its ring (the deck thread's DS2); a lane's published state (the files plan's T7); the start that makes the rings and starts the threads (the deck thread's DS5) |
+| Since, in other plans | the wheel, brake and start, and the brake and start overlay: [jog-plan.md](jog-plan.md). The settings menu's state, which `control.step` holds (open, the tab, the scroll; MENU, a tab touched, the browse encoder): [ui-plan.md](ui-plan.md), "The menu's seam, agreed", the one place it is written |
 
 ## What it stands on
 
