@@ -656,6 +656,75 @@ panel."
 | OQ7 | The time bank's fourth place | empty until there is a fourth preset |
 | OQ8 | What the knob does under BEAT | nothing, as under the lock; its turn shows the panel |
 
+## The settings menu
+
+Asked for by Colin on 2026-11-24: "let's also map the menu button a settings menu. it
+should be broken by tab, deck, mixer, system, info. For now we should have info populated
+by build, kernel and uboot version. status of the hardware. status of networks, etc." His
+answers the same day, to what that left open:
+
+| Asked | Answer |
+|---|---|
+| How much of the screen it takes | between the side columns: both decks' halves under their bands. The bands (name, PLAY/PAUSE, tempo) and the side columns stay in sight |
+| How it is moved through | a touch on a tab changes tab; the browse encoder scrolls a tab longer than the screen; MENU again closes it |
+
+It is one step from the decks and nothing is below it, which keeps to xzii's rule for the
+screen ("Menu diving should be kept to an absolute minimum", Colin, 2026-11-16; xzii
+docs/components/deck/spec/control.md). Its ids are `MN` a step, `MNQ` a question.
+
+### What it shows
+
+A row of four tabs along its top: DECK, MIXER, SYSTEM, INFO, the one shown marked. Under
+them the tab's rows, a label and a value each, scrolled by the browse encoder when there
+are more than fit. DECK, MIXER and SYSTEM hold nothing yet and say so; INFO opens first
+until another tab has something (MNQ1).
+
+INFO's rows, grouped:
+
+| Group | Rows | Read from |
+|---|---|---|
+| Versions | the program's build (the commit it was built from, and whether the tree had changes); the kernel (its release and build); the boot loader (U-Boot's version) | the build, as an option it is compiled with; `uname`; what the loader hands the kernel (MNQ2) |
+| Hardware | each controller link (replying, its replies a second, checks failed); the sound card (running, underruns); the display (its rate, refreshes repeated); the touch screen (found or not); the drive (present, its volume's name, space free); the SoC's temperature | what the controls thread, the decks, the draw thread and the disk thread already publish; the temperature from the kernel's thermal zone |
+| Network | the Ethernet interface: its link (up or down, speed), its address, how it got it | the interface's state in /sys/class/net and its address from the kernel, the interface the supervisor stood up |
+
+Proposed, each to say if wrong: rows refresh while the menu is open (a few times a second
+at most); a value that cannot be read says so ("NOT FOUND", "--") rather than leaving a
+row out, so the rows do not move.
+
+### Who holds what
+
+| What | Whose | Where it reaches the screen |
+|---|---|---|
+| The MENU button: its byte on the controller links, charted | the controls session, at a sitting on the unit (the map has no row for it yet) | a control of `control_map` |
+| The menu's state: open or not, the tab, the scroll | the controller's state, written by `control.step` alone, as the overlay's is: MENU, a touch on a tab and the browse encoder are its inputs | published beside the overlay's, read by the draw thread once a frame |
+| The tabs' places | this plan's, in the targets table beside the overlay's, so the step hit-tests where the scene draws | `targets.zig` |
+| The versions | read once at the program's start by the main thread; the build's from an option the build gives the program (`build.zig`, the coordinator's to merge) | a value published once |
+| The status: links, card, display, touch, drive, temperature, network | gathered by the main thread at its beat, a second apart, from what the threads publish and a few small reads of the kernel's files: no thread with a deadline reads a file for the screen | a value published at each beat, which the draw thread reads |
+| The menu drawn | this plan: the scene, from the controller's state and the two values | the scene |
+
+The draw thread reads no file and asks the kernel nothing for the menu: what it shows is
+what others published, as for the decks.
+
+### The steps
+
+| | Step | Shown by | Needs |
+|---|---|---|---|
+| MN1 | This section; the menu's state and inputs agreed with the controls session; the MENU button charted | their word; the button's row in the map from a sitting | a trip, for the chart |
+| MN2 | The build's version given to the program by the build | `zig build` and a pure test that it is there | the coordinator, for `build.zig` |
+| MN3 | The versions and the status: one value each, made by pure functions from what is read and published; the main thread reading and publishing them | pure tests on the making; a machine case: the kernel's release and the network's state on the emulator | MNQ2 for the loader's version |
+| MN4 | The scene: the menu between the side columns, its tabs, INFO's rows, scrolled; the tabs in the targets table | pure tests on the lists | MN1's state |
+| MN5 | The draw thread reading the menu's state and the two values | the thread's case: the menu open on INFO on the picture | MN3, MN4 |
+| MN6 | At the unit: MENU, the tabs, INFO read against what the unit is | Colin's eye | a trip |
+
+### Asked
+
+| | Question | Of | Proposed |
+|---|---|---|---|
+| MNQ1 | Which tab opens first | Colin | INFO until another tab has something, then the one last shown |
+| MNQ2 | How the boot loader's version reaches the program: whether U-Boot puts it in the device tree's `/chosen` (`u-boot,version`) or the command line, on the unit's loader and on the emulator's | the U-Boot session | read from `/chosen` if it is there; "--" if not |
+| MNQ3 | What "status of networks" covers beyond the Ethernet interface: the link to the development machine, a library's server, the 9P share | Colin | the Ethernet interface now; each later network as its own rows when it exists |
+| MNQ4 | Whether the drive's rows and the network's address are fit to show on the screen (the address is never put in a commit or a message; the screen is neither) | Colin | yes, on the screen only |
+
 ## Colin's answers
 
 Asked 2026-11-22, answered 2026-11-23, each in his words.
