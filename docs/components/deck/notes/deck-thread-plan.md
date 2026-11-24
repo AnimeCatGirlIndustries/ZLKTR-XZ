@@ -489,9 +489,13 @@ Where it stands, 2026-11-23: DS1 to DS6 and DS10 are built, and DM1's turn readi
 alone to run. DS8 waits on the files session and on the controls'.
 
 The wheel, its brake and its start, 2026-11-23, the deck's half (branch `deck-wheel`):
-`command.jog` (a count and a meaning: `free`, `hold`, `nudge`, `cdj`, `scrub`, split as
-Colin answered the controls' session), `command.vinyl` and `command.unbend`; the deck's
-wheel, its motor and the slide only while the speed is moved, in `spec/deck.md`. The
+`command.jog` (a count and a meaning: `free`, `hold`, `nudge`, `scrub`) and
+`command.vinyl`; the deck's wheel, its motor and the slide only while the speed is moved,
+in `spec/deck.md`. CDJ's top turned adjusts the tempo the controls send, and TEMPO RESET
+clears it (Colin, 2026-11-24: "it should cleanly fit into the current abstractions and
+simply adjust the tempo. tempo reset then clears it. that's it."): the deck holds nothing
+of CDJ. A first build held a CDJ bend in the deck, with its own reset; Colin did not like
+it, and it was taken out before it was merged. The
 controls' session reads the jog's link, holds its mode, SHIFT and the cool-down, and
 sends the commands. The wheel was first kept for the deck's thread to read its link
 itself; it is the controls thread's, as every other control is, so the ring stays the
