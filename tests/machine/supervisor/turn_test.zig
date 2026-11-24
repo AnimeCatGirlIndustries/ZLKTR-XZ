@@ -1,6 +1,12 @@
 //! A turn's effects on the machine, with a program to supervise: the deck program as it is
-//! installed on the deck, which the test initramfs carries at /fixtures/deck. It beats, and
-//! ends with status 0 when told to stop.
+//! installed on the deck, which the test initramfs carries at /fixtures/deck. It starts its
+//! threads whole (both decks' devices, the control surface's links, the display), beats while
+//! they go on, and ends with status 0 when told to stop, after its decks have faded.
+//!
+//! A case that starts the program ends it and takes it in on every way out, a failed one
+//! too (`Held`), so that what it holds is never left to the next case or binary. And a
+//! case waits for what the program says of itself (its name, its beat, its end), within
+//! a limit sized for its whole start and stop on a busy emulator, never for a fixed time.
 const std = @import("std");
 const os = @import("os");
 const supervisor = @import("supervisor");
@@ -25,10 +31,42 @@ fn textOf(comptime fmt: []const u8, pid: u32, buf: []u8) []const u8 {
     return start.readText(std.fmt.bufPrintSentinel(&path, fmt, .{pid}, 0) catch unreachable, buf);
 }
 
+/// How long the program is given to say something of itself: to become itself, to beat once
+/// it is in place, to end once told to. Its start and stop on a busy emulator are seconds;
+/// this is only a bound for one that hangs.
+const patience_ms = 15_000;
+
+/// A program a case has started, held until it has been taken in: `end` on every way out
+/// of the case kills it, if it has not ended already, and waits for it to be taken in.
+const Held = struct {
+    pid: u32,
+    taken: bool = false,
+
+    /// Wait for this program to end, at most the patience, and take it in.
+    fn ended(self: *Held) ?services.Exit {
+        var out: [turn.max_reaped]services.Exit = undefined;
+        var waited: u32 = 0;
+        while (waited < patience_ms) : (waited += 20) {
+            for (turn.reap(&out)) |exit| if (exit.pid == self.pid) {
+                self.taken = true;
+                return exit;
+            };
+            sleepMs(20);
+        }
+        return null;
+    }
+
+    fn end(self: *Held) void {
+        if (self.taken) return;
+        turn.signal(&.{self.pid}, .kill);
+        _ = self.ended();
+    }
+};
+
 /// Wait for a started child to have become its program: until then its name is its parent's.
 fn becomes(pid: u32, name: []const u8) bool {
     var buf: [32]u8 = undefined;
-    for (0..100) |_| {
+    for (0..patience_ms / 20) |_| {
         if (std.mem.eql(u8, std.mem.trimEnd(u8, textOf("/proc/{d}/comm", pid, &buf), "\n"), name)) return true;
         sleepMs(20);
     }
@@ -38,17 +76,17 @@ fn becomes(pid: u32, name: []const u8) bool {
 /// Wait until the program has beaten, which it does once it is ready to be told to stop:
 /// a signal sent before that ends it as any signal ends a program that has not asked for it.
 fn beats() bool {
-    for (0..150) |_| {
+    for (0..patience_ms / 20) |_| {
         if (turn.lastBeat(os.sys.monotonicNs()) != null) return true;
         sleepMs(20);
     }
     return false;
 }
 
-/// The one child of the test's that has ended, waited for up to two seconds.
+/// The one child of the test's that has ended, waited for at most the patience.
 fn ended() ?services.Exit {
     var out: [turn.max_reaped]services.Exit = undefined;
-    for (0..100) |_| {
+    for (0..patience_ms / 20) |_| {
         const got = turn.reap(&out);
         if (got.len != 0) return got[0];
         sleepMs(20);
@@ -74,9 +112,10 @@ test "a program is started in its service's cgroup, named for its file, and is t
     try testing.expectEqualStrings("0::/\n", start.readText("/proc/self/cgroup", &buf));
 
     _ = linux.unlink(os.heartbeat.beat_path);
-    const pid = turn.spawn(deck, program, &.{"--tone"}).?;
-    try testing.expect(becomes(pid, "deck"));
-    try testing.expectEqualStrings("0::/rt\n", textOf("/proc/{d}/cgroup", pid, &buf));
+    var first: Held = .{ .pid = turn.spawn(deck, program, &.{}).? };
+    defer first.end();
+    try testing.expect(becomes(first.pid, "deck"));
+    try testing.expectEqualStrings("0::/rt\n", textOf("/proc/{d}/cgroup", first.pid, &buf));
     // what freezes and ends the application as one is there to be written
     for ([_][*:0]const u8{ "/sys/fs/cgroup/rt/cgroup.freeze", "/sys/fs/cgroup/rt/cgroup.kill" }) |file| {
         try testing.expect(!os.sys.failed(linux.faccessat(linux.AT.FDCWD, file, linux.W_OK, 0)));
@@ -85,17 +124,17 @@ test "a program is started in its service's cgroup, named for its file, and is t
 
     // told to stop once it is ready to be, it ends with status 0: a stop that was asked for
     try testing.expect(beats());
-    turn.signal(&.{pid}, .term);
-    const stopped = ended().?;
-    try testing.expectEqual(pid, stopped.pid);
+    turn.signal(&.{first.pid}, .term);
+    const stopped = first.ended() orelse return error.NotEnded;
     try testing.expectEqual(services.Exit.How{ .exited = 0 }, stopped.how);
     try testing.expect(stopped.clean());
 
     // ended, it is a child a signal ended
-    const again = turn.spawn(deck, program, &.{}).?;
-    try testing.expect(becomes(again, "deck"));
-    turn.signal(&.{again}, .kill);
-    try testing.expectEqual(services.Exit.How{ .killed = 9 }, ended().?.how);
+    var again: Held = .{ .pid = turn.spawn(deck, program, &.{}).? };
+    defer again.end();
+    try testing.expect(becomes(again.pid, "deck"));
+    turn.signal(&.{again.pid}, .kill);
+    try testing.expectEqual(services.Exit.How{ .killed = 9 }, (again.ended() orelse return error.NotEnded).how);
 }
 
 test "a development binary named by the path file is a process called deck in the same group" {
@@ -110,30 +149,31 @@ test "a development binary named by the path file is a process called deck in th
     var report: services.Report = .{};
     const launch = it.launch(turn.find(it.service, &args_text, &binary), &args, &report).start;
     try testing.expectEqualStrings("/tmp/turn/dev/deck", launch.path);
-    const pid = turn.spawn(it.service, launch.path, launch.args).?;
-    try testing.expect(becomes(pid, "deck"));
+    var held: Held = .{ .pid = turn.spawn(it.service, launch.path, launch.args).? };
+    defer held.end();
+    try testing.expect(becomes(held.pid, "deck"));
     var buf: [32]u8 = undefined;
-    try testing.expectEqualStrings("0::/rt\n", textOf("/proc/{d}/cgroup", pid, &buf));
-    turn.signal(&.{pid}, .kill);
-    try testing.expect(ended() != null);
+    try testing.expectEqualStrings("0::/rt\n", textOf("/proc/{d}/cgroup", held.pid, &buf));
 }
 
 test "the program's last beat is the time its heartbeat file was written, and none before it has beaten" {
     _ = linux.unlink(os.heartbeat.beat_path);
     try testing.expectEqual(@as(?u64, null), turn.lastBeat(os.sys.monotonicNs()));
-    const pid = turn.spawn(.{ .name = "deck", .path = program, .cgroup = "rt" }, program, &.{}).?;
-    // it beats once a second
-    const beat = for (0..100) |_| {
+    var held: Held = .{ .pid = turn.spawn(.{ .name = "deck", .path = program, .cgroup = "rt" }, program, &.{}).? };
+    defer held.end();
+    // it beats once it is in place
+    const beat = for (0..patience_ms / 20) |_| {
         if (turn.lastBeat(os.sys.monotonicNs())) |at| break at;
         sleepMs(20);
     } else return error.NoBeat;
     const now = os.sys.monotonicNs();
     try testing.expect(beat <= now and now - beat < 2 * std.time.ns_per_s);
-    // a later beat is a later time
-    sleepMs(1200);
-    try testing.expect(turn.lastBeat(os.sys.monotonicNs()).? > beat);
-    turn.signal(&.{pid}, .kill);
-    try testing.expect(ended() != null);
+    // and again, about a second later: a later beat is a later time
+    const later = for (0..patience_ms / 20) |_| {
+        if (turn.lastBeat(os.sys.monotonicNs())) |at| if (at > beat) break at;
+        sleepMs(20);
+    } else return error.NoSecondBeat;
+    try testing.expect(later > beat);
 }
 
 test "what a process that is due finds: its hold file, its arguments file's text, the binary its path file names" {

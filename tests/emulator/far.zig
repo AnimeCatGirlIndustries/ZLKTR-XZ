@@ -1,7 +1,8 @@
-//! What a test asks of the far ends: one line on the console, which the test runner reads
-//! and acts on (tools/emu_test.zig, `Mark`). The line is one write, and begins a line of its
-//! own whatever the console held before it. A module of its own (`far`), so that every
-//! machine test that asks has the one wording of each line.
+//! What a machine test asks of the machine around it: of the far ends, one line on the
+//! console, which the test runner reads and acts on (tools/emu_test.zig, `Mark`); the line
+//! is one write, and begins a line of its own whatever the console held before it. And of
+//! the kernel's link driver, a link's device unbound and bound again. A module of its own
+//! (`far`), so that every machine test has the one wording of each.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -55,6 +56,13 @@ pub fn stickPull(socket: board.usb.Socket) void {
 /// keeps the delay it was given.
 pub fn stickSlow(socket: board.usb.Socket, read_bytes_a_second: u64, write_bytes_a_second: u64) void {
     say("stick slow {d} {d} {d}", .{ port(socket), read_bytes_a_second, write_bytes_a_second });
+}
+
+/// The next `reads` reads of the socket's stick that hold its `sector` (of 512 bytes, from
+/// the disk's start) answer an I/O error; other reads, and those after, are answered.
+/// Reads of the disk: the machine's kernel asks a failed read again, and reads ahead.
+pub fn stickFail(socket: board.usb.Socket, sector: u64, reads: u16) void {
+    say("stick fail {d} {d} {d}", .{ port(socket), sector, reads });
 }
 
 /// The run fails unless, at its end, the socket's stick has been pulled and what is on it
@@ -126,4 +134,74 @@ pub fn pixel(x: u16, y: u16, colour: u24) void {
 pub fn sleepMs(ms: u64) void {
     const t: linux.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * std.time.ns_per_ms) };
     _ = linux.nanosleep(&t, null);
+}
+
+/// The name the SPI bus gives a link's device, which the driver is bound and unbound by:
+/// the device whose node in the device tree carries the link's label.
+fn busName(link: board.links.Id, buf: *[16]u8) error{NoDevice}![]const u8 {
+    for (0..8) |bus| {
+        for (0..4) |select| {
+            const name = std.fmt.bufPrint(buf, "spi{d}.{d}", .{ bus, select }) catch unreachable;
+            var path_buf: [64]u8 = undefined;
+            const path = std.fmt.bufPrintSentinel(&path_buf, "/sys/bus/spi/devices/{s}/of_node/label", .{name}, 0) catch unreachable;
+            var label_buf: [32]u8 = undefined;
+            const label = switch (os.sys.readFile(path, &label_buf)) {
+                .whole => |text| text,
+                .too_long, .err => continue,
+            };
+            if (std.mem.eql(u8, std.mem.trimEnd(u8, label, "\x00"), board.links.of(link).label)) return name;
+        }
+    }
+    std.debug.print("no SPI device is labelled {s}\n", .{board.links.of(link).label});
+    return error.NoDevice;
+}
+
+fn tellDriver(comptime what: []const u8, link: board.links.Id) error{ NoDevice, Refused }!void {
+    var name_buf: [16]u8 = undefined;
+    const name = try busName(link, &name_buf);
+    const path = "/sys/bus/spi/drivers/mculink/" ++ what;
+    const fd = os.sys.open(path, .{ .ACCMODE = .WRONLY }, 0) orelse return error.Refused;
+    defer os.sys.close(fd);
+    switch (os.sys.write(fd, name)) {
+        .wrote => |n| if (n != name.len) return error.Refused,
+        .err => |e| {
+            std.debug.print("{s} refused {s}: {t}\n", .{ path, name, e });
+            return error.Refused;
+        },
+    }
+}
+
+/// The link's device unbound from the kernel's link driver: its node leaves /dev, and a
+/// reader of it is told it has gone.
+pub fn unbind(link: board.links.Id) error{ NoDevice, Refused }!void {
+    try tellDriver("unbind", link);
+}
+
+/// The link's device bound to the driver again: its node comes back, as newly bound.
+pub fn bind(link: board.links.Id) error{ NoDevice, Refused }!void {
+    try tellDriver("bind", link);
+}
+
+fn nodeThere(link: board.links.Id) bool {
+    return !os.sys.failed(linux.faccessat(linux.AT.FDCWD, board.links.of(link).node, linux.F_OK, 0));
+}
+
+/// The link's device unbound and bound again, and its node waited for: the driver as newly
+/// bound, with nothing asked of the link and nothing written it. For a case about a link's
+/// first open since the driver bound, which holds whatever ran on the machine before it: a
+/// program that opened the link (the deck program opens all five) leaves what it asked and
+/// wrote in the driver. No one may hold the link open.
+pub fn rebound(link: board.links.Id) error{ NoDevice, Refused, Late }!void {
+    try unbind(link);
+    var waited: u32 = 0;
+    while (nodeThere(link)) : (waited += 1) {
+        if (waited == 1000) return error.Late;
+        sleepMs(1);
+    }
+    try bind(link);
+    waited = 0;
+    while (!nodeThere(link)) : (waited += 1) {
+        if (waited == 2000) return error.Late;
+        sleepMs(1);
+    }
 }

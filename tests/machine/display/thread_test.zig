@@ -3,7 +3,8 @@
 //! was shown, made from what a deck and the disk thread publish; stopped when asked.
 //!
 //! The decks and the disk thread are not started: the case publishes as they would, a
-//! report for the left deck and its lane's state, and changes them while the thread runs.
+//! report for the left deck, its lane's state and its overview, and changes them while the
+//! thread runs.
 //! The picture says the panel follows.
 const std = @import("std");
 const os = @import("os");
@@ -23,6 +24,8 @@ const Loaded = deck.arena.Loaded;
 /// What the case publishes in place of the decks' threads and the disk thread.
 var reports: [board.decks]rt.Published(engine.Report) = @splat(.{});
 var lanes: [Draw.Disk.lane_count]rt.Published(lane.Said) = @splat(.{});
+var overviews: [Draw.Disk.lane_count]rt.Published(deck.waveform.Overview) = @splat(.{});
+var details: [Draw.Disk.lane_count]rt.Published(deck.waveform.Detail) = @splat(.{});
 var shared: Draw.Shared = .{};
 var thread: Draw = undefined;
 
@@ -58,8 +61,18 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // the left deck holds a track and does not play; its lane says the same load
     reports[0].publish(&reported(first, .stopped, 0));
     lanes[left].publish(&.{ .ready = .{ .request = 1, .loaded = first, .frames = 44_100, .name = .of("TONE.WAV") } });
+    // and its overview, every column made and loud: a full bar the strip's whole height
+    var overview: deck.waveform.Overview = .{ .of = first, .filled = deck.waveform.overview.columns };
+    for (&overview.columns) |*c| c.* = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
+    overviews[left].publish(&overview);
+    // and its rows about the playhead: a window from the track's start, the first 300 rows
+    // made and loud, the rest not made
+    var rows: deck.waveform.Detail = .{ .of = first, .first = 0 };
+    for (rows.columns[0..300]) |*c| c.* = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
+    for (0..300) |r| rows.made.set(r);
+    details[left].publish(&rows);
 
-    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes });
+    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes, .overviews = &overviews, .details = &details });
     try thread.start();
     defer if (thread.thread.current() != .ended) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -91,6 +104,36 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // and the right deck, which holds nothing, has no text in its band
     far.pixel(403, 3, column);
     far.pixel(403, 21, column);
+    // the left deck's overview down its strip, 120 to 139 under the band, in its ink; the
+    // playhead's mark at its top, the playhead being at the track's start; nothing of a
+    // strip on the right deck
+    const overview_ink = 0x909090;
+    const position = 0xFFB300;
+    far.pixel(120, 300, overview_ink);
+    far.pixel(139, 479, overview_ink);
+    far.pixel(140, 300, 0x101010);
+    far.pixel(130, 56, position);
+    far.pixel(130, 57, position);
+    far.pixel(130, 58, overview_ink);
+    far.pixel(670, 300, 0x101010);
+    // the left deck's lane, 142 to 397 under the band, time running up: at the playhead's
+    // line (row 360) the track's start; above it rows 1 to 299, made, full bars in the
+    // lane's colour, up to the picture's row 61; rows 300 to 305 above that, not made, the
+    // faint band; below the line the time before the track, nothing; the line white
+    const lane_ink = 0x43A047;
+    far.pixel(142, 359, lane_ink);
+    far.pixel(397, 100, lane_ink);
+    far.pixel(270, 61, lane_ink);
+    // the faint band: the lane's colour at 48 of 255 over the background, by the core's
+    // rounding as the emulator's session gave it: (67 * 48 + 16 * 207 + 127) / 255 = 26,
+    // (160 * 48 + 16 * 207 + 127) / 255 = 43, (71 * 48 + 16 * 207 + 127) / 255 = 26
+    far.pixel(270, 56, 0x1A2B1A);
+    far.pixel(270, 60, 0x1A2B1A);
+    far.pixel(270, 360, 0xFFFFFF);
+    far.pixel(270, 362, 0x101010);
+    far.pixel(270, 479, 0x101010);
+    far.pixel(141, 200, 0x101010);
+    far.pixel(398, 200, 0x101010);
     try step.caughtUp();
 
     // the lane is loading another track: the deck still plays the first, whose name the
@@ -107,4 +150,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     var said: Draw.Said = undefined;
     try testing.expect(shared.said.read(&said) != null);
     try testing.expectEqual(@as(u32, 0), said.dropped);
+    // each part of a frame was timed: something, and less than a second
+    for ([_]u32{ said.times.paint_us, said.times.submit_us, said.times.commit_us, said.times.shown_us }) |us| try testing.expect(us > 0 and us < std.time.us_per_s);
+    std.debug.print("the longest: painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us\n", .{ said.times.paint_us, said.times.submit_us, said.times.commit_us, said.times.shown_us });
 }

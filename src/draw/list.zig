@@ -11,6 +11,7 @@
 const std = @import("std");
 const cmd = @import("cmd.zig");
 const text_ = @import("text.zig");
+const wave_ = @import("wave.zig");
 const Cmd = cmd.Cmd;
 const Ink = cmd.Ink;
 const Rect = cmd.Rect;
@@ -80,17 +81,36 @@ pub fn List(comptime spec: Spec) type {
                 .op = .glyphs,
                 .ink = ink,
                 .cover = cover,
+                .source = 0,
                 .rect = .{ .x = x, .y = y, .w = run.advance, .h = @as(u16, face.ascent) + face.descent },
-                .first = first,
-                .count = run.count,
+                .arg = Cmd.ofRun(.{ .first = first, .count = run.count }),
             });
+        }
+
+        /// The whole track of the frame's waveform `source` down `rect`, in `ink` at `cover`.
+        /// One that would draw nothing (no width, no height or no cover) is not kept.
+        pub fn wave(self: *Self, rect: Rect, source: u8, ink: Ink, cover: u8) void {
+            if (rect.w == 0 or rect.h == 0 or cover == 0) return;
+            self.push(.{ .op = .wave_whole, .ink = ink, .cover = cover, .source = source, .rect = rect, .arg = 0 });
+        }
+
+        /// The frame's waveform `source` scrolling down `rect`, time running `way`, the place
+        /// in the track at its top edge `place` (256ths of a row; `wave.top` works it from a
+        /// playhead), in `ink` at `cover`. One that would draw nothing is not kept.
+        pub fn scroll(self: *Self, rect: Rect, source: u8, place: i32, way: wave_.Way, ink: Ink, cover: u8) void {
+            if (rect.w == 0 or rect.h == 0 or cover == 0) return;
+            const op: cmd.Op = switch (way) {
+                .up => .wave_up,
+                .down => .wave_down,
+            };
+            self.push(.{ .op = op, .ink = ink, .cover = cover, .source = source, .rect = rect, .arg = @bitCast(place) });
         }
 
         /// A rectangle in `ink` at `cover`. One that would draw nothing (no width, no
         /// height or no cover) is not kept.
         pub fn fill(self: *Self, rect: Rect, ink: Ink, cover: u8) void {
             if (rect.w == 0 or rect.h == 0 or cover == 0) return;
-            self.push(.{ .op = .fill, .ink = ink, .cover = cover, .rect = rect, .first = 0, .count = 0 });
+            self.push(.{ .op = .fill, .ink = ink, .cover = cover, .source = 0, .rect = rect, .arg = 0 });
         }
 
         /// A line one row tall across `x` to `x + w`, its top edge at `top`: rows from the
@@ -131,7 +151,7 @@ test "commands are kept in the order they were added, each as it was given" {
     list.fill(some, 9, cmd.whole);
     const got = list.items();
     try testing.expectEqual(@as(usize, 2), got.len);
-    try testing.expectEqual(Cmd{ .op = .fill, .ink = 5, .cover = 200, .rect = .{ .x = -3, .y = 7, .w = 100, .h = 2 }, .first = 0, .count = 0 }, got[0]);
+    try testing.expectEqual(Cmd{ .op = .fill, .ink = 5, .cover = 200, .source = 0, .rect = .{ .x = -3, .y = 7, .w = 100, .h = 2 }, .arg = 0 }, got[0]);
     try testing.expectEqual(@as(Ink, 9), got[1].ink);
 }
 
@@ -235,10 +255,9 @@ test "a text is one command over its line, its glyphs placed in the list's own s
     const got = list.items();
     try testing.expectEqual(@as(usize, 2), got.len);
     // the line's box: from the pen's start, as wide as the pen moved, as tall as the face's line
-    try testing.expectEqual(Cmd{ .op = .glyphs, .ink = 6, .cover = 250, .rect = .{ .x = 100, .y = 200, .w = 30, .h = 16 }, .first = 0, .count = 2 }, got[0]);
+    try testing.expectEqual(Cmd{ .op = .glyphs, .ink = 6, .cover = 250, .source = 0, .rect = .{ .x = 100, .y = 200, .w = 30, .h = 16 }, .arg = Cmd.ofRun(.{ .first = 0, .count = 2 }) }, got[0]);
     // the second run's glyphs follow the first's
-    try testing.expectEqual(@as(u16, 2), got[1].first);
-    try testing.expectEqual(@as(u16, 3), got[1].count);
+    try testing.expectEqual(Cmd.Run{ .first = 2, .count = 3 }, got[1].run());
     try testing.expectEqual(@as(usize, 5), list.placed().len);
     try testing.expectEqual(text_.Placed{ .dx = 12 + 6 + 1, .dy = 0, .glyph = 'A' }, list.placed()[1]);
 }
@@ -246,7 +265,7 @@ test "a text is one command over its line, its glyphs placed in the list's own s
 test "a text is cut to the width it is given" {
     var list: List(.{ .commands = 4, .glyphs = 8 }) = .empty;
     list.text(&sample, 0, 0, "AAAA", 30, 1, cmd.whole);
-    try testing.expectEqual(@as(u16, 2), list.items()[0].count);
+    try testing.expectEqual(@as(u16, 2), list.items()[0].run().count);
     try testing.expectEqual(@as(u16, 24), list.items()[0].rect.w);
 }
 
@@ -285,4 +304,23 @@ test "a text with no command's room left is dropped, and takes no glyphs' room" 
     list.text(&sample, 0, 0, "A", all, 1, cmd.whole);
     try testing.expectEqual(@as(u32, 1), list.dropped);
     try testing.expectEqual(@as(usize, 0), list.placed().len);
+}
+
+test "a waveform is one command over its rectangle, naming its source" {
+    var list: List(.{ .commands = 4, .glyphs = 8 }) = .empty;
+    list.wave(.{ .x = 660, .y = 56, .w = 20, .h = 424 }, 1, 3, cmd.whole);
+    list.wave(.{ .x = 0, .y = 0, .w = 0, .h = 424 }, 0, 3, cmd.whole);
+    try testing.expectEqualSlices(Cmd, &.{.{ .op = .wave_whole, .ink = 3, .cover = cmd.whole, .source = 1, .rect = .{ .x = 660, .y = 56, .w = 20, .h = 424 }, .arg = 0 }}, list.items());
+}
+
+test "a scrolling waveform is one command over its rectangle, its way its kind and its place its argument" {
+    var list: List(.{ .commands = 4, .glyphs = 8 }) = .empty;
+    list.scroll(.{ .x = 142, .y = 56, .w = 256, .h = 424 }, 2, -300, .up, 5, cmd.whole);
+    list.scroll(.{ .x = 142, .y = 56, .w = 256, .h = 424 }, 3, 1_000, .down, 5, cmd.whole);
+    const got = list.items();
+    try testing.expectEqual(cmd.Op.wave_up, got[0].op);
+    try testing.expectEqual(@as(i32, -300), got[0].place());
+    try testing.expectEqual(@as(u8, 2), got[0].source);
+    try testing.expectEqual(cmd.Op.wave_down, got[1].op);
+    try testing.expectEqual(@as(i32, 1_000), got[1].place());
 }

@@ -98,14 +98,22 @@ pub const Spec = struct {
 // 108; os-machine 57 to 59; supervisor-machine 2,246 to 2,344 (it waits for a program's
 // restarts); links-machine 615 to 630 (the driver's 500 ms time-out is in it); far-machine 163
 // to 169 (and it waits on the runner, which looks at the console every 10 ms); os-watchdog
-// 3,029 to 3,039 (it sits out the watchdog's hand-back). Since the deck program's life is
-// run in deck-system, which waits out one of its beats, that one took 1,088 (one run, the
-// same day); supervisor-machine waits out a beat too, half a second more than it did.
+// 3,029 to 3,039 (it sits out the watchdog's hand-back). The deck program's life, which
+// waits out one of its beats, was run in deck-system and took 1,088 there (one run, the
+// same day); it is deck-machine's since it starts the decks' threads on the card.
+// supervisor-machine waits out a beat too, half a second more than it did.
 // drive-machine took 10,358 (one run, 2026-11-23, kernel a24a39f1): a stick plugged three
 // times and pulled three, the kernel finding it and letting it go each time. With the disk
 // thread's cases and the load's, each of which plugs a stick or two, the area's start took
 // 25.0 s whole, the machine's own start in it (one run, 2026-11-23, kernel 9f68b230, the
-// host's load at 4).
+// host's load at 4). The binary took 30.0 s with three load cases (the host's load at 8),
+// and 43.0 s with the fourth, a page's read failing, which loads twice from a stick slowed
+// to 200,000 bytes a second and plugs it twice more (the host's load from 15 to 8; one run
+// each, 2026-11-23). With the fifth, a track loaded and played by a deck's thread (a few
+// seconds of playing), the area's start took 64.5 s whole, the machine's own start in it
+// (the host's load from 16 to 9; one run). Its budget is a few times the binary's time:
+// that time is the kernel's finding and letting go of sticks and a slowed stick's reads,
+// not the program's.
 pub const specs = [_]Spec{
     .{ .name = "os", .kind = .pure, .area = .os, .budget_s = 2, .root = .{ .module = .os } },
     .{ .name = "board", .kind = .pure, .area = .board, .budget_s = 2, .root = .{ .module = .board } },
@@ -122,8 +130,12 @@ pub const specs = [_]Spec{
     .{ .name = "os-system", .kind = .system, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
     .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 6, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .deck } } } },
     .{ .name = "os-machine", .kind = .machine, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
-    .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 8, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
-    .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck } } } },
+    // its turn cases start the deck program four times, and the program now starts its
+    // threads whole (its memory locked, both decks' devices prepared, the controls' links
+    // opened) and stops them with a fade: 5,040 to 6,533 ms at the host's load 11 to 17,
+    // over 8 s at 19 (2026-11-23)
+    .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
+    .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // after links-machine, whose cases are of links nothing has yet answered on. Its budget
     // holds the charting probe's case (1.3 s of waits on the runner and the probe). The
     // controls thread's case waits for the tenth second since the kernel's start, when the
@@ -136,11 +148,12 @@ pub const specs = [_]Spec{
     // own and a deck's thread's: about 11 s when nothing stalls (four runs of the area less
     // its other binaries and the boot, 2026-11-23, the host's load 4); a case plays on
     // until it has a run of
-    // blocks with no stall in it, so a loaded host makes it longer
-    .{ .name = "deck-machine", .kind = .machine, .area = .deck, .budget_s = 45, .root = .{ .file = .{ .path = "tests/machine/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    // blocks with no stall in it, so a loaded host makes it longer: 44,929 ms at the host's
+    // load 8.5 with fourteen seconds of stalls in one case (2026-11-23)
+    .{ .name = "deck-machine", .kind = .machine, .area = .deck, .budget_s = 60, .root = .{ .file = .{ .path = "tests/machine/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
-    .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 60, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 120, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // the measuring program started as it is run on the unit, told to read 40 blocks a
     // reading, and held to its whole run: a binary of its own, since its time is the
     // program's and not a test's. With it the area's four binaries took 11.9 s where its

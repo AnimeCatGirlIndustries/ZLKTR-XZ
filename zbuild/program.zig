@@ -17,12 +17,15 @@ pub fn os(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
 }
 
 /// Drawing apart from any display (src/draw/), for one target and mode: a module of its
-/// own, so that it can import nothing of a program. It imports nothing at all yet.
-pub fn draw(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+/// own, so that it can import nothing of a program. It imports zlktr-core alone, for the
+/// waveform's column: the one core module of its target (`core_module`), which the deck's
+/// library imports too, since a file belongs to one module.
+pub fn draw(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("src/draw/root.zig"),
-        .target = target,
-        .optimize = optimize,
+        .target = core_module.resolved_target,
+        .optimize = core_module.optimize,
+        .imports = &.{.{ .name = "zlktr_core", .module = core_module }},
     });
 }
 
@@ -35,13 +38,13 @@ pub fn draw(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.built
 /// so that one library serves both. Zig compiles a program's Zig source once per executable
 /// whatever is shared; what sharing saves is the C the library links. When SQLite and the
 /// Link SDK arrive, each is compiled once per target and not once per build.
-pub fn deckLibrary(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, os_module: *std.Build.Module, board_module: *std.Build.Module, draw_module: *std.Build.Module) *std.Build.Module {
+pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module, draw_module: *std.Build.Module) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("src/deck/root.zig"),
-        .target = target,
-        .optimize = optimize,
+        .target = core_module.resolved_target,
+        .optimize = core_module.optimize,
         .imports = &.{
-            .{ .name = "zlktr_core", .module = core.module(b, target, optimize) },
+            .{ .name = "zlktr_core", .module = core_module },
             .{ .name = "os", .module = os_module },
             .{ .name = "board", .module = board_module },
             .{ .name = "draw", .module = draw_module },

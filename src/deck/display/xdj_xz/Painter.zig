@@ -1,17 +1,22 @@
 //! A frame's list as the 3D core draws it: one texture, the atlas, and one stream of draws.
 //! A fill is two triangles over the atlas's white block; a run of glyphs is two triangles a
-//! glyph over the glyph's place in the face's page. Each is multiplied by its command's
+//! glyph over the glyph's place in the face's page; a waveform is two triangles over its
+//! slot of the atlas, whose rows are written for the frame, a texel a pixel. Each is multiplied by its command's
 //! ink at its cover and blended over what is below it, in the list's order. Commands one
 //! after another in one ink at one cover are one draw: the first draw of a frame carries
 //! the whole state and each later one only its colour.
 //!
 //! The atlas is two bytes a texel, a value and a coverage, sampled at the nearest texel.
 //! From the left: a block of full value and coverage, which a fill samples; then the
-//! face's page, the value full and the coverage the page's.
+//! face's page, the value full and the coverage the page's; then a slot a waveform source,
+//! its rows written each frame from the waveform's columns (`draw.wave`): at most a slot's
+//! width by the atlas's height a source, the bound on what a frame writes there.
 //!
 //! Pure but for the memory it is given: the atlas's texels and the vertices are the
 //! graphics cores', mapped; this writes them and builds the stream. A frame's work is
-//! bounded by the list's two sizes, which a display states. xzii deck/display/Painter.zig,
+//! bounded by the list's two sizes and the waveforms' slots, which a display states. It is
+//! called only once the frame before has been shown, which was after the core had drawn
+//! it, so nothing it writes is being read. xzii deck/display/Painter.zig,
 //! its fills and its text.
 const std = @import("std");
 const draw = @import("draw");
@@ -27,6 +32,11 @@ pub const max_commands = 256;
 pub const max_glyphs = 512;
 pub const page_w = 256;
 pub const page_h = 64;
+/// A waveform's slot: the widest strip, the tallest, and how many sources a frame has: a
+/// deck's overview and its scrolling rows, each, for two decks.
+pub const wave_w = 256;
+pub const wave_h = 512;
+pub const wave_sources = 4;
 
 /// A fill is a quad and a glyph is a quad: no frame has more than this.
 pub const max_quads = max_commands + max_glyphs;
@@ -42,13 +52,14 @@ const step = 16;
 const white_x = 0;
 const white_w = step;
 const page_x = white_x + white_w;
-pub const atlas_w = page_x + page_w;
-pub const atlas_h = page_h;
+const waves_x = page_x + page_w;
+pub const atlas_w = waves_x + wave_sources * wave_w;
+pub const atlas_h = @max(page_h, wave_h);
 pub const atlas_texels = atlas_w * atlas_h;
 pub const atlas_bytes = atlas_texels * 2;
 
 comptime {
-    std.debug.assert(atlas_w % step == 0);
+    std.debug.assert(atlas_w % step == 0 and wave_w % step == 0);
 }
 
 /// A texel of full value at a coverage: the coverage is the high byte.
@@ -76,10 +87,11 @@ pub fn load(atlas: []u16, page: draw.text.Page) void {
     }
 }
 
-/// The frame for a list: its vertices written into `vertices`, its draws appended to
-/// `stream`. `cmds` and `placed` are the list's; `face` is the one whose page the atlas
-/// holds; `palette` gives each ink its colour. False when the list draws nothing.
-pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *const draw.Face, palette: []const Colour, vertices: []u32, stream: *Stream, buffers: Buffers) bool {
+/// The frame for a list: its waveforms' rows written into the atlas, its vertices into
+/// `vertices`, its draws appended to `stream`. `cmds` and `placed` are the list's; `face`
+/// is the one whose page the atlas holds; `palette` gives each ink its colour; `waves` are
+/// the frame's waveforms, by source. False when the list draws nothing.
+pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *const draw.Face, palette: []const Colour, waves: []const draw.wave.Source, atlas: []u16, vertices: []u32, stream: *Stream, buffers: Buffers) bool {
     std.debug.assert(cmds.len <= max_commands and placed.len <= max_glyphs);
     const texture: Stream.Texture = .{ .index = buffers.atlas, .stride_bytes = atlas_w * 2, .width = atlas_w, .height = atlas_h };
     const size = [2]f32{ @floatFromInt(buffers.target.width), @floatFromInt(buffers.target.height) };
@@ -99,7 +111,35 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
                 writeQuad(vertices, quads, size, .{ x, y, x + c.rect.w, y + c.rect.h }, white);
                 quads += 1;
             },
-            .glyphs => for (placed[c.first..][0..c.count]) |p| {
+            .wave_whole, .wave_up, .wave_down => {
+                // a source the frame has no waveform for, past the slots, or of the other
+                // kind: nothing
+                if (c.source >= wave_sources or c.source >= waves.len) continue;
+                const w: u16 = @min(c.rect.w, wave_w);
+                const h: u16 = @min(c.rect.h, wave_h);
+                const slot_x: u32 = waves_x + @as(u32, c.source) * wave_w;
+                const shown: Shown = switch (c.op) {
+                    .wave_whole => switch (waves[c.source]) {
+                        .whole => |whole| .{ .whole = whole },
+                        .window => continue,
+                    },
+                    .wave_up, .wave_down => switch (waves[c.source]) {
+                        .window => |window| .{ .window = .{ .of = window, .place = c.place(), .way = if (c.op == .wave_up) .up else .down } },
+                        .whole => continue,
+                    },
+                    .fill, .glyphs => unreachable,
+                };
+                writeWave(atlas, slot_x, w, h, shown);
+                const tex_x: f32 = @floatFromInt(slot_x);
+                writeQuad(vertices, quads, size, .{ x, y, x + w, y + h }, .{
+                    tex_x / atlas_w,
+                    0,
+                    (tex_x + @as(f32, @floatFromInt(w))) / atlas_w,
+                    @as(f32, @floatFromInt(h)) / atlas_h,
+                });
+                quads += 1;
+            },
+            .glyphs => for (placed[c.run().first..][0..c.run().count]) |p| {
                 const g = face.glyphs[p.glyph];
                 const left = x + p.dx;
                 const top = y + p.dy;
@@ -117,6 +157,30 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
     }
     if (run) |r| flush(stream, buffers, texture, palette, r, quads, &drawn);
     return drawn;
+}
+
+/// What a waveform command shows: the whole track, or a window of rows from a place.
+const Shown = union(enum) {
+    whole: draw.wave.Whole,
+    window: struct { of: draw.wave.Window, place: i32, way: draw.wave.Way },
+
+    fn row(self: Shown, k: u16, h: u16) draw.wave.Row {
+        return switch (self) {
+            .whole => |whole| draw.wave.wholeRow(k, h, whole),
+            .window => |w| draw.wave.windowRow(w.place, w.way, k, w.of),
+        };
+    }
+};
+
+/// A waveform's rows into its slot: row `k` of a strip `w` by `h` at texel row `k`, each
+/// pixel it lights at the row's cover, the rest of the row nothing.
+fn writeWave(atlas: []u16, slot_x: u32, w: u16, h: u16, shown: Shown) void {
+    for (0..h) |k| {
+        const look = draw.wave.look(shown.row(@intCast(k), h), w);
+        for (atlas[k * atlas_w + slot_x ..][0..w], 0..) |*t, x| {
+            t.* = if (draw.wave.lit(@intCast(x), w, look.reach)) texel(look.cover) else 0;
+        }
+    }
 }
 
 /// Quads one after another in one ink at one cover, from `first`.
@@ -166,6 +230,7 @@ const testing = std.testing;
 /// A frame's storage for the tests, and what a test reads of it.
 const Frame = struct {
     vertices: [vertex_bytes / 4]u32 = undefined,
+    atlas: [atlas_texels]u16 = @splat(0),
     words: [stream_words]u32 = undefined,
     relocs: [stream_relocs]Stream.Reloc = undefined,
 
@@ -189,7 +254,7 @@ const List = draw.List(.{ .commands = 8, .glyphs = 8 });
 
 fn painted(frame: *Frame, list: *const List) struct { drawn: bool, stream: Stream } {
     var stream = Stream.init(&frame.words, &frame.relocs);
-    const drawn = paint(list.items(), list.placed(), &sample, &inks, &frame.vertices, &stream, Frame.buffers);
+    const drawn = paint(list.items(), list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.vertices, &stream, Frame.buffers);
     return .{ .drawn = drawn, .stream = stream };
 }
 
@@ -257,7 +322,7 @@ test "commands in one ink at one cover are one draw; another ink or cover is a r
     list.text(&sample, 0, 0, "AA", 800, 1, 255);
     list.fill(r, 1, 128);
     var stream = Stream.init(&frame.words, &frame.relocs);
-    _ = paint(list.items()[0..2], list.placed(), &sample, &inks, &frame.vertices, &stream, Frame.buffers);
+    _ = paint(list.items()[0..2], list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.vertices, &stream, Frame.buffers);
     const one_run = stream.items().len;
     const got = painted(&frame, &list);
     const w = got.stream.items();
@@ -295,7 +360,7 @@ test "the frame at the list's largest fits the vertices and the stream" {
     const frame = try testing.allocator.create(Frame);
     defer testing.allocator.destroy(frame);
     var stream = Stream.init(&frame.words, &frame.relocs);
-    try testing.expect(paint(list.items(), list.placed(), &sample, &inks, &frame.vertices, &stream, Frame.buffers));
+    try testing.expect(paint(list.items(), list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.vertices, &stream, Frame.buffers));
     // and the resolve after it
     stream.resolveTarget(Frame.buffers.target, .{ .index = 3, .stride_bytes = 3200, .width = 800, .height = 480, .format = .xrgb8888 });
     try testing.expect(!stream.overflow);

@@ -1,6 +1,6 @@
 # Where zlktr-xz stands: for whoever picks it up
 
-Brought up to date 2026-11-23, at the merge of `control-load`. The table under The goal is
+Brought up to date 2026-11-23, at the merge of `draw-scroll`. The table under The goal is
 the current state; the streams' table below it is the longer record and is older where the
 two differ. Everything a successor needs
 is on `main` or named here; nothing lives only in a conversation.
@@ -26,15 +26,17 @@ changing the pitch. UI can be extremely limited. Track, and stretch goal of wave
 scroll. Play again pauses. If we get this, we have this basics." The image is packaged as a
 FIT with that application and booted on the unit.
 
-| On its line | Holder | Where it is (2026-11-23, late) |
+| On its line | Holder | Where it is (2026-11-23, evening) |
 |---|---|---|
-| A stick found and mounted, one audio file read into the arena, a lane published as ready | Filesystem session | the disk thread runs in the program: a stick is mounted and unmounted (`threads/Disk.zig`, the helper, a drive's life); the lane's and request's types merged. Next: the WAV loader with the waveform's overview, and the published lane |
-| The deck thread, audio out, the deck's state, play and pause, the tempo to a step | Deck thread session | merged: the PCM interface as data, a block as the device's words, the deck's state with `next` and `render`, the runner's sound far end (a tone heard at each link's far end on the emulator). Next: `audio/Output` and the thread (DS4, DS5); its sound cases to be made to hold on a loaded host |
-| The block and the resampler | Sinc session | built; a step that moves in a line; reviewed independently three times, the third clean (its harness kept: the session's scratchpad `sinc-review-3/`). The measuring program `measure BLOCKS` built, run whole on the emulator, to be run on the unit |
-| The controls thread: the slider to a tempo, PLAY, LOAD, the outputs brought up | Prototype plan's session | built as far as it can be before the sitting: the step, the thread, the tempo, LOAD as a numbered load asked of the disk thread; the charting probe `links-chart`. The rows for PLAY and LOAD wait on the sitting; the program does not start the thread until the deck thread's start places the rings |
-| The arena's memory reserved and locked, the start and stop across the threads | the deck thread's DS5 holds most of it | what is left is looked at after DS5 |
-| The screen: a track's name first; the waveform and its scroll the stretch | UI session | merged: `src/draw/` (the list, fills, a line, glyphs), the smallest scene, the display's card and mode, the graphics core's card, the 3D stream and the flip. Next: the painter, then `picture` and `pixel` in the runner, the draw thread |
-| The image | coordinator, xzii-services | root `a8c316fa…` (the program mounts a stick) packaged with kernel `9f68b230` as `zlktr-utility-06e222a75013`, its emulator twin booted through the loader's route, selected for the unit's next power-on |
+| A stick found and mounted, one audio file read into the arena, a lane published as ready | Filesystem session | done on the emulator: the disk thread mounts a stick, the loader reads a WAV's pages into the arena from the playhead, retries a failing read, publishes the lane, the overview and a window of detail rows |
+| The deck thread, audio out, the deck's state, play and pause, the tempo to a step | Deck thread session | done on the emulator: a track heard at its pitch, moved by a tempo, PLAY again pausing; the program's start joins every thread. Open: both decks underrun steadily in the packaged image on the emulator (two periods); the unit decides |
+| The block and the resampler | Sinc session | built, reviewed three times; `measure 2000` waits on the unit |
+| The controls thread: the slider to a tempo, PLAY, LOAD, the outputs brought up | Prototype plan's session | built and joined; PLAY's and LOAD's rows are charted at the sitting, bound on the spot if the log is plain (`controls-press` waits for them) |
+| The screen: a track's name, the waveform and its scroll | UI session | done on the emulator: each deck's name, PLAY or PAUSE, the tempo, the overview strip, the scrolling lane; pixels checked. To measure on the unit: 434 KB of rows written a frame |
+| The image | coordinator, xzii-services | root `a19248e5…` from main `5ead81c` published; the image from `67504243…` (all threads started) booted on the emulator by the loader's route and selected for the unit's next power-on |
+
+So the goal runs on the emulator end to end but for one thing: nothing presses LOAD or PLAY on
+a real control until their bytes are charted. On the unit nothing of it has run yet.
 
 Not known, and on the line: PLAY and LOAD have no charted bytes (the map has the two TEMPO
 sliders and the browse encoder's turn), and PLAY, CUE and a jog's touch likely arrive on the

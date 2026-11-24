@@ -37,6 +37,9 @@ pub const limits: draw_.display.Limits = .{
     .inks = inks_most,
     .page_width = Painter.page_w,
     .page_height = Painter.page_h,
+    .wave_width = Painter.wave_w,
+    .wave_height = Painter.wave_h,
+    .wave_sources = Painter.wave_sources,
 };
 
 comptime {
@@ -63,6 +66,8 @@ gpu: Gpu,
 handles: [buffers]u32,
 target: Stream.Target,
 vertices: []u32,
+/// The atlas's texels, mapped: the face's page, and each frame the waveforms' rows.
+atlas: []u16,
 /// The face whose page the atlas holds: the caller's, and it outlives the display.
 face: *const draw_.Face,
 palette: [inks_most]Colour,
@@ -72,6 +77,24 @@ relocs: [Painter.stream_relocs]Stream.Reloc = undefined,
 /// Frames given to the core, and frames not drawn because the one before was not shown yet.
 frames: u32 = 0,
 busy: u32 = 0,
+/// How long the parts of a frame took, each the longest since the display was opened.
+times: Times = .{},
+/// When the last frame's flip was asked for, on the monotonic clock.
+committed_ns: ?u64 = null,
+
+/// The parts of a frame, in microseconds, each the longest yet: the painter and its
+/// encoding, the graphics core's submit call (which xzii measured at up to 15.2 ms on the
+/// unit, the plan's N1), the flip's commit, and from the commit to the frame shown.
+pub const Times = struct {
+    paint_us: u32 = 0,
+    submit_us: u32 = 0,
+    commit_us: u32 = 0,
+    shown_us: u32 = 0,
+
+    fn longest(most: *u32, from_ns: u64, to_ns: u64) void {
+        most.* = @max(most.*, std.math.lossyCast(u32, (to_ns -| from_ns) / std.time.ns_per_us));
+    }
+};
 
 pub const Error = Card.Error || Gpu.Error || error{
     /// A buffer of the display's card could not be handed to the graphics cores'.
@@ -115,6 +138,7 @@ pub fn open(face: *const draw_.Face, page: draw_.text.Page, palette: []const Col
         .handles = handles,
         .target = target,
         .vertices = vertices,
+        .atlas = atlas,
         .face = face,
         .palette = colours,
         .inks = @intCast(palette.len),
@@ -135,6 +159,17 @@ pub fn periodNs(self: *const Display) u64 {
     return @as(u64, mode.htotal) * mode.vtotal * std.time.ns_per_ms / mode.clock;
 }
 
+/// When the picture's row `y` of the frame drawn next is lit: the refresh after the last
+/// shown, then the mode's blanking and `y` rows of it (xzii display/Screen.zig, `scanoutNs`).
+/// Null before any frame has been shown. The panel's own delay from its input to light is
+/// not counted.
+pub fn litNs(self: *const Display, y: u16) ?u64 {
+    const last = self.card.last_flip_ns orelse return null;
+    const mode = &self.card.mode;
+    const period = self.periodNs();
+    return last + period + (@as(u64, mode.vtotal - mode.vdisplay) + y) * period / mode.vtotal;
+}
+
 /// The descriptor that is readable when a frame has been shown: what the thread that draws
 /// waits on, with whatever else it waits on.
 pub fn fd(self: *const Display) i32 {
@@ -143,8 +178,8 @@ pub fn fd(self: *const Display) i32 {
 
 /// The first frame: `list` drawn into the first buffer and waited for, then the panel's
 /// mode set on it. Called once, last in the program's start; it waits.
-pub fn show(self: *Display, list: anytype) Error!void {
-    const fence = try self.submit(0, list);
+pub fn show(self: *Display, list: anytype, waves: []const draw_.wave.Source) Error!void {
+    const fence = try self.submit(0, list, waves);
     defer os.sys.close(fence);
     var fds = [1]linux.pollfd{.{ .fd = fence, .events = linux.POLL.IN, .revents = 0 }};
     const ready = linux.poll(&fds, 1, first_frame_ms);
@@ -156,15 +191,19 @@ pub fn show(self: *Display, list: anytype) Error!void {
 
 /// A frame: `list` drawn and a flip to it asked for. It does not wait. `busy` when the
 /// frame before has not been shown yet: nothing is drawn, and the count says so.
-pub fn draw(self: *Display, list: anytype) Error!draw_.display.Drawn {
+pub fn draw(self: *Display, list: anytype, waves: []const draw_.wave.Source) Error!draw_.display.Drawn {
     if (self.card.queued != null) {
         self.busy += 1;
         return .busy;
     }
     const index = self.card.drawIndex();
-    const fence = try self.submit(index, list);
+    const fence = try self.submit(index, list, waves);
     defer os.sys.close(fence);
+    const before = os.sys.monotonicNs();
     try self.card.flip(index, fence);
+    const after = os.sys.monotonicNs();
+    Times.longest(&self.times.commit_us, before, after);
+    self.committed_ns = after;
     self.frames += 1;
     return .queued;
 }
@@ -173,7 +212,9 @@ pub fn draw(self: *Display, list: anytype) Error!draw_.display.Drawn {
 /// Called when the card's descriptor is readable.
 pub fn shown(self: *Display) ?draw_.display.Shown {
     if (!self.card.events()) return null;
-    return .{ .at_ns = self.card.last_flip_ns.?, .count = self.card.last_sequence.? };
+    const at = self.card.last_flip_ns.?;
+    if (self.committed_ns) |committed| Times.longest(&self.times.shown_us, committed, at);
+    return .{ .at_ns = at, .count = self.card.last_sequence.? };
 }
 
 /// Refreshes on which the panel showed a frame again because the next was not ready.
@@ -181,17 +222,19 @@ pub fn repeated(self: *const Display) u64 {
     return self.card.repeated;
 }
 
-/// `list` painted into the panel's buffer `index`: the draws, then the resolve of the
-/// target into the buffer, submitted. The fence that signals when the core has done it;
+/// `list` painted into the panel's buffer `index`, with the frame's waveforms: the draws,
+/// then the resolve of the target into the buffer, submitted. The fence that signals when the core has done it;
 /// the caller closes it.
-fn submit(self: *Display, index: u8, list: anytype) Error!i32 {
+fn submit(self: *Display, index: u8, list: anytype, waves: []const draw_.wave.Source) Error!i32 {
     const List = @TypeOf(list.*);
     comptime {
         // a list this display cannot draw whole is a program that does not build
         std.debug.assert(List.commands <= limits.commands and List.glyphs <= limits.glyphs);
     }
+    const started = os.sys.monotonicNs();
     var stream = Stream.init(&self.words, &self.relocs);
-    _ = Painter.paint(list.items(), list.placed(), self.face, self.palette[0..self.inks], self.vertices, &stream, .{
+    std.debug.assert(waves.len <= limits.wave_sources);
+    _ = Painter.paint(list.items(), list.placed(), self.face, self.palette[0..self.inks], waves, self.atlas, self.vertices, &stream, .{
         .target = self.target,
         .vertices = vertices_index,
         .atlas = atlas_index,
@@ -208,5 +251,9 @@ fn submit(self: *Display, index: u8, list: anytype) Error!i32 {
     var bos: [buffers]etnaviv.SubmitBo = undefined;
     var relocs: [Painter.stream_relocs]etnaviv.SubmitReloc = undefined;
     const tables = try Gpu.prepare(&stream, &self.handles, &bos, &relocs);
-    return self.gpu.submit(stream.items(), tables);
+    const painted = os.sys.monotonicNs();
+    const fence = try self.gpu.submit(stream.items(), tables);
+    Times.longest(&self.times.paint_us, started, painted);
+    Times.longest(&self.times.submit_us, painted, os.sys.monotonicNs());
+    return fence;
 }

@@ -142,6 +142,28 @@ over both and plays on, and the runner judges a take in the stretches between th
 | The device decides nothing | what follows an underrun or a suspension is the thread's phase, a pure function tested without a device |
 | The record sizes checked at compile time | the deck's layout is not the test machine's; a test that ran only where the tests run would not see the deck's |
 
+### Two periods on the emulator
+
+Measured 2026-11-23, the whole program run 20 s on the emulator's machine with both decks
+writing silence, each line runs of the same kind, the counts each deck's:
+
+| The emulator | The program | Periods | Underruns a deck in 20 s | The host's load |
+|---|---|---|---|---|
+| its 3D core under QEMU's big lock | without the draw thread | 2 | 19 to 35 | 13 to 14 |
+| the same | with it | 2 | 30 to 406 | 7 to 12 |
+| the same | with it | 4 | 0 to 17 | 11 |
+| QEMU 40ae87d0172e: its 3D core on a thread of its own | without the draw thread | 2 | 0 to 3 | 4 to 5 |
+| the same | with it | 2 | 2 to 7 | 5 to 7 |
+
+No turn of an empty deck is the work of a millisecond (a mean of 143 to 218 us on the
+second build); the turns over budget are the emulator's machine standing still. While the
+emulator's 3D core rendered under QEMU's big lock, the draw thread's frames stopped the
+machine five- to tenfold more often and two periods could not ride it out; with the core
+on a thread of its own (the emulator's session, 2026-11-23) the program holds two periods
+on the emulator but for a few underruns, the host being quieter for those runs too. None
+of it says anything of the unit, where the 3D core is the chip's and the draw thread is
+on another core: the unit's ten minutes (the plan's DM3) decide the number.
+
 ## Gaps
 
 | Gap | |

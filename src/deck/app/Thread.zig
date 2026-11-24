@@ -119,6 +119,9 @@ pub fn start(
             os.sched.nameThread(thread.spec.name);
             os.sched.pinToCpu(thread.spec.cpu) catch return thread.end(.affinity);
             if (setup) |f| f(ctx);
+            // a thread with a deadline never meets a page of its stack for the first time
+            // in a turn: all of it is touched now, before the thread is given its class
+            if (thread.spec.class == .fifo and thread.spec.stack_bytes > stack_kept) touchStack(thread.spec.stack_bytes - stack_kept);
             switch (thread.spec.class) {
                 .fifo => |priority| os.sched.setFifo(0, priority) catch return thread.end(.scheduler),
                 .default => os.sched.setDefault(0) catch return thread.end(.scheduler),
@@ -134,6 +137,29 @@ pub fn start(
         return e;
     };
 }
+
+/// What of a thread's stack is left untouched at its start: what is already in use above
+/// the frame.
+const stack_kept = 32 * 1024;
+
+/// Write to `bytes` of the calling thread's stack below here, a byte a page: each page of
+/// it is then present, and stays so: the kernel is built without swap. The pages are
+/// written where they are, below this call, not by calls made one inside another: how
+/// much of the stack a call takes is the compiler's, and a count of calls took more than
+/// it counted in the program's own build and ran off the stack's end.
+fn touchStack(bytes: usize) void {
+    var here: u8 = 0;
+    std.mem.doNotOptimizeAway(&here);
+    const top = @intFromPtr(&here);
+    var below: usize = page_bytes;
+    while (below <= bytes) : (below += page_bytes) {
+        const byte: *volatile u8 = @ptrFromInt(top - below);
+        byte.* = 0;
+    }
+}
+
+/// The size of a page of memory on every machine these programs run on.
+const page_bytes = 4096;
 
 /// The body's report that it is in place. Once.
 pub fn inPlace(self: *Thread) void {

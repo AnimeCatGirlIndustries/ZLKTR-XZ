@@ -29,6 +29,19 @@ pub const screen = struct {
     /// The height of the band at the top of each deck's half that names its track: three
     /// lines of text (xzii deck/config.zig:401, `ui.header_height`).
     pub const header_height = 56;
+    /// The width of the strip along a deck's outer edge that shows the whole track (xzii
+    /// deck/config.zig:402, `ui.overview_width`).
+    pub const overview_width = 20;
+    /// The height of the mark at the playhead's place on that strip (xzii
+    /// deck/config.zig:404, `ui.marker_height`).
+    pub const marker_height = 2;
+    /// Pixels between a deck's lanes' area and what is beside it (xzii deck/config.zig:403,
+    /// `ui.lane_margin`).
+    pub const lane_margin = 2;
+    /// The playhead's row, in pixels from the top of the lanes' area: three quarters down,
+    /// so more of what is coming shows than of what has played, with time running up (xzii
+    /// deck/ui/layout.zig, `playhead_row.default`).
+    pub const playhead_row = 304;
 };
 
 /// The display's card, as the program asks the kernel for it.
@@ -340,6 +353,16 @@ pub const files = struct {
     /// A choice: files held open at once: a lane's each, a directory, a first sector's
     /// node a socket.
     pub const open = 8;
+};
+
+/// What is drawn of a track's audio (src/deck/waveform/).
+pub const waveform = struct {
+    /// Rows of a lane's detail window, each a hundredth of a second: the screen's lane shows
+    /// about 120 rows behind the playhead and 304 ahead of it, and the window moves when
+    /// the playhead leaves its middle half, so a quarter of it, 256 rows, is the least
+    /// either side; with room for a frame and a jump (the screen's session, 2026-11-23).
+    /// About ten seconds; 4 KiB of columns a lane.
+    pub const detail_rows = 1024;
 };
 
 /// The loader: a track read from a drive into the arena (src/deck/disk/Loader.zig).

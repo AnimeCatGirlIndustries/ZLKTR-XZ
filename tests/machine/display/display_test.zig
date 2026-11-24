@@ -38,16 +38,16 @@ test "the scene's frames are drawn and shown: the first with the mode set, each 
     var list: scene.decks.List = .empty;
     // the left deck holds a track and plays it a little fast; the right holds nothing
     scene.decks.build(&list, &.{ .{ .name = "A TRACK.WAV", .playing = true, .tempo_ppm = 12_300 }, .{} });
-    try display.show(&list);
+    try display.show(&list, &.{});
 
     var last: ?u32 = null;
     for (0..8) |frame| {
         // the tempo moves, so each frame's text is another
         scene.decks.build(&list, &.{ .{ .name = "A TRACK.WAV", .playing = frame % 2 == 0, .tempo_ppm = @intCast(frame * 1_000) }, .{} });
-        try testing.expectEqual(draw.display.Drawn.queued, try display.draw(&list));
+        try testing.expectEqual(draw.display.Drawn.queued, try display.draw(&list, &.{}));
         // asked again before that one is shown: not drawn, and counted
         const busy_before = display.busy;
-        try testing.expectEqual(draw.display.Drawn.busy, try display.draw(&list));
+        try testing.expectEqual(draw.display.Drawn.busy, try display.draw(&list, &.{}));
         try testing.expectEqual(busy_before + 1, display.busy);
 
         const shown = awaitShown(&display, 1000) orelse return error.FrameNotShown;
@@ -61,7 +61,7 @@ test "the scene's frames are drawn and shown: the first with the mode set, each 
     // the last frame, as the panel has it: the scene's own inks, each its colour. Drawn and
     // shown once more first: one flip's event can come a refresh before the panel has the
     // buffer, a second's cannot leave the frame unshown
-    try testing.expectEqual(draw.display.Drawn.queued, try display.draw(&list));
+    try testing.expectEqual(draw.display.Drawn.queued, try display.draw(&list, &.{}));
     _ = awaitShown(&display, 1000) orelse return error.FrameNotShown;
     var step = try Step.open();
     defer step.close();
@@ -86,5 +86,9 @@ test "the scene's frames are drawn and shown: the first with the mode set, each 
     far.pixel(123, 5, label);
     far.pixel(132, 6, label);
     far.pixel(127, 5, column);
+    // each band's pixels whose centres lie on the edge its two triangles share, which the
+    // emulator's stand-in drew for neither until its QEMU 096b226d44b0: drawn once, in the
+    // band's colour
+    for ([_][2]u16{ .{ 397, 0 }, .{ 392, 1 }, .{ 387, 2 }, .{ 382, 3 }, .{ 377, 4 }, .{ 677, 0 }, .{ 657, 4 } }) |at| far.pixel(at[0], at[1], column);
     try step.caughtUp();
 }

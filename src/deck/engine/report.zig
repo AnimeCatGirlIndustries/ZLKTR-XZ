@@ -141,6 +141,9 @@ pub const Counts = struct {
     /// its report published; and the longest, in microseconds.
     over_budget: u32 = 0,
     turn_us_most: u32 = 0,
+    /// Turns made, and their time all told in microseconds: with the count, a turn's mean.
+    turns: u32 = 0,
+    turn_us_total: u64 = 0,
 
     /// A cut a command made.
     pub fn cut(self: *Counts, made: deck.Cut) void {

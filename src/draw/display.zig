@@ -4,7 +4,7 @@
 //! of functions: the type is the display.
 //!
 //! A display is given, once and before any frame, the face its glyphs are drawn from and
-//! the colour of each ink. Then it is given a list a frame. It says of itself what it can
+//! the colour of each ink. Then it is given a list a frame, with the frame's waveforms. It says of itself what it can
 //! draw in a frame (`limits`, known when the program is built, so a list too large for it
 //! is a build that fails) and, when a frame has reached the panel, when that was.
 //! docs/components/deck/notes/ui-plan.md, What a driver is.
@@ -23,6 +23,11 @@ pub const Limits = struct {
     /// The largest face's page it takes.
     page_width: u16,
     page_height: u16,
+    /// The widest and tallest strip a waveform is drawn in, and how many waveforms a frame
+    /// may have.
+    wave_width: u16,
+    wave_height: u16,
+    wave_sources: u8,
 };
 
 /// What became of a frame given to a display.
@@ -51,7 +56,7 @@ pub fn check(comptime D: type) void {
 
 test "a type that states its limits and has a display's calls is one" {
     const Whole = struct {
-        pub const limits: Limits = .{ .width = 8, .height = 8, .commands = 1, .glyphs = 1, .inks = 1, .page_width = 16, .page_height = 16 };
+        pub const limits: Limits = .{ .width = 8, .height = 8, .commands = 1, .glyphs = 1, .inks = 1, .page_width = 16, .page_height = 16, .wave_width = 16, .wave_height = 8, .wave_sources = 1 };
         pub fn open() void {}
         pub fn close() void {}
         pub fn show() void {}

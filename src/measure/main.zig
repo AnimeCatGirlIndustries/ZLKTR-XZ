@@ -3,6 +3,7 @@
 //! units and what it was made on.
 //!
 //!   measure BLOCKS
+//!   measure load
 //!
 //! BLOCKS is how many blocks each reading is taken over, each timed alone: the choice of
 //! whoever sits at the unit, and there is no default. 2,000 is 5.8 s of audio a reading, a
@@ -14,13 +15,20 @@
 //!   block   a deck's block (`engine.block.make`) at each step that matters, its stack, and
 //!           a page converted from another rate
 //!
-//! The deck thread's readings (a turn with its device) and the loader's become files of
-//! this program as they exist.
+//!   turn    both decks' threads on the card, a tone at each tempo that matters: each deck's
+//!           turns, their mean and longest, and what went wrong at its device
+//!
+//!   load    `measure load`: a drive's track loaded through the deck program's own disk
+//!           thread, as LOAD asks it: the time to ready and to the whole track, the audio
+//!           loaded a second, and the memory before and after. Its memory is not locked,
+//!           as the deck program's arena is not
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const block = @import("block.zig");
+const turn = @import("turn.zig");
+const load = @import("load.zig");
 
 /// Every line goes to the console.
 pub const std_options: std.Options = .{ .logFn = os.log.write };
@@ -43,21 +51,40 @@ const blocks_most = 1_250_000;
 
 /// The program's exit statuses. 0 is every reading made; a reading that could not be made
 /// (the thread not placed, the arena not filled, audio missing, the stack's pattern not
-/// found) is 1, with the line that says which; not told how many blocks to read is 2.
+/// found; no drive, a refused load, a page cache not dropped) is 1, with the line that says
+/// which; told neither form is 2.
 const Exit = enum(u8) { read = 0, not_read = 1, not_told = 2 };
 
+/// What the program was told to read.
+const Asked = union(enum) {
+    /// The block's readings and the decks' turns, each over this many blocks.
+    blocks: u32,
+    /// A drive's track loaded.
+    load,
+};
+
 pub fn main(init: std.process.Init.Minimal) u8 {
-    const blocks = told(init.args) orelse {
-        log.err("run as: measure BLOCKS, the blocks each reading is taken over, from 1 to {d}; 2000 is a first look", .{blocks_most});
+    const asked = told(init.args) orelse {
+        log.err("run as: measure BLOCKS (the blocks each reading is taken over, from 1 to {d}; 2000 is a first look) or measure load", .{blocks_most});
         return @backingInt(Exit.not_told);
     };
+    // decided before anything is locked or placed
+    return @backingInt(switch (asked) {
+        .blocks => |blocks| readBlocks(blocks),
+        .load => if (load.run()) Exit.read else Exit.not_read,
+    });
+}
+
+/// The block's readings on a thread placed as a deck's, its memory locked, then the decks'
+/// turns.
+fn readBlocks(blocks: u32) Exit {
     var made: Made = .{ .memory_locked = true, .blocks = blocks };
     os.sched.lockAllMemory() catch {
         made.memory_locked = false;
     };
     if (!block.prepare()) {
         log.err("the arena could not be filled", .{});
-        return @backingInt(Exit.not_read);
+        return .not_read;
     }
     var thread = deck.Thread.init(.{
         .name = "measure",
@@ -67,24 +94,27 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     });
     thread.start(Made, &made, null, body) catch |e| {
         log.err("the thread could not be started: {s}", .{@errorName(e)});
-        return @backingInt(Exit.not_read);
+        return .not_read;
     };
     const placed = thread.awaitInPlace(place_limit_ns);
     thread.join();
     switch (placed) {
-        .in_place => return @backingInt(if (made.whole) Exit.read else Exit.not_read),
+        // the block's readings made, the decks' turns: their threads place themselves
+        .in_place => return if (made.whole and turn.run(blocks)) .read else .not_read,
         .ended => |fault| log.err("the thread was not placed on core {d} at SCHED_FIFO {d}: {s}", .{ board.cores.audio, board.fifo.deck_thread, @tagName(fault) }),
         .late => log.err("the thread did not come into place", .{}),
     }
-    return @backingInt(Exit.not_read);
+    return .not_read;
 }
 
-/// The blocks a reading, from the program's one argument; null when it was not given one
-/// number in range.
-fn told(args: std.process.Args) ?u32 {
+/// What to read, from the program's one argument: `load`, or a number of blocks in range;
+/// null for anything else.
+fn told(args: std.process.Args) ?Asked {
     if (args.vector.len != 2) return null;
-    const blocks = std.fmt.parseInt(u32, std.mem.sliceTo(args.vector[1], 0), 10) catch return null;
-    return if (blocks >= 1 and blocks <= blocks_most) blocks else null;
+    const word = std.mem.sliceTo(args.vector[1], 0);
+    if (std.mem.eql(u8, word, "load")) return .load;
+    const blocks = std.fmt.parseInt(u32, word, 10) catch return null;
+    return if (blocks >= 1 and blocks <= blocks_most) .{ .blocks = blocks } else null;
 }
 
 fn body(made: *Made, thread: *deck.Thread) deck.Thread.Ended {
