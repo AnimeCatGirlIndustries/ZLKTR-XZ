@@ -63,6 +63,22 @@ that is to change it is its `notes/write-ring.md`.
 | The gated links (`mixer`, the jogs) | exchange whenever the microcontroller asserts its ready line, from binding. A write does not start exchanges. On the unit all three exchanged from the first second, before the program's first frame |
 | So a reader needs no write | replies arrive with nothing written: one after every open, one when the reply changes, one when a device answers again |
 
+### What a stock cold start sends
+
+Read from a bus trace of the stock software's cold start, nothing touched (xzii-services'
+`stock-capture-20261124`, `start.trace.gz`, 112 s of uptime from 9.2 s; bus traffic only:
+what the SoC sent and received on each link). The trace's bytes are in the order the stock
+driver handed them to the SPI core, each four reversed against the order here and in
+`idle_frames.zig`. Times are seconds of uptime.
+
+| Link | What the start sends |
+|---|---|
+| Before the first frame | zeros, on every link from about 10.89 s: transfers of the read's length (36, 32, 56 bytes) or 32, not the write's |
+| `panel` | from its first frame (11.00 s) to the end, 45,019 frames, the one frame `idle_frames.panel` holds, byte for byte |
+| `mixer` | from its first frame (10.92 s), `idle_frames.mixer` with the counter from 1, but for byte 33: `0x10` in the first 49 frames, to 11.04 s, `00` after. With that, the start's frame and ours are the same but for the counter and the check. What byte 33 is is not known |
+| The jogs | the first five or six frames (10.92 to 11.00 s): byte 0 `02`, bytes 6 and 7 `0080`, bytes 83, 84, 93 and 94 zero. From 11.00 s byte 0 is `00`, 6 and 7 `0c83`, 83 and 84 `0101`, 93 and 94 `7f7f`; from 11.03 s the display's fields fill (bytes 15 to 17, 35 to 42, 67 to 69) and the display record's number (10 and 11) moves with each record, every 10 to 15 ms, to the end. Byte 12 is `0x10` in every frame on the left jog's link and `0x20` on the right's, as in `idle_frames`' frames from 2026-11-13: it names the jog (a candidate). At rest with nothing loaded the right jog's frame differs from `idle_frames.jog_r` only in byte 1 (`00` here, `20` in ours), byte 18 (`01`, `29`), bytes 35 and 36 (display values) and the record's number; the left's differs in 27 bytes, its frame in `idle_frames` being from a session with a track loaded |
+| `power` | written by the stock program from 11.00 s, 116 bytes a transfer. Byte 51 is `00` to 12.14 s, then turns between `01` and `00` about every quarter second, and holds `01` from 17.08 s: from then the frame is the driver's up frame (`power_running`, its check `0x8824`), byte for byte. Nothing else of it moves. What byte 51 is, a light or the mute, is not known; if the mute, stock opens the outputs 6.1 s after its first frame. Our program writes the power controller nothing: the driver's outputs call sends that frame (`config.control.outputs_after_ms`) |
+
 To leave the program for the driver, decided by Colin on 2026-11-19 and not yet built
 (xz-linux's tasks `mculink.tx-fields` and `mculink.tx-ring`): the counter the mixer's and the
 jogs' frames carry, and every written frame's check. The driver is then to stamp both on
