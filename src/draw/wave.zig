@@ -31,14 +31,16 @@ pub const Whole = struct {
 
 /// A window of a track's detail rows, as a display is given it for a frame: the rows from
 /// the track's row `first`, and a bit a row that says it is made (in words of `usize`, the
-/// first row in the first word's lowest bit). A view: the caller's, unchanged while the
-/// frame is drawn.
+/// first row in the first word's lowest bit). `key` names the load the rows are of: a made
+/// row of one key and one number is the same from frame to frame, so a display may keep
+/// what it drew of it. A view: the caller's, unchanged while the frame is drawn.
 pub const Window = struct {
+    key: u64,
     first: u32,
     columns: []const Column,
     made: []const usize,
 
-    pub const none: Window = .{ .first = 0, .columns = &.{}, .made = &.{} };
+    pub const none: Window = .{ .key = 0, .first = 0, .columns = &.{}, .made = &.{} };
 
     fn isMade(w: Window, i: usize) bool {
         const bits = @bitSizeOf(usize);
@@ -281,7 +283,7 @@ test "a scrolling row: the window's when made, not read when outside it or unmad
     // a window of four rows from row 10: rows 10, 11 and 13 made, 12 not
     const columns = [4]Column{ column(1, 0), column(2, 0), column(3, 0), column(4, 0) };
     const made = [1]usize{0b1011};
-    const w: Window = .{ .first = 10, .columns = &columns, .made = &made };
+    const w: Window = .{ .key = 1, .first = 10, .columns = &columns, .made = &made };
     // time running down from row 9 at the strip's top: pixel row k shows row 9 + k
     const t = top(9 * one, 0, 0, .down);
     try testing.expectEqual(Row.unread, windowRow(t, .down, 0, w));
