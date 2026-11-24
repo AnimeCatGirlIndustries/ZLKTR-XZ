@@ -177,7 +177,6 @@ tree live, so a half-finished edit there can break a build here for a moment.
 |---|---|
 | How long a hung deck program may hang before the machine resets (70.4 s measured; a short watchdog period would make it about 15 s) | inventory, decision 15 |
 | Whether DHCP becomes the supervisor's own client or stays the `udhcpc` service it starts | inventory, decision 14 |
-| Whether the four idle frames the program writes at a link's open, copied from what the stock software sent, may stay; the mixer's settings frozen in its idle frame | `src/deck/links/idle_frames.zig` |
 | What "build images" he wants streamlined: the unit's root images, or the containers used to build and test | not written elsewhere |
 | The deck thread's DQ1 to DQ5 (what it holds, what load and play are before the sitting, periods a buffer, a core a deck, who brings the outputs up) | deck thread plan, Questions |
 | What the prototype plan's session takes next: the controls side (P13, P14) or the rest of the runtime | prototype plan, Steps |
@@ -188,6 +187,18 @@ tree live, so a half-finished edit there can break a build here for a moment.
 | The library's first form | prototype plan, Q2; he is taking it to a session of its own |
 | The Zig compiler fault: filed by him, or by a session from which account | [zig-strip-inline-issue-draft.md](zig-strip-inline-issue-draft.md), not posted |
 | The sinc engine's remaining questions (S1's numbers, S2, S5, S6, S8) | sinc plan |
+
+## Decided since the goal (2026-11-24)
+
+| Question | Colin's answer |
+|---|---|
+| Bytes copied from what the stock software sent, where not understood (the idle frames, the jog display's frames) | "Yes, labelled as copied": they may stay as named constants labelled copied and not understood, until a capture explains them |
+| The click at PLAY | "leave cut as is, there should be a feature at some point to snap hot cue point at zero crossing" |
+| The load path | a load window, one file at a time, converted whole to 44,100 Hz 24-bit into the arena; WAV, AIFF, FLAC, MP3 (all four on main; MP3 by vendored minimp3, CC0) |
+| The 9P peer | found by discovery on the network; the deck shows the pairing code; LOAD the peer's first file; unsealed sessions for now; "let's just get a proof of concept" (built, held on its branch) |
+| The jog wheel's CDJ mode | "it's temp + bend. it's like speeding up and having the tempo pick up to it. let's make sure we have specs for each mode": a spec of every mode is being written before more wheel code; the wheel's branches are held |
+
+Open: who builds the deck's own 9P server (the peer's product path needs it).
 
 ## The development machine
 
