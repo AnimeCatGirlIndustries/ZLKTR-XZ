@@ -9,6 +9,8 @@
 //!   request what the disk thread is asked, and the ring it is asked on
 //!   io      who asks an op of the thread's files, and which volume is which
 //!   Loader  a lane's load: which file, read whole into the load region, its pages made in the arena, its overview, what it says
+//!   whole   a file written whole on a drive by core's rule
+//!   preferences a DJ's settings kept on a drive's deck.conf: written 5 s after the last change a hand made
 //!   convert which of a file's frames a page needs, and the page made from them: stored, or converted from another rate
 pub const drive = @import("drive.zig");
 pub const volume = @import("volume.zig");
@@ -18,6 +20,8 @@ pub const request = @import("request.zig");
 pub const io = @import("io.zig");
 pub const Loader = @import("Loader.zig");
 pub const convert = @import("convert.zig");
+pub const whole = @import("whole.zig");
+pub const preferences = @import("preferences.zig");
 
 pub const Request = request.Request;
 
@@ -30,4 +34,6 @@ test {
     _ = io;
     _ = Loader;
     _ = convert;
+    _ = whole;
+    _ = preferences;
 }

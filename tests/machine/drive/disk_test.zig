@@ -82,3 +82,54 @@ test "two sticks, one a socket: each is its own drive, and pulling one leaves th
     _ = try awaitState(&running.shared, .usb_2, .absent);
     try testing.expect(!mountedAt("/run/stick/2"));
 }
+
+const Preferences = deck.disk.preferences.Preferences;
+const wait_ms = deck.config.preferences.write_after_ms;
+
+/// Whether a file of the stick's root is there.
+fn there(comptime name: []const u8) bool {
+    var buf: [64]u8 = undefined;
+    return switch (os.sys.readFile("/run/stick/1/" ++ name, &buf)) {
+        .err => |e| if (e == .NOENT) false else true,
+        else => true,
+    };
+}
+
+test "settings a hand changed are kept on the stick: deck.conf written whole in core's form the wait after the change, and not before; the start's value writes nothing" {
+    // where the controls thread publishes what it holds, with its first value, at its start
+    var held: deck.core.rt.Published(Preferences) = .{};
+    held.publish(&.{});
+    var running: Running = undefined;
+    try running.beginWith(null, &held);
+    defer running.end();
+    far.stickPlug(.usb_1);
+    _ = try awaitState(&running.shared, .usb_1, .present);
+
+    // a hand's change: deck 2's brake to 700 ms, deck 1 locked
+    var changed: Preferences = .{};
+    changed.deck[1].brake_ms = 700;
+    changed.deck[0].locked = true;
+    held.publish(&changed);
+    os.sys.signal(running.shared.wake);
+    const at = os.sys.monotonicNs();
+
+    // nothing in the wait
+    far.sleepMs(wait_ms - 1000);
+    try testing.expect(!there("deck.conf"));
+    // and then the file: what differs from the defaults, a deck's own with its deck
+    const until = at + (wait_ms + 5000) * std.time.ns_per_ms;
+    var buf: [256]u8 = undefined;
+    const text = while (os.sys.monotonicNs() < until) {
+        switch (os.sys.readFile("/run/stick/1/deck.conf", &buf)) {
+            .whole => |whole| break whole,
+            else => far.sleepMs(50),
+        }
+    } else return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\ndeck1.vinyl.locked = on\n", text);
+    // the write's own names went with its renames
+    try testing.expect(!there("deck.conf.part") and !there("deck.conf.new"));
+
+    far.stickPull(.usb_1);
+    _ = try awaitState(&running.shared, .usb_1, .absent);
+    far.stickClean(.usb_1);
+}

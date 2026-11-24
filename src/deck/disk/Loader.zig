@@ -187,6 +187,12 @@ pub fn holding(self: *const Loader) bool {
     return false;
 }
 
+/// Whether a load is reading a socket's drive now: a write to it waits.
+pub fn reading(self: *const Loader, socket: Socket) bool {
+    const load = self.active orelse return false;
+    return self.lane[load.lane].socket == socket and !load.read_end;
+}
+
 /// Whether a page could be made now: the thread then turns again at once, not on a tick.
 pub fn busy(self: *const Loader) bool {
     const load = self.active orelse return false;
