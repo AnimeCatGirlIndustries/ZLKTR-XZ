@@ -11,18 +11,22 @@ const std = @import("std");
 const root = @import("root.zig");
 const stick = @import("stick.zig");
 const container = @import("container.zig");
+const program = @import("program.zig");
 const tones = @import("../tools/tones.zig");
 
-/// The reference FLAC encoder and what it needs beyond the container's own C library, from
-/// Alpine v3.21's main repository, for 64-bit ARM.
+/// The reference FLAC and MP3 encoders and what they need beyond the container's own C
+/// library, from Alpine v3.21's main repository, for 64-bit ARM.
 pub const packages = [_]stick.Apk{
     .{ .name = "flac", .version = "1.4.3-r1", .repository = "main", .sha256 = "395a2d5da6ca98d6ce6fcd18863e581f94db9f2a92761bea6a5a2862a980e0a4", .pinned_in = "zbuild/encoded.zig" },
     .{ .name = "libflac", .version = "1.4.3-r1", .repository = "main", .sha256 = "cbecc67d937b26329425a9e7ef2c9a7e25e402425f0bdfbc0009493f1dc51c07", .pinned_in = "zbuild/encoded.zig" },
     .{ .name = "libogg", .version = "1.3.5-r5", .repository = "main", .sha256 = "7fe6ace2309310aaccdeb0a21d654cc370bdb212980916b9be17c49bcd8a45ca", .pinned_in = "zbuild/encoded.zig" },
+    .{ .name = "lame", .version = "3.100-r5", .repository = "main", .sha256 = "1b37c031e86abae918b9e0e542f7c8f059a3702b9eeca28af962cb0678119203", .pinned_in = "zbuild/encoded.zig" },
+    .{ .name = "libncursesw", .version = "6.5_p20241006-r3", .repository = "main", .sha256 = "c1a5a3a552ad4d44c94454555f38de71b151dc2d608ea2246d92b3bd845b7f3a", .pinned_in = "zbuild/encoded.zig" },
+    .{ .name = "ncurses-terminfo-base", .version = "6.5_p20241006-r3", .repository = "main", .sha256 = "a86fb76ba2ac494ed3a550a5c42d032c486d942966bceae38f6ce95eaa384550", .pinned_in = "zbuild/encoded.zig" },
 };
 
 /// The directory of every tone's encoded files: `<name><setting>.flac` for each of its FLAC
-/// settings.
+/// settings, `<name>-<tag>.mp3` for each of its MP3 ones.
 pub fn files(b: *std.Build) std.Build.LazyPath {
     const writer = b.addRunArtifact(b.addExecutable(.{
         .name = "tone_wav",
@@ -37,9 +41,10 @@ pub fn files(b: *std.Build) std.Build.LazyPath {
 
     var script: std.ArrayList(u8) = .empty;
     script.appendSlice(b.allocator, "apk add -q --no-network --allow-untrusted /apk/*.apk\n") catch @panic("OOM");
-    for (tones.all) |tone| for (tone.flac) |setting| {
-        script.print(b.allocator, "flac -s -f {s} -o /out/{s}{s}.flac /in/{s}.wav\n", .{ setting, tone.name, setting, tone.name }) catch @panic("OOM");
-    };
+    for (tones.all) |tone| {
+        for (tone.flac) |setting| script.print(b.allocator, "flac -s -f {s} -o /out/{s}{s}.flac /in/{s}.wav\n", .{ setting, tone.name, setting, tone.name }) catch @panic("OOM");
+        for (tone.mp3) |m| script.print(b.allocator, "lame --quiet --nohist {s} /in/{s}.wav /out/{s}-{s}.mp3\n", .{ m.args, tone.name, tone.name, m.tag }) catch @panic("OOM");
+    }
     const encode = b.addSystemCommand(&.{ "docker", "run", "--rm", "--platform", stick.tools.platform });
     encode.setName("encode the named tones with the pinned reference encoders (Docker)");
     encode.addPrefixedDirectoryArg("--mount=type=bind,readonly,target=/in,source=", wavs);
@@ -58,6 +63,7 @@ pub fn check(b: *std.Build, target: std.Build.ResolvedTarget, core_module: *std.
         .optimize = .Debug,
         .imports = &.{.{ .name = "zlktr_core", .module = core_module }},
     });
+    program.minimp3(b, codec);
     return b.addExecutable(.{
         .name = "codec-encoded",
         .root_module = b.createModule(.{

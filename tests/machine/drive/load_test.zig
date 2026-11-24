@@ -772,3 +772,70 @@ test "a FLAC on the stick, bigger than the load window, is decoded as it is read
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
+
+/// An MP3 of `count` silent frames (MPEG-1 Layer III, 44,100 Hz, 128 kbit/s, stereo, 417
+/// bytes each: side information and data all zero) after the encoder's frame, whose Info
+/// tag says how many follow and whose LAME tag the delay and padding given. Written here, as
+/// the FLAC is: an MP3 that is not silence needs an encoder, and the decoding of the
+/// reference encoder's is `codec-encoded`'s; this case is the loader's way through one.
+fn makeMp3(buf: []u8, count: u32, delay: u12, padding: u12) []const u8 {
+    const frame_bytes = 417;
+    for (0..count + 1) |f| {
+        const frame = buf[f * frame_bytes ..][0..frame_bytes];
+        @memset(frame, 0);
+        frame[0..4].* = .{ 0xFF, 0xFB, 0x90, 0x00 };
+    }
+    // the encoder's frame: after its header (4) and side information (32), "Info", the flag
+    // that the frames' count follows, the count; then the LAME tag, 21 bytes into which are
+    // the delay and the padding in twelve bits each
+    @memcpy(buf[36..40], "Info");
+    std.mem.writeInt(u32, buf[40..44], 1, .big);
+    std.mem.writeInt(u32, buf[44..48], count, .big);
+    @memcpy(buf[48..57], "LAME3.100");
+    buf[48 + 21] = @intCast(delay >> 4);
+    buf[48 + 22] = @intCast((@as(u16, delay) & 0x0F) << 4 | padding >> 8);
+    buf[48 + 23] = @intCast(padding & 0xFF);
+    return buf[0 .. (count + 1) * frame_bytes];
+}
+
+test "an MP3 on the stick is decoded as it is read: its length is what its tags say less the encoder's delay and padding, and every page of it is made" {
+    var running: bench.Running = undefined;
+    try running.begin();
+    defer running.end();
+    const shared = &running.shared;
+    const left = lane.of(.left, 0);
+    const path = "/run/stick/1/a silent mp3.mp3";
+    const count = 100;
+    const frames = count * 1152 - 576 - 1000;
+
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    try clearRoot("/run/stick/1");
+    try putFile(path, makeMp3(&file_bytes, count, 576, 1000));
+    try forgetFiles();
+    try ask(shared, .{ .load = .{ .deck = .left, .request = 71 } });
+    const ready = (try awaitLane(shared, left, .ready, 71)).ready;
+    try testing.expectEqual(@as(u32, frames), ready.frames);
+    try testing.expectEqualStrings("a silent mp3.mp3", ready.name.slice());
+    const until = os.sys.monotonicNs() + within_ns;
+    var overview: deck.waveform.Overview = undefined;
+    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
+        if (shared.overview[left].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
+    }
+    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    // every frame of it resident, and silence: nothing of the decoder's but the track
+    const pages = (frames + 4095) / 4096;
+    for (0..pages) |page| {
+        const first = page * 4096;
+        const n = @min(4096, frames - first);
+        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, @intCast(first), heard[0..n]));
+        for (heard[0..n]) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
+    }
+
+    try ask(shared, .{ .unload = .{ .deck = .left } });
+    _ = try awaitLane(shared, left, .empty, null);
+    try takeFile(path);
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+}

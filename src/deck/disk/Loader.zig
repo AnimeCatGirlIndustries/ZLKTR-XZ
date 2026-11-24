@@ -129,6 +129,9 @@ const Load = struct {
     decoded_count: usize = 0,
     /// Every frame of it has been decoded.
     decoded_end: bool = false,
+    /// An MP3's decoded samples still to pass over at its start: the encoder's delay and
+    /// the decoder's.
+    skip: u32 = 0,
     /// The next page of the track to make.
     next_page: u32 = 0,
     /// Samples a conversion made beyond full scale and held to it.
@@ -164,6 +167,7 @@ pcm: [page_frames][2]f32 = undefined,
 /// into: the load's, used by one load at a time.
 decoded: [decoded_most][2]i32 = undefined,
 block: codec.flac.Block = undefined,
+mp3: codec.mp3.Decoder = .{},
 
 /// Make the loader's value, in place. Every lane says it is empty.
 pub fn init(self: *Loader, arena: *Arena, all: *io.Files, mounter: *Mounter, drives: *const [sockets]volume.Drive, said: *[lanes]rt.Published(Said), overviews: *[lanes]rt.Published(waveform.Overview), details: *[lanes]rt.Published(detail.Detail), region: []u8) void {
@@ -421,8 +425,14 @@ fn parse(self: *Loader, l: u8) void {
     load.stalled = false;
     load.cursor = switch (info) {
         .flac => |f| f.audio_offset,
+        .mp3 => |m| m.audio_offset,
         .pcm => 0,
     };
+    load.skip = switch (info) {
+        .mp3 => |m| m.skip,
+        .flac, .pcm => 0,
+    };
+    if (info == .mp3) self.mp3.init();
     load.decoded_from = 0;
     load.decoded_count = 0;
     load.decoded_end = false;
@@ -437,10 +447,7 @@ fn parse(self: *Loader, l: u8) void {
     lane.rows_changed = false;
     self.details[l].publish(&lane.rows.view);
     lane.state = .filling;
-    const depth = switch (info) {
-        inline else => |i| i.depth,
-    };
-    log.info("lane {d}: {s}: {t}, {d} frames at {d} Hz, {d} bits: {d} pages", .{ l, lane.path[0..lane.path_len], std.meta.activeTag(info), info.frames(), info.rate(), @as(u32, if (depth == .s16) 16 else 24), pages });
+    log.info("lane {d}: {s}: {t}, {d} frames at {d} Hz, {?d} bits: {d} pages", .{ l, lane.path[0..lane.path_len], std.meta.activeTag(info), info.frames(), info.rate(), info.bits(), pages });
 }
 
 /// The file tried is not one the loader takes: the next of the drive's root is tried.
@@ -487,14 +494,14 @@ fn supply(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frame
             codec.pcm.unpack(info, self.region[at..][0..@min(have, bytes.len)], out);
             return .ready;
         },
-        .flac => |info| return self.decode(load, info, needs, out),
+        .flac, .mp3 => return self.decode(load, header, needs, out),
     }
 }
 
 /// A compressed file's frames for a page: what is held of frames before them let go, its
 /// frames decoded from the window in order until they reach the page's last, and the page's
 /// copied out. A frame not wholly arrived waits for more of the file.
-fn decode(self: *Loader, load: *Load, info: codec.flac.Info, needs: convert.Frames, out: [][2]i32) Supply {
+fn decode(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frames, out: [][2]i32) Supply {
     // the frames before this page's first are no page's from here
     if (needs.first > load.decoded_from) {
         const drop: usize = @intCast(@min(needs.first - load.decoded_from, load.decoded_count));
@@ -502,40 +509,103 @@ fn decode(self: *Loader, load: *Load, info: codec.flac.Info, needs: convert.Fram
         load.decoded_from += drop;
         load.decoded_count -= drop;
     }
-    const scale: i32 = if (info.depth == .s16) 256 else 1;
     while (load.decoded_from + load.decoded_count < @as(u64, needs.first) + needs.count and !load.decoded_end) {
-        const at: usize = @intCast(load.cursor - load.base);
-        const bytes = self.region[at..@intCast(load.arrived - load.base)];
-        const frame = codec.flac.decode(&info, bytes, &self.block) catch |e| switch (e) {
-            error.Truncated => {
-                if (!load.read_end) return .wait;
-                if (load.arrived < load.file_bytes) return .lost;
-                // the file ends inside a frame: what it does not hold is silence
-                load.decoded_end = true;
-                break;
-            },
-            error.BadFrame, error.BadChecksum, error.Mismatch => {
-                log.warn("lane {d}: the frame at byte {d} does not decode ({t}): nothing more of the file is read", .{ load.lane, load.cursor, e });
-                return .lost;
-            },
-        };
-        load.cursor += frame.bytes;
-        if (load.decoded_count == 0) load.decoded_from = frame.first;
-        // frames come in order, each where the last ended
-        if (frame.first != load.decoded_from + load.decoded_count or load.decoded_count + frame.samples > self.decoded.len) {
-            log.warn("lane {d}: the frame at byte {d} is not where the last ended: nothing more of the file is read", .{ load.lane, load.cursor });
-            return .lost;
+        switch (self.decodeOne(load, header)) {
+            .more => {},
+            .wait => return .wait,
+            .lost => return .lost,
+            // the file ends before its header's length: what it does not hold is silence
+            .end => load.decoded_end = true,
         }
-        for (self.decoded[load.decoded_count..][0..frame.samples], self.block[0][0..frame.samples], self.block[1][0..frame.samples]) |*f, on_left, on_right| {
-            f.* = .{ on_left * scale, on_right * scale };
-        }
-        load.decoded_count += frame.samples;
-        if (frame.first + frame.samples >= info.frames) load.decoded_end = true;
     }
     for (out, needs.first..) |*f, frame| {
         f.* = if (frame >= load.decoded_from and frame < load.decoded_from + load.decoded_count) self.decoded[@intCast(frame - load.decoded_from)] else .{ 0, 0 };
     }
     return .ready;
+}
+
+/// What decoding one frame came to: its samples held, or more of the file wanted, or no more
+/// to be had (its drive left, or a frame that does not decode), or the file's end.
+const One = enum { more, wait, lost, end };
+
+/// The next frame of a compressed file decoded from the window, its samples added to those
+/// held, at 24-bit scale.
+fn decodeOne(self: *Loader, load: *Load, header: codec.Header) One {
+    const at: usize = @intCast(load.cursor - load.base);
+    const bytes = self.region[at..@intCast(load.arrived - load.base)];
+    switch (header) {
+        .pcm => unreachable,
+        .flac => |info| {
+            const frame = codec.flac.decode(&info, bytes, &self.block) catch |e| switch (e) {
+                error.Truncated => return self.short(load),
+                error.BadFrame, error.BadChecksum, error.Mismatch => {
+                    log.warn("lane {d}: the frame at byte {d} does not decode ({t}): nothing more of the file is read", .{ load.lane, load.cursor, e });
+                    return .lost;
+                },
+            };
+            load.cursor += frame.bytes;
+            if (load.decoded_count == 0) load.decoded_from = frame.first;
+            // frames come in order, each where the last ended
+            if (frame.first != load.decoded_from + load.decoded_count or load.decoded_count + frame.samples > self.decoded.len) {
+                log.warn("lane {d}: the frame at byte {d} is not where the last ended: nothing more of the file is read", .{ load.lane, load.cursor });
+                return .lost;
+            }
+            const scale: i32 = if (info.depth == .s16) 256 else 1;
+            for (self.decoded[load.decoded_count..][0..frame.samples], self.block[0][0..frame.samples], self.block[1][0..frame.samples]) |*f, on_left, on_right| {
+                f.* = .{ on_left * scale, on_right * scale };
+            }
+            load.decoded_count += frame.samples;
+            if (frame.first + frame.samples >= info.frames) load.decoded_end = true;
+            return .more;
+        },
+        .mp3 => |info| {
+            const frame = self.mp3.frame(bytes, load.read_end) orelse return self.short(load);
+            load.cursor += frame.bytes;
+            // bytes passed over that held no frame
+            if (frame.samples == 0) return .more;
+            // the encoder's delay and the decoder's, at the start, are no part of the track
+            const skipped = @min(load.skip, frame.samples);
+            load.skip -= skipped;
+            const n = frame.samples - skipped;
+            if (load.decoded_count + n > self.decoded.len) {
+                log.warn("lane {d}: the frame at byte {d} gives more than is held: nothing more of the file is read", .{ load.lane, load.cursor });
+                return .lost;
+            }
+            for (self.decoded[load.decoded_count..][0..n], skipped..) |*f, i| {
+                // one channel is both
+                const first_channel = self.mp3.pcm[i * frame.channels];
+                const last_channel = self.mp3.pcm[i * frame.channels + frame.channels - 1];
+                f.* = .{ toSample(first_channel, &load.clipped), toSample(last_channel, &load.clipped) };
+            }
+            load.decoded_count += n;
+            if (load.decoded_from + load.decoded_count >= info.frames) load.decoded_end = true;
+            return .more;
+        },
+    }
+}
+
+/// The window ends inside a frame: more of the file is wanted, or there is no more of it,
+/// or the file ends there.
+fn short(self: *const Loader, load: *const Load) One {
+    _ = self;
+    if (!load.read_end) return .wait;
+    if (load.arrived < load.file_bytes) return .lost;
+    return .end;
+}
+
+/// A decoded sample, between -1 and 1, at 24-bit scale: one beyond full scale is held to it
+/// and counted.
+fn toSample(x: f32, clipped: *u32) i32 {
+    const scaled = @round(x * 8_388_608.0);
+    if (scaled > 8_388_607.0) {
+        clipped.* +|= 1;
+        return 8_388_607;
+    }
+    if (scaled < -8_388_608.0) {
+        clipped.* +|= 1;
+        return -8_388_608;
+    }
+    return @intFromFloat(scaled);
 }
 
 /// Pages of the load that holds the region, in order from its next, as many as have their
@@ -682,7 +752,7 @@ fn room(self: *Loader, load: *Load) usize {
     // compressed file's next frame to decode
     const keep_from = if (load.next_page >= lane.pages) load.arrived else switch (load.info.?) {
         .pcm => |info| @min(load.arrived, info.bytesOf(convert.needs(Arena, load.next_page, info.rate, info.frames).first, 0).offset),
-        .flac => @min(load.arrived, load.cursor),
+        .flac, .mp3 => @min(load.arrived, load.cursor),
     };
     if (keep_from > load.base) {
         const from: usize = @intCast(keep_from - load.base);
