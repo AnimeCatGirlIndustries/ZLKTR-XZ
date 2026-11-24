@@ -705,11 +705,39 @@ row out, so the rows do not move.
 The draw thread reads no file and asks the kernel nothing for the menu: what it shows is
 what others published, as for the decks.
 
+### The menu's seam, agreed
+
+Agreed with the controls session on 2026-11-24; this section is the one place it is
+written, and the controls' plans link here.
+
+- **The state.** `control.step` holds it and the controls thread publishes it in `Said`
+  beside `brakes`: `menu: ?Menu`, null while closed; `Menu = struct { tab: Tab, scroll: u16 }`,
+  `Tab = enum { deck, mixer, system, info }` (`targets.Tab`).
+- **MENU.** A press (a change to down; a level is no press) opens the menu, or closes it.
+  While an overlay is up, MENU opens or closes the menu and leaves the overlay alone.
+- **A tab.** A touch-down on a tab while the menu is open chooses it, the scroll back to 0.
+  A touch goes first to a whole overlay panel, then to the deck's flank block, then to the
+  menu's tabs; `targets.tab(x, y) ?Tab` is the hit, as `hit` is the overlay's.
+- **The browse encoder.** While the menu is open it scrolls, and does nothing else: its
+  byte is a running count, one a click, so a step is the count's difference from the last
+  reply, the short way round its wrap. The scroll is held to 0 and to
+  `targets.scrollMost(tab)`, the tab's rows less those that fit: the table is the screen's,
+  in `targets.zig`. INFO's rows are a fixed list; a tab whose count comes to vary at run
+  time is published then.
+- **The overlay over the menu.** A knob turn pops the deck's panel over the menu, since it
+  is the deck's.
+- **Charting.** MENU goes on the next sitting's list (likely the panel link's: it did not
+  move at the last sitting), and the browse encoder's press with it (charted, mixer byte
+  19, not bound).
+- **When.** The controls session builds the state on top of its touch input (`overlay-touch`),
+  which is held with the jog's stack until Colin answers the jog modes' spec, and after
+  MENU is charted.
+
 ### The steps
 
 | | Step | Shown by | Needs |
 |---|---|---|---|
-| MN1 | This section; the menu's state and inputs agreed with the controls session; the MENU button charted | their word; the button's row in the map from a sitting | a trip, for the chart |
+| MN1 | This section; the menu's state and inputs agreed with the controls session; the MENU button charted | their word: agreed 2026-11-24 ([the seam](#the-menus-seam-agreed)); the button's row in the map from a sitting | a trip, for the chart |
 | MN2 | The build's version given to the program by the build | `zig build` and a pure test that it is there | the coordinator, for `build.zig` |
 | MN3 | The versions and the status: one value each, made by pure functions from what is read and published; the main thread reading and publishing them | pure tests on the making; a machine case: the kernel's release and the network's state on the emulator | MNQ2 for the loader's version |
 | MN4 | The scene: the menu between the side columns, its tabs, INFO's rows, scrolled; the tabs in the targets table | pure tests on the lists | MN1's state |
@@ -720,7 +748,7 @@ what others published, as for the decks.
 
 | | Question | Of | Proposed |
 |---|---|---|---|
-| MNQ1 | Which tab opens first | Colin | INFO until another tab has something, then the one last shown |
+| MNQ1 | Which tab opens first | Colin | the one last shown, its scroll at 0 (the controls session's proposal); INFO the first time |
 | MNQ2 | How the boot loader's version reaches the program: whether U-Boot puts it in the device tree's `/chosen` (`u-boot,version`) or the command line, on the unit's loader and on the emulator's | the U-Boot session | read from `/chosen` if it is there; "--" if not |
 | MNQ3 | What "status of networks" covers beyond the Ethernet interface: the link to the development machine, a library's server, the 9P share | Colin | the Ethernet interface now; each later network as its own rows when it exists |
 | MNQ4 | Whether the drive's rows and the network's address are fit to show on the screen (the address is never put in a commit or a message; the screen is neither) | Colin | yes, on the screen only |
