@@ -76,7 +76,7 @@ const Lane = struct {
     epoch: u16 = 0,
     /// The asker's number for the load.
     request: u32 = 0,
-    socket: Socket = .port_1,
+    socket: Socket = .usb_1,
     /// The file tried: its name in the drive's root.
     path: [files.op.name_bytes:0]u8 = undefined,
     path_len: u16 = 0,
@@ -602,7 +602,7 @@ fn room(self: *Loader, load: *Load) usize {
     return self.region.len - @as(usize, @intCast(load.arrived - load.base));
 }
 
-/// The first waiting lane takes the region, on the lower socket whose drive is present.
+/// The first waiting lane takes the region, on USB 1's drive if it is present, else USB 2's.
 fn begin(self: *Loader) void {
     while (self.queued != 0) {
         const l = self.queue[0];

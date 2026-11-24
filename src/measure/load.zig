@@ -75,7 +75,7 @@ pub fn run() bool {
     };
     // a load timed from memory is not a reading of the drive
     if (!forget()) return false;
-    log.info("load: made by the deck program's disk thread, on core {d} in the default class as the program starts it; memory not locked, as the program's arena is not; the page cache dropped; the drive in socket {d}", .{ board.cores.program, @as(u8, @backingInt(socket)) + 1 });
+    log.info("load: made by the deck program's disk thread, on core {d} in the default class as the program starts it; memory not locked, as the program's arena is not; the page cache dropped; the drive in USB {d}", .{ board.cores.program, socket.label() });
 
     const l = lane.of(.left, 0);
     const asked = os.sys.monotonicNs();

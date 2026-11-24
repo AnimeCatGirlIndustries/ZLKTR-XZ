@@ -8,20 +8,40 @@
 //! unit was found as `1-1.2` and mounted under `2` (2026-11-23, Colin at the unit, the disk
 //! thread's line read by xzii-services). So the panel's "USB 2" is the hub's port 1, by
 //! there being two; nothing has yet been plugged into it on the unit.
+//!
+//! The program names a socket as the panel does, everywhere a person reads it: its log, the
+//! directory its drive is mounted in, and which is first (the coordinator's word, from
+//! Colin's finding, 2026-11-23). Only the kernel's names and the emulator's runner go by
+//! the hub's port.
 const std = @import("std");
 
-/// A socket, by the hub's port it is on.
+/// A socket, by the panel's label.
 pub const Socket = enum(u1) {
-    port_1,
-    port_2,
+    /// "USB 1", nearest the screen.
+    usb_1,
+    /// "USB 2".
+    usb_2,
 
     /// The kernel's name for what is plugged into it: a directory of
     /// /sys/bus/usb/devices, and an element of the device path of everything behind it.
     pub fn device(socket: Socket) []const u8 {
         return switch (socket) {
-            .port_1 => "1-1.1",
-            .port_2 => "1-1.2",
+            .usb_1 => "1-1.2",
+            .usb_2 => "1-1.1",
         };
+    }
+
+    /// The hub's port it is on: 1 or 2.
+    pub fn hubPort(socket: Socket) u8 {
+        return switch (socket) {
+            .usb_1 => 2,
+            .usb_2 => 1,
+        };
+    }
+
+    /// Its number on the panel: 1 or 2.
+    pub fn label(socket: Socket) u8 {
+        return @as(u8, @backingInt(socket)) + 1;
     }
 };
 
@@ -57,10 +77,20 @@ pub fn socketOf(device_path: []const u8) ?Socket {
 
 const testing = std.testing;
 
-test "a device's socket is the hub's port in its path" {
-    // a stick's partition, as the kernel's event names it
-    try testing.expectEqual(@as(?Socket, .port_1), socketOf("/devices/platform/soc/2100000.bus/2184200.usb/ci_hdrc.1/usb1/1-1/1-1.1/1-1.1:1.0/host0/target0:0:0/0:0:0:0/block/sda/sda1"));
-    try testing.expectEqual(@as(?Socket, .port_2), socketOf("/devices/platform/soc/2100000.bus/2184200.usb/ci_hdrc.1/usb1/1-1/1-1.2/1-1.2:1.0/host1/target1:0:0/1:0:0:0/block/sdb"));
+test "a device's socket is the one on the hub's port in its path: the hub's port 2 is the panel's USB 1" {
+    // a stick's partition, as the kernel's event names it, on the hub's port 1: USB 2
+    try testing.expectEqual(@as(?Socket, .usb_2), socketOf("/devices/platform/soc/2100000.bus/2184200.usb/ci_hdrc.1/usb1/1-1/1-1.1/1-1.1:1.0/host0/target0:0:0/0:0:0:0/block/sda/sda1"));
+    try testing.expectEqual(@as(?Socket, .usb_1), socketOf("/devices/platform/soc/2100000.bus/2184200.usb/ci_hdrc.1/usb1/1-1/1-1.2/1-1.2:1.0/host1/target1:0:0/1:0:0:0/block/sdb"));
+}
+
+test "a socket's hub port and its panel number: USB 1 on port 2, USB 2 on port 1" {
+    try testing.expectEqual(@as(u8, 2), Socket.usb_1.hubPort());
+    try testing.expectEqual(@as(u8, 1), Socket.usb_2.hubPort());
+    try testing.expectEqual(@as(u8, 1), Socket.usb_1.label());
+    try testing.expectEqual(@as(u8, 2), Socket.usb_2.label());
+    for (std.enums.values(Socket)) |socket| {
+        try testing.expectEqualStrings(socket.device()[hub.len + 1 ..], &[_]u8{'0' + socket.hubPort()});
+    }
 }
 
 test "a socket's name is the hub's with its port" {

@@ -187,14 +187,14 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     const shared = &running.shared;
     const l = lane.of(.left, 0);
 
-    far.stickPlug(.port_1);
-    errdefer far.stickPull(.port_1);
-    _ = try bench.awaitState(shared, .port_1, .present);
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
     try putFile("/run/stick/1/a tone to play.wav", makeTone());
     // read from the stick at 400,000 bytes a second: a little over twice what the track
     // plays at, so the deck plays while its pages go on arriving
     try forgetFiles();
-    far.stickSlow(.port_1, 400_000, 0);
+    far.stickSlow(.usb_1, 400_000, 0);
     far.sleepMs(500);
 
     // LOAD, as the controls thread asks it; the deck sent its load once its lane is ready
@@ -246,7 +246,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
 
     try testing.expect(shared.requests.push(&.{ .unload = .{ .deck = .left } }));
     os.sys.signal(shared.wake);
-    far.stickSlow(.port_1, 0, 0);
+    far.stickSlow(.usb_1, 0, 0);
     const limit = os.sys.monotonicNs() + patience_ns;
     while (os.sys.monotonicNs() < limit) : (far.sleepMs(5)) {
         var said: lane.Said = undefined;
@@ -254,8 +254,8 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     }
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.unlink("/run/stick/1/a tone to play.wav")));
     linux.sync();
-    far.stickPull(.port_1);
-    _ = try bench.awaitState(shared, .port_1, .absent);
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
 }
 
 var frame_of: [1][2]f32 = undefined;

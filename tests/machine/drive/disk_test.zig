@@ -24,20 +24,20 @@ test "a stick plugged while the thread runs is found, mounted and said to be pre
     var running: Running = undefined;
     try running.begin();
     defer running.end();
-    _ = try awaitState(&running.shared, .port_1, .absent);
+    _ = try awaitState(&running.shared, .usb_1, .absent);
 
-    far.stickPlug(.port_1);
-    const present = try awaitState(&running.shared, .port_1, .present);
+    far.stickPlug(.usb_1);
+    const present = try awaitState(&running.shared, .usb_1, .present);
     // the drive is the stick's partition, not its disk: a name one longer than the disk's
     try testing.expect(present.present.len > 3);
     try testing.expect(mountedAt("/run/stick/1"));
     // the other socket is untouched
-    try testing.expectEqual(State.absent, std.meta.activeTag(said(&running.shared, .port_2).?));
+    try testing.expectEqual(State.absent, std.meta.activeTag(said(&running.shared, .usb_2).?));
 
-    far.stickPull(.port_1);
-    _ = try awaitState(&running.shared, .port_1, .absent);
+    far.stickPull(.usb_1);
+    _ = try awaitState(&running.shared, .usb_1, .absent);
     try testing.expect(!mountedAt("/run/stick/1"));
-    far.stickClean(.port_1);
+    far.stickClean(.usb_1);
     try testing.expectEqual(deck.Thread.State.in_place, running.disk.thread.current());
 }
 
@@ -45,11 +45,11 @@ test "a stick already in when the thread starts is met as one plugged later; at 
     // in before the thread exists: found by the events the thread has the kernel say again
     const events = try os.uevent.open();
     defer os.sys.close(events);
-    const name = try bench.plugged(events, .port_2);
+    const name = try bench.plugged(events, .usb_2);
 
     var running: Running = undefined;
     try running.begin();
-    const present = try awaitState(&running.shared, .port_2, .present);
+    const present = try awaitState(&running.shared, .usb_2, .present);
     try testing.expectEqualStrings(name.slice(), present.present.slice());
     try testing.expect(mountedAt("/run/stick/2"));
 
@@ -57,28 +57,28 @@ test "a stick already in when the thread starts is met as one plugged later; at 
     running.end();
     try testing.expect(!mountedAt("/run/stick/2"));
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, running.disk.thread.current());
-    try bench.pulled(events, .port_2, &name);
-    far.stickClean(.port_2);
+    try bench.pulled(events, .usb_2, &name);
+    far.stickClean(.usb_2);
 }
 
 test "two sticks, one a socket: each is its own drive, and pulling one leaves the other present" {
     var running: Running = undefined;
     try running.begin();
     defer running.end();
-    far.stickPlug(.port_1);
-    far.stickPlug(.port_2);
-    const one = try awaitState(&running.shared, .port_1, .present);
-    const two = try awaitState(&running.shared, .port_2, .present);
+    far.stickPlug(.usb_1);
+    far.stickPlug(.usb_2);
+    const one = try awaitState(&running.shared, .usb_1, .present);
+    const two = try awaitState(&running.shared, .usb_2, .present);
     try testing.expect(!one.present.eql(two.present));
     try testing.expect(mountedAt("/run/stick/1") and mountedAt("/run/stick/2"));
 
-    far.stickPull(.port_1);
-    _ = try awaitState(&running.shared, .port_1, .absent);
+    far.stickPull(.usb_1);
+    _ = try awaitState(&running.shared, .usb_1, .absent);
     try testing.expect(!mountedAt("/run/stick/1"));
-    try testing.expectEqual(State.present, std.meta.activeTag(said(&running.shared, .port_2).?));
+    try testing.expectEqual(State.present, std.meta.activeTag(said(&running.shared, .usb_2).?));
     try testing.expect(mountedAt("/run/stick/2"));
 
-    far.stickPull(.port_2);
-    _ = try awaitState(&running.shared, .port_2, .absent);
+    far.stickPull(.usb_2);
+    _ = try awaitState(&running.shared, .usb_2, .absent);
     try testing.expect(!mountedAt("/run/stick/2"));
 }

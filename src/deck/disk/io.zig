@@ -33,7 +33,7 @@ pub fn volumeOf(socket: Socket) files.Volume {
 pub const nodes: files.Volume = .of(sockets);
 
 test "a socket's drive and the nodes' directory are each a volume of their own" {
-    try std.testing.expectEqual(@as(usize, 0), volumeOf(.port_1).index());
-    try std.testing.expectEqual(@as(usize, 1), volumeOf(.port_2).index());
+    try std.testing.expectEqual(@as(usize, 0), volumeOf(.usb_1).index());
+    try std.testing.expectEqual(@as(usize, 1), volumeOf(.usb_2).index());
     try std.testing.expectEqual(@as(usize, sockets), nodes.index());
 }

@@ -8,7 +8,7 @@ const rt = @import("zlktr_core").rt;
 pub const Request = union(enum) {
     /// Load a track into the deck's lane. Until there is a browser, which track is one
     /// rule: the first file in the drive's root directory, in the order of the names'
-    /// bytes, that the loader takes; with a drive in each socket, the lower socket's.
+    /// bytes, that the loader takes; with a drive in each socket, USB 1's (the panel's labels: `board.usb`).
     /// `request` is the asker's number for it, and comes back in the lane's state. A lane
     /// that holds a track lets it go first.
     load: struct { deck: board.Deck, request: u32 },
