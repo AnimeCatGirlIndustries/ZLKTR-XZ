@@ -195,6 +195,7 @@ What another thread reaches is `Disk.Shared`, placed once by the program:
 | `requests` | the ring of `Request` | the controls thread alone pushes, then adds to `wake` (`os.sys.signal`) |
 | `report[deck]` | where each deck's `rt.Published(engine.Report)` is, or none | set by the program before the thread starts; the disk thread reads it, one attempt a tick |
 | `preferences` | where the controls thread publishes the settings it holds, an `rt.Published(preferences.Preferences)`, or none | set by the program before the thread starts; the controls thread publishes once at its start and at each change a hand makes, then adds to `wake`; the disk thread reads it when its generation moved |
+| `read` | the settings read from a drive's `deck.conf`, an `rt.Published(preferences.Preferences)`, published each time one is read: at the start and when a drive with the file comes | the disk thread publishes; the controls thread reads it on its tick |
 | `wake` | the counter the thread's ring wakes on | anyone adds |
 
 The arena (`arena.Deck`) is given to the thread at its `init`: the disk thread alone fills
@@ -210,12 +211,16 @@ preferences on drive. after ~5 seconds"). What the controls thread holds,
 (`vinyl.brake_ms`, `vinyl.start_ms`, `vinyl.locked`, each a deck's) and its `config_file`
 codec, which writes what is not the table's default, a value both decks share once and one
 they do not a line a deck (`deck2.vinyl.brake_ms = 700`). A file of the defaults is empty.
+And read back: the drive the settings are kept on is the first present with a file, and what it
+says is published for the controls thread, whose step applies it only if no hand has changed
+anything since the start (the controls' half). One job at a time, a read or a write.
 
 | When | The keeper |
 |---|---|
+| A drive is present and none is kept on | its file is looked for (`whole.Read`): what a pull left repaired first (a part file removed; a staged file, always whole, given the file's name, the directory synced), then read whole and parsed by core's codec. Read: published in `Shared.read`, and the drive is the one kept on. Refused (a line that is wrong, or longer than 16 KiB): said with its line and why, not applied, the drive still kept on and written over at the next change. Absent: the next present drive is looked at. Not readable: not tried again while that drive is in. Nothing is looked for once the stop is asked |
 | The controls thread's first value | is the start's: nothing is written for it |
 | A hand changes something (the generation moves) | the whole held value is owed to the drive, `config.preferences.write_after_ms` (5 s) after the last change; a change in the wait starts it again; a value changed back to what the drive holds is not owed |
-| The wait is out | the drive is the one already kept on while it is present, else the first present, USB 1 first; the write is begun unless a load is reading that drive (`Loader.reading`) |
+| The wait is out | the drive is the one kept on while it is present, else (no present drive has a file) the first present, USB 1 first; the write is begun unless a load is reading that drive (`Loader.reading`) |
 | The write | `disk/whole.zig`, core's rule (a part file, synced and closed; renamed to its staged name, the directory synced; renamed over the file, the directory synced), an op at a time through `Files`, each with `config.preferences.op_within_ms`. Said in the log: kept, with its bytes, or why not |
 | It fails | its files are let go; not tried again on that drive until the next change |
 | The drive kept on is let go | what a drive holds is not known: owed settings go to the next present drive, at once |
@@ -449,7 +454,11 @@ and a stick present, a change (deck 2's brake 700 ms, deck 1 locked) leaves no `
 second before the wait ends, and then the file is `deck2.vinyl.brake_ms = 700` and
 `deck1.vinyl.locked = on`, with no part or staged name left; the stick pulled, its volume clean. And
 a change published just before the thread is stopped is on the stick when the thread is started
-again, the stop having taken less than the wait.
+again, the stop having taken less than the wait, and read by the thread then and published in
+`Shared.read`. And what a pull between the two changes of the rename over the file leaves (no
+`deck.conf`, a whole `deck.conf.new`, a `deck.conf.part`), made on the stick mounted by the
+test before the thread starts, is repaired when the thread meets the stick: the staged
+file's settings are published, `deck.conf` holds them, and neither other name is left.
 
 Machine, `tests/machine/drive/load_test.zig`, the disk thread started the same way with
 the arena, and asked as the controls thread asks. With no stick a load is refused
@@ -605,6 +614,7 @@ closed, and with it closed the mount point is unmounted.
 | A directory's entries are not read here: the kernel's ring has no request for it, and it arrives with the helper thread and the listing |
 | Another device's files: the second case, with zlktr-core's 9P client (its branch `ninep-client`) |
 | No number here is measured on the unit |
-| The settings are written and not yet read back: no drive's `deck.conf` is applied at the start, and what reads it will first remove a part file and give a staged file the file's name (core's rule) |
+| The program does not yet read `Shared.read`: what a drive says is applied when the controls thread's change reads it and its step applies it |
+| The drive kept on is the first with a file to be looked at, which is the first to be present: with both sticks in at the start, USB 1 is looked at first only if it is mounted first. A drive that comes later is not looked at while another is kept on |
 | The program does not yet set `Shared.preferences`: the controls thread's publishing comes with its change that takes `Preferences`. Until then nothing is written |
 | A pull at each step of the write is not shown on the emulator: the pure tests show a failing op lets the write's files go, and the stick's case one write whole |

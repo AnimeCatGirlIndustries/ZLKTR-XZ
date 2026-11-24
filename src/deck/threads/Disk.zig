@@ -61,6 +61,10 @@ pub const Shared = struct {
     /// and at each change a hand makes, adding to `wake` after. The thread keeps them on a
     /// drive (`disk/preferences.zig`). Set by the program before the thread starts.
     preferences: ?*rt.Published(preferences.Preferences) = null,
+    /// The settings read from a drive's `deck.conf`, published each time one is read: at the
+    /// start and when a drive with the file comes. The controls thread reads it on its tick,
+    /// and its step applies it only if no hand has changed anything since the start.
+    read: rt.Published(preferences.Preferences) = .{},
     /// The counter the thread's ring wakes on: added to by whoever wants its attention.
     wake: i32,
 
@@ -203,8 +207,8 @@ fn run(self: *Disk, thread: *Thread) !void {
         }
         try self.turn(&all);
         if (stop_by) |by| {
-            if (!let_go and (self.keeper.writing == null or os.sys.monotonicNs() >= write_by)) {
-                if (self.keeper.writing != null) log.err("the settings were not written within {d} ms of the stop: the drives are let go without them", .{config.preferences.at_stop_within_ms});
+            if (!let_go and (self.keeper.job == null or os.sys.monotonicNs() >= write_by)) {
+                if (self.keeper.job != null) log.err("the settings were not written within {d} ms of the stop: the drives are let go without them", .{config.preferences.at_stop_within_ms});
                 for (std.enums.values(Socket)) |socket| try self.apply(&all, socket, self.drives[@backingInt(socket)].on(.stop));
                 let_go = true;
             }
@@ -320,13 +324,21 @@ fn keep(self: *Disk, all: *Files) !void {
         .flying => self.keeper.asked(),
         // no room now: asked again next turn
         .full => {},
-        .refused => |fault| kept(self.keeper.done(.{ .failed = fault })),
+        .refused => |fault| self.kept(self.keeper.done(.{ .failed = fault })),
     }
 }
 
-/// How a write of the settings ended, said.
-fn kept(ended: ?preferences.Ended) void {
+/// What came of a read or a write of the settings: a file read published for the controls
+/// thread, and each said.
+fn kept(self: *Disk, ended: ?preferences.Ended) void {
     switch (ended orelse return) {
+        .read => |r| {
+            self.shared.read.publish(&r.preferences);
+            log.info("USB {d}: the settings read from {s} ({d} lines)", .{ r.socket.label(), preferences.file_name, r.lines });
+        },
+        .absent => |socket| log.info("USB {d}: no {s}", .{ socket.label(), preferences.file_name }),
+        .refused => |r| log.warn("USB {d}: {s} is refused at its line {d} ({t}): not applied, and written over at the next change", .{ r.socket.label(), preferences.file_name, r.line, r.why }),
+        .unreadable => |u| log.warn("USB {d}: {s} could not be read ({t})", .{ u.socket.label(), preferences.file_name, u.why }),
         .kept => |k| log.info("USB {d}: the settings are kept in {s} ({d} bytes)", .{ k.socket.label(), preferences.file_name, k.bytes }),
         .failed => |f| log.warn("USB {d}: the settings could not be kept ({t}); tried again at the next change", .{ f.socket.label(), f.why }),
     }
@@ -474,7 +486,7 @@ const check_within_ns = 10 * std.time.ns_per_s;
 fn done(self: *Disk, all: *Files, who: Who, result: files.Done) !void {
     switch (who) {
         .closed => {},
-        .preferences => kept(self.keeper.done(result)),
+        .preferences => self.kept(self.keeper.done(result)),
         .lane => |of| self.loader.done(of.lane, of.epoch, of.what, result),
         .check => |socket| {
             const s = @backingInt(socket);
