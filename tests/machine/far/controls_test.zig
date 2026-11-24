@@ -430,7 +430,7 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
         far.sleepMs(20);
     }
     const jd = deck.links.jog_display;
-    const mode: jd.Mode = deck.config.control.jog_display_mode;
+    const mode = (deck.control.step.State{}).jog_display;
     const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(load), .transport = .paused, .playhead = 0, .length = 60_000 } } };
     var strip: jd.Strip = undefined;
     try testing.expect(deck.control.jog_view.stripOf(&overview, &strip));
