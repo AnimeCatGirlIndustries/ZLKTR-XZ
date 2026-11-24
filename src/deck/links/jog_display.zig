@@ -65,9 +65,10 @@ pub const Track = union(enum) {
 /// What a jog is to show, one deck. Made by value on the controls thread's tick from the
 /// deck's report and the controller's state.
 pub const View = struct {
-    /// The TEMPO slider's offset from the track's own speed, in hundredths of a percent:
-    /// the deck's tempo in parts a million over 100. The stock program sends it with no
-    /// track loaded too.
+    /// The deck's tempo, its offset from the track's own speed in hundredths of a percent:
+    /// the report's tempo in parts a million over 100. The deck's one tempo, which the
+    /// slider or CDJ's turn moves (notes/jog-modes.md), not the slider's reading. The stock
+    /// program sends it with no track loaded too.
     tempo: i16 = 0,
     track: Track = .empty,
 };
@@ -94,6 +95,9 @@ pub const Body = union(enum) {
 /// and a frame sent again repeats it.
 pub const Record = struct {
     number: u16,
+    /// Whether the jog holds a track: said in the header of every frame (byte 6), whatever
+    /// its record. A status's view says the same.
+    held: bool,
     body: Body,
 };
 
@@ -144,9 +148,14 @@ const header_0 = 0x00;
 const header_1 = 0x00;
 /// copied: `22` (one day's captures sent `21`).
 const header_5 = 0x22;
-/// copied: `0e` once the stock start has set up. The stock program toggles bit 0 every
-/// half second on both jogs; not reproduced until it is understood.
-const header_6 = 0x0e;
+/// copied: byte 6, once the stock start has set up: `0c` with no track, as the cold start
+/// of 2026-11-24 and the right jog all through the load capture hold it (NOT-MOVED.md,
+/// "What a stock cold start sends"); `0e` with a track loaded, where the stock program
+/// toggles bit 0 every half second and clears bit 2 for a moment during the load. Neither
+/// is reproduced until it is understood.
+fn header6(held: bool) u8 {
+    return if (held) 0x0e else 0x0c;
+}
 /// copied: `83` once the stock start has set up; SLIP adds `04`, which is not built.
 const header_7 = 0x83;
 
@@ -309,9 +318,13 @@ pub fn frame(record: Record, deck: board.Deck, mode: Mode, counter: u16, out: *[
     out[1] = header_1;
     out[4] = modeOf(mode);
     out[5] = header_5;
-    out[6] = header_6;
+    out[6] = header6(record.held);
     out[7] = header_7;
 
+    switch (record.body) {
+        .status => |view| std.debug.assert(record.held == (view.track == .loaded)),
+        else => {},
+    }
     out[8..10].* = record_head;
     std.mem.writeInt(u16, out[10..12], record.number, .big);
     out[12] = sideOf(deck);
@@ -374,7 +387,7 @@ pub const Sender = struct {
             .changing => |c| self.change(c),
             .round => |r| self.round(r, view),
         };
-        const record: Record = .{ .number = self.number, .body = body };
+        const record: Record = .{ .number = self.number, .held = view.track == .loaded, .body = body };
         self.number +%= 1;
         return record;
     }
@@ -462,11 +475,11 @@ test "the captured status frame is rebuilt from its view, but for the two bytes 
         .cue = 140,
         .bpm = 8300,
     } } };
-    frame(.{ .number = 0x6db7, .body = .{ .status = view } }, .left, .simple, 0x3991, &out);
+    frame(.{ .number = 0x6db7, .held = true, .body = .{ .status = view } }, .left, .simple, 0x3991, &out);
     // byte 6: the stock program's half-second toggle of bit 0, caught set; byte 51: the
     // byte not known that moves with the track
     var expected = witness;
-    expected[6] = header_6;
+    expected[6] = header6(true);
     expected[51] = 0x00;
     links.stamp(&expected);
     try testing.expectEqualSlices(u8, &expected, &out);
@@ -488,7 +501,7 @@ test "a time in the clock form: minutes, seconds, then milliseconds little endia
 
 fn statusOf(view: View, deck: board.Deck) [frame_len]u8 {
     var out: [frame_len]u8 = undefined;
-    frame(.{ .number = 7, .body = .{ .status = view } }, deck, .info, 9, &out);
+    frame(.{ .number = 7, .held = view.track == .loaded, .body = .{ .status = view } }, deck, .info, 9, &out);
     return out;
 }
 
@@ -506,6 +519,8 @@ test "no track: the transport 08, no length, every position none, no tempo; the 
     try testing.expectEqualSlices(u8, &.{ 0x99, 0x59 }, out[59..61]);
     try testing.expectEqualSlices(u8, &none_three, out[67..70]);
     try testing.expectEqual(@as(u8, 0x02), out[4]);
+    // at rest, as the stock cold start's frames: byte 6 0c, 7 83
+    try testing.expectEqualSlices(u8, &.{ 0x0c, 0x83 }, out[6..8]);
 }
 
 test "a track playing at a slider's offset: the tempo heard, its hundredths as two digits, the track's own in tenths" {
@@ -528,6 +543,7 @@ test "a track playing at a slider's offset: the tempo heard, its hundredths as t
     try testing.expectEqualSlices(u8, &none_three, out[40..43]);
     try testing.expectEqualSlices(u8, &.{ 0xac, 0x2a, 0x00 }, out[43..46]);
     try testing.expectEqualSlices(u8, out[23..27], out[46..50]);
+    try testing.expectEqual(@as(u8, 0x0e), out[6]);
 }
 
 test "each transport its byte; a loop held its start and end with no flag; a slider below centre negative" {
@@ -548,7 +564,7 @@ test "each transport its byte; a loop held its start and end with no flag; a sli
 
 test "a record of one fragment: its kind, fragment 1 of 1, its data; the second record and the check in every frame" {
     var out: [frame_len]u8 = undefined;
-    frame(.{ .number = 0x6b12, .body = .zeros_2d }, .left, .simple, 0x1234, &out);
+    frame(.{ .number = 0x6b12, .held = true, .body = .zeros_2d }, .left, .simple, 0x1234, &out);
     try testing.expectEqualSlices(u8, &.{ 0x01, 0x40, 0x6b, 0x12, 0x10, 0x2d, 0x01, 0x00, 0x01, 0x00 }, out[8..18]);
     try testing.expectEqualSlices(u8, &@as([58]u8, @splat(0)), out[18..76]);
     try testing.expectEqualSlices(u8, &.{ 0x01, 0xc0, 0x12, 0x34, 0x10, 0x00, 0x20, 0x01, 0x01 }, out[76..85]);
@@ -556,13 +572,13 @@ test "a record of one fragment: its kind, fragment 1 of 1, its data; the second 
     try testing.expect(links.checked(&out));
     try testing.expectEqualSlices(u8, &.{ 0, 0 }, out[146..148]);
 
-    frame(.{ .number = 1, .body = .{ .length = 5 * 60_000 + 19_713 } }, .left, .simple, 0, &out);
+    frame(.{ .number = 1, .held = true, .body = .{ .length = 5 * 60_000 + 19_713 } }, .left, .simple, 0, &out);
     try testing.expectEqual(@as(u8, 0x3f), out[13]);
     try testing.expectEqualSlices(u8, &.{ 0x05, 0x13, 0xc9, 0x02, 0 }, out[18..23]);
-    frame(.{ .number = 1, .body = .strip_clear }, .right, .simple, 0, &out);
+    frame(.{ .number = 1, .held = true, .body = .strip_clear }, .right, .simple, 0, &out);
     try testing.expectEqual(@as(u8, 0x2c), out[13]);
     try testing.expectEqualSlices(u8, &.{ 0x80, 0 }, out[18..20]);
-    frame(.{ .number = 1, .body = .artwork_clear }, .right, .artwork, 0, &out);
+    frame(.{ .number = 1, .held = true, .body = .artwork_clear }, .right, .artwork, 0, &out);
     try testing.expectEqual(@as(u8, 0x33), out[13]);
     try testing.expectEqual(@as(u8, 0x22), out[4]);
     try testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, out[18..21]);
@@ -609,6 +625,15 @@ test "the sender: a new load midway through a round starts the load's records ag
     // loaded again, then the same load told again: the round goes on, nothing is cleared
     _ = kinds(&s, second, 6);
     try testing.expectEqualSlices(std.meta.Tag(Body), &.{ .zeros_2d, .zeros_30, .length, .status, .zeros_2d }, &kinds(&s, second, 5));
+}
+
+test "the sender says in every record whether the jog holds a track, fragments too" {
+    var s: Sender = .{};
+    try testing.expect(!s.next(.{}).held);
+    const loaded: View = .{ .track = .{ .loaded = .{ .id = 1, .transport = .cued, .playhead = 0, .length = 1 } } };
+    for (0..9) |_| try testing.expect(s.next(loaded).held);
+    // let go: the clears and the statuses after say no track
+    for (0..3) |_| try testing.expect(!s.next(.{}).held);
 }
 
 test "the sender numbers each record one more than the last, and wraps" {
