@@ -575,6 +575,7 @@ published in `Said` at each tick and each wake; the draw thread reads it there.
 | `time` | brake and start as the knob and the presets last set them: what is sent while BEAT is off, and held while it is on. While BEAT is off it is `vinyl` |
 | `locked` | while true the knob, with SHIFT or without, changes nothing and sends nothing; the presets, BEAT and the fractions are not live |
 | `knob` | `brake` or `start`: which the knob sets now, worked out at publish from SHIFT and its cool-down against the clock |
+| `knob_ms`, `caught` | the knob's own place as the milliseconds it would set, and whether it has reached the value it sets since the last unlock, preset or change of `knob` ([catch-up](#catch-up-the-blink-and-the-drive)) |
 | `shown_ns` | when the overlay last began to grow |
 | `adjusted_ns` | the last knob turn or touch on the panel |
 
@@ -606,12 +607,37 @@ size above is one function beside it: the step calls it for whether the targets 
 the scene for the box, eased on the scene's side alone. The controls session's side is
 [jog-plan.md](jog-plan.md), "The brake and start overlay: the seam with the screen".
 
+### Catch-up, the blink and the drive
+
+From Colin's third answers, 2026-11-24 (OQ3 to OQ5), and his word on blinking the same
+day: "One thing that's always bugged me is blinking is never synced. Synced blinking to the
+panel."
+
+- **Catch-up.** The knob is absolute. After an unlock, a preset, or SHIFT and its
+  cool-down, the value the knob sets does not move until the knob reaches it. Until then
+  that row shows the knob's own place, as the value it would set, blinking; once caught it
+  shows the value, steady. The controller publishes, beside `knob`, the knob's place
+  (`knob_ms`) and whether it has caught the value (`caught`); the scene draws what they say.
+- **The blink, synced.** One blink for the whole screen, both decks and anything that
+  blinks later. It is counted in the panel's frames, not in a time of its own, so every
+  edge falls on a refresh and every blinking thing turns on and off on the same frame. The
+  scene is given the frame's number (its lit time over the panel's period, which the draw
+  thread has: `Display.litNs`, `periodNs`), and a blink is on for `config.screen.blink_frames`
+  frames and off for as many: 15 proposed, a quarter second each way at 60 Hz. One function
+  of the scene says whether the blink is on; nothing blinks any other way.
+- **Over loads, and on the drive.** Brake, start, BEAT, the fraction, the time held and the
+  lock are the deck's, held by the controller over loads. They are written to the player's
+  preferences on the drive about 5 s after the last change, and read back at the start.
+  Whose that is (the preferences' file, its writing by the disk thread) is for the
+  coordinator to place with the files session; this plan only reads what the controller
+  publishes.
+
 ### The steps
 
 | | Step | Shown by | Needs |
 |---|---|---|---|
 | O1 | This section; the view's fields and the touch's input agreed with the controls session in both plans | their word: agreed 2026-11-24 ([the seam](#the-seam-agreed)) | |
-| O2 | The scene: the overlay drawn from a value made in its tests, the pop worked from the two times, the darkening when locked, BEAT and the fractions dimmed with no grid, "--" under BEAT; the flank's block; "/" in the face; the targets table | pure tests on the lists | |
+| O2 | The scene: the overlay drawn from a value made in its tests, the pop worked from the two times, the darkening when locked, BEAT and the fractions dimmed with no grid, "--" under BEAT; the knob's place blinking until caught, on the one synced blink; the flank's block; "/" in the face; the targets table | pure tests on the lists | |
 | O3 | The touch: the controls thread reading the touch device; the step hit-testing the targets table, live only while the panel is whole | pure tests on the step; a machine case with a touch set at the emulator's controller reaching a target | the controls session's step (`jog-step`), O1, and the table from O2 |
 | O4 | The draw thread reading the controller's view; the overlay in the program | the thread's case: a view published by hand, the panel on the picture, popped and locked | O2, O3 |
 | O5 | Picture cases: the panel at full, mid-pop, locked (the darkened panel by the core's rounding, the lock toggle not darkened) | machine cases | O2 |
@@ -623,9 +649,9 @@ the scene for the box, eased on the scene's side alone. The controls session's s
 |---|---|---|
 | OQ1 | The beat fractions in tempo sync | answered: 1/8, 1/4, 1/2, 1, a bank of 2x2 |
 | OQ2 | How long the panel stays after the last change, and how long a pop takes | answered: 1.5 s, maybe a setting; the pop about 150 ms (not said otherwise) |
-| OQ3 | Whether the lock holds over a load (a new track keeps the brake and start it had) | yes: the settings are the deck's, not the track's |
-| OQ4 | Whether a turn while locked shows the overlay | yes, darkened, so the hand sees why nothing moved |
-| OQ5 | The knob is absolute: after an unlock, or after SHIFT, the next turn takes the knob's place, a jump from the value held. Whether it should instead pick up only once it passes the held value | pick-up (the controls session's JQ5): the setting moves only once the knob reaches the held value, and the panel shows the knob's place until then, a field the view gains if Colin agrees. Matters more now: a preset sets a value the knob is not at |
+| OQ3 | Whether the settings hold over a load | answered: "yes across loads, and synced to user preferences on drive. after ~5 seconds." Held by the controller over loads; written to the player's preferences on the drive about 5 s after the last change (below) |
+| OQ4 | Whether a turn while locked shows the overlay | answered: "yes still display, just dark." |
+| OQ5 | After an unlock, a preset or SHIFT, whether the knob jumps or picks up | answered: "cool down, and then catch up. Show the rotational value it's at and blink it until caught." Pick-up after the cool-down; until the knob reaches the held value the row shows the knob's own place, blinking (below) |
 | OQ6 | Whether a preset sets brake and start together, and its values | together. IMMEDIATE 0 and 0; TURNTABLE 0.70 s and 0.70 s (a direct-drive deck's start to 33 1/3); POWER OFF / SLOW ON a 4.00 s brake and a 2.00 s start. To tune by ear |
 | OQ7 | The time bank's fourth place | empty until there is a fourth preset |
 | OQ8 | What the knob does under BEAT | nothing, as under the lock; its turn shows the panel |
