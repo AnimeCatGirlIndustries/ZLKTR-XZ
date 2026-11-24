@@ -224,6 +224,16 @@ pub fn next(deck: Deck, sent: Command) Next {
         },
         .tempo => |ppm| {
             to.tempo = ppm;
+            // a change of the tempo is at once (Colin, 2026-11-24: "Always at once"): a motor
+            // at the tempo's speed is at the new one from the next block. A motor still going
+            // there or to nothing, a start, a brake or a platter let go, goes on to the new one
+            // at its own rate
+            switch (deck.track) {
+                .empty => {},
+                .loaded => |playing| if (playing.transport == .playing and playing.motor == stepOf(deck.tempo)) {
+                    to.track.loaded.motor = stepOf(ppm);
+                },
+            }
             return .{ .deck = to };
         },
         .vinyl => |vinyl| {
@@ -500,6 +510,32 @@ test "a tempo is the deck's from when it is sent and changes nothing else; a tra
     try testing.expectEqual(Transport.stopped, over.deck.track.loaded.transport);
     try testing.expectEqual(@as(i32, 80_000), over.deck.tempo);
     try testing.expectEqual(@as(?Cut, .replaced), next(faster.deck, .unload).cut);
+}
+
+test "with a start time, a change of the tempo while playing is at once, an exact step; during a start it is where the start goes" {
+    var a: Small = undefined;
+    a.init(&memory);
+    const track = counting();
+    place(&a, &track);
+    var deck = next(next(loadedDeck(&a), .{ .vinyl = .{ .brake_ms = 0, .start_ms = 50 } }).deck, .{ .press = .play }).deck;
+    // started, all the way to the tempo's step
+    _ = renderBlocks(&a, &deck, 20);
+    try testing.expectEqual(unit, deck.track.loaded.motor);
+    // the slider moved: the next block is at the new step, at both its ends
+    deck = next(deck, .{ .tempo = 80_000 }).deck;
+    const moved_ = renderBlocks(&a, &deck, 1);
+    try testing.expectEqual(stepOf(80_000), moved_.step);
+    try testing.expect(!moved_.deck.track.loaded.slid);
+    // paused at once, played again: during the start a tempo is where the start goes
+    deck = next(next(deck, .{ .vinyl = .{ .brake_ms = 0, .start_ms = 50 } }).deck, .{ .press = .play }).deck;
+    _ = renderBlocks(&a, &deck, 1);
+    deck = next(deck, .{ .press = .play }).deck;
+    const first = renderBlocks(&a, &deck, 1);
+    try testing.expectEqual(perBlock(50), first.step);
+    deck = next(deck, .{ .tempo = -80_000 }).deck;
+    try testing.expectEqual(2 * perBlock(50), renderBlocks(&a, &deck, 1).step);
+    _ = renderBlocks(&a, &deck, 20);
+    try testing.expectEqual(stepOf(-80_000), renderBlocks(&a, &deck, 1).step);
 }
 
 test "an empty deck and a stopped deck make silence by the same call, and a stopped deck's playhead stays" {
