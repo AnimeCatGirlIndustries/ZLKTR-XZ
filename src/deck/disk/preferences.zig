@@ -1,18 +1,24 @@
 //! A DJ's settings kept on a drive (Colin, OQ3: "synced to user preferences on drive. after
 //! ~5 seconds"): what the controller holds, written to a drive's `deck.conf` in core's form
-//! (its `settings` table and `config_file` codec), written whole (`whole.zig`). Pure: the
-//! disk thread tells it what the controller published, which drives are present and which
-//! is being read for a load, asks the ops it names and tells it their results.
+//! (its `settings` table and `config_file` codec), written whole and read back
+//! (`whole.zig`). Pure: the disk thread tells it what the controller published, which drives
+//! are present and which is being read for a load, asks the ops it names, tells it their
+//! results, and publishes a file it read for the controller.
+//!
+//! The drive the settings are kept on is the first present with a file, USB 1 first, and
+//! stays so while it is present: with no drive kept on, each drive that is present has its
+//! file looked for, what a pull left repaired first. A file read is given to the controller,
+//! whose step applies it only if no hand has changed anything since the start. A file core's
+//! codec refuses is not applied, and its drive is still the one kept on.
 //!
 //! The controller publishes once at its start, and then only when a hand changes something:
 //! a knob's turn, a preset, the lock. The first value is the start's and writes nothing.
 //! After a change, the whole held value is written whenever the drive does not hold it:
 //! `config.preferences.write_after_ms` after the last change, and at once to a drive that
-//! comes later. The drive is the first present, USB 1 first, and stays so while it is
-//! present. A write is not begun while that drive is being read for a load. A write that
-//! fails is tried again at the next change or on another drive. When the program
-//! stops, what is owed is written at once (Colin, 2026-11-24: "Yes, write at stop"), neither
-//! its wait nor a load waited for.
+//! comes later. With no drive that has a file, it goes to the first present. A write is not
+//! begun while that drive is being read for a load. A write that fails is tried again at
+//! the next change or on another drive. When the program stops, what is owed is written at
+//! once (Colin, 2026-11-24: "Yes, write at stop"), neither its wait nor a load waited for.
 //!
 //! The values written are those that are not the table's defaults: a file of the defaults
 //! is empty.
@@ -55,6 +61,17 @@ pub const Preferences = struct {
         }
         return out;
     }
+
+    /// From the table's values.
+    pub fn of(from: *const Table.Values) Preferences {
+        var out: Preferences = .{};
+        for (&out.deck, 0..) |*d, i| d.* = .{
+            .brake_ms = @intCast(from.v[row.brake_ms][i]),
+            .start_ms = @intCast(from.v[row.start_ms][i]),
+            .locked = from.v[row.locked][i] != 0,
+        };
+        return out;
+    }
 };
 
 /// Each field's row in the table.
@@ -75,9 +92,21 @@ comptime {
     std.debug.assert(Table.rows[row.locked].kind == .boolean);
 }
 
-/// How a write ended, for the log.
+/// What came of a job, for the log; a file read is also for the controller.
 pub const Ended = union(enum) {
+    /// A drive's file read, which makes it the drive the settings are kept on: its settings,
+    /// and how many of its lines set one.
+    read: struct { socket: Socket, preferences: Preferences, lines: usize },
+    /// A drive with no file.
+    absent: Socket,
+    /// A drive's file refused whole by core's codec, at its line, for why: not applied, and
+    /// written over at the next change.
+    refused: struct { socket: Socket, line: usize, why: core.config_file.Why },
+    /// A drive's file that could not be read: not tried again while the drive is present.
+    unreadable: struct { socket: Socket, why: files.Fault },
+    /// The settings written.
     kept: struct { socket: Socket, bytes: usize },
+    /// The settings not written: tried again at the next change.
     failed: struct { socket: Socket, why: files.Fault },
 };
 
@@ -93,22 +122,33 @@ pub const Keeper = struct {
     /// null when not known.
     drive: ?Socket = null,
     on_drive: ?Preferences = null,
+    /// Each present drive whose file has been looked for.
+    looked: [sockets]bool = @splat(false),
     /// The drive a write failed on: not tried again until the next change.
     failed_on: ?Socket = null,
-    /// The write in hand.
-    writing: ?Writing = null,
-    /// The program is stopping: what is owed is written now.
+    /// The read or the write in hand: one at a time.
+    job: ?Job = null,
+    /// The program is stopping: what is owed is written now, and nothing more read.
     stopping: bool = false,
-    /// The bytes the write in hand writes.
-    bytes: [core.config_file.max_bytes]u8 = undefined,
+    /// The file's bytes, read or to be written; one more than the file's most, to tell a
+    /// file too long.
+    buffer: [core.config_file.max_bytes + 1]u8 = undefined,
 
-    const Writing = struct {
+    const Job = struct {
         socket: Socket,
-        machine: whole.Write,
-        /// What it writes.
-        of: Preferences,
         /// Its op is in flight.
         flying: bool = false,
+        work: union(enum) {
+            reading: whole.Read,
+            writing: struct { machine: whole.Write, of: Preferences },
+        },
+
+        fn next(self: *const Job) ?files.Op {
+            return switch (self.work) {
+                .reading => |*r| r.next(),
+                .writing => |*w| w.machine.next(),
+            };
+        }
     };
 
     const wait_ns: u64 = config.preferences.write_after_ms * std.time.ns_per_ms;
@@ -133,27 +173,39 @@ pub const Keeper = struct {
         return !std.meta.eql(on, self.held);
     }
 
-    /// Whether the thread is to look again on its tick: a write is in hand, or one waits
+    /// Whether the thread is to look again on its tick: a job is in hand, or a write waits
     /// out the time after a change.
     pub fn waiting(self: *const Keeper, now_ns: u64) bool {
-        return self.writing != null or (self.owed() and now_ns < self.changed_ns + wait_ns);
+        return self.job != null or (self.owed() and now_ns < self.changed_ns + wait_ns);
     }
 
     /// The op to ask now, if any: `present` is each socket's drive being present, `reading`
     /// its being read for a load.
     pub fn next(self: *Keeper, now_ns: u64, present: [sockets]bool, reading: [sockets]bool) ?files.Op {
+        for (present, &self.looked) |there, *looked| {
+            if (!there) looked.* = false;
+        }
         // the drive kept on, let go: what it holds is no longer known
         if (self.drive) |d| if (!present[@backingInt(d)]) {
             self.drive = null;
             self.on_drive = null;
             if (self.failed_on == d) self.failed_on = null;
         };
-        if (self.writing) |*w| return if (w.flying) null else w.machine.next();
+        if (self.job) |*j| return if (j.flying) null else j.next();
+        // with no drive kept on, each present drive's file looked for, USB 1 first
+        if (self.drive == null and !self.stopping) for (std.enums.values(Socket)) |socket| {
+            const s = @backingInt(socket);
+            if (!present[s] or self.looked[s]) continue;
+            self.looked[s] = true;
+            self.job = .{ .socket = socket, .work = .{ .reading = .init(io.volumeOf(socket), file_name, &self.buffer) } };
+            return self.job.?.next();
+        };
         if (!self.owed()) return null;
         if (!self.stopping and now_ns < self.changed_ns + wait_ns) return null;
+        // a drive with no file: the first present
         const d = self.drive orelse first: {
-            const socket = for (std.enums.values(Socket)) |s| {
-                if (present[@backingInt(s)]) break s;
+            const socket = for (std.enums.values(Socket)) |socket| {
+                if (present[@backingInt(socket)]) break socket;
             } else return null;
             self.drive = socket;
             break :first socket;
@@ -162,43 +214,78 @@ pub const Keeper = struct {
         const values = self.held.values();
         const defaults: Table.Values = .defaults();
         // the table's lines, a deck each at most, are far under the file's most
-        const text = Codec.write(&values, &defaults, &self.bytes).?;
-        self.writing = .{ .socket = d, .machine = .init(io.volumeOf(d), file_name, text), .of = self.held };
-        return self.writing.?.machine.next();
+        const text = Codec.write(&values, &defaults, self.buffer[0..core.config_file.max_bytes]).?;
+        self.job = .{ .socket = d, .work = .{ .writing = .{ .machine = .init(io.volumeOf(d), file_name, text), .of = self.held } } };
+        return self.job.?.next();
     }
 
-    /// The program stops: from now what is owed is written at once.
+    /// The program stops: from now what is owed is written at once, and nothing more read.
     pub fn stop(self: *Keeper) void {
         self.stopping = true;
     }
 
     /// The op `next` named is in flight.
     pub fn asked(self: *Keeper) void {
-        self.writing.?.flying = true;
+        self.job.?.flying = true;
     }
 
-    /// The result of the op `next` named: how the write ended, when it has.
+    /// The result of the op `next` named: what came of the job, when it has ended.
     pub fn done(self: *Keeper, result: files.Done) ?Ended {
-        const w = if (self.writing) |*w| w else return null;
-        w.flying = false;
-        w.machine.done(result);
-        if (w.machine.next() != null) return null;
-        const ended: Ended = switch (w.machine.outcome) {
-            .going => unreachable, // a machine with no op left has ended
-            .done => kept: {
-                if (self.drive == w.socket) self.on_drive = w.of;
-                break :kept .{ .kept = .{ .socket = w.socket, .bytes = w.machine.bytes.len } };
+        const j = if (self.job) |*j| j else return null;
+        j.flying = false;
+        const ended: Ended = switch (j.work) {
+            .reading => |*r| ended: {
+                r.done(result);
+                if (r.next() != null) return null;
+                break :ended self.found(j.socket, r.outcome);
             },
-            .failed => |why| failed: {
-                if (self.drive == w.socket) {
-                    self.failed_on = w.socket;
-                    self.on_drive = null;
-                }
-                break :failed .{ .failed = .{ .socket = w.socket, .why = why } };
+            .writing => |*w| ended: {
+                w.machine.done(result);
+                if (w.machine.next() != null) return null;
+                break :ended switch (w.machine.outcome) {
+                    .going => unreachable, // a machine with no op left has ended
+                    .done => kept: {
+                        if (self.drive == j.socket) self.on_drive = w.of;
+                        break :kept .{ .kept = .{ .socket = j.socket, .bytes = w.machine.bytes.len } };
+                    },
+                    .failed => |why| failed: {
+                        if (self.drive == j.socket) {
+                            self.failed_on = j.socket;
+                            self.on_drive = null;
+                        }
+                        break :failed .{ .failed = .{ .socket = j.socket, .why = why } };
+                    },
+                };
             },
         };
-        self.writing = null;
+        self.job = null;
         return ended;
+    }
+
+    /// What a drive's file was found to be.
+    fn found(self: *Keeper, socket: Socket, got: whole.Read.Got) Ended {
+        switch (got) {
+            .going => unreachable, // a machine with no op left has ended
+            .absent => return .{ .absent = socket },
+            .failed => |why| return .{ .unreadable = .{ .socket = socket, .why = why } },
+            .read => |n| {
+                // a drive with a file is the drive the settings are kept on, whatever it says
+                self.drive = socket;
+                const defaults: Table.Values = .defaults();
+                var values: Table.Values = undefined;
+                switch (Codec.parse(self.buffer[0..n], .drive, &defaults, &values)) {
+                    .loaded => |lines| {
+                        const p: Preferences = .of(&values);
+                        self.on_drive = p;
+                        return .{ .read = .{ .socket = socket, .preferences = p, .lines = lines } };
+                    },
+                    .refused => |r| {
+                        self.on_drive = null;
+                        return .{ .refused = .{ .socket = socket, .line = r.line, .why = r.why } };
+                    },
+                }
+            },
+        }
     }
 };
 
@@ -206,28 +293,51 @@ const testing = std.testing;
 
 const none: [sockets]bool = @splat(false);
 const usb_1_only: [sockets]bool = .{ true, false };
+const usb_2_only: [sockets]bool = .{ false, true };
 const both: [sockets]bool = .{ true, true };
 const sec = std.time.ns_per_s;
 
-const usb_2_only: [sockets]bool = .{ false, true };
+const a_file: files.File = .{ .slot = 1, .generation = 1 };
 
-fn takes(op: files.Op) files.Done {
+/// A drive with no deck.conf, which takes every write.
+fn noFile(op: files.Op) files.Done {
     return switch (op) {
-        .open => .{ .opened = .{ .file = .{ .slot = 1, .generation = 1 }, .bytes = 0, .version = 0 } },
+        .remove => .{ .failed = .not_found },
+        // the read's repair finds no staged file; a write's renames are made
+        .rename => if (reading_now) .{ .failed = .not_found } else .ok,
+        .open => |o| if (o.access == .read) .{ .failed = .not_found } else .{ .opened = .{ .file = a_file, .bytes = 0, .version = 0 } },
         .write => .wrote,
         else => .ok,
+    };
+}
+
+/// Whether the job the answers are for is a read: a write's own rename over the file is
+/// the same op as the read's repair of a staged file.
+var reading_now = false;
+
+/// A drive whose deck.conf says `says`, taken whole by a read.
+var says: []const u8 = "";
+fn hasFile(op: files.Op) files.Done {
+    return switch (op) {
+        .open => |o| if (o.access == .read) .{ .opened = .{ .file = a_file, .bytes = says.len, .version = 0 } } else noFile(op),
+        .read => |r| read: {
+            @memcpy(r.into[0..says.len], says);
+            break :read .{ .read = @intCast(says.len) };
+        },
+        else => noFile(op),
     };
 }
 
 fn full(op: files.Op) files.Done {
     return switch (op) {
         .write => .{ .failed = .no_space },
-        else => takes(op),
+        else => noFile(op),
     };
 }
 
-/// A write from its first op, `op`, each answered by `answer`, to its end: how it ended.
+/// A job from its first op, each answered by `answer`, to its end: what came of it.
 fn through(k: *Keeper, first: files.Op, now_ns: u64, present: [sockets]bool, answer: *const fn (files.Op) files.Done) !Ended {
+    reading_now = k.job.?.work == .reading;
     var op = first;
     while (true) {
         k.asked();
@@ -238,13 +348,22 @@ fn through(k: *Keeper, first: files.Op, now_ns: u64, present: [sockets]bool, ans
     }
 }
 
+/// Every present drive looked at and found with no file, up to the first op that is not a
+/// read's, which the next `next` names again.
+fn noneHaveFiles(k: *Keeper, now_ns: u64, present: [sockets]bool) !void {
+    while (k.next(now_ns, present, none)) |op| {
+        if (op != .remove) return;
+        try testing.expect(try through(k, op, now_ns, present, &noFile) == .absent);
+    }
+}
+
 fn brake(ms: u16) Preferences {
     var p: Preferences = .{};
     p.deck[1].brake_ms = ms;
     return p;
 }
 
-test "the held settings as deck.conf's lines: what is not the default, a deck's own with its deck" {
+test "the held settings as deck.conf's lines: what is not the default, a deck's own with its deck; and back" {
     var p: Preferences = .{};
     p.deck[1].brake_ms = 700;
     p.deck[0].locked = true;
@@ -258,6 +377,7 @@ test "the held settings as deck.conf's lines: what is not the default, a deck's 
     var back: Table.Values = undefined;
     try testing.expectEqual(core.config_file.Result{ .loaded = 2 }, Codec.parse(text, .drive, &defaults, &back));
     try testing.expectEqualDeep(values, back);
+    try testing.expectEqual(p, Preferences.of(&back));
     // the defaults write nothing
     const plain = (Preferences{}).values();
     try testing.expectEqualStrings("", Codec.write(&plain, &defaults, &out).?);
@@ -266,30 +386,32 @@ test "the held settings as deck.conf's lines: what is not the default, a deck's 
 test "the start's value writes nothing; a change is written whole to USB 1 the wait after it, and nothing more until the next" {
     var k: Keeper = .{};
     k.heard(&brake(700), 1, 0);
+    try noneHaveFiles(&k, 0, both);
     try testing.expect(!k.waiting(0));
     try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, both, none));
 
-    k.heard(&brake(1500), 2, 10 * sec);
-    try testing.expect(k.waiting(10 * sec));
-    try testing.expectEqual(@as(?files.Op, null), k.next(14 * sec, both, none));
-    const op = k.next(15 * sec, both, none).?;
+    k.heard(&brake(1500), 2, 70 * sec);
+    try testing.expect(k.waiting(70 * sec));
+    try testing.expectEqual(@as(?files.Op, null), k.next(74 * sec, both, none));
+    const op = k.next(75 * sec, both, none).?;
     try testing.expectEqualStrings("deck.conf.part", op.open.path);
     try testing.expectEqual(io.volumeOf(.usb_1), op.open.volume);
-    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 1500\n", k.writing.?.machine.bytes);
-    try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 28 } }, try through(&k, op, 15 * sec, both, &takes));
-    try testing.expect(!k.waiting(16 * sec));
-    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, both, none));
+    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 1500\n", k.job.?.work.writing.machine.bytes);
+    try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 28 } }, try through(&k, op, 75 * sec, both, &noFile));
+    try testing.expect(!k.waiting(76 * sec));
+    try testing.expectEqual(@as(?files.Op, null), k.next(120 * sec, both, none));
 }
 
 test "a change in the wait starts it again; settings changed back to what the drive holds are not written" {
     var k: Keeper = .{};
     k.heard(&.{}, 1, 0);
+    try noneHaveFiles(&k, 0, both);
     k.heard(&brake(100), 2, 10 * sec);
     k.heard(&brake(200), 3, 13 * sec);
     try testing.expectEqual(@as(?files.Op, null), k.next(15 * sec, both, none));
     const op = k.next(18 * sec, both, none).?;
-    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 200\n", k.writing.?.machine.bytes);
-    _ = try through(&k, op, 18 * sec, both, &takes);
+    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 200\n", k.job.?.work.writing.machine.bytes);
+    _ = try through(&k, op, 18 * sec, both, &noFile);
     // turned away and back: the drive holds it already
     k.heard(&brake(300), 4, 20 * sec);
     k.heard(&brake(200), 5, 21 * sec);
@@ -297,19 +419,21 @@ test "a change in the wait starts it again; settings changed back to what the dr
     try testing.expectEqual(@as(?files.Op, null), k.next(30 * sec, both, none));
 }
 
-test "with no drive nothing is written; a drive that comes later is written at once, USB 2 when it is the one there; pulled, the next drive is written without another change" {
+test "with no drive nothing is written; a drive that comes later is looked at, then written at once; pulled, the next drive is looked at and written without another change" {
     var k: Keeper = .{};
     k.heard(&.{}, 1, 0);
     k.heard(&brake(700), 2, 10 * sec);
     try testing.expectEqual(@as(?files.Op, null), k.next(20 * sec, none, none));
     // the wait is not ticked out with nowhere to write: the drive's coming wakes the thread
     try testing.expect(!k.waiting(20 * sec));
+    try noneHaveFiles(&k, 30 * sec, usb_2_only);
     const op = k.next(30 * sec, usb_2_only, none).?;
     try testing.expectEqual(io.volumeOf(.usb_2), op.open.volume);
-    try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_2, .bytes = 27 } }, try through(&k, op, 30 * sec, usb_2_only, &takes));
-    // USB 1 plugged beside it: the drive kept on stays USB 2
+    try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_2, .bytes = 27 } }, try through(&k, op, 30 * sec, usb_2_only, &noFile));
+    // USB 1 plugged beside it: the drive kept on stays USB 2, and USB 1 is not looked at
     try testing.expectEqual(@as(?files.Op, null), k.next(31 * sec, both, none));
-    // USB 2 pulled: USB 1 does not hold the settings
+    // USB 2 pulled: USB 1 is looked at, and written
+    try noneHaveFiles(&k, 32 * sec, usb_1_only);
     const again = k.next(32 * sec, usb_1_only, none).?;
     try testing.expectEqual(io.volumeOf(.usb_1), again.open.volume);
 }
@@ -317,6 +441,7 @@ test "with no drive nothing is written; a drive that comes later is written at o
 test "a write is not begun while its drive is read for a load; one that fails is tried again at the next change" {
     var k: Keeper = .{};
     k.heard(&.{}, 1, 0);
+    try noneHaveFiles(&k, 0, usb_1_only);
     k.heard(&brake(700), 2, 10 * sec);
     try testing.expectEqual(@as(?files.Op, null), k.next(15 * sec, usb_1_only, .{ true, false }));
     const op = k.next(16 * sec, usb_1_only, none).?;
@@ -326,7 +451,7 @@ test "a write is not begun while its drive is read for a load; one that fails is
     try testing.expect(k.next(66 * sec, usb_1_only, none) != null);
 }
 
-test "at the stop what is owed is written at once, neither its wait nor a load waited for; with nothing owed nothing is" {
+test "at the stop what is owed is written at once, neither its wait nor a load waited for, and no drive is looked at; with nothing owed nothing is asked" {
     var k: Keeper = .{};
     k.heard(&.{}, 1, 0);
     k.stop();
@@ -334,10 +459,88 @@ test "at the stop what is owed is written at once, neither its wait nor a load w
 
     var owing: Keeper = .{};
     owing.heard(&.{}, 1, 0);
+    try noneHaveFiles(&owing, 1 * sec, usb_1_only);
     owing.heard(&brake(700), 2, 10 * sec);
     try testing.expectEqual(@as(?files.Op, null), owing.next(11 * sec, usb_1_only, .{ true, false }));
     owing.stop();
     const op = owing.next(11 * sec, usb_1_only, .{ true, false }).?;
-    try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, try through(&owing, op, 11 * sec, usb_1_only, &takes));
-    try testing.expect(owing.writing == null);
+    try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, try through(&owing, op, 11 * sec, usb_1_only, &noFile));
+    try testing.expect(owing.job == null);
+}
+
+test "a drive's file is read at the start for the controller, and its drive kept on; nothing is written back until a hand changes something" {
+    var k: Keeper = .{};
+    k.heard(&.{}, 1, 0);
+    says = "# the DJ's\ndeck2.vinyl.brake_ms = 700\nvinyl.locked = on\n";
+    const op = k.next(1 * sec, both, none).?;
+    try testing.expectEqualStrings("deck.conf.part", op.remove.path);
+    var want: Preferences = .{};
+    want.deck[1].brake_ms = 700;
+    want.deck[0].locked = true;
+    want.deck[1].locked = true;
+    try testing.expectEqual(Ended{ .read = .{ .socket = .usb_1, .preferences = want, .lines = 2 } }, try through(&k, op, 1 * sec, both, &hasFile));
+    // USB 2 is not looked at, and nothing is written
+    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, both, none));
+    // a change: the whole held value written to the drive kept on
+    var changed = want;
+    changed.deck[0].start_ms = 300;
+    k.heard(&changed, 2, 61 * sec);
+    const write = k.next(66 * sec, both, none).?;
+    try testing.expectEqual(io.volumeOf(.usb_1), write.open.volume);
+    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\ndeck1.vinyl.start_ms = 300\nvinyl.locked = on\n", k.job.?.work.writing.machine.bytes);
+}
+
+test "the first drive with a file is the one kept on: USB 1 without one, USB 2 with one; a hand's change before the file was read is written over it at once" {
+    var k: Keeper = .{};
+    k.heard(&.{}, 1, 0);
+    k.heard(&brake(1200), 2, 1 * sec);
+    // USB 1 has none
+    const first = k.next(10 * sec, both, none).?;
+    try testing.expectEqual(Ended{ .absent = .usb_1 }, try through(&k, first, 10 * sec, both, &noFile));
+    // USB 2 has one
+    says = "deck1.vinyl.start_ms = 50\n";
+    const second = k.next(10 * sec, both, none).?;
+    try testing.expectEqual(io.volumeOf(.usb_2), second.remove.volume);
+    const ended = try through(&k, second, 10 * sec, both, &hasFile);
+    try testing.expectEqual(@as(u16, 50), ended.read.preferences.deck[0].start_ms);
+    // the change stands: the held value written to USB 2 at once, the wait long out
+    const write = k.next(10 * sec, both, none).?;
+    try testing.expectEqual(io.volumeOf(.usb_2), write.open.volume);
+    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 1200\n", k.job.?.work.writing.machine.bytes);
+}
+
+test "a file core's codec refuses is said with its line and why, not applied, and written over only at a change; a file that cannot be read is not tried again while its drive is in" {
+    var k: Keeper = .{};
+    k.heard(&.{}, 1, 0);
+    says = "vinyl.brake_ms = 700\nvinyl.brake_ms = fast\n";
+    const op = k.next(1 * sec, usb_1_only, none).?;
+    try testing.expectEqual(Ended{ .refused = .{ .socket = .usb_1, .line = 2, .why = .wrong_value } }, try through(&k, op, 1 * sec, usb_1_only, &hasFile));
+    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
+    k.heard(&brake(10), 2, 61 * sec);
+    try testing.expect(k.next(66 * sec, usb_1_only, none).? == .open);
+
+    var u: Keeper = .{};
+    u.heard(&.{}, 1, 0);
+    const look = u.next(1 * sec, usb_1_only, none).?;
+    try testing.expect(try through(&u, look, 1 * sec, usb_1_only, &unreadable) == .unreadable);
+    try testing.expectEqual(@as(?files.Op, null), u.next(2 * sec, usb_1_only, none));
+    // pulled and plugged again: looked at again
+    _ = u.next(3 * sec, none, none);
+    try testing.expect(u.next(4 * sec, usb_1_only, none).? == .remove);
+}
+
+fn unreadable(op: files.Op) files.Done {
+    return switch (op) {
+        .read => .{ .failed = .failing },
+        else => hasFile(op),
+    };
+}
+
+test "a file longer than the most core's codec takes is refused as too long" {
+    var k: Keeper = .{};
+    k.heard(&.{}, 1, 0);
+    const long: [core.config_file.max_bytes + 1]u8 = @splat('#');
+    says = &long;
+    const op = k.next(1 * sec, usb_1_only, none).?;
+    try testing.expectEqual(Ended{ .refused = .{ .socket = .usb_1, .line = 0, .why = .too_long } }, try through(&k, op, 1 * sec, usb_1_only, &hasFile));
 }

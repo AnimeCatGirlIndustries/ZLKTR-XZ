@@ -162,6 +162,63 @@ test "settings changed just before the stop are written at the stop, the wait no
         else => return error.TestUnexpectedResult,
     };
     try testing.expectEqualStrings("deck1.vinyl.start_ms = 1200\n", text);
+    // and read by the thread at the start, for the controls thread
+    try testing.expectEqual(@as(u16, 1200), (try awaitRead(&running.shared)).deck[0].start_ms);
+
+    far.stickPull(.usb_1);
+    _ = try awaitState(&running.shared, .usb_1, .absent);
+    far.stickClean(.usb_1);
+}
+
+/// Wait until the thread publishes settings read from a drive.
+fn awaitRead(shared: *Disk.Shared) !Preferences {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    var read: Preferences = undefined;
+    while (os.sys.monotonicNs() < until) {
+        if (shared.read.read(&read) != null) return read;
+        far.sleepMs(5);
+    }
+    std.debug.print("no settings were read from a drive\n", .{});
+    return error.TestUnexpectedResult;
+}
+
+/// A file made on the stick as a pull would have left it, its bytes written straight.
+fn leave(comptime name: []const u8, bytes: []const u8) !void {
+    const fd = os.sys.open("/run/stick/1/" ++ name, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644) orelse return error.TestUnexpectedResult;
+    defer os.sys.close(fd);
+    try testing.expectEqual(os.sys.Write{ .wrote = bytes.len }, os.sys.write(fd, bytes));
+    try testing.expectEqual(@as(usize, 0), linux.fsync(fd));
+}
+
+test "a pull between the rename over deck.conf's two changes is repaired before the file is read: the part file removed, the staged file given the name and read" {
+    // what a pull at that moment leaves, made on the stick mounted here before the thread
+    // starts: no deck.conf, a whole staged file, and a part file of a write after it
+    const events = try os.uevent.open();
+    defer os.sys.close(events);
+    const name = try bench.plugged(events, .usb_1);
+    var device_buf: [48]u8 = undefined;
+    const device = try std.fmt.bufPrintSentinel(&device_buf, "/dev/{s}", .{name.slice()}, 0);
+    _ = linux.mkdir("/run/stick", 0o755);
+    _ = linux.mkdir("/run/stick/1", 0o755);
+    try testing.expectEqual(linux.E.SUCCESS, os.mount.mount(device, "/run/stick/1", deck.disk.drive.file_system, .{ .nosuid = true, .nodev = true, .noexec = true, .noatime = true }, null));
+    _ = linux.unlink("/run/stick/1/deck.conf");
+    try leave("deck.conf.new", "deck2.vinyl.locked = on\n");
+    try leave("deck.conf.part", "deck2.vinyl.loc");
+    try testing.expectEqual(linux.E.SUCCESS, os.mount.unmount("/run/stick/1"));
+
+    var running: Running = undefined;
+    try running.begin();
+    defer running.end();
+    _ = try awaitState(&running.shared, .usb_1, .present);
+    const read = try awaitRead(&running.shared);
+    try testing.expect(read.deck[1].locked and !read.deck[0].locked);
+    var buf: [256]u8 = undefined;
+    const text = switch (os.sys.readFile("/run/stick/1/deck.conf", &buf)) {
+        .whole => |whole| whole,
+        else => return error.TestUnexpectedResult,
+    };
+    try testing.expectEqualStrings("deck2.vinyl.locked = on\n", text);
+    try testing.expect(!there("deck.conf.part") and !there("deck.conf.new"));
 
     far.stickPull(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .absent);
