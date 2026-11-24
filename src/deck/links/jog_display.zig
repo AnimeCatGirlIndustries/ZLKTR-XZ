@@ -28,6 +28,14 @@ comptime {
     std.debug.assert(links.of(.jog_l).write == frame_len and links.of(.jog_r).write == frame_len);
 }
 
+/// The link a deck's jog is on.
+pub fn linkOf(deck: board.Deck) links.Id {
+    return switch (deck) {
+        .left => .jog_l,
+        .right => .jog_r,
+    };
+}
+
 /// A time in milliseconds.
 pub const Ms = u32;
 

@@ -13,8 +13,10 @@
 //! went.
 //!
 //! It owns all five links, as xzii's program did: each is opened once, with its idle frame
-//! written at the open, and a link's node takes one reader. A link another thread is to
-//! read (a jog's by its deck, with the wheel) is lent from here when that arrives.
+//! written at the open, and a link's node takes one reader. It writes each jog its
+//! display's frames too (`links/jog_display.zig`): a view of each deck made from its report
+//! at the start and on each tick, and a frame written each time the jog's node says the
+//! last has gone out, to a count a tick, never waiting.
 //!
 //! Not a thread with a deadline: it runs in the default class beside the disk thread. A
 //! press reaches a deck within a block of the deck's own, once this thread has run.
@@ -31,6 +33,7 @@ const step = @import("../control/step.zig");
 const jog = @import("../control/jog.zig");
 const brakes = @import("../control/brakes.zig");
 const targets = @import("../scene/targets.zig");
+const jog_view = @import("../control/jog_view.zig");
 const touch_input = control_links.touch;
 const TouchDevice = control_links.TouchDevice;
 
@@ -38,6 +41,7 @@ const linux = std.os.linux;
 const log = std.log.scoped(.controls);
 const Link = control_links.Link;
 const control_map = control_links.control_map;
+const jog_display = control_links.jog_display;
 
 const Controls = @This();
 
@@ -128,20 +132,36 @@ const Owed = packed struct(u8) {
     _: u5 = 0,
 };
 
-/// The ring's words: a link by its place in the board's table, then the touch screen's
-/// device (together the sources whose polls are taken back at the stop), then these.
+/// The ring's words: a link's reading by its place in the board's table, then the touch
+/// screen's device, then each deck's jog display waiting for its node to take a frame, by
+/// the deck's index (together the polls taken back at the stop), then these.
 const touch_tag = board.links.count;
-const sources = board.links.count + 1;
-const wake_tag = sources;
-const tick_tag = sources + 1;
-/// The taking back of a source's poll, at the stop.
-const let_go_tag = sources + 2;
-const ring_entries = 16;
+const jog_write_tag = board.links.count + 1;
+const polls = jog_write_tag + board.decks;
+const wake_tag = polls;
+const tick_tag = polls + 1;
+/// The taking back of a poll, at the stop.
+const let_go_tag = polls + 2;
+const ring_entries = 32;
 
 comptime {
-    // every source's poll and its taking back at once, with the wake and the tick
-    std.debug.assert(ring_entries >= 2 * sources + 2);
+    // every poll and its taking back at once, with the wake and the tick
+    std.debug.assert(ring_entries >= 2 * polls + 2);
 }
+
+/// What the thread holds of a deck's jog display.
+const JogDisplay = struct {
+    sender: jog_display.Sender = .{},
+    /// What the jog is to show, as the deck's report last gave it.
+    view: jog_display.View = .{},
+    /// A record a write found the node not ready for: sent before the next.
+    pending: ?jog_display.Record = null,
+    /// Frames still to write this tick.
+    budget: u8 = 0,
+    /// A write failed for another reason than the frame before still waiting, and it was
+    /// said: said once until a frame is taken again.
+    fault_said: bool = false,
+};
 
 shared: *Shared,
 decks: [board.decks]Deck,
@@ -160,6 +180,7 @@ owed: [board.decks]Owed = @splat(.{}),
 outputs_owed: ?step.Outputs = null,
 /// Each deck's phase as its report last gave it; null until it has published one.
 phase: [board.decks]?engine.report.Phase = @splat(null),
+jogs: [board.decks]JogDisplay = @splat(.{}),
 sent: u32 = 0,
 dropped: u32 = 0,
 asked: u32 = 0,
@@ -206,12 +227,13 @@ fn run(self: *Controls, thread: *Thread) !void {
     if (!self.touch.open()) log.warn("no input device \"{s}\" opens: touches are not read until it does", .{config.touch.name});
     self.touch_sought_ns = os.sys.monotonicNs();
     defer self.touch.close();
+    self.viewJogs();
     self.publish();
     self.publishPreferences();
     thread.inPlace();
     log.info("started", .{});
 
-    var armed: struct { source: [sources]bool = @splat(false), wake: bool = false, tick: bool = false } = .{};
+    var armed: struct { poll: [polls]bool = @splat(false), wake: bool = false, tick: bool = false } = .{};
     const tick: linux.kernel_timespec = .{ .sec = 0, .nsec = config.control.tick_ms * std.time.ns_per_ms };
     var stop_by: ?u64 = null;
     while (true) {
@@ -226,15 +248,22 @@ fn run(self: *Controls, thread: *Thread) !void {
         }
 
         for (&self.links, 0..) |*link, i| {
-            if (armed.source[i]) continue;
+            if (armed.poll[i]) continue;
             const node = link.node orelse continue;
             _ = try io.poll_add(i, node, linux.POLL.IN);
-            armed.source[i] = true;
+            armed.poll[i] = true;
         }
-        if (!armed.source[touch_tag]) if (self.touch.fd) |fd| {
+        if (!armed.poll[touch_tag]) if (self.touch.fd) |fd| {
             _ = try io.poll_add(touch_tag, fd, linux.POLL.IN);
-            armed.source[touch_tag] = true;
+            armed.poll[touch_tag] = true;
         };
+        for (std.enums.values(board.Deck), &self.jogs) |deck, *jog_of| {
+            const tag = jog_write_tag + @as(usize, @backingInt(deck));
+            if (armed.poll[tag] or jog_of.budget == 0) continue;
+            const node = self.links[@backingInt(jog_display.linkOf(deck))].node orelse continue;
+            _ = try io.poll_add(tag, node, linux.POLL.OUT);
+            armed.poll[tag] = true;
+        }
         if (!armed.wake) {
             _ = try io.poll_add(wake_tag, self.shared.wake, linux.POLL.IN);
             armed.wake = true;
@@ -254,27 +283,31 @@ fn run(self: *Controls, thread: *Thread) !void {
                 armed.tick = false;
                 self.onTick();
             } else if (cqe.user_data == touch_tag) {
-                armed.source[touch_tag] = false;
+                armed.poll[touch_tag] = false;
                 self.readTouch();
+            } else if (cqe.user_data >= jog_write_tag and cqe.user_data < polls) {
+                armed.poll[@intCast(cqe.user_data)] = false;
+                self.writeJog(@fromBackingInt(@intCast(cqe.user_data - jog_write_tag)));
             } else {
-                armed.source[@intCast(cqe.user_data)] = false;
+                armed.poll[@intCast(cqe.user_data)] = false;
                 self.read(@intCast(cqe.user_data));
             }
         }
     }
-    try letGo(&io, &armed.source);
+    try letGo(&io, &armed.poll);
     self.publish();
     log.info("stopped", .{});
 }
 
-/// The ring lets go of every link, and the touch screen's device, before they are closed. A poll that still waits on
+/// The ring lets go of every link, its reading and its writing, and the touch screen's
+/// device, before they are closed. A poll that still waits on
 /// a link's node keeps the node open in the kernel after this thread has closed it, until
 /// the ring itself is gone, which the kernel sees to in its own time; and the driver gives
 /// a node to one opener. So a node closed with its poll still waiting cannot be opened
 /// again at once: by a thread it is lent to, or by whoever opens it after this thread has
 /// stopped. Each poll is taken back here and its completion waited for, which is when the
 /// ring holds the node no longer.
-fn letGo(io: *linux.IoUring, armed: *[sources]bool) !void {
+fn letGo(io: *linux.IoUring, armed: *[polls]bool) !void {
     var waiting: u32 = 0;
     for (armed, 0..) |is, i| {
         if (!is) continue;
@@ -284,11 +317,11 @@ fn letGo(io: *linux.IoUring, armed: *[sources]bool) !void {
     // each poll answers once, taken back or with a record that came meanwhile, and each
     // taking back answers too: no more completions than that are waited through
     var turns: u32 = 0;
-    while (waiting != 0 and turns < 2 * sources + 2) : (turns += 1) {
+    while (waiting != 0 and turns < 2 * polls + 2) : (turns += 1) {
         var cqes: [ring_entries]linux.io_uring_cqe = undefined;
         const n = try os.uring.wait(io, &cqes);
         for (cqes[0..n]) |cqe| {
-            if (cqe.user_data >= sources) continue;
+            if (cqe.user_data >= polls) continue;
             const i: usize = @intCast(cqe.user_data);
             if (!armed[i]) continue;
             armed[i] = false;
@@ -367,8 +400,16 @@ fn publishPreferences(self: *Controls) void {
 /// reports, for the step; what is owed.
 fn onTick(self: *Controls) void {
     for (&self.links) |*link| {
-        if (!link.isOpen()) _ = link.open();
+        if (!link.isOpen() and link.open()) switch (link.reader.link) {
+            // a jog opened again is told what its deck holds afresh, its records numbered on
+            .jog_l, .jog_r => |id| {
+                const jog_of = &self.jogs[@backingInt(deckOfJog(id))];
+                jog_of.* = .{ .sender = .{ .number = jog_of.sender.number }, .view = jog_of.view };
+            },
+            .power, .panel, .mixer => {},
+        };
     }
+    self.viewJogs();
     // the device is found by reading the kernel's input devices' names: not at every tick
     const now = os.sys.monotonicNs();
     if (self.touch.fd == null and now -% self.touch_sought_ns >= config.control.touch_seek_ms * std.time.ns_per_ms) {
@@ -409,6 +450,60 @@ pub fn look(self: *Controls) void {
         if (owed.jog) if (surface.sent) |last| self.send(deck, .{ .jog = last });
     }
     if (self.outputs_owed) |owed| self.outputs(owed);
+}
+
+/// Each deck's jog view made from its report, and each jog given this tick's frames. A
+/// report that cannot be read whole this time leaves the view as it was.
+fn viewJogs(self: *Controls) void {
+    for (self.decks, &self.jogs) |deck, *jog_of| {
+        var report: engine.Report = undefined;
+        if (deck.report.read(&report) != null) jog_of.view = jog_view.of(report);
+        jog_of.budget = config.control.jog_frames_a_tick;
+    }
+}
+
+fn deckOfJog(id: board.links.Id) board.Deck {
+    return switch (id) {
+        .jog_l => .left,
+        .jog_r => .right,
+        .power, .panel, .mixer => unreachable,
+    };
+}
+
+/// The deck's jog's node has said it takes a frame: the next one, from the view as it
+/// stands, written without waiting. One refused because the last still waits is kept and
+/// written first next time; each try spends one of the tick's frames, so a node that keeps
+/// refusing costs the thread a count of wakes a tick and no more.
+fn writeJog(self: *Controls, deck: board.Deck) void {
+    const jog_of = &self.jogs[@backingInt(deck)];
+    const link = &self.links[@backingInt(jog_display.linkOf(deck))];
+    if (jog_of.budget == 0) return;
+    jog_of.budget -= 1;
+    var record = jog_of.pending orelse jog_of.sender.next(jog_of.view);
+    // a status kept from a refused write says the view as it is now
+    switch (record.body) {
+        .status => {
+            record.body = .{ .status = jog_of.view };
+            record.held = jog_of.view.track == .loaded;
+        },
+        .zeros_2d, .zeros_30, .length, .strip_clear, .artwork_clear => {},
+    }
+    const mode: jog_display.Mode = config.control.jog_display_mode;
+    var frame: [jog_display.frame_len]u8 = undefined;
+    jog_display.frame(record, deck, mode, link.counter, &frame);
+    switch (link.write(&frame)) {
+        .wrote => {
+            jog_of.pending = null;
+            jog_of.fault_said = false;
+        },
+        .busy => jog_of.pending = record,
+        .failed => |e| {
+            jog_of.pending = record;
+            jog_of.budget = 0;
+            if (!jog_of.fault_said) log.warn("{s}: its display's frame was not written ({t}): tried again at the next tick", .{ board.links.of(link.reader.link).node, e });
+            jog_of.fault_said = true;
+        },
+    }
 }
 
 /// Whether every deck that has ever published has said its last: nothing is waited for

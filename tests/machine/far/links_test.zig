@@ -106,11 +106,18 @@ test "the power controller: a slider moved at its far end is a change of that de
     try testing.expect(!changes[0].level);
 }
 
-test "the left jog's first open: each reply sent is a frame, in order; one that fails its check is not told; the idle frame is what it was sent" {
+test "the left jog's first open: each reply sent is a frame, in order; one that fails its check is not told; a display frame written is what it was sent" {
     try far.rebound(.jog_l);
     var link = Link.init(.jog_l);
     try testing.expect(link.open());
     defer link.close();
+    // a jog is written nothing at its open: its frames are its display's
+    try testing.expectEqual(@as(u32, 0), link.written);
+    // the display's first frame with nothing loaded, written as its owner writes it, and
+    // taken: nothing waits before it
+    var shown: [links.of(.jog_l).write]u8 = undefined;
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, link.counter, &shown);
+    try testing.expectEqual(deck.links.Link.Wrote.wrote, link.write(&shown));
     try testing.expectEqual(@as(u32, 1), link.written);
 
     const a = replyOf(.jog_l, &.{ .{ 10, 0x01 }, .{ 11, 0x21 } });
@@ -136,9 +143,7 @@ test "the left jog's first open: each reply sent is a frame, in order; one that 
     }
     try testing.expectEqual(@as(u32, 3), link.reader.frames);
     try testing.expectEqual(@as(u32, 0), link.reader.lost);
-    // with a device that asks, the frame written at the open went out: it is answering
+    // with a device that asks, the frame written went out: it is answering
     try testing.expectEqual(record.State.answering, link.reader.state.?);
-
-    var buf: [links.max_write]u8 = undefined;
-    far.sent(.jog_l, deck.links.idle_frames.of(.jog_l, 0, &buf).?);
+    far.sent(.jog_l, &shown);
 }

@@ -336,6 +336,65 @@ test "the left jog touched and turned at its far end is held on its deck's ring;
     try testing.expectEqual(@as(u32, 0), (try running.said()).dropped);
 }
 
+/// A jog's reply that moves nothing the step reads: its period at `period`, which the
+/// decoder keeps and tells nobody. Each is a transfer of the jog's link, which carries the
+/// frame last written to the jog: the far end of a gated link exchanges only when it has
+/// something to send.
+fn periodReply(comptime id: links.Id, period: u16) [links.of(id).read]u8 {
+    var frame: [links.of(id).read]u8 = @splat(0);
+    std.mem.writeInt(u16, frame[10..12], period, .big);
+    links.stamp(&frame);
+    return frame;
+}
+
+test "each jog is written its deck's display: the left, holding a track, the records of a load and then its status; the right, empty, the status of no track" {
+    var running: Running = .{};
+    // the left deck holds a track before the thread starts: 90 s long, stopped at 2 s, its
+    // tempo +0.25%; the right deck has published nothing
+    const load: deck.arena.Loaded = .{ .lane = 0, .load = 5 };
+    var held = reportAt(.running);
+    held.of = load;
+    held.frames = 90 * deck.config.arena.rate;
+    held.at = .{ .frame = 2 * deck.config.arena.rate };
+    held.tempo = 25_000;
+    running.reports[@backingInt(board.Deck.left)].publish(&held);
+    try running.begin();
+    defer {
+        running.controls.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    // a transfer of each jog's link a reply: each takes out the frame written last, and the
+    // thread writes the next when the node says it has gone
+    const frames = 9;
+    for (0..frames + 1) |i| {
+        far.reply(.jog_l, &periodReply(.jog_l, @intCast(1000 + i)));
+        if (i < 2) far.reply(.jog_r, &periodReply(.jog_r, @intCast(1000 + i)));
+        far.sleepMs(50);
+    }
+    // what each jog's far end was sent, judged by the runner at the run's end: the records
+    // in the sender's order, each with its own number and the link's frame counter, which
+    // move together from 0 on a link this thread opened
+    const mode: deck.links.jog_display.Mode = deck.config.control.jog_display_mode;
+    var shown: deck.links.jog_display.View = .{ .tempo = 250, .track = .{ .loaded = .{
+        .id = @bitCast(load),
+        .transport = .paused,
+        .playhead = 2000,
+        .length = 90_000,
+    } } };
+    var sender: deck.links.jog_display.Sender = .{};
+    var buf: [links.of(.jog_l).write]u8 = undefined;
+    for (0..frames) |k| {
+        const record = sender.next(shown);
+        try testing.expectEqual(@as(u16, @intCast(k)), record.number);
+        deck.links.jog_display.frame(record, .left, mode, @intCast(k), &buf);
+        far.sent(.jog_l, &buf);
+    }
+    shown = .{};
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, 0, &buf);
+    far.sent(.jog_r, &buf);
+}
+
 /// The power controller's reply with the left deck's VINYL SPEED ADJUST at `reading`, its
 /// switch on, the rest at 0.
 fn knobReply(reading: u16) [links.of(.power).read]u8 {
