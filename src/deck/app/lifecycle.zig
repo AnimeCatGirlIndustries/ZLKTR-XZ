@@ -307,9 +307,9 @@ fn sayDrawn(last: *Draw.Said) void {
         now.missed != last.missed or now.dropped != last.dropped or !std.meta.eql(now.times, last.times);
     if (!moved) return;
     last.* = now;
-    log.info("draw: frames {d}, refreshes repeated {d}, periods late {d}, frames refused {d}, reads missed {d}, commands dropped {d}; the longest: painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us", .{
-        now.frames,         now.repeated,        now.late,            now.busy,           now.missed, now.dropped,
-        now.times.paint_us, now.times.submit_us, now.times.commit_us, now.times.shown_us,
+    log.info("draw: frames {d}, refreshes repeated {d}, periods late {d}, frames refused {d}, reads missed {d}, commands dropped {d}; the longest: painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us, waveform rows written in a frame {d}", .{
+        now.frames,         now.repeated,        now.late,            now.busy,           now.missed,     now.dropped,
+        now.times.paint_us, now.times.submit_us, now.times.commit_us, now.times.shown_us, now.times.rows,
     });
 }
 

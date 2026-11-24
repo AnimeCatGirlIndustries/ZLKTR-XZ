@@ -66,8 +66,10 @@ gpu: Gpu,
 handles: [buffers]u32,
 target: Stream.Target,
 vertices: []u32,
-/// The atlas's texels, mapped: the face's page, and each frame the waveforms' rows.
+/// The atlas's texels, mapped: the face's page, and the waveforms' rows.
 atlas: []u16,
+/// What the atlas's scrolling slots hold, kept from frame to frame.
+slots: Painter.Slots = .{},
 /// The face whose page the atlas holds: the caller's, and it outlives the display.
 face: *const draw_.Face,
 palette: [inks_most]Colour,
@@ -90,6 +92,8 @@ pub const Times = struct {
     submit_us: u32 = 0,
     commit_us: u32 = 0,
     shown_us: u32 = 0,
+    /// The most waveform rows the painter wrote in a frame.
+    rows: u32 = 0,
 
     fn longest(most: *u32, from_ns: u64, to_ns: u64) void {
         most.* = @max(most.*, std.math.lossyCast(u32, (to_ns -| from_ns) / std.time.ns_per_us));
@@ -234,7 +238,7 @@ fn submit(self: *Display, index: u8, list: anytype, waves: []const draw_.wave.So
     const started = os.sys.monotonicNs();
     var stream = Stream.init(&self.words, &self.relocs);
     std.debug.assert(waves.len <= limits.wave_sources);
-    _ = Painter.paint(list.items(), list.placed(), self.face, self.palette[0..self.inks], waves, self.atlas, self.vertices, &stream, .{
+    _ = Painter.paint(list.items(), list.placed(), self.face, self.palette[0..self.inks], waves, self.atlas, &self.slots, self.vertices, &stream, .{
         .target = self.target,
         .vertices = vertices_index,
         .atlas = atlas_index,
@@ -252,6 +256,7 @@ fn submit(self: *Display, index: u8, list: anytype, waves: []const draw_.wave.So
     var relocs: [Painter.stream_relocs]etnaviv.SubmitReloc = undefined;
     const tables = try Gpu.prepare(&stream, &self.handles, &bos, &relocs);
     const painted = os.sys.monotonicNs();
+    self.times.rows = @max(self.times.rows, self.slots.written);
     const fence = try self.gpu.submit(stream.items(), tables);
     Times.longest(&self.times.paint_us, started, painted);
     Times.longest(&self.times.submit_us, painted, os.sys.monotonicNs());
