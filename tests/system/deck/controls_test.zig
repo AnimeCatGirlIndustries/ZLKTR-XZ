@@ -20,6 +20,7 @@ const Made = struct {
     requests: deck.disk.request.Ring = .{},
     lanes: [Controls.Disk.lane_count]rt.Published(lane.Said) = @splat(.{}),
     read: rt.Published(deck.disk.preferences.Preferences) = .{},
+    overviews: [Controls.Disk.lane_count]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
     controls: Controls = undefined,
@@ -29,7 +30,7 @@ const Made = struct {
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, &self.rings, &self.reports) |*d, *ring, *report| d.* = .{ .commands = ring, .report = report };
-        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read });
+        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews });
     }
 
     fn end(self: *Made) void {
