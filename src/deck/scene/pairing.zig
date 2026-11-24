@@ -54,7 +54,14 @@ pub fn build(list: *List, pairing: *const Pairing, lit_ns: u64) void {
             .refused => "TOO MANY TRIES",
             .cancelled => "CANCELLED",
         };
-        centred(list, b, b.y + @as(i16, @intCast((b.h - face.line) / 2)), why, palette.label);
+        const middle = b.y + @as(i16, @intCast((b.h - face.line) / 2));
+        // paired, and the peer's name known: the name under it, as the face can draw it
+        const name = pairing.pairedName();
+        if (pairing.ended.? == .paired and name.len != 0) {
+            var folded: [@sizeOf(@FieldType(Pairing, "paired_name"))]u8 = undefined;
+            centred(list, b, middle - face.line / 2 - 2, why, palette.label);
+            centred(list, b, middle + face.line / 2 + 2, face.fold(name, &folded), palette.label);
+        } else centred(list, b, middle, why, palette.label);
         return;
     };
     centred(list, b, b.y + 12, prompt, palette.label);
@@ -164,6 +171,20 @@ test "the seconds count down to the frame's lit time, and read 0 only at the end
     build(&list, &p, t0 - 1);
     try testing.expectEqual(@as(usize, worst.commands), list.items().len);
     try testing.expect(list.placed().len <= worst.glyphs);
+}
+
+test "paired, the peer's name known: PAIRED, and the name under it folded to the face" {
+    var list: List = .empty;
+    var p: Pairing = .{ .ended = .paired, .ended_ns = t0 };
+    const name = "lee's laptop";
+    @memcpy(p.paired_name[0..name.len], name);
+    p.paired_name_len = name.len;
+    build(&list, &p, t0);
+    try testing.expectEqual(@as(usize, 3), list.items().len);
+    const run = list.items()[2].run();
+    var buf: [32]u8 = undefined;
+    for (list.placed()[run.first..][0..run.count], buf[0..run.count]) |g, *o| o.* = @intCast(g.glyph);
+    try testing.expectEqualStrings("lee-slaptop", buf[0..run.count]);
 }
 
 test "ended a moment ago: the box says why, and nothing else" {

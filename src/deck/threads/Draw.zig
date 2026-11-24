@@ -273,7 +273,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
             self.code = read_code;
         } else if (published.generation() != 0) self.missed +%= 1;
     }
-    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status, .serving = self.pairing != null } else null;
+    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status, .pairing = if (self.pairing != null) &self.code else null } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
     scene.screen.build(list, &decks, open, if (self.pairing != null) &self.code else null, &self.overlays, at);
     self.dropped +%= list.dropped;
