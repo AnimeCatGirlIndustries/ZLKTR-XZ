@@ -42,8 +42,11 @@ pub const Versions = struct {
     kernel: Text,
     /// U-Boot's, as it puts it in the tree it hands the kernel; null when it is not there.
     loader: ?Text,
-    /// Which build of ours the loader is (its build manifest's hash prefix), as our board's
-    /// fix-up puts it in the tree; null when it is not there, as on a loader from before it.
+    /// Which build of ours the loader is, as our board's fix-up puts it in the tree: the git
+    /// tree hash of xz-uboot's loader sources, eight places, "-dirty" after it for a build from
+    /// uncommitted sources, "unknown" for one made outside its build (the U-Boot session,
+    /// 2026-11-24, from its build 4422dbd0). Null when it is not there, as on a loader from
+    /// before it.
     loader_build: ?Text = null,
 };
 
