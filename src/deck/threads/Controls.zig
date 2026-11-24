@@ -34,6 +34,7 @@ const jog = @import("../control/jog.zig");
 const brakes = @import("../control/brakes.zig");
 const targets = @import("../scene/targets.zig");
 const jog_view = @import("../control/jog_view.zig");
+const waveform = @import("../waveform/overview.zig");
 const touch_input = control_links.touch;
 const TouchDevice = control_links.TouchDevice;
 
@@ -63,6 +64,8 @@ pub const Disk = struct {
     wake: i32,
     lanes: *[lane_count]rt.Published(loader.lane.Said),
     read: *rt.Published(loader.preferences.Preferences),
+    /// Each lane's overview as the loader makes it: what a jog's strip is made from.
+    overviews: *[lane_count]rt.Published(waveform.Overview),
 
     /// The arena's lanes: a stem of a deck each.
     pub const lane_count = board.decks * config.deck.stems;
@@ -163,6 +166,11 @@ const JogDisplay = struct {
     /// A write failed for another reason than the frame before still waiting, and it was
     /// said: said once until a frame is taken again.
     fault_said: bool = false,
+    /// The strip of the deck's load, once its overview was whole; and the overview's
+    /// generation last read, so it is read again only when it has moved.
+    strip: jog_display.Strip = undefined,
+    has_strip: bool = false,
+    overview_seen: u32 = 0,
 };
 
 shared: *Shared,
@@ -183,6 +191,9 @@ outputs_owed: ?step.Outputs = null,
 /// Each deck's phase as its report last gave it; null until it has published one.
 phase: [board.decks]?engine.report.Phase = @splat(null),
 jogs: [board.decks]JogDisplay = @splat(.{}),
+/// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
+/// the loader publishing, and then what it copied is not used.
+overview_read: waveform.Overview = .{},
 sent: u32 = 0,
 dropped: u32 = 0,
 asked: u32 = 0,
@@ -408,7 +419,7 @@ fn onTick(self: *Controls) void {
                 const jog_of = &self.jogs[@backingInt(deckOfJog(id))];
                 // a record never sent keeps its number, whichever of the link's polls answered first
                 const number = if (jog_of.pending) |kept| kept.number else jog_of.sender.number;
-                jog_of.* = .{ .sender = .{ .number = number }, .view = jog_of.view };
+                jog_of.* = .{ .sender = .{ .number = number }, .view = jog_of.view, .strip = jog_of.strip, .has_strip = jog_of.has_strip, .overview_seen = jog_of.overview_seen };
             },
             .power, .panel, .mixer => {},
         };
@@ -459,10 +470,18 @@ pub fn look(self: *Controls) void {
 /// Each deck's jog view made from its report, and each jog given this tick's frames. A
 /// report that cannot be read whole this time leaves the view as it was.
 fn viewJogs(self: *Controls) void {
-    for (self.decks, &self.jogs) |deck, *jog_of| {
+    for (self.decks, &self.jogs, std.enums.values(board.Deck)) |deck, *jog_of, which| {
         var report: engine.Report = undefined;
         if (deck.report.read(&report) != null) jog_of.view = jog_view.of(report);
         jog_of.budget = config.control.jog_frames_a_tick;
+        // the strip, made again only when the overview has moved and is whole
+        const published = &self.disk.overviews[loader.lane.of(which, 0)];
+        const generation = published.generation();
+        if (generation == jog_of.overview_seen) continue;
+        if (published.read(&self.overview_read)) |read_at| {
+            jog_of.overview_seen = read_at;
+            jog_of.has_strip = jog_view.stripOf(&self.overview_read, &jog_of.strip);
+        }
     }
 }
 
@@ -483,14 +502,14 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     const link = &self.links[@backingInt(jog_display.linkOf(deck))];
     if (jog_of.budget == 0) return;
     jog_of.budget -= 1;
-    var record = jog_of.pending orelse jog_of.sender.next(jog_of.view);
+    var record = jog_of.pending orelse jog_of.sender.next(jog_of.view, if (jog_of.has_strip) &jog_of.strip else null);
     // a status kept from a refused write says the view as it is now
     switch (record.body) {
         .status => {
             record.body = .{ .status = jog_of.view };
             record.held = jog_of.view.track == .loaded;
         },
-        .zeros_2d, .zeros_30, .length, .strip_clear, .artwork_clear => {},
+        .zeros_2d, .zeros_30, .length, .strip_clear, .artwork_clear, .strip => {},
     }
     const mode: jog_display.Mode = config.control.jog_display_mode;
     var frame: [jog_display.frame_len]u8 = undefined;

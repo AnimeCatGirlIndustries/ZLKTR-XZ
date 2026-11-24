@@ -12,6 +12,7 @@ const engine = @import("../engine/root.zig");
 const jog_display = @import("../links/jog_display.zig");
 const Position = @import("../sinc/root.zig").position.Position;
 const Loaded = @import("../arena/arena.zig").Loaded;
+const overview = @import("../waveform/overview.zig");
 
 const View = jog_display.View;
 const Ms = jog_display.Ms;
@@ -37,6 +38,25 @@ pub fn of(report: engine.Report) View {
         .playhead = msOf(at),
         .length = msOf(report.frames),
     } } };
+}
+
+/// The jog's strip made from a lane's overview, once every column of it is finished: each
+/// of the strip's 600 columns the largest peak of the overview's columns it covers, scaled
+/// from a peak's 255 to the tallest column the stock program sent. False, `out` untouched,
+/// while the overview is of no load or not whole.
+pub fn stripOf(made: *const overview.Overview, out: *jog_display.Strip) bool {
+    const load = made.of orelse return false;
+    if (made.filled < overview.columns) return false;
+    var heights: [jog_display.strip_columns]u8 = undefined;
+    for (&heights, 0..) |*h, i| {
+        const first = i * overview.columns / jog_display.strip_columns;
+        const end = (i + 1) * overview.columns / jog_display.strip_columns;
+        var peak: u8 = 0;
+        for (made.columns[first..end]) |c| peak = @max(peak, c.peak);
+        h.* = @intCast((@as(u32, peak) * jog_display.strip_height_most + 127) / 255);
+    }
+    out.init(@bitCast(load), &heights);
+    return true;
 }
 
 const testing = std.testing;
@@ -84,4 +104,28 @@ test "a playhead run off either end is shown at that end" {
     try testing.expectEqual(@as(Ms, 0), of(r).track.loaded.playhead);
     r.at = .{ .frame = 88_200 };
     try testing.expectEqual(@as(Ms, 1000), of(r).track.loaded.playhead);
+}
+
+test "a strip from a whole overview: each column the largest peak it covers, a full peak the tallest column; none from one not whole or of no load" {
+    var o: overview.Overview = .{ .of = .{ .lane = 1, .load = 3 }, .filled = overview.columns };
+    o.columns[0].peak = 255;
+    o.columns[1].peak = 10;
+    o.columns[overview.columns - 1].peak = 128;
+    var strip: jog_display.Strip = undefined;
+    try testing.expect(stripOf(&o, &strip));
+    try testing.expectEqual(@as(u32, @bitCast(Loaded{ .lane = 1, .load = 3 })), strip.of);
+    // the strip's first column covers the overview's first one or two: 255 is the tallest
+    try testing.expectEqual(@as(u8, 39), strip.bytes[1 + 4]);
+    try testing.expectEqual(@as(u8, 0), strip.bytes[1 + 7 * 300 + 4]);
+    try testing.expectEqual(@as(u8, 20), strip.bytes[1 + 7 * 599 + 4]);
+    // every overview column is in exactly one strip column
+    var covered: usize = 0;
+    for (0..jog_display.strip_columns) |i| covered += (i + 1) * overview.columns / jog_display.strip_columns - i * overview.columns / jog_display.strip_columns;
+    try testing.expectEqual(@as(usize, overview.columns), covered);
+
+    o.filled -= 1;
+    try testing.expect(!stripOf(&o, &strip));
+    o.filled = overview.columns;
+    o.of = null;
+    try testing.expect(!stripOf(&o, &strip));
 }
