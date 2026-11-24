@@ -1,6 +1,7 @@
 //! The controls thread (`deck-controls`): the one thread that reads the control surface's
 //! links and sends each deck its commands. It waits in its own ring and nowhere else. On
-//! that ring: each link's node, readable when a record waits; a tick; and its own wake.
+//! that ring: each link's node, readable when a record waits; the touch screen's input
+//! device; a tick; and its own wake.
 //!
 //! What decides is `control/step.zig`, one pure function; this file feeds it each input and
 //! carries out each effect. A link's reply goes to the control map's decoder, each change
@@ -28,6 +29,9 @@ const loader = @import("../disk/root.zig");
 const control_links = @import("../links/root.zig");
 const step = @import("../control/step.zig");
 const jog = @import("../control/jog.zig");
+const brakes = @import("../control/brakes.zig");
+const touch_input = control_links.touch;
+const TouchDevice = control_links.TouchDevice;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.controls);
@@ -63,9 +67,13 @@ pub const Said = struct {
     tempo: [board.decks]?i32 = @splat(null),
     /// Each deck's tempo lock: the slider inactive.
     tempo_locked: [board.decks]bool = @splat(false),
-    /// Each deck's jog mode, and its brake and start, as last set.
+    /// Each deck's jog mode as last set.
     jog_mode: [board.decks]jog.Mode = @splat(.vinyl),
-    vinyl: [board.decks]engine.command.Vinyl = @splat(.{}),
+    /// Each deck's brake and start, their mode, the lock and the overlay's times: what the
+    /// screen's overlay is drawn from.
+    brakes: [board.decks]brakes.Brakes = @splat(.{}),
+    /// Which each deck's VINYL SPEED ADJUST sets as this was published.
+    knob: [board.decks]brakes.Knob = @splat(.brake),
     /// What was last asked of the analogue outputs.
     outputs: step.Outputs = .down,
     /// Commands put on a deck's ring, and commands a ring had no room for.
@@ -108,16 +116,19 @@ const Owed = packed struct(u8) {
     _: u5 = 0,
 };
 
-/// The ring's words: a link by its place in the board's table, then these.
-const wake_tag = board.links.count;
-const tick_tag = board.links.count + 1;
-/// The taking back of a link's poll, at the stop.
-const let_go_tag = board.links.count + 2;
+/// The ring's words: a link by its place in the board's table, then the touch screen's
+/// device (together the sources whose polls are taken back at the stop), then these.
+const touch_tag = board.links.count;
+const sources = board.links.count + 1;
+const wake_tag = sources;
+const tick_tag = sources + 1;
+/// The taking back of a source's poll, at the stop.
+const let_go_tag = sources + 2;
 const ring_entries = 16;
 
 comptime {
-    // every link's poll and its taking back at once, with the wake and the tick
-    std.debug.assert(ring_entries >= 2 * board.links.count + 2);
+    // every source's poll and its taking back at once, with the wake and the tick
+    std.debug.assert(ring_entries >= 2 * sources + 2);
 }
 
 shared: *Shared,
@@ -125,6 +136,9 @@ decks: [board.decks]Deck,
 disk: Disk,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.control.stack_bytes }),
 links: [board.links.count]Link = undefined,
+touch: TouchDevice = .{},
+/// When the touch screen's device was last looked for while it was not open.
+touch_sought_ns: u64 = 0,
 decoder: control_map.Decoder = .{},
 state: step.State = .{},
 /// What a deck's ring found no room for, of what is sent again: its tempo, its brake and
@@ -173,11 +187,14 @@ fn run(self: *Controls, thread: *Thread) !void {
         if (!link.open()) log.warn("{s} does not open: its controls are not read until it does", .{of.node});
     }
     defer for (&self.links) |*link| link.close();
+    if (!self.touch.open()) log.warn("no input device \"{s}\" opens: touches are not read until it does", .{config.touch.name});
+    self.touch_sought_ns = os.sys.monotonicNs();
+    defer self.touch.close();
     self.publish();
     thread.inPlace();
     log.info("started", .{});
 
-    var armed: struct { link: [board.links.count]bool = @splat(false), wake: bool = false, tick: bool = false } = .{};
+    var armed: struct { source: [sources]bool = @splat(false), wake: bool = false, tick: bool = false } = .{};
     const tick: linux.kernel_timespec = .{ .sec = 0, .nsec = config.control.tick_ms * std.time.ns_per_ms };
     var stop_by: ?u64 = null;
     while (true) {
@@ -192,11 +209,15 @@ fn run(self: *Controls, thread: *Thread) !void {
         }
 
         for (&self.links, 0..) |*link, i| {
-            if (armed.link[i]) continue;
+            if (armed.source[i]) continue;
             const node = link.node orelse continue;
             _ = try io.poll_add(i, node, linux.POLL.IN);
-            armed.link[i] = true;
+            armed.source[i] = true;
         }
+        if (!armed.source[touch_tag]) if (self.touch.fd) |fd| {
+            _ = try io.poll_add(touch_tag, fd, linux.POLL.IN);
+            armed.source[touch_tag] = true;
+        };
         if (!armed.wake) {
             _ = try io.poll_add(wake_tag, self.shared.wake, linux.POLL.IN);
             armed.wake = true;
@@ -215,25 +236,28 @@ fn run(self: *Controls, thread: *Thread) !void {
             } else if (cqe.user_data == tick_tag) {
                 armed.tick = false;
                 self.onTick();
+            } else if (cqe.user_data == touch_tag) {
+                armed.source[touch_tag] = false;
+                self.readTouch();
             } else {
-                armed.link[@intCast(cqe.user_data)] = false;
+                armed.source[@intCast(cqe.user_data)] = false;
                 self.read(@intCast(cqe.user_data));
             }
         }
     }
-    try letGo(&io, &armed.link);
+    try letGo(&io, &armed.source);
     self.publish();
     log.info("stopped", .{});
 }
 
-/// The ring lets go of every link before the links are closed. A poll that still waits on
+/// The ring lets go of every link, and the touch screen's device, before they are closed. A poll that still waits on
 /// a link's node keeps the node open in the kernel after this thread has closed it, until
 /// the ring itself is gone, which the kernel sees to in its own time; and the driver gives
 /// a node to one opener. So a node closed with its poll still waiting cannot be opened
 /// again at once: by a thread it is lent to, or by whoever opens it after this thread has
 /// stopped. Each poll is taken back here and its completion waited for, which is when the
 /// ring holds the node no longer.
-fn letGo(io: *linux.IoUring, armed: *[board.links.count]bool) !void {
+fn letGo(io: *linux.IoUring, armed: *[sources]bool) !void {
     var waiting: u32 = 0;
     for (armed, 0..) |is, i| {
         if (!is) continue;
@@ -243,18 +267,18 @@ fn letGo(io: *linux.IoUring, armed: *[board.links.count]bool) !void {
     // each poll answers once, taken back or with a record that came meanwhile, and each
     // taking back answers too: no more completions than that are waited through
     var turns: u32 = 0;
-    while (waiting != 0 and turns < 2 * board.links.count + 2) : (turns += 1) {
+    while (waiting != 0 and turns < 2 * sources + 2) : (turns += 1) {
         var cqes: [ring_entries]linux.io_uring_cqe = undefined;
         const n = try os.uring.wait(io, &cqes);
         for (cqes[0..n]) |cqe| {
-            if (cqe.user_data >= board.links.count) continue;
+            if (cqe.user_data >= sources) continue;
             const i: usize = @intCast(cqe.user_data);
             if (!armed[i]) continue;
             armed[i] = false;
             waiting -= 1;
         }
     }
-    if (waiting != 0) log.warn("{d} links' polls were not taken back: their nodes may not open again at once", .{waiting});
+    if (waiting != 0) log.warn("{d} polls were not taken back: their nodes may not open again at once", .{waiting});
 }
 
 /// A link's records, to a count a wake: each reply to the decoder, each change to the step.
@@ -282,6 +306,30 @@ fn read(self: *Controls, i: usize) void {
     self.publish();
 }
 
+/// The touch screen's reports, to a count of reads a wake: each a pixel of the panel or a
+/// lift, timed as it is read, to the step.
+fn readTouch(self: *Controls) void {
+    var taken: u32 = 0;
+    while (taken < config.control.records_a_wake) : (taken += 1) {
+        var reports: [TouchDevice.events_a_read]touch_input.Report = undefined;
+        switch (self.touch.read(&reports)) {
+            .reports => |got| for (got) |report| {
+                const at: ?touch_input.Point = switch (report) {
+                    .held => |h| touch_input.calibrate(h.x, h.y),
+                    .lifted => null,
+                };
+                self.feed(.{ .touch = .{ .at = at, .t_ns = os.sys.monotonicNs() } });
+            },
+            .nothing => break,
+            .gone => {
+                log.warn("the touch screen's device has gone: it is looked for again", .{});
+                break;
+            },
+        }
+    }
+    self.publish();
+}
+
 /// One input to the step, and what it says carried out: the one way anything this thread
 /// reads becomes something done.
 pub fn feed(self: *Controls, input: step.Input) void {
@@ -293,6 +341,12 @@ pub fn feed(self: *Controls, input: step.Input) void {
 fn onTick(self: *Controls) void {
     for (&self.links) |*link| {
         if (!link.isOpen()) _ = link.open();
+    }
+    // the device is found by reading the kernel's input devices' names: not at every tick
+    const now = os.sys.monotonicNs();
+    if (self.touch.fd == null and now -% self.touch_sought_ns >= config.control.touch_seek_ms * std.time.ns_per_ms) {
+        self.touch_sought_ns = now;
+        if (self.touch.open()) log.info("the touch screen's device is open", .{});
     }
     self.look();
     self.publish();
@@ -318,7 +372,7 @@ pub fn look(self: *Controls) void {
         const owed = self.owed[d];
         const surface = &self.state.surface[d];
         if (owed.tempo) if (self.state.tempo[d].value) |level| self.send(deck, .{ .tempo = level });
-        if (owed.vinyl) self.send(deck, .{ .vinyl = surface.vinyl });
+        if (owed.vinyl) self.send(deck, .{ .vinyl = surface.brakes.vinyl });
         if (owed.jog) if (surface.sent) |last| self.send(deck, .{ .jog = last });
     }
     if (self.outputs_owed) |owed| self.outputs(owed);
@@ -378,7 +432,8 @@ fn publish(self: *Controls) void {
         .tempo = undefined,
         .tempo_locked = undefined,
         .jog_mode = undefined,
-        .vinyl = undefined,
+        .brakes = undefined,
+        .knob = undefined,
         .outputs = self.state.outputs,
         .sent = self.sent,
         .dropped = self.dropped,
@@ -392,9 +447,11 @@ fn publish(self: *Controls) void {
         level.* = t.value;
         locked.* = t.locked;
     }
-    for (&said.jog_mode, &said.vinyl, self.state.surface) |*mode, *vinyl, surface| {
+    const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
+    for (&said.jog_mode, &said.brakes, &said.knob, self.state.surface) |*mode, *b, *knob, surface| {
         mode.* = surface.mode;
-        vinyl.* = surface.vinyl;
+        b.* = surface.brakes;
+        knob.* = surface.knob(now_ms);
     }
     self.shared.said.publish(&said);
 }

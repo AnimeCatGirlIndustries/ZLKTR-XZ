@@ -107,37 +107,54 @@ grid): they come with the grid. What the screen shows of brake and start is the 
 ### The brake and start overlay: the seam with the screen
 
 Colin's answers of 2026-11-24 are in the screen's plan ([ui-plan.md](ui-plan.md), "The brake
-and start overlay"): two modes of the setting, time (0 to 5 s) and tempo sync (beats at the
-track's tempo); a lock that freezes the settings and darkens the panel but its lock toggle;
-one panel a deck, up while the knob is turned and gone a few seconds after. The seam was
-agreed with the screen's session in both plans the same day (its "The seam, agreed"); the
-controller's half, each a deck, written by `control.step` alone and published in the
-thread's `Said`:
+and start overlay", its first, second and third answers). In short:
+- **The panel:** one a deck, up while the knob is turned and gone 1.5 s after; it can also be
+  opened by touching the deck's block on its flank of the main screen.
+- **The lock:** it freezes the settings, and the panel is drawn dark but for its toggle; a turn
+  while locked still shows the panel ("yes still display, just dark").
+- **Time presets:** IMMEDIATE, TURNTABLE, POWER OFF / SLOW ON, each setting brake and start
+  together.
+- **BEAT:** a toggle, with its fractions 1/8, 1/4, 1/2 and 1.
+- **Catch-up:** after an unlock, a preset or SHIFT, the knob catches up ("cool down, and then
+  catch up. Show the rotational value it's at and blink it until caught").
+- **Over loads:** the settings hold over loads and are kept on the drive (the coordinator
+  places that).
+
+The seam is agreed with the screen's session in both plans (its "The seam, agreed"). The
+controller's half, a deck each, is `control/brakes.zig`'s `Brakes` in the deck's `Surface`,
+written by `control.step` alone and published in the thread's `Said` with `knob`:
 
 | Field | What | Moved by |
 |---|---|---|
-| `vinyl` | brake and start in milliseconds, as sent to the deck (J3) | the knob; with SHIFT or in its cool-down, the start |
-| `mode` | `time` or `sync` | a touch on the panel's mode target. `sync` is refused until a deck has a grid; until then it is always `time`, and no beat fractions are held (the knob does not step through any) |
-| `locked` | whether the settings are frozen | a touch on the lock target. While locked, the knob, with or without SHIFT, changes nothing and sends nothing |
-| `knob` | `brake` or `start`: which the knob sets now | worked out at publish, from SHIFT and its cool-down against the clock |
-| `shown_ns` | when the panel last began to show | an adjustment that finds it hidden or shrinking: `t - size(t) * pop`, so a panel caught on its way out grows back from where it is, and a gone one from `t` |
-| `adjusted_ns` | the last adjustment: a knob turn, or a touch inside the whole panel | each adjustment |
+| `vinyl` | brake and start in milliseconds, as sent to the deck (J3) | the knob once caught (with SHIFT or in its cool-down, the start); a preset |
+| `beat` | BEAT | a touch on BEAT, refused until a deck has a grid: today always off. The fractions, and the time held while BEAT is on, are held from when the grid comes, not before: until then nothing would run them, and `vinyl` is the time |
+| `locked` | whether the settings are frozen | a touch on the lock. While locked, the knob, with or without SHIFT, sets nothing and sends nothing, and the lock is the panel's one live target |
+| `knob` (in `Said`) | `brake` or `start`: which the knob sets now | worked out at publish, from SHIFT and its cool-down against the clock |
+| `knob_ms` | the knob's own place, as the milliseconds it would set | each reading of the knob, locked or not |
+| `caught` | whether the knob has reached the value it sets since that changed under it | false at an unlock, a preset, or the knob going over between brake and start (SHIFT down, or the tick at its cool-down's end), unless the knob is on the value; true once the knob reaches the value or passes over it |
+| `overlay` | `targets.Times`: `shown_ns`, when the panel last began to show; `adjusted_ns`, the last adjustment | an adjustment: a knob turn, a touch inside the whole panel, a touch on the deck's flank block |
 
-Times are monotonic nanoseconds, the clock a reply's time and the draw thread's `litNs` are on.
-The panel's size, 0 to 1, at `t` is `min((t - shown_ns) / pop, (adjusted_ns + hide + pop - t)
-/ pop)`, held to 0 and 1: one function, in `src/deck/scene/targets.zig` beside the targets,
-which the step calls for whether a target is live and the scene for the box (the scene eases
-it; the step does not). `hide` (3 s) and `pop` (about 150 ms) are numbers of `config.control`
-(`overlay_hide_ms`, `overlay_pop_ms`), added by whichever change lands first.
+Times are monotonic nanoseconds, the clock a reply's time and the draw thread's `litNs` are
+on. The panel's size, its liveness and what an adjustment does to the two times are one
+function beside the targets (`targets.Times`: `grown`, `whole`, `adjust`). The step calls them
+for whether a target is live and the scene for the box, eased on the scene's side alone.
+`hide` (1.5 s) and `pop` (150 ms) are `config.control.overlay_hide_ms` and `overlay_pop_ms`.
+The presets' values are `config.control.brake_presets`, the screen's proposal (its OQ6), to
+tune by ear.
 
-A touch is an input of the step: `touch: ?links.touch.Point`, the panel's pixel or let go,
-read by the controls thread from the touch device in its ring. The targets are the screen's
-table (`scene/targets.zig`, pure data importing only `config`: rectangles in the panel's
-pixels and what each does), live only while that deck's panel is whole (size 1); while locked
-the lock toggle is the only one. A touch-down on a live target is its action; a touch inside
-the whole panel is an adjustment; any other touch is nothing to the overlay. Choosing the mode
-and toggling the lock change the step's own state, which is published: they are not effects,
-since no other thread carries them out.
+A touch is an input of the step: a pixel of the panel or lifted, with the time it was read.
+The controls thread reads it from the touch device (`links/TouchDevice.zig`) in its ring. The
+targets are the screen's table (`scene/targets.zig`, pure data importing only `config`).
+- **On a deck's flank block:** a touch is an adjustment at any time, locked or not.
+- **On the deck's panel while it is whole:** a touch is an adjustment, and a touch-down on a
+  target is its action:
+  - a preset sets brake and start, is sent, and the knob catches up with it;
+  - the lock toggles, and when unlocked the knob catches up;
+  - BEAT and the fractions are refused.
+- **Anywhere else, or while the panel grows or shrinks:** a touch is nothing to the overlay.
+
+The presets, BEAT and the lock change the step's own state, which is published. The one
+effect is a preset's `vinyl` sent to the deck.
 
 When the grid comes, the beats go to the deck as beats, not as milliseconds worked out here:
 the deck knows the track's tempo. `vinyl` is then `{ brake: Length, start: Length }` with
@@ -183,7 +200,7 @@ and a track loaded, on the jog links, the next trip's stock capture.
 | J4 | The deck's half | its own | the deck thread's session |
 | J5 | At the unit: the counts a turn measured; scratch, spins, slow moves, nudge, CDJ, scrub, brake and start heard and tuned | Colin's ear | J3, J4; a trip |
 | J6 | The jog display: the status record's fields written by name. Planned in [jog-display-plan.md](jog-display-plan.md), which found the length and the tempo in xzii's captures | far cases; the jog's screen at the unit | JQ3: answered, "Yes, labelled as copied" (that plan's JDQ1) |
-| J7 | The overlay's half here: `mode`, `locked`, `knob`, `shown_ns`, `adjusted_ns` in the step and published; the touch device read in the thread's ring; a touch hit-tested against the screen's targets | pure tests on the step; with the screen's O3, a machine case with a touch at the emulator's controller reaching a target | the screen's `scene/targets.zig` (its O2) |
+| J7 | The overlay's half here: `Brakes` (`vinyl`, `beat`, `locked`, `knob_ms`, `caught`, `overlay`) in the step and published with `knob`; the presets; catch-up; the flank's block; the touch device read in the thread's ring and hit-tested against the screen's targets | pure tests on the step; a machine case with the knob turned at the power controller's far end and a touch at the emulator's controller locking the panel | **built**: `control/brakes.zig`, the step's rules, `links/TouchDevice.zig` (the device found by its name; the far touch case uses it too), the thread publishing `brakes` and `knob` |
 
 ## Asked of Colin
 
@@ -192,5 +209,5 @@ and a track loaded, on the jog links, the next trip's stock capture.
 | JQ1 | The counts a turn, measured | at the next sitting: one slow whole turn each jog, a mark on the platter |
 | JQ2 | What resets the CDJ bend | answered, Colin, 2026-11-24, and refined in his answers to the modes: CDJ moves the deck's tempo, locked by a hand on the top; TEMPO RESET is the lock's toggle ([jog-modes.md](jog-modes.md); LQ1 to LQ5 answered as proposed); built |
 | JQ3 | Whether the jog display's frames may carry bytes copied from what the stock software sent where they are not understood | answered, Colin, 2026-11-24: "Yes, labelled as copied" |
-| JQ4 | A knob turned while locked: whether the overlay shows, darkened (the screen's OQ4) | yes, so the hand sees why nothing moved |
-| JQ5 | The knob reads where it stands, so after an unlock, or after a change under SHIFT, its next turn takes the knob's place: a jump from the held value. Or it picks up only once it passes the held value (the screen's OQ5) | pick-up: the setting moves only once the knob has reached it, and the overlay shows the knob's place until then |
+| JQ4 | A knob turned while locked: whether the overlay shows, darkened (the screen's OQ4) | answered, Colin, 2026-11-24: "yes still display, just dark." |
+| JQ5 | After an unlock, a preset or SHIFT: whether the knob jumps or picks up (the screen's OQ5) | answered, Colin, 2026-11-24: "cool down, and then catch up. Show the rotational value it's at and blink it until caught." Built: `knob_ms` and `caught` |

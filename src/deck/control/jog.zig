@@ -1,5 +1,6 @@
-//! What a deck's jog wheel means, and its VINYL SPEED ADJUST: the surface around the jog as
-//! one value a deck, and the pure functions that read it. `step` is what changes it; this
+//! What a deck's jog wheel means: the surface around the jog (its mode, SHIFT, the touch,
+//! and the brake and start that SHIFT shares with it) as one value a deck, and the pure
+//! functions that read it. `step` is what changes it; this
 //! file only answers what it says (docs/components/deck/notes/jog-plan.md).
 //!
 //! The deck is sent the platter's count with what its movement means
@@ -8,6 +9,7 @@
 const std = @import("std");
 const config = @import("../config.zig");
 const command = @import("../engine/command.zig");
+const brakes = @import("brakes.zig");
 
 pub const Meaning = command.Meaning;
 
@@ -39,8 +41,8 @@ pub const Surface = struct {
     /// The jog as last sent the deck: its count and what it meant. Null until the jog's
     /// link has given the platter's count.
     sent: ?command.Jog = null,
-    /// The brake and start as last given by VINYL SPEED ADJUST.
-    vinyl: command.Vinyl = .{},
+    /// The brake and start, and the overlay that shows them.
+    brakes: brakes.Brakes = .{},
 
     /// Whether SHIFT is held for a knob or the jog at `now_ms`: down, or let go less than
     /// the cool-down ago.
@@ -50,6 +52,11 @@ pub const Surface = struct {
             .down => true,
             .cooling => |until| now_ms < until,
         };
+    }
+
+    /// Which VINYL SPEED ADJUST sets at `now_ms`: the start while SHIFT is held for it.
+    pub fn knob(surface: Surface, now_ms: u64) brakes.Knob {
+        return if (surface.shifted(now_ms)) .start else .brake;
     }
 
     /// SHIFT's next state, from its key's value at `now_ms`: let go after being down, it
@@ -94,17 +101,6 @@ pub const Surface = struct {
         };
     }
 };
-
-/// VINYL SPEED ADJUST's reading as a brake's or a start's time: a line from no time at the
-/// knob's 0 to the longest at its top.
-pub fn vinylMs(reading: u16) u16 {
-    const r: u32 = @min(reading, config.control.vinyl_top);
-    return @intCast(r * config.control.vinyl_most_ms / config.control.vinyl_top);
-}
-
-comptime {
-    std.debug.assert(config.control.vinyl_most_ms <= std.math.maxInt(u16));
-}
 
 const testing = std.testing;
 
@@ -164,19 +160,4 @@ test "a jog still: a scrub while SHIFT holds; then the hand on the top, or nobod
     try testing.expectEqual(Meaning.free, s.still(0));
     try testing.expectEqual(Meaning.scrub, s.turned(0));
     try testing.expect(!s.adjusting(0));
-}
-
-test "VINYL SPEED ADJUST is no time at 0, the longest at its top and past it, a line between" {
-    try testing.expectEqual(@as(u16, 0), vinylMs(0));
-    try testing.expectEqual(@as(u16, config.control.vinyl_most_ms), vinylMs(config.control.vinyl_top));
-    try testing.expectEqual(@as(u16, config.control.vinyl_most_ms), vinylMs(std.math.maxInt(u16)));
-    // the middle of the knob: half the longest, to a millisecond
-    try testing.expectEqual(@as(u16, 2_497), vinylMs(511));
-    // it never goes back as the knob goes on
-    var last: u16 = 0;
-    for (0..config.control.vinyl_top + 1) |r| {
-        const ms = vinylMs(@intCast(r));
-        try testing.expect(ms >= last);
-        last = ms;
-    }
 }

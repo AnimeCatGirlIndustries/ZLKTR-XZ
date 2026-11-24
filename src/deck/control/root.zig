@@ -4,13 +4,16 @@
 //!
 //!   tempo   a TEMPO slider's reading as a deck's tempo
 //!   jog     a deck's surface around its jog, and what the jog's movement means from it
+//!   brakes  a deck's brake and start, as the deck is sent them and the overlay shows them
 //!   step    what every input means: the one function that decides, and the controller's state
 pub const tempo = @import("tempo.zig");
 pub const jog = @import("jog.zig");
+pub const brakes = @import("brakes.zig");
 pub const step = @import("step.zig");
 
 test {
     _ = tempo;
     _ = jog;
+    _ = brakes;
     _ = step;
 }
