@@ -18,6 +18,9 @@ const MonoNs = core.units.MonoNs;
 pub const Uid = core.ids.Uid;
 pub const Key = ninep.pairing.Key;
 
+/// The longest name of a peer kept: discovery's.
+const name_most = @import("discovery.zig").name_most;
+
 /// What the screen draws, published when it changes (agreed with the screen's session,
 /// 2026-11-24).
 pub const Pairing = struct {
@@ -32,6 +35,14 @@ pub const Pairing = struct {
     ended_ns: u64 = 0,
     /// The last peer that paired.
     paired: ?Uid = null,
+    /// Its name, as its announcement gives it, once the deck has heard one: the network
+    /// thread fills it where it publishes this. The screen folds it to its face.
+    paired_name: [name_most]u8 = undefined,
+    paired_name_len: u8 = 0,
+
+    pub fn pairedName(self: *const Pairing) []const u8 {
+        return self.paired_name[0..self.paired_name_len];
+    }
 
     /// Paired by it; its minute out; its tries spent; ended by a person at the deck
     /// (CANCEL: Colin, 2026-11-24).

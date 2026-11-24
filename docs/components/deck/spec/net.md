@@ -25,7 +25,7 @@ What another thread reaches is `Net.Shared`, placed once by the program:
 
 | Field | Is | Whose |
 |---|---|---|
-| `pairing` | an `rt.Published(Pairing)`: `code` (the six digits as values 0 to 9 while shown), `until_ns` (when it stops standing, monotonic), `tries`, `ended` (`paired`, `expired`, `refused` for tries spent, `cancelled` at the deck) with `ended_ns`, `paired` (the last client's uid) | the thread publishes when it changes; the screen reads |
+| `pairing` | an `rt.Published(Pairing)`: `code` (the six digits as values 0 to 9 while shown), `until_ns` (when it stops standing, monotonic), `tries`, `ended` (`paired`, `expired`, `refused` for tries spent, `cancelled` at the deck) with `ended_ns`, `paired` (the last client's uid) and `paired_name` (its name as its announcement gave it, filled in when discovery hears it, the pairing published again then) | the thread publishes when it changes; the screen reads |
 | `peers` | an `rt.PublishedList(Peer, config.net.peers)`: each device found, its uid, kind (`desktop`, `deck`, `other`), name, address, port and when its records run out, and the session key kept for it at a pairing, when one is (published again when a pairing keeps one) | the thread publishes when they change; the disk thread (P5) and the screen read |
 | `requests` | the ring of `Request` | the controls thread alone pushes, then adds to `wake` |
 | `wake` | the counter the thread's ring wakes on | anyone adds |
@@ -91,6 +91,5 @@ the deck's 32-bit build on the emulator as well. And discovery: where there is n
 | A connection held by a client that never sends holds its place until the client goes: no deadline |
 | The pairing's arithmetic on the unit's processor is unmeasured (core's M3); on the emulator the whole system test takes a few seconds |
 | Nothing is sealed: unsealed sessions are allowed for now (Colin, 2026-11-23) |
-| The paired client's name is in `peers` and not yet in `pairing`: to join when the screen draws it |
 | The deck does not probe for its names before it announces them (RFC 6762, 8.1): they hold its uid. It says no goodbye at its stop |
 | Deck to deck on the emulator's wire (two machines on `--wire`) is not run: the runner starts one machine; the system test is on one machine's loopback |

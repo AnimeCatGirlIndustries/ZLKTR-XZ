@@ -104,6 +104,8 @@ look_ns: u64 = 0,
 /// A datagram received, and one to send.
 datagram_in: [mdns.datagram_most]u8 = undefined,
 datagram_out: [mdns.datagram_most]u8 = undefined,
+/// The pairing as last published: its peer's name is filled in when discovery hears it.
+pairing: net.pairing.Pairing = .{},
 /// The tick's time, kept while its request is queued.
 wait_for: linux.kernel_timespec = .{ .sec = 0, .nsec = 0 },
 
@@ -147,7 +149,10 @@ fn run(self: *Net, thread: *Thread) !void {
     while (!thread.stopAsked()) {
         const now = os.sys.monotonicNs();
         self.host.pairs.settle(now);
-        if (self.host.pairs.take()) |view| {
+        if (self.host.pairs.take()) |taken| {
+            var view = taken;
+            self.namePaired(&view);
+            self.pairing = view;
             self.shared.pairing.publish(&view);
             // a key kept: the devices are published again with it
             if (view.ended == .paired and view.code == null) self.discovery.changed = true;
@@ -460,6 +465,15 @@ fn discover(self: *Net, group: i32, now: u64) void {
     }
     if (self.discovery.changed) {
         self.discovery.changed = false;
+        // a paired peer heard of only now: the pairing is published again with its name
+        if (self.pairing.paired != null and self.pairing.paired_name_len == 0) {
+            var view = self.pairing;
+            self.namePaired(&view);
+            if (view.paired_name_len != 0) {
+                self.pairing = view;
+                self.shared.pairing.publish(&view);
+            }
+        }
         var list: [config.net.peers]net.discovery.Peer = undefined;
         var n: usize = 0;
         for (self.discovery.peers) |p| if (p) |held| {
@@ -475,4 +489,12 @@ fn discover(self: *Net, group: i32, now: u64) void {
 fn inFlight(self: *const Net) bool {
     for (&self.connections) |*c| if (c.receiving or c.sending) return true;
     return false;
+}
+
+/// The paired peer's name, from what discovery heard of it, when it has.
+fn namePaired(self: *const Net, view: *net.pairing.Pairing) void {
+    const uid = view.paired orelse return;
+    const found = self.discovery.peer(uid) orelse return;
+    view.paired_name_len = found.name_len;
+    @memcpy(view.paired_name[0..found.name_len], found.nameText());
 }

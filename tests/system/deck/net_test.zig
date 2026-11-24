@@ -360,6 +360,20 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
     try testing.expectEqual(@as(u16, 5640), found.port);
     try testing.expectEqual([4]u8{ 192, 0, 2, 20 }, found.address);
 
+    // that desktop pairs: what the screen draws names it, as it announced itself
+    try testing.expect(shared.requests.push(&.pair));
+    os.sys.signal(shared.wake);
+    const shown = try awaitPairing(&codeShown);
+    var typed: [6]u8 = undefined;
+    for (&typed, shown.code.?) |*t, d| t.* = '0' + d;
+    const fd = try connect();
+    defer os.sys.close(fd);
+    var opening: ninep.opening.Opening = .init(.from(0xFEDC_BA98_7654_3210), msize, "", .{ .code = &typed }, @splat(0x42));
+    _ = (try open(fd, &opening)).session;
+    const paired = try awaitPairing(&pairedNow);
+    try testing.expectEqual(@as(?core.ids.Uid, .from(0xFEDC_BA98_7654_3210)), paired.paired);
+    try testing.expectEqualStrings("Studio", paired.pairedName());
+
     // a question for the service: the deck answers
     var q: [128]u8 = undefined;
     var asking: mdns.Writer(8) = try .init(&q, 0, 0);
