@@ -1,4 +1,4 @@
-# The jog: scratch, nudge, CDJ bend, scrub, brake and start, and the jog display
+# The jog: scratch, nudge, CDJ's tempo, scrub, brake and start, and the jog display
 
 A short plan, by the controls session, 2026-11-23. J2 and J3 are built (the steps below);
 the rest is a proposal.
@@ -21,6 +21,8 @@ And his answers the same evening, his words, or the option he chose where so mar
 |---|---|
 | The modes | "vinyl/cdj, nudge just the rim, but internally these are three distinct states. cdj mode is cumulative, in that it gets progressively faster or slower. nudge is within a few percent. Scrub over rides, but touch is preserved." |
 | CDJ mode's bend when the jog stops | holds until reset (option) |
+| How CDJ fits, and what resets it (JQ2), 2026-11-24, to the coordinator | "I don't like the way the cdj module is architected, it should cleanly fit into the current abstractions and simply adjust the tempo. tempo reset then clears it. that's it." |
+| Copied bytes in the jog display's and the idle frames (JQ3), the same day | "Yes, labelled as copied": each copied byte labelled as copied and not understood, until a capture explains it |
 | The platter's scale | "this should be a setting, but 33.3 for now." A turn moves the track as a record at 33 1/3 rpm: 1.8 s |
 | Brake and start | "0-5, but it should show a selector as well for 1/4 1/2 instant lock etc."; 1/4 and 1/2 are fractions of a beat at the track's tempo, instant a cut. What "lock" is he answered on 2026-11-24, to the screen's session: it locks the brake and start settings (the overlay below) |
 
@@ -75,17 +77,22 @@ case `jog: { count, as: Meaning }`):
 |---|---|---|
 | `hold` | VINYL mode, the top touched | the place follows the platter: an anchor and the count |
 | `nudge` | either mode, the top not touched, the count moving (the rim) | the step bent by the platter's speed, within a bound of config ("within a few percent"), gone when the rim stops |
-| `cdj` | CDJ mode, the top touched and turned | a bend that accumulates with the counts turned ("cumulative ... progressively faster or slower") and holds after the jog stops, until reset |
 | `scrub` | SHIFT held and the jog turned, in any mode | the place jumps by the counts turned times a scrub factor: an exact cut, counted |
-| `free` | nobody on it | the count is noted, so the next meaning starts from where the platter is |
+| `free` | nobody on it, or CDJ mode's top touched | the count is noted, so the next meaning starts from where the platter is |
 
 Scrub overrides; the touch is preserved: SHIFT let go with the top still touched goes back to
 `hold`, anchored afresh at the deck's place then, so nothing jumps back.
 
-What resets the CDJ bend is not said by Colin; proposed: TEMPO RESET, and a touch in VINYL
-mode (JQ2). The deck thread's session made it a command of its own, `unbend`, so that a
-tempo level never resets the bend, and a load resets it too; TEMPO RESET pressed sends it
-today, and a touch in VINYL mode waits for Colin's answer.
+CDJ mode is no meaning of the jog: its top touched and turned adjusts the deck's tempo
+("cumulative ... progressively faster or slower"), through the one tempo the slider sets.
+The controller holds each deck's tempo as two shares, the slider's and the jog's
+(`control/tempo.zig`, `Tempo`): the jog's share is the counts turned in CDJ mode times
+`config.control.cdj_ppm_a_turn` over the counts a turn, clockwise faster, and the deck is sent
+their sum as `tempo`, held to the deck's limit. TEMPO RESET sets the jog's share to 0, and
+nothing else clears it: not a load, not a let-go. The deck holds nothing of CDJ and is sent
+`jog { count, .free }` meanwhile, so the next hold or scrub starts from where the platter is.
+Agreed with the deck thread's session (its `deck-wheel` 5d9e474: no `Meaning.cdj`, no
+`unbend`).
 
 ### The surface's state
 
@@ -149,7 +156,7 @@ Each in `config`, with its source; the deck's in `config.deck.jog` (the deck thr
 | Counts a turn | about 7,000 | an estimate from two quarter turns; **measured at the next sitting** (JQ1) |
 | A turn, in the track's frames | 79,380: 1.8 s | Colin: 33 1/3 rpm |
 | Nudge's bound | a few percent | Colin; a first value to tune |
-| CDJ bend a count, scrub a count | first values | to tune by ear |
+| CDJ's tempo a turn (`config.control.cdj_ppm_a_turn`, 5%), scrub a count | first values | to tune by ear |
 | The cool-down | 500 ms | Colin |
 | Brake and start | 0 to 5,000 ms | Colin |
 
@@ -166,20 +173,20 @@ playhead, cue and loop positions", "Jog display modes", "SLIP state"):
 | The dial's position | **not charted**: whether the jog draws it from the playhead or is sent it is not known |
 | Everything else of the frame (its header bytes, the second record) | **only copied**, not understood |
 
-A frame mostly copied bytes is Colin's to allow, the same question as the idle frames the
-links write at an open (JQ3). The honest source for the rest is a capture of the stock
-software's start and a track loaded, on the jog links: the next trip's stock capture.
+Copied bytes may stay, each labelled as copied and not understood (Colin, JQ3: "Yes,
+labelled as copied"), until a capture explains them: a capture of the stock software's start
+and a track loaded, on the jog links, the next trip's stock capture.
 
 ## Steps
 
 | | Step | Shows it works | Needs |
 |---|---|---|---|
-| J1 | This note; the seam agreed with the deck thread's session in both plans | their word | **done**: `jog: { count, as }`, `vinyl: { brake_ms, start_ms }`, `unbend` (its `deck-wheel`) |
+| J1 | This note; the seam agreed with the deck thread's session in both plans | their word | **done**: `jog: { count, as }`, `vinyl: { brake_ms, start_ms }` (its `deck-wheel`); CDJ a tempo's share, no `unbend` (5d9e474) |
 | J2 | The rows of the control map for the jog's CUE, direction, touch and place, and for SHIFT, JOG MODE, VINYL SPEED ADJUST and TEMPO RESET, as known bytes: the one decoder reads a jog's reply as it reads every other, and a row gets its control in the change that binds it (J3) | pure tests, bytes made in the test | **built** |
 | J3 | The step: the jog mode, SHIFT and its cool-down, the meanings, brake and start; the thread sending `jog` and `vinyl` | pure tests; a far case turning a jog at the far end and a `jog` on the deck's ring | **built**: `control/jog.zig` (a deck's surface and what it means), the step's rules, the thread owing a `jog` and a `vinyl` again when a ring is full, as a tempo. A jog is sent at each count the decoder tells and at each change of what the still jog means; a scrub ends at the platter's next count or at the tick after SHIFT's cool-down. VINYL SPEED ADJUST is a line from 0 ms at its 0 to 5,000 at its top; which way the knob turns for longer is not known (the sitting did not note which stop is 0) |
 | J4 | The deck's half | its own | the deck thread's session |
 | J5 | At the unit: the counts a turn measured; scratch, spins, slow moves, nudge, CDJ, scrub, brake and start heard and tuned | Colin's ear | J3, J4; a trip |
-| J6 | The jog display: the status record's fields written by name | far cases; the jog's screen at the unit | JQ3; the stock capture for the length and the dial |
+| J6 | The jog display: the status record's fields written by name, the rest copied and labelled so | far cases; the jog's screen at the unit | the stock capture for the length and the dial |
 | J7 | The overlay's half here: `mode`, `locked`, `knob`, `shown_ns`, `adjusted_ns` in the step and published; the touch device read in the thread's ring; a touch hit-tested against the screen's targets | pure tests on the step; with the screen's O3, a machine case with a touch at the emulator's controller reaching a target | the screen's `scene/targets.zig` (its O2) |
 
 ## Asked of Colin
@@ -187,7 +194,7 @@ software's start and a track loaded, on the jog links: the next trip's stock cap
 | | Question | Proposed |
 |---|---|---|
 | JQ1 | The counts a turn, measured | at the next sitting: one slow whole turn each jog, a mark on the platter |
-| JQ2 | What resets the CDJ bend | TEMPO RESET, and a touch in VINYL mode |
-| JQ3 | Whether the jog display's frames may carry bytes copied from what the stock software sent where they are not understood | with the idle frames, as one question |
+| JQ2 | What resets the CDJ bend | answered, Colin, 2026-11-24: CDJ only adjusts the tempo, and TEMPO RESET clears it; built |
+| JQ3 | Whether the jog display's frames may carry bytes copied from what the stock software sent where they are not understood | answered, Colin, 2026-11-24: "Yes, labelled as copied" |
 | JQ4 | A knob turned while locked: whether the overlay shows, darkened (the screen's OQ4) | yes, so the hand sees why nothing moved |
 | JQ5 | The knob reads where it stands, so after an unlock, or after a change under SHIFT, its next turn takes the knob's place: a jump from the held value. Or it picks up only once it passes the held value (the screen's OQ5) | pick-up: the setting moves only once the knob has reached it, and the overlay shows the knob's place until then |

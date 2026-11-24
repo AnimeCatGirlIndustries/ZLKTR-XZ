@@ -507,9 +507,10 @@ test "CDJ mode: the top touched and turned adjusts the deck's tempo through the 
     try expectNothing(step(&state, changedAt(.{ .jog_touch = .right }, 0, 8)));
     // the slider's wander inside its hold is the same tempo; out of it, the two together
     try expectNothing(step(&state, changedAt(.{ .tempo = .right }, 7680, 9)));
-    try expectCommand(.right, .{ .tempo = -a_turn / 10 - 12 }, step(&state, changedAt(.{ .tempo = .right }, 7678 + 97, 10)));
+    const slider = tempo.of(.right, 7678 + 97);
+    try expectCommand(.right, .{ .tempo = -a_turn / 10 + slider }, step(&state, changedAt(.{ .tempo = .right }, 7678 + 97, 10)));
     // a load does not clear it: only TEMPO RESET, back to the slider's
-    try expectCommand(.right, .{ .tempo = -12 }, step(&state, changedAt(.{ .tempo_reset = .right }, 1, 11)));
+    try expectCommand(.right, .{ .tempo = slider }, step(&state, changedAt(.{ .tempo_reset = .right }, 1, 11)));
     try expectNothing(step(&state, changedAt(.{ .tempo_reset = .right }, 0, 12)));
     try expectNothing(step(&state, level(.{ .tempo_reset = .right }, 1)));
     try expectNothing(step(&state, changedAt(.{ .tempo_reset = .right }, 1, 13)));

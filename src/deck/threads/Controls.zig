@@ -352,7 +352,7 @@ fn send(self: *Controls, deck: board.Deck, command: engine.Command) void {
         .tempo => owed.tempo = !pushed,
         .vinyl => owed.vinyl = !pushed,
         .jog => owed.jog = !pushed,
-        .load, .unload, .press, .unbend => {},
+        .load, .unload, .press => {},
     }
 }
 
