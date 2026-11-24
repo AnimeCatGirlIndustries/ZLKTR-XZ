@@ -40,6 +40,7 @@ const Running = struct {
     requests: deck.disk.request.Ring = .{},
     lanes: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Said) = @splat(.{}),
     read: rt.Published(deck.disk.preferences.Preferences) = .{},
+    overviews: [Controls.Disk.lane_count]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
     controls: Controls = undefined,
@@ -49,7 +50,7 @@ const Running = struct {
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, &self.rings, &self.reports) |*d, *ring, *report| d.* = .{ .commands = ring, .report = report };
-        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read });
+        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews });
         try self.controls.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.controls.thread.awaitInPlace(5 * std.time.ns_per_s));
     }
@@ -386,7 +387,8 @@ test "each jog is written its deck's display: the left, holding a track, the rec
     var sender: deck.links.jog_display.Sender = .{};
     var buf: [links.of(.jog_l).write]u8 = undefined;
     for (0..frames) |k| {
-        const record = sender.next(shown);
+        // no overview is published: no strip
+        const record = sender.next(shown, null);
         try testing.expectEqual(@as(u16, @intCast(k)), record.number);
         deck.links.jog_display.frame(record, .left, mode, @intCast(k), &buf);
         far.sent(.jog_l, &buf);
@@ -394,6 +396,54 @@ test "each jog is written its deck's display: the left, holding a track, the rec
     shown = .{};
     deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, 0, &buf);
     far.sent(.jog_r, &buf);
+}
+
+test "a deck whose track's overview is whole has its jog sent the strip made of it, fragment by fragment between the statuses" {
+    var running: Running = .{};
+    // the left deck holds a track, and its lane's overview is whole before the thread starts:
+    // a rising line of peaks
+    const load: deck.arena.Loaded = .{ .lane = 0, .load = 6 };
+    var held = reportAt(.running);
+    held.of = load;
+    held.frames = 60 * deck.config.arena.rate;
+    running.reports[@backingInt(board.Deck.left)].publish(&held);
+    const Overview = deck.waveform.overview.Overview;
+    var overview: Overview = .{ .of = load, .filled = deck.waveform.overview.columns };
+    for (&overview.columns, 0..) |*c, i| c.peak = @intCast(i * 255 / (deck.waveform.overview.columns - 1));
+    running.overviews[deck.disk.lane.of(.left, 0)].publish(&overview);
+    try running.begin();
+    defer {
+        running.controls.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    // the load's records, the first round, and the strip's 73 fragments three a round: about
+    // 105 frames, each taken out by a transfer. Replies in bunches, so that transfers come no
+    // faster than the thread writes four a tick: a transfer with no new frame sends the last
+    // again, and no written frame is passed over
+    var period: u16 = 3000;
+    for (0..40) |_| {
+        for (0..4) |_| {
+            far.reply(.jog_l, &periodReply(.jog_l, period));
+            period += 1;
+        }
+        far.sleepMs(20);
+    }
+    const jd = deck.links.jog_display;
+    const mode: jd.Mode = deck.config.control.jog_display_mode;
+    const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(load), .transport = .paused, .playhead = 0, .length = 60_000 } } };
+    var strip: jd.Strip = undefined;
+    try testing.expect(deck.control.jog_view.stripOf(&overview, &strip));
+    var sender: jd.Sender = .{};
+    var buf: [links.of(.jog_l).write]u8 = undefined;
+    var k: u16 = 0;
+    var fragments: u32 = 0;
+    while (fragments < jd.strip_fragments) : (k += 1) {
+        const record = sender.next(shown, &strip);
+        if (record.body == .strip) fragments += 1;
+        jd.frame(record, .left, mode, k, &buf);
+        far.sent(.jog_l, &buf);
+    }
 }
 
 test "the right jog's device removed while its display's frame waits to go out, and added again: the thread opens its link again, reads it and writes it its display" {
