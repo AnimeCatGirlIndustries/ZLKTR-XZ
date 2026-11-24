@@ -32,7 +32,9 @@ fn of(self: *const Link) board.links.Link {
 
 /// Open the node: at start and after it was added again, the same way, and write the link
 /// its idle frame at once: until a frame is written the driver sends zeros. The power
-/// controller has none and is written nothing, so the machine's outputs stay as they were.
+/// controller has none and is written nothing, so the machine's outputs stay as they were;
+/// nor have the jogs, whose frames are their displays', written by their owner after the
+/// open (`jog_display`).
 /// False when the node does not open; a link that is open stays as it is.
 pub fn open(self: *Link) bool {
     if (self.node != null) return true;
@@ -45,17 +47,41 @@ pub fn open(self: *Link) bool {
 fn writeIdle(self: *Link) void {
     var buf: [board.links.max_write]u8 = undefined;
     const frame = idle_frames.of(self.reader.link, self.counter, &buf) orelse return;
-    switch (os.sys.write(self.node.?, frame)) {
+    // refused because the frame written before still waits to go out: that frame stands,
+    // which is an idle frame too, and the count says it happened. Anything else is a fault
+    // of the node
+    switch (self.write(frame)) {
+        .wrote, .busy => {},
+        .failed => |e| log.err("{s}: the idle frame was not written: {t}", .{ self.of().node, e }),
+    }
+}
+
+pub const Wrote = union(enum) {
+    /// Taken: it is what the link is sent from its next transfer.
+    wrote,
+    /// Refused because the frame written before it still waits to go out; the node is
+    /// writable again once that one has.
+    busy,
+    /// Refused for another reason, or the node is not open.
+    failed: std.os.linux.E,
+};
+
+/// Write one frame, not waiting: taken only while no frame written before it waits to go
+/// out (the link's spec, "When a write is taken"). A frame taken moves the counter the
+/// link's next frame carries; a refusal is counted. Says nothing: what to make of a refusal
+/// is the caller's.
+pub fn write(self: *Link, frame: []const u8) Wrote {
+    std.debug.assert(frame.len == self.of().write);
+    const fd = self.node orelse return .{ .failed = .BADF };
+    switch (os.sys.write(fd, frame)) {
         .wrote => {
             self.written += 1;
             self.counter +%= 1;
+            return .wrote;
         },
         .err => |e| {
             self.refused += 1;
-            // refused because the frame written before still waits to go out: that frame
-            // stands, which is an idle frame too, and the count says it happened. Anything
-            // else is a fault of the node
-            if (e != .AGAIN) log.err("{s}: the idle frame was not written: {t}", .{ self.of().node, e });
+            return if (e == .AGAIN) .busy else .{ .failed = e };
         },
     }
 }

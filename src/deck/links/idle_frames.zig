@@ -3,7 +3,7 @@
 //! the next (NOT-MOVED.md, "What a link is sent"). Until a frame is written the driver
 //! sends zeros, which carry no check a microcontroller accepts.
 //!
-//! The four frames are bus traffic, recorded on the unit under the stock software: what
+//! The two frames are bus traffic, recorded on the unit under the stock software: what
 //! the stock program was sending each microcontroller, read off the wire. Nothing here is
 //! from the deck's software or its storage, and what a field means is not known unless
 //! said. They are taken as xzii tracked them at bfd982e7 (deck/input/outframe.zig, which
@@ -18,19 +18,17 @@
 //!                  cold start (2026-11-24) sends the panel's from its first frame and the
 //!                  mixer's from its first but for one byte (NOT-MOVED.md, "What a stock
 //!                  cold start sends").
-//!   jog-l, jog-r   not the stock program's start: one frame each from the middle of a
-//!                  stock session (the first seen in a capture of 2026-11-13): xzii's
-//!                  docs/components/bench/reference/panel-tx-fixtures.json. A jog's frames
-//!                  carry its display's records, which are not built yet; this one stands
-//!                  until they are. The left's shows a track loaded; a stock cold start
-//!                  sends other frames, a record every 10 to 15 ms (NOT-MOVED.md, "What a
-//!                  stock cold start sends").
 //!
 //! Every byte not named below is copied as observed and not understood: Colin allowed
 //! copied bytes, labelled as copied, until a capture explains them (2026-11-24).
 //!
 //! The power controller has no idle frame and is written nothing: the frames that open
-//! and close the machine's outputs are the driver's (Link.zig, `outputs`).
+//! and close the machine's outputs are the driver's (Link.zig, `outputs`). Nor have the
+//! jogs: a jog's frames are its display's, made by `jog_display` and written by the thread
+//! that owns its link from what its deck holds. With nothing loaded the first is the stock
+//! cold start's frame at rest but for the record's number and a display value (NOT-MOVED.md,
+//! "What a stock cold start sends"), where the frames from the middle of a stock session
+//! that stood here were not.
 //!
 //! The counter and the check are stamped here as xzii's program stamped them. Both are to
 //! be the driver's (NOT-MOVED.md); this file loses them in the change that takes that
@@ -75,35 +73,12 @@ const mixer = hex("200000002c0105a1002d0330000000007fffffff00000000000000007ffff
     "0000000000000000000000000000000000000000000000000000000000000000" ++
     "00000000000000000000000000000000000000000000000000000000b8a50000");
 
-/// The left jog's, 148 bytes: what its display was being sent at one moment of a session.
-///   10, 11     the display record's own number: it moved with the record, not with
-///              every frame
-///   12         0x10 on the left jog's link, 0x20 on the right's, in every frame of two
-///              captures: names the jog (a candidate)
-///   78, 79     the counter, 0xe2fe as recorded: `counterAt`
-///   144, 145   the check of bytes 0 to 143
-///   146, 147   zero
-/// The rest is the display's record, whose form is not known.
-const jog_l = hex("0020000012220c830140e45310210a042041290000de800001f7010100000001" ++
-    "0000000f00000080ffffff0000000001f7019995000000ffff00009959000000" ++
-    "0000000000000200000d000001c0e2fe100020010100000000000000007f7f00" ++
-    "0000000000000000000000000000000000000000000000000000000000000000" ++
-    "00000000000000000000000000000000491c0000");
-
-/// The right jog's, 148 bytes: as the left's, its counter 0x001c as recorded.
-const jog_r = hex("0020000012220c830140e7312021080424412900005e80000000000000000000" ++
-    "000000e803ffffffffffffffffff000000009995000000ffff00009959000000" ++
-    "000000ffffff0000000d000001c0001c200020010100000000000000007f7f00" ++
-    "0000000000000000000000000000000000000000000000000000000000000000" ++
-    "0000000000000000000000000000000090440000");
-
 fn recorded(id: links.Id) ?[]const u8 {
     return switch (id) {
         .power => null,
         .panel => &panel,
         .mixer => &mixer,
-        .jog_l => &jog_l,
-        .jog_r => &jog_r,
+        .jog_l, .jog_r => null,
     };
 }
 
@@ -112,13 +87,13 @@ fn recorded(id: links.Id) ?[]const u8 {
 fn counterAt(id: links.Id) ?usize {
     return switch (id) {
         .mixer => 8,
-        .jog_l, .jog_r => 78,
-        .power, .panel => null,
+        .power, .panel, .jog_l, .jog_r => null,
     };
 }
 
 /// The frame to write to `id` at an open, its counter (where it has one) set to `counter`
-/// and its check stamped. Null for the power controller, which is written nothing.
+/// and its check stamped. Null for the power controller, which is written nothing, and for
+/// the jogs, whose frames are `jog_display`'s.
 pub fn of(id: links.Id, counter: u16, out: *[links.max_write]u8) ?[]const u8 {
     const stock = recorded(id) orelse return null;
     const frame = out[0..stock.len];
@@ -141,11 +116,11 @@ test "the recorded frames are as long as the driver's write length and pass the 
 
 test "a frame with its counter moved carries the counter and a check that passes; the rest is as recorded" {
     var buf: [links.max_write]u8 = undefined;
-    const frame = of(.jog_l, 0x1234, &buf).?;
-    try testing.expectEqual(@as(u16, 0x1234), std.mem.readInt(u16, frame[78..80], .big));
+    const frame = of(.mixer, 0x1234, &buf).?;
+    try testing.expectEqual(@as(u16, 0x1234), std.mem.readInt(u16, frame[8..10], .big));
     try testing.expect(links.checked(frame));
-    try testing.expectEqualSlices(u8, jog_l[0..78], frame[0..78]);
-    try testing.expectEqualSlices(u8, jog_l[80..144], frame[80..144]);
+    try testing.expectEqualSlices(u8, mixer[0..8], frame[0..8]);
+    try testing.expectEqualSlices(u8, mixer[10..92], frame[10..92]);
     // with the counter it was recorded with, the mixer's frame is the recorded one
     var again: [links.max_write]u8 = undefined;
     try testing.expectEqualSlices(u8, &mixer, of(.mixer, 0x002d, &again).?);
@@ -153,7 +128,7 @@ test "a frame with its counter moved carries the counter and a check that passes
     try testing.expectEqualSlices(u8, &panel, of(.panel, 7, &again).?);
 }
 
-test "the power controller is written no frame" {
+test "the power controller and the jogs are written no idle frame" {
     var buf: [links.max_write]u8 = undefined;
-    try testing.expectEqual(@as(?[]const u8, null), of(.power, 0, &buf));
+    for ([_]links.Id{ .power, .jog_l, .jog_r }) |id| try testing.expectEqual(@as(?[]const u8, null), of(id, 0, &buf));
 }
