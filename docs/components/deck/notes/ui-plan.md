@@ -739,7 +739,7 @@ written, and the controls' plans link here.
 |---|---|---|---|
 | MN1 | This section; the menu's state and inputs agreed with the controls session; the MENU button charted | their word: agreed 2026-11-24 ([the seam](#the-menus-seam-agreed)); the button's row in the map from a sitting | a trip, for the chart |
 | MN2 | The build's version given to the program by the build | `zig build` and a pure test that it is there | the coordinator, for `build.zig` |
-| MN3 | The versions and the status: one value each, made by pure functions from what is read and published; the main thread reading and publishing them | pure tests on the making; a machine case: the kernel's release and the network's state on the emulator | MNQ2 for the loader's version |
+| MN3 | The versions and the status: one value each, made by pure functions from what is read and published; the main thread reading and publishing them | pure tests on the making; a machine case: the kernel's release and the network's state on the emulator | |
 | MN4 | The scene: the menu between the side columns, its tabs, INFO's rows, scrolled; the tabs in the targets table | pure tests on the lists | MN1's state |
 | MN5 | The draw thread reading the menu's state and the two values | the thread's case: the menu open on INFO on the picture | MN3, MN4 |
 | MN6 | At the unit: MENU, the tabs, INFO read against what the unit is | Colin's eye | a trip |
@@ -749,7 +749,8 @@ written, and the controls' plans link here.
 | | Question | Of | Proposed |
 |---|---|---|---|
 | MNQ1 | Which tab opens first | Colin | the one last shown, its scroll at 0 (the controls session's proposal); INFO the first time |
-| MNQ2 | How the boot loader's version reaches the program: whether U-Boot puts it in the device tree's `/chosen` (`u-boot,version`) or the command line, on the unit's loader and on the emulator's | the U-Boot session | read from `/chosen` if it is there; "--" if not |
+| MNQ2 | How the boot loader's version reaches the program | the U-Boot session | answered 2026-11-24: U-Boot's standard fix-up sets `/chosen/u-boot,version` on the unit's two loaders and the emulator's; read from /proc/device-tree/chosen/u-boot,version, NUL-terminated, its trailing space part of the version ("2026.10-xdj-xz-dev " on the unit, 2026-11-22). Not on the command line. "--" when absent |
+| MNQ5 | Whether the loader's build should be named too: the version string is the same for every build of ours. The U-Boot session can add `/chosen/xzii,u-boot-build` (its build manifest's hash prefix) in the board's fix-up, which needs the loader installed again on the unit | Colin | his to say; the row shows the version alone until then |
 | MNQ3 | What "status of networks" covers beyond the Ethernet interface: the link to the development machine, a library's server, the 9P share | Colin | the Ethernet interface now; each later network as its own rows when it exists |
 | MNQ4 | Whether the drive's rows and the network's address are fit to show on the screen (the address is never put in a commit or a message; the screen is neither) | Colin | yes, on the screen only |
 
