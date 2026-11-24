@@ -394,13 +394,15 @@ test "every row bound to a control is told, with its value, when its own bytes c
     }
 }
 
-test "every row lies inside its link's checked bytes and no two rows of a link overlap" {
+test "every row lies inside its link's checked bytes and no two rows of a link read the same bit" {
     for (map, 0..) |a, i| {
         try testing.expect(a.offset + a.field.len() <= covered(a.link));
         for (map[i + 1 ..]) |b| {
             if (a.link != b.link) continue;
             const apart = a.offset + a.field.len() <= b.offset or b.offset + b.field.len() <= a.offset;
-            try testing.expect(apart);
+            // two keys may share a byte, each its own bits
+            const bits_apart = a.offset == b.offset and a.field == .bits and b.field == .bits and a.field.bits & b.field.bits == 0;
+            try testing.expect(apart or bits_apart);
         }
     }
     // the power controller's two sliders
