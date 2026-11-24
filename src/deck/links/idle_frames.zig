@@ -14,12 +14,20 @@
 //!                  two traced starts (2026-11-16 and 2026-11-17): xzii's
 //!                  docs/components/bench/reference/stock-start-links.json, the last phase
 //!                  of each link, made by its bus-trace analysis. In the mixer's only the
-//!                  counter and the check move from one frame to the next.
+//!                  counter and the check move from one frame to the next. A third traced
+//!                  cold start (2026-11-24) sends the panel's from its first frame and the
+//!                  mixer's from its first but for one byte (NOT-MOVED.md, "What a stock
+//!                  cold start sends").
 //!   jog-l, jog-r   not the stock program's start: one frame each from the middle of a
 //!                  stock session (the first seen in a capture of 2026-11-13): xzii's
 //!                  docs/components/bench/reference/panel-tx-fixtures.json. A jog's frames
 //!                  carry its display's records, which are not built yet; this one stands
-//!                  until they are.
+//!                  until they are. The left's shows a track loaded; a stock cold start
+//!                  sends other frames, a record every 10 to 15 ms (NOT-MOVED.md, "What a
+//!                  stock cold start sends").
+//!
+//! Every byte not named below is copied as observed and not understood: Colin allowed
+//! copied bytes, labelled as copied, until a capture explains them (2026-11-24).
 //!
 //! The power controller has no idle frame and is written nothing: the frames that open
 //! and close the machine's outputs are the driver's (Link.zig, `outputs`).
@@ -52,7 +60,8 @@ fn hex(comptime h: []const u8) [h.len / 2]u8 {
 const panel = hex("a5a5a5a5a5a5a5a5a5a5a5a500000000b04a0000");
 
 /// The mixer's, 96 bytes. It carries the mixer's settings as the unit had them when it was
-/// recorded; the program does not set them yet.
+/// recorded; the program does not set them yet. A cold start sends this frame from its first,
+/// with byte 33 `0x10` in its first 49 frames (to 11.04 s of uptime) and `00` after.
 ///   4          0x2c: bit 0 the equalizer curve (0, EQUALIZER), bit 1 the master equalizer
 ///              (0, MASTER OUT), bit 2 the peak limiter (1, on); bits 3 and 5 are set at
 ///              rest and not assigned
@@ -69,6 +78,8 @@ const mixer = hex("200000002c0105a1002d0330000000007fffffff00000000000000007ffff
 /// The left jog's, 148 bytes: what its display was being sent at one moment of a session.
 ///   10, 11     the display record's own number: it moved with the record, not with
 ///              every frame
+///   12         0x10 on the left jog's link, 0x20 on the right's, in every frame of two
+///              captures: names the jog (a candidate)
 ///   78, 79     the counter, 0xe2fe as recorded: `counterAt`
 ///   144, 145   the check of bytes 0 to 143
 ///   146, 147   zero
