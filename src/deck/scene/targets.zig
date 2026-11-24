@@ -26,22 +26,38 @@ pub const Box = struct {
     }
 };
 
-/// The parts of a panel: the brake's row and the start's, which the knob sets and a touch
-/// does nothing to; the mode's two choices; and the lock's toggle.
-pub const Part = enum { brake, start, time, sync, lock };
+/// The parts of a panel. BRAKE and START, side by side, which the knob sets and a touch does
+/// nothing to; the time presets, two by two, the fourth place empty; the beat fractions, two
+/// by two; BEAT and the lock.
+pub const Part = enum { brake, start, immediate, turntable, power, eighth, quarter, half, one, beat, lock };
 
 /// The parts a touch acts on.
-pub const touched = [_]Part{ .time, .sync, .lock };
+pub const touched = [_]Part{ .immediate, .turntable, .power, .eighth, .quarter, .half, .one, .beat, .lock };
 
 const parts = std.enums.values(Part).len;
 
-/// The panel: four rows, the space round and between them.
-const rows = 4;
+/// Where a part is on the panel: its row, and its column of two.
+fn place(part: Part) struct { row: u16, column: u16 } {
+    return switch (part) {
+        .brake => .{ .row = 0, .column = 0 },
+        .start => .{ .row = 0, .column = 1 },
+        .immediate => .{ .row = 1, .column = 0 },
+        .turntable => .{ .row = 1, .column = 1 },
+        .power => .{ .row = 2, .column = 0 },
+        .eighth => .{ .row = 3, .column = 0 },
+        .quarter => .{ .row = 3, .column = 1 },
+        .half => .{ .row = 4, .column = 0 },
+        .one => .{ .row = 4, .column = 1 },
+        .beat => .{ .row = 5, .column = 0 },
+        .lock => .{ .row = 5, .column = 1 },
+    };
+}
+
+/// The panel: six rows of two cells, the space round and between them.
+const rows = 6;
 const width = screen.overlay_width;
 const height = rows * screen.overlay_row + (rows + 1) * screen.overlay_pad;
-/// A row's width, and a mode choice's, two to a row with the space between.
-const row_w = width - 2 * screen.overlay_pad;
-const choice_w = (row_w - screen.overlay_pad) / 2;
+const cell_w = (width - 3 * screen.overlay_pad) / 2;
 
 comptime {
     // inside the deck's half, and above the playhead's line, which stays in sight
@@ -64,7 +80,14 @@ pub fn panel(deck: board.Deck) Box {
 
 /// A part of a deck's panel when whole.
 pub fn box(deck: board.Deck, part: Part) Box {
-    return table[@backingInt(deck)][@backingInt(part)];
+    const p = panel(deck);
+    const at = place(part);
+    return .{
+        .x = p.x + @as(i16, @intCast(screen.overlay_pad + at.column * (cell_w + screen.overlay_pad))),
+        .y = p.y + @as(i16, @intCast(screen.overlay_pad + at.row * (screen.overlay_row + screen.overlay_pad))),
+        .w = cell_w,
+        .h = screen.overlay_row,
+    };
 }
 
 /// The part a touch at x, y on a whole panel is on, of those a touch acts on: none off them.
@@ -75,34 +98,19 @@ pub fn hit(deck: board.Deck, x: i32, y: i32) ?Part {
     return null;
 }
 
-const table: [board.decks][parts]Box = blk: {
-    var t: [board.decks][parts]Box = undefined;
-    for (std.enums.values(board.Deck)) |deck| {
-        const p = panel(deck);
-        for (std.enums.values(Part)) |part| {
-            const row: i16 = switch (part) {
-                .brake => 0,
-                .start => 1,
-                .time, .sync => 2,
-                .lock => 3,
-            };
-            const x: i16 = switch (part) {
-                .sync => screen.overlay_pad + choice_w + screen.overlay_pad,
-                else => screen.overlay_pad,
-            };
-            t[@backingInt(deck)][@backingInt(part)] = .{
-                .x = p.x + x,
-                .y = p.y + screen.overlay_pad + row * (screen.overlay_row + screen.overlay_pad),
-                .w = switch (part) {
-                    .time, .sync => choice_w,
-                    else => row_w,
-                },
-                .h = screen.overlay_row,
-            };
-        }
-    }
-    break :blk t;
-};
+/// The block on a deck's flank, the column down its side of the main screen, that shows its
+/// brake and start and opens its panel: level with the panel's top, two rows tall.
+pub fn opener(deck: board.Deck) Box {
+    return .{
+        .x = switch (deck) {
+            .left => screen.overlay_pad,
+            .right => config.panel.width - screen.flank_width + screen.overlay_pad,
+        },
+        .y = screen.overlay_top,
+        .w = screen.flank_width - 2 * screen.overlay_pad,
+        .h = 2 * screen.overlay_row + screen.overlay_pad,
+    };
+}
 
 /// How long the panel stays after its last adjustment, and how long a pop takes.
 pub const hide_ns: u64 = config.control.overlay_hide_ms * std.time.ns_per_ms;
@@ -147,17 +155,23 @@ pub const Times = struct {
 const testing = std.testing;
 
 test "each deck's panel is against its outer edge, under its band, clear of the playhead's line" {
-    try testing.expectEqual(Box{ .x = 120, .y = 80, .w = 240, .h = 236 }, panel(.left));
-    try testing.expectEqual(Box{ .x = 800 - 120 - 240, .y = 80, .w = 240, .h = 236 }, panel(.right));
+    try testing.expectEqual(Box{ .x = 120, .y = 60, .w = 264, .h = 296 }, panel(.left));
+    try testing.expectEqual(Box{ .x = 800 - 120 - 264, .y = 60, .w = 264, .h = 296 }, panel(.right));
     try testing.expect(@as(i32, panel(.left).y) + panel(.left).h < 56 + 304);
 }
 
-test "a panel's rows: brake, start, the mode's two choices side by side, the lock; each in the panel and none overlapping" {
-    try testing.expectEqual(Box{ .x = 132, .y = 92, .w = 216, .h = 44 }, box(.left, .brake));
-    try testing.expectEqual(Box{ .x = 132, .y = 148, .w = 216, .h = 44 }, box(.left, .start));
-    try testing.expectEqual(Box{ .x = 132, .y = 204, .w = 102, .h = 44 }, box(.left, .time));
-    try testing.expectEqual(Box{ .x = 246, .y = 204, .w = 102, .h = 44 }, box(.left, .sync));
-    try testing.expectEqual(Box{ .x = 132, .y = 260, .w = 216, .h = 44 }, box(.left, .lock));
+test "a panel's six rows of two: BRAKE and START, the presets, the fractions, BEAT and the lock; each in the panel and none overlapping" {
+    try testing.expectEqual(Box{ .x = 128, .y = 68, .w = 120, .h = 40 }, box(.left, .brake));
+    try testing.expectEqual(Box{ .x = 256, .y = 68, .w = 120, .h = 40 }, box(.left, .start));
+    try testing.expectEqual(Box{ .x = 128, .y = 116, .w = 120, .h = 40 }, box(.left, .immediate));
+    try testing.expectEqual(Box{ .x = 256, .y = 116, .w = 120, .h = 40 }, box(.left, .turntable));
+    try testing.expectEqual(Box{ .x = 128, .y = 164, .w = 120, .h = 40 }, box(.left, .power));
+    try testing.expectEqual(Box{ .x = 128, .y = 212, .w = 120, .h = 40 }, box(.left, .eighth));
+    try testing.expectEqual(Box{ .x = 256, .y = 212, .w = 120, .h = 40 }, box(.left, .quarter));
+    try testing.expectEqual(Box{ .x = 128, .y = 260, .w = 120, .h = 40 }, box(.left, .half));
+    try testing.expectEqual(Box{ .x = 256, .y = 260, .w = 120, .h = 40 }, box(.left, .one));
+    try testing.expectEqual(Box{ .x = 128, .y = 308, .w = 120, .h = 40 }, box(.left, .beat));
+    try testing.expectEqual(Box{ .x = 256, .y = 308, .w = 120, .h = 40 }, box(.left, .lock));
     for (std.enums.values(board.Deck)) |deck| {
         const p = panel(deck);
         for (std.enums.values(Part)) |a| {
@@ -183,18 +197,29 @@ test "the right deck's parts are the left's, moved with its panel" {
     }
 }
 
-test "a touch is on the part it falls in, of the mode's choices and the lock; on a row, the space or another deck's panel it is on none" {
-    try testing.expectEqual(@as(?Part, .lock), hit(.left, 132, 260));
-    try testing.expectEqual(@as(?Part, .lock), hit(.left, 132 + 215, 260 + 43));
-    try testing.expectEqual(@as(?Part, .time), hit(.left, 200, 220));
-    try testing.expectEqual(@as(?Part, .sync), hit(.right, 246 + 320, 220));
-    // the brake's row: the knob sets it, a touch does not
-    try testing.expectEqual(@as(?Part, null), hit(.left, 200, 100));
-    // the space between the two choices, and past the lock's edge
-    try testing.expectEqual(@as(?Part, null), hit(.left, 240, 220));
-    try testing.expectEqual(@as(?Part, null), hit(.left, 132 + 216, 270));
+test "a touch is on the part it falls in, of those a touch acts on; on BRAKE or START, the space, the empty place or another deck's panel it is on none" {
+    try testing.expectEqual(@as(?Part, .lock), hit(.left, 256, 308));
+    try testing.expectEqual(@as(?Part, .lock), hit(.left, 256 + 119, 308 + 39));
+    try testing.expectEqual(@as(?Part, .beat), hit(.left, 200, 320));
+    try testing.expectEqual(@as(?Part, .eighth), hit(.left, 200, 230));
+    try testing.expectEqual(@as(?Part, .one), hit(.right, 300 + 296, 280));
+    try testing.expectEqual(@as(?Part, .power), hit(.right, 200 + 296, 180));
+    // BRAKE and START: the knob sets them, a touch does not
+    try testing.expectEqual(@as(?Part, null), hit(.left, 200, 80));
+    try testing.expectEqual(@as(?Part, null), hit(.left, 300, 80));
+    // the time bank's fourth place, the space between two cells, past the lock's edge
+    try testing.expectEqual(@as(?Part, null), hit(.left, 300, 180));
+    try testing.expectEqual(@as(?Part, null), hit(.left, 252, 230));
+    try testing.expectEqual(@as(?Part, null), hit(.left, 256 + 120, 320));
     // the left deck's lock is not the right deck's
-    try testing.expectEqual(@as(?Part, null), hit(.right, 200, 270));
+    try testing.expectEqual(@as(?Part, null), hit(.right, 300, 320));
+}
+
+test "each deck's flank block is in its column, level with its panel, beside the edge the panel pops from" {
+    try testing.expectEqual(Box{ .x = 8, .y = 60, .w = 104, .h = 88 }, opener(.left));
+    try testing.expectEqual(Box{ .x = 688, .y = 60, .w = 104, .h = 88 }, opener(.right));
+    try testing.expect(@as(i32, opener(.left).x) + opener(.left).w < panel(.left).x);
+    try testing.expect(opener(.right).x > @as(i32, panel(.right).x) + panel(.right).w);
 }
 
 const ms = std.time.ns_per_ms;
@@ -215,9 +240,9 @@ test "adjusted once: it grows over a pop, stays whole until the hide, then shrin
     try testing.expectEqual(@as(u64, 50 * ms), once.grown(t0 + 50 * ms));
     try testing.expect(!once.whole(t0 + 149 * ms));
     try testing.expect(once.whole(t0 + 150 * ms));
-    try testing.expect(once.whole(t0 + 3_000 * ms));
-    try testing.expectEqual(@as(u64, 100 * ms), once.grown(t0 + 3_050 * ms));
-    try testing.expectEqual(@as(u64, 0), once.grown(t0 + 3_150 * ms));
+    try testing.expect(once.whole(t0 + 1_500 * ms));
+    try testing.expectEqual(@as(u64, 100 * ms), once.grown(t0 + 1_550 * ms));
+    try testing.expectEqual(@as(u64, 0), once.grown(t0 + 1_650 * ms));
     try testing.expectEqual(@as(u64, 0), once.grown(t0 + 60_000 * ms));
 }
 
@@ -226,22 +251,22 @@ test "adjusted while up, it stays: still growing, or whole, it keeps when it was
     const growing = once.adjust(t0 + 100 * ms);
     try testing.expectEqual(Times{ .shown_ns = t0, .adjusted_ns = t0 + 100 * ms }, growing);
     try testing.expect(growing.whole(t0 + 150 * ms));
-    const later = growing.adjust(t0 + 2_000 * ms);
+    const later = growing.adjust(t0 + 1_000 * ms);
     try testing.expectEqual(t0, later.shown_ns);
-    try testing.expect(later.whole(t0 + 5_000 * ms));
-    try testing.expect(!later.whole(t0 + 5_001 * ms));
+    try testing.expect(later.whole(t0 + 2_500 * ms));
+    try testing.expect(!later.whole(t0 + 2_501 * ms));
 }
 
 test "adjusted on its way in, it grows back from where it is; adjusted once gone, from nothing" {
     const once = (Times{}).adjust(t0);
     // 100 ms into the shrink it is 50 ms grown; it goes on from there, whole 100 ms later
-    const caught = once.adjust(t0 + 3_100 * ms);
-    try testing.expectEqual(@as(u64, 50 * ms), caught.grown(t0 + 3_100 * ms));
-    try testing.expectEqual(@as(u64, 90 * ms), caught.grown(t0 + 3_140 * ms));
-    try testing.expect(caught.whole(t0 + 3_200 * ms));
+    const caught = once.adjust(t0 + 1_600 * ms);
+    try testing.expectEqual(@as(u64, 50 * ms), caught.grown(t0 + 1_600 * ms));
+    try testing.expectEqual(@as(u64, 90 * ms), caught.grown(t0 + 1_640 * ms));
+    try testing.expect(caught.whole(t0 + 1_700 * ms));
     // at the hide itself the shrink has begun, and it is still whole: no jump
-    const at_hide = once.adjust(t0 + 3_000 * ms);
-    try testing.expect(at_hide.whole(t0 + 3_000 * ms));
+    const at_hide = once.adjust(t0 + 1_500 * ms);
+    try testing.expect(at_hide.whole(t0 + 1_500 * ms));
     // gone, it starts from nothing
     const again = once.adjust(t0 + 10_000 * ms);
     try testing.expectEqual(Times{ .shown_ns = t0 + 10_000 * ms, .adjusted_ns = t0 + 10_000 * ms }, again);

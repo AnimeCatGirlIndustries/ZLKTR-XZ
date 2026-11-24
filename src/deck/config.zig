@@ -48,10 +48,10 @@ pub const screen = struct {
     /// choice: its top, under the deck's band and clear of the playhead's line; its width,
     /// most of the deck's half; a row's height, which is a touch target's, a fingertip and
     /// more; and the space round and between its rows.
-    pub const overlay_top = header_height + 24;
-    pub const overlay_width = 240;
-    pub const overlay_row = 44;
-    pub const overlay_pad = 12;
+    pub const overlay_top = header_height + 4;
+    pub const overlay_width = 264;
+    pub const overlay_row = 40;
+    pub const overlay_pad = 8;
 };
 
 /// The display's card, as the program asks the kernel for it.
@@ -269,11 +269,11 @@ pub const control = struct {
     /// are done before it takes the outputs down without them, in milliseconds.
     pub const stop_within_ms = 500;
 
-    /// A choice: how long the brake and start overlay stays up after its last adjustment,
-    /// a knob's turn or a touch on it, in milliseconds; and how long it takes to pop out
-    /// of its deck or back in (docs/components/deck/notes/ui-plan.md, "The seam, agreed").
-    /// Proposed to Colin (the plan's OQ2).
-    pub const overlay_hide_ms = 3_000;
+    /// How long the brake and start overlay stays up after its last adjustment, a knob's
+    /// turn or a touch on it, in milliseconds (Colin, 2026-11-24: "1.5 seconds should be
+    /// enough, and maybe a setting"); and, a choice, how long it takes to pop out of its
+    /// deck or back in (docs/components/deck/notes/ui-plan.md, "The seam, agreed").
+    pub const overlay_hide_ms = 1_500;
     pub const overlay_pop_ms = 150;
 
     /// The controls thread's stack: its ring's completions and a link's reply at a time.
