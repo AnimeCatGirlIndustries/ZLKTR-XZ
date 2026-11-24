@@ -172,11 +172,6 @@ pub const deck = struct {
         /// speed, gone a window after the rim stops.
         pub const nudge_window_blocks = 8;
 
-        /// A choice: how much CDJ's wheel, a turn of it, adds to the speed it has built up,
-        /// in parts a million of the deck's speed. A first value, to tune by ear. What it
-        /// builds up is held to the tempo's limit either way.
-        pub const cdj_ppm_a_turn = 50_000;
-
         /// A choice: the frames one turn moves the track with SHIFT held, scrubbing: 30 s
         /// a turn. A first value, to tune by hand.
         pub const scrub_turn_frames = arena.rate * 30;

@@ -65,15 +65,11 @@ pub const Track = union(enum) {
 };
 
 /// The jog wheel as the deck knows it: its last count, what its movement means now with
-/// what that meaning keeps, and the two things that outlive a meaning, CDJ's built-up
-/// speed and the nudge's window as it empties.
+/// what that meaning keeps, and the nudge's window, which outlives a meaning as it empties.
 pub const Wheel = struct {
     /// The count the last jog command carried, once one has.
     count: ?u16 = null,
     hand: Hand = .free,
-    /// The counts CDJ's wheel has turned since the last `unbend` or load, summed and held
-    /// to what makes the tempo's limit: the speed it has built up.
-    bent: i32 = 0,
     nudge: Nudge = .{},
 };
 
@@ -85,8 +81,6 @@ pub const Hand = union(command.Meaning) {
     hold: Held,
     /// The counts the rim moved since the last block.
     nudge: i32,
-    /// The counts the top turned since the last block: while not 0 the wheel moves the speed.
-    cdj: i32,
     scrub,
 };
 
@@ -211,8 +205,6 @@ pub fn next(deck: Deck, sent: Command) Next {
             } };
             // a platter held as the track arrives holds it from its first frame
             if (deck.wheel.hand == .hold) to.wheel.hand = .{ .hold = .{ .anchor = 0 } };
-            // a new track starts at its tempo
-            to.wheel.bent = 0;
             return .{ .deck = to, .cut = if (sounding) .replaced else null };
         },
         .unload => {
@@ -238,10 +230,6 @@ pub fn next(deck: Deck, sent: Command) Next {
             to.vinyl = vinyl;
             return .{ .deck = to };
         },
-        .unbend => {
-            to.wheel.bent = 0;
-            return .{ .deck = to };
-        },
         .jog => |jog| {
             const delta: i32 = if (deck.wheel.count) |count| moved(count, jog.count) else 0;
             to.wheel.count = jog.count;
@@ -260,7 +248,6 @@ pub fn next(deck: Deck, sent: Command) Next {
                         .loaded => |playing| playing.at.fixed(),
                     } } },
                     .nudge => .{ .nudge = 0 },
-                    .cdj => .{ .cdj = 0 },
                     .scrub => .scrub,
                 };
             }
@@ -268,10 +255,6 @@ pub fn next(deck: Deck, sent: Command) Next {
                 .free => {},
                 .hold => |*held| held.held +|= delta,
                 .nudge => |*turned| turned.* +|= delta,
-                .cdj => |*turned| {
-                    turned.* +|= delta;
-                    to.wheel.bent = std.math.clamp(deck.wheel.bent +| delta, -bent_most, bent_most);
-                },
                 .scrub => switch (deck.track) {
                     .empty => {},
                     .loaded => |playing| if (delta != 0) {
@@ -294,20 +277,16 @@ fn approach(motor: Step, target: Step, time_ms: u16) Step {
     return if (target > motor) @min(target, motor + most) else @max(target, motor - most);
 }
 
-/// The counts CDJ's wheel builds up to at most, either way: those that make the tempo's limit.
-const bent_most: i32 = config.deck.tempo_limit_ppm / config.deck.jog.cdj_ppm_a_turn * config.deck.jog.counts_a_turn;
-
-/// The parts a million the wheel bends the deck's speed by: a nudge of `nudged` counts over
-/// the nudge's window, a turn a second `config.deck.jog.nudge_ppm_a_turn_a_second` and held
-/// to `nudge_most_ppm`; and CDJ's `bent` counts, `cdj_ppm_a_turn` a turn.
-fn bendOf(nudged: i32, bent: i32) i64 {
+/// The parts a million the rim nudges the deck's speed by: `nudged` counts over the nudge's
+/// window, a turn a second `config.deck.jog.nudge_ppm_a_turn_a_second`, held to
+/// `nudge_most_ppm`.
+fn nudgeOf(nudged: i32) i64 {
     const jog = config.deck.jog;
-    const nudge: i64 = std.math.clamp(
+    return std.math.clamp(
         @divTrunc(@as(i64, nudged) * config.arena.rate * jog.nudge_ppm_a_turn_a_second, @as(i64, jog.counts_a_turn) * block.block_frames * jog.nudge_window_blocks),
         -jog.nudge_most_ppm,
         jog.nudge_most_ppm,
     );
-    return nudge + @divTrunc(@as(i64, bent) * jog.cdj_ppm_a_turn, jog.counts_a_turn);
 }
 
 /// `motor` bent by `ppm` parts a million of itself: a still deck is not bent into moving.
@@ -340,17 +319,13 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
     // the rim's counts in this block join the window it is read over
     after.wheel.nudge = deck.wheel.nudge.after(switch (deck.wheel.hand) {
         .nudge => |counts| counts,
-        .free, .hold, .cdj, .scrub => 0,
+        .free, .hold, .scrub => 0,
     });
     const nudging = after.wheel.nudge.sum != 0 or deck.wheel.nudge.sum != 0;
-    // the wheel turned in this block, and what it turned is spent by it
-    const turned = switch (deck.wheel.hand) {
-        .nudge, .cdj => |counts| counts != 0,
-        .free, .hold, .scrub => false,
-    };
+    // what the wheel turned in this block is spent by it
     switch (after.wheel.hand) {
         .hold => |*held| held.seen = held.held,
-        .nudge, .cdj => |*counts| counts.* = 0,
+        .nudge => |*counts| counts.* = 0,
         .free, .scrub => {},
     }
     switch (deck.track) {
@@ -375,7 +350,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
                     const follow = config.deck.jog.follow;
                     break :held @divTrunc(speed + @divTrunc(left * follow.parts, follow.whole), block.block_frames);
                 },
-                .free, .nudge, .cdj, .scrub => bend(motor, bendOf(after.wheel.nudge.sum, deck.wheel.bent)),
+                .free, .nudge, .scrub => bend(motor, nudgeOf(after.wheel.nudge.sum)),
             };
             // the block holds a step past the greatest and says so; the deck keeps it held
             const to = sinc.resample.held(asked);
@@ -385,7 +360,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             // the speed (Colin, 2026-11-23: the line across a block "only applies while speed is
             // being moved by the wheel or a brake"), and the one block after; a start, a stop, a
             // tempo with no time to come in is a step that is the same at both ends of its block
-            const slides = deck.wheel.hand == .hold or turned or nudging or motor != wants or (time != 0 and playing.motor != wants);
+            const slides = deck.wheel.hand == .hold or nudging or motor != wants or (time != 0 and playing.motor != wants);
             const from: Step = if (slides or playing.slid) playing.step else to;
             const made = block.make(A, arena, out, &playing.stems, 0, playing.at, from, asked, null, playing.frames);
             var now = playing;
@@ -800,7 +775,7 @@ test "the rim nudges the speed by how fast it turns over a window, steady when i
         step.* = renderBlocks(&a, &deck, 1).step;
     }
     // once the window is full, the same bend every block: half a count a block
-    const ppm = bendOf(window / 2, 0);
+    const ppm = nudgeOf(window / 2);
     try testing.expect(ppm > 0 and ppm < config.deck.jog.nudge_most_ppm);
     for (steps[window..]) |step| try testing.expectEqual(bend(unit, ppm), step);
     // stopped: still bent the block after, less, and the deck's own step once the last
@@ -810,7 +785,7 @@ test "the rim nudges the speed by how fast it turns over a window, steady when i
     // backwards, the other way
     count -%= 4;
     deck = next(deck, .{ .jog = .{ .count = count, .as = .nudge } }).deck;
-    try testing.expectEqual(bend(unit, bendOf(-4, 0)), renderBlocks(&a, &deck, 1).step);
+    try testing.expectEqual(bend(unit, nudgeOf(-4)), renderBlocks(&a, &deck, 1).step);
     _ = renderBlocks(&a, &deck, window);
     // a fast turn nudges no more than the most: from the track's start again, played, since
     // the test's short track has run out by now
@@ -820,43 +795,6 @@ test "the rim nudges the speed by how fast it turns over a window, steady when i
     count +%= 500;
     deck = next(deck, .{ .jog = .{ .count = count, .as = .nudge } }).deck;
     try testing.expectEqual(bend(unit, config.deck.jog.nudge_most_ppm), renderBlocks(&a, &deck, 1).step);
-}
-
-test "CDJ's wheel builds the speed up with the counts turned, holds it when the wheel stops, to the tempo's limit, until unbend" {
-    var a: Small = undefined;
-    a.init(&memory);
-    const track = counting();
-    place(&a, &track);
-    var deck = next(loadedDeck(&a), .{ .press = .play }).deck;
-    deck = next(deck, .{ .jog = .{ .count = 0, .as = .cdj } }).deck;
-    // a tenth of a turn, in two goes a block apart: half a percent faster
-    var count: u16 = 0;
-    for (0..2) |_| {
-        count +%= 350;
-        deck = next(deck, .{ .jog = .{ .count = count, .as = .cdj } }).deck;
-        _ = renderBlocks(&a, &deck, 1);
-    }
-    try testing.expectEqual(@as(i64, 5_000), bendOf(0, deck.wheel.bent));
-    // the wheel stopped, and let go: still faster, block after block
-    deck = next(deck, .{ .jog = .{ .count = count, .as = .free } }).deck;
-    try testing.expectEqual(bend(unit, 5_000), renderBlocks(&a, &deck, 3).step);
-    // turned back past where it began: slower
-    count -%= 1_400;
-    deck = next(deck, .{ .jog = .{ .count = count, .as = .cdj } }).deck;
-    try testing.expectEqual(bend(unit, -5_000), renderBlocks(&a, &deck, 2).step);
-    // turned on and on, far past the tempo's limit, a few counts at a time: held there
-    for (0..30) |_| {
-        count +%= 10_000;
-        deck = next(deck, .{ .jog = .{ .count = count, .as = .cdj } }).deck;
-    }
-    try testing.expectEqual(bend(unit, config.deck.tempo_limit_ppm), renderBlocks(&a, &deck, 2).step);
-    // a pause stops it all the same: the bend is of the motor's speed
-    deck = next(deck, .{ .press = .play }).deck;
-    try testing.expectEqual(@as(Step, 0), renderBlocks(&a, &deck, 1).step);
-    deck = next(deck, .{ .press = .play }).deck;
-    // unbend: the tempo's step again
-    deck = next(deck, .unbend).deck;
-    try testing.expectEqual(unit, renderBlocks(&a, &deck, 2).step);
 }
 
 test "SHIFT and the wheel scrub: the position jumps by the counts at many frames a count, held to the track, and each jump is a cut" {
