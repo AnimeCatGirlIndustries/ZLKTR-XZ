@@ -96,7 +96,7 @@ tempo's in the end.
 | The hand | turns the top: each count adds to the bend, 7 ppm a count, clockwise faster |
 | The speed, block to block | the slider's tempo, the tempo's adjustment and the bend, summed: `slider + adjustment + bend`. While the hand turns, the speed changes as the bend does, sliding across each block |
 | The tempo | picks up to the bend: each block a share of the bend moves into the adjustment, so the adjustment rises as the bend falls and the speed does not move while it does (MQ1, MQ2) |
-| Held, and what clears it | the adjustment, until TEMPO RESET. Not a load, not a touch, not the slider (the slider moves its own share, and the adjustment stays on top of it) |
+| Held, and what clears it | the adjustment, until TEMPO RESET. Not a load, not a touch, not the slider (the slider moves its own share, and the adjustment stays on top of it: MQ13) |
 | A cut | none from the hand. TEMPO RESET is a change of speed: MQ5 |
 | TEMPO RESET | the adjustment and the bend are 0: the speed is the slider's tempo |
 
@@ -119,6 +119,8 @@ the slider's.
 | MQ5 | TEMPO RESET's change of speed: at once, or over the start time | over the start time when one is set, at once when it is 0, as every change of the tempo is today (below) |
 | MQ6 | Where the bend and the adjustment are held | in the deck, beside the slider's tempo: the bend changes the speed block by block, and the tempo picking up must stay in step with it so the speed does not jump, which one thread does with no messages between two. The deck's report says the tempo with its adjustment, so the screen and the jog show it climbing. The controls send the slider's tempo as now and TEMPO RESET as a press |
 | MQ7 | A stopped deck's top turned in CDJ mode | nothing heard: the bend is of the motor's speed, and a stopped motor has none; the bend is still built and picked up |
+| MQ12 | Whether the bend is the counts turned, summed, or the platter's speed while it turns (a bend that is there only while the top moves, the tempo picking up to it meanwhile) | the counts summed: "cumulative ... progressively faster or slower" and "holds until reset" |
+| MQ13 | Whether a move of the slider keeps the difference CDJ made, or the slider's tempo takes over and the adjustment is gone | kept: the slider moves its own share and the adjustment stays on top, until TEMPO RESET |
 
 ## Scrub (SHIFT and the wheel, either mode)
 
