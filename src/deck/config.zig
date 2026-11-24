@@ -328,10 +328,6 @@ pub const control = struct {
     /// round every 2.5 ms (xzii's load capture, docs/components/deck/notes/jog-display-plan.md).
     pub const jog_frames_a_tick = 4;
 
-    /// The mode the jogs' displays are sent: SIMPLE, as the stock start sends it, until
-    /// Colin says what sets it (the jog display plan's JDQ2). A `links.jog_display.Mode`.
-    pub const jog_display_mode = .simple;
-
     /// The controls thread's stack: its ring's completions and a link's reply at a time.
     /// A choice, with room to spare over what it uses.
     pub const stack_bytes = 64 * 1024;

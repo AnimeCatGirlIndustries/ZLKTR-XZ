@@ -85,6 +85,8 @@ pub const Said = struct {
     /// and bound (the next sitting), when its rules come with MENU's row: the tab touched
     /// and the browse encoder's scroll.
     menu: ?targets.Menu = null,
+    /// What the jogs' displays show.
+    jog_display: control_links.jog_display.Mode = .simple,
     /// Whether the touch screen's input device is open.
     touch: bool = false,
     /// What was last asked of the analogue outputs.
@@ -492,7 +494,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
         },
         .zeros_2d, .zeros_30, .length, .strip_clear, .artwork_clear => {},
     }
-    const mode: jog_display.Mode = config.control.jog_display_mode;
+    const mode = self.state.jog_display;
     var frame: [jog_display.frame_len]u8 = undefined;
     jog_display.frame(record, deck, mode, link.counter, &frame);
     switch (link.write(&frame)) {
@@ -567,6 +569,7 @@ fn publish(self: *Controls) void {
         .brakes = undefined,
         .knob = undefined,
         .touch = self.touch.fd != null,
+        .jog_display = self.state.jog_display,
         .outputs = self.state.outputs,
         .sent = self.sent,
         .dropped = self.dropped,

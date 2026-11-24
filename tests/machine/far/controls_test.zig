@@ -375,7 +375,8 @@ test "each jog is written its deck's display: the left, holding a track, the rec
     // what each jog's far end was sent, judged by the runner at the run's end: the records
     // in the sender's order, each with its own number and the link's frame counter, which
     // move together from 0 on a link this thread opened
-    const mode: deck.links.jog_display.Mode = deck.config.control.jog_display_mode;
+    // the mode the program starts with, which no drive's file has changed here
+    const mode = (deck.control.step.State{}).jog_display;
     var shown: deck.links.jog_display.View = .{ .tempo = 250, .track = .{ .loaded = .{
         .id = @bitCast(load),
         .transport = .paused,

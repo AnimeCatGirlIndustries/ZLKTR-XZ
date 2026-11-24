@@ -22,6 +22,7 @@ const jog = @import("jog.zig");
 const brakes = @import("brakes.zig");
 const touch = @import("../links/touch.zig");
 const targets = @import("../scene/targets.zig");
+const jog_display = @import("../links/jog_display.zig");
 
 pub const State = struct {
     /// Each deck's tempo: its slider's share and the jog's, which CDJ mode's turns add and
@@ -47,6 +48,9 @@ pub const State = struct {
     /// turn, a preset, the lock touched. Not a level, not what a drive's file brought. While
     /// it is 0 nothing was changed since the start, and a drive's file is applied.
     changed: u32 = 0,
+    /// What the jogs' displays show, one for the machine: a setting of the menu's, kept on a
+    /// drive, SIMPLE by default (Colin, the jog display plan's JDQ2).
+    jog_display: jog_display.Mode = .simple,
     /// Changes of a control this function has no rule for.
     unruled: u32 = 0,
 };
@@ -309,9 +313,10 @@ pub fn step(state: *State, input: Input) Effects {
         // A drive's settings, applied only if no hand has changed anything since the start
         // (else what is held stands, and the disk thread writes it over the file): each
         // deck's brake and start sent, its lock as the file has it, and the knob catching up
-        // to the values. Not a hand's change.
+        // to the values; the jogs' display as the file has it. Not a hand's change.
         .preferences => |read| {
             if (state.changed != 0) return effects;
+            state.jog_display = read.jog_display;
             for (&state.surface, read.deck, std.enums.values(board.Deck)) |*surface, of, deck| {
                 const b = &surface.brakes;
                 const vinyl: engine.command.Vinyl = .{ .brake_ms = of.brake_ms, .start_ms = of.start_ms };
@@ -333,7 +338,7 @@ pub fn step(state: *State, input: Input) Effects {
 
 /// What the controller holds of the settings kept on a drive, as the disk thread is given it.
 pub fn preferences(state: *const State) disk.preferences.Preferences {
-    var out: disk.preferences.Preferences = .{};
+    var out: disk.preferences.Preferences = .{ .jog_display = state.jog_display };
     for (&out.deck, state.surface) |*d, surface| d.* = .{
         .brake_ms = surface.brakes.vinyl.brake_ms,
         .start_ms = surface.brakes.vinyl.start_ms,
@@ -926,19 +931,25 @@ test "a drive's settings are applied while no hand has changed anything: each de
     var read: disk.preferences.Preferences = .{};
     read.deck[0] = .{ .brake_ms = 1_000, .start_ms = 500, .locked = true };
     read.deck[1] = .{ .brake_ms = 0, .start_ms = 0, .locked = false };
+    read.jog_display = .artwork;
     // the right deck's are its own already: only the left is sent
     try expectCommand(.left, .{ .vinyl = .{ .brake_ms = 1_000, .start_ms = 500 } }, step(&state, .{ .preferences = read }));
     try testing.expect(state.surface[0].brakes.locked);
     try testing.expect(!state.surface[0].brakes.caught);
     try testing.expectEqual(@as(u32, 0), state.changed);
+    // the jogs' display as the file has it, and held as what is kept on a drive
+    try testing.expectEqual(jog_display.Mode.artwork, state.jog_display);
+    try testing.expectEqual(jog_display.Mode.artwork, preferences(&state).jog_display);
     // a hand's change on the right deck (its knob read on its 0 first); then another
     // drive's file: not applied to either
     _ = step(&state, level(.{ .vinyl_speed = .right }, 0));
     _ = step(&state, knobAt(.right, 100, 5 * std.time.ns_per_s));
     try testing.expectEqual(@as(u32, 1), state.changed);
     read.deck[0].brake_ms = 3_000;
+    read.jog_display = .info;
     try expectNothing(step(&state, .{ .preferences = read }));
     try testing.expectEqual(@as(u16, 1_000), state.surface[0].brakes.vinyl.brake_ms);
+    try testing.expectEqual(jog_display.Mode.artwork, state.jog_display);
 }
 
 test "the most a tick does: the outputs up and both decks' scrubs ended, in that order" {

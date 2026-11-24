@@ -157,7 +157,7 @@ The presets, BEAT and the lock change the step's own state, which is published. 
 effect is a preset's `vinyl` sent to the deck.
 
 Kept on a drive (Colin's OQ3, the disk thread's half in `disk/preferences.zig`):
-- **What is kept:** each deck's brake, start and lock, as `Preferences`.
+- **What is kept:** each deck's brake, start and lock, and the jogs' display mode for the machine (`State.jog_display`, read by the jogs' writes; the jog display plan's JD8), as `Preferences`.
 - **Publishing:** the controls thread publishes the held value in its shared `preferences` at its start, then after each change a hand makes (`State.changed`: a turn that sets a value, a preset, the lock), and wakes the disk thread.
 - **Reading back:** a drive's file, which the disk thread publishes in `Shared.read`, is given to the step on the tick. It is applied only while no hand has changed anything since the start: each deck's brake and start are sent, its lock set, and the knob catches up.
 - **At power-on:** the knob's place sets nothing, and the held value stands until the knob catches it (the coordinator's default, 2026-11-24).
