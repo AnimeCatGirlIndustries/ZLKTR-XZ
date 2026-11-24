@@ -29,6 +29,7 @@ const config = @import("../config.zig");
 const files = @import("../files/root.zig");
 const io = @import("io.zig");
 const whole = @import("whole.zig");
+const jog_display = @import("../links/jog_display.zig");
 
 const Socket = board.usb.Socket;
 const sockets = board.usb.sockets;
@@ -40,10 +41,12 @@ const Codec = core.config_file.Codec(Table);
 /// The file's name in a drive's root.
 pub const file_name = core.config_file.name;
 
-/// What the controller holds of the settings: each deck's three. Plain, no rules: the
-/// controller's step makes them.
+/// What the controller holds of the settings: each deck's three, and the jogs' display, one
+/// for the machine. Plain, no rules: the controller's step makes them.
 pub const Preferences = struct {
     deck: [board.decks]Deck = @splat(.{}),
+    /// What both jogs' displays show (Colin, the jog display plan's JD8; default simple).
+    jog_display: jog_display.Mode = .simple,
 
     pub const Deck = struct {
         brake_ms: u16 = 0,
@@ -59,6 +62,11 @@ pub const Preferences = struct {
             out.set(row.start_ms, i, d.start_ms);
             out.set(row.locked, i, @intFromBool(d.locked));
         }
+        out.set(row.jog_display, null, switch (self.jog_display) {
+            .info => 0,
+            .simple => 1,
+            .artwork => 2,
+        });
         return out;
     }
 
@@ -70,6 +78,12 @@ pub const Preferences = struct {
             .start_ms = @intCast(from.v[row.start_ms][i]),
             .locked = from.v[row.locked][i] != 0,
         };
+        // the table's option by its index, as core stores it; the table takes no other value
+        out.jog_display = switch (from.v[row.jog_display][0]) {
+            0 => .info,
+            1 => .simple,
+            else => .artwork,
+        };
         return out;
     }
 };
@@ -79,6 +93,7 @@ const row = struct {
     const brake_ms = Table.find("vinyl.brake_ms").?;
     const start_ms = Table.find("vinyl.start_ms").?;
     const locked = Table.find("vinyl.locked").?;
+    const jog_display = Table.find("jog.display").?;
 };
 
 comptime {
@@ -90,6 +105,13 @@ comptime {
     }
     for ([_]usize{ row.brake_ms, row.start_ms }) |r| std.debug.assert(Table.rows[r].kind.integer.max <= std.math.maxInt(u16));
     std.debug.assert(Table.rows[row.locked].kind == .boolean);
+    // the jogs' display: one for the machine, its options the mode's, in its order, its default
+    // the field's
+    const options = Table.rows[row.jog_display].kind.choice;
+    std.debug.assert(Table.rows[row.jog_display].scope == .one);
+    std.debug.assert(options.len == std.enums.values(jog_display.Mode).len);
+    for (options, std.enums.values(jog_display.Mode)) |o, m| std.debug.assert(std.mem.eql(u8, o.name, @tagName(m)));
+    std.debug.assert(std.mem.eql(u8, options[Table.rows[row.jog_display].default].name, @tagName((Preferences{}).jog_display)));
 }
 
 /// What came of a job, for the log; a file read is also for the controller.
@@ -543,4 +565,23 @@ test "a file longer than the most core's codec takes is refused as too long" {
     says = &long;
     const op = k.next(1 * sec, usb_1_only, none).?;
     try testing.expectEqual(Ended{ .refused = .{ .socket = .usb_1, .line = 0, .why = .too_long } }, try through(&k, op, 1 * sec, usb_1_only, &hasFile));
+}
+
+test "the jogs' display is one line for the machine, by its option's name; simple, the default, writes nothing; and back" {
+    var p: Preferences = .{};
+    const defaults: Table.Values = .defaults();
+    var out: [256]u8 = undefined;
+    const plain = p.values();
+    try testing.expectEqualStrings("", Codec.write(&plain, &defaults, &out).?);
+    p.jog_display = .artwork;
+    const values = p.values();
+    const text = Codec.write(&values, &defaults, &out).?;
+    try testing.expectEqualStrings("jog.display = artwork\n", text);
+    var back: Table.Values = undefined;
+    try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse(text, .drive, &defaults, &back));
+    try testing.expectEqual(jog_display.Mode.artwork, Preferences.of(&back).jog_display);
+    // info, and a word that is no option, refused by name
+    try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse("jog.display = info\n", .drive, &defaults, &back));
+    try testing.expectEqual(jog_display.Mode.info, Preferences.of(&back).jog_display);
+    try testing.expectEqual(core.config_file.Result{ .refused = .{ .line = 1, .why = .wrong_value } }, Codec.parse("jog.display = big\n", .drive, &defaults, &back));
 }
