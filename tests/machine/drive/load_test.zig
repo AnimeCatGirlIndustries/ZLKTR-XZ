@@ -839,3 +839,83 @@ test "an MP3 on the stick is decoded as it is read: its length is what its tags 
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
+
+/// A picture's bytes that say they are this one: never decoded, only compared.
+const cover = "\xFF\xD8a front cover\xFF\xD9";
+
+/// The tone's WAV with an `id3 ` chunk after its audio: an ID3v2.3 tag of one `APIC` frame,
+/// a front cover, its MIME image/jpeg.
+fn wavWithCover(buf: []u8) []const u8 {
+    const wav = makeWav(buf, 44_100, tone_frames);
+    var n = wav.len;
+    const frame_len: u32 = @intCast(1 + "image/jpeg".len + 1 + 1 + 1 + cover.len);
+    const tag_len: u32 = 10 + 10 + frame_len;
+    @memcpy(buf[n..][0..4], "id3 ");
+    std.mem.writeInt(u32, buf[n + 4 ..][0..4], tag_len, .little);
+    n += 8;
+    @memcpy(buf[n..][0..6], "ID3\x03\x00\x00");
+    const body: u32 = 10 + frame_len;
+    buf[n + 6] = @intCast(body >> 21 & 0x7F);
+    buf[n + 7] = @intCast(body >> 14 & 0x7F);
+    buf[n + 8] = @intCast(body >> 7 & 0x7F);
+    buf[n + 9] = @intCast(body & 0x7F);
+    n += 10;
+    @memcpy(buf[n..][0..4], "APIC");
+    std.mem.writeInt(u32, buf[n + 4 ..][0..4], frame_len, .big);
+    buf[n + 8] = 0;
+    buf[n + 9] = 0;
+    n += 10;
+    buf[n] = 0;
+    @memcpy(buf[n + 1 ..][0.."image/jpeg".len], "image/jpeg");
+    n += 1 + "image/jpeg".len;
+    buf[n] = 0; // the MIME's end
+    buf[n + 1] = 3; // a front cover
+    buf[n + 2] = 0; // an empty description
+    n += 3;
+    @memcpy(buf[n..][0..cover.len], cover);
+    n += cover.len;
+    if (tag_len & 1 == 1) {
+        buf[n] = 0;
+        n += 1;
+    }
+    std.mem.writeInt(u32, buf[4..8], @intCast(n - 8), .little);
+    return buf[0..n];
+}
+
+test "a picture in a chunk after a WAV's audio: found as the file's end arrives, and published as the picture of the lane's load, the cover's bytes as they lie; a WAV with none publishes none for its load" {
+    var running: bench.Running = undefined;
+    try running.begin();
+    defer running.end();
+    const shared = &running.shared;
+    const left = lane.of(.left, 0);
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    try clearRoot("/run/stick/1");
+    try putFile("/run/stick/1/a tone.wav", wavWithCover(&file_bytes));
+
+    try ask(shared, .{ .load = .{ .deck = .left, .request = 40 } });
+    const ready = (try awaitLane(shared, left, .ready, 40)).ready;
+    // the slot of this load, with the cover's bytes once the file's end has arrived
+    const until = os.sys.monotonicNs() + within_ns;
+    var art: deck.disk.lane.Artwork = undefined;
+    while (os.sys.monotonicNs() < until) {
+        if (shared.artwork[left].read(&art) != null and art.len != 0) break;
+        far.sleepMs(5);
+    }
+    try testing.expectEqual(@as(?deck.arena.Loaded, ready.loaded), art.of);
+    try testing.expectEqualStrings(cover, art.jpeg());
+
+    // the same tone with no chunk after it: the slot of its load says none
+    try takeFile("/run/stick/1/a tone.wav");
+    try putFile("/run/stick/1/a tone.wav", makeWav(&file_bytes, 44_100, tone_frames));
+    try ask(shared, .{ .load = .{ .deck = .left, .request = 41 } });
+    const plain = (try awaitLane(shared, left, .ready, 41)).ready;
+    try testing.expect(shared.artwork[left].read(&art) != null);
+    try testing.expectEqual(@as(?deck.arena.Loaded, plain.loaded), art.of);
+    try testing.expectEqual(@as(u16, 0), art.len);
+
+    try takeFile("/run/stick/1/a tone.wav");
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+}

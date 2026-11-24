@@ -8,6 +8,7 @@
 //!   aiff  a FORM/AIFF or AIFF-C file, uncompressed
 //!   flac  a FLAC file: its header, and a frame decoded
 //!   mp3   an MP3 file (MPEG Layer III): its header, and its frames decoded by the vendored minimp3
+//!   picture  a JPEG embedded in any of them, found as the file is read
 const std = @import("std");
 const core = @import("zlktr_core");
 
@@ -16,6 +17,7 @@ pub const wav = @import("wav.zig");
 pub const aiff = @import("aiff.zig");
 pub const flac = @import("flac.zig");
 pub const mp3 = @import("mp3.zig");
+pub const picture = @import("picture.zig");
 
 /// What a file's header says: its samples as they lie (a WAV's, an AIFF's), where a run of
 /// frames is found by arithmetic; or a FLAC's or an MP3's, which are decoded in order.
@@ -123,4 +125,5 @@ test {
     _ = aiff;
     _ = flac;
     _ = mp3;
+    _ = picture;
 }

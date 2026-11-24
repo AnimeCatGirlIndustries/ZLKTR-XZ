@@ -162,6 +162,8 @@ const Load = struct {
     clipped: u32 = 0,
     /// A peer's directory open while it is listed.
     listing: ?files.File = null,
+    /// The picture embedded in the file, while it is still looked for.
+    find: ?codec.picture.Find = null,
 };
 
 arena: *Arena,
@@ -173,6 +175,10 @@ drives: *const [sockets]volume.Drive,
 said: *[lanes]rt.Published(Said),
 overviews: *[lanes]rt.Published(waveform.Overview),
 details: *[lanes]rt.Published(detail.Detail),
+/// Each lane's picture, found in its file: published at its ready, and again when found later.
+artworks: *[lanes]rt.Published(lane_module.Artwork),
+/// The load in hand's picture as it is found: copied here, published at its ready.
+art: lane_module.Artwork = .{},
 /// The load region, mapped by the program: a window of a file's bytes, one load at a time.
 region: []u8,
 lane: [lanes]Lane = @splat(.{}),
@@ -202,8 +208,8 @@ block: codec.flac.Block = undefined,
 mp3: codec.mp3.Decoder = .{},
 
 /// Make the loader's value, in place. Every lane says it is empty.
-pub fn init(self: *Loader, arena: *Arena, all: *io.Files, mounter: *Mounter, drives: *const [sockets]volume.Drive, said: *[lanes]rt.Published(Said), overviews: *[lanes]rt.Published(waveform.Overview), details: *[lanes]rt.Published(detail.Detail), region: []u8) void {
-    self.* = .{ .arena = arena, .all = all, .mounter = mounter, .drives = drives, .said = said, .overviews = overviews, .details = details, .region = region };
+pub fn init(self: *Loader, arena: *Arena, all: *io.Files, mounter: *Mounter, drives: *const [sockets]volume.Drive, said: *[lanes]rt.Published(Said), overviews: *[lanes]rt.Published(waveform.Overview), details: *[lanes]rt.Published(detail.Detail), artworks: *[lanes]rt.Published(lane_module.Artwork), region: []u8) void {
+    self.* = .{ .arena = arena, .all = all, .mounter = mounter, .drives = drives, .said = said, .overviews = overviews, .details = details, .artworks = artworks, .region = region };
     for (0..lanes) |l| {
         self.say(@intCast(l), .empty);
         self.overviews[l].publish(&self.lane[l].overview.view);
@@ -425,6 +431,7 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
                     load.file = null;
                 }
                 if (load.info == null) self.parse(l);
+                if (self.active != null and self.active.?.info != null) self.look(l);
             },
             .failed => |fault| self.readFailed(l, fault),
             .opened, .wrote, .ok => self.readFailed(l, .refused),
@@ -463,24 +470,55 @@ fn readFailed(self: *Loader, l: u8, why: files.op.Fault) void {
     load.file = null;
 }
 
+/// The picture embedded in the file looked for in what has arrived: found, copied into the
+/// load's slot; a chunk after the audio waited for until its bytes arrive, or the file ends.
+fn look(self: *Loader, l: u8) void {
+    const load = &self.active.?;
+    const find = if (load.find) |*f| f else return;
+    const source: Arrived = .{ .bytes = self.region[0..@intCast(load.arrived - load.base)], .base = load.base, .file_bytes = load.file_bytes, .read_end = load.read_end };
+    switch (find.step(source, load.file_bytes, &self.art.bytes)) {
+        .jpeg => |n| {
+            self.art.len = @intCast(n);
+            load.find = null;
+            // ready already: what is found late is published now
+            if (self.lane[l].state == .ready) self.showArt(l);
+        },
+        .none => load.find = null,
+        // no more will arrive: what was not held is not there
+        .wait => if (load.read_end) {
+            load.find = null;
+        },
+    }
+}
+
+/// The lane's picture published, as far as it is found: none until one is.
+fn showArt(self: *Loader, l: u8) void {
+    self.art.of = self.lane[l].loaded;
+    self.artworks[l].publish(&self.art);
+}
+
 /// What has arrived of the file, for its header's parser: a read past what has arrived
 /// fails, to be tried again when more has, until no more will.
 const Arrived = struct {
     bytes: []const u8,
+    /// The file's offset `bytes` starts at: what is before it has been let go.
+    base: u64 = 0,
     file_bytes: u64,
     read_end: bool,
 
     pub fn readAt(self: Arrived, offset: u64, buffer: []u8) error{ReadFailed}!usize {
         if (offset >= self.file_bytes) return 0;
         const want: usize = @intCast(@min(buffer.len, self.file_bytes - offset));
-        if (offset + want > self.bytes.len) {
+        if (offset < self.base) return error.ReadFailed;
+        const at: usize = @intCast(offset - self.base);
+        if (at + want > self.bytes.len) {
             if (!self.read_end) return error.ReadFailed;
-            if (offset >= self.bytes.len) return 0;
-            const have: usize = @intCast(self.bytes.len - offset);
-            @memcpy(buffer[0..have], self.bytes[@intCast(offset)..][0..have]);
+            if (at >= self.bytes.len) return 0;
+            const have = self.bytes.len - at;
+            @memcpy(buffer[0..have], self.bytes[at..][0..have]);
             return have;
         }
-        @memcpy(buffer[0..want], self.bytes[@intCast(offset)..][0..want]);
+        @memcpy(buffer[0..want], self.bytes[at..][0..want]);
         return want;
     }
 };
@@ -519,6 +557,8 @@ fn parse(self: *Loader, l: u8) void {
     }
     load.info = info;
     load.next_page = 0;
+    load.find = .of(info);
+    self.art.len = 0;
     load.clipped = 0;
     load.stalled = false;
     load.cursor = switch (info) {
@@ -744,6 +784,7 @@ fn makePages(self: *Loader) void {
         if (lane.state == .filling and load.next_page >= @min(lane.pages, config.load.ready_pages)) {
             lane.state = .ready;
             self.say(l, .{ .ready = self.track(lane) });
+            self.showArt(l);
             log.info("lane {d}: ready {d} ms after it was asked, {d} of the file's bytes read", .{ l, (os.sys.monotonicNs() - lane.asked_ns) / std.time.ns_per_ms, load.arrived });
         }
         if (load.next_page == lane.pages) {
