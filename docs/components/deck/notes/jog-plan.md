@@ -127,7 +127,7 @@ software's start and a track loaded, on the jog links: the next trip's stock cap
 | J3 | The step: the jog mode, SHIFT and its cool-down, the meanings, brake and start; the thread sending `jog` and `vinyl` | pure tests; a far case turning a jog at the far end and a `jog` on the deck's ring | the deck thread's `engine.Command` cases |
 | J4 | The deck's half | its own | the deck thread's session |
 | J5 | At the unit: the counts a turn measured; scratch, spins, slow moves, nudge, CDJ, scrub, brake and start heard and tuned | Colin's ear | J3, J4; a trip |
-| J6 | The jog display: the status record's fields written by name | far cases; the jog's screen at the unit | JQ3; the stock capture for the length and the dial |
+| J6 | The jog display: the status record's fields written by name. Planned in [jog-display-plan.md](jog-display-plan.md), which found the length and the tempo in xzii's captures | far cases; the jog's screen at the unit | JQ3: answered, "Yes, labelled as copied" (that plan's JDQ1) |
 
 ## Asked of Colin
 
@@ -135,4 +135,4 @@ software's start and a track loaded, on the jog links: the next trip's stock cap
 |---|---|---|
 | JQ1 | The counts a turn, measured | at the next sitting: one slow whole turn each jog, a mark on the platter |
 | JQ2 | What resets the CDJ bend | TEMPO RESET, and a touch in VINYL mode |
-| JQ3 | Whether the jog display's frames may carry bytes copied from what the stock software sent where they are not understood | with the idle frames, as one question |
+| JQ3 | Whether the jog display's frames may carry bytes copied from what the stock software sent where they are not understood | **Answered, Colin, 2026-11-24, to the coordinator, with the idle frames as one question: "Yes, labelled as copied"** |
