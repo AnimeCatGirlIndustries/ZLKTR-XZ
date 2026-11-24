@@ -12,41 +12,32 @@ const touch = deck.links.touch;
 const Step = @This();
 
 /// The touch controller's input device, open and never waiting.
-fd: i32,
-decoder: touch.Decoder = .{},
+device: deck.links.TouchDevice = .{},
 
-/// Find the touch controller's input device by its name, and open it.
+/// Find the touch controller's input device, and open it.
 pub fn open() !Step {
-    for (0..16) |n| {
-        var path_buf: [64]u8 = undefined;
-        var name_buf: [64]u8 = undefined;
-        const name_path = try std.fmt.bufPrintSentinel(&path_buf, "/sys/class/input/event{d}/device/name", .{n}, 0);
-        const name = switch (os.sys.readFile(name_path, &name_buf)) {
-            .whole => |text| text,
-            .too_long, .err => continue,
-        };
-        if (!std.mem.eql(u8, std.mem.trimEnd(u8, name, "\n"), deck.config.touch.name)) continue;
-        const node = try std.fmt.bufPrintSentinel(&path_buf, "/dev/input/event{d}", .{n}, 0);
-        return .{ .fd = os.sys.open(node, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) orelse return error.TestUnexpectedResult };
-    }
-    return error.TestUnexpectedResult;
+    var step: Step = .{};
+    if (!step.device.open()) return error.TestUnexpectedResult;
+    return step;
 }
 
 pub fn close(self: *Step) void {
-    os.sys.close(self.fd);
+    self.device.close();
 }
 
-fn next(self: *Step) !touch.Report {
+/// Returns when the device has said `want`.
+fn awaitReport(self: *Step, want: std.meta.Tag(touch.Report)) !void {
     // the runner may be busy with another machine's worth of work: this is how long a case
     // stands still for it, not a time anything is measured by
     const until = os.sys.monotonicNs() + 20 * std.time.ns_per_s;
     while (os.sys.monotonicNs() < until) {
-        var events: [16]touch.Event = undefined;
-        switch (os.sys.read(self.fd, std.mem.sliceAsBytes(&events))) {
-            .bytes => |got| for (events[0 .. got.len / @sizeOf(touch.Event)]) |e| {
-                if (self.decoder.feed(e)) |report| return report;
+        var out: [deck.links.TouchDevice.events_a_read]touch.Report = undefined;
+        switch (self.device.read(&out)) {
+            .reports => |reports| for (reports) |r| {
+                if (r == want) return;
             },
-            .err => far.sleepMs(1),
+            .nothing => far.sleepMs(1),
+            .gone => return error.TestUnexpectedResult,
         }
     }
     return error.TheRunnerDidNotCatchUp;
@@ -56,7 +47,7 @@ fn next(self: *Step) !touch.Report {
 /// seen, then its release.
 pub fn caughtUp(self: *Step) !void {
     far.touch(2000, 2000, 300);
-    while ((try self.next()) != .held) {}
+    try self.awaitReport(.held);
     far.touchUp();
-    while ((try self.next()) != .lifted) {}
+    try self.awaitReport(.lifted);
 }

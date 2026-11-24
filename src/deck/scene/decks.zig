@@ -170,7 +170,8 @@ pub const worst = struct {
     pub const glyphs = board.decks * (text_w / face.advance + @max(playing.len, paused.len) + tempo_chars);
 };
 
-pub const List = draw.List(.{ .commands = worst.commands, .glyphs = worst.glyphs });
+/// The screen's list, which holds this view and the overlays over it.
+const List = @import("screen.zig").List;
 
 /// The frame for these decks, written into `list` from nothing.
 pub fn build(list: *List, decks: *const [board.decks]Deck) void {

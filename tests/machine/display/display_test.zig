@@ -35,7 +35,7 @@ test "the scene's frames are drawn and shown: the first with the mode set, each 
     var display = try Display.open(&scene.face.face, scene.face.page, &scene.palette.built_in);
     defer display.close();
 
-    var list: scene.decks.List = .empty;
+    var list: scene.screen.List = .empty;
     // the left deck holds a track and plays it a little fast; the right holds nothing
     scene.decks.build(&list, &.{ .{ .name = "A TRACK.WAV", .playing = true, .tempo_ppm = 12_300 }, .{} });
     try display.show(&list, &.{});

@@ -60,6 +60,16 @@ pub const screen = struct {
     pub const menu_tab = 40;
     pub const menu_row = 24;
     pub const menu_pad = 8;
+
+    /// A choice: how dark the overlay is drawn while locked, but for the lock's toggle: the
+    /// background's ink over it at this cover of 255.
+    pub const overlay_dark = 176;
+
+    /// A choice: the screen's one blink, on for this many of the panel's refreshes and off
+    /// for as many: a quarter second each way at 60 a second. Counted in refreshes, so every
+    /// edge falls on one and everything that blinks does so together (Colin, 2026-11-24:
+    /// "blinking is never synced. Synced blinking to the panel").
+    pub const blink_frames = 15;
 };
 
 /// The display's card, as the program asks the kernel for it.
