@@ -61,8 +61,10 @@ MALFORMED = [
 ]
 
 with open(sys.argv[1], "w") as f:
-    f.write("# mDNS messages written by python-zeroconf 0.136.0 (tools/mdns_vectors.py), apart from\n")
-    f.write("# the Zig code. A name starting `malformed` is refused.\n")
+    f.write("# mDNS messages written by python-zeroconf 0.136.0, apart from the Zig code. Made again by\n")
+    f.write("#     uv run tools/mdns_vectors.py src/deck/net/testdata/mdns.txt\n")
+    f.write("# and kept in the tree: a few lines of text from a pinned reference, documentation addresses\n")
+    f.write("# only, so the build and the tests stay offline. A name starting `malformed` is refused.\n")
     f.write("# name hex\n")
     for name, data in CASES + MALFORMED:
         f.write(f"{name} {data.hex()}\n")

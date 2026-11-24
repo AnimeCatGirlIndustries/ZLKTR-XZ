@@ -8,6 +8,8 @@ const rt = @import("zlktr_core").rt;
 pub const Request = union(enum) {
     /// Show a pairing code, a new one in place of any shown.
     pair,
+    /// End the code shown, if one is (CANCEL: Colin, 2026-11-24).
+    cancel,
 };
 
 comptime {

@@ -598,6 +598,10 @@ pub const net = struct {
     /// A choice: connections waiting to be accepted.
     pub const backlog = 4;
 
+    /// A choice: how long the stop waits for what is in flight on its sockets to end, once
+    /// each is shut down. A shutdown ends a queued accept or receive at once.
+    pub const stop_within_ms = 500;
+
     /// A choice: the thread's stack. Core's machine answers on it, pairing's arithmetic
     /// included, and a heard mDNS datagram is decoded on it, sixteen records held by value
     /// (about 10 KiB, twice over as it is returned): 64 KiB was overrun with both.

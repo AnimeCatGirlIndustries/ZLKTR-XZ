@@ -1,5 +1,7 @@
-# mDNS messages written by python-zeroconf 0.136.0 (tools/mdns_vectors.py), apart from
-# the Zig code. A name starting `malformed` is refused.
+# mDNS messages written by python-zeroconf 0.136.0, apart from the Zig code. Made again by
+#     uv run tools/mdns_vectors.py src/deck/net/testdata/mdns.txt
+# and kept in the tree: a few lines of text from a pinned reference, documentation addresses
+# only, so the build and the tests stay offline. A name starting `malformed` is refused.
 # name hex
 query-ptr 000000000001000000000000065f7a6c6b7472045f746370056c6f63616c00000c0001
 desktop-answer 000084000000000400000000065f7a6c6b7472045f746370056c6f63616c00000c00010000119400090653747564696fc00cc029002180010000007800130000000016080a73747564696f2d6d6163c018c0290010800100001194002e147569643d666564636261393837363534333231300c6b696e643d6465736b746f700b6e616d653d53747564696fc04400018001000000780004c0000214
