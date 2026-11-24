@@ -148,14 +148,19 @@ for this. It's going to need to handle a number of formats which ultimately end 
 24bit, but the intermediary buffer can be an mp3, wav, etc. The lifetime for this is
 strict, it's not in the hot path, and only isolated to one thread, if we allocate space
 needed for the file and then whatever scratch is need to process to the target format."
-And, of the options put to him the same evening: a region of 256 MiB reserved at the
-program's start, one file at a time, a file bigger than it refused by name; a track
-converted whole into the arena from its start, one longer than its lane's share refused;
-WAV, AIFF, FLAC and MP3 now, MP3 by a small public-domain C decoder vendored in.
+And, of the options put to him the same evening: one file at a time; a track converted
+whole into the arena from its start, one longer than its lane's share refused ("Whole
+track in cache for now"; streaming the arena is decided later from the unit's
+measurements); WAV, AIFF, FLAC and MP3 now, MP3 by a small public-domain C decoder
+vendored in. The file's bytes are not held whole but stream through a window read ahead
+of the decoder, for every format, so no file is refused for its size: "I would rather a
+window if that's feasible. We can then expand total memory. I have a feeling our numbers
+will tell use we can largely stream." (He had first chosen a whole-file region of
+256 MiB.)
 
 | | |
 |---|---|
-| Where it is done | the loader's stage on the disk thread (the files session's): the file read whole into the region, decoded, resampled to 44,100 Hz by the sinc engine's resampler run straight through, and stored into the arena's pages |
+| Where it is done | the loader's stage on the disk thread (the files session's): the file's bytes read through a window ahead of the decoder, decoded, resampled to 44,100 Hz by the sinc engine's resampler run straight through, and stored into the arena's pages |
 | The arena's part | its door alone: `take`, `bytes`, `publish`, and `sample.store`, which takes 44,100 Hz frames at 24-bit scale. The arena knows no file, rate or format |
 | What goes | `arena/convert.zig` (`needs`, `make`) and the seam "which of a file's frames a page needs", in the change that replaces their callers |
 
