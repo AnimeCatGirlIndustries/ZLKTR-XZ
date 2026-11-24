@@ -77,6 +77,8 @@ What "fast enough" is. A lane is one stereo stream at 44,100 Hz in the arena.
 | A read alone | never stalled; the worst cold read under 36 ms | measured (`:247`) |
 | A read behind a write | waits out the stick's stall: 1 to 6 s every few dozen writes; worst 2.14 s behind a commit, 5.9 s after a large write | measured (xzii `config.zig`, `write_ahead_ms`; the database plan) |
 | The same stick under the stock kernel | 9.3 MB a second, a cold copy of 64 MiB | measured, preliminary (xzii `stock-software.md:319-322`) |
+| A track loaded through our loader, on the unit | 9,581 kB a second: a 180 s 16-bit WAV (31.75 MB) whole in 3.3 s, 54 s of audio a second; ready in 77 ms. The page cache dropped first; the stick a 62.9 GB one, in the hub's port 2 | measured, one run, one stick: `measure load` on the unit, our kernel (xzii-services, 2026-11-23) |
+| What a loaded track holds in memory, on the unit | the process 48,860 kB with that track's 1,938 pages (46.5 MB) resident; the machine's available memory 934,632 kB before, 869,256 kB after | the same run |
 | A stick plugged in, to its partition readable | 2.5 s; left in at the start, 3.6 s after the kernel's | measured (`:289`; `stick-plan.md:86`) |
 | What reading a stick costs the audio core | the USB controller's interrupt is on core 0 beside the sound path's: with a stick read, the audio wake's worst was 767 to 945 us as shipped, about 250 us once the supervisor moves the sound interrupt to core 3, which it does | measured (xz-linux `xz/docs/audio/spec/README.md:175-197,268-279`, the second agent) |
 | The kernel's read-ahead for a stick | 128 KiB, nothing of ours changing it; no I/O scheduler is built | read (xz-linux `pagemap.h`, the fragments) |
@@ -99,7 +101,7 @@ To measure, each by the program of step T3 unless it says otherwise:
 
 | | Value | Decides |
 |---|---|---|
-| V1 | A stick's read rate through the file system, in order and jumping, at 24 KiB, 64 KiB and 120 KiB a read, buffered and direct; several sticks | the read's size; whether reads stay buffered (the page cache holds a second copy of everything read: xzii's gap) |
+| V1 | A stick's read rate through the file system, in order and jumping, at 24 KiB, 64 KiB and 120 KiB a read, buffered and direct; several sticks. **First reading, 2026-11-23**: through the loader as built (buffered, 16 KiB a page of a 16-bit file, one read in flight), 9,581 kB a second from one stick, in order (the numbers above); the rest not measured | the read's size; whether reads stay buffered (the page cache holds a second copy of everything read: xzii's gap) |
 | V2 | The time from a request queued to its result, a read alone and beside another source's reads | the deadline of a read |
 | V3 | A FLAC page's fill on the unit: its reads and its decoding, in order and at a jump | whether a search may be several reads; the turn's bound |
 | V4 | A page converted from 48,000 and 96,000 Hz, on the unit | the same; with the arena session, whose `convert` it is |
