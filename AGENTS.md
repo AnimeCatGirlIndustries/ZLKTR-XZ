@@ -21,7 +21,7 @@ decisions and the work streams are in [docs/takeover/inventory.md](docs/takeover
 ```sh
 zig build fmt
 zig build                              # everything and every suite compiled, for Linux here and for the deck
-zig build test                         # the pure and system suites, in a Linux container (needs Docker); seconds
+zig build test                         # the pure and system suites, in a Linux container, and the decoders against the reference encoders' files (needs Docker and, the first time, the network); seconds
 XZII_HOLDER='<your session>' zig build test-deck   # on the emulator's machine: the areas the change touches (below)
 ```
 
@@ -109,6 +109,7 @@ narrowed to its area and its case.
 | `zbuild/stick.zig`, `tools/stick_image.zig` | `drive` |
 | `tests/system/<area>/`, `tests/machine/<area>/` | that area (`tests/machine/far/` is `far`, `tests/machine/drive/` is `drive`, `tests/machine/measure/` and `tests/machine/deck/` are `deck`, `tests/machine/display/` is `display`) |
 | `tools/emu_test.zig`, `tools/initramfs.zig`, `tests/emulator/`, `zbuild/`, `build.zig`, `kernel.lock` | all |
+| `tests/encoded/`, `tools/tones.zig`, `tools/tone_wav.zig` | none on the emulator: the decoders against the reference encoders' files, run by `zig build test` alone (`codec-encoded`, zbuild/encoded.zig) |
 
 `kernel.lock` moves only to a key the kernel's session has handed over by its own message
 for that key (what it holds, what ran on it, what is unproven): a key can be in the store

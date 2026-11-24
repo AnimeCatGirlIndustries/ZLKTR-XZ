@@ -265,8 +265,13 @@ known nothing is moved. Pages are made in order from the track's start, each as 
 bytes it needs have arrived, as many a turn as `config.load.turn_budget_us` allows, and the
 thread turns again at once while a page could be made (it does not wait on its tick).
 
-A page is made in one pass: its source frames (`convert.needs`, `wav.Info.bytesOf`) unpacked
-from the window (`wav.unpack`); made into the page the arena gave (`convert.make`, the page
+A page is made in one pass: its source frames (`convert.needs`) had: for a WAV or an AIFF
+unpacked from the window where they lie (`pcm.Info.bytesOf`, `pcm.unpack`); for a FLAC
+decoded in order from the window into a ring of frames (a page's and one FLAC frame more),
+what is before the page's first let go, each frame decoded from the byte the last ended at
+(a frame not wholly arrived waits for more of the file; one that does not decode, or is not
+where the last ended, leaves the lane `gone`), and the window keeping the bytes from the
+next frame to decode; made into the page the arena gave (`convert.make`, the page
 stored, or converted from another rate with the sinc engine's resampler); its frames read
 back (`sample.load`); the page published; then its part of the overview and the detail rows
 taken (`Builder.page`), the overview published when more columns are finished from the
@@ -313,8 +318,9 @@ measuring program times it (`measure BLOCKS`, a page from 48,000 Hz).
 ### The loader's pure pieces
 
 `src/deck/codec/`: the containers the loader takes, chosen by a file's first four bytes
-(`codec.parse`: `RIFF` a WAV, `FORM` an AIFF, anything else `unknown_format`), each giving
-`pcm.Info`: where the audio is, its frames, its rate, its depth and its byte order. Every
+(`codec.parse`: `RIFF` a WAV, `FORM` an AIFF, `fLaC` a FLAC, anything else
+`unknown_format`), each giving a `Header`: for a WAV or an AIFF `pcm.Info` (where the audio
+is, its frames, its rate, its depth and its byte order), for a FLAC `flac.Info`. Every
 fault is a refusal of zlktr-core's set (`codec.refusal`). Which rates load is the loader's
 to say (`convert.takes`), not the header's.
 
@@ -325,6 +331,12 @@ to say (`convert.takes`), not the header's.
   `unsupported_rate`), the sound chunk's offset passed over, the frames no more than the
   sound chunk holds; integer PCM, stereo, 16 or 24 bits, big endian, or AIFF-C `NONE` and
   `twos` (big endian) and `sowt` (little endian); any other compression refused.
+- `flac.zig`: carried over from xzii's decoder, its frame decoding as it was (a frame's
+  header and its check, constant, verbatim, fixed and coefficient subframes, Rice-coded
+  residuals, wasted bits, the three ways of writing two channels together, the frame's
+  check); its header gives the file's rate, depth, frames and block sizes, stereo 16 or 24
+  bits, frames of at most 16,384 samples (`unsupported_block` past it), and a file that does
+  not say its length is `incomplete`.
 - `pcm.zig`: the frames out of the bytes (`unpack`: `[2]i32` at 24-bit scale, a 16-bit
   sample times 256, in the file's byte order, silence for a frame the bytes do not hold),
   which is the form the arena takes.
@@ -436,7 +448,23 @@ lane says `gone` and what was resident still reads, the drive itself still prese
 file bigger than the load window (32 s, 5.6 MB) is read through it: every page's first and
 last frame is the file's at its place. An AIFF made in the test (16 bits, big endian) is
 loaded as a WAV is: its name, its length, and every page's first and last frame the file's;
-broken on purpose (its samples read as little endian), the case failed. Broken on purpose on the stage (one try a read; the
+broken on purpose (its samples read as little endian), the case failed. A FLAC written by
+the test (verbatim frames of 4,000 samples, so a page lies across two of the file's frames,
+with real checks), 32 s and bigger than the load window, is decoded as it is read: every
+page's first and last frame the file's. Broken on purpose (the ring's copy out a frame
+late; one frame too many let go before each page), the case failed: the second stopped the
+load, the frame "not where the last ended".
+
+`codec-encoded` (`tests/encoded/main.zig`, zbuild/encoded.zig), run by `zig build test` in
+the tests' container: each named tone (`tools/tones.zig`: two sines at 44,100 Hz and 16
+bits; noise at 96,000 Hz and 24 bits; one sine on both channels with its low four bits zero
+at 48,000 Hz) written as a WAV by a tool of ours and encoded by the pinned reference FLAC
+encoder (1.4.3) at `-0`, `-5` and `-8`, decoded from its first frame to its last, every
+sample of both channels the tone's own, recomputed from the catalog. Broken on purpose
+(the middle-and-difference form put back a sample off), it failed at the first file and
+sample that differed. `codec/flac.zig`'s own tests: the header at each depth with a block
+before it passed over; each thing not taken by name; a frame's header checked against
+itself, a byte changed failing its check and one cut short asking for more. Broken on purpose on the stage (one try a read; the
 window's start set a frame off), each case failed.
 
 Machine, `tests/machine/drive/play_test.zig`: the disk thread and a deck's thread joined as
@@ -508,7 +536,8 @@ closed, and with it closed the mount point is unmounted.
 
 | Gap |
 |---|
-| A WAV or an AIFF loads, and only as the first file of a drive's root that the loader takes: FLAC and MP3 are next (Colin: "All four now"); no browser's choice, no points, no grid |
+| A WAV, an AIFF or a FLAC loads, and only as the first file of a drive's root that the loader takes: MP3 is next (Colin: "All four now"); no browser's choice, no points, no grid |
+| A FLAC is decoded on the emulator only as written by the test's own writer (verbatim frames); the reference encoder's output is decoded on the host by `codec-encoded`, never on the 32-bit machine, and the decoding's cost on the unit is not measured |
 | A track is made whole from its start, whatever the playhead: a jump far into a track still loading plays silence until the pages there are made. A track longer than its lane's share (about 17 minutes) is refused (Colin, 2026-11-23: "Whole track in cache for now"; streaming the arena is decided later from the unit's measurements) |
 | A header with more before its audio than the load window holds (a large picture in its metadata) is refused `incomplete` |
 | A deck's playhead is followed only once the program sets `Shared.report`; the machine case publishes the report itself |

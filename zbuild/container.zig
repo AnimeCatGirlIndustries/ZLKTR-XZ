@@ -33,3 +33,25 @@ pub fn run(b: *std.Build, target: std.Build.ResolvedTarget, tests: []const *std.
     container.expectExitCode(0);
     return container;
 }
+
+/// One program built for the host's processor run in the container on a directory it is
+/// given, which must lie inside the checkout (the build's own cache does): its path is the
+/// same inside as outside.
+pub fn runProgram(b: *std.Build, target: std.Build.ResolvedTarget, program: *std.Build.Step.Compile, dir: std.Build.LazyPath) *std.Build.Step.Run {
+    const platform = switch (target.result.cpu.arch) {
+        .aarch64 => "linux/arm64",
+        .x86_64 => "linux/amd64",
+        else => @panic("the test container is built for arm64 and amd64"),
+    };
+    const checkout = std.mem.trimEnd(u8, b.run(&.{ "git", "-C", b.root.root_dir.path orelse ".", "rev-parse", "--path-format=absolute", "--show-toplevel" }), "\n");
+    const container = b.addSystemCommand(&.{
+        "docker",                                     "run",       "--rm",
+        "--platform",                                 platform,    "--volume",
+        b.fmt("{s}:{s}:ro", .{ checkout, checkout }), "--workdir", checkout,
+        image,                                        "timeout",   b.fmt("{d}", .{limit_seconds}),
+    });
+    container.addArtifactArg(program);
+    container.addDirectoryArg(dir);
+    container.expectExitCode(0);
+    return container;
+}
