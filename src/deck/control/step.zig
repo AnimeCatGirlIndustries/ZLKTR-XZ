@@ -142,10 +142,13 @@ pub fn step(state: *State, input: Input) Effects {
                 restate(surface, &effects, deck, change.t_ns / std.time.ns_per_ms, change.level);
             },
             // SHIFT: held, or let go into its cool-down. A scrub it leaves ends at the tick
-            // after the cool-down, or at the platter's next movement.
+            // after the cool-down, or at the platter's next movement. Held, the knob sets the
+            // start, which it has to catch up with.
             .shift => |deck| {
                 const surface = &state.surface[@backingInt(deck)];
-                surface.shift = surface.shiftTo(change.value != 0, change.t_ns / std.time.ns_per_ms);
+                const now_ms = change.t_ns / std.time.ns_per_ms;
+                surface.shift = surface.shiftTo(change.value != 0, now_ms);
+                following(surface, now_ms);
             },
             // JOG MODE pressed toggles the mode; a hand on the top then means the other. The
             // mode means nothing to a jog nobody holds.
@@ -164,24 +167,30 @@ pub fn step(state: *State, input: Input) Effects {
                 if (!change.level and change.value != 0) effects.add(.{ .deck = .{ .deck = deck, .command = .unbend } });
             },
             // VINYL SPEED ADJUST sets the brake; with SHIFT held, or in its cool-down, the
-            // start. The knob is where it stands, so moved under SHIFT the start takes its
-            // place, and the brake takes the knob's place at its next move without. A turn
-            // shows the overlay, locked or not, so a hand on a locked knob sees why nothing
-            // moves (the jog plan's JQ4, proposed); the link's first reply is not a turn.
-            // Locked, the knob sets nothing and sends nothing.
+            // start. The knob is where it stands, so once what it sets has changed under it
+            // (SHIFT, an unlock, a preset) it moves nothing until it reaches that value, then
+            // follows it (Colin: "cool down, and then catch up"). A turn shows the overlay,
+            // locked or not ("yes still display, just dark"); the link's first reply is not a
+            // turn. Locked, the knob sets nothing and sends nothing.
             .vinyl_speed => |deck| {
                 const surface = &state.surface[@backingInt(deck)];
                 const b = &surface.brakes;
                 if (!change.level) b.overlay = b.overlay.adjust(change.t_ns);
+                following(surface, change.t_ns / std.time.ns_per_ms);
+                const was = b.knob_ms;
+                const at = brakes.vinylMs(change.value);
+                b.knob_ms = at;
                 if (!b.locked) {
-                    const ms = brakes.vinylMs(change.value);
-                    var vinyl = b.vinyl;
-                    switch (surface.knob(change.t_ns / std.time.ns_per_ms)) {
-                        .brake => vinyl.brake_ms = ms,
-                        .start => vinyl.start_ms = ms,
+                    if (!b.caught) b.caught = b.reaches(b.sets, was, at);
+                    if (b.caught) {
+                        var vinyl = b.vinyl;
+                        switch (b.sets) {
+                            .brake => vinyl.brake_ms = at,
+                            .start => vinyl.start_ms = at,
+                        }
+                        if (change.level or !std.meta.eql(vinyl, b.vinyl)) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .vinyl = vinyl } } });
+                        b.vinyl = vinyl;
                     }
-                    if (change.level or !std.meta.eql(vinyl, b.vinyl)) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .vinyl = vinyl } } });
-                    b.vinyl = vinyl;
                 }
             },
         },
@@ -217,34 +226,52 @@ pub fn step(state: *State, input: Input) Effects {
             }
             // A scrub whose SHIFT has cooled down ends with the jog still: the record held
             // again if the top is touched, else nobody on it.
+            // And a knob whose SHIFT has cooled down sets the brake again, which it catches up
+            // with.
             for (&state.surface, std.enums.values(board.Deck)) |*surface, deck| {
+                following(surface, decks.since_start_ms);
                 const sent = surface.sent orelse continue;
                 if (sent.as == .scrub) restate(surface, &effects, deck, decks.since_start_ms, false);
             }
         },
-        // A finger on a deck's overlay while it is whole keeps it up; put down on a target,
-        // it is that target's action. While locked the lock's toggle is the only target;
-        // SYNC is refused until a deck has a beat grid. Anywhere else, or while the panel
-        // grows or shrinks, a touch is nothing to the overlay.
+        // A finger on a deck's block on its flank opens its overlay or keeps it up, at any
+        // time, locked or not. On the overlay while it is whole it keeps it up, and put down
+        // on a target it is that target's action: a preset sets brake and start and is
+        // sent, and the knob catches up with it; the lock toggles, and unlocked the knob
+        // catches up. While locked the lock is the only target; BEAT and the fractions are
+        // refused until a deck has a beat grid. Anywhere else, or while the panel grows or
+        // shrinks, a touch is nothing to the overlay.
         .touch => |t| {
             const down = t.at != null and !state.touching;
             state.touching = t.at != null;
             const at = t.at orelse return effects;
             for (&state.surface, std.enums.values(board.Deck)) |*surface, deck| {
                 const b = &surface.brakes;
+                if (targets.opener(deck).holds(at.x, at.y)) {
+                    b.overlay = b.overlay.adjust(t.t_ns);
+                    continue;
+                }
                 if (!b.overlay.whole(t.t_ns) or !targets.panel(deck).holds(at.x, at.y)) continue;
                 b.overlay = b.overlay.adjust(t.t_ns);
                 if (!down) continue;
                 const part = targets.hit(deck, at.x, at.y) orelse continue;
-                switch (part) {
-                    .lock => b.locked = !b.locked,
-                    .time => if (!b.locked) {
-                        b.mode = .time;
+                if (b.locked and part != .lock) continue;
+                const preset: brakes.Preset = switch (part) {
+                    .lock => {
+                        b.locked = !b.locked;
+                        if (!b.locked) uncatch(b);
+                        continue;
                     },
-                    .sync => {},
+                    .immediate => .immediate,
+                    .turntable => .turntable,
+                    .power => .power,
+                    .beat, .eighth, .quarter, .half, .one => continue,
                     // the knob's rows: a touch does nothing to them, and `hit` gives neither
-                    .brake, .start => {},
-                }
+                    .brake, .start => continue,
+                };
+                b.vinyl = preset.vinyl();
+                effects.add(.{ .deck = .{ .deck = deck, .command = .{ .vinyl = b.vinyl } } });
+                uncatch(b);
             }
         },
         .stopped => {
@@ -255,6 +282,20 @@ pub fn step(state: *State, input: Input) Effects {
         },
     }
     return effects;
+}
+
+/// What the knob sets at `now_ms`, and whether it has caught it, worked out again when
+/// that has changed under it: SHIFT held, or its cool-down ended.
+fn following(surface: *jog.Surface, now_ms: u64) void {
+    const knob = surface.knob(now_ms);
+    if (knob == surface.brakes.sets) return;
+    surface.brakes.sets = knob;
+    uncatch(&surface.brakes);
+}
+
+/// The value the knob sets has changed under it: it is caught only if the knob is on it.
+fn uncatch(b: *brakes.Brakes) void {
+    b.caught = if (b.knob_ms) |at| at == b.of(b.sets) else false;
 }
 
 /// The deck sent the platter's count and its meaning, and the surface told what was sent.
@@ -570,21 +611,35 @@ test "a scrub ended with nobody on the top: nobody on it, at the tick" {
     try expectJog(.left, 90, .free, step(&state, tickAt(2 + cool)));
 }
 
-test "VINYL SPEED ADJUST sets the brake; with SHIFT held, or in its cool-down, the start; the same time again sends nothing" {
+test "VINYL SPEED ADJUST sets the brake; with SHIFT held, or in its cool-down, the start, once the knob has caught it up; the same time again sends nothing" {
     var state: State = .{};
     const cool = config.control.shift_cool_down_ms;
+    const top = config.control.vinyl_most_ms;
     // the knob's first reading, at 0: a level, sent though it is the deck's own
     try expectCommand(.left, .{ .vinyl = .{ .brake_ms = 0, .start_ms = 0 } }, step(&state, level(.{ .vinyl_speed = .left }, 0)));
-    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = config.control.vinyl_most_ms, .start_ms = 0 } }, step(&state, changedAt(.{ .vinyl_speed = .left }, config.control.vinyl_top, 1)));
+    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = top, .start_ms = 0 } }, step(&state, changedAt(.{ .vinyl_speed = .left }, config.control.vinyl_top, 1)));
     // a reading past the top, the same time: nothing
     try expectNothing(step(&state, changedAt(.{ .vinyl_speed = .left }, config.control.vinyl_top + 1, 2)));
+    // SHIFT: the knob sets the start, 0, and stands at the top: it has to catch up
     _ = step(&state, changedAt(.{ .shift = .left }, 1, 3));
-    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = config.control.vinyl_most_ms, .start_ms = 2_497 } }, step(&state, changedAt(.{ .vinyl_speed = .left }, 511, 4)));
-    _ = step(&state, changedAt(.{ .shift = .left }, 0, 5));
+    try testing.expect(!state.surface[0].brakes.caught);
+    try expectNothing(step(&state, changedAt(.{ .vinyl_speed = .left }, 511, 4)));
+    try testing.expectEqual(@as(?u16, 2_497), state.surface[0].brakes.knob_ms);
+    // down to the start's 0: caught, and nothing to send, the start is 0
+    try expectNothing(step(&state, changedAt(.{ .vinyl_speed = .left }, 0, 5)));
+    try testing.expect(state.surface[0].brakes.caught);
+    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = top, .start_ms = 2_497 } }, step(&state, changedAt(.{ .vinyl_speed = .left }, 511, 6)));
     // the hand leaves SHIFT a moment before the knob: still the start
-    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = config.control.vinyl_most_ms, .start_ms = 0 } }, step(&state, changedAt(.{ .vinyl_speed = .left }, 0, 5 + cool - 1)));
-    // past the cool-down: the brake
-    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = 4, .start_ms = 0 } }, step(&state, changedAt(.{ .vinyl_speed = .left }, 1, 5 + cool)));
+    _ = step(&state, changedAt(.{ .shift = .left }, 0, 7));
+    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = top, .start_ms = 2_932 } }, step(&state, changedAt(.{ .vinyl_speed = .left }, 600, 7 + cool - 1)));
+    // the tick at the cool-down's end: the knob sets the brake, which it has to catch up
+    _ = step(&state, tickAt(7 + cool));
+    try testing.expectEqual(brakes.Knob.brake, state.surface[0].brakes.sets);
+    try testing.expect(!state.surface[0].brakes.caught);
+    try expectNothing(step(&state, changedAt(.{ .vinyl_speed = .left }, 610, 7 + cool + 1)));
+    // passed over the brake on the way to the top: caught, the brake the knob's place
+    try expectNothing(step(&state, changedAt(.{ .vinyl_speed = .left }, config.control.vinyl_top, 7 + cool + 2)));
+    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = 4_887, .start_ms = 2_932 } }, step(&state, changedAt(.{ .vinyl_speed = .left }, 1000, 7 + cool + 3)));
     // and the other deck's is its own
     try testing.expectEqual(engine.command.Vinyl{}, state.surface[1].brakes.vinyl);
 }
@@ -621,7 +676,7 @@ test "a turn of VINYL SPEED ADJUST shows its deck's overlay; the knob's first re
     try testing.expectEqual(targets.Times{}, state.surface[1].brakes.overlay);
 }
 
-test "the overlay's lock: touched on the whole panel it locks, the knob then sets and sends nothing but still shows the panel; touched again it unlocks" {
+test "the overlay's lock: touched on the whole panel it locks; the knob then sets and sends nothing but still shows the panel; unlocked, the knob catches up" {
     var state: State = .{};
     const t: u64 = 5 * std.time.ns_per_s;
     _ = step(&state, knobAt(.left, 0, t));
@@ -637,30 +692,55 @@ test "the overlay's lock: touched on the whole panel it locks, the knob then set
     try testing.expect(state.surface[0].brakes.locked);
     try testing.expectEqual(whole + 10, state.surface[0].brakes.overlay.adjusted_ns);
     _ = step(&state, lifted(whole + 20));
-    // locked: the knob turned to its top sends nothing and the brake stays, but it is an
-    // adjustment of the overlay
+    // locked: a preset touched is nothing; the knob turned to its top sends nothing and the
+    // brake stays, but it is an adjustment of the overlay
+    try expectNothing(step(&state, touchOn(.left, .power, whole + 25)));
+    _ = step(&state, lifted(whole + 25));
     try expectNothing(step(&state, knobAt(.left, config.control.vinyl_top, whole + 30)));
     try testing.expectEqual(engine.command.Vinyl{}, state.surface[0].brakes.vinyl);
     try testing.expectEqual(whole + 30, state.surface[0].brakes.overlay.adjusted_ns);
-    // the lock touched again: unlocked, and the knob sets the brake again
+    // unlocked: the knob stands at the top and the brake is 0, so it catches up first
     _ = step(&state, touchOn(.left, .lock, whole + 40));
     _ = step(&state, lifted(whole + 50));
     try testing.expect(!state.surface[0].brakes.locked);
-    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = config.control.vinyl_most_ms, .start_ms = 0 } }, step(&state, knobAt(.left, config.control.vinyl_top + 1, whole + 60)));
+    try testing.expect(!state.surface[0].brakes.caught);
+    try expectNothing(step(&state, knobAt(.left, 900, whole + 60)));
+    try expectNothing(step(&state, knobAt(.left, 0, whole + 70)));
+    try expectCommand(.left, .{ .vinyl = .{ .brake_ms = 488, .start_ms = 0 } }, step(&state, knobAt(.left, 100, whole + 80)));
 }
 
-test "SYNC touched is refused with no beat grid; a touch off the panel, on the other deck's, or after the panel has gone is nothing to it" {
+test "a time preset touched sets brake and start and is sent; the knob catches up with it" {
     var state: State = .{};
     const t: u64 = 5 * std.time.ns_per_s;
     _ = step(&state, knobAt(.right, 0, t));
     const whole = t + targets.pop_ns;
-    _ = step(&state, touchOn(.right, .sync, whole));
+    try expectCommand(.right, .{ .vinyl = .{ .brake_ms = 700, .start_ms = 700 } }, step(&state, touchOn(.right, .turntable, whole)));
     _ = step(&state, lifted(whole));
-    try testing.expectEqual(brakes.Mode.time, state.surface[1].brakes.mode);
+    try testing.expect(!state.surface[1].brakes.caught);
+    // short of 700 ms: nothing; over it: caught, and the brake follows the knob
+    try expectNothing(step(&state, knobAt(.right, 140, whole + 1)));
+    try expectCommand(.right, .{ .vinyl = .{ .brake_ms = 733, .start_ms = 700 } }, step(&state, knobAt(.right, 150, whole + 2)));
+    try expectCommand(.right, .{ .vinyl = .{ .brake_ms = 4_000, .start_ms = 2_000 } }, step(&state, touchOn(.right, .power, whole + 3)));
+    _ = step(&state, lifted(whole + 3));
+    try expectCommand(.right, .{ .vinyl = .{ .brake_ms = 0, .start_ms = 0 } }, step(&state, touchOn(.right, .immediate, whole + 4)));
+    _ = step(&state, lifted(whole + 4));
+    try testing.expectEqual(engine.command.Vinyl{}, state.surface[0].brakes.vinyl);
+}
+
+test "BEAT and the fractions are refused with no beat grid; a touch off the panel, on the other deck's, or after the panel has begun to go is nothing to it" {
+    var state: State = .{};
+    const t: u64 = 5 * std.time.ns_per_s;
+    _ = step(&state, knobAt(.right, 0, t));
+    const whole = t + targets.pop_ns;
+    for ([_]targets.Part{ .beat, .eighth, .quarter, .half, .one }) |part| {
+        try expectNothing(step(&state, touchOn(.right, part, whole)));
+        _ = step(&state, lifted(whole));
+    }
+    try testing.expect(!state.surface[1].brakes.beat);
     // on the right deck's panel, a press: an adjustment of it alone
     try testing.expectEqual(whole, state.surface[1].brakes.overlay.adjusted_ns);
-    // off the panel (the screen's top left corner): nothing
-    _ = step(&state, touchAt(0, 0, whole + 5));
+    // off the panel and the flanks' blocks (the screen's middle, below the panels): nothing
+    _ = step(&state, touchAt(400, 470, whole + 5));
     _ = step(&state, lifted(whole + 5));
     try testing.expectEqual(whole, state.surface[1].brakes.overlay.adjusted_ns);
     // where the left deck's lock would be: its panel is not up
@@ -671,6 +751,24 @@ test "SYNC touched is refused with no beat grid; a touch off the panel, on the o
     // once the right's panel has begun to shrink its lock is not live
     _ = step(&state, touchOn(.right, .lock, whole + targets.hide_ns + 1));
     try testing.expect(!state.surface[1].brakes.locked);
+}
+
+test "a touch on a deck's block on its flank opens its overlay at any time, locked or not, and does nothing else" {
+    var state: State = .{};
+    const opener = targets.opener(.left);
+    const t: u64 = 5 * std.time.ns_per_s;
+    try expectNothing(step(&state, touchAt(opener.x + 1, opener.y + 1, t)));
+    _ = step(&state, lifted(t));
+    try testing.expectEqual(targets.Times{ .shown_ns = t, .adjusted_ns = t }, state.surface[0].brakes.overlay);
+    try testing.expectEqual(targets.Times{}, state.surface[1].brakes.overlay);
+    // locked, and long after the panel went: it opens it again
+    _ = step(&state, touchOn(.left, .lock, t + targets.pop_ns));
+    _ = step(&state, lifted(t + targets.pop_ns));
+    try testing.expect(state.surface[0].brakes.locked);
+    const later = t + 60 * std.time.ns_per_s;
+    _ = step(&state, touchAt(opener.x + 1, opener.y + 1, later));
+    try testing.expectEqual(targets.Times{ .shown_ns = later, .adjusted_ns = later }, state.surface[0].brakes.overlay);
+    try testing.expect(state.surface[0].brakes.locked);
 }
 
 test "the most a tick does: the outputs up and both decks' scrubs ended, in that order" {

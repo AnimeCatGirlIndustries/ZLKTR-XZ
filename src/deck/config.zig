@@ -255,6 +255,17 @@ pub const control = struct {
     /// thread.
     pub const tick_ms = 10;
 
+    /// The overlay's time presets, each a brake and a start in milliseconds. Colin,
+    /// 2026-11-24: "time should have some defaults like immediate, turnable, power of/slow
+    /// on". Each sets both, and the values are the screen's session's proposal (its OQ6):
+    /// TURNTABLE a direct-drive deck's start to 33 1/3; to tune by ear.
+    pub const BrakePreset = struct { brake_ms: u16, start_ms: u16 };
+    pub const brake_presets = struct {
+        pub const immediate: BrakePreset = .{ .brake_ms = 0, .start_ms = 0 };
+        pub const turntable: BrakePreset = .{ .brake_ms = 700, .start_ms = 700 };
+        pub const power: BrakePreset = .{ .brake_ms = 4_000, .start_ms = 2_000 };
+    };
+
     /// A choice: how often the controls thread looks for the touch screen's input device
     /// while it is not open, in milliseconds: finding it reads the names of the kernel's
     /// input devices, too much to do at every tick.
