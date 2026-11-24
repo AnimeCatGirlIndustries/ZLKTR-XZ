@@ -45,18 +45,23 @@ steps here.
 
 ## What the screen shows (the seam with the screen's session)
 
-Proposed: `Net.Shared.pairing: rt.Published(Pairing)`, read by the drawing thread.
+Agreed with the screen's session (2026-11-24): `Net.Shared.pairing: rt.Published(Pairing)`,
+read by the drawing thread, published only when something changes.
 
 | Field | Is |
 |---|---|
-| `code` | the six digits while shown, else none |
-| `left_ms` | how long the code still stands |
+| `code` | `?[6]u8`: the six digits as values 0 to 9 while shown, else none |
+| `until_ns` | when the code stops standing, on the monotonic clock the frame's time is on: the screen counts down from it every frame |
 | `tries` | wrong responses still allowed |
-| `paired` | the last peer paired: its uid and name (from its announcement), or none |
+| `ended` | why the last code went away, `paired`, `expired` or `refused` (out of tries), with its `ended_ns`, so the screen can say it for a moment |
+| `paired` | the last peer paired: its uid and its name as its announcement gives it. The screen folds the name to its face's characters |
 
-What asks to pair is a control on the deck, the controls' session's choice; it pushes a
-`pair` request to `deck-net`. A code is never asked for from the network (core: "nothing on
-the network issues one").
+Agreed with the controls' session (2026-11-24): the step has an effect `net: net.Request`
+beside `disk`, `pair` its one case; the controls thread pushes it onto `deck-net`'s ring and
+signals its wake, counting a request the ring has no room for, as for the disk thread. This
+thread hands the ring and the wake to the controls thread in a small `Net` handle, as `Disk`
+is. The step's part ends at asking: the code and its minute are this thread's state. A code is
+never asked for from the network (core: "nothing on the network issues one").
 
 ## What the supervisor's network provides
 
@@ -71,5 +76,7 @@ a privileged port, as it is started: to check in P2. If it may not, a `config.ne
 |---|---|---|
 | PQ1 | The codec's home: here, or core (the desktop announces through its own system's service, so only the deck needs it) | here, `src/deck/net/`, unless core wants it |
 | PQ2 | The name a deck announces | the name `device` gives, from config, the same on every unit until there is a way to set it |
-| PQ3 | Whether the emulator's network carries multicast between the machine and the runner | asked of the emulator's session; without it, P4's machine case is the runner answering on the machine's own address |
+| PQ3 | Whether the emulator's network carries multicast between the machine and the runner | answered by the emulator's session (2026-11-24): not between the machine and the host (QEMU's user network). Two machines on one wire (`--wire`) carry it between them, so P4's machine case is deck to deck; a runner-side end on the wire is the emulator session's to add when a test asks |
 | PQ4 | How many connections the deck serves and how many keys it keeps | 2 and 4, first values in `config.net`, each a page's message size of 64 KiB (xzii's plan) |
+| PQ5 | Which control asks the deck to pair | Colin's. The controls' session proposes a PAIR row in the settings menu's SYSTEM tab, touched (seen, and the code is shown on the same screen); the other is SHIFT+MENU, hidden. Put to him at P3 |
+| PQ6 | Where the code is drawn, and whether it has a CANCEL | Colin's, put to him by the screen's session: a box across both decks under the bands, over the decks and the settings menu, under the brake and start panels. A CANCEL would be a controls input and a second request case here |
