@@ -151,6 +151,33 @@ pub fn run() Exit {
     };
     defer controls_shared.deinit();
 
+    // the unit's uid, which the deck serves and connects under; and what the network thread
+    // shares, made before the disk thread, which reads the devices it finds from its start
+    const uid: ?identity.Uid = known: {
+        var record_bytes: [256]u8 = undefined;
+        const record = switch (os.sys.readFile(config.net.identity_record, &record_bytes)) {
+            .whole => |whole| whole,
+            .too_long, .err => {
+                log.warn("the unit's identity cannot be read: the deck serves nothing", .{});
+                break :known null;
+            },
+        };
+        break :known switch (identity.of(record)) {
+            .uid => |found| found,
+            .missing => |why| missing: {
+                log.warn("the unit has no uid ({s}): the deck serves nothing", .{why});
+                break :missing null;
+            },
+        };
+    };
+    var net_ready = false;
+    if (uid != null) {
+        if (net_shared.init()) |_| {
+            net_ready = true;
+        } else |e| log.warn("the network thread's wake cannot be made ({t}): the deck serves nothing", .{e});
+    }
+    defer if (net_ready) net_shared.deinit();
+
     // the disk thread: the first of the program's threads, and the last to be stopped. It
     // reads each deck's playhead where the deck's thread publishes its report, and the
     // settings the controls thread holds
@@ -160,6 +187,11 @@ pub fn run() Exit {
     };
     defer shared.deinit();
     for (&shared.report, &decks_shared) |*report, *of_deck| report.* = &of_deck.report;
+    // the devices the network thread finds, which the disk thread connects to
+    if (net_ready) {
+        shared.peers = &net_shared.peers;
+        shared.ours = uid;
+    }
     shared.preferences = &controls_shared.preferences;
     disk.init(&shared, &tracks, region);
     disk.start() catch |e| {
@@ -178,34 +210,11 @@ pub fn run() Exit {
     // the network thread, the deck's own 9P server, when the unit has a uid. A deck that
     // cannot serve still plays: nothing of it ends the program
     var serving = false;
-    defer if (serving) {
-        network.stop();
-        net_shared.deinit();
-    };
-    serve: {
-        var record_bytes: [256]u8 = undefined;
-        const record = switch (os.sys.readFile(config.net.identity_record, &record_bytes)) {
-            .whole => |whole| whole,
-            .too_long, .err => {
-                log.warn("the unit's identity cannot be read: the deck serves nothing", .{});
-                break :serve;
-            },
-        };
-        const uid = switch (identity.of(record)) {
-            .uid => |uid| uid,
-            .missing => |why| {
-                log.warn("the unit has no uid ({s}): the deck serves nothing", .{why});
-                break :serve;
-            },
-        };
-        net_shared.init() catch |e| {
-            log.warn("the network thread's wake cannot be made ({t}): the deck serves nothing", .{e});
-            break :serve;
-        };
-        network.init(&net_shared, uid, build_version.commit);
+    defer if (serving) network.stop();
+    if (net_ready) serve: {
+        network.init(&net_shared, uid.?, build_version.commit);
         network.start() catch |e| {
             log.warn("the network thread cannot be started ({t}): the deck serves nothing", .{e});
-            net_shared.deinit();
             break :serve;
         };
         serving = true;

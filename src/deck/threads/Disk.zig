@@ -32,6 +32,7 @@ const disk_io = @import("../disk/io.zig");
 const Loader = @import("../disk/Loader.zig");
 const Mounter = @import("../disk/Mounter.zig");
 const preferences = @import("../disk/preferences.zig");
+const discovery = @import("../net/discovery.zig");
 
 const linux = std.os.linux;
 const log = std.log.scoped(.disk);
@@ -65,6 +66,13 @@ pub const Shared = struct {
     /// start and when a drive with the file comes. The controls thread reads it on its tick,
     /// and its step applies it only if no hand has changed anything since the start.
     read: rt.Published(preferences.Preferences) = .{},
+    /// The devices the network thread found, each with the key kept for it, and this
+    /// deck's uid: the disk thread connects to the first desktop it holds a key for. Set by
+    /// the program before the thread starts, when the deck serves.
+    peers: ?*rt.PublishedList(discovery.Peer, config.net.peers) = null,
+    ours: ?discovery.Uid = null,
+    /// The peer the thread reads from, as it last knew it: read by any thread.
+    peer: rt.Published(Peer) = .{},
     /// The counter the thread's ring wakes on: added to by whoever wants its attention.
     wake: i32,
 
@@ -77,6 +85,23 @@ pub const Shared = struct {
     }
 };
 
+/// The peer read from, as other threads hear of it.
+pub const Peer = struct {
+    state: State = .none,
+    uid: discovery.Uid = .from(0),
+    name: [discovery.name_most]u8 = undefined,
+    name_len: u8 = 0,
+
+    pub const State = enum {
+        /// None: no desktop with a key is found, or the last went.
+        none,
+        /// Its socket is connecting, or its session opening.
+        reaching,
+        /// Its files may be read.
+        present,
+    };
+};
+
 const Who = disk_io.Who;
 const Files = disk_io.Files;
 const volumeOf = disk_io.volumeOf;
@@ -84,7 +109,7 @@ const nodes = disk_io.nodes;
 const nodes_dir = "/dev";
 
 /// The ring's own requests: every other word on it is a file's op (`files.files.mark`).
-const Tag = enum(u64) { events = 1, wake = 2, helper = 3, tick = 4, now = 5 };
+const Tag = enum(u64) { events = 1, wake = 2, helper = 3, tick = 4, now = 5, connect = 6 };
 
 /// What is queued at once: the ops in flight and their givings up, and the four above. A
 /// ring's size is a power of two.
@@ -92,7 +117,7 @@ const ring_entries = 32;
 
 comptime {
     std.debug.assert(std.math.isPowerOfTwo(ring_entries));
-    std.debug.assert(ring_entries >= 2 * config.files.in_flight + std.enums.values(Tag).len);
+    std.debug.assert(ring_entries >= 2 * config.files.in_flight + std.enums.values(Tag).len + 2);
 }
 
 /// The read of one block device's first sector, an op at a time.
@@ -138,6 +163,16 @@ passed_over: u32 = 0,
 said: [sockets]std.meta.Tag(volume.State) = @splat(.absent),
 /// The settings kept on a drive.
 keeper: preferences.Keeper = .{},
+/// The peer: its session and socket, what it is, the key it resumes with (borrowed by the
+/// opening), the address connected to (read by the ring's connect), and when it may next be
+/// tried.
+link: Files.Link = .{},
+peer_fd: ?i32 = null,
+peer_is: Peer = .{},
+peer_key: [64]u8 = undefined,
+peer_address: linux.sockaddr.in = undefined,
+peer_retry_ns: u64 = 0,
+peer_attached: bool = false,
 
 /// Make the thread's value, in place: `tracks` is the arena, placed by the program and
 /// this thread's alone to write; `region` the load region (`config.load.region_bytes`),
@@ -210,6 +245,8 @@ fn run(self: *Disk, thread: *Thread) !void {
             if (!let_go and (self.keeper.job == null or os.sys.monotonicNs() >= write_by)) {
                 if (self.keeper.job != null) log.err("the settings were not written within {d} ms of the stop: the drives are let go without them", .{config.preferences.at_stop_within_ms});
                 for (std.enums.values(Socket)) |socket| try self.apply(&all, socket, self.drives[@backingInt(socket)].on(.stop));
+                // and the peer: its session ended here, its socket closed once quiet
+                if (self.peer_attached) _ = try all.detach(disk_io.peer);
                 let_go = true;
             }
             if (let_go and self.settled()) break;
@@ -268,7 +305,13 @@ fn run(self: *Disk, thread: *Thread) !void {
                 },
                 .tick => armed.tick = false,
                 .now => armed.now = false,
+                .connect => try self.connected(&all, cqe.res),
             },
+        };
+        // a peer's results and news, which its socket's completions brought
+        while (all.take()) |taken| switch (taken) {
+            .done => |d| try self.done(&all, d.who, d.done),
+            .told => |news| self.told(news),
         };
     }
     log.info("stopped", .{});
@@ -300,6 +343,8 @@ fn turn(self: *Disk, all: *Files) !void {
         }
     }
     try self.keep(all);
+    try self.reach(all);
+    try all.pump();
 }
 
 /// The settings kept on a drive: what the controls thread published, read when it moved,
@@ -325,6 +370,97 @@ fn keep(self: *Disk, all: *Files) !void {
         // no room now: asked again next turn
         .full => {},
         .refused => |fault| self.kept(self.keeper.done(.{ .failed = fault })),
+    }
+}
+
+// ---- the peer
+
+/// The peer, each turn: with none and a desktop found that the deck holds a key for, its
+/// socket connected on the ring; one that went, its socket closed once nothing of it is in
+/// flight. Not while the thread stops.
+fn reach(self: *Disk, all: *Files) !void {
+    if (self.peer_fd) |fd| {
+        if (!self.peer_attached and self.peer_is.state != .reaching and all.quiet(disk_io.peer)) {
+            os.sys.close(fd);
+            self.peer_fd = null;
+            self.setPeer(.{});
+            self.peer_retry_ns = os.sys.monotonicNs() + config.net.reconnect_ms * std.time.ns_per_ms;
+        }
+        return;
+    }
+    if (self.thread.stopAsked()) return;
+    const list = self.shared.peers orelse return;
+    if (self.shared.ours == null or os.sys.monotonicNs() < self.peer_retry_ns) return;
+    var found: [config.net.peers]discovery.Peer = undefined;
+    const got = list.read(&found) orelse return;
+    const desktop = for (found[0..got.len]) |p| {
+        if (p.kind == .desktop and p.key != null) break p;
+    } else return;
+    const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
+    if (linux.errno(rc) != .SUCCESS) return;
+    const fd: i32 = @intCast(rc);
+    const one: c_int = 1;
+    _ = linux.setsockopt(fd, linux.IPPROTO.TCP, linux.TCP.NODELAY, std.mem.asBytes(&one), @sizeOf(c_int));
+    self.peer_key = desktop.key.?;
+    self.peer_address = .{ .port = std.mem.nativeToBig(u16, desktop.port), .addr = @bitCast(desktop.address) };
+    _ = try all.io.connect(@backingInt(Tag.connect), fd, @ptrCast(&self.peer_address), @sizeOf(linux.sockaddr.in));
+    self.peer_fd = fd;
+    var is: Peer = .{ .state = .reaching, .uid = desktop.uid, .name_len = desktop.name_len };
+    @memcpy(is.name[0..desktop.name_len], desktop.nameText());
+    self.setPeer(is);
+    log.info("connecting to the desktop {s}", .{desktop.nameText()});
+}
+
+/// The peer's socket connected, or not: its session opens, resuming with the key.
+fn connected(self: *Disk, all: *Files, res: i32) !void {
+    const fd = self.peer_fd orelse return;
+    if (res < 0 or self.thread.stopAsked()) {
+        if (res < 0) log.warn("the desktop {s} could not be reached ({t})", .{ self.peer_is.name[0..self.peer_is.name_len], @as(linux.E, @fromBackingInt(@intCast(-res))) });
+        os.sys.close(fd);
+        self.peer_fd = null;
+        self.setPeer(.{});
+        self.peer_retry_ns = os.sys.monotonicNs() + config.net.reconnect_ms * std.time.ns_per_ms;
+        return;
+    }
+    var random: [32]u8 = undefined;
+    fillRandom(&random);
+    all.attachPeer(disk_io.peer, &self.link, fd, self.shared.ours.?, .{ .session = &self.peer_key }, random, config.net.msize);
+    self.peer_attached = true;
+}
+
+/// What a peer's session said.
+fn told(self: *Disk, news: Files.Told) void {
+    switch (news) {
+        .opened => {
+            var is = self.peer_is;
+            is.state = .present;
+            self.setPeer(is);
+            self.loader.peerPresent(true);
+            log.info("the desktop {s} is reached: its files may be read", .{is.name[0..is.name_len]});
+        },
+        .ended => |e| {
+            self.peer_attached = false;
+            self.loader.peerPresent(false);
+            log.info("the desktop {s} is no longer reached ({any})", .{ self.peer_is.name[0..self.peer_is.name_len], e.why });
+            var is = self.peer_is;
+            is.state = .none;
+            self.setPeer(is);
+        },
+    }
+}
+
+fn setPeer(self: *Disk, is: Peer) void {
+    self.peer_is = is;
+    self.shared.peer.publish(&is);
+}
+
+/// Fresh random bytes from the kernel.
+fn fillRandom(bytes: []u8) void {
+    var got: usize = 0;
+    while (got < bytes.len) {
+        const rc = linux.getrandom(bytes[got..].ptr, bytes.len - got, 0);
+        if (linux.errno(rc) != .SUCCESS) continue;
+        got += rc;
     }
 }
 
@@ -357,6 +493,7 @@ fn owes(self: *const Disk) bool {
 /// Whether every drive has come to rest: nothing is mounted that is to be let go, and
 /// nothing is asked or in flight for one.
 fn settled(self: *const Disk) bool {
+    if (self.peer_fd != null) return false;
     for (std.enums.values(Socket)) |socket| {
         const s = @backingInt(socket);
         if (self.owed[s] != null or self.asked[s] or self.closing[s]) return false;
@@ -401,7 +538,7 @@ fn apply(self: *Disk, all: *Files, socket: Socket, effects: volume.Effects) !voi
         .attach => all.attach(volumeOf(socket), self.roots[s].?, config.files.drive_in_flight),
         .detach => {
             // what was loaded from it is gone, and its files are let go of
-            self.loader.left(socket);
+            self.loader.left(.{ .drive = socket });
             _ = try all.detach(volumeOf(socket));
             self.closing[s] = true;
         },

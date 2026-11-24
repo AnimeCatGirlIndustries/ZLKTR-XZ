@@ -486,6 +486,12 @@ pub const files = struct {
     /// the unit, one stick: xzii docs/components/deck/spec/storage.md, Limits and budgets).
     pub const drive_in_flight = 1;
 
+    /// A choice: a peer's requests in flight at once, and its files held open: one load
+    /// at a time reads one file, a read and a listing at most (the files plan's first value
+    /// for a peer was one; a round trip is its cost, so a few more are allowed).
+    pub const peer_in_flight = 4;
+    pub const peer_files = 4;
+
     /// A choice: files held open at once: a lane's each, a directory, a first sector's
     /// node a socket.
     pub const open = 8;
@@ -536,6 +542,10 @@ pub const load = struct {
     /// A read's deadline on a drive: over the longest a stick was seen to stall after a
     /// write (5.9 s; xzii's storage spec). A first value.
     pub const read_within_ms = 10_000;
+
+    /// A choice: a peer's directory read at once, to find a file in: its first entries,
+    /// about a hundred and fifty of a stat each.
+    pub const listing_bytes = 16 * 1024;
 };
 
 /// A DJ's settings kept on a drive's `deck.conf` (src/deck/disk/preferences.zig).
@@ -606,6 +616,9 @@ pub const net = struct {
 
     /// A choice: connections waiting to be accepted.
     pub const backlog = 4;
+
+    /// A choice: how long after a peer could not be reached, or went, it is tried again.
+    pub const reconnect_ms = 5000;
 
     /// A choice: how long the stop waits for what is in flight on its sockets to end, once
     /// each is shut down. A shutdown ends a queued accept or receive at once.

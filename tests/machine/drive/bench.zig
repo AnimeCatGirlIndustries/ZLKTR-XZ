@@ -131,20 +131,30 @@ pub const Running = struct {
     }
 
     pub fn begin(self: *Running) !void {
-        return self.beginWith(null, null);
+        return self.beginWith(.{});
     }
 
     /// Started with the decks' threads' own reports, as the program's start joins them,
     /// when there are decks' threads; with the case's own otherwise. `held` is where the
     /// controls thread would publish the settings it holds, when a case does.
-    pub fn beginWith(self: *Running, decks: ?*[board.decks]deck.threads.deck.Shared, held: ?*deck.core.rt.Published(deck.disk.preferences.Preferences)) !void {
+    /// What a case hands the thread beside the arena, as the program's start hands it.
+    pub const With = struct {
+        decks: ?*[board.decks]deck.threads.deck.Shared = null,
+        held: ?*deck.core.rt.Published(deck.disk.preferences.Preferences) = null,
+        peers: ?*deck.core.rt.PublishedList(deck.net.discovery.Peer, deck.config.net.peers) = null,
+        ours: ?deck.net.discovery.Uid = null,
+    };
+
+    pub fn beginWith(self: *Running, with: With) !void {
         if (pages == null) pages = os.sys.mapAnonymous(deck.arena.Deck.memory_bytes).?;
         if (region == null) region = os.sys.mapAnonymous(deck.config.load.window_bytes).?;
         tracks.init(pages.?);
         try self.shared.init();
         self.reports = @splat(.{});
-        for (&self.shared.report, &self.reports, 0..) |*where, *report, d| where.* = if (decks) |of| &of[d].report else report;
-        self.shared.preferences = held;
+        for (&self.shared.report, &self.reports, 0..) |*where, *report, d| where.* = if (with.decks) |of| &of[d].report else report;
+        self.shared.preferences = with.held;
+        self.shared.peers = with.peers;
+        self.shared.ours = with.ours;
         self.disk.init(&self.shared, &tracks, region.?);
         try self.disk.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.disk.thread.awaitInPlace(5 * std.time.ns_per_s));

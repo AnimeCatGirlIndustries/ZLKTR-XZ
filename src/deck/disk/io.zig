@@ -20,10 +20,11 @@ pub const Who = union(enum) {
     /// A file let go of: its result changes nothing.
     closed,
 
-    pub const What = enum { open, read };
+    /// A track's file opened and read; a peer's directory opened and read, to find one.
+    pub const What = enum { open, read, list_open, list_read };
 };
 
-pub const Files = files.Files(Who, .{ .flights = config.files.in_flight, .volumes = sockets + 1, .open = config.files.open });
+pub const Files = files.Files(Who, .{ .flights = config.files.in_flight, .volumes = sockets + 2, .open = config.files.open, .peer = .{ .files = config.files.peer_files, .requests = config.files.peer_in_flight, .msize = config.net.msize } });
 
 /// A socket's drive as `files` knows it.
 pub fn volumeOf(socket: Socket) files.Volume {
@@ -34,8 +35,12 @@ pub fn volumeOf(socket: Socket) files.Volume {
 /// sector is asked for as any file's bytes are.
 pub const nodes: files.Volume = .of(sockets);
 
+/// Another device's files, over a 9P session the disk thread opened: a volume of its own.
+pub const peer: files.Volume = .of(sockets + 1);
+
 test "a socket's drive and the nodes' directory are each a volume of their own" {
     try std.testing.expectEqual(@as(usize, 0), volumeOf(.usb_1).index());
     try std.testing.expectEqual(@as(usize, 1), volumeOf(.usb_2).index());
     try std.testing.expectEqual(@as(usize, sockets), nodes.index());
+    try std.testing.expectEqual(@as(usize, sockets + 1), peer.index());
 }

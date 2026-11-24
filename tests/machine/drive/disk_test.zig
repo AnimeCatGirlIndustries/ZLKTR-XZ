@@ -100,7 +100,7 @@ test "settings a hand changed are kept on the stick: deck.conf written whole in 
     var held: deck.core.rt.Published(Preferences) = .{};
     held.publish(&.{});
     var running: Running = undefined;
-    try running.beginWith(null, &held);
+    try running.beginWith(.{ .held = &held });
     defer running.end();
     far.stickPlug(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .present);
@@ -138,7 +138,7 @@ test "settings changed just before the stop are written at the stop, the wait no
     var held: deck.core.rt.Published(Preferences) = .{};
     held.publish(&.{});
     var running: Running = undefined;
-    try running.beginWith(null, &held);
+    try running.beginWith(.{ .held = &held });
     far.stickPlug(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .present);
 

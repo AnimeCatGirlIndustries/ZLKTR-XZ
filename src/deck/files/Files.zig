@@ -16,6 +16,7 @@ const std = @import("std");
 const os = @import("os");
 const op = @import("op.zig");
 const flights = @import("Flights.zig");
+const peer = @import("peer.zig");
 
 const linux = std.os.linux;
 
@@ -25,7 +26,12 @@ pub const Shape = struct {
     volumes: u8,
     /// Files held open at once.
     open: u16,
+    /// Another device's session, when the thread reads one: its files and requests at
+    /// once, and its message size.
+    peer: ?PeerShape = null,
 };
+
+pub const PeerShape = struct { files: u16, requests: u16, msize: u32 };
 
 /// The top byte of a ring request's word that says it is one of these: the rest of the
 /// ring's requests are the thread's own and carry another.
@@ -38,6 +44,9 @@ const Part = enum(u8) {
     op = 0,
     /// The request that gives it up: its completion says nothing of the op.
     give_up = 1,
+    /// A peer's socket: bytes sent, and bytes received. The word carries the volume.
+    send = 2,
+    receive = 3,
 };
 
 fn word(id: flights.Id, part: Part) u64 {
@@ -72,21 +81,63 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             absent,
             /// A drive: its root directory, held open by whoever mounted it.
             drive: i32,
+            /// Another device: its session, over a socket.
+            peer: *Link,
         };
 
         /// An entry of the files' table.
         const Held = union(enum) {
             free,
-            /// Its open is in flight: `fd` once the kernel has given one.
+            /// Its open is in flight: `fd` once the kernel has given one; none on a peer.
             opening: struct { volume: op.Volume, fd: ?i32 },
             open: struct { volume: op.Volume, fd: i32 },
             /// Its close is in flight: no more is asked of it.
             closing: struct { volume: op.Volume, fd: i32 },
+            /// A peer's file, as its session names it.
+            remote: struct { volume: op.Volume, file: peer.File },
+        };
+
+        /// A peer's session: core's opening and client machine over a socket
+        /// (`peer.zig`), with what of its socket is in flight. The caller's, placed once and
+        /// not moved while its volume is attached.
+        pub const Session = if (shape.peer) |ps| peer.Peer(.{ .files = ps.files, .requests = ps.requests }, ps.msize) else void;
+        pub const Link = struct {
+            session: Session = if (shape.peer != null) .{} else {},
+            fd: i32 = -1,
+            volume: op.Volume = .of(0),
+            sending: bool = false,
+            receiving: bool = false,
+            /// The session is open: ops may be asked of it.
+            opened: bool = false,
+        };
+        const requests_most = if (shape.peer) |ps| ps.requests else 0;
+
+        /// What the thread is told of a peer, beside each op's result.
+        pub const Told = union(enum) {
+            /// The session is open, its files may be asked for.
+            opened: struct { volume: op.Volume, server: peer.Uid },
+            /// The session ended, and the volume with it: every op on it has failed `gone`,
+            /// and its socket is the caller's to close once nothing of it is in flight
+            /// (`quiet`).
+            ended: struct { volume: op.Volume, why: peer.Ended },
+        };
+
+        /// What the thread takes after a completion (`take`): an op's result or a peer's news.
+        pub const Taken = union(enum) {
+            done: struct { who: Who, done: op.Done },
+            told: Told,
         };
 
         io: *linux.IoUring,
+        /// A peer request's op, by its token's slot; and what waits to be taken.
+        tokens: [requests_most]?struct { id: flights.Id, generation: u16 } = @splat(null),
+        waiting: [shape.flights + 4]Taken = undefined,
+        waiting_from: usize = 0,
+        waiting_count: usize = 0,
         flying: Table = .{},
         root: [shape.volumes]Root = @splat(.absent),
+        /// Each peer's link while its socket may have something in flight, past its detach.
+        links: [shape.volumes]?*Link = @splat(null),
         file: [shape.open]struct { generation: u16 = 0, held: Held = .free } = @splat(.{}),
         /// Where the kernel puts a file's facts, an op in flight each; and which entry of
         /// the files' table an open in flight is to fill.
@@ -113,6 +164,12 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         /// caller's to close. The root that was attached, to close once they are.
         pub fn detach(self: *Self, volume: op.Volume) !?i32 {
             const was = self.root[volume.index()];
+            if (comptime shape.peer != null) if (was == .peer) {
+                // a peer let go: its session ended here, said as any end is
+                was.peer.session.closed();
+                self.drain(was.peer);
+                return was.peer.fd;
+            };
             self.root[volume.index()] = .absent;
             while (self.flying.leaving(volume)) |id| {
                 self.left += 1;
@@ -121,7 +178,287 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             return switch (was) {
                 .absent => null,
                 .drive => |fd| fd,
+                .peer => unreachable,
             };
+        }
+
+        // ---- a peer
+
+        /// Another device is reached: `fd` is a connected socket, the caller's to close after
+        /// the session ends; `link` holds the session and is the caller's, placed for as long
+        /// as the volume is attached. The opening begins: `ours` is this device, `proof` what
+        /// shows the far one it may attach, `random` 32 fresh bytes, `asked` the message size.
+        /// The volume takes ops once `opened` is told.
+        pub fn attachPeer(self: *Self, volume: op.Volume, link: *Link, fd: i32, ours: peer.Uid, proof: peer.Proof, random: peer.Random, asked: u32) void {
+            std.debug.assert(self.root[volume.index()] == .absent and shape.peer != null);
+            link.* = .{ .fd = fd, .volume = volume };
+            link.session.begin(ours, "", proof, random, asked);
+            self.root[volume.index()] = .{ .peer = link };
+            self.links[volume.index()] = link;
+            self.flying.limit[volume.index()] = requests_most;
+        }
+
+        /// Each peer's socket handed what it waits for: the bytes its session has to send,
+        /// and a receive. Called by the thread every turn.
+        pub fn pump(self: *Self) !void {
+            for (&self.links, 0..) |maybe, v| {
+                const link = maybe orelse continue;
+                const attached = self.root[v] == .peer;
+                if (attached and !link.sending) {
+                    if (link.session.pending()) |bytes| {
+                        try self.queue();
+                        _ = try self.io.send(linkWord(link.volume, .send), link.fd, bytes, linux.MSG.NOSIGNAL);
+                        link.sending = true;
+                    }
+                }
+                if (attached and !link.receiving) {
+                    const space = link.session.space();
+                    if (space.len > 0) {
+                        try self.queue();
+                        _ = try self.io.recv(linkWord(link.volume, .receive), link.fd, .{ .buffer = space }, 0);
+                        link.receiving = true;
+                    }
+                }
+                // let go: once nothing of its socket is in flight, the files forget it
+                if (!attached and !link.sending and !link.receiving) self.links[v] = null;
+            }
+        }
+
+        /// What waits to be taken after the completions handed over: a peer's results and
+        /// news. The thread takes until null.
+        pub fn take(self: *Self) ?Taken {
+            if (self.waiting_count == 0) return null;
+            const t = self.waiting[self.waiting_from];
+            self.waiting_from = (self.waiting_from + 1) % self.waiting.len;
+            self.waiting_count -= 1;
+            return t;
+        }
+
+        fn put(self: *Self, t: Taken) void {
+            // room for every op in flight and a peer's news: nothing is ever dropped
+            std.debug.assert(self.waiting_count < self.waiting.len);
+            self.waiting[(self.waiting_from + self.waiting_count) % self.waiting.len] = t;
+            self.waiting_count += 1;
+        }
+
+        fn linkWord(volume: op.Volume, part: Part) u64 {
+            return mark | @as(u64, @backingInt(part)) << 32 | volume.index();
+        }
+
+        /// A completion of a peer's socket.
+        fn linkCompleted(self: *Self, cqe: linux.io_uring_cqe, part: Part) void {
+            const v: usize = @intCast(cqe.user_data & 0xFF);
+            const link = self.links[v] orelse return;
+            switch (part) {
+                .send => {
+                    link.sending = false;
+                    if (cqe.res < 0) link.session.closed() else link.session.sent(@intCast(cqe.res));
+                },
+                .receive => {
+                    link.receiving = false;
+                    if (cqe.res <= 0) link.session.closed() else link.session.arrived(@intCast(cqe.res));
+                },
+                .op, .give_up => unreachable,
+            }
+            if (self.root[v] == .peer) self.drain(link);
+        }
+
+        /// Everything a peer's session has to say, turned into results and news.
+        fn drain(self: *Self, link: *Link) void {
+            while (true) switch (link.session.next()) {
+                .none => return,
+                .opened => |session| {
+                    link.opened = true;
+                    self.put(.{ .told = .{ .opened = .{ .volume = link.volume, .server = session.server } } });
+                },
+                .done => |d| self.peerDone(d.token, d.done),
+                .ended => |reason| {
+                    self.peerEnded(link, reason);
+                    return;
+                },
+            };
+        }
+
+        /// The session ended: every op of its volume fails `gone`, and the volume is absent.
+        fn peerEnded(self: *Self, link: *Link, reason: peer.Ended) void {
+            const volume = link.volume;
+            self.root[volume.index()] = .absent;
+            while (self.flying.leaving(volume)) |id| {
+                self.left += 1;
+                const flight = self.flying.get(id).?;
+                const who = flight.who;
+                if (flight.op == .open) self.release(self.filling[id.slot]);
+                if (flight.op == .close) self.release(flight.op.close.slot);
+                _ = self.flying.end(id);
+                self.put(.{ .done = .{ .who = who, .done = .{ .failed = .gone } } });
+            }
+            self.tokens = @splat(null);
+            // what it has in flight on its socket ends at once
+            if (link.sending or link.receiving) _ = linux.shutdown(link.fd, linux.SHUT.RDWR);
+            self.put(.{ .told = .{ .ended = .{ .volume = volume, .why = reason } } });
+        }
+
+        /// A request's result: its op's.
+        fn peerDone(self: *Self, token: peer.Token, done: peer.Done) void {
+            const held = self.tokens[token.slot] orelse return;
+            if (held.generation != token.generation) return;
+            self.tokens[token.slot] = null;
+            const flight = self.flying.get(held.id) orelse return;
+            const result: op.Done = switch (flight.op) {
+                .open => |o| opened: {
+                    const slot: usize = self.filling[held.id.slot];
+                    switch (done) {
+                        .opened => |file| {
+                            const as_asked = if (o.access == .directory) file.directory else !file.directory;
+                            self.file[slot].held = .{ .remote = .{ .volume = flight.volume, .file = file.file } };
+                            if (!as_asked) {
+                                // not what was asked: the session lets it go, nobody waits for it
+                                _ = self.root[flight.volume.index()].peer.session.submit(.{ .close = file.file });
+                                self.release(slot);
+                                break :opened .{ .failed = .not_a_file };
+                            }
+                            break :opened .{ .opened = .{ .file = .{ .slot = @intCast(slot), .generation = self.file[slot].generation }, .bytes = file.bytes, .version = file.version } };
+                        },
+                        else => {
+                            self.release(slot);
+                            break :opened .{ .failed = refusal(done) };
+                        },
+                    }
+                },
+                .read => switch (done) {
+                    .read => |n| .{ .read = n },
+                    else => .{ .failed = refusal(done) },
+                },
+                .close => |f| closed: {
+                    self.release(f.slot);
+                    break :closed if (done == .ok) .ok else .{ .failed = refusal(done) };
+                },
+                .write, .sync, .rename, .remove => unreachable, // never asked of a peer
+            };
+            const who = flight.who;
+            _ = self.flying.end(held.id);
+            self.put(.{ .done = .{ .who = who, .done = result } });
+        }
+
+        /// A peer's answer that is not the result asked for, as a fault.
+        fn refusal(done: peer.Done) op.Fault {
+            return switch (done) {
+                .refused => |said| if (said) |r| switch (r) {
+                    .no_such_file => .not_found,
+                    .not_a_directory => .not_a_file,
+                    .read_only => .read_only,
+                    else => .refused,
+                } else .refused,
+                else => .failing,
+            };
+        }
+
+        /// A peer's op past its deadline: its session ends (core's rule: no flush is tracked),
+        /// and every op on it with it. False for an op that is not a peer's.
+        fn lateOnPeer(self: *Self, id: flights.Id) bool {
+            const flight = self.flying.get(id) orelse return false;
+            const link = switch (self.root[flight.volume.index()]) {
+                .peer => |l| l,
+                else => return false,
+            };
+            for (self.tokens, 0..) |t, slot| if (t) |held| if (held.id.slot == id.slot and held.id.generation == id.generation) {
+                link.session.late(.{ .slot = @intCast(slot), .generation = held.generation });
+                break;
+            };
+            // an op the session never took (asked before it opened) has no token: the session
+            // ends all the same
+            if (link.session.phase != .ended) link.session.closed();
+            self.drain(link);
+            return true;
+        }
+
+        /// A file opened on a peer, as its session names it, or null.
+        fn remoteOf(self: *const Self, f: op.File) ?struct { volume: op.Volume, file: peer.File } {
+            if (f.slot >= shape.open) return null;
+            const entry = &self.file[f.slot];
+            if (entry.generation != f.generation) return null;
+            return switch (entry.held) {
+                .remote => |held| .{ .volume = held.volume, .file = held.file },
+                else => null,
+            };
+        }
+
+        /// An op asked of a peer, or null when the op is not of one.
+        fn submitPeer(self: *Self, asked: op.Op, who: Who, deadline_ns: u64) ?Submit {
+            const volume: op.Volume, const request: ?peer.Request = switch (asked) {
+                .open => |o| open: {
+                    if (self.root[o.volume.index()] != .peer) return null;
+                    if (!op.wellFormed(o.path)) return .{ .refused = .refused };
+                    break :open .{ o.volume, switch (o.access) {
+                        .read, .directory => .{ .open = .{ .path = o.path, .access = .read } },
+                        .write_new, .device => null,
+                    } };
+                },
+                .read => |r| read: {
+                    const held = self.remoteOf(r.file) orelse return null;
+                    if (r.into.len == 0 or r.into.len > std.math.maxInt(u32)) return .{ .refused = .refused };
+                    break :read .{ held.volume, .{ .read = .{ .file = held.file, .offset = r.offset, .into = r.into } } };
+                },
+                .close => |f| close: {
+                    const held = self.remoteOf(f) orelse return null;
+                    // the session that held it ended: there is nothing to tell it
+                    if (self.root[held.volume.index()] != .peer) {
+                        self.release(f.slot);
+                        return .{ .refused = .gone };
+                    }
+                    break :close .{ held.volume, .{ .close = held.file } };
+                },
+                .write => |w| write: {
+                    const held = self.remoteOf(w.file) orelse return null;
+                    break :write .{ held.volume, null };
+                },
+                .sync => |f| sync: {
+                    const held = self.remoteOf(f) orelse return null;
+                    break :sync .{ held.volume, null };
+                },
+                .rename => |r| .{ r.volume, if (self.root[r.volume.index()] == .peer) null else return null },
+                .remove => |r| .{ r.volume, if (self.root[r.volume.index()] == .peer) null else return null },
+            };
+            // a peer is read from, never written to
+            const req = request orelse return .{ .refused = .read_only };
+            const link = switch (self.root[volume.index()]) {
+                .peer => |l| l,
+                else => return .{ .refused = .gone },
+            };
+            if (!link.opened) return .full;
+            var slot: usize = undefined;
+            if (asked == .open) {
+                slot = for (&self.file, 0..) |*f, i| {
+                    if (f.held == .free) break i;
+                } else return .full;
+            }
+            const id = switch (self.flying.begin(.{ .who = who, .op = asked, .volume = volume, .deadline_ns = deadline_ns })) {
+                .flying => |id| id,
+                .full => return .full,
+            };
+            switch (link.session.submit(req)) {
+                .token => |t| {
+                    self.tokens[t.slot] = .{ .id = id, .generation = t.generation };
+                    if (asked == .open) {
+                        self.file[slot].held = .{ .opening = .{ .volume = volume, .fd = null } };
+                        self.filling[id.slot] = @intCast(slot);
+                    }
+                    if (asked == .close) self.file[asked.close.slot].held = .{ .closing = .{ .volume = volume, .fd = -1 } };
+                    return .flying;
+                },
+                .full => {
+                    _ = self.flying.end(id);
+                    return .full;
+                },
+                .refused => {
+                    _ = self.flying.end(id);
+                    return .{ .refused = .refused };
+                },
+                .ended => {
+                    _ = self.flying.end(id);
+                    return .{ .refused = .gone };
+                },
+            }
         }
 
         pub const Submit = union(enum) {
@@ -137,6 +474,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         /// Hand an op over. `deadline_ns` is the monotonic clock's time past which it is
         /// given up (`overdue`).
         pub fn submit(self: *Self, asked: op.Op, who: Who, deadline_ns: u64) !Submit {
+            if (comptime shape.peer != null) if (self.submitPeer(asked, who, deadline_ns)) |s| return s;
             // which volume, which descriptor, and whether it may be asked at all
             var volume: op.Volume = undefined;
             var fd: i32 = undefined;
@@ -174,6 +512,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             }
             const dir: i32 = switch (self.root[volume.index()]) {
                 .drive => |root_fd| root_fd,
+                .peer => unreachable, // a peer's ops are asked above
                 // a file of a volume that left is still closed: its descriptor is ours
                 .absent => if (asked == .close) -1 else return .{ .refused = .gone },
             };
@@ -241,6 +580,13 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         /// A completion the thread took from the ring.
         pub fn completed(self: *Self, cqe: linux.io_uring_cqe) !Completed {
             if (cqe.user_data & mark_mask != mark) return .other;
+            if (comptime shape.peer != null) {
+                const part: Part = @fromBackingInt(@as(u8, @truncate(cqe.user_data >> 32)));
+                if (part == .send or part == .receive) {
+                    self.linkCompleted(cqe, part);
+                    return .nothing;
+                }
+            }
             if (@as(u8, @truncate(cqe.user_data >> 32)) != @backingInt(Part.op)) return .nothing;
             const id: flights.Id = @bitCast(@as(u32, @truncate(cqe.user_data)));
             const flight = self.flying.get(id) orelse return .nothing;
@@ -255,6 +601,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         pub fn overdue(self: *Self, now_ns: u64) !void {
             while (self.flying.overdue(now_ns)) |id| {
                 self.late += 1;
+                if (comptime shape.peer != null) if (self.lateOnPeer(id)) continue;
                 try self.giveUp(id);
             }
         }
@@ -263,11 +610,13 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         /// A volume that is leaving may be let go of when this is so.
         pub fn quiet(self: *const Self, volume: op.Volume) bool {
             if (self.flying.in_volume[volume.index()] != 0) return false;
+            if (self.links[volume.index()]) |link| if (link.sending or link.receiving) return false;
             for (&self.file) |*entry| {
                 const of: op.Volume = switch (entry.held) {
                     .free => continue,
                     .opening => |held| held.volume,
                     .open => |held| held.volume,
+                    .remote => |held| held.volume,
                     .closing => |held| held.volume,
                 };
                 if (of == volume) return false;
@@ -416,7 +765,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             if (entry.generation != f.generation) return null;
             return switch (entry.held) {
                 .open => |held| .{ .volume = held.volume, .fd = held.fd },
-                .free, .opening, .closing => null,
+                .free, .opening, .closing, .remote => null,
             };
         }
     };
