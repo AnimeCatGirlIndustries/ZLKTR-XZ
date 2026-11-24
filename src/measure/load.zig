@@ -51,9 +51,18 @@ pub fn run() bool {
         return false;
     };
     defer disk.stop();
-    if (disk.thread.awaitInPlace(5 * std.time.ns_per_s) != .in_place) {
-        log.err("the disk thread did not come into place", .{});
-        return false;
+    switch (disk.thread.awaitInPlace(5 * std.time.ns_per_s)) {
+        .in_place => {},
+        // on the unit, a shell whose group does not give it the program's core: the
+        // reading is run where the deck program runs
+        .ended => |fault| {
+            log.err("the disk thread was not placed on core {d} in the default class: {t}; run it in the group the deck program runs in", .{ board.cores.program, fault });
+            return false;
+        },
+        .late => {
+            log.err("the disk thread did not come into place within 5 s", .{});
+            return false;
+        },
     }
 
     const socket = present() orelse {
