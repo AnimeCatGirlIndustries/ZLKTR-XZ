@@ -133,15 +133,78 @@ pub const Body = union(enum) {
     strip_clear,
     /// The artwork cleared: one fragment, a length of zero (documented).
     artwork_clear,
-    /// One fragment of a strip: its place, from 0, of `strip_fragments`, and its bytes, the
-    /// last fragment's padded with zeros.
+    /// One fragment of the waveform strip, of `strip_fragments`.
     strip: Fragment,
+    /// One fragment of the artwork: a three-byte length, then the JPEG (documented).
+    artwork: Fragment,
 };
 
+/// One fragment of a record sent in fragments: its place, from 0, of `count`, and its 58
+/// bytes, the last fragment's padded with zeros.
 pub const Fragment = struct {
     index: u16,
+    count: u16,
     data: [fragment_bytes]u8,
 };
+
+/// A picture to show on the jog: a JPEG embedded in the loaded file, passed through as it is
+/// (Colin, JDQ3), with the load it is of and a number that moves each time the thread takes
+/// a picture, so that one arriving late for the same load is sent again.
+pub const Picture = struct {
+    of: u32,
+    serial: u32,
+    jpeg: []const u8,
+
+    /// Fragments of its record: a three-byte length, then the JPEG.
+    pub fn fragments(self: Picture) u16 {
+        return @intCast((3 + self.jpeg.len + fragment_bytes - 1) / fragment_bytes);
+    }
+};
+
+/// The side of a JPEG the jog was seen to show (documented: a 240 x 240 baseline JPEG).
+pub const picture_side = 240;
+
+/// Whether `jpeg` is of the form the jog was seen to show: a baseline JPEG (SOF0) of 240 x
+/// 240, eight bits, YCbCr 4:2:0 (the first component sampled 2 x 2, the others 1 x 1), with
+/// no restart interval. Read from the markers before the scan alone, never decoded; other
+/// forms are not known to show, and are not sent (the jog display plan's JD6).
+pub fn pictureFits(jpeg: []const u8) bool {
+    if (jpeg.len < 4 or jpeg[0] != 0xff or jpeg[1] != 0xd8) return false;
+    var at: usize = 2;
+    var baseline = false;
+    // each segment moves `at` on by at least four bytes: the loop ends within the bytes
+    while (at + 4 <= jpeg.len) {
+        if (jpeg[at] != 0xff) return false;
+        const marker = jpeg[at + 1];
+        // fill bytes before a marker
+        if (marker == 0xff) {
+            at += 1;
+            continue;
+        }
+        const len = std.mem.readInt(u16, jpeg[at + 2 ..][0..2], .big);
+        if (len < 2 or at + 2 + len > jpeg.len) return false;
+        const seg = jpeg[at + 4 .. at + 2 + len];
+        switch (marker) {
+            0xc0 => {
+                if (seg.len != 6 + 3 * 3) return false;
+                const height = std.mem.readInt(u16, seg[1..3], .big);
+                const width = std.mem.readInt(u16, seg[3..5], .big);
+                if (seg[0] != 8 or height != picture_side or width != picture_side or seg[5] != 3) return false;
+                if (seg[6 + 1] != 0x22 or seg[9 + 1] != 0x11 or seg[12 + 1] != 0x11) return false;
+                baseline = true;
+            },
+            // any other frame's start: extended, progressive, lossless, arithmetic
+            0xc1...0xc3, 0xc5...0xc7, 0xc9...0xcb, 0xcd...0xcf => return false,
+            // a restart interval other than none
+            0xdd => if (seg.len != 2 or std.mem.readInt(u16, seg[0..2], .big) != 0) return false,
+            // the scan: everything that decides is before it
+            0xda => return baseline,
+            else => {},
+        }
+        at += 2 + len;
+    }
+    return false;
+}
 
 /// One record, with the record number the jog sees: a number moves with each new record,
 /// and a frame sent again repeats it.
@@ -162,6 +225,7 @@ fn kindOf(body: Body) u8 {
         .strip_clear => 0x2c,
         .artwork_clear => 0x33,
         .strip => 0x2c,
+        .artwork => 0x33,
     };
 }
 
@@ -393,9 +457,9 @@ pub fn frame(record: Record, deck: board.Deck, mode: Mode, counter: u16, out: *[
             writeOneFragment(out);
             out[18] = 0x80;
         },
-        .strip => |f| {
+        .strip, .artwork => |f| {
             std.mem.writeInt(u16, out[14..16], f.index + 1, .little);
-            std.mem.writeInt(u16, out[16..18], strip_fragments, .little);
+            std.mem.writeInt(u16, out[16..18], f.count, .little);
             out[18..76].* = f.data;
         },
     }
@@ -409,12 +473,15 @@ pub fn frame(record: Record, deck: board.Deck, mode: Mode, counter: u16, out: *[
     links.stamp(out);
 }
 
-/// The strip, when it is of the load the view shows.
-fn ofLoad(track: Track, strip: ?*const Strip) ?*const Strip {
-    const s = strip orelse return null;
-    return switch (track) {
-        .empty => null,
-        .loaded => |l| if (s.of == l.id) s else null,
+/// What is to be sent of the load the view shows: a strip or picture of another, nothing.
+fn ofLoad(track: Track, sends: Sender.Sends) Sender.Sends {
+    const id = switch (track) {
+        .empty => return .{},
+        .loaded => |l| l.id,
+    };
+    return .{
+        .strip = if (sends.strip) |st| (if (st.of == id) st else null) else null,
+        .picture = if (sends.picture) |p| (if (p.of == id) p else null) else null,
     };
 }
 
@@ -435,8 +502,12 @@ pub const Sender = struct {
     length_told: bool = false,
     /// The strip's next fragment while one is being sent; and whether the strip of the
     /// present load has been begun.
-    run: ?u16 = null,
+    strip_run: ?u16 = null,
     strip_begun: bool = false,
+    /// The artwork's next fragment while one is being sent; and the picture's number
+    /// whose sending was begun.
+    art_run: ?u16 = null,
+    art_begun: ?u32 = null,
 
     pub const At = union(enum) {
         /// No track: a status every frame.
@@ -450,14 +521,20 @@ pub const Sender = struct {
     pub const Change = enum { zeros_2d, zeros_30, length, strip_clear, artwork_clear, unloading_strip, unloading_artwork };
     pub const Round = enum { status, zeros_2d, zeros_30, length };
 
-    /// The record for the next frame to this jog. `strip` is the strip ready to send, if
-    /// any: one of another load than the view's is not sent.
-    pub fn next(self: *Sender, view: View, strip: ?*const Strip) Record {
+    /// What there is to send beside the status, each when it is ready.
+    pub const Sends = struct {
+        strip: ?*const Strip = null,
+        picture: ?Picture = null,
+    };
+
+    /// The record for the next frame to this jog. A strip or a picture of another load than
+    /// the view's is not sent.
+    pub fn next(self: *Sender, view: View, sends: Sends) Record {
         self.follow(view.track);
         const body: Body = switch (self.at) {
             .empty => .{ .status = view },
             .changing => |c| self.change(c),
-            .round => |r| self.round(r, view, ofLoad(view.track, strip)),
+            .round => |r| self.round(r, view, ofLoad(view.track, sends)),
         };
         const record: Record = .{ .number = self.number, .held = view.track == .loaded, .body = body };
         self.number +%= 1;
@@ -475,8 +552,10 @@ pub const Sender = struct {
             .loaded => |l| if (self.told != l.id) {
                 self.told = l.id;
                 self.length_told = false;
-                self.run = null;
+                self.strip_run = null;
                 self.strip_begun = false;
+                self.art_run = null;
+                self.art_begun = null;
                 self.at = .{ .changing = .zeros_2d };
             },
         }
@@ -496,14 +575,19 @@ pub const Sender = struct {
         return body;
     }
 
-    /// A round: the status, then three records, `2d`, `30` and `3f`. While a strip is
-    /// being sent its fragments take the three places, the length first told in its `3f`
-    /// as ever; the status keeps its place in every round.
-    fn round(self: *Sender, r: Round, view: View, strip: ?*const Strip) Body {
-        if (strip != null and !self.strip_begun) {
+    /// A round: the status, then three records, `2d`, `30` and `3f`. While a strip or the
+    /// artwork is being sent its fragments take the three places, the strip's first, the
+    /// length first told in its `3f` as ever; the status keeps its place in every round. A
+    /// picture taken again for the same load is sent again from its start.
+    fn round(self: *Sender, r: Round, view: View, sends: Sends) Body {
+        if (sends.strip != null and !self.strip_begun) {
             self.strip_begun = true;
-            self.run = 0;
+            self.strip_run = 0;
         }
+        if (sends.picture) |p| if (self.art_begun != p.serial) {
+            self.art_begun = p.serial;
+            self.art_run = 0;
+        };
         const after: Round, const own: Body = switch (r) {
             .status => .{ .zeros_2d, .{ .status = view } },
             .zeros_2d => .{ .zeros_30, .zeros_2d },
@@ -513,21 +597,35 @@ pub const Sender = struct {
         self.at = .{ .round = after };
         return switch (r) {
             .status => own,
-            .length => if (!self.length_told) .{ .length = self.lengthOnce(view.track) } else self.fragment(strip) orelse own,
-            .zeros_2d, .zeros_30 => self.fragment(strip) orelse own,
+            .length => if (!self.length_told) .{ .length = self.lengthOnce(view.track) } else self.fragment(sends) orelse own,
+            .zeros_2d, .zeros_30 => self.fragment(sends) orelse own,
         };
     }
 
-    /// The strip's next fragment, while one is being sent.
-    fn fragment(self: *Sender, strip: ?*const Strip) ?Body {
-        const s = strip orelse return null;
-        const i = self.run orelse return null;
-        var f: Fragment = .{ .index = i, .data = @splat(0) };
-        const from = @as(usize, i) * fragment_bytes;
-        const to = @min(from + fragment_bytes, strip_bytes);
-        @memcpy(f.data[0 .. to - from], s.bytes[from..to]);
-        self.run = if (i + 1 < strip_fragments) i + 1 else null;
-        return .{ .strip = f };
+    /// The next fragment of what is being sent: the strip's, then the artwork's.
+    fn fragment(self: *Sender, sends: Sends) ?Body {
+        if (sends.strip) |s| if (self.strip_run) |i| {
+            var f: Fragment = .{ .index = i, .count = strip_fragments, .data = @splat(0) };
+            const from = @as(usize, i) * fragment_bytes;
+            const to = @min(from + fragment_bytes, strip_bytes);
+            @memcpy(f.data[0 .. to - from], s.bytes[from..to]);
+            self.strip_run = if (i + 1 < strip_fragments) i + 1 else null;
+            return .{ .strip = f };
+        };
+        if (sends.picture) |p| if (self.art_run) |i| {
+            const count = p.fragments();
+            var f: Fragment = .{ .index = i, .count = count, .data = @splat(0) };
+            // the record's bytes: the JPEG's length in three bytes, little endian, then it
+            for (&f.data, @as(usize, i) * fragment_bytes..) |*b, at| b.* = if (at < 3)
+                @truncate(p.jpeg.len >> @intCast(8 * at))
+            else if (at - 3 < p.jpeg.len)
+                p.jpeg[at - 3]
+            else
+                0;
+            self.art_run = if (i + 1 < count) i + 1 else null;
+            return .{ .artwork = f };
+        };
+        return null;
     }
 
     /// The length the first time a `3f` goes out after a load, null after.
@@ -683,7 +781,7 @@ test "a record of one fragment: its kind, fragment 1 of 1, its data; the second 
 
 fn kinds(sender: *Sender, view: View, comptime n: usize) [n]std.meta.Tag(Body) {
     var out: [n]std.meta.Tag(Body) = undefined;
-    for (&out) |*k| k.* = sender.next(view, null).body;
+    for (&out) |*k| k.* = sender.next(view, .{}).body;
     return out;
 }
 
@@ -702,7 +800,7 @@ test "the sender: a status every frame with no track; the records of a load; the
     var t: Sender = .{};
     var lengths: [3]?Ms = .{ 1, 1, 1 };
     var i: usize = 0;
-    for (0..13) |_| switch (t.next(loaded, null).body) {
+    for (0..13) |_| switch (t.next(loaded, .{}).body) {
         .length => |l| {
             lengths[i] = l;
             i += 1;
@@ -726,17 +824,17 @@ test "the sender: a new load midway through a round starts the load's records ag
 
 test "the sender says in every record whether the jog holds a track, fragments too" {
     var s: Sender = .{};
-    try testing.expect(!s.next(.{}, null).held);
+    try testing.expect(!s.next(.{}, .{}).held);
     const loaded: View = .{ .track = .{ .loaded = .{ .id = 1, .transport = .cued, .playhead = 0, .length = 1 } } };
-    for (0..9) |_| try testing.expect(s.next(loaded, null).held);
+    for (0..9) |_| try testing.expect(s.next(loaded, .{}).held);
     // let go: the clears and the statuses after say no track
-    for (0..3) |_| try testing.expect(!s.next(.{}, null).held);
+    for (0..3) |_| try testing.expect(!s.next(.{}, .{}).held);
 }
 
 test "the sender numbers each record one more than the last, and wraps" {
     var s: Sender = .{ .number = 0xffff };
-    try testing.expectEqual(@as(u16, 0xffff), s.next(.{}, null).number);
-    try testing.expectEqual(@as(u16, 0), s.next(.{}, null).number);
+    try testing.expectEqual(@as(u16, 0xffff), s.next(.{}, .{}).number);
+    try testing.expectEqual(@as(u16, 0), s.next(.{}, .{}).number);
 }
 
 test "a strip: the prefix, then each column its colour, its height held to the tallest seen, the inner height and the rest zero; 73 fragments of 58" {
@@ -755,7 +853,7 @@ test "a strip: the prefix, then each column its colour, its height held to the t
 
     // its last fragment in a frame: number 73 of 73, what is left of the strip, then zeros
     var out: [frame_len]u8 = undefined;
-    var f: Fragment = .{ .index = 72, .data = @splat(0) };
+    var f: Fragment = .{ .index = 72, .count = strip_fragments, .data = @splat(0) };
     const rest = strip_bytes - 72 * fragment_bytes;
     @memcpy(f.data[0..rest], s.bytes[72 * fragment_bytes ..]);
     frame(.{ .number = 3, .held = true, .body = .{ .strip = f } }, .right, .simple, 0, &out);
@@ -771,17 +869,17 @@ test "the sender: a strip of the load shown takes the round's places but the sta
     var s: Sender = .{};
     const loaded: View = .{ .track = .{ .loaded = .{ .id = 4, .transport = .cued, .playhead = 0, .length = 90_000 } } };
     // the load's records first, the strip not among them
-    for (0..5) |_| try testing.expect(s.next(loaded, &strip).body != .strip);
+    for (0..5) |_| try testing.expect(s.next(loaded, .{ .strip = &strip }).body != .strip);
     // the first round: the status, two fragments, the length
-    try testing.expect(s.next(loaded, &strip).body == .status);
-    try testing.expectEqual(@as(u16, 0), s.next(loaded, &strip).body.strip.index);
-    try testing.expectEqual(@as(u16, 1), s.next(loaded, &strip).body.strip.index);
-    try testing.expectEqual(@as(?Ms, 90_000), s.next(loaded, &strip).body.length);
+    try testing.expect(s.next(loaded, .{ .strip = &strip }).body == .status);
+    try testing.expectEqual(@as(u16, 0), s.next(loaded, .{ .strip = &strip }).body.strip.index);
+    try testing.expectEqual(@as(u16, 1), s.next(loaded, .{ .strip = &strip }).body.strip.index);
+    try testing.expectEqual(@as(?Ms, 90_000), s.next(loaded, .{ .strip = &strip }).body.length);
     // then three fragments a round until the 73rd, the status in each round
     var index: u16 = 2;
     var statuses: u32 = 0;
     while (index < strip_fragments) {
-        switch (s.next(loaded, &strip).body) {
+        switch (s.next(loaded, .{ .strip = &strip }).body) {
             .strip => |f| {
                 try testing.expectEqual(index, f.index);
                 index += 1;
@@ -793,11 +891,104 @@ test "the sender: a strip of the load shown takes the round's places but the sta
     try testing.expectEqual(@as(u32, 24), statuses);
     // sent once: the rounds go on as before
     var after: [8]std.meta.Tag(Body) = undefined;
-    for (&after) |*k| k.* = s.next(loaded, &strip).body;
+    for (&after) |*k| k.* = s.next(loaded, .{ .strip = &strip }).body;
     for (after) |k| try testing.expect(k != .strip);
 
     // a strip of another load is not sent
     var other: Sender = .{};
     strip.of = 5;
-    for (0..40) |_| try testing.expect(other.next(loaded, &strip).body != .strip);
+    for (0..40) |_| try testing.expect(other.next(loaded, .{ .strip = &strip }).body != .strip);
+}
+
+/// The head of a JPEG, as far as its scan, with the frame's start given: SOI, an APP0, the
+/// frame (`sof`, its precision, height, width and the three components' sampling), a
+/// restart interval when `restart` is not null, then the scan's header.
+fn jpegHead(buf: []u8, sof: u8, height: u16, width: u16, y_sampling: u8, restart: ?u16) []const u8 {
+    var n: usize = 0;
+    const put = struct {
+        fn bytes(b: []u8, at: *usize, what: []const u8) void {
+            @memcpy(b[at.*..][0..what.len], what);
+            at.* += what.len;
+        }
+    }.bytes;
+    put(buf, &n, &.{ 0xff, 0xd8 });
+    put(buf, &n, &.{ 0xff, 0xe0, 0x00, 0x06, 'J', 'F', 'I', 'F' });
+    put(buf, &n, &.{ 0xff, sof, 0x00, 17, 8 });
+    put(buf, &n, &.{ @truncate(height >> 8), @truncate(height), @truncate(width >> 8), @truncate(width), 3 });
+    put(buf, &n, &.{ 1, y_sampling, 0, 2, 0x11, 1, 3, 0x11, 1 });
+    if (restart) |r| put(buf, &n, &.{ 0xff, 0xdd, 0x00, 0x04, @truncate(r >> 8), @truncate(r) });
+    put(buf, &n, &.{ 0xff, 0xda, 0x00, 0x0c, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 0x3f, 0 });
+    return buf[0..n];
+}
+
+test "a picture fits the jog when it is a baseline JPEG of 240 x 240, YCbCr 4:2:0, with no restart interval; read from its head alone" {
+    var buf: [128]u8 = undefined;
+    try testing.expect(pictureFits(jpegHead(&buf, 0xc0, 240, 240, 0x22, null)));
+    try testing.expect(pictureFits(jpegHead(&buf, 0xc0, 240, 240, 0x22, 0)));
+    // another side, another sampling, progressive, a restart interval: not sent
+    try testing.expect(!pictureFits(jpegHead(&buf, 0xc0, 500, 500, 0x22, null)));
+    try testing.expect(!pictureFits(jpegHead(&buf, 0xc0, 240, 240, 0x11, null)));
+    try testing.expect(!pictureFits(jpegHead(&buf, 0xc2, 240, 240, 0x22, null)));
+    try testing.expect(!pictureFits(jpegHead(&buf, 0xc0, 240, 240, 0x22, 16)));
+    // not a JPEG, and one cut short before its scan
+    try testing.expect(!pictureFits("\x89PNG\r\n\x1a\n"));
+    const whole = jpegHead(&buf, 0xc0, 240, 240, 0x22, null);
+    try testing.expect(!pictureFits(whole[0 .. whole.len - 14]));
+    try testing.expect(!pictureFits(whole[0..20]));
+}
+
+test "the artwork: after the strip, its record a three-byte length then the JPEG, fragment by fragment, the last padded; a picture taken again is sent again" {
+    var jpeg: [100]u8 = undefined;
+    for (&jpeg, 0..) |*b, i| b.* = @intCast(i);
+    const loaded: View = .{ .track = .{ .loaded = .{ .id = 4, .transport = .cued, .playhead = 0, .length = 90_000 } } };
+    var picture: Picture = .{ .of = 4, .serial = 1, .jpeg = &jpeg };
+    try testing.expectEqual(@as(u16, 2), picture.fragments());
+    var s: Sender = .{};
+    var art: [4]Fragment = undefined;
+    var n: usize = 0;
+    for (0..20) |_| switch (s.next(loaded, .{ .picture = picture }).body) {
+        .artwork => |f| {
+            art[n] = f;
+            n += 1;
+        },
+        else => {},
+    };
+    try testing.expectEqual(@as(usize, 2), n);
+    try testing.expectEqual(@as(u16, 0), art[0].index);
+    try testing.expectEqual(@as(u16, 2), art[0].count);
+    try testing.expectEqualSlices(u8, &.{ 100, 0, 0 }, art[0].data[0..3]);
+    try testing.expectEqualSlices(u8, jpeg[0..55], art[0].data[3..]);
+    try testing.expectEqualSlices(u8, jpeg[55..], art[1].data[0..45]);
+    try testing.expect(std.mem.allEqual(u8, art[1].data[45..], 0));
+    var out: [frame_len]u8 = undefined;
+    frame(.{ .number = 0, .held = true, .body = .{ .artwork = art[1] } }, .left, .artwork, 0, &out);
+    try testing.expectEqualSlices(u8, &.{ 0x10, 0x33, 2, 0, 2, 0 }, out[12..18]);
+
+    // taken again for the same load: sent again from its start
+    picture.serial = 2;
+    var again: usize = 0;
+    for (0..8) |_| switch (s.next(loaded, .{ .picture = picture }).body) {
+        .artwork => |f| {
+            if (again == 0) try testing.expectEqual(@as(u16, 0), f.index);
+            again += 1;
+        },
+        else => {},
+    };
+    try testing.expectEqual(@as(usize, 2), again);
+
+    // with the strip ready too: the strip's fragments go first
+    var heights: [strip_columns]u8 = @splat(1);
+    var strip: Strip = undefined;
+    strip.init(4, &heights);
+    var t: Sender = .{};
+    var first_art: ?usize = null;
+    var last_strip: usize = 0;
+    for (0..140) |i| switch (t.next(loaded, .{ .strip = &strip, .picture = picture }).body) {
+        .strip => last_strip = i,
+        .artwork => if (first_art == null) {
+            first_art = i;
+        },
+        else => {},
+    };
+    try testing.expect(first_art.? > last_strip);
 }

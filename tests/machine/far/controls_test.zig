@@ -41,6 +41,7 @@ const Running = struct {
     lanes: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Said) = @splat(.{}),
     read: rt.Published(deck.disk.preferences.Preferences) = .{},
     overviews: [Controls.Disk.lane_count]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
+    artworks: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
     controls: Controls = undefined,
@@ -50,7 +51,7 @@ const Running = struct {
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, &self.rings, &self.reports) |*d, *ring, *report| d.* = .{ .commands = ring, .report = report };
-        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews });
+        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks });
         try self.controls.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.controls.thread.awaitInPlace(5 * std.time.ns_per_s));
     }
@@ -388,7 +389,7 @@ test "each jog is written its deck's display: the left, holding a track, the rec
     var buf: [links.of(.jog_l).write]u8 = undefined;
     for (0..frames) |k| {
         // no overview is published: no strip
-        const record = sender.next(shown, null);
+        const record = sender.next(shown, .{});
         try testing.expectEqual(@as(u16, @intCast(k)), record.number);
         deck.links.jog_display.frame(record, .left, mode, @intCast(k), &buf);
         far.sent(.jog_l, &buf);
@@ -439,10 +440,58 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
     var k: u16 = 0;
     var fragments: u32 = 0;
     while (fragments < jd.strip_fragments) : (k += 1) {
-        const record = sender.next(shown, &strip);
+        const record = sender.next(shown, .{ .strip = &strip });
         if (record.body == .strip) fragments += 1;
         jd.frame(record, .left, mode, k, &buf);
         far.sent(.jog_l, &buf);
+    }
+}
+
+test "a deck whose loaded file holds a picture of the jog's form has its jog sent it as artwork, after the load's records, between the statuses" {
+    var running: Running = .{};
+    // the left deck holds a track, and its lane's slot holds the picture found in its file:
+    // the head of a baseline JPEG of 240 x 240, YCbCr 4:2:0, then a few bytes of scan and its
+    // end. The jog never decodes it; what is judged is that its bytes are what was sent
+    const load: deck.arena.Loaded = .{ .lane = 0, .load = 7 };
+    var held = reportAt(.running);
+    held.of = load;
+    held.frames = 30 * deck.config.arena.rate;
+    running.reports[@backingInt(board.Deck.left)].publish(&held);
+    const head = [_]u8{
+        0xff, 0xd8, 0xff, 0xc0, 0x00, 17, 8, 0x00, 240,  0x00, 240,  3, 1,    0x22, 0,    2,    0x11, 1,    3,    0x11, 1,
+        0xff, 0xda, 0x00, 0x0c, 3,    1,  0, 2,    0x11, 3,    0x11, 0, 0x3f, 0,    0x12, 0x34, 0x56, 0xff, 0xd9,
+    };
+    var slot: deck.disk.lane.Artwork = .{ .of = load, .len = head.len };
+    @memcpy(slot.bytes[0..head.len], &head);
+    running.artworks[deck.disk.lane.of(.left, 0)].publish(&slot);
+    try running.begin();
+    defer {
+        running.controls.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    var period: u16 = 4000;
+    for (0..6) |_| {
+        for (0..4) |_| {
+            far.reply(.jog_l, &periodReply(.jog_l, period));
+            period += 1;
+        }
+        far.sleepMs(20);
+    }
+    // the records the sender gives with that picture, the first taken (its number 1), up to
+    // and with its one fragment, in the default mode
+    const jd = deck.links.jog_display;
+    const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(load), .transport = .paused, .playhead = 0, .length = 30_000 } } };
+    const picture: jd.Picture = .{ .of = @bitCast(load), .serial = 1, .jpeg = &head };
+    try testing.expect(jd.pictureFits(picture.jpeg));
+    var sender: jd.Sender = .{};
+    var buf: [links.of(.jog_l).write]u8 = undefined;
+    var k: u16 = 0;
+    while (true) : (k += 1) {
+        const record = sender.next(shown, .{ .picture = picture });
+        jd.frame(record, .left, .simple, k, &buf);
+        far.sent(.jog_l, &buf);
+        if (record.body == .artwork) break;
     }
 }
 

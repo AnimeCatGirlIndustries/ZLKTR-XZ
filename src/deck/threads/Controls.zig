@@ -66,6 +66,8 @@ pub const Disk = struct {
     read: *rt.Published(loader.preferences.Preferences),
     /// Each lane's overview as the loader makes it: what a jog's strip is made from.
     overviews: *[lane_count]rt.Published(waveform.Overview),
+    /// Each lane's embedded picture as the loader found it: what a jog's artwork is.
+    artworks: *[lane_count]rt.Published(loader.lane.Artwork),
 
     /// The arena's lanes: a stem of a deck each.
     pub const lane_count = board.decks * config.deck.stems;
@@ -173,6 +175,12 @@ const JogDisplay = struct {
     strip: jog_display.Strip = undefined,
     has_strip: bool = false,
     overview_seen: u32 = 0,
+    /// The picture of the deck's load when it is of the form the jog shows; the count of
+    /// pictures taken, which tells the sender one has come; the slot's generation last read.
+    art: loader.lane.Artwork = .{},
+    has_art: bool = false,
+    art_taken: u32 = 0,
+    art_seen: u32 = 0,
 };
 
 shared: *Shared,
@@ -196,6 +204,9 @@ jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
 /// the loader publishing, and then what it copied is not used.
 overview_read: waveform.Overview = .{},
+/// Where a lane's picture is read to, whole, before it is taken: 32 KiB, in the thread's
+/// value and not on its stack.
+artwork_read: loader.lane.Artwork = .{},
 sent: u32 = 0,
 dropped: u32 = 0,
 asked: u32 = 0,
@@ -420,8 +431,12 @@ fn onTick(self: *Controls) void {
             .jog_l, .jog_r => |id| {
                 const jog_of = &self.jogs[@backingInt(deckOfJog(id))];
                 // a record never sent keeps its number, whichever of the link's polls answered first
+                // field by field: the value holds a picture, never to be copied on the stack
                 const number = if (jog_of.pending) |kept| kept.number else jog_of.sender.number;
-                jog_of.* = .{ .sender = .{ .number = number }, .view = jog_of.view, .strip = jog_of.strip, .has_strip = jog_of.has_strip, .overview_seen = jog_of.overview_seen };
+                jog_of.sender = .{ .number = number };
+                jog_of.pending = null;
+                jog_of.budget = 0;
+                jog_of.fault_said = false;
             },
             .power, .panel, .mixer => {},
         };
@@ -485,6 +500,23 @@ fn viewJogs(self: *Controls) void {
             jog_of.has_strip = jog_view.stripOf(&self.overview_read, &jog_of.strip);
         }
     }
+    for (&self.jogs, std.enums.values(board.Deck)) |*jog_of, which| self.takeArt(jog_of, which);
+}
+
+/// The deck's lane's picture, read when its slot has moved: taken when it is a JPEG of the
+/// form the jog shows, and nothing shown otherwise (Colin, JDQ3).
+fn takeArt(self: *Controls, jog_of: *JogDisplay, deck: board.Deck) void {
+    const published = &self.disk.artworks[loader.lane.of(deck, 0)];
+    if (published.generation() == jog_of.art_seen) return;
+    const read_at = published.read(&self.artwork_read) orelse return;
+    jog_of.art_seen = read_at;
+    const got = &self.artwork_read;
+    jog_of.has_art = got.of != null and got.len != 0 and jog_display.pictureFits(got.jpeg());
+    if (!jog_of.has_art) return;
+    @memcpy(jog_of.art.bytes[0..got.len], got.jpeg());
+    jog_of.art.len = got.len;
+    jog_of.art.of = got.of;
+    jog_of.art_taken +%= 1;
 }
 
 fn deckOfJog(id: board.links.Id) board.Deck {
@@ -504,14 +536,15 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     const link = &self.links[@backingInt(jog_display.linkOf(deck))];
     if (jog_of.budget == 0) return;
     jog_of.budget -= 1;
-    var record = jog_of.pending orelse jog_of.sender.next(jog_of.view, if (jog_of.has_strip) &jog_of.strip else null);
+    const picture: ?jog_display.Picture = if (jog_of.has_art) .{ .of = @bitCast(jog_of.art.of.?), .serial = jog_of.art_taken, .jpeg = jog_of.art.jpeg() } else null;
+    var record = jog_of.pending orelse jog_of.sender.next(jog_of.view, .{ .strip = if (jog_of.has_strip) &jog_of.strip else null, .picture = picture });
     // a status kept from a refused write says the view as it is now
     switch (record.body) {
         .status => {
             record.body = .{ .status = jog_of.view };
             record.held = jog_of.view.track == .loaded;
         },
-        .zeros_2d, .zeros_30, .length, .strip_clear, .artwork_clear, .strip => {},
+        .zeros_2d, .zeros_30, .length, .strip_clear, .artwork_clear, .strip, .artwork => {},
     }
     const mode = self.state.jog_display;
     var frame: [jog_display.frame_len]u8 = undefined;

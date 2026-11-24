@@ -256,7 +256,7 @@ pub fn run() Exit {
     // the controls thread: what reads the control surface and sends each deck its commands
     var of_decks: [board.decks]Controls.Deck = undefined;
     for (&of_decks, &decks_shared) |*of, *of_deck| of.* = .{ .commands = &of_deck.commands, .report = &of_deck.report };
-    controls.init(&controls_shared, of_decks, .{ .requests = &shared.requests, .wake = shared.wake, .lanes = &shared.lane, .read = &shared.read, .overviews = &shared.overview });
+    controls.init(&controls_shared, of_decks, .{ .requests = &shared.requests, .wake = shared.wake, .lanes = &shared.lane, .read = &shared.read, .overviews = &shared.overview, .artworks = &shared.artwork });
     controls.start() catch |e| {
         log.err("the controls thread cannot be started ({t})", .{e});
         return .internal;
