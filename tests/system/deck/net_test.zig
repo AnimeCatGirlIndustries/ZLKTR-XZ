@@ -21,13 +21,30 @@ var shared: Net.Shared = undefined;
 var thread: Net = undefined;
 var buffer: [msize]u8 = undefined;
 
-/// The loopback up: the emulator's test machine starts with it down, as the kernel makes
-/// it; elsewhere it is up already, and the call is not made.
-fn loopback() !void {
+/// The loopback up for the test: the emulator's test machine starts with it down, as the
+/// kernel makes it, and another case is about that, so it is brought up only where it is
+/// down and taken down again after (`loopbackDown`). Elsewhere it is up already: nothing
+/// changes. Whether it was brought up here.
+fn loopbackUp() !bool {
     var flags: [16]u8 = undefined;
     const text = std.mem.trimEnd(u8, os.sys.readFile("/sys/class/net/lo/flags", &flags).whole, "\n");
-    if (try std.fmt.parseInt(u32, text[2..], 16) & 1 == 1) return;
+    if (try std.fmt.parseInt(u32, text[2..], 16) & 1 == 1) return false;
     try testing.expectEqual(linux.E.SUCCESS, os.net.bringUp("lo"));
+    return true;
+}
+
+/// The loopback taken down again, as the test found it: what `ip link set dev lo down`
+/// does (the kernel's SIOCGIFFLAGS and SIOCSIFFLAGS, the up flag cleared).
+fn loopbackDown() void {
+    var request: extern struct { name: [16]u8, flags: u16, pad: [22]u8 } = undefined;
+    @memset(std.mem.asBytes(&request), 0);
+    @memcpy(request.name[0..2], "lo");
+    const sock = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
+    if (linux.errno(sock) != .SUCCESS) return;
+    defer os.sys.close(@intCast(sock));
+    if (os.sys.ioctl(@intCast(sock), 0x8913, @intFromPtr(&request)) != .SUCCESS) return;
+    request.flags &= ~@as(u16, 1);
+    _ = os.sys.ioctl(@intCast(sock), 0x8914, @intFromPtr(&request));
 }
 
 fn connect() !i32 {
@@ -117,7 +134,8 @@ fn pairedNow(view: Pairing) bool {
 }
 
 test "a desktop pairs by the code the deck shows, reads the deck's device record, and comes back with the key it was given; a key the deck never gave is refused" {
-    try loopback();
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
     try shared.init();
     defer shared.deinit();
     thread.init(&shared, deck_uid, "test-build");

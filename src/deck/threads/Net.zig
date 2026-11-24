@@ -55,7 +55,7 @@ const connection_base: u64 = 0x100;
 const Op = enum(u1) { receive, send };
 
 fn tagOf(index: usize, op: Op) u64 {
-    return connection_base + index * 2 + @intFromEnum(op);
+    return connection_base + index * 2 + @backingInt(op);
 }
 
 /// The ring's size: the accept, the wake, the tick, and a receive or a send a connection.
@@ -135,16 +135,16 @@ fn run(self: *Net, thread: *Thread) !void {
         }
 
         if (!armed.accept and self.free() != null) {
-            _ = try io.accept(@intFromEnum(Tag.accept), listener, null, null, linux.SOCK.CLOEXEC);
+            _ = try io.accept(@backingInt(Tag.accept), listener, null, null, linux.SOCK.CLOEXEC);
             armed.accept = true;
         }
         if (!armed.wake) {
-            _ = try io.poll_add(@intFromEnum(Tag.wake), self.shared.wake, linux.POLL.IN);
+            _ = try io.poll_add(@backingInt(Tag.wake), self.shared.wake, linux.POLL.IN);
             armed.wake = true;
         }
         // while a code is shown, its minute is watched
         if (!armed.tick and self.host.pairs.showing()) {
-            _ = try io.timeout(@intFromEnum(Tag.tick), &tick, 0, 0);
+            _ = try io.timeout(@backingInt(Tag.tick), &tick, 0, 0);
             armed.tick = true;
         }
         for (&self.connections, 0..) |*c, i| try arm(&io, c, i);
@@ -154,11 +154,11 @@ fn run(self: *Net, thread: *Thread) !void {
         for (cqes[0..n]) |cqe| {
             if (cqe.user_data >= connection_base) {
                 const index: usize = @intCast((cqe.user_data - connection_base) / 2);
-                const op: Op = @enumFromInt((cqe.user_data - connection_base) % 2);
+                const op: Op = @fromBackingInt(@intCast((cqe.user_data - connection_base) % 2));
                 self.completed(&self.connections[index], op, cqe.res);
                 continue;
             }
-            switch (@as(Tag, @enumFromInt(cqe.user_data))) {
+            switch (@as(Tag, @fromBackingInt(@intCast(cqe.user_data)))) {
                 .accept => {
                     armed.accept = false;
                     self.accepted(cqe.res);
@@ -219,7 +219,7 @@ fn freeCount(self: *const Net) u8 {
 
 fn accepted(self: *Net, res: i32) void {
     if (res < 0) {
-        log.warn("a connection could not be accepted ({t})", .{@as(linux.E, @enumFromInt(-res))});
+        log.warn("a connection could not be accepted ({t})", .{@as(linux.E, @fromBackingInt(@intCast(-res)))});
         return;
     }
     const c = self.free() orelse {
