@@ -19,6 +19,7 @@ const Made = struct {
     reports: [board.decks]rt.Published(engine.Report) = @splat(.{}),
     requests: deck.disk.request.Ring = .{},
     lanes: [Controls.Disk.lane_count]rt.Published(lane.Said) = @splat(.{}),
+    read: rt.Published(deck.disk.preferences.Preferences) = .{},
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
     controls: Controls = undefined,
@@ -28,7 +29,7 @@ const Made = struct {
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, &self.rings, &self.reports) |*d, *ring, *report| d.* = .{ .commands = ring, .report = report };
-        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes });
+        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read });
     }
 
     fn end(self: *Made) void {
@@ -127,4 +128,51 @@ test "a tempo a deck's ring had no room for is sent again when it has, and a pre
     controls.look();
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
     try testing.expectEqual(@as(u32, 1), controls.sent);
+}
+
+test "the settings kept on a drive: published, and the disk thread woken, at a hand's change and not at a level; a drive's file applied while no hand has changed anything, once" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    const knob = deck.links.control_map.Control{ .vinyl_speed = .left };
+    const top = deck.config.control.vinyl_top;
+
+    // the knob's first reading, at 0, a level: on the brake it holds, so caught, and the
+    // brake sent as a level; nothing published
+    controls.feed(.{ .control = .{ .control = knob, .value = 0, .t_ns = 1, .level = true } });
+    try testing.expectEqual(@as(?engine.Command, .{ .vinyl = .{ .brake_ms = 0, .start_ms = 0 } }), made.sent(.left));
+    var held: deck.disk.preferences.Preferences = undefined;
+    try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
+    try testing.expectEqual(@as(u64, 0), os.sys.taken(made.disk_wake));
+
+    // a drive's file read: applied, the left brake and start sent, the right deck locked
+    var file: deck.disk.preferences.Preferences = .{};
+    file.deck[0] = .{ .brake_ms = 700, .start_ms = 700 };
+    file.deck[1].locked = true;
+    made.read.publish(&file);
+    controls.look();
+    try testing.expectEqual(@as(?engine.Command, .{ .vinyl = .{ .brake_ms = 700, .start_ms = 700 } }), made.sent(.left));
+    try testing.expect(controls.state.surface[1].brakes.locked);
+    // applying it is no hand's change: nothing published for the drive
+    try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
+    // read again at the next tick, the same generation: nothing more
+    controls.look();
+    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
+
+    // the knob turned: it catches up to the file's 700 first, then sets the brake, a hand's
+    // change: published, and the disk thread woken
+    controls.feed(.{ .control = .{ .control = knob, .value = top, .t_ns = 2, .level = false } });
+    try testing.expect(made.shared.preferences.read(&held) != null);
+    try testing.expectEqual(@as(u16, deck.config.control.vinyl_most_ms), held.deck[0].brake_ms);
+    try testing.expect(held.deck[1].locked);
+    try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
+
+    // another drive's file now: not applied, a hand has changed something
+    file.deck[0].brake_ms = 0;
+    made.read.publish(&file);
+    while (made.sent(.left)) |_| {}
+    controls.look();
+    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
+    try testing.expectEqual(@as(u16, deck.config.control.vinyl_most_ms), controls.state.surface[0].brakes.vinyl.brake_ms);
 }

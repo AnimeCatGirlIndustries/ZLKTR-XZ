@@ -51,11 +51,13 @@ pub const Deck = struct {
 };
 
 /// What the thread is handed of the disk thread: the ring its requests go on and the
-/// counter that wakes it, and each lane's state as it publishes it.
+/// counter that wakes it, each lane's state as it publishes it, and the settings it read
+/// from a drive.
 pub const Disk = struct {
     requests: *loader.request.Ring,
     wake: i32,
     lanes: *[lane_count]rt.Published(loader.lane.Said),
+    read: *rt.Published(loader.preferences.Preferences),
 
     /// The arena's lanes: a stem of a deck each.
     pub const lane_count = board.decks * config.deck.stems;
@@ -93,6 +95,9 @@ pub const Said = struct {
 /// What every other thread reaches of this one. Placed once, by whoever starts it.
 pub const Shared = struct {
     said: rt.Published(Said) = .{},
+    /// What the controller holds of the settings kept on a drive, which the disk thread
+    /// writes there: published at the thread's start, and after each change a hand makes.
+    preferences: rt.Published(loader.preferences.Preferences) = .{},
     /// The counter the thread's ring wakes on: added to when it is asked to stop.
     wake: i32,
 
@@ -152,6 +157,10 @@ sent: u32 = 0,
 dropped: u32 = 0,
 asked: u32 = 0,
 refused: u32 = 0,
+/// The step's count of a hand's changes when the settings were last published.
+published_changed: u32 = 0,
+/// The generation of the disk thread's settings last given to the step.
+read_seen: ?u32 = null,
 
 /// Make the thread's value, in place. Nothing runs until `start`.
 pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk) void {
@@ -191,6 +200,7 @@ fn run(self: *Controls, thread: *Thread) !void {
     self.touch_sought_ns = os.sys.monotonicNs();
     defer self.touch.close();
     self.publish();
+    self.publishPreferences();
     thread.inPlace();
     log.info("started", .{});
 
@@ -334,6 +344,16 @@ fn readTouch(self: *Controls) void {
 /// reads becomes something done.
 pub fn feed(self: *Controls, input: step.Input) void {
     self.apply(step.step(&self.state, input));
+    if (self.state.changed != self.published_changed) self.publishPreferences();
+}
+
+/// The settings kept on a drive, as the step holds them, published for the disk thread,
+/// and the thread woken to see them.
+fn publishPreferences(self: *Controls) void {
+    const held = step.preferences(&self.state);
+    self.shared.preferences.publish(&held);
+    self.published_changed = self.state.changed;
+    os.sys.signal(self.disk.wake);
 }
 
 /// What is looked at on a period: a link to open again; each deck's lane and the decks'
@@ -360,6 +380,12 @@ pub fn look(self: *Controls) void {
         // a state that cannot be read whole this time is no news until the next
         if (self.disk.lanes[loader.lane.of(deck, 0)].read(&said) != null) self.feed(.{ .lane = .{ .deck = deck, .said = said } });
     }
+    // the settings a drive held, once each time the disk thread reads a drive's
+    var kept: loader.preferences.Preferences = undefined;
+    if (self.disk.read.read(&kept)) |generation| if (self.read_seen != generation) {
+        self.read_seen = generation;
+        self.feed(.{ .preferences = kept });
+    };
     var in_place = true;
     for (self.decks, &self.phase) |deck, *phase| {
         var report: engine.Report = undefined;

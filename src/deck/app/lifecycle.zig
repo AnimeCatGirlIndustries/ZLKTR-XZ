@@ -129,14 +129,23 @@ pub fn run() Exit {
         return .internal;
     };
 
+    // made before the disk thread, which reads from it the settings it keeps on a drive
+    controls_shared.init() catch |e| {
+        log.err("the controls thread's wake cannot be made ({t})", .{e});
+        return .event_ring;
+    };
+    defer controls_shared.deinit();
+
     // the disk thread: the first of the program's threads, and the last to be stopped. It
-    // reads each deck's playhead where the deck's thread publishes its report
+    // reads each deck's playhead where the deck's thread publishes its report, and the
+    // settings the controls thread holds
     shared.init() catch |e| {
         log.err("the disk thread's wake cannot be made ({t})", .{e});
         return .event_ring;
     };
     defer shared.deinit();
     for (&shared.report, &decks_shared) |*report, *of_deck| report.* = &of_deck.report;
+    shared.preferences = &controls_shared.preferences;
     disk.init(&shared, &tracks, region);
     disk.start() catch |e| {
         log.err("the disk thread cannot be started ({t})", .{e});
@@ -150,12 +159,6 @@ pub fn run() Exit {
             return .event_ring;
         },
     }
-
-    controls_shared.init() catch |e| {
-        log.err("the controls thread's wake cannot be made ({t})", .{e});
-        return .event_ring;
-    };
-    defer controls_shared.deinit();
 
     // the stop of the decks and the controls, on every way out from here: the decks asked
     // first, all of them, so that they fade together; the controls thread, which waits for
@@ -192,7 +195,7 @@ pub fn run() Exit {
     // the controls thread: what reads the control surface and sends each deck its commands
     var of_decks: [board.decks]Controls.Deck = undefined;
     for (&of_decks, &decks_shared) |*of, *of_deck| of.* = .{ .commands = &of_deck.commands, .report = &of_deck.report };
-    controls.init(&controls_shared, of_decks, .{ .requests = &shared.requests, .wake = shared.wake, .lanes = &shared.lane });
+    controls.init(&controls_shared, of_decks, .{ .requests = &shared.requests, .wake = shared.wake, .lanes = &shared.lane, .read = &shared.read });
     controls.start() catch |e| {
         log.err("the controls thread cannot be started ({t})", .{e});
         return .internal;
