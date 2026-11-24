@@ -24,7 +24,7 @@ const rt = core.rt;
 const config = @import("../config.zig");
 const files = @import("../files/root.zig");
 const arena_module = @import("../arena/root.zig");
-const wav = @import("../codec/wav.zig");
+const codec = @import("../codec/root.zig");
 const waveform = @import("../waveform/overview.zig");
 const detail = @import("../waveform/detail.zig");
 const engine = @import("../engine/root.zig");
@@ -115,7 +115,7 @@ const Load = struct {
     /// Reads that failed one after another.
     failures: u8 = 0,
     /// Its header, once parsed: the lane is committed from then.
-    info: ?wav.Info = null,
+    info: ?codec.Info = null,
     /// The next page of the track to make.
     next_page: u32 = 0,
     /// Samples a conversion made beyond full scale and held to it.
@@ -375,7 +375,7 @@ fn parse(self: *Loader, l: u8) void {
     // known
     std.debug.assert(load.base == 0);
     const source: Arrived = .{ .bytes = self.region[0..@intCast(load.arrived)], .file_bytes = load.file_bytes, .read_end = load.read_end };
-    const info = wav.parse(source) catch |e| {
+    const info = codec.parse(source) catch |e| {
         // the parser wanted bytes that have not arrived: it is run again when more have,
         // unless the window is full of what is before the audio
         if (e == error.ReadFailed) {
@@ -383,7 +383,7 @@ fn parse(self: *Loader, l: u8) void {
             log.warn("lane {d}: {s} has more than the load window's {d} bytes before its audio: not loaded", .{ l, lane.path[0..lane.path_len], self.region.len });
             return self.reject(l, .incomplete);
         }
-        return self.reject(l, wav.refusal(e));
+        return self.reject(l, codec.refusal(e));
     };
     if (!convert.takes(info.rate)) return self.reject(l, .unsupported_rate);
     // its length in the arena's frames, by the one conversion every program shares
@@ -438,7 +438,7 @@ fn refuse(self: *Loader, l: u8, why: core.Refusal) void {
 }
 
 /// Whether the bytes a page needs are in the region, or no more will come.
-fn arrivedFor(self: *const Loader, load: *const Load, info: wav.Info, track_page: u32) bool {
+fn arrivedFor(self: *const Loader, load: *const Load, info: codec.Info, track_page: u32) bool {
     _ = self;
     if (load.read_end) return true;
     const needs = convert.needs(Arena, track_page, info.rate, info.frames);
@@ -475,7 +475,7 @@ fn makePages(self: *Loader) void {
         // what the file ends short of its header's word is silence
         const have: usize = @intCast(@min(end, load.arrived) -| bytes.offset);
         const at: usize = @intCast(bytes.offset - load.base);
-        wav.unpack(info.depth, self.region[at..][0..@min(have, bytes.len)], source);
+        codec.pcm.unpack(info, self.region[at..][0..@min(have, bytes.len)], source);
         const made = convert.make(Arena, page, source, p, info.rate, info.frames);
         load.clipped +|= made.clipped;
         const here = @min(page_frames, lane.frames - p * page_frames);

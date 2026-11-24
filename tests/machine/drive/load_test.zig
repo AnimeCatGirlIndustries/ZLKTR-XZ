@@ -581,3 +581,68 @@ test "a file bigger than the load window is read through it: every page of its t
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
+
+/// A 16-bit stereo AIFF at `rate` whose frame i is (sampleOf(i), -sampleOf(i)), big endian:
+/// its header a field at a time (the rate as an 80-bit extended number), then its frames.
+fn makeAiff(buf: []u8, rate: u32, frames: u32) []const u8 {
+    @memcpy(buf[0..4], "FORM");
+    std.mem.writeInt(u32, buf[4..8], 4 + 26 + 16 + frames * 4, .big);
+    @memcpy(buf[8..12], "AIFF");
+    @memcpy(buf[12..16], "COMM");
+    std.mem.writeInt(u32, buf[16..20], 18, .big);
+    std.mem.writeInt(u16, buf[20..22], 2, .big);
+    std.mem.writeInt(u32, buf[22..26], frames, .big);
+    std.mem.writeInt(u16, buf[26..28], 16, .big);
+    const top: u6 = @intCast(31 - @clz(rate));
+    std.mem.writeInt(u16, buf[28..30], @as(u16, 16383) + top, .big);
+    std.mem.writeInt(u64, buf[30..38], @as(u64, rate) << (63 - top), .big);
+    @memcpy(buf[38..42], "SSND");
+    std.mem.writeInt(u32, buf[42..46], 8 + frames * 4, .big);
+    std.mem.writeInt(u32, buf[46..50], 0, .big);
+    std.mem.writeInt(u32, buf[50..54], 0, .big);
+    for (0..frames) |i| {
+        std.mem.writeInt(i16, buf[54 + i * 4 ..][0..2], sampleOf(i), .big);
+        std.mem.writeInt(i16, buf[56 + i * 4 ..][0..2], -sampleOf(i), .big);
+    }
+    return buf[0 .. 54 + frames * 4];
+}
+
+test "an AIFF on the stick is loaded as a WAV is: its big-endian frames are the arena's, at their places, and its track whole" {
+    var running: bench.Running = undefined;
+    try running.begin();
+    defer running.end();
+    const shared = &running.shared;
+    const left = lane.of(.left, 0);
+    const path = "/run/stick/1/an aiff tone.aif";
+
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    try clearRoot("/run/stick/1");
+    try putFile(path, makeAiff(&file_bytes, 44_100, tone_frames));
+    try forgetFiles();
+    try ask(shared, .{ .load = .{ .deck = .left, .request = 51 } });
+    const ready = (try awaitLane(shared, left, .ready, 51)).ready;
+    try testing.expectEqual(@as(u32, tone_frames), ready.frames);
+    try testing.expectEqualStrings("an aiff tone.aif", ready.name.slice());
+    const until = os.sys.monotonicNs() + within_ns;
+    var overview: deck.waveform.Overview = undefined;
+    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
+        if (shared.overview[left].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
+    }
+    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    const pages = (tone_frames + 4095) / 4096;
+    for (0..pages) |page| {
+        const first = page * 4096;
+        const last = @min(first + 4095, tone_frames - 1);
+        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, @intCast(first), heard[0 .. last - first + 1]));
+        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(first)) * 256)) * deck.arena.sample.scale, heard[0][0]);
+        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, -sampleOf(last)) * 256)) * deck.arena.sample.scale, heard[last - first][1]);
+    }
+
+    try ask(shared, .{ .unload = .{ .deck = .left } });
+    _ = try awaitLane(shared, left, .empty, null);
+    try takeFile(path);
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+}

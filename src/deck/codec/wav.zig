@@ -1,6 +1,7 @@
-//! A WAV file: where its audio is, what it is, and its frames out of its bytes. Pure: the
-//! header is read through a source that gives bytes at an offset (`readAt`: a `files`
-//! window in the program, bytes in memory in a test), and nothing here touches a file.
+//! A WAV file: where its audio is and what it is. Pure: the header is read through a source
+//! that gives bytes at an offset (`readAt`: what has arrived of the file in the program,
+//! bytes in memory in a test), and nothing here touches a file. Its frames come out of its
+//! bytes as every container's do (`pcm.unpack`).
 //!
 //! A WAV is a RIFF container of chunks in any order. The two that matter are "fmt " (what
 //! the samples are) and "data" (where they are); everything else is passed over by its
@@ -8,33 +9,10 @@
 //! 16 or 24 bits; the plain form and the extensible one. Which rates load is the arena's
 //! to say, not this file's: a header gives its rate and the loader asks.
 const std = @import("std");
-const core = @import("zlktr_core");
+const pcm = @import("pcm.zig");
 
-pub const Depth = enum {
-    s16,
-    s24,
-
-    pub fn frameBytes(depth: Depth) u32 {
-        return switch (depth) {
-            .s16 => 4,
-            .s24 => 6,
-        };
-    }
-};
-
-pub const Info = struct {
-    /// Where the first frame is in the file.
-    data_offset: u64,
-    /// Frames of audio, of the file's own rate.
-    frames: u32,
-    rate: u32,
-    depth: Depth,
-
-    /// The bytes that hold `count` frames from frame `first`.
-    pub fn bytesOf(info: Info, first: u32, count: u32) struct { offset: u64, len: usize } {
-        return .{ .offset = info.data_offset + @as(u64, first) * info.depth.frameBytes(), .len = @as(usize, count) * info.depth.frameBytes() };
-    }
-};
+const Depth = pcm.Depth;
+const Info = pcm.Info;
 
 pub const Error = error{
     /// Not a RIFF/WAVE file, or its format chunk does not hold together.
@@ -54,20 +32,6 @@ pub const Error = error{
     /// The source did not have bytes the header's walk wanted.
     ReadFailed,
 };
-
-/// The refusal a header's fault is, in the one set every program shares.
-pub fn refusal(e: Error) core.Refusal {
-    return switch (e) {
-        error.NotWav => .not_wav,
-        error.Incomplete => .incomplete,
-        error.UnsupportedEncoding => .unsupported_encoding,
-        error.UnsupportedChannels => .unsupported_channels,
-        error.UnsupportedDepth => .unsupported_depth,
-        error.Empty => .empty,
-        error.TooLong => .too_long,
-        error.ReadFailed => .read_failed,
-    };
-}
 
 /// Chunks looked at before giving up: a file with more than this ahead of its audio is
 /// not one this reader takes (xzii deck/stream/wav.zig, `max_chunks`).
@@ -123,29 +87,6 @@ pub fn parse(source: anytype) Error!Info {
         offset = body + size + (size & 1);
     }
     return error.Incomplete;
-}
-
-/// The file's frames out of its bytes: each sample at 24-bit scale, a 16-bit one times
-/// 256 and a 24-bit one as it is, which is the form the arena takes a file's frames in.
-/// `bytes` holds `out.len` frames or fewer: a frame the bytes do not hold (the file ended
-/// short of what its header said) is silence.
-pub fn unpack(depth: Depth, bytes: []const u8, out: [][2]i32) void {
-    const frame_bytes = depth.frameBytes();
-    const have = @min(out.len, bytes.len / frame_bytes);
-    for (out[0..have], 0..) |*frame, i| {
-        const at = bytes[i * frame_bytes ..];
-        frame.* = switch (depth) {
-            .s16 => .{
-                @as(i32, std.mem.readInt(i16, at[0..2], .little)) * 256,
-                @as(i32, std.mem.readInt(i16, at[2..4], .little)) * 256,
-            },
-            .s24 => .{
-                std.mem.readInt(i24, at[0..3], .little),
-                std.mem.readInt(i24, at[3..6], .little),
-            },
-        };
-    }
-    @memset(out[have..], .{ 0, 0 });
 }
 
 const testing = std.testing;
@@ -225,9 +166,9 @@ fn wavHead(format: Format, before_data: []const u8, data_bytes: u32) Made {
 
 test "a plain file: its audio after the two chunks, its frames from the data's length and the depth" {
     const sixteen = try parse(wavHead(.{}, "", 4000).file());
-    try testing.expectEqual(Info{ .data_offset = 44, .frames = 1000, .rate = 44_100, .depth = .s16 }, sixteen);
+    try testing.expectEqual(Info{ .data_offset = 44, .frames = 1000, .rate = 44_100, .depth = .s16, .order = .little }, sixteen);
     const twenty_four = try parse(wavHead(.{ .rate = 96_000, .bits = 24 }, "", 6000).file());
-    try testing.expectEqual(Info{ .data_offset = 44, .frames = 1000, .rate = 96_000, .depth = .s24 }, twenty_four);
+    try testing.expectEqual(Info{ .data_offset = 44, .frames = 1000, .rate = 96_000, .depth = .s24, .order = .little }, twenty_four);
     // where a run of frames lies in the file
     const run = twenty_four.bytesOf(10, 3);
     try testing.expectEqual(@as(u64, 44 + 60), run.offset);
@@ -249,7 +190,7 @@ test "the extensible form carries its encoding in its sub-format" {
     try testing.expectError(error.UnsupportedEncoding, parse(wavHead(.{ .encoding = 0xFFFE, .bits = 24, .sub_encoding = 3 }, "", 600).file()));
 }
 
-test "each thing not taken is refused by name, and each is a refusal of the shared set" {
+test "each thing not taken is refused by name" {
     try testing.expectError(error.NotWav, parse(Bytes{ .bytes = "RIFF\x00\x00\x00\x00AVI " }));
     try testing.expectError(error.NotWav, parse(Bytes{ .bytes = "fLaC" }));
     try testing.expectError(error.UnsupportedEncoding, parse(wavHead(.{ .encoding = 3 }, "", 400).file()));
@@ -260,22 +201,4 @@ test "each thing not taken is refused by name, and each is a refusal of the shar
     try testing.expectError(error.Incomplete, parse(Bytes{ .bytes = "RIFF\x00\x00\x00\x00WAVEdata\x10\x00\x00\x00" }));
     const whole = wavHead(.{}, "", 400);
     try testing.expectError(error.Incomplete, parse(Bytes{ .bytes = whole.buf[0..36] }));
-    try testing.expectEqual(core.Refusal.not_wav, refusal(error.NotWav));
-    try testing.expectEqual(core.Refusal.unsupported_depth, refusal(error.UnsupportedDepth));
-    try testing.expectEqual(core.Refusal.read_failed, refusal(error.ReadFailed));
-}
-
-test "a file's frames out of its bytes: a 16-bit sample times 256, a 24-bit one as it is, and silence past what the bytes hold" {
-    // two frames at 16 bits: (1, -1), (32767, -32768)
-    const sixteen = "\x01\x00\xff\xff" ++ "\xff\x7f\x00\x80";
-    var out: [3][2]i32 = undefined;
-    unpack(.s16, sixteen, &out);
-    try testing.expectEqual([2]i32{ 256, -256 }, out[0]);
-    try testing.expectEqual([2]i32{ 32767 * 256, -32768 * 256 }, out[1]);
-    // a third frame was asked and the bytes hold two
-    try testing.expectEqual([2]i32{ 0, 0 }, out[2]);
-    // one frame at 24 bits: the greatest and the least a sample can be
-    const twenty_four = "\xff\xff\x7f" ++ "\x00\x00\x80";
-    unpack(.s24, twenty_four, out[0..1]);
-    try testing.expectEqual([2]i32{ 8_388_607, -8_388_608 }, out[0]);
 }

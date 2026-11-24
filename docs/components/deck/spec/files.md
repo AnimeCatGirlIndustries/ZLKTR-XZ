@@ -312,13 +312,22 @@ measuring program times it (`measure BLOCKS`, a page from 48,000 Hz).
 
 ### The loader's pure pieces
 
-`src/deck/codec/wav.zig`: a WAV's header (`parse`: RIFF/WAVE, the format and the data
-chunks found among at most 32, the plain and the extensible forms; integer PCM, stereo, 16
-or 24 bits; anything else refused by name, each a refusal of zlktr-core's set) giving where
-the audio is, its frames, its rate and its depth; and its frames out of its bytes
-(`unpack`: `[2]i32` at 24-bit scale, a 16-bit sample times 256, silence for a frame the
-bytes do not hold), which is the form the arena takes. Which rates load is the arena's to
-say (`convert.takes`), not the header's.
+`src/deck/codec/`: the containers the loader takes, chosen by a file's first four bytes
+(`codec.parse`: `RIFF` a WAV, `FORM` an AIFF, anything else `unknown_format`), each giving
+`pcm.Info`: where the audio is, its frames, its rate, its depth and its byte order. Every
+fault is a refusal of zlktr-core's set (`codec.refusal`). Which rates load is the loader's
+to say (`convert.takes`), not the header's.
+
+- `wav.zig`: RIFF/WAVE, the format and the data chunks found among at most 32, the plain
+  and the extensible forms; integer PCM, stereo, 16 or 24 bits, little endian.
+- `aiff.zig`: FORM/AIFF and AIFF-C, the "COMM" and "SSND" chunks found among at most 32 in
+  any order, the rate read from its 80-bit extended form (a rate that is no whole number is
+  `unsupported_rate`), the sound chunk's offset passed over, the frames no more than the
+  sound chunk holds; integer PCM, stereo, 16 or 24 bits, big endian, or AIFF-C `NONE` and
+  `twos` (big endian) and `sowt` (little endian); any other compression refused.
+- `pcm.zig`: the frames out of the bytes (`unpack`: `[2]i32` at 24-bit scale, a 16-bit
+  sample times 256, in the file's byte order, silence for a frame the bytes do not hold),
+  which is the form the arena takes.
 
 `src/deck/waveform/overview.zig`: a track's overview, the shape agreed with the screen's
 session. `Overview` is what is published of a lane: the load it is of, how many columns
@@ -425,7 +434,9 @@ again five times), the read is asked again, the lane stays ready and every page 
 file's; with more than its tries can outlast (64), what arrived is made into pages, the
 lane says `gone` and what was resident still reads, the drive itself still present. A
 file bigger than the load window (32 s, 5.6 MB) is read through it: every page's first and
-last frame is the file's at its place. Broken on purpose on the stage (one try a read; the
+last frame is the file's at its place. An AIFF made in the test (16 bits, big endian) is
+loaded as a WAV is: its name, its length, and every page's first and last frame the file's;
+broken on purpose (its samples read as little endian), the case failed. Broken on purpose on the stage (one try a read; the
 window's start set a frame off), each case failed.
 
 Machine, `tests/machine/drive/play_test.zig`: the disk thread and a deck's thread joined as
@@ -450,8 +461,13 @@ written, holds what is written, and a size no address space holds is refused.
 
 `codec/wav.zig`: a plain file at each depth; chunks before the audio and
 an odd one's padding; the extensible form, and its floating-point sub-format refused; each
-thing not taken by name and as a shared refusal; frames out of bytes at each depth and
-past what the bytes hold. `waveform/overview.zig`: pages in order; out of order; a column
+thing not taken by name. `codec/aiff.zig`: a plain file, and one whose sound chunk has an
+offset; chunks between and an odd one's padding; frames held to what the sound chunk has;
+AIFF-C uncompressed in each byte order taken and a compressed one refused; each thing not
+taken by name; each rate taken read from its 80-bit form, and one with a fraction refused.
+`codec/pcm.zig`: frames out of bytes at each depth, in each byte order, and past what the
+bytes hold. `codec/root.zig`: the container chosen by its first four bytes, one of none
+refused, and each fault a shared refusal. `waveform/overview.zig`: pages in order; out of order; a column
 spanning pages and a last page that is not whole; fewer frames than columns; nothing
 loaded.
 
@@ -492,7 +508,7 @@ closed, and with it closed the mount point is unmounted.
 
 | Gap |
 |---|
-| Only a WAV loads, and only as the first file of a drive's root that the loader takes: AIFF, FLAC and MP3 are next (Colin: "All four now"); no browser's choice, no points, no grid |
+| A WAV or an AIFF loads, and only as the first file of a drive's root that the loader takes: FLAC and MP3 are next (Colin: "All four now"); no browser's choice, no points, no grid |
 | A track is made whole from its start, whatever the playhead: a jump far into a track still loading plays silence until the pages there are made. A track longer than its lane's share (about 17 minutes) is refused (Colin, 2026-11-23: "Whole track in cache for now"; streaming the arena is decided later from the unit's measurements) |
 | A header with more before its audio than the load window holds (a large picture in its metadata) is refused `incomplete` |
 | A deck's playhead is followed only once the program sets `Shared.report`; the machine case publishes the report itself |

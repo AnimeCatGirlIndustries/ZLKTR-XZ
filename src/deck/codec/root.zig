@@ -1,10 +1,81 @@
-//! The containers the loader takes: each a file's header read through a window, and its
-//! frames out of its bytes. This file is the map: one line a file. WAV is the first; the
-//! others arrive with what loads them (docs/components/deck/notes/files-plan.md).
+//! The containers the loader takes: each a file's header read through a source that gives
+//! bytes at an offset, giving where its audio is and what it is; and its frames out of its
+//! bytes, the same for every one. This file is the map, one line a file, and the one
+//! choice among them: by a file's first four bytes.
 //!
-//!   wav   a RIFF/WAVE file: integer PCM, stereo, 16 or 24 bits
+//!   pcm   what every container holds: integer PCM, stereo, 16 or 24 bits; its frames out of its bytes
+//!   wav   a RIFF/WAVE file
+//!   aiff  a FORM/AIFF or AIFF-C file, uncompressed
+const std = @import("std");
+const core = @import("zlktr_core");
+
+pub const pcm = @import("pcm.zig");
 pub const wav = @import("wav.zig");
+pub const aiff = @import("aiff.zig");
+
+pub const Info = pcm.Info;
+
+pub const Error = wav.Error || aiff.Error || error{
+    /// None of the containers taken.
+    UnknownFormat,
+};
+
+/// Read a file's header through `source`, by the container its first four bytes name.
+pub fn parse(source: anytype) Error!Info {
+    var magic: [4]u8 = undefined;
+    if (try source.readAt(0, &magic) != magic.len) return error.UnknownFormat;
+    if (std.mem.eql(u8, &magic, "RIFF")) return wav.parse(source);
+    if (std.mem.eql(u8, &magic, "FORM")) return aiff.parse(source);
+    return error.UnknownFormat;
+}
+
+/// The refusal a header's fault is, in the one set every program shares.
+pub fn refusal(e: Error) core.Refusal {
+    return switch (e) {
+        error.UnknownFormat => .unknown_format,
+        error.NotWav => .not_wav,
+        error.NotAiff => .not_aiff,
+        error.Incomplete => .incomplete,
+        error.UnsupportedEncoding => .unsupported_encoding,
+        error.UnsupportedChannels => .unsupported_channels,
+        error.UnsupportedDepth => .unsupported_depth,
+        error.UnsupportedRate => .unsupported_rate,
+        error.Empty => .empty,
+        error.TooLong => .too_long,
+        error.ReadFailed => .read_failed,
+    };
+}
+
+const testing = std.testing;
+
+const Bytes = struct {
+    bytes: []const u8,
+
+    pub fn readAt(self: Bytes, offset: u64, buffer: []u8) error{ReadFailed}!usize {
+        if (offset >= self.bytes.len) return 0;
+        const n = @min(buffer.len, self.bytes.len - @as(usize, @intCast(offset)));
+        @memcpy(buffer[0..n], self.bytes[@intCast(offset)..][0..n]);
+        return n;
+    }
+};
+
+test "a file is read by the container its first four bytes name, and one of none taken is refused" {
+    try testing.expectError(error.NotWav, parse(Bytes{ .bytes = "RIFF\x00\x00\x00\x00AVI " }));
+    try testing.expectError(error.NotAiff, parse(Bytes{ .bytes = "FORM\x00\x00\x00\x008SVX" }));
+    try testing.expectError(error.UnknownFormat, parse(Bytes{ .bytes = "fLaC\x00\x00\x00\x22" }));
+    try testing.expectError(error.UnknownFormat, parse(Bytes{ .bytes = "ID3" }));
+}
+
+test "each fault is a refusal of the shared set" {
+    try testing.expectEqual(core.Refusal.not_wav, refusal(error.NotWav));
+    try testing.expectEqual(core.Refusal.not_aiff, refusal(error.NotAiff));
+    try testing.expectEqual(core.Refusal.unknown_format, refusal(error.UnknownFormat));
+    try testing.expectEqual(core.Refusal.unsupported_rate, refusal(error.UnsupportedRate));
+    try testing.expectEqual(core.Refusal.read_failed, refusal(error.ReadFailed));
+}
 
 test {
+    _ = pcm;
     _ = wav;
+    _ = aiff;
 }
