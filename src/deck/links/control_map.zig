@@ -21,13 +21,9 @@ const links = board.links;
 pub const Control = union(enum) {
     /// A deck's TEMPO slider: 14 bits used, larger towards the top.
     tempo: board.Deck,
-    /// A deck's PLAY key: 1 while it is down. The controller acts on it
-    /// (src/deck/control/step.zig); its row is not in the map until it is charted on the
-    /// unit (docs/components/deck/notes/controls-plan.md, The sitting's script), so nothing
-    /// tells it yet.
+    /// A deck's PLAY key: 1 while it is down, on its own jog's link.
     play: board.Deck,
-    /// A deck's LOAD key: 1 while it is down. As PLAY: the controller acts on it, and its
-    /// row is not in the map until it is charted on the unit.
+    /// A deck's LOAD key: 1 while it is down, on the mixer's link.
     load: board.Deck,
     /// The browse encoder: a counter around 0x8000.
     browse,
@@ -82,6 +78,14 @@ pub const map = [_]Row{
     .{ .link = .mixer, .offset = 24, .field = .byte, .reads = .charted },
     // CH2 volume fader off its bottom stop: candidate
     .{ .link = .mixer, .offset = 25, .field = .byte, .reads = .charted },
+    // LOAD 1, LOAD 2: validated. Charted under our own program at a sitting at the unit,
+    // 2026-11-23 (the charting probe, src/probes/links-chart/): each key pressed three
+    // times alone, and again in another order; nothing else of any link changed with them
+    .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .load = .left } } },
+    .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .load = .right } } },
+    // Each deck's PLAY, on its own jog's link: validated, at the same sitting, the same way
+    .{ .link = .jog_l, .offset = 4, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .play = .left } } },
+    .{ .link = .jog_r, .offset = 4, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .play = .right } } },
     // Jog period: published (the vendor's jog test, subucom_jogtest_rdy.c)
     .{ .link = .jog_l, .offset = 10, .field = .word, .reads = .{ .jog_period = .left } },
     .{ .link = .jog_r, .offset = 10, .field = .word, .reads = .{ .jog_period = .right } },
@@ -311,9 +315,12 @@ test "the browse encoder is told; a byte the map knows and binds to nothing is n
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
     var f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 24, 1 } });
+    // the link's first reply: each of its controls as it stands, the two LOAD keys up
     const levels = d.feed(.mixer, .{ .t_ns = 0, .seq = 0, .bytes = &f }, &out);
-    try testing.expectEqual(@as(usize, 1), levels.len);
+    try testing.expectEqual(@as(usize, 3), levels.len);
     try testing.expectEqual(Change{ .control = .browse, .value = 0x8000, .t_ns = 0, .level = true }, levels[0]);
+    try testing.expectEqual(Change{ .control = .{ .load = .left }, .value = 0, .t_ns = 0, .level = true }, levels[1]);
+    try testing.expectEqual(Change{ .control = .{ .load = .right }, .value = 0, .t_ns = 0, .level = true }, levels[2]);
 
     // the browse encoder a step on
     f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 21, 1 }, .{ 24, 1 } });
@@ -331,12 +338,15 @@ test "the browse encoder is told; a byte the map knows and binds to nothing is n
     try testing.expectEqual(@as(u32, 1), d.uncharted);
 }
 
-test "a jog's reply sets its deck's period and tells nothing" {
+test "a jog's reply sets its deck's period, and of its controls tells only its PLAY key" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
     // 289 as two bytes, high first
     const l = reply(.jog_l, &.{ .{ 10, 0x01 }, .{ 11, 0x21 } });
-    try testing.expectEqual(@as(usize, 0), d.feed(.jog_l, .{ .t_ns = 77, .seq = 0, .bytes = &l }, &out).len);
+    // the link's first reply: its PLAY key as it stands, up; the period is kept, not told
+    const first = d.feed(.jog_l, .{ .t_ns = 77, .seq = 0, .bytes = &l }, &out);
+    try testing.expectEqual(@as(usize, 1), first.len);
+    try testing.expectEqual(Change{ .control = .{ .play = .left }, .value = 0, .t_ns = 77, .level = true }, first[0]);
     try testing.expectEqual([board.decks]u16{ 289, 0 }, d.jog_period);
     var r = reply(.jog_r, &.{.{ 11, 150 }});
     _ = d.feed(.jog_r, .{ .t_ns = 1, .seq = 0, .bytes = &r }, &out);
@@ -405,6 +415,6 @@ test "every row lies inside its link's checked bytes and no two rows of a link r
             try testing.expect(apart or bits_apart);
         }
     }
-    // the power controller's two sliders
-    try testing.expectEqual(@as(usize, 2), max_changes);
+    // the mixer's three: the browse encoder and the two LOAD keys
+    try testing.expectEqual(@as(usize, 3), max_changes);
 }
