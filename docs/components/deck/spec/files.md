@@ -206,9 +206,9 @@ when it is first filled, not locked) and never unmaps it: the program's end give
 
 `src/deck/disk/preferences.zig`, pure, run by the disk thread (Colin, OQ3: "synced to user
 preferences on drive. after ~5 seconds"). What the controls thread holds,
-`Preferences` (each deck's `brake_ms`, `start_ms` and `locked`, no rules), is written to
+`Preferences` (each deck's `brake_ms`, `start_ms` and `locked`, and the jogs' `jog_display`, one for the machine; no rules), is written to
 `deck.conf` in a drive's root in zlktr-core's form: its `settings` table
-(`vinyl.brake_ms`, `vinyl.start_ms`, `vinyl.locked`, each a deck's) and its `config_file`
+(`vinyl.brake_ms`, `vinyl.start_ms`, `vinyl.locked`, each a deck's; `jog.display`, a choice of `info`, `simple` (its default) and `artwork`, by its option's index) and its `config_file`
 codec, which writes what is not the table's default, a value both decks share once and one
 they do not a line a deck (`deck2.vinyl.brake_ms = 700`). A file of the defaults is empty.
 And read back: the drive the settings are kept on is the first present with a file, and what it
