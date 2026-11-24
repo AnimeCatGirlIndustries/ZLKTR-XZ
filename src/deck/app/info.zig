@@ -42,11 +42,18 @@ pub const Versions = struct {
     kernel: Text,
     /// U-Boot's, as it puts it in the tree it hands the kernel; null when it is not there.
     loader: ?Text,
+    /// Which build of ours the loader is (its build manifest's hash prefix), as our board's
+    /// fix-up puts it in the tree; null when it is not there, as on a loader from before it.
+    loader_build: ?Text = null,
 };
 
 /// Where U-Boot puts its version: its standard fix-up of the tree's /chosen at boot (the
 /// U-Boot session, 2026-11-24, on the unit's two loaders and the emulator's).
 const loader_path = "/proc/device-tree/chosen/u-boot,version";
+
+/// Where our board's fix-up puts the loader's build (Colin, 2026-11-24, MNQ5: name it; the
+/// U-Boot session's property).
+const loader_build_path = "/proc/device-tree/chosen/xzii,u-boot-build";
 
 /// The versions, read: the build's from what it was compiled with, the kernel's from
 /// `uname`, the loader's from the tree.
@@ -58,15 +65,21 @@ pub fn readVersions() Versions {
         .build = .of(build_version.commit),
         .changed = build_version.changed,
         .kernel = if (named) .of(std.mem.sliceTo(&uts.release, 0)) else .{},
-        .loader = switch (os.sys.readFile(loader_path, &buf)) {
-            .whole => |bytes| loaderOf(bytes),
-            .too_long, .err => null,
-        },
+        .loader = property(loader_path, &buf),
+        .loader_build = property(loader_build_path, &buf),
     };
 }
 
-/// The loader's version from its property's bytes: a string ending in a NUL, which is not
-/// part of it. Its trailing space is (U-Boot's PLAIN_VERSION has one). Nothing is no version.
+/// A string property of the tree the loader handed the kernel; null when it is not there.
+fn property(path: [*:0]const u8, buf: *[Text.max]u8) ?Text {
+    return switch (os.sys.readFile(path, buf)) {
+        .whole => |bytes| loaderOf(bytes),
+        .too_long, .err => null,
+    };
+}
+
+/// A string from its property's bytes: ending in a NUL, which is not part of it. A trailing
+/// space is (U-Boot's PLAIN_VERSION has one). Nothing is none.
 pub fn loaderOf(bytes: []const u8) ?Text {
     const s = std.mem.sliceTo(bytes, 0);
     if (s.len == 0) return null;

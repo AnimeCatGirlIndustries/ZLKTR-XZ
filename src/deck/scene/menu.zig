@@ -131,7 +131,7 @@ pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairi
         .versions, .hardware, .network => .{ .text = null },
         .build => .{ .text = print(buf, "{s}{s}", .{ v.build.slice(), if (v.changed) " CHANGED" else "" }) },
         .kernel => if (v.kernel.len == 0) none() else .{ .text = v.kernel.slice() },
-        .loader => if (v.loader) |*l| .{ .text = l.slice() } else none(),
+        .loader => if (v.loader) |*l| .{ .text = if (v.loader_build) |*b| print(buf, "{s} {s}", .{ std.mem.trimEnd(u8, l.slice(), " "), b.slice() }) else l.slice() } else none(),
         .link_power, .link_panel, .link_mixer, .link_jog_l, .link_jog_r => link(s.replies[@backingInt(linkOf(row))], buf),
         .sound => .{ .text = print(buf, "{s} {s} UNDERRUNS {d}", .{ phaseName(s.sound[0].phase), phaseName(s.sound[1].phase), s.sound[0].underruns +| s.sound[1].underruns }) },
         .display => if (s.refresh_us == 0) none() else blk: {
@@ -264,6 +264,12 @@ test "open on INFO: its ground, the four tabs with INFO's marked, and its rows f
     try testing.expectEqualStrings("6.6.0-xz", rowTexts(&list, 2, &buf)[1].?);
     try testing.expectEqualStrings("BOOTLOADER", rowTexts(&list, 3, &buf)[0].?);
     try testing.expectEqualStrings("2026.10-xdj-xz-dev", rowTexts(&list, 3, &buf)[1].?);
+    // and with the loader's build, beside its version
+    var built = versions;
+    built.loader_build = .of("386283b6");
+    list.reset();
+    build(&list, .{ .menu = .{ .tab = .info }, .versions = &built, .status = &.{} });
+    try testing.expectEqualStrings("2026.10-xdj-xz-dev386283b6", rowTexts(&list, 3, &buf)[1].?);
     // fifteen rows shown, the last the second USB socket's
     try testing.expectEqualStrings("USB2", rowTexts(&list, 14, &buf)[0].?);
 }

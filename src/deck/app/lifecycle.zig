@@ -113,7 +113,7 @@ pub fn run() Exit {
     defer os.sys.close(told);
     log.info("build {s}{s}", .{ build_version.commit, if (build_version.changed) ", with changes" else "" });
     versions = info.readVersions();
-    log.info("kernel {s}, boot loader {s}", .{ versions.kernel.slice(), if (versions.loader) |*l| l.slice() else "not said" });
+    log.info("kernel {s}, boot loader {s} build {s}", .{ versions.kernel.slice(), if (versions.loader) |*l| l.slice() else "not said", if (versions.loader_build) |*b| b.slice() else "not said" });
     var io = linux.IoUring.init(ring_entries, 0) catch |e| {
         log.err("io_uring cannot be set up ({t})", .{e});
         return .event_ring;
