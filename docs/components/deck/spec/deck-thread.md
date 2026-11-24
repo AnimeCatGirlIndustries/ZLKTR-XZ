@@ -119,7 +119,23 @@ disk thread last.
 | No log in a turn | what it has to say is its report and counts; it logs when it cannot start and when it ends as failed |
 | Nothing shared but `Shared` | the deck's state, the phase and the device are the thread's alone |
 
-What a turn costs on the unit is **not measured**. On the emulator a cost means nothing.
+What a turn costs on the unit, read by the measuring program (`measure 20000`, src/measure/
+turn.zig) on 2026-11-23: both decks' threads on the card at two periods of 128 frames, the
+deck program held, a tone played, 20,000 turns a reading (58 s), image
+zlktr-utility-7bc21632125d, by xzii-services:
+
+| The deck at | Mean turn, deck 1 / deck 2 | Longest turn | Over 1,000 us | Underruns, suspensions |
+|---|---|---|---|---|
+| its own speed (the track's frames copied) | 89 / 90 us | 160 / 164 us | 0 | 0 |
+| +8% (the sinc engine between frames) | 219 / 222 us | 300 / 368 us | 0 | 0 |
+| -8% | 210 / 211 us | 297 / 264 us | 0 | 0 |
+| twice its speed (the tempo's limit) | 319 / 320 us | 396 / 451 us | 0 | 0 |
+
+So both decks' turns at the tempo's limit take about 640 us of a period's 2,902 us on their
+one core, 850 us at the worst seen, and the budget of 1,000 us a turn was never met. The
+wheel's faster steps (to 8) and stems are not in these readings. Started by the program
+itself on the unit, both decks writing silence, the means were 47 and 63 us. On the
+emulator a cost means nothing.
 
 ## How it is checked
 
@@ -156,6 +172,6 @@ case by name rather than being judged as the tone.
 | Gap | |
 |---|---|
 | A hung deck is seen by the beat a period late at the most, and the watchdog does the rest; how long that is on the unit is the inventory's decision 15 | |
-| A turn's cost, and whether two decks' turns fit a period on one core, on the unit | the plan's DM1 |
-| Two periods a buffer held for minutes on the unit | the plan's DM3 |
+| A turn's cost at the wheel's faster steps and with stems, on the unit | with the wheel; with stems |
+| Two periods held for ten minutes with the whole program running (the draw thread, the controls, a stick read) and both decks playing: the readings above held them for four minutes a deck with the program held | the plan's DM3, which waits for LOAD and PLAY in a root |
 | Not heard on the unit | |

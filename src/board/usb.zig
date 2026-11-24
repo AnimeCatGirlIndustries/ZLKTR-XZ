@@ -3,8 +3,11 @@
 //! ports: `1-1.1` and `1-1.2` (xz-linux's tree, `usb-hub@44` under `&usbh1`; xz-emu's
 //! docs/spec/README.md, "A USB stick", which has the same names on the emulator's machine).
 //!
-//! Which socket on the unit's top is the hub's port 1 is not settled here: nothing has been
-//! plugged into the second on the unit (xz-linux's kernel spec).
+//! The panel's labels are the other way round from the hub's ports. The socket nearest the
+//! screen, labelled "USB 1" on the panel, is the hub's port 2: a stick plugged there on the
+//! unit was found as `1-1.2` and mounted under `2` (2026-11-23, Colin at the unit, the disk
+//! thread's line read by xzii-services). So the panel's "USB 2" is the hub's port 1, by
+//! there being two; nothing has yet been plugged into it on the unit.
 const std = @import("std");
 
 /// A socket, by the hub's port it is on.

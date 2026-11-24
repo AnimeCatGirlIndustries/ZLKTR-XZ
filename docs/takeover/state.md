@@ -172,7 +172,7 @@ tree live, so a half-finished edit there can break a build here for a moment.
 | The deck thread's DQ1 to DQ5 (what it holds, what load and play are before the sitting, periods a buffer, a core a deck, who brings the outputs up) | deck thread plan, Questions |
 | What the prototype plan's session takes next: the controls side (P13, P14) or the rest of the runtime | prototype plan, Steps |
 | Whether sessions may run unsealed for development (the 9P session's K1) | zlktr-core `docs/ninep-plan.md` |
-| The arena's A1 (a page's width and the double read where pages overlap) | cache plan |
+| The arena's A1 (what "the width and the double read" meant; overlapping pages are not to be built: "Scratch the overlap and scrub it", Colin, 2026-11-23) | cache plan |
 | The UI plan's Z1 to Z5 | UI plan |
 | Names: the `zlktr.` prefix (recommended), the drive's directory, the services' rename; the answer goes to the kernel's session | asked by the kernel's session |
 | The library's first form | prototype plan, Q2; he is taking it to a session of its own |

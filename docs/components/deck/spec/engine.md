@@ -126,7 +126,43 @@ A hot path. Its bound, as counts, at the deck's numbers:
 | A constant bound | the loops are over the set, two spans, a span's frames and the block |
 | Nothing shared is written | it returns `Made`; the caller publishes |
 
-What a block costs on the unit is **not measured**.
+### What a block costs on the unit
+
+Read by `measure 20000` (`src/measure/block.zig`), 2026-11-23, by xzii-services at the unit:
+image `zlktr-utility-7bc21632125d`, the program built from zlktr-xz `a55ce7d`, the deck
+program held, started from inside the application's cgroup, on core 3 at SCHED_FIFO 80 with
+memory locked and no audio interrupt beside it. Each case is 20,000 blocks (58 s of audio)
+of noise from an arena of the program's own (the deck's page and longest track, 512 pages),
+every block timed alone, the clock's two reads (2.3 us mean, 40 us worst) included. A block
+is 2,902 us. Exit 0, no frame missing in any case. The output is kept at
+xzii-services `.tmp/measure-20000-20261123.log`.
+
+| A block at | 1 stem, mean | worst | 8 stems, mean | worst |
+|---|---|---|---|---|
+| exactly 1 from a whole frame: the frames copied | 38.1 us | 80.3 us | 91.6 us | 130.0 us |
+| one part in 2^32 over 1: the kernel, unstretched | 151.5 us | 233.3 us | 218.9 us | 312.0 us |
+| 1.0595, a semitone up | 168.3 us | 247.6 us | 239.2 us | 333.6 us |
+| 1.0595 in reverse | 169.4 us | 250.0 us | 243.2 us | 324.6 us |
+| a spin down, 1 to rest in the block | 156.8 us | 238.6 us | 198.2 us | 292.6 us |
+| 2 | 271.8 us | 355.3 us | 395.3 us | 479.0 us |
+| 4 | 518.8 us | 602.0 us | 757.9 us | 851.0 us |
+| 8, the greatest | 550.0 us | 627.3 us | 984.8 us | 1,080.0 us |
+| The stack one call uses, at 8 with 8 stems | 28,471 bytes, to within 512 | | | |
+
+What the rows say:
+
+| Reading | |
+|---|---|
+| A stereo file off a speed of 1 is under a tenth of the block: 168 us mean, 248 us worst at a semitone, 5.8% and 8.5% | the prototype's deck. Two decks on the one audio core, at their worst together, are 17% of a block |
+| At the greatest step one stem is 550 us mean and 627 us worst, 19% and 22% | two decks spun at 8 together are 43% of the shared core's block at worst |
+| Eight stems at the greatest step are 985 us mean and 1,080 us worst, 34% and 37% | two such decks on one core leave about 740 us of a block at worst for the device's wake and write: too close. That case is a core a deck, as xzii found for eight lanes at two periods; then the kernel's narrowing (`config.sinc.narrowing`) and four taps in one vector, in that order, if it is still too much |
+| The copy at a speed of 1 is 38 us, what xzii's lane read cost (35 to 41 us) | the filter's cost is the difference: 113 us for 8,192 multiply-adds at a step just over 1, about 14 ns each with its table read, 14 cycles at 996 MHz. The plan's estimate was 10 to 20 |
+| A stem more is about 8 us at a speed of 1 and about 60 us at 8 | the sum before the one filter: eight stems are not eight filters |
+| The stack is 28,471 bytes, as the block is made to use (28 KiB) | it fits the 32 KiB first-level cache with little over at the greatest step; at a speed up to 1 a block touches about 5 KiB of it (three runs of 159 frames and its places). Its readings show no sign of the cache's edge: a block at 8 costs what its taps say |
+
+Not read here: the block on the deck program's own thread beside the device's write and
+the other deck (the deck thread's `turn` reading, in the same program); the deck's 512 MiB
+arena, whose pages lie further apart than 12 MiB's; the audio interrupt beside it.
 
 ## How it is checked
 
@@ -167,6 +203,6 @@ frames for two lanes. Every track is noise made in the test and placed as a load
 | No deck thread and no output: its one caller, `deck.render`, is itself uncalled | the deck thread's plan, DS4 and DS5 |
 | A sample beyond full scale is not counted here | the output's conversion, the sinc plan's S5 |
 | What makes a step move: the wheel, a brake | the deck's `stepOf` and the wheel's reading: the deck thread's plan; the prototype plan's P5 |
-| The block's working memory is 28 KiB on its own stack (27 of `f32` and its places), on the audio core, whose first-level cache is 32 KiB and is shared by both decks' threads in turn. At a speed of 1 only 3 KiB of it is touched; at the greatest step all of it | the first thing to measure on the unit. If it is too much: the two spans' sums and the stem's run become the deck thread's own memory, reserved and locked at the start and handed in, one set a deck; the call and what it returns do not change |
-| What a block costs on the unit, at each step and count of stems | to measure |
+| Eight stems at the greatest step on both decks on one core leave about 740 us of a block at worst ([above](#what-a-block-costs-on-the-unit)) | a core a deck before any change to the block; the deck thread's plan's layout |
+| The stack's 28 KiB beside the deck thread's own on the audio core: measured alone, not in the deck program | the deck thread's `turn` reading |
 | Not heard | |

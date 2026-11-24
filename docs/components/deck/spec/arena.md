@@ -297,6 +297,22 @@ What the two-thread test cannot show is that the fences are needed: neither the 
 the emulator's machine reorders stores and loads as the unit's processor does. That rests
 on the order above and on the unit.
 
+### On the unit
+
+Read on 2026-11-23 by the measuring program (`measure 20000`, run by xzii-services) on the
+unit, on image `zlktr-utility-7bc21632125d` built from zlktr-xz `a55ce7d`: on the audio core
+at a deck thread's class, memory locked, the deck program stopped, each reading over 20,000
+blocks. Its arena is the program's own of 512 pages at the deck's page size, not the
+deck's 512 MiB, and no disk thread writes beside it. The record is xzii-services'
+`.tmp/measure-20000-20261123.log`.
+
+| Reading | Mean | Worst | So |
+|---|---|---|---|
+| A page of 4,096 frames converted from 48,000 Hz | 5,695 us | 5,788 us | 61 ms of converting for a second of audio: about 6% of a core for a file played at its speed, a six-minute track converted whole in about 22 s. No sample was held to full scale |
+| A deck's block, one stem, at exactly its own speed: a run of 128 frames read and copied | 38.1 us | 80.3 us | of the block's 2,902 us |
+| The same with eight stems: eight runs | 91.6 us | 130.0 us | about 7.6 us a run beyond the first, the read and its conversion to `f32` with the sum. No frame was missing in any reading |
+| A block at the greatest step, eight stems: eight runs of up to 1,144 frames and the resampler | 984.8 us | 1,080.0 us | a third of the block at the worst there is |
+
 ## Decisions
 
 | Decision | Because |
@@ -319,9 +335,8 @@ on the order above and on the unit.
 | Gap | |
 |---|---|
 | Nothing calls it: there is no reader, no disk thread and no deck here yet | the plan; stream C's later pieces; the sinc plan's part B |
-| What a conversion costs the disk thread a page on the unit | not measured: for a page from 48,000 Hz, 4,096 frames of 36 taps on two channels |
+| What a conversion costs on the disk thread's own core and class, beside a playing deck | the kernel's cost alone is read ([On the unit](#on-the-unit)); where the disk thread runs it, sharing its core, is not |
 | Which rates load is a proposal | the sinc plan's C1, the owner's |
 | The program's arena has no memory: its type and its numbers exist | the runtime reserves and locks it |
-| `load` is plain code a frame at a time, with the safety checks on | to measure on the unit before anything is made of it |
-| What a read's read-modify-write costs with two decks reading and the disk thread writing | to measure on the unit (zlktr-core's review, R29) |
-| Nothing here has run on the unit | |
+| What a run costs apart from the block it is part of | the block's readings hold it ([On the unit](#on-the-unit)); a run's share is not read alone |
+| What a read's read-modify-write costs with two decks reading and the disk thread writing | to measure on the unit (zlktr-core's review, R29): the readings so far had no disk thread writing beside them |
