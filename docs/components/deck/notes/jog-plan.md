@@ -22,7 +22,7 @@ And his answers the same evening, his words, or the option he chose where so mar
 | The modes | "vinyl/cdj, nudge just the rim, but internally these are three distinct states. cdj mode is cumulative, in that it gets progressively faster or slower. nudge is within a few percent. Scrub over rides, but touch is preserved." |
 | CDJ mode's bend when the jog stops | holds until reset (option) |
 | The platter's scale | "this should be a setting, but 33.3 for now." A turn moves the track as a record at 33 1/3 rpm: 1.8 s |
-| Brake and start | "0-5, but it should show a selector as well for 1/4 1/2 instant lock etc."; 1/4 and 1/2 are fractions of a beat at the track's tempo, instant a cut, lock keeps the time tempo-synced (option) |
+| Brake and start | "0-5, but it should show a selector as well for 1/4 1/2 instant lock etc."; 1/4 and 1/2 are fractions of a beat at the track's tempo, instant a cut. What "lock" is he answered on 2026-11-24, to the screen's session: it locks the brake and start settings (the overlay below) |
 
 ## What the jog's link says
 
@@ -98,9 +98,47 @@ The controller's (`control.step`), one union of inputs, as the rest of it:
 | The cool-down | after SHIFT is let go, for 0.5 s a pot or encoder still takes its shifted meaning, so a hand leaving SHIFT a moment before the knob does not change the unshifted setting (Colin: "allow a 0.5 sec cool down on shift + pot/encoder controls, this might be the only one though"). A number of config |
 | Brake and start, each deck | VINYL SPEED ADJUST sets the brake; with SHIFT (or in its cool-down) it sets the start. Each 0 to 5,000 ms (instant is 0, an exact cut as today), sent to the deck as `vinyl: { brake_ms, start_ms }`, a level |
 
-The beat steps (1/4, 1/2 of a beat) and lock (the time held to the beat as tempo changes)
-need the track's tempo, which no deck has yet (no grid): they come with the grid, and the
-selector that shows them on the screen is the screen's session's.
+The beat steps (1/4, 1/2 of a beat) need the track's tempo, which no deck has yet (no
+grid): they come with the grid. What the screen shows of brake and start is the overlay below.
+
+### The brake and start overlay: the seam with the screen
+
+Colin's answers of 2026-11-24 are in the screen's plan ([ui-plan.md](ui-plan.md), "The brake
+and start overlay"): two modes of the setting, time (0 to 5 s) and tempo sync (beats at the
+track's tempo); a lock that freezes the settings and darkens the panel but its lock toggle;
+one panel a deck, up while the knob is turned and gone a few seconds after. The seam was
+agreed with the screen's session in both plans the same day (its "The seam, agreed"); the
+controller's half, each a deck, written by `control.step` alone and published in the
+thread's `Said`:
+
+| Field | What | Moved by |
+|---|---|---|
+| `vinyl` | brake and start in milliseconds, as sent to the deck (J3) | the knob; with SHIFT or in its cool-down, the start |
+| `mode` | `time` or `sync` | a touch on the panel's mode target. `sync` is refused until a deck has a grid; until then it is always `time`, and no beat fractions are held (the knob does not step through any) |
+| `locked` | whether the settings are frozen | a touch on the lock target. While locked, the knob, with or without SHIFT, changes nothing and sends nothing |
+| `knob` | `brake` or `start`: which the knob sets now | worked out at publish, from SHIFT and its cool-down against the clock |
+| `shown_ns` | when the panel last began to show | an adjustment that finds it hidden or shrinking: `t - size(t) * pop`, so a panel caught on its way out grows back from where it is, and a gone one from `t` |
+| `adjusted_ns` | the last adjustment: a knob turn, or a touch inside the whole panel | each adjustment |
+
+Times are monotonic nanoseconds, the clock a reply's time and the draw thread's `litNs` are on.
+The panel's size, 0 to 1, at `t` is `min((t - shown_ns) / pop, (adjusted_ns + hide + pop - t)
+/ pop)`, held to 0 and 1: one function, in `src/deck/scene/targets.zig` beside the targets,
+which the step calls for whether a target is live and the scene for the box (the scene eases
+it; the step does not). `hide` (3 s) and `pop` (about 150 ms) are numbers of `config.control`
+(`overlay_hide_ms`, `overlay_pop_ms`), added by whichever change lands first.
+
+A touch is an input of the step: `touch: ?links.touch.Point`, the panel's pixel or let go,
+read by the controls thread from the touch device in its ring. The targets are the screen's
+table (`scene/targets.zig`, pure data importing only `config`: rectangles in the panel's
+pixels and what each does), live only while that deck's panel is whole (size 1); while locked
+the lock toggle is the only one. A touch-down on a live target is its action; a touch inside
+the whole panel is an adjustment; any other touch is nothing to the overlay. Choosing the mode
+and toggling the lock change the step's own state, which is published: they are not effects,
+since no other thread carries them out.
+
+When the grid comes, the beats go to the deck as beats, not as milliseconds worked out here:
+the deck knows the track's tempo. `vinyl` is then `{ brake: Length, start: Length }` with
+`Length` a union of milliseconds and beats, agreed with the deck thread's session then.
 
 ### The numbers
 
@@ -142,6 +180,7 @@ software's start and a track loaded, on the jog links: the next trip's stock cap
 | J4 | The deck's half | its own | the deck thread's session |
 | J5 | At the unit: the counts a turn measured; scratch, spins, slow moves, nudge, CDJ, scrub, brake and start heard and tuned | Colin's ear | J3, J4; a trip |
 | J6 | The jog display: the status record's fields written by name | far cases; the jog's screen at the unit | JQ3; the stock capture for the length and the dial |
+| J7 | The overlay's half here: `mode`, `locked`, `knob`, `shown_ns`, `adjusted_ns` in the step and published; the touch device read in the thread's ring; a touch hit-tested against the screen's targets | pure tests on the step; with the screen's O3, a machine case with a touch at the emulator's controller reaching a target | the screen's `scene/targets.zig` (its O2) |
 
 ## Asked of Colin
 
@@ -150,3 +189,5 @@ software's start and a track loaded, on the jog links: the next trip's stock cap
 | JQ1 | The counts a turn, measured | at the next sitting: one slow whole turn each jog, a mark on the platter |
 | JQ2 | What resets the CDJ bend | TEMPO RESET, and a touch in VINYL mode |
 | JQ3 | Whether the jog display's frames may carry bytes copied from what the stock software sent where they are not understood | with the idle frames, as one question |
+| JQ4 | A knob turned while locked: whether the overlay shows, darkened (the screen's OQ4) | yes, so the hand sees why nothing moved |
+| JQ5 | The knob reads where it stands, so after an unlock, or after a change under SHIFT, its next turn takes the knob's place: a jump from the held value. Or it picks up only once it passes the held value (the screen's OQ5) | pick-up: the setting moves only once the knob has reached it, and the overlay shows the knob's place until then |
