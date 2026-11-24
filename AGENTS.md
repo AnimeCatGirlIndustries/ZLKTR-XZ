@@ -100,6 +100,7 @@ narrowed to its area and its case.
 | `src/deck/links/` | `deck`, `links`, `far` |
 | `src/deck/files/`, `src/deck/disk/`, `src/deck/threads/` | `deck`, `drive`, `supervisor`, `boot`, `root`: the disk thread, which the program starts, is made of them |
 | `src/deck/arena/`, `src/deck/codec/`, `src/deck/waveform/` | `deck`, `drive`: pure, and what the disk thread's loader makes a track's pages and its overview with |
+| `src/deck/net/` | `deck`, `supervisor`, `boot`, `root`: the network thread, which the program starts, is made of it; its system test is in the area `deck` |
 | `src/probes/` | the areas of what a probe opens: `src/probes/links-chart/` is `links`, `far` |
 | `src/deck/display/` | `deck`, `display` |
 | `src/supervisor/` | `supervisor`, `boot`, `root` |

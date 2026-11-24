@@ -10,11 +10,14 @@
 //!   deck_phase what a deck's thread is at with its device: a turn named, a state moved
 //!   Draw    the one thread that has the display: what the decks and the disk thread say read,
 //!           the frame built and given to the display, the frame shown waited for
+//!   Net     the deck's own 9P server: its connections on core's machine, pairing asked and
+//!           what the screen draws of it published
 pub const Disk = @import("Disk.zig");
 pub const Controls = @import("Controls.zig");
 pub const deck = @import("deck.zig");
 pub const deck_phase = @import("deck_phase.zig");
 pub const Draw = @import("Draw.zig");
+pub const Net = @import("Net.zig");
 
 test {
     _ = Disk;
@@ -22,4 +25,5 @@ test {
     _ = deck;
     _ = deck_phase;
     _ = Draw;
+    _ = Net;
 }
