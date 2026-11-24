@@ -488,8 +488,17 @@ DS1 to DS9; DS10 and DS11 are beside it.
 Where it stands, 2026-11-23: DS1 to DS6 and DS10 are built, and DM1's turn readings are taken on the unit (no underrun at two periods, the longest turn 451 us), each with its spec (`spec/audio.md`, `spec/deck.md`, `spec/deck-thread.md`): on the emulator the program starts both decks' threads under the supervisor, and in the thread's cases a track in the arena is played and heard at its pitch, which the tempo moves. DS7 is the controls' session's and joined to the start. What the emulator showed on the way is in `spec/audio.md`: a machine that stands still looks to the card's driver like a link with no clock, and what a link is sent beside a stream's edge is not what was last written. The whole emulator set is the coordinator's
 alone to run. DS8 waits on the files session and on the controls'.
 
-After the line, each an added case: CUE with the heard position; the wheel (P5); hot cues
-and loops; the timing thread's value.
+The wheel, its brake and its start, 2026-11-23, the deck's half (branch `deck-wheel`):
+`command.jog` (a count and a meaning: `free`, `hold`, `nudge`, `cdj`, `scrub`, split as
+Colin answered the controls' session), `command.vinyl` and `command.unbend`; the deck's
+wheel, its motor and the slide only while the speed is moved, in `spec/deck.md`. The
+controls' session reads the jog's link, holds its mode, SHIFT and the cool-down, and
+sends the commands. The wheel was first kept for the deck's thread to read its link
+itself; it is the controls thread's, as every other control is, so the ring stays the
+deck's one way in.
+
+After the line, each an added case: CUE with the heard position; hot cues and loops; the
+timing thread's value.
 
 ## To measure
 
@@ -507,7 +516,7 @@ By DS10's program on the unit, unless it says otherwise.
 
 | Later | What is kept for it |
 |---|---|
-| The wheel | a deck's thread is lent its jog link's descriptor and reads it in step 3 to a count; its bend and its hand are terms of `stepOf`, and the block makes a line of a step that moves (decided, above) |
+| The brake's and start's beat fractions and lock | `command.Vinyl` in milliseconds; the fractions of a beat and a lock to the tempo come with the grid, turned to times by the controls or the deck then |
 | A followed clock | `Report.clock` from the first block; one published value read in step 3 |
 | CUE, hot cues, loops, slip, reverse | cases of `Button` and `Transport.held`; fields of the hot part; `block.make` already takes a loop and a negative step; a hot cue point snapped to a zero crossing, so a start there does not click (Colin, 2026-11-23, of the click he heard at PLAY: "leave cut as is, there should be a feature at some point to snap hot cue point at zero crossing") |
 | Stems | the hot part holds `config.deck.stems` stems; `Command.load` then names a set whose stems the disk thread published, read once at the load |

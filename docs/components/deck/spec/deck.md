@@ -5,10 +5,9 @@
 What a deck is between its thread and everything else. This file specifies what is built,
 under `src/deck/engine/`: the one union a deck is sent and its ring (`command.zig`), a
 deck's state and the three things done to it (`deck.zig`), and what a deck says of itself
-and counts (`report.zig`). All of it is pure, and nothing in the program calls it yet: the
-deck's thread, which holds the state, takes the commands and publishes the report, is
-[the deck thread's plan](../notes/deck-thread-plan.md)'s DS5. The block a deck is made
-into is [the engine](engine.md)'s.
+and counts (`report.zig`). All of it is pure; [the deck's thread](deck-thread.md) holds
+the state, takes the commands and publishes the report. The block a deck is made into is
+[the engine](engine.md)'s.
 
 ## Interfaces
 
@@ -23,15 +22,35 @@ One tagged union on one ring, from one thread (`command.Command`, 12 bytes;
 | `unload` | | |
 | `press` | a button: `play` | |
 | `tempo` | parts a million of the track's own speed; 0 is as recorded | a level: the last one sent is the deck's, loaded or not |
+| `jog` | the wheel's count, which wraps at 16 bits, and what its movement means (`command.Meaning`) | at each reply of the jog's link. The meaning is the controls' to decide, from the mode, the touch, SHIFT and whether the count moved |
+| `vinyl` | the brake's and the start's times, in milliseconds | a level |
+| `unbend` | | the speed CDJ's wheel built up is gone. Which controls send it is the controls' |
+
+| Meaning | The wheel |
+|---|---|
+| `free` | nobody acts with it: its count is noted, and nothing else |
+| `hold` | VINYL, the top touched: the platter is the position |
+| `nudge` | the rim turned, in either mode: the speed bent by how fast it turns, within a few percent |
+| `cdj` | CDJ, the top touched and turned: the speed bent by the counts turned, summed, held when it stops |
+| `scrub` | SHIFT held and the wheel turned, in any mode: the position moved on in jumps |
+
+Three states of the deck's own, though the hand meets two of them at the rim (Colin,
+2026-11-23: "vinyl/cdj, nudge just the rim, but internally these are three distinct
+states. cdj mode is cumulative, in that it gets progressively faster or slower. nudge is
+within a few percent. Scrub over rides, but touch is preserved"; of CDJ, the bend "holds
+until reset").
 
 A case is here when something sends it. CUE, and a button let go, arrive with the control
 that is bound to them.
 
 ### A deck's state
 
-`deck.Deck`: the tempo last sent, and a track: `empty`, or `loaded` with the set's stems,
-its length, where the next block starts, and its transport (`stopped` or `playing`). Held
-by the deck's thread alone; 64 bytes at most, asserted.
+`deck.Deck`: the tempo and the brake's and start's times last sent; the wheel (its last
+count, its meaning, the counts it moved since the last block, the counts CDJ built up,
+and while held its anchor and the counts since); and a track: `empty`, or `loaded` with
+the set's stems, its length, where the next block starts, its transport (`stopped` or
+`playing`), the motor's step, the step the last block ended at and whether it slid. Held
+by the deck's thread alone; 96 bytes at most, asserted.
 
 | Call | Does |
 |---|---|
@@ -55,7 +74,7 @@ and what the thread knows of its device.
 | `starved` | a bit a stem that missed frames in the last block |
 | `phase` | what the thread is at with its device: `running`, `suspended`, `trying`, `fading`, `done`, `failed` |
 
-`report.Counts`: a deck's cuts by kind (a start, a stop, a track taken from under a
+`report.Counts`: a deck's cuts by kind (a start, a stop, a jump, a track taken from under a
 playing deck, a track's end), blocks that moved the position onto a whole frame, blocks
 whose step was held, blocks and frames that were not resident; and what its thread counts
 of the device and of itself: clipped samples, underruns, suspensions, blocks with no room,
@@ -69,10 +88,19 @@ turns over budget and the longest turn.
 |---|---|---|---|
 | `load` | any | holds the track from its first frame, stopped, at the deck's tempo | if the deck was playing |
 | `unload` | any | holds nothing | if the deck was playing |
-| `press` PLAY | stopped | plays from the playhead | a start |
-| `press` PLAY | playing | stops, the playhead kept | a stop |
+| `press` PLAY | stopped | plays from the playhead: the motor rises to the tempo's step over the start's time | a start, when the time is 0 |
+| `press` PLAY | playing | stops, the playhead kept: the motor falls to nothing over the brake's time | a stop, when the time is 0 |
 | `press` PLAY | empty | nothing | |
 | `tempo` | any | the deck's tempo from the next block | |
+| `vinyl` | any | the brake's and start's times from the next block | |
+| `jog` `hold` | loaded | taken hold of: the platter's place is where the deck is (its anchor). Then its counts are summed whole, and the place is the anchor and that sum at `config.deck.jog.turn_frames` a turn | |
+| `jog` `nudge`, `cdj` | any | the counts are added to those moved this block; in CDJ also to those built up, held to what makes the tempo's limit | |
+| `jog` `scrub` | loaded | the position moves by the counts at `config.deck.jog.scrub_turn_frames` a turn, held to the track | a jump, when a count moved |
+| `jog` | any | from `hold` to anything else: the motor takes the platter's step and goes on from it | |
+| `unbend` | any | the counts CDJ built up are 0 | |
+
+A load also sets the anchor at the first frame and what CDJ built up to 0: a new track
+starts at its tempo.
 
 ### Cuts
 
@@ -81,8 +109,9 @@ level, a stop ends there. Decided by Colin: in xzii (its audio spec, Decisions: 
 but a switch-off fades"), and on 2026-11-23, of a cue, "no ramp, if something is a cue, it
 starts playing from there", and of the click a cut can leave, that cuts stay exact, are
 counted, and a filter is added only where one is heard on the unit. So a block is made at
-one step, the same at its start and its end, and each cut is counted by its kind. A step
-that moves in a line inside a block is the wheel's and a brake's and arrives with them.
+one step, the same at its start and its end, and each cut is counted by its kind. A start
+and a stop with a time of the vinyl's are not cuts: the speed comes and goes in a line
+([below](#a-blocks-step)). A scrub is a cut, a jump.
 
 ### A tempo as a step
 
@@ -99,8 +128,28 @@ is made at its tempo's step. Its position after the block is the block's answer,
 A playing deck that runs off an end of its track is stopped there, said once. A deck whose
 lane was unloaded under it plays silence, counted, and its position moves.
 
+A playing deck run back off its track's start by a hand rests on its first frame, its
+transport kept: a record's lead-in holds the needle.
+
 A deck does not wait for audio and asks the arena nothing: a load reaches it when its lane
 is `ready`.
+
+### A block's step
+
+A block's step is the platter's while it is held, else the motor's bent by the wheel.
+
+| Term | Is |
+|---|---|
+| The motor | goes a block towards what it wants: the tempo's step when playing, nothing when stopped. At most `unit * 128 / (44,100 * time)` a block, `time` the start's going up and the brake's going down, so a change of a speed of one takes that time; at once when the time is 0 |
+| The wheel's bend | parts a million of the motor's step: a nudge, `config.deck.jog.nudge_ppm_a_turn_a_second` a turn a second, held to `nudge_most_ppm`; and CDJ's, `cdj_ppm_a_turn` a turn built up. A still deck is not bent into moving |
+| The platter held | the platter's own speed, the counts it moved since the last block, and `config.deck.jog.follow` of the way still to its place. A block's step runs in a line from the last one's, so a block moves by half the two steps' sum; the share is the one that settles fastest with no overshoot (its derivation is in the configuration). Nothing is lost: what a block missed, the next takes up, since the place is absolute |
+
+Any step past the greatest (8) is held to it, and the block says so.
+
+A block slides, its step in a line from the last block's end to its own, only while the
+speed is being moved by the wheel or a brake or start (Colin, 2026-11-23: the line "only
+applies while speed is being moved by the wheel or a brake"), and the one block after.
+Otherwise its step is the same at both ends: a cut is exact.
 
 ### Where a deck is heard
 
@@ -125,6 +174,8 @@ an arena of 256-frame pages.
 |---|---|
 | A tempo as a step | 0 is exactly the track's own; a tenth either way; one part in a million; the limit; anything an `i32` holds is held to it |
 | Commands | a load from the first frame, stopped, keeping the tempo; an unload; PLAY plays, PLAY again pauses with the playhead kept, and plays on from there; PLAY on an empty deck; a tempo changes nothing else; each cut by its kind |
+| Brake and start | with a brake's time PLAY again is no cut: the step falls in a line, a brake's share a block, to nothing in that time, and the deck is then still with its place kept; with a start's time it rises to the tempo's step and holds |
+| The wheel | held: the place is the anchor and the counts summed whole, through uneven counts and the wrap round 16 bits, to within a frame, silent at rest, and back to the frame it began on; spun past the greatest step, held to it and said, and let go, the motor goes on from the hand's step to the tempo's in a block; a nudge by how fast the rim turns, either way, held to its most, gone when it stops; CDJ's built up from counts in several goes, held when it stops, slower turned back, held to the tempo's limit, stopped by a pause, gone at `unbend`; a scrub's jump, held to the track at both ends, a cut, and none when no count moved; the wheel on an empty deck notes its count |
 | A block | an empty and a stopped deck silent by the same call, the stopped deck's place kept; a playing deck at a tempo of 0 gives its track's frames as they are, block after block, from its first frame; paused and played again it goes on from where it was; a tempo moves the playhead by its step; a track's end stops the deck once; PLAY at the end stays at the end; a lane unloaded under a deck is silence, counted |
 | The report | an empty deck's; a playing deck's load, length, playhead and step; a stopped deck's step of 0 with its tempo; the stem that missed; the counts after a run of cuts and blocks |
 
@@ -144,7 +195,9 @@ an arena of 256-frame pages.
 
 | Gap | |
 |---|---|
-| The program does not start a deck's thread yet ([the thread](deck-thread.md)) | the plan's next step |
-| CUE, a held button, loops, the wheel and a step that moves inside a block | each with what sends it |
+| CUE, a held button, loops | each with what sends it |
+| The wheel's numbers on the unit: the counts a turn is the charting's estimate, the nudge's, CDJ's and the scrub's rates are first values | the counts a turn measured on the next trip; the rest by ear |
+| The brake's and start's beat fractions and their lock to the tempo (Colin: "1/4 1/2 instant lock") | with the grid: no deck knows its track's tempo yet |
+| The platter's speed a setting (Colin: 33 1/3 "for now") | with settings |
 | A set of more than one stem: `load` names one lane | with stems |
 | Not heard | |
