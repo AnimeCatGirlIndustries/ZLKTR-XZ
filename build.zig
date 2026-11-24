@@ -75,8 +75,10 @@ pub fn build(b: *std.Build) void {
     const deck_core = core.module(b, deck, target.deck_optimize);
     const host_draw = program.draw(b, host_core);
     const deck_draw = program.draw(b, deck_core);
-    const host_library = program.deckLibrary(b, host_core, host_os, host_board, host_draw);
-    const deck_library = program.deckLibrary(b, deck_core, deck_os, deck_board, deck_draw);
+    // the build's version, read from git once a build and compiled into both
+    const build_version = program.version(b);
+    const host_library = program.deckLibrary(b, host_core, host_os, host_board, host_draw, build_version);
+    const deck_library = program.deckLibrary(b, deck_core, deck_os, deck_board, deck_draw, build_version);
 
     // ---- the drawing library with no operating system under it (zbuild/target.zig, `bare`).
     // Compiled only; nothing is run and nothing installed. What it shows is narrow: the
