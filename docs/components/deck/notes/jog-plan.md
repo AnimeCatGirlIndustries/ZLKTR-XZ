@@ -39,6 +39,17 @@ both.
 | 8 and 9 | the platter's place: a 16-bit count, high byte first, rising clockwise, wrapping | two quarter turns: about 1,720 to 1,750 counts a quarter; **the counts a turn are to measure** (JQ1) |
 | 10 and 11 | a period: ff ff at rest, smaller as it turns faster | the vendor's published jog test; seen |
 
+How often a jog replies: the links are gated (`board.links`, from the driver's table), and
+the jog's board answers only when something on it changes, at least 1 ms apart. At the
+sitting:
+- rocked one count at a time, its replies were 13 to 90 ms apart;
+- turned slowly, one count a reply about 1.9 ms apart (1.4 to 4);
+- in the quarter turns, about 2.3 ms apart with about 2 counts a reply.
+
+A fast spin is not charted; the floor allows 1,000 replies a second, several counts each. So
+below about 345 counts a second, a moving rim leaves some of the deck's 2.9 ms blocks with no
+count, and the deck's nudge is smoothed over a window on its side for that reason.
+
 And on the power controller's link: SHIFT (left byte 11, right byte 23, 0x01), JOG MODE
 (left 9, right 21, 0x08), VINYL SPEED ADJUST (left bytes 0 and 1, right 12 and 13, a 10-bit
 word, 0 to about 1,023), TEMPO RESET (left 9, right 21, 0x80).
