@@ -88,24 +88,33 @@ feedback arrived before it ended. Physical UI behavior is therefore unconfirmed.
 Trial and discovery logs are in the vault's
 `sittings/20261125-ninep-browser/`, beside the mapping capture.
 
-The desktop process is running. A live discovery browse currently finds the
-deck's advertisement only. The desktop session was asked for its discovery and
-reciprocal pairing integration; its resumed turn returned a system error, so no
-desktop change has been handed over. No desktop files were changed here. A live
-selected-file LOAD from this navigator is still unproven; the corresponding path
+The existing desktop process has not been replaced. The last live discovery
+browse found the deck's advertisement only. No desktop files were changed by
+this session. A live selected-file LOAD from this navigator is still unproven; the corresponding path
 passed against the emulator test's 9P peer. Earlier physical `peer-read` measurements
 against Colin's desktop server are recorded in
 [files-plan.md](files-plan.md#the-peers-readings-over-wi-fi-2026-11-24). They establish
 direct peer reads and pairing over Wi-Fi, not this discovery-to-browser interaction.
 
-The replacement desktop session created `../zlktr-desktop/.tmp/ninep-resume` on
-branch `ninep-resume`. A filesystem check on 2026-11-25 found its HEAD still at
-`4f5f601`, with no tracked changes and only untracked `test/readiness/audit.zig`
-and `options.zig`. Those files match the originals under
-`/private/tmp/zlktr-ninep-readiness-20261125.iOA5HL/` byte for byte. No discovery or
-reciprocal pairing production change is present there yet. The older desktop
-worktree, branch `worktree-bridge-cse_01EgJTEGHCMDmCp2VvpE2XNf` at `9cd5ba2`, is
-clean and already contained in desktop main.
+The desktop integration is now committed on `ninep-resume` in
+`<projects>/zlktr-desktop/.tmp/ninep-resume`: `e30ecd1` preserves the recovered
+readiness probes and `e7df294` implements discovery and reciprocal pairing. Its
+handover is `docs/streaming/desktop-discovery.md` in that worktree. The worktree
+was checked clean, and the production code was reviewed against the XZ contract:
+one desktop UID across pairing, serving and discovery; the retained key indexed
+by the controller UID; all four DNS-SD records in each announcement; and the
+existing `lib/<library>/audio` namespace. No XZ or shared-core change is needed
+for that contract.
+
+The desktop session reports a passing native build, 14 tests, the test importing
+this branch's discovery decoder, and a Linux cross-build. Its loopback test
+includes the reverse connection, a selected file and reconnect. Live multicast
+is still blocked: the first native announcement returns `HostUnreachable`, while
+the independent Python send succeeds on the same interface. The cause remains
+unresolved; macOS Local Network access is a hypothesis, not a diagnosis. The
+desktop owner has requested that setting check. Live query replies, withdrawal
+and the unit integration trial remain pending; the existing server and unit were
+left unchanged by the desktop work.
 
 XZ's `.tmp/wt-jr` is the jog rebuild. The relevant 9P work is this `ninep-browser`
 worktree and the already-merged `peer-late` worktree; no further uncommitted
