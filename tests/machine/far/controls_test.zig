@@ -1,7 +1,7 @@
 //! The controls thread on the machine, started as the program will start it: a slider moved
 //! at the power controller's far end is a tempo on that deck's ring; the outputs are
-//! brought up once the decks have published and the time since the kernel's start has
-//! passed; a stop takes them down; a jog touched and turned at its far end is a jog on its
+//! brought up once the decks' streams are running and silent, with no wait; a stop takes
+//! them down; a jog touched and turned at its far end is a jog on its
 //! deck's ring, and SHIFT a scrub that its cool-down ends on the thread's tick. It runs
 //! after the links' own cases and the charting probe's, on links they have closed.
 const std = @import("std");
@@ -103,7 +103,7 @@ const Running = struct {
     }
 };
 
-test "the controls thread: a slider moved at the power controller's far end is a tempo on its deck's ring, and on no other; the outputs come up when the decks have published and the time has passed, and go down at the stop" {
+test "the controls thread: a slider moved at the power controller's far end is a tempo on its deck's ring, and on no other; the outputs come up as soon as the decks are running and silent, and go down at the stop" {
     var running: Running = .{};
     try running.begin();
 
@@ -122,15 +122,17 @@ test "the controls thread: a slider moved at the power controller's far end is a
 
     // The outputs stay down while no deck has published a block
     try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
-    // Each deck publishes one, as its thread does once it has its device; the outputs come
-    // up when the configuration's time since the kernel's start has passed, and not before
+    // Each deck publishes one, as its thread does once it has its device: one still trying
+    // its device, the other running but not silent, and the outputs stay down
+    var playing = reportAt(.running);
+    playing.step = 1;
+    running.reports[@backingInt(board.Deck.left)].publish(&reportAt(.trying));
+    running.reports[@backingInt(board.Deck.right)].publish(&playing);
+    far.sleepMs(100);
+    try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
+    // both running and silent: the outputs come up at the thread's next look, with no wait
     for (&running.reports) |*report| report.publish(&reportAt(.running));
-    const since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
-    if (since_start_ms + 200 < deck.config.control.outputs_after_ms) {
-        far.sleepMs(100);
-        try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
-    }
-    try running.awaitOutputs(.up, deck.config.control.outputs_after_ms + 15_000);
+    try running.awaitOutputs(.up, 1_000);
 
     // A stop: the decks say they are done, and the outputs are taken down
     for (&running.reports) |*report| report.publish(&reportAt(.done));

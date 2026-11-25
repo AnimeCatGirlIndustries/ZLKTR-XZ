@@ -64,10 +64,11 @@ pub const Input = union(enum) {
     /// A deck's lane as the disk thread last published it, read on the thread's tick. The
     /// same state told again changes nothing.
     lane: struct { deck: board.Deck, said: disk.lane.Said },
-    /// The decks as the thread found them on its tick: whether each has its device and has
-    /// published a block, and how long it is since the kernel's start (the monotonic clock,
-    /// the one a reply's time is on).
-    decks: struct { in_place: bool, since_start_ms: u64 },
+    /// The decks as the thread found them on its tick: whether every deck's stream is
+    /// running and its last block was silent (its report's phase `running` and its step 0),
+    /// and how long it is since the kernel's start (the monotonic clock, the one a reply's
+    /// time is on).
+    decks: struct { ready: bool, since_start_ms: u64 },
     /// The touch screen: a finger at a pixel of the panel, or lifted, and when it was read
     /// (the monotonic clock).
     touch: struct { at: ?touch.Point, t_ns: u64 },
@@ -254,7 +255,8 @@ pub fn step(state: *State, input: Input) Effects {
             }
         },
         .decks => |decks| {
-            if (state.outputs == .down and decks.in_place and decks.since_start_ms >= config.control.outputs_after_ms) {
+            // The outputs come up at the first tick the decks are ready, with no wait (D113).
+            if (state.outputs == .down and decks.ready) {
                 state.outputs = .up;
                 effects.add(.{ .outputs = .up });
             }
@@ -456,25 +458,26 @@ test "a control with no rule changes nothing and is counted" {
     try testing.expectEqual(State{ .unruled = 2 }, state);
 }
 
-test "the outputs are brought up once: when the decks are in place and the time since the kernel's start has passed" {
+test "the outputs are brought up once: at the first tick the decks are running and silent, however soon after the kernel's start" {
     var state: State = .{};
-    // the time has passed and a deck is not yet in place; the decks are in place too soon
-    try expectNothing(step(&state, .{ .decks = .{ .in_place = false, .since_start_ms = 60_000 } }));
-    try expectNothing(step(&state, .{ .decks = .{ .in_place = true, .since_start_ms = 9_999 } }));
+    // a deck not yet running silent, at any time: nothing
+    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = 60_000 } }));
     try testing.expectEqual(Outputs.down, state.outputs);
-    const up = step(&state, .{ .decks = .{ .in_place = true, .since_start_ms = 10_000 } });
+    // up at the first turn they are, with no wait
+    const up = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 1 } });
     try testing.expectEqual(@as(usize, 1), up.slice().len);
     try testing.expectEqual(Effect{ .outputs = .up }, up.slice()[0]);
-    // and not again, tick after tick
-    try expectNothing(step(&state, .{ .decks = .{ .in_place = true, .since_start_ms = 10_010 } }));
-    try expectNothing(step(&state, .{ .decks = .{ .in_place = true, .since_start_ms = 99_999 } }));
+    // and not again, tick after tick, nor taken down by a deck no longer silent
+    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 11 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = 21 } }));
+    try testing.expectEqual(Outputs.up, state.outputs);
 }
 
 test "at a stop the outputs are taken down if they were up, once" {
     var state: State = .{};
     // stopped before they were ever up: nothing to take down
     try expectNothing(step(&state, .stopped));
-    _ = step(&state, .{ .decks = .{ .in_place = true, .since_start_ms = 20_000 } });
+    _ = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 20_000 } });
     const down = step(&state, .stopped);
     try testing.expectEqual(@as(usize, 1), down.slice().len);
     try testing.expectEqual(Effect{ .outputs = .down }, down.slice()[0]);
@@ -573,9 +576,9 @@ fn changedAt(control: control_map.Control, value: u16, ms: u64) Input {
     return .{ .control = .{ .control = control, .value = value, .t_ns = ms * std.time.ns_per_ms, .level = false } };
 }
 
-/// The thread's tick at `ms`, the decks in place.
+/// The thread's tick at `ms`, the decks not yet running silent: it brings no outputs up.
 fn tickAt(ms: u64) Input {
-    return .{ .decks = .{ .in_place = true, .since_start_ms = ms } };
+    return .{ .decks = .{ .ready = false, .since_start_ms = ms } };
 }
 
 fn expectJog(deck: board.Deck, count: u16, as: jog.Meaning, effects: Effects) !void {
@@ -954,14 +957,14 @@ test "a drive's settings are applied while no hand has changed anything: each de
 
 test "the most a tick does: the outputs up and both decks' scrubs ended, in that order" {
     var state: State = .{};
-    const at = config.control.outputs_after_ms;
     for (std.enums.values(board.Deck)) |deck| {
         _ = step(&state, level(.{ .jog = deck }, 1));
         _ = step(&state, changedAt(.{ .shift = deck }, 1, 0));
         _ = step(&state, changedAt(.{ .jog = deck }, 2, 1));
         _ = step(&state, changedAt(.{ .shift = deck }, 0, 2));
     }
-    const effects = step(&state, tickAt(at));
+    // the tick after SHIFT has cooled down, the decks running silent for the first time
+    const effects = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 2 + config.control.shift_cool_down_ms } });
     try testing.expectEqual(@as(usize, Effects.max), effects.slice().len);
     try testing.expectEqual(Effect{ .outputs = .up }, effects.slice()[0]);
     try testing.expectEqual(Effect{ .deck = .{ .deck = .left, .command = .{ .jog = .{ .count = 2, .as = .free } } } }, effects.slice()[1]);
@@ -973,7 +976,7 @@ test "no input leaves more to be done than an input may" {
     const inputs = [_]Input{
         level(.{ .tempo = .left }, 0),                           changed(.{ .tempo = .right }, 16383),
         changed(.{ .play = .left }, 1),                          level(.{ .play = .right }, 1),
-        changed(.browse, 1),                                     .{ .decks = .{ .in_place = true, .since_start_ms = 1 << 40 } },
+        changed(.browse, 1),                                     .{ .decks = .{ .ready = true, .since_start_ms = 1 << 40 } },
         .stopped,                                                changed(.{ .load = .left }, 1),
         laneSaid(.left, .{ .ready = trackOf(.left, 1, 1, 10) }), laneSaid(.left, .empty),
         level(.{ .jog = .left }, 1),                             level(.{ .jog = .right }, 1),

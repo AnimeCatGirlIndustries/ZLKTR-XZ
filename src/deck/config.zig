@@ -272,18 +272,6 @@ pub const control = struct {
     /// by ear.
     pub const cdj_ppm_a_turn = 50_000;
 
-    /// A choice: how long after the kernel's start the analogue outputs are brought up, in
-    /// milliseconds. Released at 0.7 s and at 2.7 s they gave a clipping transient, at
-    /// 4.9 s a mild click, at about 10 s they were clean; the cause is not known (xzii's
-    /// trials on the unit, in docs/components/deck/notes/deck-thread-plan.md, DI22).
-    ///
-    /// The program brings the outputs up and down, through the link driver's call, and the
-    /// driver sends nothing of its own (Colin, 2026-11-23, asked by the kernel's session:
-    /// "keep it as it is"; xz-linux's link spec stands). So the rule stays; this number is
-    /// the stand-in. It is set from a sitting that records the line at releases 3, 5, 7
-    /// and 10 s after a cold power-on, and one warm start against one cold, not by ear.
-    pub const outputs_after_ms = 10_000;
-
     /// A choice: the controls thread's tick, in milliseconds: how often it looks at the
     /// decks' reports, sends again what a ring had no room for, ends a SHIFT's cool-down,
     /// and tries a link whose node went. Nothing a player does waits on it but the jog's
