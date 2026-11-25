@@ -200,6 +200,8 @@ owed: [board.decks]Owed = @splat(.{}),
 outputs_owed: ?step.Outputs = null,
 /// Each deck's phase as its report last gave it; null until it has published one.
 phase: [board.decks]?engine.report.Phase = @splat(null),
+/// Whether each deck's last report was of a silent block: its step 0.
+silent: [board.decks]bool = @splat(false),
 jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
 /// the loader publishing, and then what it copied is not used.
@@ -466,13 +468,16 @@ pub fn look(self: *Controls) void {
         self.read_seen = generation;
         self.feed(.{ .preferences = kept });
     };
-    var in_place = true;
-    for (self.decks, &self.phase) |deck, *phase| {
+    var ready = true;
+    for (self.decks, &self.phase, &self.silent) |deck, *phase, *silent| {
         var report: engine.Report = undefined;
-        if (deck.report.read(&report) != null) phase.* = report.phase;
-        if (phase.* == null) in_place = false;
+        if (deck.report.read(&report) != null) {
+            phase.* = report.phase;
+            silent.* = report.step == 0;
+        }
+        if (phase.* != .running or !silent.*) ready = false;
     }
-    self.feed(.{ .decks = .{ .in_place = in_place, .since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
+    self.feed(.{ .decks = .{ .ready = ready, .since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
     for (std.enums.values(board.Deck)) |deck| {
         const d = @backingInt(deck);
         const owed = self.owed[d];
