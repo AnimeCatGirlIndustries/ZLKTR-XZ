@@ -1,5 +1,7 @@
 # The jog: scratch, nudge, CDJ's tempo, scrub, brake and start, and the jog display
 
+> **Superseded** by [spec/controls.md](../spec/controls.md) and [spec/deck.md](../spec/deck.md) (D115, D116; drafts for Colin's reading, 2026-11-25). Kept as history: nothing below is to be built from.
+
 A short plan, by the controls session, 2026-11-23. J2 and J3 are built (the steps below);
 the rest is a proposal.
 The deck's half is the deck thread's session's ([deck-thread-plan.md](deck-thread-plan.md)),

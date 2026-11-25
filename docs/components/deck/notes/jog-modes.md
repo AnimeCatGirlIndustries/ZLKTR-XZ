@@ -1,5 +1,7 @@
 # The jog's modes: a spec of each, answered
 
+> **Superseded** by [spec/controls.md](../spec/controls.md) and [spec/deck.md](../spec/deck.md) (D115, D116; drafts for Colin's reading, 2026-11-25). Kept as history: nothing below is to be built from.
+
 By the deck thread's session (what the deck does) with the controls' session (what the
 surface sends, and its state), 2026-11-24, and answered by Colin the same day, every
 question (his choices and words [at the end](#decided-by-colin-2026-11-24)). When the
