@@ -165,3 +165,26 @@ pub const Running = struct {
         self.shared.deinit();
     }
 };
+
+/// Write a file in a mounted drive's root by plain calls, and have the drive hold it: a
+/// test's own preparation, which leaves the volume one that may be pulled.
+pub fn putFile(comptime path: [*:0]const u8, bytes: []const u8) !void {
+    const fd = os.sys.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644) orelse return error.TestUnexpectedResult;
+    defer os.sys.close(fd);
+    var at: usize = 0;
+    while (at < bytes.len) at += os.sys.write(fd, bytes[at..]).wrote;
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.syncfs(fd)));
+}
+
+/// Take a file the test put away again, and have the drive hold that.
+pub fn takeFile(comptime path: [*:0]const u8) !void {
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.unlink(path)));
+    linux.sync();
+}
+
+/// Have the kernel forget what it holds of every file: the next read of one is the stick's.
+pub fn forgetFiles() !void {
+    const fd = os.sys.open("/proc/sys/vm/drop_caches", .{ .ACCMODE = .WRONLY }, 0) orelse return error.TestUnexpectedResult;
+    defer os.sys.close(fd);
+    try testing.expectEqual(@as(usize, 1), os.sys.write(fd, "3").wrote);
+}
