@@ -263,7 +263,10 @@ sync, a rename or a removal is refused `read_only`. The socket's sends and recei
 the same ring (`pump`, every turn); a peer's results and its news (`opened`, `ended`) are
 taken after the completions that brought them (`take`). A request borrows its path and
 its `into` until its result: the client writes its message when it is sent. An op past its
-deadline ends the session (core's rule); the session's end, for any reason, fails every op
+deadline fails `late`, and its request is flushed while the session goes on (core's C8):
+whoever asked may ask again, the loader under its three tries. A flush not answered within
+the shape's `flush_within_ns` (the disk thread's: a drive read's deadline) means the far end
+has stopped answering, and the session ends `late`. The session's end, for any reason, fails every op
 of the volume `gone` and leaves it absent, as a pull does; its socket is the caller's to
 close once nothing of it is in flight (`quiet`).
 

@@ -24,7 +24,7 @@ pub const Who = union(enum) {
     pub const What = enum { open, read, list_open, list_read };
 };
 
-pub const Files = files.Files(Who, .{ .flights = config.files.in_flight, .volumes = sockets + 2, .open = config.files.open, .peer = .{ .files = config.files.peer_files, .requests = config.files.peer_in_flight, .msize = config.net.msize } });
+pub const Files = files.Files(Who, .{ .flights = config.files.in_flight, .volumes = sockets + 2, .open = config.files.open, .peer = .{ .files = config.files.peer_files, .requests = config.files.peer_in_flight, .msize = config.net.msize, .flush_within_ns = config.load.read_within_ms * std.time.ns_per_ms } });
 
 /// A socket's drive as `files` knows it.
 pub fn volumeOf(socket: Socket) files.Volume {
