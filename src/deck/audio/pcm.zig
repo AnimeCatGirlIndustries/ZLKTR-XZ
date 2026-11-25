@@ -13,6 +13,7 @@
 //! asserted below.
 const std = @import("std");
 const os = @import("os");
+const config = @import("../config.zig");
 
 /// A set of the values a parameter may take, a bit a value (`snd_mask`).
 pub const Mask = extern struct {
@@ -53,8 +54,15 @@ const mask_access = 0;
 const mask_format = 1;
 /// Frames interleaved, handed over by a write (SNDRV_PCM_ACCESS_RW_INTERLEAVED).
 const access_rw_interleaved = 3;
-/// 24 bits in the low three bytes of a 32-bit word, little endian (SNDRV_PCM_FORMAT_S24_LE).
-const format_s24_le = 6;
+
+/// A format's number in the header (SNDRV_PCM_FORMAT_S16_LE, _S24_LE, _S32_LE).
+fn formatNumber(format: config.audio.Format) u8 {
+    return switch (format) {
+        .s16_le => 2,
+        .s24_le => 6,
+        .s32_le => 10,
+    };
+}
 
 /// The intervals of `HwParams`, by their numbers in the header less the first interval's.
 const first_interval = 8;
@@ -89,6 +97,7 @@ pub const HwParams = extern struct {
 pub const Want = struct {
     /// Frames a second.
     rate: u32,
+    format: config.audio.Format,
     channels: u32,
     /// Frames between two of the device's interrupts: a block.
     period_frames: u32,
@@ -96,8 +105,8 @@ pub const Want = struct {
     periods: u32,
 };
 
-/// The record that asks a device for exactly `want`, in the one format the deck's card
-/// takes: 24 bits in a 32-bit word, frames interleaved and handed over by a write. Every
+/// The record that asks a device for exactly `want`, frames interleaved and handed over by
+/// a write. Every
 /// other parameter is left as wide as it is, for the kernel to settle. The period is asked
 /// as one number, not as a least: a device that gives another is refused, since a block
 /// and a period are one thing to everything that follows.
@@ -105,7 +114,7 @@ pub fn hwParams(want: Want) HwParams {
     var p = std.mem.zeroes(HwParams);
     p.masks = @splat(.any);
     p.masks[mask_access] = .only(access_rw_interleaved);
-    p.masks[mask_format] = .only(format_s24_le);
+    p.masks[mask_format] = .only(formatNumber(want.format));
     p.intervals = @splat(.any);
     p.intervals[interval_channels] = .exactly(want.channels);
     p.intervals[interval_rate] = .exactly(want.rate);
@@ -285,7 +294,7 @@ comptime {
 const testing = std.testing;
 
 test "a device is asked for one access, one format, and exactly the rate, the channels, the period and the periods; all else is left open" {
-    const p = hwParams(.{ .rate = 44_100, .channels = 2, .period_frames = 128, .periods = 4 });
+    const p = hwParams(.{ .rate = 44_100, .format = .s24_le, .channels = 2, .period_frames = 128, .periods = 4 });
     // access 3 and format 6, each the one bit of its mask
     try testing.expectEqual([8]u32{ 1 << 3, 0, 0, 0, 0, 0, 0, 0 }, p.masks[0].bits);
     try testing.expectEqual([8]u32{ 1 << 6, 0, 0, 0, 0, 0, 0, 0 }, p.masks[1].bits);
@@ -307,10 +316,20 @@ test "a device is asked for one access, one format, and exactly the rate, the ch
     for (p.reserved) |byte| try testing.expectEqual(@as(u8, 0), byte);
 }
 
+test "each format a deck can write is asked by its number in the header" {
+    try testing.expectEqual(@as(u8, 2), formatNumber(.s16_le));
+    try testing.expectEqual(@as(u8, 6), formatNumber(.s24_le));
+    try testing.expectEqual(@as(u8, 10), formatNumber(.s32_le));
+    // and asked so
+    const p = hwParams(.{ .rate = 44_100, .format = .s16_le, .channels = 4, .period_frames = 128, .periods = 2 });
+    try testing.expectEqual([8]u32{ 1 << 2, 0, 0, 0, 0, 0, 0, 0 }, p.masks[1].bits);
+    try testing.expectEqual(Interval{ .min = 4, .max = 4, .flags = 4 }, p.intervals[2]);
+}
+
 test "what a device settled on is read from the record handed back; a period or a buffer still a range is not settled" {
     // the record as the kernel hands it back for a period of 128 and four of them: the
     // buffer's size narrowed to 512
-    var p = hwParams(.{ .rate = 44_100, .channels = 2, .period_frames = 128, .periods = 4 });
+    var p = hwParams(.{ .rate = 44_100, .format = .s24_le, .channels = 2, .period_frames = 128, .periods = 4 });
     p.intervals[interval_buffer_size] = .{ .min = 512, .max = 512, .flags = 4 };
     try testing.expectEqual(Settled{ .period_frames = 128, .buffer_frames = 512 }, settled(&p).?);
     // the buffer left as a range

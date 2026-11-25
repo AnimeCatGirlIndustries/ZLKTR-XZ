@@ -52,15 +52,15 @@ fn ready(out: *const Output) !void {
 }
 
 /// A block of a tone of `hertz` at half of full scale, from frame `at` of the tone.
-fn tone(hertz: f64, at: u64) [words.block_frames]words.Frame {
+fn tone(stream: deck.config.audio.Stream, hertz: f64, at: u64) words.Block {
     var block: [words.block_frames][2]f32 = undefined;
     for (&block, 0..) |*f, i| {
         const frame = at + i;
         const value: f32 = @floatCast(0.5 * @sin(2 * std.math.pi * hertz * @as(f64, @floatFromInt(frame)) / rate));
         f.* = .{ value, value };
     }
-    var out: [words.block_frames]words.Frame = undefined;
-    std.debug.assert(words.make(&out, &block, 1, 1) == 0);
+    var out: words.Block = .silent(stream);
+    std.debug.assert(words.make(stream, &out, &block, 1, 1) == 0);
     return out;
 }
 
@@ -98,7 +98,7 @@ fn play(out: *Output, hertz: f64, clean: u32, most: u32, when_suspended: Suspend
             std.debug.print("{d} blocks in a row were never taken: {d} taken in all, the stream begun over {d} times\n", .{ clean, played.blocks, played.prepared });
             return error.TestUnexpectedResult;
         }
-        const block = tone(hertz, @as(u64, played.blocks) * words.block_frames);
+        const block = tone(out.shape, hertz, @as(u64, played.blocks) * words.block_frames);
         try ready(out);
         switch (out.write(&block)) {
             .done => {
@@ -196,7 +196,7 @@ test "a device written with no room says so and takes nothing; one left to run e
     // silence, block after block with no wait between: the buffer holds four, and the
     // stream starts when it is full. Unless the machine stood still long enough for the
     // card to take a period between two writes, the fifth has no room
-    const silence: [words.block_frames]words.Frame = @splat(.{ 0, 0 });
+    const silence: words.Block = .silent(out.shape);
     var taken: u32 = 0;
     const refused: Output.Said = while (taken < 64) : (taken += 1) {
         const said = out.write(&silence);
@@ -232,7 +232,7 @@ test "a link whose clock is held is a stream the driver suspends; prepared once 
     // on for up to three seconds, the stream is refused as suspended, and says so
     const held = try play(&out, 1000, 3 * second, 3 * second, .end);
     try testing.expectEqual(true, held.suspended);
-    try testing.expectEqual(Output.Said.suspended, out.write(&tone(1000, 0)));
+    try testing.expectEqual(Output.Said.suspended, out.write(&tone(out.shape, 1000, 0)));
     try testing.expectEqual(deck.audio.pcm.State.suspended, (try statusOf(&out)).state);
     // the clock back: prepared, the stream takes blocks again and is heard
     far.soundClock(.left, .run);

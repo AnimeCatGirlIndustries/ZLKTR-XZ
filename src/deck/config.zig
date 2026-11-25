@@ -346,6 +346,35 @@ pub const audio = struct {
     /// (xz-linux xz/docs/audio/spec/README.md, "The card").
     pub const card = "ALPHATHETAD810";
 
+    /// Each deck's stream on the card, deck 1's first (the card's device 0, then 1): a
+    /// sample's format and the channels of a frame. The card's links run I2S with two
+    /// 32-bit slots a frame, and S24_LE, 24 bits in the low three bytes of a 32-bit word,
+    /// is the format its codec takes there (xz-linux xz/docs/audio/spec/README.md, "The
+    /// card"). A trial of another framing on a link (TDM, DSP_A or DSP_B) sets that deck's
+    /// to the trial's. A deck's stereo is the first two channels; any after them are
+    /// written silent.
+    pub const streams = [2]Stream{
+        .{ .format = .s24_le, .channels = 2 },
+        .{ .format = .s24_le, .channels = 2 },
+    };
+
+    /// A deck's stream on the card.
+    pub const Stream = struct {
+        format: Format,
+        /// 2 or 4: the frames a deck writes are made at those two.
+        channels: u8,
+    };
+
+    /// The formats a deck can write its stream in (SNDRV_PCM_FORMAT_*).
+    pub const Format = enum {
+        /// 16 bits, little endian.
+        s16_le,
+        /// 24 bits in the low three bytes of a 32-bit word, little endian.
+        s24_le,
+        /// 32 bits, little endian.
+        s32_le,
+    };
+
     /// The blocks a deck's device holds, its periods a buffer: 256 frames, 5.8 ms between
     /// a block written and heard at the most. Colin, 2026-11-23: "2 was was thought to be
     /// adequate, I agree. Let make sure this works, and we can adjust." The card takes two

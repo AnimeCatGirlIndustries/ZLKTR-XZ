@@ -28,6 +28,8 @@ fd: i32,
 stream: u32 = 1,
 /// Frames written to the device.
 written: u64 = 0,
+/// The deck's stream: its format and channels (`config.audio.streams`).
+shape: config.audio.Stream,
 /// Frames the device had taken at the last status asked: the kernel's count, unwound from
 /// the boundary it counts round.
 taken: u64 = 0,
@@ -68,7 +70,8 @@ pub fn open(which: board.Deck) Opened {
     var path: [32]u8 = undefined;
     const node = std.fmt.bufPrintSentinel(&path, "/dev/snd/pcmC{d}D{d}p", .{ card, @backingInt(which) }, 0) catch unreachable;
     const fd = os.sys.open(node, .{ .ACCMODE = .RDWR, .NONBLOCK = true }, 0) orelse return .{ .refused = .device };
-    var hw = pcm.hwParams(.{ .rate = config.arena.rate, .channels = 2, .period_frames = words.block_frames, .periods = config.audio.periods });
+    const stream = config.audio.streams[@backingInt(which)];
+    var hw = pcm.hwParams(.{ .rate = config.arena.rate, .format = stream.format, .channels = stream.channels, .period_frames = words.block_frames, .periods = config.audio.periods });
     if (os.sys.ioctl(fd, pcm.request.hw_params, @intFromPtr(&hw)) != .SUCCESS) return refuse(fd, .stream);
     const settled = pcm.settled(&hw) orelse return refuse(fd, .period);
     // a block and a period are one thing from here on: any other is refused now, by name
@@ -77,7 +80,7 @@ pub fn open(which: board.Deck) Opened {
     if (os.sys.ioctl(fd, pcm.request.sw_params, @intFromPtr(&sw)) != .SUCCESS) return refuse(fd, .settings);
     if (os.sys.ioctl(fd, pcm.request.prepare, 0) != .SUCCESS) return refuse(fd, .prepare);
     // the kernel hands back what it counts the stream's frames round
-    return .{ .device = .{ .fd = fd, .boundary = sw.boundary } };
+    return .{ .device = .{ .fd = fd, .boundary = sw.boundary, .shape = stream } };
 }
 
 fn refuse(fd: i32, why: Refused) Opened {
@@ -131,15 +134,18 @@ pub fn said(e: linux.E) Said {
     };
 }
 
-/// Write one block: the device's words, as `words.make` made them. One call that never
-/// waits. A hot path.
-pub fn write(self: *Output, block: *const [words.block_frames]words.Frame) Said {
-    switch (os.sys.write(self.fd, std.mem.asBytes(block))) {
+/// Write one block: the device's words, as `words.make` made them for this deck's stream.
+/// One call that never waits. A hot path.
+pub fn write(self: *Output, block: *const words.Block) Said {
+    const frame_bytes = words.frameBytes(self.shape);
+    std.debug.assert(block.frame_bytes == frame_bytes);
+    const whole = block.bytes();
+    switch (os.sys.write(self.fd, whole)) {
         .wrote => |bytes| {
             // the device takes whole frames; fewer than the block is a block it had no
             // room for whole, and what it did take is counted as written
-            self.written += bytes / @sizeOf(words.Frame);
-            return if (bytes == @sizeOf(@TypeOf(block.*))) .done else .no_room;
+            self.written += bytes / frame_bytes;
+            return if (bytes == whole.len) .done else .no_room;
         },
         .err => |e| return said(e),
     }

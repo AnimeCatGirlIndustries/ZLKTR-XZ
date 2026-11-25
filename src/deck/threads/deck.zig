@@ -125,7 +125,8 @@ pub fn Of(comptime A: type) type {
             var counts: engine.report.Counts = .{};
             var published = counts;
             var clock: timing.Report = .{};
-            const silence: [words.block_frames]words.Frame = @splat(.{ 0, 0 });
+            const stream = config.audio.streams[@backingInt(self.which)];
+            const silence: words.Block = .silent(stream);
             const retry: linux.kernel_timespec = .{ .sec = 0, .nsec = config.audio.retry_ms * std.time.ns_per_ms };
             while (true) {
                 // 1: the one wait; a state that waits on nothing is the thread's end, already said
@@ -160,8 +161,8 @@ pub fn Of(comptime A: type) type {
                     .block => |level| block: {
                         var made: [words.block_frames][2]f32 = undefined;
                         const rendered = engine.deck.render(A, self.arena, &made, deck);
-                        var as_words: [words.block_frames]words.Frame = undefined;
-                        counts.clipped +%= words.make(&as_words, &made, level.from, level.to);
+                        var as_words: words.Block = .silent(stream);
+                        counts.clipped +%= words.make(stream, &as_words, &made, level.from, level.to);
                         const wrote = write(out, &as_words, &counts);
                         // the deck moves only by a block the device took
                         if (wrote == .done) {
@@ -212,7 +213,7 @@ pub fn Of(comptime A: type) type {
 /// One block written, and what the device said to it, counted. An underrun is prepared
 /// over and the block written once more: one prepare and one write at the most, so the
 /// turn's bound holds.
-fn write(out: *Output, block: *const [words.block_frames]words.Frame, counts: *engine.report.Counts) Output.Said {
+fn write(out: *Output, block: *const words.Block, counts: *engine.report.Counts) Output.Said {
     var said = out.write(block);
     if (said == .underrun) {
         counts.underruns +%= 1;
