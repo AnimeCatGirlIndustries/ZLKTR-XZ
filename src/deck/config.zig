@@ -212,6 +212,10 @@ pub const deck = struct {
         /// waiting: about three come a block.
         pub const records_a_turn = 16;
 
+        /// A choice: how often a deck's thread tries its jog's node again while it is not
+        /// there, in milliseconds (spec/deck.md, "The deck's thread's turn").
+        pub const reopen_ms = 1_000;
+
         /// A choice: how far behind the turn's wake the platter is read, in milliseconds,
         /// so that the time nearly always falls between two replies, about 1 ms apart while
         /// it moves (spec/controls.md, "The look-back"). Set at the sitting from the deck's
@@ -261,28 +265,9 @@ pub const deck = struct {
         /// 2026-11-23, "nudge is within a few percent"; 4% a first value.
         pub const nudge_most_ppm = 40_000;
 
-        /// The blocks a nudge's speed is read over: 8, 23 ms. A jog's board replies only
-        /// when its count moves, so a slow rim leaves blocks with no count: turned slowly at
-        /// the sitting of 2026-11-23, its replies came 1.4 to 4 ms apart, a count each (the
-        /// controls' session, from its probe's log). A nudge read a block at a time would be
-        /// on and off from one block to the next; read over this window it is the rim's
-        /// speed, gone a window after the rim stops.
-        pub const nudge_window_blocks = 8;
-
         /// A choice: the frames one turn moves the track with SHIFT held, scrubbing: 30 s
         /// a turn. A first value, to tune by hand.
         pub const scrub_turn_frames = arena.rate * 30;
-
-        /// The share of the way still to a held platter's place a block's step takes, beside
-        /// the platter's own speed. A block's step runs in a line from the last one's, so a
-        /// block moves by half the two steps' sum, and what is left after block k is
-        /// e(k+1) = (1 - c/2) e(k) - (c/2) e(k-1). Its two roots meet, the fastest settling
-        /// with no overshoot, at c = 6 - 4 sqrt 2 = 0.3431: then each block leaves 0.41 of
-        /// what was left. Derived, not tuned.
-        pub const follow = struct {
-            pub const parts = 3_431;
-            pub const whole = 10_000;
-        };
     };
 };
 

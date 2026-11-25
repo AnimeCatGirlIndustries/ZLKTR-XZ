@@ -246,8 +246,7 @@ step past the greatest (8) is held to it, and the block says so.
 
 Then the block is made at `T`. The jog's node is opened at the thread's start; when it is
 not there, or goes, it is tried again every second (a choice), and meanwhile the platter is
-as a link not answering: the deck plays on under its motor. deck-thread.md is brought to
-this with the code.
+as a link not answering: the deck plays on under its motor ([deck-thread.md](deck-thread.md)).
 
 ### Where a deck is heard
 

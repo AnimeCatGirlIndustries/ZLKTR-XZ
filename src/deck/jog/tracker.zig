@@ -54,6 +54,8 @@ pub const Edges = struct {
     /// Replies were missed before this one (a gap in their numbers): the count was taken the
     /// nearer way.
     gap: bool = false,
+    /// The counts the platter moved in this reply, signed: 0 when it did not.
+    moved: i32 = 0,
 };
 
 /// Where the platter is and how fast it turns, at a time.
@@ -107,6 +109,7 @@ pub const Tracker = struct {
         // each movement the nearer way round 16 bits
         const moved: i32 = @as(i16, @bitCast(reply.count -% self.raw));
         self.raw = reply.count;
+        edges.moved = moved;
         if (moved != 0) {
             const way: i2 = if (moved > 0) 1 else -1;
             const counting_down = moved < 0;
@@ -169,6 +172,11 @@ pub const Tracker = struct {
         }
         const oldest = self.get(self.len - 1);
         return .{ .place = oldest.count * one, .speed = stilled(oldest.speed) };
+    }
+
+    /// Whether `ns` falls past the newest reply kept.
+    pub fn pastNewest(self: *const Tracker, ns: u64) bool {
+        return self.len != 0 and ns > self.get(0).ns;
     }
 
     /// The latest speed at `ns`, decayed as stock's once the count has not moved for
@@ -293,6 +301,7 @@ test "a gap in the replies' numbers takes the count the nearer way, and is said"
     var t = started();
     const edges = t.feed(turning(1100, 289), 1001 * ms, 5);
     try testing.expect(edges.gap);
+    try testing.expectEqual(@as(i32, 100), edges.moved);
     try testing.expectEqual(@as(i64, 1100), t.count);
     try testing.expect(!t.feed(turning(1102, 289), 1002 * ms, 6).gap);
     // the other way round the wrap: from 1102 to 65,000 is 1,638 counts back
