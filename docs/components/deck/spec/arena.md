@@ -313,6 +313,17 @@ deck's 512 MiB, and no disk thread writes beside it. The record is xzii-services
 | The same with eight stems: eight runs | 91.6 us | 130.0 us | about 7.6 us a run beyond the first, the read and its conversion to `f32` with the sum. No frame was missing in any reading |
 | A block at the greatest step, eight stems: eight runs of up to 1,144 frames and the resampler | 984.8 us | 1,080.0 us | a third of the block at the worst there is |
 
+The page was read again on 2026-11-24 by the coordinator, with `measure 20000` on the unit:
+the program from zlktr-xz main `13a48c3`, which works a page's plan once (`convert.needs`
+from its first and last blocks), on kernel `bd03c76e`, the deck program stopped, run in its
+cgroup. One reading; the record is `../xz-vault/sittings/20261124-loader-ar5-ar6/measure-20000-13a48c3.log`.
+The 2026-11-23 row above is the earlier record. In the same sitting a block at the greatest
+step with eight stems read 985.1 us mean and 1,071.0 us worst.
+
+| Reading | Mean | Worst | So |
+|---|---|---|---|
+| A page of 4,096 frames converted from 48,000 Hz: its plan and its 32 blocks | 5,399 us | 5,473 us | 58 ms of converting for a second of audio. No sample was held to full scale |
+
 ## Decisions
 
 | Decision | Because |
