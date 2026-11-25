@@ -93,6 +93,10 @@ Network setting. Live discovery-to-pair-to-browse-to-LOAD remains unverified.
 This slice performs no unit trial, changes no running desktop server and publishes
 no boot image. Emulator loopback results do not prove the external switch path.
 
+The next physical sequence, read-only unit checkpoint and bounded RAM restoration
+plan are in [ninep-unit-checklist.md](ninep-unit-checklist.md). Its checks are pending;
+preparing the checklist did not activate another trial.
+
 ## Specification and decisions
 
 `spec/net.md` describes the imported codec, placed decode table, membership/retry
