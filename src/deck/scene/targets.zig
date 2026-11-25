@@ -28,13 +28,15 @@ pub const Box = struct {
     }
 };
 
-/// The parts of a panel. BRAKE and START, side by side, which the knob sets and a touch does
-/// nothing to; the time presets, two by two, the fourth place empty; the beat fractions, two
-/// by two; BEAT and the lock.
-pub const Part = enum { brake, start, immediate, turntable, power, eighth, quarter, half, one, beat, lock };
+/// The parts of a panel. BRAKE and START side by side, and under them LIFT, which the knob
+/// sets (LIFT with the jog's top held, D117) and a touch does nothing to; beside LIFT the
+/// lock; the time presets two by two, BEAT in the bank's fourth place; the beat fractions two
+/// by two. The lift's row is the screen's choice of where it goes (D117 says only that the
+/// panel shows it), made because a third value does not fit beside BRAKE and START.
+pub const Part = enum { brake, start, lift, lock, immediate, turntable, power, beat, eighth, quarter, half, one };
 
 /// The parts a touch acts on.
-pub const touched = [_]Part{ .immediate, .turntable, .power, .eighth, .quarter, .half, .one, .beat, .lock };
+pub const touched = [_]Part{ .lock, .immediate, .turntable, .power, .beat, .eighth, .quarter, .half, .one };
 
 const parts = std.enums.values(Part).len;
 
@@ -43,15 +45,16 @@ fn place(part: Part) struct { row: u16, column: u16 } {
     return switch (part) {
         .brake => .{ .row = 0, .column = 0 },
         .start => .{ .row = 0, .column = 1 },
-        .immediate => .{ .row = 1, .column = 0 },
-        .turntable => .{ .row = 1, .column = 1 },
-        .power => .{ .row = 2, .column = 0 },
-        .eighth => .{ .row = 3, .column = 0 },
-        .quarter => .{ .row = 3, .column = 1 },
-        .half => .{ .row = 4, .column = 0 },
-        .one => .{ .row = 4, .column = 1 },
-        .beat => .{ .row = 5, .column = 0 },
-        .lock => .{ .row = 5, .column = 1 },
+        .lift => .{ .row = 1, .column = 0 },
+        .lock => .{ .row = 1, .column = 1 },
+        .immediate => .{ .row = 2, .column = 0 },
+        .turntable => .{ .row = 2, .column = 1 },
+        .power => .{ .row = 3, .column = 0 },
+        .beat => .{ .row = 3, .column = 1 },
+        .eighth => .{ .row = 4, .column = 0 },
+        .quarter => .{ .row = 4, .column = 1 },
+        .half => .{ .row = 5, .column = 0 },
+        .one => .{ .row = 5, .column = 1 },
     };
 }
 
@@ -101,7 +104,8 @@ pub fn hit(deck: board.Deck, x: i32, y: i32) ?Part {
 }
 
 /// The block on a deck's flank, the column down its side of the main screen, that shows its
-/// brake and start and opens its panel: level with the panel's top, two rows tall.
+/// brake, start and lift and opens its panel: level with the panel's top, three rows tall but
+/// for the space under the last.
 pub fn opener(deck: board.Deck) Box {
     return .{
         .x = switch (deck) {
@@ -110,7 +114,7 @@ pub fn opener(deck: board.Deck) Box {
         },
         .y = screen.overlay_top,
         .w = screen.flank_width - 2 * screen.overlay_pad,
-        .h = 2 * screen.overlay_row + screen.overlay_pad,
+        .h = 3 * screen.overlay_row - screen.overlay_pad,
     };
 }
 
@@ -323,18 +327,19 @@ test "each deck's panel is against its outer edge, under its band, clear of the 
     try testing.expect(@as(i32, panel(.left).y) + panel(.left).h < 56 + 304);
 }
 
-test "a panel's six rows of two: BRAKE and START, the presets, the fractions, BEAT and the lock; each in the panel and none overlapping" {
+test "a panel's six rows of two: BRAKE and START, LIFT and the lock, the presets and BEAT, the fractions; each in the panel and none overlapping" {
     try testing.expectEqual(Box{ .x = 128, .y = 68, .w = 120, .h = 40 }, box(.left, .brake));
     try testing.expectEqual(Box{ .x = 256, .y = 68, .w = 120, .h = 40 }, box(.left, .start));
-    try testing.expectEqual(Box{ .x = 128, .y = 116, .w = 120, .h = 40 }, box(.left, .immediate));
-    try testing.expectEqual(Box{ .x = 256, .y = 116, .w = 120, .h = 40 }, box(.left, .turntable));
-    try testing.expectEqual(Box{ .x = 128, .y = 164, .w = 120, .h = 40 }, box(.left, .power));
-    try testing.expectEqual(Box{ .x = 128, .y = 212, .w = 120, .h = 40 }, box(.left, .eighth));
-    try testing.expectEqual(Box{ .x = 256, .y = 212, .w = 120, .h = 40 }, box(.left, .quarter));
-    try testing.expectEqual(Box{ .x = 128, .y = 260, .w = 120, .h = 40 }, box(.left, .half));
-    try testing.expectEqual(Box{ .x = 256, .y = 260, .w = 120, .h = 40 }, box(.left, .one));
-    try testing.expectEqual(Box{ .x = 128, .y = 308, .w = 120, .h = 40 }, box(.left, .beat));
-    try testing.expectEqual(Box{ .x = 256, .y = 308, .w = 120, .h = 40 }, box(.left, .lock));
+    try testing.expectEqual(Box{ .x = 128, .y = 116, .w = 120, .h = 40 }, box(.left, .lift));
+    try testing.expectEqual(Box{ .x = 256, .y = 116, .w = 120, .h = 40 }, box(.left, .lock));
+    try testing.expectEqual(Box{ .x = 128, .y = 164, .w = 120, .h = 40 }, box(.left, .immediate));
+    try testing.expectEqual(Box{ .x = 256, .y = 164, .w = 120, .h = 40 }, box(.left, .turntable));
+    try testing.expectEqual(Box{ .x = 128, .y = 212, .w = 120, .h = 40 }, box(.left, .power));
+    try testing.expectEqual(Box{ .x = 256, .y = 212, .w = 120, .h = 40 }, box(.left, .beat));
+    try testing.expectEqual(Box{ .x = 128, .y = 260, .w = 120, .h = 40 }, box(.left, .eighth));
+    try testing.expectEqual(Box{ .x = 256, .y = 260, .w = 120, .h = 40 }, box(.left, .quarter));
+    try testing.expectEqual(Box{ .x = 128, .y = 308, .w = 120, .h = 40 }, box(.left, .half));
+    try testing.expectEqual(Box{ .x = 256, .y = 308, .w = 120, .h = 40 }, box(.left, .one));
     for (std.enums.values(board.Deck)) |deck| {
         const p = panel(deck);
         for (std.enums.values(Part)) |a| {
@@ -360,27 +365,27 @@ test "the right deck's parts are the left's, moved with its panel" {
     }
 }
 
-test "a touch is on the part it falls in, of those a touch acts on; on BRAKE or START, the space, the empty place or another deck's panel it is on none" {
-    try testing.expectEqual(@as(?Part, .lock), hit(.left, 256, 308));
-    try testing.expectEqual(@as(?Part, .lock), hit(.left, 256 + 119, 308 + 39));
-    try testing.expectEqual(@as(?Part, .beat), hit(.left, 200, 320));
-    try testing.expectEqual(@as(?Part, .eighth), hit(.left, 200, 230));
-    try testing.expectEqual(@as(?Part, .one), hit(.right, 300 + 296, 280));
-    try testing.expectEqual(@as(?Part, .power), hit(.right, 200 + 296, 180));
-    // BRAKE and START: the knob sets them, a touch does not
+test "a touch is on the part it falls in, of those a touch acts on; on BRAKE, START or LIFT, the space or another deck's panel it is on none" {
+    try testing.expectEqual(@as(?Part, .lock), hit(.left, 256, 116));
+    try testing.expectEqual(@as(?Part, .lock), hit(.left, 256 + 119, 116 + 39));
+    try testing.expectEqual(@as(?Part, .beat), hit(.left, 300, 220));
+    try testing.expectEqual(@as(?Part, .eighth), hit(.left, 200, 270));
+    try testing.expectEqual(@as(?Part, .one), hit(.right, 300 + 296, 320));
+    try testing.expectEqual(@as(?Part, .power), hit(.right, 200 + 296, 220));
+    // BRAKE, START and LIFT: the knob sets them, a touch does not
     try testing.expectEqual(@as(?Part, null), hit(.left, 200, 80));
     try testing.expectEqual(@as(?Part, null), hit(.left, 300, 80));
-    // the time bank's fourth place, the space between two cells, past the lock's edge
-    try testing.expectEqual(@as(?Part, null), hit(.left, 300, 180));
+    try testing.expectEqual(@as(?Part, null), hit(.left, 200, 130));
+    // the space between two cells, past the lock's edge
     try testing.expectEqual(@as(?Part, null), hit(.left, 252, 230));
-    try testing.expectEqual(@as(?Part, null), hit(.left, 256 + 120, 320));
+    try testing.expectEqual(@as(?Part, null), hit(.left, 256 + 120, 130));
     // the left deck's lock is not the right deck's
-    try testing.expectEqual(@as(?Part, null), hit(.right, 300, 320));
+    try testing.expectEqual(@as(?Part, null), hit(.right, 300, 130));
 }
 
 test "each deck's flank block is in its column, level with its panel, beside the edge the panel pops from" {
-    try testing.expectEqual(Box{ .x = 8, .y = 60, .w = 104, .h = 88 }, opener(.left));
-    try testing.expectEqual(Box{ .x = 688, .y = 60, .w = 104, .h = 88 }, opener(.right));
+    try testing.expectEqual(Box{ .x = 8, .y = 60, .w = 104, .h = 112 }, opener(.left));
+    try testing.expectEqual(Box{ .x = 688, .y = 60, .w = 104, .h = 112 }, opener(.right));
     try testing.expect(@as(i32, opener(.left).x) + opener(.left).w < panel(.left).x);
     try testing.expect(opener(.right).x > @as(i32, panel(.right).x) + panel(.right).w);
 }

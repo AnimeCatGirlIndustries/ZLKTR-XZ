@@ -168,9 +168,11 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(122, 62, 0x191919);
     far.pixel(130, 70, 0x1E1E1E);
     far.pixel(10, 62, 0x1E1E1E);
-    // the lock's cell as it is, and its mark along its foot; the right deck's block as it is
-    far.pixel(258, 310, 0x3C3C3C);
-    far.pixel(300, 347, 0xFFB300);
+    // the lock's cell, beside LIFT, as it is, and its mark along its foot; a fraction's cell
+    // dark; the right deck's block as it is
+    far.pixel(258, 118, 0x3C3C3C);
+    far.pixel(300, 155, 0xFFB300);
+    far.pixel(258, 310, 0x1E1E1E);
     far.pixel(690, 62, 0x3C3C3C);
     try step.caughtUp();
 

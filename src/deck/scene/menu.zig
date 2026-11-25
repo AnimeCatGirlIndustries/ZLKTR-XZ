@@ -146,7 +146,9 @@ pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairi
         .build => .{ .text = print(buf, "{s}{s}", .{ v.build.slice(), if (v.changed) " CHANGED" else "" }) },
         .kernel => if (v.kernel.len == 0) none() else .{ .text = v.kernel.slice() },
         .loader => if (v.loader) |*l| .{ .text = if (v.loader_build) |*b| print(buf, "{s} {s}", .{ std.mem.trimEnd(u8, l.slice(), " "), b.slice() }) else l.slice() } else none(),
-        .link_power, .link_panel, .link_mixer, .link_jog_l, .link_jog_r => link(s.replies[@backingInt(linkOf(row))], buf),
+        .link_power, .link_panel, .link_mixer => link(s.replies[@backingInt(linkOf(row))], buf),
+        .link_jog_l => jogLink(s.jogs[0], buf),
+        .link_jog_r => jogLink(s.jogs[1], buf),
         .sound => .{ .text = print(buf, "{s} {s} UNDERRUNS {d}", .{ phaseName(s.sound[0].phase), phaseName(s.sound[1].phase), s.sound[0].underruns +| s.sound[1].underruns }) },
         .display => if (s.refresh_us == 0) none() else blk: {
             // refreshes a second to a tenth: a million microseconds over the refresh, tenfold
@@ -183,10 +185,19 @@ fn linkOf(row: InfoRow) board.links.Id {
         .link_power => .power,
         .link_panel => .panel,
         .link_mixer => .mixer,
-        .link_jog_l => .jog_l,
-        .link_jog_r => .jog_r,
         else => unreachable,
     };
+}
+
+/// A deck's jog link: its replies a second, or that it said nothing; and when it was opened
+/// again after its node went, or the driver dropped replies, how often.
+fn jogLink(j: info.JogLink, buf: []u8) Said {
+    if (j.replies == 0) return .{ .text = "SILENT", .ink = palette.dim };
+    const reopened = j.opens -| 1;
+    if (reopened == 0 and j.gaps == 0) return .{ .text = print(buf, "{d}/S", .{j.replies}) };
+    if (j.gaps == 0) return .{ .text = print(buf, "{d}/S REOPENED {d}", .{ j.replies, reopened }) };
+    if (reopened == 0) return .{ .text = print(buf, "{d}/S GAPS {d}", .{ j.replies, j.gaps }) };
+    return .{ .text = print(buf, "{d}/S REOPENED {d} GAPS {d}", .{ j.replies, reopened, j.gaps }) };
 }
 
 /// A link's replies a second, or that it said nothing.
@@ -389,4 +400,21 @@ test "DECK: its JOG DISPLAY row, a cell to touch, saying the mode the controller
     list.reset();
     build(&list, .{ .menu = .{ .tab = .deck }, .versions = &versions, .status = &.{}, .jog_display = .simple });
     try testing.expectEqualStrings("SIMPLE", rowTexts(&list, 0, &buf)[1].?);
+}
+
+test "INFO's jog links, from each deck's own counts: replies a second, and when reopened or dropping, how often" {
+    var buf: [value_w / face.advance]u8 = undefined;
+    var s: info.Status = .{};
+    try testing.expectEqual(Said{ .text = "SILENT", .ink = palette.dim }, value(.link_jog_l, &versions, &s, null, &buf));
+    s.jogs[0] = .{ .replies = 500, .opens = 1 };
+    try testing.expectEqualStrings("500/S", value(.link_jog_l, &versions, &s, null, &buf).text.?);
+    s.jogs[1] = .{ .replies = 498, .opens = 3, .gaps = 7 };
+    try testing.expectEqualStrings("498/S REOPENED 2 GAPS 7", value(.link_jog_r, &versions, &s, null, &buf).text.?);
+    s.jogs[1].gaps = 0;
+    try testing.expectEqualStrings("498/S REOPENED 2", value(.link_jog_r, &versions, &s, null, &buf).text.?);
+    s.jogs[1] = .{ .replies = 498, .opens = 1, .gaps = 4 };
+    try testing.expectEqualStrings("498/S GAPS 4", value(.link_jog_r, &versions, &s, null, &buf).text.?);
+    // the controls thread's replies of the jog links say nothing of them now
+    s.replies[@backingInt(board.links.Id.jog_l)] = 0;
+    try testing.expectEqualStrings("500/S", value(.link_jog_l, &versions, &s, null, &buf).text.?);
 }
