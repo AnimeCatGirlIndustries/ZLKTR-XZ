@@ -4,7 +4,11 @@ Our own software for the Pioneer DJ XDJ-XZ: the deck program, the supervisor and
 recovery tools, each under `src/<program>/`. It takes over `../xzii`, which is wound down
 and kept as the read-only record. The move is a migration with a refactor: a piece moves
 here at a time, restructured as it arrives. What was found in xzii, the target layout, the
-decisions and the work streams are in [docs/takeover/inventory.md](docs/takeover/inventory.md).
+decisions and the work streams as they were on 2026-11-22 are in
+[docs/takeover/inventory.md](docs/takeover/inventory.md), frozen as that record. What stands
+now is in [docs/takeover/state.md](docs/takeover/state.md); Colin's decisions are in
+[docs/takeover/decisions.md](docs/takeover/decisions.md); what each component does is its
+spec under `docs/components/<component>/spec/`.
 
 ## The stack, to confirm before acting
 
@@ -153,7 +157,8 @@ image is the coordinator's.
 ## How a piece moves from xzii
 
 - One piece at a time, small enough to review, with its tests. It is rewritten into the
-  layout of the inventory's section 9, not copied into xzii's.
+  tree as it stands (`src/<program>/`, each directory a row of the areas' table above), not
+  copied into xzii's layout; the inventory's section 9 was the starting proposal.
 - **One consistent path through the project.** What only a test calls, every wrapper,
   legacy code and second code path is never carried over (Colin, 2026-11-22). The
   inventory's section 6 lists what is not moved. Code that had no caller in xzii's running
@@ -177,6 +182,11 @@ image is the coordinator's.
   what was captured from the unit is not a fixture. Where a capture is the only honest
   witness that our reading of the hardware is right, one captured sample at most, with what
   it is and why it is there.
+- Bytes the stock software sends on a link that are not yet understood (the idle frames, the
+  jog display's frames) may be sent as named constants, each labelled copied and not
+  understood, until a capture explains them (Colin, 2026-11-24: "Yes, labelled as copied";
+  decisions.md). Each is replaced by named fields as its meaning is found. No other copy of
+  the deck's software or storage is committed.
 - The deck's numbers live in `src/deck/config.zig`, each with its source, and code reads them
   there. A type takes its sizes as a compile-time parameter only where its tests need to
   make it at another size; the program's one instance still takes its values from config.
@@ -184,13 +194,33 @@ image is the coordinator's.
 ## Never in a commit or a message
 
 The unit's Ethernet address or serial number, or any host's address. Anything taken from a
-deck's own software or storage. A model's name.
+deck's own software or storage, but for the labelled link constants above. A model's name.
 
 What is kept but never checked in (vendor manuals and firmware, the unit's identity and
 flash backups, captures and logs from sittings) is in `../xz-vault`, organized and indexed
 by its own `README.md`. A document here points to a file there by path and says what it
 shows; it never quotes an identity value. Evidence for a finding goes there, the finding
 itself is written here.
+
+## Specs and decisions
+
+What Colin decided is recorded once, in [docs/takeover/decisions.md](docs/takeover/decisions.md),
+with his words, the date and how they reached us; a spec or plan cites the decision there and
+does not restate it in other words. Each component has one spec, under
+`docs/components/<component>/spec/`, and it says what is built; a plan under `notes/` is how
+it was reached.
+
+- Behaviour Colin will feel at the unit (the wheel, the knobs, the screen, what is heard) is
+  specified, and the spec read by him, before it is built.
+- A hand-over names every line of a spec or a decision its change alters. A change that
+  reverses a spec or a decision goes to Colin before it is built; passing tests do not make
+  it his.
+- An answer that reaches a session through another session is recorded as relayed, by whom,
+  and unconfirmed until his own words are found. An option he picked without words is
+  recorded as that, never paraphrased into a quote.
+- A default a session or the coordinator chose is listed in decisions.md as not his, with who
+  chose it. Nothing is built on a proposal he has not answered without its being listed
+  there as built on a proposal, and told to him.
 
 ## How a session talks and acts
 
