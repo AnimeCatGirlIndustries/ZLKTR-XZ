@@ -181,7 +181,7 @@ a let-go does not forget the platter, and the tracker never starts again.
 | **Free** | not acted on | the motor: the tempo's step playing, nothing stopped, over the start and brake times | whether the platter has been still since the last let-go: until it has, it is coasting from the hand, and its turn is not a turn ([A let-go's coast](#a-let-gos-coast)) |
 | **Nudge** | turned untouched from rest, slowly and one way, while the motor runs: the rim (D39) | the motor bent by the platter's speed, within the nudge's most | the reply where the platter left rest, and the deck's place then, for a hold that a hand turns it into (D119) |
 | **Held** | the record under the hand (D39) | the platter: its speed, its place locked to its count | the anchor (a count and a frame of the track), set once; the follow point in the band ([Still, and the band](#still-and-the-band)); whether a switch or a motion began it |
-| **Spin** | let go of: the record carried on (D115), as a turntable's | the platter's speed at the let-go, returning to the motor's: on a playing deck at the lift ramp, its own ramp back to the tempo (D118); on a stopped deck winding down at the brake's rate until it stops (D117, D118). Each is a rate, so the faster the spin, the longer it takes | the speed at the let-go and its time; whether it is provisional (begun at a switch-off on a running motor, within the release time) |
+| **Spin** | let go of on a playing deck: the record returning to the motor (D118) | the platter's speed at the let-go, returning to the tempo's at the lift ramp, the let-go's own ramp (D118): a rate, so the faster the spin, the longer it takes. On a stopped deck there is no spin: the let-go is the platter followed as it coasts, a hold untouched, until it is still (D115: a spin is "a continuation of the scratch state"; the coordinator, for Colin, 2026-11-25, of a light spin that did not track: the brake's rate there was the coordinator's reading of D118, and wrong) | the speed at the let-go and its time; whether it is provisional (begun at a switch-off on a running motor, within the release time) |
 | **Scrub** | turned with SHIFT held (D38, D120) | the motor, and the playhead jumping with the count | the count at the last block |
 
 A deck that holds no track runs the same machine; nothing is heard.
@@ -222,12 +222,14 @@ A deck that holds no track runs the same machine; nothing is heard.
 | Nudge | the platter still | Free | |
 | Nudge | a touch | Held | as from Free |
 | Held | the switch off, the motor running | Spin, provisional | at once, at the platter's speed then: the return to the motor begins at the switch-off |
-| Held | the switch off for the release time, the motor at rest | Spin | at the platter's speed then; until then the deck follows the platter |
+| Held | the switch off, the motor at rest | Held, let go | the deck goes on following the platter exactly as it coasts, its place and speed, the hand's spin carried on (D115) |
+| Held, let go | the platter still for the release time | Free | stopped, where the counts put the track |
 | Held, by motion | a touch | Held | the hold goes on, now by the switch |
-| Held, by motion | the platter still for the release time with no touch | Spin | at the platter's speed then (near 0) |
+| Held, by motion | the platter still for the release time with no touch | Free on a motor at rest; Spin on a running one | on a running motor at the platter's speed then (near 0), returning to the tempo at the lift ramp |
 | Spin, provisional | the switch on again within the release time | Held | a fresh touch: anchored where the deck is now, nothing repaid |
 | Spin, provisional | the release time passed with the switch off | Spin | confirmed |
 | Spin | the step at the motor's | Free | the platter not yet still since the let-go |
+| Spin | the deck stopped (PLAY) | Held, let go | the platter followed from where the deck is, until it is still |
 | Spin | a touch | Held | taking the platter's speed at once, anchored where the deck is |
 | Spin | a braking hand seen in the motion | Held, by motion | anchored at the reply where the braking began |
 | any | SHIFT held, and a turn | Scrub | a spin ends |
@@ -246,8 +248,11 @@ go, and a let-go is not late by it:
   between is not repaid, since repaying it would be a slip or a jump. Following the platter
   instead would be wrong here: with the hand gone, the record is the motor's, and the jog is
   only coasting.
-- *On a motor at rest* the hold ends after the release time, and meanwhile the deck follows
-  the platter: with no motor under it, the coasting platter is what the record does.
+- *On a motor at rest* the let-go does not end the hold: the deck goes on following the
+  platter exactly, place and speed, as it coasts, until it has been still for the release
+  time, and is then Free and stopped. With no motor under it, the coasting platter is what
+  the record does: a spin is the scratch carried on (D115), never a wind-down of the deck's
+  own.
 
 ### A let-go's coast
 
@@ -363,7 +368,8 @@ whatever the program does; they are said here so that nothing implies otherwise.
   hand on it is the record held. The nudge is the rim alone (D39).
 - **A caught spin meets the jog, not the record.** After a let-go the record is the motor's
   and the jog coasts on by its own friction; they part. A hand that catches the jog takes
-  the jog's speed, which is not the record's: the step moves to it across one block.
+  the jog's speed, which is not the record's: the step is the jog's from the grab's first
+  block, never a line from the spin it caught.
 - **The platter's limit is the player's.** Past 8 the place cannot be followed, and is given
   up ([A flick past 8](#a-flick-past-8)).
 
@@ -376,7 +382,7 @@ nothing stopped, reached over the start or brake time.
 | Input | Free | Nudge | Held | Spin | Scrub |
 |---|---|---|---|---|---|
 | Touch | Held | Held | confirms a hold by motion | provisional: Held afresh, nothing repaid. Else Held, at the platter's speed | kept for after (D39) |
-| Touch off | | | motor running: Spin, provisional, at once. Motor at rest: Spin after the release time | | kept for after |
+| Touch off | | | motor running: Spin, provisional, at once. Motor at rest: the platter followed, let go, until it is still, then Free | | kept for after |
 | Turn, untouched, no SHIFT | not still since the last let-go: ignored (the coast). Else, from rest: the motor at rest, Held by motion; the motor running, fast or turned round, Held by motion (D119); slow and one way, Nudge | bends the motor; past the hand's speed or turned round, Held by motion (D119) | followed | a braking hand: Held by motion; else ignored, tracked | |
 | Turn, touched, no SHIFT | | | followed through the band | | |
 | The platter still | marks the coast over | Free | the follow point rests: silent, the place kept | ignored | creep absorbed |
@@ -387,7 +393,7 @@ nothing stopped, reached over the start or brake time.
 | TEMPO slider | locked: ignored. Else it writes the tempo once it has caught it (D50, D53), in every state | | | | |
 | VINYL SPEED ADJUST | never the deck's: the controls' (below). The times it sets reach the deck as settings | | | | |
 | Brake, start or lift changed | from the next block, in every state | | | | |
-| PLAY pressed | the motor starts or brakes | as Free | the motor starts or brakes underneath, heard after the let-go | the spin aims at the motor's new speed, at the lift ramp if the deck now plays, the brake's rate if it is stopped | as Free |
+| PLAY pressed | the motor starts or brakes | as Free | the motor starts or brakes underneath, heard after the let-go | the spin aims at the tempo's speed at the lift ramp if the deck now plays; if it is stopped, the platter is followed from where the deck is, until it is still | as Free |
 | CUE pressed | ignored in every state: CUE comes with its own spec | | | | |
 | LOAD (the track ready) | the new track, at its first frame, stopped | Free | the hold goes on; the platter's place is the new track's first frame | the spin ends: Held if touched (anchored at the new track's first frame), else Free; the new track still | the scrub goes on, from the first frame |
 | Unload | as a load of nothing: a spin ends, any other state goes on, nothing heard | | | | |
@@ -428,10 +434,11 @@ proportionally longer to get there, never a fixed time for the whole way.
   the lift up"). A hold let go at 0 reaches the record's speed in the lift's time; a
   backspin at −3 returns to +1 in four times it. A lift of 0 is a let-go straight to the
   tempo. Its default is 100 ms, a choice, set by ear at the sitting.
-- **Onto a stopped deck** the let-go winds down in proportion to its speed and stops (D117:
-  "It stops"), at the brake's rate: a speed of one lost in the brake's time, so a spin at 2
-  takes twice the brake time; a brake of 0 stops it at once. The brake's rate is the
-  coordinator's reading of D118 ("scratch + brake", D112), recorded there as unconfirmed.
+- **Onto a stopped deck** the let-go is the platter followed: the deck goes on with the
+  coasting jog, its place and its speed, until the jog is still, and stops there (D117: "It
+  stops"; D115). No ramp of the deck's own is run. The brake's rate here was the
+  coordinator's reading of D118, wrong: the platter is still turning, and the sound must
+  track it (the coordinator, for Colin, 2026-11-25).
 
 How the knob sets them:
 
@@ -561,7 +568,7 @@ Every reply is made in the test with the field under test named; no captured byt
 |---|---|
 | The jog's reply | each field from a reply made with that field alone set: the count's two bytes, the period's, byte 6 as the sign, byte 7 as the touch, PLAY, CUE |
 | The tracker | a period of 289 ticks with byte 6 clear is the record's speed forwards, and with it set backwards; 0 and ffff are no speed; ten turns forwards through the 16-bit wrap are 64,800 counts more; 10 ms with no reply begins stock's decay, and under 0.05 the speed is 0; the first reply has no movement and no speed; a gap in `seq` takes the nearer way; a link not answering zeroes the speed; a period after a turn-round is not believed until two counts go the same way; a time between two replies is answered in a line; past the newest, held within one count |
-| The platter's state machine | every cell of the gating table; a let-go on a playing deck returns to the tempo at the lift ramp, from −3 in four times the lift; onto a stopped deck it winds down at the brake's rate and stops, from 2 in twice the brake time; a press during a spin takes the platter's speed at once, with no step in what is heard; a deck whose motor is at rest, turned before its switch, is held from the first counts, its anchor exact; on a running motor, an untouched movement past the hand's speed, or one that turns round, is held from the reply where it left rest, and the deck's travel since is repaid within the stroke; a slow one-way rim turn is a nudge, and becomes that hold when it passes the hand's speed or turns round; a deck braking after PLAY is as a running motor; a hold by motion with no touch ends as a let-go when the platter goes still; on a running motor a switch-off begins the let-go at once, and a switch on again within the release time is a fresh hold anchored where the deck is, nothing repaid; on a motor at rest a switch off for less than the release time does not let go; after a let-go or a scrub, a jog still coasting is neither a nudge nor a hold by motion, and an untouched turn counts again once the platter has been still; a turn with SHIFT held scrubs, and a turn just after SHIFT is let go does not; JOG MODE changes nothing; a touch never locks the tempo; a load during a spin ends it, the new track still; a flick past 8 is held at 8, the place given up and counted, and let go at 8; a load, PLAY and a pause during a hold |
+| The platter's state machine | every cell of the gating table; a let-go on a playing deck returns to the tempo at the lift ramp, from −3 in four times the lift; onto a stopped deck the coasting platter is followed exactly until it is still, then Free and stopped where the counts put it; a press during a spin takes the platter's speed at once, with no step in what is heard; a deck whose motor is at rest, turned before its switch, is held from the first counts, its anchor exact; on a running motor, an untouched movement past the hand's speed, or one that turns round, is held from the reply where it left rest, and the deck's travel since is repaid within the stroke; a slow one-way rim turn is a nudge, and becomes that hold when it passes the hand's speed or turns round; a deck braking after PLAY is as a running motor; a hold by motion with no touch ends as a let-go when the platter goes still; on a running motor a switch-off begins the let-go at once, and a switch on again within the release time is a fresh hold anchored where the deck is, nothing repaid; on a motor at rest a switch off for less than the release time does not let go; after a let-go or a scrub, a jog still coasting is neither a nudge nor a hold by motion, and an untouched turn counts again once the platter has been still; a turn with SHIFT held scrubs, and a turn just after SHIFT is let go does not; JOG MODE changes nothing; a touch never locks the tempo; a load during a spin ends it, the new track still; a flick past 8 is held at 8, the place given up and counted, and let go at 8; a load, PLAY and a pause during a hold |
 | The deck's step | below, in [deck.md](deck.md): no warble on a steady drag with replies 1 ms ± 0.5 ms apart, 1 to 4 counts each; ten held turns are ten turns of the track to within a count; a resting hand that rocks the count within the band leaves the deck still and silent; a slow deliberate move under the still speed, past the band, is followed to within the band; a creep slow one way and quick the other, a hundred times, leaves the place where it began, to within the band |
 | The controls | SHIFT's cool-down for the knob; the knob's catch-up after the start, SHIFT or JOG MODE held and let go, an unlock and a preset; its dead band; the overlay's show and hide; the lift ramp set by the knob with JOG MODE held, and shown on the brake settings panel; a drive's settings; TEMPO RESET sent with SHIFT down, and not in its cool-down |
 
@@ -620,8 +627,7 @@ a rest begun once its count has stood 10 ms; the braking hand's 25% in 20 ms; th
 one-count dead band, and its bound the greater of 3% of the record's speed and 15% of the
 platter's; a load or an unload ending a spin; the place given up past 8; the knob's dead
 band of 8; the lift ramp's default of 100 ms; the tempo's lock owned by the deck; 16 records
-a turn. The stopped deck's wind-down at the brake's rate is the coordinator's reading of
-D118, unconfirmed there. N3 (a scrub's jumps heard), N4, N5, N11, N13, N15 and N24 stand as
+a turn. N3 (a scrub's jumps heard), N4, N5, N11, N13, N15 and N24 stand as
 listed in decisions.md. N6, N7, N8 and N16 are replaced here. N2, N3's CDJ turn, N22 and N23
 wait with CDJ (D111).
 

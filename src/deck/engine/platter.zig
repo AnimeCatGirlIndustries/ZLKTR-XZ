@@ -78,9 +78,10 @@ pub const Held = struct {
     /// count does within the band is a resting hand, not heard. Null while it moves.
     rest: ?i64 = null,
     by: By,
-    /// On a motor at rest, the touch went off then: the hold lets go after the release time.
+    /// On a motor at rest, the touch went off then: let go, the deck goes on following the
+    /// platter exactly, the record carried on by the hand's spin (D115), until it is still.
     off_ns: ?u64 = null,
-    /// A hold by motion with no touch: the platter still since then.
+    /// Untouched (let go, or a hold by motion): the platter still since then.
     still_ns: ?u64 = null,
 };
 
@@ -118,6 +119,8 @@ pub const Seen = struct {
     wake_ns: u64,
     /// SHIFT held.
     shift: bool,
+    /// The track's length in frames: 0 when the deck is empty.
+    frames: u32 = 0,
 
     fn running(seen: Seen) bool {
         return seen.motor != 0;
@@ -155,6 +158,16 @@ fn holdHere(jog_: *const Tracker, seen: Seen) Held {
     const count = jog_.count * one;
     const still = jog_.at(seen.wake_ns).speed == 0;
     return .{ .anchor_count = count, .anchor_frame = seen.at, .follow = count, .rest = if (still) count else null, .by = .touch };
+}
+
+/// A let-go on a motor at rest, or a spin whose deck has stopped: the platter followed from
+/// where the deck is, untouched, until it is still (D115: a spin is "a continuation of the
+/// scratch state").
+pub fn released(jog_: *const Tracker, seen: Seen) Held {
+    var held = holdHere(jog_, seen);
+    held.rest = null;
+    held.off_ns = seen.wake_ns;
+    return held;
 }
 
 /// A hold by motion, anchored at a reply and where the deck was then.
@@ -277,8 +290,9 @@ pub fn loaded(state: State, jog_: *const Tracker) State {
 }
 
 /// What the clock alone moves, at the block's time `t` on the platter: a nudge or a coast
-/// ending when the platter is still, a hold's let-go after the release time, a provisional
-/// spin confirmed.
+/// ending when the platter is still; an untouched hold (let go on a motor at rest, or begun
+/// by motion) ending once the platter has been still for the release time, Free on a motor
+/// at rest and a spin to the tempo on a running one; a provisional spin confirmed.
 pub fn tick(state: State, jog_: *const Tracker, seen: Seen, t: u64) Moved {
     const still = jog_.at(t).speed == 0;
     return switch (state) {
@@ -286,9 +300,7 @@ pub fn tick(state: State, jog_: *const Tracker, seen: Seen, t: u64) Moved {
         .nudge => if (still) .{ .state = .{ .free = .{} } } else .{ .state = state },
         .held => |held| blk: {
             const release = jog.release_ms * ns_per_ms;
-            if (held.off_ns) |off| if (!jog_.touch and seen.wake_ns -| off >= release)
-                break :blk .{ .state = .{ .spin = spinFrom(jog_, seen, false) } };
-            if (held.by == .motion and !jog_.touch) {
+            if (!jog_.touch and (held.off_ns != null or held.by == .motion)) {
                 if (!still) {
                     var moving = held;
                     moving.still_ns = null;
@@ -299,8 +311,17 @@ pub fn tick(state: State, jog_: *const Tracker, seen: Seen, t: u64) Moved {
                     resting.still_ns = seen.wake_ns;
                     break :blk .{ .state = .{ .held = resting } };
                 };
-                if (seen.wake_ns -| since >= release)
-                    break :blk .{ .state = .{ .spin = spinFrom(jog_, seen, false) }, .noted = .hold_unconfirmed };
+                // and the deck on its place: a hold untouched ends where the platter is, never
+                // short of it or past it. The correction closes on its dead band's edge, a
+                // count, from outside, so on its place is within two
+                const place = std.math.clamp(held.anchor_frame + framesOfPlace(held.follow - held.anchor_count), 0, @as(i64, seen.frames) << 32);
+                if (seen.wake_ns -| since >= release and @abs(place - seen.at) <= 2 * count_frames) {
+                    const noted: ?Noted = if (held.off_ns == null) .hold_unconfirmed else null;
+                    // still: on a running motor (a hold by motion) the record returns to the
+                    // tempo at the lift ramp; on a motor at rest it is Free and stopped
+                    if (seen.running()) break :blk .{ .state = .{ .spin = spinFrom(jog_, seen, false) }, .noted = noted };
+                    break :blk .{ .state = .{ .free = .{} }, .noted = noted };
+                }
             }
             break :blk .{ .state = state };
         },
