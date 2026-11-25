@@ -5,14 +5,16 @@
 //! its stack: status 0 is every reading made (src/measure/main.zig, `Exit`).
 //!
 //! Each reading waits for a hand to press PLAY on both decks (a deck's PLAY is its jog's,
-//! spec/controls.md). The case is that hand at the jogs' far ends: it presses both every
-//! 150 ms while the program runs. A deck a later press pauses still makes its turns, so every
-//! reading is made; what is heard means nothing here.
+//! spec/controls.md), and says so. The case is that hand: it reads the program's lines through
+//! a pipe, says each on the console, and at each line asking for PLAY presses PLAY once on
+//! each deck's jog at its far end, as a person at the unit does, and nothing between.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
+
+const linux = std.os.linux;
 
 const testing = std.testing;
 
@@ -23,8 +25,8 @@ const program = "/fixtures/measure";
 const limit_ns = 12 * std.time.ns_per_s;
 const look_ns = 20 * std.time.ns_per_ms;
 
-/// How often the hand at the jogs presses PLAY on both while the program runs.
-const press_ns = 150 * std.time.ns_per_ms;
+/// The line the program asks for PLAY with (src/measure/turn.zig).
+const asks = "press PLAY on deck 1 and deck 2";
 
 /// A jog's reply at its far end with PLAY down or up, its platter still.
 fn jogPlay(link: board.links.Id, down: bool) void {
@@ -35,28 +37,62 @@ fn jogPlay(link: board.links.Id, down: bool) void {
     far.reply(link, &frame);
 }
 
-/// The program run with these arguments, and how it ended; null when it was still running
-/// at the limit, and was ended. While it runs, PLAY is pressed on both jogs every `press_ns`.
+/// PLAY pressed once on each deck's jog: up first, so that the press is an edge.
+fn pressBoth() void {
+    for ([_]bool{ false, true, false }) |down| {
+        jogPlay(.jog_l, down);
+        jogPlay(.jog_r, down);
+        far.sleepMs(30);
+    }
+}
+
+/// The program run with these arguments, its lines read through a pipe and said on the
+/// console, PLAY pressed at each line asking for it; how it ended, or null when it was still
+/// running at the limit, and was ended.
 fn ran(argv: [*:null]const ?[*:0]const u8) ?os.process.Ended.How {
-    const envp = [_:null]?[*:0]const u8{};
-    const pid = os.process.spawn(program, argv, &envp).?;
+    var fds: [2]i32 = undefined;
+    std.debug.assert(!os.sys.failed(linux.pipe2(&fds, .{ .CLOEXEC = true })));
+    const pid = linux.fork();
+    std.debug.assert(!os.sys.failed(pid));
+    if (pid == 0) {
+        _ = linux.dup2(fds[1], 1);
+        _ = linux.dup2(fds[1], 2);
+        const none = linux.sigemptyset();
+        _ = linux.sigprocmask(linux.SIG.SETMASK, &none, null);
+        const envp = [_:null]?[*:0]const u8{};
+        _ = linux.execve(program, argv, &envp);
+        linux.exit_group(127);
+    }
+    os.sys.close(fds[1]);
+    defer os.sys.close(fds[0]);
+    // the case's end never waits on the program
+    const nonblock: u32 = @bitCast(linux.O{ .NONBLOCK = true });
+    _ = linux.fcntl(fds[0], linux.F.SETFL, linux.fcntl(fds[0], linux.F.GETFL, 0) | nonblock);
+    var line: [512]u8 = undefined;
+    var held: usize = 0;
     const began = os.sys.monotonicNs();
-    var next_press = began;
-    var down = false;
     while (os.sys.monotonicNs() - began < limit_ns) {
+        var buf: [256]u8 = undefined;
+        switch (os.sys.read(fds[0], &buf)) {
+            .bytes => |got| for (got) |c| {
+                if (c != '\n' and held < line.len) {
+                    line[held] = c;
+                    held += 1;
+                    continue;
+                }
+                _ = os.sys.write(2, line[0..held]);
+                _ = os.sys.write(2, "\n");
+                if (std.mem.indexOf(u8, line[0..held], asks) != null) pressBoth();
+                held = 0;
+            },
+            .err => {},
+        }
         if (os.process.reap()) |child| {
             if (child.pid == pid) return child.how;
         }
-        if (os.sys.monotonicNs() >= next_press) {
-            // up and down in turn: each down an edge, a press
-            down = !down;
-            jogPlay(.jog_l, down);
-            jogPlay(.jog_r, down);
-            next_press += press_ns / 2;
-        }
         os.sys.sleepNs(look_ns);
     }
-    _ = os.process.signal(pid, .KILL);
+    _ = os.process.signal(@intCast(pid), .KILL);
     return null;
 }
 

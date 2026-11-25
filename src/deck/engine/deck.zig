@@ -220,9 +220,6 @@ pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
                 }
                 return .{ .deck = to };
             },
-            // REBUILD: the old cases, which the deck no longer takes; each leaves Command with
-            // the last change that sends it
-            .press, .tempo, .jog, .vinyl => return .{ .deck = deck },
         },
         .surface => |surface| {
             to.settings = .{ .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms };
@@ -347,11 +344,12 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
                 .free => motor,
                 .nudge => bend(motor, platter.nudgePpm(a.speed)),
                 // the platter's speed and the correction that keeps the deck on its place;
-                // the correction alone while the follow point rests in its band
+                // the correction alone while the platter rests in its band
                 .held => |*held| held: {
-                    const f = platter.follow(held.follow, a.place);
-                    const moving = f != held.follow;
-                    held.follow = f;
+                    const resting = a.speed == 0 and t -| jog_.moved_ns >= jog.rest_after_ms * std.time.ns_per_ms;
+                    held.* = platter.follow(held.*, a.place, resting);
+                    const moving = held.rest == null;
+                    const f = held.follow;
                     const p: i64 = @intCast(within(held.anchor_frame + platter.framesOfPlace(f - held.anchor_count), playing.frames));
                     held_place = p;
                     const c = platter.correction(p - @as(i64, @intCast(playing.at.fixed())), a.speed);
@@ -819,7 +817,7 @@ test "a steady drag, its replies 1 ms +-0.5 ms apart with 1 to 4 counts each: th
     try testing.expect(@abs(last_step.? - unit) * 50 < unit);
 }
 
-test "ten held turns forwards through the 16-bit wrap: the held place is ten turns of the track on, to within the band; and back where it began, to within the band" {
+test "ten held turns forwards through the 16-bit wrap: the held place is ten turns of the track on, to within one count; and back where it began, to within one count" {
     var a: Small = undefined;
     var deck = longTrack(&a);
     // a track of ten turns and more, longer than the test's arena holds: the place is the
@@ -839,14 +837,13 @@ test "ten held turns forwards through the 16-bit wrap: the held place is ten tur
         h.reply(&deck, t, 4, 260);
         while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
-    // the hand at rest: the deck comes to the place, a band behind the count
+    // the hand at rest: the place is where the count is
     for (0..200) |_| {
         _ = h.block_(&a, &deck, wake);
         wake += block_ns;
     }
-    const band: i64 = platter.framesOfPlace(config.deck.jog.hold_band * tracker.one);
     const ten_turns: i64 = 10 * (@as(i64, config.deck.jog.turn_frames) << 32);
-    try testing.expect(@abs(heldPlace(deck) - (start + ten_turns)) <= band + platter.count_frames);
+    try testing.expect(@abs(heldPlace(deck) - (start + ten_turns)) <= platter.count_frames);
     // and back the ten turns
     for (0..16_200) |_| {
         t += 1 * ms;
@@ -857,7 +854,7 @@ test "ten held turns forwards through the 16-bit wrap: the held place is ten tur
         _ = h.block_(&a, &deck, wake);
         wake += block_ns;
     }
-    try testing.expect(@abs(heldPlace(deck) - start) <= band + platter.count_frames);
+    try testing.expect(@abs(heldPlace(deck) - start) <= platter.count_frames);
 }
 
 /// A held deck's place: its anchor's frame and the follow point's movement since.
@@ -887,10 +884,10 @@ test "a held deck moved a tenth of a turn and left at rest comes to its place, t
     const at: i64 = @intCast(deck.track.loaded.at.fixed());
     // at rest within the correction's dead band of a count, give or take its last block's line
     try testing.expect(@abs(heldPlace(deck) - at) <= 2 * platter.count_frames);
-    // and that place is the tenth of a turn less the band, and up to the count past the
-    // newest reply that a platter between counts may be (spec/controls.md, "What it answers")
-    const tenth: i64 = platter.framesOfPlace((648 - config.deck.jog.hold_band) * tracker.one);
-    try testing.expect(@abs(at - ((2000 << 32) + tenth)) <= 3 * platter.count_frames);
+    // and that place is the tenth of a turn exactly, but for the count past the newest reply
+    // a platter between counts may be (spec/controls.md, "What it answers")
+    const tenth: i64 = platter.framesOfPlace(648 * tracker.one);
+    try testing.expect(@abs(heldPlace(deck) - ((2000 << 32) + tenth)) <= platter.count_frames);
 }
 
 test "a resting hand rocking the count within the band: the deck still and silent, its place kept" {
@@ -1286,7 +1283,7 @@ test "a hand braking a coasting spin at 3 is a hold by motion from where the bra
     }
 }
 
-test "a slow move past the band, under the still speed, is followed, behind by at most the band" {
+test "a slow move past the band, under the still speed, is followed exactly: at rest, the place where the count is, within a count" {
     var a: Small = undefined;
     var deck = longTrack(&a);
     deck.track.loaded.at = .{ .frame = 3000 };
@@ -1302,18 +1299,19 @@ test "a slow move past the band, under the still speed, is followed, behind by a
         h.reply(&deck, t, 1, null);
         while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
-    for (0..300) |_| {
+    // with no believed period the deck catches up at the correction's floor, 3% of the
+    // record's speed: a while
+    for (0..1500) |_| {
         _ = h.block_(&a, &deck, wake);
         wake += block_ns;
     }
-    const moved_: i64 = @as(i64, @intCast(deck.track.loaded.at.fixed())) - start;
     const want: i64 = platter.framesOfPlace(200 * tracker.one);
-    const band: i64 = platter.framesOfPlace(config.deck.jog.hold_band * tracker.one);
-    try testing.expect(moved_ <= want + 2 * platter.count_frames);
-    try testing.expect(moved_ >= want - band - 2 * platter.count_frames);
+    try testing.expect(@abs(heldPlace(deck) - (start + want)) <= platter.count_frames);
+    // and the deck on it, within the correction's dead band
+    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - heldPlace(deck)) <= 2 * platter.count_frames);
 }
 
-test "a creep slow one way and quick back, a hundred times, leaves the place where it began, to within the band" {
+test "a creep slow one way and quick back, a hundred times, leaves the place where it began, within a count" {
     var a: Small = undefined;
     var deck = longTrack(&a);
     deck.track.loaded.at = .{ .frame = 3000 };
@@ -1336,12 +1334,16 @@ test "a creep slow one way and quick back, a hundred times, leaves the place whe
             while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         }
     }
-    for (0..300) |_| {
+    // with no believed period the deck catches up at the correction's floor, 3% of the
+    // record's speed: a while
+    for (0..1500) |_| {
         _ = h.block_(&a, &deck, wake);
         wake += block_ns;
     }
-    const band: i64 = platter.framesOfPlace(config.deck.jog.hold_band * tracker.one);
-    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - start) <= band + 2 * platter.count_frames);
+    // the place where it began, within a count; the deck on its place, within the
+    // correction's dead band and its last block's line
+    try testing.expect(@abs(heldPlace(deck) - start) <= platter.count_frames);
+    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - heldPlace(deck)) <= 2 * platter.count_frames);
 }
 
 test "a deck braking after PLAY is a running motor: a slow untouched turn on it is a nudge, not a hold" {

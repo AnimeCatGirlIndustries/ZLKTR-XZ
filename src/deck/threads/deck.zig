@@ -121,20 +121,24 @@ pub fn Of(comptime A: type) type {
                 return .failed;
             };
             defer io.deinit();
+            // its jog's node opened before it is in place, so that a reply that comes once it
+            // is is read, and not met as the level of a node newly opened
+            var jog: Jog = .{ .reader = .{ .link = jogLink(self.which) } };
+            defer jog.close();
+            var counts: engine.report.Counts = .{};
+            jog.open(os.sys.monotonicNs(), &counts);
             thread.inPlace();
-            const ended = self.run(thread, &out, &io);
+            const ended = self.run(thread, &out, &io, &jog, counts);
             if (ended == .failed) log.err("{s}: its device said what it cannot go on from", .{name(self.which)});
             return ended;
         }
 
         /// The thread's turns, until it is done or its device fails it.
-        fn run(self: *Self, thread: *Thread, out: *Output, io: *linux.IoUring) Thread.Ended {
+        fn run(self: *Self, thread: *Thread, out: *Output, io: *linux.IoUring, jog: *Jog, opened: engine.report.Counts) Thread.Ended {
             var deck: engine.Deck = .{};
-            var jog: Jog = .{ .reader = .{ .link = jogLink(self.which) } };
-            defer jog.close();
             var surface_seen: ?u32 = null;
             var state: phase.State = .running;
-            var counts: engine.report.Counts = .{};
+            var counts = opened;
             var published = counts;
             var clock: timing.Report = .{};
             const silence: [words.block_frames]words.Frame = @splat(.{ 0, 0 });
@@ -254,16 +258,8 @@ const Jog = struct {
     /// Up to `records_a_turn` records read, never waiting: each reply into the tracker and
     /// its edges applied to the deck at `woke`.
     fn read(self: *Jog, which: board.Deck, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
-        const fd = self.fd orelse fd: {
-            if (woke < self.retry_ns) return;
-            self.retry_ns = woke + config.deck.jog.reopen_ms * std.time.ns_per_ms;
-            const node = board.links.of(self.reader.link).node;
-            const opened = os.sys.open(node, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) orelse return;
-            self.fd = opened;
-            self.reader.begin();
-            counts.jog_opens +%= 1;
-            break :fd opened;
-        };
+        if (self.fd == null) self.open(woke, counts);
+        const fd = self.fd orelse return;
         var read_n: u32 = 0;
         while (read_n < config.deck.jog.records_a_turn) : (read_n += 1) {
             switch (self.reader.next(fd)) {
@@ -290,6 +286,16 @@ const Jog = struct {
                 },
             }
         }
+    }
+
+    /// The node opened for reading, when it is not open and its next try is due: counted.
+    fn open(self: *Jog, now: u64, counts: *engine.report.Counts) void {
+        if (self.fd != null or now < self.retry_ns) return;
+        self.retry_ns = now + config.deck.jog.reopen_ms * std.time.ns_per_ms;
+        const node = board.links.of(self.reader.link).node;
+        self.fd = os.sys.open(node, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) orelse return;
+        self.reader.begin();
+        counts.jog_opens +%= 1;
     }
 
     /// The link not answering: the speed 0 and the touch let go, applied to the deck.

@@ -252,6 +252,12 @@ pub const deck = struct {
         /// least that keeps a minute's resting hand silent.
         pub const hold_band = 24;
 
+        /// A choice: a held platter has come to rest when its speed is still and its count
+        /// has stood this long, in milliseconds: stock's 10 ms before its speed decays. A slow
+        /// deliberate move, a count every few milliseconds one way, never rests, and is
+        /// followed exactly (spec/controls.md, "Still, and the band").
+        pub const rest_after_ms = 10;
+
         /// The frames one turn of a held platter moves the track, as a record at 33 1/3
         /// turns a minute: 1.8 s of audio a turn at the arena's rate. Colin, 2026-11-23:
         /// "this should be a setting, but 33.3 for now".
