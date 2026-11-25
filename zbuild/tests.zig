@@ -146,8 +146,13 @@ pub const specs = [_]Spec{
     // controls thread's case waits for the tenth second since the kernel's start, when the
     // outputs come up:
     // run alone, soon after the start, that is up to seven seconds of waiting; in the
-    // whole set the tenth second has passed before this binary begins
-    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
+    // whole set the tenth second has passed before this binary begins. 5.9 to 6.1 s at the
+    // host's load 6 to 8 (2026-11-25, three runs), its jog cases moved to far-jog-machine
+    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 20, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
+    // a deck's thread reading its jog, the runner sending the platter's replies: each case
+    // waits for the deck to say where it has come to rest, at the correction's floor after a
+    // stop. 7.6 to 11.3 s at the host's load 6 to 8 (2026-11-25, three runs)
+    .{ .name = "far-jog-machine", .kind = .machine, .area = .far, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/far/jog_root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a deck's device on the card, the runner listening at the far end of its links: its
     // cases play sound to the card and sit out held clocks and an underrun, the device's
     // own and a deck's thread's: about 11 s when nothing stalls (four runs of the area less
