@@ -51,7 +51,7 @@ fn expectAnswering(link: *Link) !void {
 }
 
 test "the power controller's node: an open is told the state, then the present reply, then nothing" {
-    var link = Link.init(.power);
+    var link = Link.init(.power, .read_write);
     try testing.expect(link.open());
     defer link.close();
     try expectAnswering(&link);
@@ -82,7 +82,7 @@ test "the power controller's node: an open is told the state, then the present r
 
 test "the outputs call: nothing asked since the driver bound, then up, then down" {
     try far.rebound(.power);
-    var link = Link.init(.power);
+    var link = Link.init(.power, .read_write);
     try testing.expect(link.open());
     defer link.close();
     try testing.expectEqual(Link.Outputs.unasked, link.outputsAsked().?);
@@ -98,7 +98,7 @@ test "the outputs call: nothing asked since the driver bound, then up, then down
 
 test "the panel's first open: the state, its idle frame taken, and no reply" {
     try far.rebound(.panel);
-    var link = Link.init(.panel);
+    var link = Link.init(.panel, .read_write);
     try testing.expect(link.open());
     defer link.close();
     try testing.expectEqual(@as(u32, 1), link.written);
@@ -110,8 +110,8 @@ test "the panel's first open: the state, its idle frame taken, and no reply" {
 }
 
 test "a node has one reader: a second open is refused until the first is closed" {
-    var first = Link.init(.panel);
-    var second = Link.init(.panel);
+    var first = Link.init(.panel, .read_write);
+    var second = Link.init(.panel, .read_write);
     try testing.expect(first.open());
     try testing.expect(!second.open());
     try testing.expect(!second.isOpen());
@@ -123,9 +123,40 @@ test "a node has one reader: a second open is refused until the first is closed"
     second.close();
 }
 
+test "a jog's node is read by one opener and written by another at once: a write-only open is no reader, a second reader is refused" {
+    // the deck's open: its jog, for reading, the node's one reader
+    var reads = Link.init(.jog_l, .read);
+    try testing.expect(reads.open());
+    defer reads.close();
+    try expectAnswering(&reads);
+    // a reader writes nothing at its open
+    try testing.expectEqual(@as(u32, 0), reads.written + reads.refused);
+    // the display's open, write-only, beside it: the driver counts no writer
+    var writes = Link.init(.jog_l, .write);
+    try testing.expect(writes.open());
+    defer writes.close();
+    var frame: [board.links.of(.jog_l).write]u8 = undefined;
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, writes.counter, &frame);
+    // taken, or refused because a frame written before still waits: either way the node
+    // took the write from an opener that is not its reader
+    switch (writes.write(&frame)) {
+        .wrote, .busy => {},
+        .failed => return error.TestUnexpectedResult,
+    }
+    // a second reader is refused while the first holds the node, read-write or read alone
+    var other = Link.init(.jog_l, .read);
+    try testing.expect(!other.open());
+    var both = Link.init(.jog_l, .read_write);
+    try testing.expect(!both.open());
+    // and a second writer is not
+    var also = Link.init(.jog_l, .write);
+    try testing.expect(also.open());
+    also.close();
+}
+
 test "the mixer's first open, its device never asking: the frame waits, the device is then not answering, and a second frame is refused" {
     try far.rebound(.mixer);
-    var link = Link.init(.mixer);
+    var link = Link.init(.mixer, .read_write);
     try testing.expect(link.open());
     defer link.close();
     try testing.expectEqual(@as(u32, 1), link.written);
@@ -155,7 +186,7 @@ fn displayFirst(counter: u16) [board.links.of(.jog_r).write]u8 {
 
 test "the right jog's first open, its device unbound under its reader: the link is gone and closed; bound again, it opens, is told the state and is written again" {
     try far.rebound(.jog_r);
-    var link = Link.init(.jog_r);
+    var link = Link.init(.jog_r, .read_write);
     try testing.expect(link.open());
     defer link.close();
     try expectAnswering(&link);
@@ -191,7 +222,7 @@ test "the right jog's first open, its device unbound under its reader: the link 
     try testing.expectEqual(@as(u16, 2), link.counter);
 
     // and the device that was not touched is as it was
-    var power = Link.init(.power);
+    var power = Link.init(.power, .read_write);
     try testing.expect(power.open());
     defer power.close();
     try expectAnswering(&power);

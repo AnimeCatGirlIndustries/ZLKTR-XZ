@@ -1,7 +1,11 @@
 //! One microcontroller's node, owned: opened, read, closed, by the one thread that has it.
-//! The kernel's link driver allows a node one reader (xz-linux,
-//! xz/docs/mculink/spec/README.md); what the driver sends a link, and why a reader needs to
-//! write nothing to be answered, is in NOT-MOVED.md, "What a link is sent".
+//! The kernel's link driver allows a node one reader and counts no writer, "so one thread
+//! may read while another writes, on one shared file or two" (xz-linux,
+//! xz/docs/mculink/spec/README.md, "One reader a node"). So a link is opened by its use:
+//! a jog's node is read by its deck and written, write-only, by the thread that draws its
+//! display (docs/components/deck/spec/controls.md, "The node's two opens"). What the driver
+//! sends a link, and why a reader needs to write nothing to be answered, is in
+//! NOT-MOVED.md, "What a link is sent".
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -12,6 +16,8 @@ const Link = @This();
 const log = std.log.scoped(.links);
 
 reader: Reader,
+/// What this opener does with the node.
+use: Use,
 /// The node's descriptor while it is open.
 node: ?i32 = null,
 /// Frames written, and writes the driver refused because the frame before still waited to
@@ -22,8 +28,32 @@ refused: u32 = 0,
 /// frames this link has been written.
 counter: u16 = 0,
 
-pub fn init(id: board.links.Id) Link {
-    return .{ .reader = .{ .link = id } };
+/// What an opener does with a node: read it, write it, or both. Only an opener that reads
+/// takes the node's one reader; a second is refused by the driver.
+pub const Use = enum {
+    read_write,
+    read,
+    write,
+
+    fn accMode(use: Use) std.posix.ACCMODE {
+        return switch (use) {
+            .read_write => .RDWR,
+            .read => .RDONLY,
+            .write => .WRONLY,
+        };
+    }
+
+    pub fn reads(use: Use) bool {
+        return use != .write;
+    }
+
+    pub fn writes(use: Use) bool {
+        return use != .read;
+    }
+};
+
+pub fn init(id: board.links.Id, use: Use) Link {
+    return .{ .reader = .{ .link = id }, .use = use };
 }
 
 fn of(self: *const Link) board.links.Link {
@@ -34,13 +64,14 @@ fn of(self: *const Link) board.links.Link {
 /// its idle frame at once: until a frame is written the driver sends zeros. The power
 /// controller has none and is written nothing, so the machine's outputs stay as they were;
 /// nor have the jogs, whose frames are their displays', written by their owner after the
-/// open (`jog_display`).
+/// open (`jog_display`). An opener that only reads writes nothing; one that only writes is
+/// told no state and reads nothing.
 /// False when the node does not open; a link that is open stays as it is.
 pub fn open(self: *Link) bool {
     if (self.node != null) return true;
-    self.node = os.sys.open(self.of().node, .{ .ACCMODE = .RDWR, .NONBLOCK = true }, 0) orelse return false;
-    self.reader.begin();
-    self.writeIdle();
+    self.node = os.sys.open(self.of().node, .{ .ACCMODE = self.use.accMode(), .NONBLOCK = true }, 0) orelse return false;
+    if (self.use.reads()) self.reader.begin();
+    if (self.use.writes()) self.writeIdle();
     return true;
 }
 
@@ -71,6 +102,7 @@ pub const Wrote = union(enum) {
 /// link's next frame carries; a refusal is counted. Says nothing: what to make of a refusal
 /// is the caller's.
 pub fn write(self: *Link, frame: []const u8) Wrote {
+    std.debug.assert(self.use.writes());
     std.debug.assert(frame.len == self.of().write);
     const fd = self.node orelse return .{ .failed = .BADF };
     switch (os.sys.write(fd, frame)) {
@@ -98,6 +130,7 @@ pub fn isOpen(self: *const Link) bool {
 /// The next record. A node that has gone is closed here: the link is then not open, and
 /// is opened again when its device is added again.
 pub fn next(self: *Link) Reader.Next {
+    std.debug.assert(self.use.reads());
     const fd = self.node orelse return .nothing;
     const got = self.reader.next(fd);
     if (got == .gone) self.close();
@@ -114,7 +147,7 @@ const ioc_outputs_state = os.ioctl.number(.read, 0xd8, 2, @sizeOf(i32));
 /// what the link is sent, not when it has gone out. False, and said, when the node is not
 /// open or the driver refuses.
 pub fn outputs(self: *Link, up: bool) bool {
-    std.debug.assert(self.reader.link == .power);
+    std.debug.assert(self.reader.link == .power and self.use.writes());
     const fd = self.node orelse return false;
     var value: i32 = @intFromBool(up);
     const e = os.sys.ioctl(fd, ioc_outputs, @intFromPtr(&value));

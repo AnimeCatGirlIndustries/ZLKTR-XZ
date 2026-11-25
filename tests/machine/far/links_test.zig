@@ -51,7 +51,7 @@ fn drain(link: *Link) void {
 }
 
 test "the panel: a reply at its far end is told once; the same again is not; a changed one is" {
-    var link = Link.init(.panel);
+    var link = Link.init(.panel, .read_write);
     try testing.expect(link.open());
     defer link.close();
     drain(&link);
@@ -79,7 +79,7 @@ test "the panel: a reply at its far end is told once; the same again is not; a c
 }
 
 test "the power controller: a slider moved at its far end is a change of that deck's tempo control" {
-    var link = Link.init(.power);
+    var link = Link.init(.power, .read_write);
     try testing.expect(link.open());
     defer link.close();
     var decoder: control_map.Decoder = .{};
@@ -108,7 +108,7 @@ test "the power controller: a slider moved at its far end is a change of that de
 
 test "the left jog's first open: each reply sent is a frame, in order; one that fails its check is not told; a display frame written is what it was sent" {
     try far.rebound(.jog_l);
-    var link = Link.init(.jog_l);
+    var link = Link.init(.jog_l, .read_write);
     try testing.expect(link.open());
     defer link.close();
     // a jog is written nothing at its open: its frames are its display's
