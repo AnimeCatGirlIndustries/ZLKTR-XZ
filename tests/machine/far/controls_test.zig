@@ -217,7 +217,7 @@ test "LOAD pressed at its link's far end is a load asked of the disk thread, wit
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => bound += 1,
-            .tempo, .play, .browse, .jog, .jog_touch, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
+            .tempo, .browse, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
         }
     }
     if (bound == 0) {
@@ -236,7 +236,7 @@ test "LOAD pressed at its link's far end is a load asked of the disk thread, wit
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => |of| try press(&running, row, &loadAsked, of),
-            .tempo, .play, .browse, .jog, .jog_touch, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
+            .tempo, .browse, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
         }
     }
 }
@@ -411,7 +411,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     }
 }
 
-test "the right jog's device removed while its display's frame waits to go out, and added again: the thread opens its link again, reads it and writes it its display" {
+test "the right jog's device removed while its display's frame waits to go out, and added again: the thread opens its node again, write-only, and writes it its display; the node's reader stays free for the deck" {
     var running: Running = .{};
     try running.begin();
     defer {
@@ -433,24 +433,81 @@ test "the right jog's device removed while its display's frame waits to go out, 
     }
     far.sleepMs(50);
     const before = try running.said();
+    // the thread reads no jog: none of its replies is counted
+    try testing.expectEqual(@as(u32, 0), before.replies[jog_r]);
 
-    // the device goes, under both of the thread's polls, and comes back. A poll that held
+    // the device goes, under the thread's poll for room, and comes back. A poll that held
     // the node would keep the driver from giving it to the thread's next open
     try far.unbind(.jog_r);
     far.sleepMs(100);
     try far.bind(.jog_r);
-    // opened again on a tick, it reads what its far end sends and is written again
+    // opened again on a tick, it is written again
     var i: u16 = 0;
     while (true) : (i += 1) {
         const now = try running.said();
-        if (now.replies[jog_r] > before.replies[jog_r] and now.written[jog_r] > before.written[jog_r]) break;
+        if (now.written[jog_r] > before.written[jog_r]) break;
         if (os.sys.monotonicNs() >= until + 15 * std.time.ns_per_s) {
-            std.debug.print("the right jog after its device came back: replies {d} (were {d}), frames written {d} (were {d})\n", .{ now.replies[jog_r], before.replies[jog_r], now.written[jog_r], before.written[jog_r] });
+            std.debug.print("the right jog after its device came back: frames written {d} (were {d})\n", .{ now.written[jog_r], before.written[jog_r] });
             return error.TestUnexpectedResult;
         }
         far.reply(.jog_r, &periodReply(.jog_r, 2000 + i));
         far.sleepMs(50);
     }
+    // and its one reader is free for the deck, beside the thread's write-only open
+    var reads = deck.links.Link.init(.jog_r, .read);
+    try testing.expect(reads.open());
+    reads.close();
+}
+
+test "a jog read by its deck while the controls thread writes it its display: the deck's open beside the thread's, each reply read through the jog's own table, the display written all the while" {
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.controls.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    const jog_l = @backingInt(links.Id.jog_l);
+    // the deck's open: the node's one reader, beside the thread's write-only open
+    var reads = deck.links.Link.init(.jog_l, .read);
+    try testing.expect(reads.open());
+    defer reads.close();
+    // a platter turned at the record's own speed, then backwards, then through the wrap,
+    // touched and let go, each reply at the far end; what the deck reads is that platter
+    var platter: jog_far.Platter = .{ .count = 0xfff0 };
+    const moves = [_]struct { counts: i32, speed: jog_far.Speed, touched: bool }{
+        .{ .counts = 4, .speed = 1000, .touched = true },
+        .{ .counts = 4, .speed = 1000, .touched = true },
+        .{ .counts = 12, .speed = 2000, .touched = true },
+        .{ .counts = -3, .speed = -500, .touched = true },
+        .{ .counts = 0, .speed = 0, .touched = false },
+    };
+    const written_before = (try running.said()).written[jog_l];
+    for (moves) |m| {
+        if (m.speed == 0) platter.rest() else platter.turn(m.counts, m.speed);
+        platter.touched = m.touched;
+        platter.send(.jog_l);
+        const want = deck.jog.reply.read(&platter.bytes());
+        // the replies before it, the one an earlier case left among them, are passed over
+        const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+        while (true) {
+            if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
+            switch (reads.next()) {
+                .record => |r| switch (r) {
+                    .frame => |frame| if (std.meta.eql(deck.jog.reply.read(frame.bytes[0..deck.jog.reply.len]), want)) break,
+                    .state => {},
+                },
+                .nothing => far.sleepMs(1),
+                .gone => return error.TestUnexpectedResult,
+            }
+        }
+    }
+    // through the wrap: 0xfff0 + 4 + 4 + 12 - 3
+    try testing.expectEqual(@as(u16, 0x0001), platter.count);
+    // the thread wrote the display while the deck read: each reply was a transfer, which
+    // took a frame out and made room for the next
+    try testing.expect((try running.said()).written[jog_l] > written_before);
+    try testing.expectEqual(@as(u32, 0), (try running.said()).replies[jog_l]);
 }
 
 /// The power controller's reply with the left deck's VINYL SPEED ADJUST at `reading`, its

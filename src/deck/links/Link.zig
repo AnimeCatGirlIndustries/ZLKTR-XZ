@@ -99,8 +99,9 @@ pub const Wrote = union(enum) {
 
 /// Write one frame, not waiting: taken only while no frame written before it waits to go
 /// out (the link's spec, "When a write is taken"). A frame taken moves the counter the
-/// link's next frame carries; a refusal is counted. Says nothing: what to make of a refusal
-/// is the caller's.
+/// link's next frame carries; a refusal is counted. A node that has gone (`ENODEV`) is
+/// closed here, as `next` closes it, so a link that only writes is opened again when its
+/// device is added again. Says nothing: what to make of a refusal is the caller's.
 pub fn write(self: *Link, frame: []const u8) Wrote {
     std.debug.assert(self.use.writes());
     std.debug.assert(frame.len == self.of().write);
@@ -113,7 +114,9 @@ pub fn write(self: *Link, frame: []const u8) Wrote {
         },
         .err => |e| {
             self.refused += 1;
-            return if (e == .AGAIN) .busy else .{ .failed = e };
+            if (e == .AGAIN) return .busy;
+            if (e == .NODEV) self.close();
+            return .{ .failed = e };
         },
     }
 }

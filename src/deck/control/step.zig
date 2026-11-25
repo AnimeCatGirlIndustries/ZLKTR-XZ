@@ -131,10 +131,7 @@ pub fn step(state: *State, input: Input) Effects {
                         effects.add(.{ .disk = .{ .load = .{ .deck = deck, .request = state.request } } });
                     }
                 },
-                // REBUILD: PLAY, the jog and its touch are the deck's, read from its own link
-                // (spec/controls.md, "Who owns what"); their rows leave the control map with
-                // the jog's reply table, and these cases with them.
-                .browse, .play, .jog, .jog_touch => state.unruled +%= 1,
+                .browse => state.unruled +%= 1,
                 // SHIFT: held, or let go into its cool-down, which is the knob's alone (D120).
                 // The deck is given only whether it is down.
                 .shift => |deck| {
@@ -344,13 +341,10 @@ test "a slider at rest in its centre asks the track's own speed, once: its wande
     try testing.expectEqual(engine.command.Slider{ .ppm = tempo.of(.left, 8130 + 97), .readings = 3 }, surfaceOf(&state, .left).slider.?);
 }
 
-test "PLAY, the jog and its touch are not the controls': counted as unruled, and nothing given" {
+test "the browse encoder has no rule yet: counted as unruled, and nothing given" {
     var state: State = .{};
-    try expectNothing(step(&state, changed(.{ .play = .left }, 1)));
-    try expectNothing(step(&state, changed(.{ .jog = .left }, 9)));
-    try expectNothing(step(&state, changed(.{ .jog_touch = .right }, 1)));
     try expectNothing(step(&state, changed(.browse, 0x8001)));
-    try testing.expectEqual(@as(u32, 4), state.unruled);
+    try testing.expectEqual(@as(u32, 1), state.unruled);
 }
 
 test "JOG MODE pressed changes nothing: CDJ is paused" {
@@ -742,15 +736,14 @@ test "no input leaves more to be done than an input may" {
     read.deck[1].lift_ms = 700;
     const inputs = [_]Input{
         level(.{ .tempo = .left }, 0),                           changed(.{ .tempo = .right }, 16383),
-        changed(.{ .play = .left }, 1),                          level(.{ .jog = .right }, 1),
         changed(.browse, 1),                                     .{ .decks = .{ .ready = true, .touched = .{ true, false }, .since_start_ms = 1 << 40 } },
         .stopped,                                                changed(.{ .load = .left }, 1),
         laneSaid(.left, .{ .ready = trackOf(.left, 1, 1, 10) }), laneSaid(.left, .empty),
         changed(.{ .shift = .left }, 1),                         changedAt(.{ .shift = .right }, 0, 1),
-        changed(.{ .jog_touch = .left }, 1),                     changed(.{ .jog_mode = .right }, 1),
-        changed(.{ .tempo_reset = .left }, 1),                   changed(.{ .vinyl_speed = .right }, 700),
-        tickAt(1 << 40, @splat(true)),                           touchOn(.left, .lock, 1 << 40),
-        lifted(1 << 40),                                         .{ .preferences = read },
+        changed(.{ .jog_mode = .right }, 1),                     changed(.{ .tempo_reset = .left }, 1),
+        changed(.{ .vinyl_speed = .right }, 700),                tickAt(1 << 40, @splat(true)),
+        touchOn(.left, .lock, 1 << 40),                          lifted(1 << 40),
+        .{ .preferences = read },
     };
     for (inputs) |first| {
         var state: State = .{};
