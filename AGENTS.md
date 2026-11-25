@@ -33,10 +33,11 @@ where the file is, and the catalog is `zbuild/tests.zig`.
 `test-deck` is the one way a test built for the deck runs: on xz-emu's 32-bit machine, taking
 one place of the `emulator` lease for a few seconds a start. It is run when asked, never as
 part of `test` or the default build. Its kernel is the one `kernel.lock` names. The whole
-set is four starts, one after the other: every test binary; the boot (the supervisor as
-the machine's first program, with the deck program, to its switch-off); the restart (the
-same with the switch back on while the program is stopped, which the kernel ends by
-restarting the machine); and the root (the utility root image as the unit boots it: its
+set is five starts, one after the other: every test binary; the boot (the supervisor as
+the machine's first program, with the deck program, to its switch-off); the restart's two
+(the same with the switch back on while the program is stopped, which the kernel ends by
+restarting the machine; and a restart asked by SIGTERM to the supervisor, the switch never
+moved); and the root (the utility root image as the unit boots it: its
 address by DHCP, and what the packaging project's tools read of it asked over SSH). A
 start that fails does not keep the next from running. The root's start makes its image,
 which needs Docker and, the first time, the network; so does the tests' start when the

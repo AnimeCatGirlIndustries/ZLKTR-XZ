@@ -2,7 +2,7 @@
 //! 32-bit ARM system on our own kernel. Run only when asked for (zig build test-deck): it
 //! takes a place of the emulator's lease and tens of seconds.
 //!
-//! Four starts of the machine, each on the kernel kernel.lock names and an initramfs made
+//! Five starts of the machine, each on the kernel kernel.lock names and an initramfs made
 //! here. The tests' start is also given a stick's image when the area `drive` is run
 //! (zbuild/stick.zig), which the runner plugs and pulls as a test asks. tools/emu_test.zig starts each, one after the other, reads its console and stops
 //! it; a start that fails does not keep the next from running, so one round says everything
@@ -29,7 +29,11 @@
 //!               program is a stand-in (tests/emulator/standin_deck.zig) that takes a second
 //!               to stop, which the deck program must not: the switch has to be back on
 //!               before the kernel is asked to power off, and the far end moves it when it
-//!               reads the console, which it looks at every 10 ms
+//!               reads the console, which it looks at every 10 ms; and a second start, the
+//!               restart asked by a signal: a stand-in (tests/emulator/standin_restart.zig)
+//!               mounts a file system under the sticks' directory and sends the supervisor
+//!               SIGTERM, which stops it, unmounts it and restarts the machine, the power
+//!               switch never moved
 //!
 //!   the root    the utility root image (zbuild/root.zig) as the machine's initramfs, as the
 //!               unit boots it: the supervisor from /init with everything its plan starts
@@ -81,6 +85,23 @@ const boot_off_says = [_][]const u8{
 const restart_off_says = boot_off_says ++ [_][]const u8{
     "power-off: the last frame is going to the power controller",
     "power-off: the supply is still on after 3000 ms: the switch is on: restarting",
+};
+
+/// What the restart asked by a signal says, in this order, with the power switch never moved:
+/// the supervisor's loop open, the stand-in (tests/emulator/standin_restart.zig) mounting a
+/// file system under the sticks' directory and sending PID 1 SIGTERM, the supervisor's stop
+/// to restart, the stand-in told to stop and its end, the restart asked and the file system
+/// unmounted before it (docs/components/supervisor/spec/README.md, "How a run ends"). The
+/// machine then starts again.
+const asked_restart_says = [_][]const u8{
+    "supervisor: the loop wakes on child exits and the power switch's key",
+    "standin: mounted /run/stick/standin",
+    "standin: sent the supervisor TERM",
+    "supervisor: TERM: the program is told to stop, then the machine restarts",
+    "standin: told to stop",
+    "supervisor: deck exited with status 0",
+    "supervisor: stopped: the kernel is asked to restart",
+    "supervisor: unmounted /run/stick/standin",
 };
 
 /// When the restart's far end moves the switch back on: as soon as the supervisor has told
@@ -205,6 +226,7 @@ pub const Suite = struct {
 pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *std.Build.Step) void {
     const init = program(b, "init", "tests/emulator/init.zig", s.os);
     const standin = program(b, "deck", "tests/emulator/standin_deck.zig", s.os);
+    const standin_restart = program(b, "deck", "tests/emulator/standin_restart.zig", s.os);
     compile_step.dependOn(&s.deck.step);
     compile_step.dependOn(&s.measure.step);
     const runner = runnerProgram(b);
@@ -299,6 +321,18 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (restart_also) |text| run.addArgs(&.{ "--also", text });
     }
 
+    // the restart asked by a signal: its stand-in mounts under the sticks' directory and sends
+    // the supervisor SIGTERM, and the switch is never moved
+    const pack_asked = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
+    const asked_initramfs = pack_asked.addOutputFileArg("restart-asked.cpio");
+    pack_asked.addPrefixedArtifactArg("init=", s.supervisor);
+    pack_asked.addPrefixedArtifactArg("usr/bin/deck=", standin_restart);
+    if (s.areas.contains(.restart)) {
+        start(b, run, &groups, asked_initramfs, s.wait, first_program_s, "the area restart, asked by SIGTERM");
+        run.addArgs(&.{ "--area", "restart", "--ends", "restart", "--switch", "stays-on" });
+        for (asked_restart_says) |text| run.addArgs(&.{ "--says", text });
+    }
+
     // the root: the utility image, letting in a key made here for this start alone
     if (s.areas.contains(.root)) {
         const keygen = b.addSystemCommand(&.{ "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "zlktr-xz test-deck", "-f" });
@@ -320,6 +354,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     run_step.dependOn(&run.step);
     compile_step.dependOn(&pack_boot.step);
     compile_step.dependOn(&pack_restart.step);
+    compile_step.dependOn(&pack_asked.step);
     compile_step.dependOn(&runner.step);
 }
 

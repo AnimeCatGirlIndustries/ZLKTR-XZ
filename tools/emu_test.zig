@@ -11,7 +11,7 @@
 //!
 //!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
 //!   --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...] [--also TEXT...]
-//!   [--ends restart --on-again-at TEXT] [--never TEXT...]
+//!   [--ends restart (--on-again-at TEXT | --switch stays-on)] [--never TEXT...]
 //!   [--ssh-key FILE ((--ssh | --ssh-tty) COMMAND --ssh-says TEXT)...]
 //!
 //! `--limit` is how long the machine may take from its start to the last thing it is to say:
@@ -90,8 +90,11 @@
 //! machine's monitor says `shutdown`. With `--ends restart` it ends with the machine starting
 //! again, after everything it was to say: the power switch goes off as in any start, comes
 //! back on when the console holds the `--on-again-at` TEXT, and the kernel, asked to power
-//! off with the switch on, restarts the machine. A second start of the machine that was not
-//! declared, or that comes before what was to be said, is a machine that reset, and fails.
+//! off with the switch on, restarts the machine. With `--switch stays-on` instead, the power
+//! switch is never moved: the first program itself asks for the restart (the supervisor sent
+//! SIGTERM), every TEXT is a `--says` TEXT said before it, and there is no `--off-says`. A
+//! second start of the machine that was not declared, or that comes before what was to be
+//! said, is a machine that reset, and fails.
 //!
 //! With `--says`, the initramfs's first program is the one under test (the supervisor). The
 //! console is to hold every `--says` TEXT, each after the one before; then the switch goes
@@ -215,6 +218,8 @@ const Args = struct {
     /// When the start ends in a restart: the console's text at which the power switch, gone
     /// off, is moved back on.
     on_again_at: []const u8 = "",
+    /// The power switch is never moved: the first program asks for its own end.
+    switch_stays_on: bool = false,
     /// What the console is to hold, in order, when the first program is the one under test.
     says: []const []const u8 = &.{},
     /// What it is to hold after those, in order, once the power switch has gone off.
@@ -285,6 +290,8 @@ pub fn main(init: std.process.Init) !u8 {
             var what: [256]u8 = undefined;
             const did = if (args.names.len != 0)
                 try std.fmt.bufPrint(&what, "{d} test binaries passed on the emulator's machine", .{args.names.len})
+            else if (args.ends == .restart and args.switch_stays_on)
+                try std.fmt.bufPrint(&what, "{d} expected lines were said, the first program asked for a restart with the switch never moved, and the machine restarted", .{args.says.len + args.also.len})
             else if (args.ends == .restart)
                 try std.fmt.bufPrint(&what, "{d} expected lines were said, the kernel was asked to power off with the switch on, and the machine restarted", .{args.says.len + args.off_says.len + args.also.len})
             else if (args.ssh.len != 0)
@@ -655,7 +662,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             // frame until the supply goes, and the controller lets it go only while its
             // reply has the switch off. Then the machine is asked whether its power
             // controller has taken the supply, which is the one thing its `shutdown` means.
-            if (done_at == null) try power.reply(&powerReply(.off));
+            if (done_at == null and !args.switch_stays_on) try power.reply(&powerReply(.off));
             // and, where the start is to end in a restart, back on at the console's word: the
             // stop goes on to its end, and the kernel is asked to power off with the switch on
             if (args.on_again_at.len != 0 and !on_again and std.mem.indexOf(u8, console, args.on_again_at) != null) {
@@ -2017,6 +2024,9 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.ends = if (std.mem.eql(u8, value, "restart")) .restart else if (std.mem.eql(u8, value, "shutdown")) .shutdown else return error.Usage;
         } else if (std.mem.eql(u8, arg, "--on-again-at")) {
             args.on_again_at = value;
+        } else if (std.mem.eql(u8, arg, "--switch")) {
+            if (!std.mem.eql(u8, value, "stays-on")) return error.Usage;
+            args.switch_stays_on = true;
         } else if (std.mem.eql(u8, arg, "--says")) {
             try says.append(arena, value);
         } else if (std.mem.eql(u8, arg, "--off-says")) {
@@ -2076,9 +2086,12 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     if (args.sound and args.names.len == 0) return error.Usage;
     // and so is the machine's picture
     if (args.picture and args.names.len == 0) return error.Usage;
-    // a restart is a first program's start, and is told when the switch comes back on
-    if ((args.ends == .restart) != (args.on_again_at.len != 0)) return error.Usage;
+    // a restart is a first program's start: told when the switch comes back on, or asked by
+    // the first program with the switch never moved, everything said before it
     if (args.ends == .restart and args.names.len != 0) return error.Usage;
+    if (args.on_again_at.len != 0 and (args.ends != .restart or args.switch_stays_on)) return error.Usage;
+    if (args.ends == .restart and args.on_again_at.len == 0 and !args.switch_stays_on) return error.Usage;
+    if (args.switch_stays_on and (args.ends != .restart or args.off_says.len != 0)) return error.Usage;
     return args;
 }
 
@@ -2149,6 +2162,14 @@ test "a command line that does not say what it covers, or whose area a binary is
     const restart = try parse(arena, &(first ++ [_][]const u8{ "--ends", "restart", "--on-again-at", "a" }));
     try testing.expect(restart[0].ends == .restart);
     try testing.expectEqualStrings("a", restart[0].on_again_at);
+    // or asked by the first program, the switch never moved: then nothing is said after a
+    // switch-off, and nothing moves it back on
+    const asked = try parse(arena, &(first ++ [_][]const u8{ "--ends", "restart", "--switch", "stays-on" }));
+    try testing.expect(asked[0].switch_stays_on);
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--switch", "stays-on" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ends", "restart", "--switch", "stays-on", "--on-again-at", "a" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ends", "restart", "--switch", "stays-on", "--off-says", "b" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ends", "restart", "--switch", "off" })));
 }
 
 test "what a machine is asked over SSH: a key, and each command with what it is to write; never without both" {

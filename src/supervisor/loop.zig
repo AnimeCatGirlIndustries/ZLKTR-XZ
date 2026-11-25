@@ -4,17 +4,18 @@
 //!   begin   given the time, the program's last beat and the children that exited: whether
 //!           the watchdog is kicked, what each exit means, and which processes are due
 //!   (whoever performs the turn starts what is due: `Supervised.launch`, then `ran`)
-//!   end     given the power switch: whether the stop begins or goes on, who is signalled,
-//!           and how long the loop may sleep
+//!   end     given the power switch and the signals PID 1 was sent: whether the stop begins
+//!           or goes on and what it ends in, who is signalled, and how long the loop may sleep
 //!
-//! The loop turns when a child exits, when the power switch's key moves, and when the clock
-//! says something is due.
+//! The loop turns when a child exits, when PID 1 is sent a signal it takes, when the power
+//! switch's key moves, and when the clock says something is due.
 const std = @import("std");
 const backoff = @import("backoff.zig");
 const services = @import("services.zig");
 const wake = @import("wake.zig");
 const Plan = @import("plan.zig").Plan;
 const Stop = @import("stop.zig").Stop;
+const Ending = @import("stop.zig").End;
 const Watchdog = @import("watchdog.zig").Watchdog;
 
 const Supervised = services.Supervised;
@@ -87,13 +88,21 @@ pub const Loop = struct {
     };
 
     /// The second half of a turn, after what was due has been started. `switch_off` is the
-    /// power switch's level.
-    pub fn end(l: *Loop, now: u64, switch_off: bool, report: *Report) End {
-        var out: End = .{ .action = l.stop.step(l.stop == .running and switch_off, l.programRunning(), now), .sleep_until = 0 };
+    /// power switch's level; `signaled` is the end PID 1 was asked for by a signal since the
+    /// last turn (SIGUSR2 a power-off, SIGTERM a restart), if any.
+    pub fn end(l: *Loop, now: u64, switch_off: bool, signaled: ?Ending, report: *Report) End {
+        // the switch off is a power-off, whatever a signal asked
+        const asked: ?Ending = if (switch_off) .power_off else signaled;
+        var out: End = .{ .action = l.stop.step(asked, l.programRunning(), now), .sleep_until = 0 };
         switch (out.action) {
             .none => {},
             .tell => {
-                report.say("the power switch is off: the program is told to stop", .{});
+                if (switch_off)
+                    report.say("the power switch is off: the program is told to stop", .{})
+                else switch (signaled.?) {
+                    .power_off => report.say("USR2: the program is told to stop, then the machine powers off", .{}),
+                    .restart => report.say("TERM: the program is told to stop, then the machine restarts", .{}),
+                }
                 out.signal = .term;
                 for (l.items[0..l.n]) |*it| switch (it.state) {
                     .running => |pid| {
@@ -116,7 +125,11 @@ pub const Loop = struct {
                     else => {},
                 };
             },
-            .power_off => report.say("stopped: the kernel is asked to power off", .{}),
+            .to_power_off => report.say("the stop ends in a power-off, not a restart", .{}),
+            .finish => |then| switch (then) {
+                .power_off => report.say("stopped: the kernel is asked to power off", .{}),
+                .restart => report.say("stopped: the kernel is asked to restart", .{}),
+            },
         }
         var next: ?u64 = l.stop.nextDue();
         for (l.items[0..l.n]) |it| switch (it.state) {
@@ -150,6 +163,8 @@ const Machine = struct {
     loop: Loop,
     report: Report = .{},
     pids: u32 = 0,
+    /// The end a signal asks for at the next turn, taken by it.
+    signaled: ?Ending = null,
 
     fn turn(m: *Machine, now: u64, beat: ?u64, exits: []const services.Exit, switch_off: bool) struct { begin: Loop.Begin, end: Loop.End } {
         m.report = .{};
@@ -165,7 +180,9 @@ const Machine = struct {
                 },
             }
         }
-        return .{ .begin = begun, .end = m.loop.end(now, switch_off, &m.report) };
+        const signaled = m.signaled;
+        m.signaled = null;
+        return .{ .begin = begun, .end = m.loop.end(now, switch_off, signaled, &m.report) };
     }
 
     fn said(m: *const Machine, text: []const u8) bool {
@@ -261,7 +278,7 @@ test "the power switch off: every running process is told once, the program's ex
     _ = n.turn(t0, null, &.{}, false);
     _ = n.turn(t0 + 5 * s, t0 + 5 * s, &.{}, true);
     const off = n.turn(t0 + 8 * s, t0 + 5 * s, &.{.{ .pid = deck, .how = .{ .exited = 0 } }}, false);
-    try testing.expectEqual(Stop.Action.power_off, off.end.action);
+    try testing.expectEqual(Stop.Action{ .finish = .power_off }, off.end.action);
     try testing.expect(n.said("deck exited with status 0"));
     try testing.expect(n.said("stopped: the kernel is asked to power off"));
     try testing.expect(off.end.signal == null);
@@ -286,7 +303,7 @@ test "a program that does not exit is ended at the deadline, it alone, and the w
     try testing.expect(m.said("the program did not exit in time: ended"));
     // and the power-off does not wait for it for ever
     try testing.expectEqual(@as(u64, t0 + 14 * s), ended.end.sleep_until);
-    try testing.expectEqual(Stop.Action.power_off, m.turn(t0 + 14 * s, t0 + 1 * s, &.{}, true).end.action);
+    try testing.expectEqual(Stop.Action{ .finish = .power_off }, m.turn(t0 + 14 * s, t0 + 1 * s, &.{}, true).end.action);
 }
 
 test "with the power switch on nothing is signalled and nothing stops" {
@@ -303,7 +320,7 @@ test "recovery has no program: the switch is the power-off at once, and the watc
     var m: Machine = .{ .loop = .init(plans.of(.recovery, false)) };
     try testing.expect(m.turn(100 * s, null, &.{}, false).begin.kick);
     try testing.expect(m.turn(10_000 * s, null, &.{}, false).begin.kick);
-    try testing.expectEqual(Stop.Action.power_off, m.turn(10_002 * s, null, &.{}, true).end.action);
+    try testing.expectEqual(Stop.Action{ .finish = .power_off }, m.turn(10_002 * s, null, &.{}, true).end.action);
 }
 
 test "the program given up shows the diagnostic, and the machine stays up: the watchdog is kicked" {
@@ -339,5 +356,53 @@ test "the power switch already off at the first turn: everything is started, the
     for (0..m.loop.n) |i| try testing.expect(!next.begin.due[i]);
     // its program gone, the power-off
     const off = m.turn(101 * s, null, &.{.{ .pid = m.pidOf("deck"), .how = .{ .exited = 0 } }}, true);
-    try testing.expectEqual(Stop.Action.power_off, off.end.action);
+    try testing.expectEqual(Stop.Action{ .finish = .power_off }, off.end.action);
+}
+
+test "TERM: every running process is told once, the program's exit is the restart; USR2 or the switch meanwhile makes it a power-off" {
+    var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    const t0: u64 = 1000 * s;
+    _ = m.turn(t0, null, &.{}, false);
+    const deck = m.pidOf("deck");
+    m.signaled = .restart;
+    const told = m.turn(t0 + 5 * s, t0 + 5 * s, &.{}, false);
+    try testing.expectEqual(Stop.Action.tell, told.end.action);
+    try testing.expectEqual(@as(?services.Signal, .term), told.end.signal);
+    try testing.expectEqual(@as(usize, 3), told.end.n_pids);
+    try testing.expect(m.said("TERM: the program is told to stop, then the machine restarts"));
+    // nothing is started again while it stops
+    const waiting = m.turn(t0 + 6 * s, t0 + 5 * s, &.{.{ .pid = m.pidOf("udhcpc"), .how = .{ .exited = 0 } }}, false);
+    for (0..m.loop.n) |i| try testing.expect(!waiting.begin.due[i]);
+    const restarted = m.turn(t0 + 7 * s, t0 + 5 * s, &.{.{ .pid = deck, .how = .{ .exited = 0 } }}, false);
+    try testing.expectEqual(Stop.Action{ .finish = .restart }, restarted.end.action);
+    try testing.expect(m.said("stopped: the kernel is asked to restart"));
+
+    // USR2 while it stops: the end is a power-off, said once
+    var n: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    _ = n.turn(t0, null, &.{}, false);
+    n.signaled = .restart;
+    _ = n.turn(t0 + 1 * s, null, &.{}, false);
+    n.signaled = .power_off;
+    try testing.expectEqual(Stop.Action.to_power_off, n.turn(t0 + 2 * s, null, &.{}, false).end.action);
+    try testing.expect(n.said("the stop ends in a power-off, not a restart"));
+    try testing.expectEqual(Stop.Action{ .finish = .power_off }, n.turn(t0 + 3 * s, null, &.{.{ .pid = n.pidOf("deck"), .how = .{ .exited = 0 } }}, false).end.action);
+
+    // and the switch off while it stops, the same
+    var o: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    _ = o.turn(t0, null, &.{}, false);
+    o.signaled = .restart;
+    _ = o.turn(t0 + 1 * s, null, &.{}, false);
+    try testing.expectEqual(Stop.Action.to_power_off, o.turn(t0 + 2 * s, null, &.{}, true).end.action);
+}
+
+test "USR2: the stop said as the signal's, ending in the power-off; TERM during a power-off's stop changes nothing" {
+    var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    const t0: u64 = 1000 * s;
+    _ = m.turn(t0, null, &.{}, false);
+    m.signaled = .power_off;
+    try testing.expectEqual(Stop.Action.tell, m.turn(t0 + 1 * s, null, &.{}, false).end.action);
+    try testing.expect(m.said("USR2: the program is told to stop, then the machine powers off"));
+    m.signaled = .restart;
+    try testing.expectEqual(Stop.Action.none, m.turn(t0 + 2 * s, null, &.{}, false).end.action);
+    try testing.expectEqual(Stop.Action{ .finish = .power_off }, m.turn(t0 + 3 * s, null, &.{.{ .pid = m.pidOf("deck"), .how = .{ .exited = 0 } }}, false).end.action);
 }
