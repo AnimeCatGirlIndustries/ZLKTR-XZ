@@ -76,20 +76,33 @@ hash and duration, limited to 900 seconds. It expects a fresh, owned
 to a log outside that directory, under a 20-minute unit lease. A local uptime
 deadline ends the trial even without SSH; the directory's `stop` file ends it
 early. The wrapper verifies the original process and installed-file hashes,
-refuses existing path/hold/argument overrides, removes its own override before
+refuses existing path/hold/argument overrides and staging directories, writes the
+complete override into an owned directory under `/run`, then installs it with
+`ln -T` without force. The link is atomic on that filesystem and refuses a file,
+symlink or directory already at the destination. Cleanup identifies its own
+override by the shared inode, including interruption immediately after linking;
+a failed or incomplete staging write removes only the owned staging directory
+and leaves the installed process alone. It removes its own override before
 stopping the trial, verifies restoration, then removes its owned directory. A
 forced kill or failed verification is a failure, not a successful cleanup.
 The prior `.tmp/unit-screen-check.sh` is historical and must not be used.
 
-The replacement's shell syntax and 10/10 isolated Linux checks passed, runner
+The replacement's shell syntax and 15/15 isolated Linux checks passed, runner
 exit 0. Those checks use a fake supervisor and real processes, `/proc` paths,
 hashes and signals in a disposable container with no network and an input-only
 workspace mount. They cover requested stop, deadline, detached HUP, TERM, an
 unexpected trial exit, refused startup, forced termination, bad candidate hash,
 existing override and failed restoration verification. They do not run the real
-deck/supervisor or establish unit behavior. Evidence is the sitting's
-`ram-wrapper-checks.log` and `.json`; the checked wrapper SHA-256 is
-`b682d8491821e9d6c6a6d5c673e517a9112f1c67f9c48025e14765c1c98c7dc0`.
+deck/supervisor or establish unit behavior. The added cases inject real zero-byte
+and eight-byte write limits, file/directory collisions at atomic install, and a
+signal immediately after linking. The short-write case fails against the previous
+wrapper: it leaves an incomplete override, confirming the new check detects the
+review finding. BusyBox 1.37.0's `ln -T` and the shell's inode comparison were
+exercised locally; `ln` is included by the utility-root plan.
+Evidence is the sitting's `ram-wrapper-atomic-checks.log` and `.json`,
+`ram-wrapper-atomic-before.log` and `ram-wrapper-link-tools.log`;
+the checked wrapper SHA-256 is
+`185568e33f055535c80a3be3cc8fb7290e27441e1186f9eb4d09e6df7b48a0fc`.
 
 ## Operator sequence and pass evidence
 
