@@ -152,7 +152,7 @@ test "the controls thread: a slider moved at the power controller's far end is a
     // it is lent to or, as here, by whoever comes after. (A poll left waiting in the
     // thread's ring kept a node open past its close, and the driver gives a node to one
     // opener: this open was refused one run in three until the ring let go first.)
-    var power = deck.links.Link.init(.power);
+    var power = deck.links.Link.init(.power, .read_write);
     try testing.expect(power.open());
     // and the driver holds what was last asked of the outputs: down
     defer power.close();

@@ -221,7 +221,7 @@ read_seen: ?u32 = null,
 /// Make the thread's value, in place. Nothing runs until `start`.
 pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk) void {
     self.* = .{ .shared = shared, .decks = decks, .disk = of_disk };
-    for (&self.links, board.links.table) |*link, of| link.* = .init(of.id);
+    for (&self.links, board.links.table) |*link, of| link.* = .init(of.id, .read_write);
 }
 
 pub fn start(self: *Controls) std.Thread.SpawnError!void {
