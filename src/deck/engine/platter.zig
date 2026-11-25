@@ -71,8 +71,12 @@ pub const Held = struct {
     /// held"): moved only by the place given up past the greatest step.
     anchor_count: i64,
     anchor_frame: i64,
-    /// The follow point, in `one`s: the count seen through the hold's band.
+    /// The follow point, in `one`s: the platter's place while it moves, exactly; the rest
+    /// point while it rests (spec/controls.md, "Still, and the band").
     follow: i64,
+    /// The platter has come to rest here, in `one`s: the band is centred on it, and what the
+    /// count does within the band is a resting hand, not heard. Null while it moves.
+    rest: ?i64 = null,
     by: By,
     /// On a motor at rest, the touch went off then: the hold lets go after the release time.
     off_ns: ?u64 = null,
@@ -145,10 +149,12 @@ pub const Moved = struct {
 /// The hand's speed (D119's threshold), as a step.
 const hand_speed: Step = @intCast(@divTrunc(@as(i128, unit) * jog.hand_speed_ppm, 1_000_000));
 
-/// A hold by the switch, anchored where the deck is now.
+/// A hold by the switch, anchored where the deck is now: at rest from its start when the
+/// platter is still, so that a resting hand's jitter is not heard.
 fn holdHere(jog_: *const Tracker, seen: Seen) Held {
     const count = jog_.count * one;
-    return .{ .anchor_count = count, .anchor_frame = seen.at, .follow = count, .by = .touch };
+    const still = jog_.at(seen.wake_ns).speed == 0;
+    return .{ .anchor_count = count, .anchor_frame = seen.at, .follow = count, .rest = if (still) count else null, .by = .touch };
 }
 
 /// A hold by motion, anchored at a reply and where the deck was then.
@@ -317,14 +323,26 @@ pub fn framesOfPlace(counts: i64) i64 {
     return @intCast(@divTrunc(@as(i128, counts) * (@as(i128, jog.turn_frames) << 32), @as(i128, jog.counts_a_turn) * one));
 }
 
-/// The follow point after the platter is seen at `p`: it rests while `p` is within the band
-/// of it, and is dragged with `p` past the band's edge (spec/controls.md, "Still, and the
-/// band").
-pub fn follow(point: i64, p: i64) i64 {
+/// Where a held platter's follow point is, seen at `p` with the platter `still` or not
+/// (spec/controls.md, "Still, and the band"). While it moves the follow point is the exact
+/// count. When it comes to rest the band is centred on the rest point, and what the count
+/// does within it is a resting hand's jitter, held still. A count leaving the band ends the
+/// rest, and the follow point is the exact count again, with no lag carried. A rest ends by
+/// the band alone: a resting hand rocking a few counts one way may read as a speed, and is
+/// still a resting hand.
+pub fn follow(held: Held, p: i64, still: bool) Held {
     const band = jog.hold_band * one;
-    if (p > point + band) return p - band;
-    if (p < point - band) return p + band;
-    return point;
+    var after = held;
+    if (held.rest) |centre| {
+        if (@abs(p - centre) <= band) {
+            after.follow = centre;
+            return after;
+        }
+        after.rest = null;
+    }
+    after.follow = p;
+    if (still) after.rest = p;
+    return after;
 }
 
 /// The correction that keeps a held deck locked to its place: 0 within a count's frames;
@@ -353,12 +371,25 @@ pub fn nudgePpm(speed: Step) i64 {
 
 const testing = std.testing;
 
-test "the follow point rests within the band and is dragged past its edge, a band behind" {
+test "the follow point is the exact count while the platter moves; at rest the band holds its jitter; leaving the band, the exact count again with no lag" {
     const band = jog.hold_band * one;
-    try testing.expectEqual(@as(i64, 0), follow(0, band));
-    try testing.expectEqual(@as(i64, 0), follow(0, -band));
-    try testing.expectEqual(@as(i64, one), follow(0, band + one));
-    try testing.expectEqual(@as(i64, -one), follow(0, -band - one));
+    var held: Held = .{ .anchor_count = 0, .anchor_frame = 0, .follow = 0, .by = .touch };
+    // moving: exactly the count
+    held = follow(held, 100 * one, false);
+    try testing.expectEqual(@as(i64, 100 * one), held.follow);
+    try testing.expectEqual(@as(?i64, null), held.rest);
+    // still there: the rest point
+    held = follow(held, 101 * one, true);
+    try testing.expectEqual(@as(?i64, 101 * one), held.rest);
+    // jitter within the band either way, moving or not: held at the rest point
+    held = follow(held, 101 * one + band, false);
+    try testing.expectEqual(@as(i64, 101 * one), held.follow);
+    held = follow(held, 101 * one - band, true);
+    try testing.expectEqual(@as(i64, 101 * one), held.follow);
+    // past the band: the exact count, the rest over
+    held = follow(held, 101 * one + band + one, false);
+    try testing.expectEqual(101 * one + band + one, held.follow);
+    try testing.expectEqual(@as(?i64, null), held.rest);
 }
 
 test "the correction is 0 within a count, the error less a count over 50 ms past it, and held to the greater of 3% and 15% of the platter's speed" {
