@@ -163,6 +163,8 @@ pub fn Of(comptime A: type) type {
                         const rendered = engine.deck.render(A, self.arena, &made, deck);
                         var as_words: words.Block = .silent(stream);
                         counts.clipped +%= words.make(stream, &as_words, &made, level.from, level.to);
+                        // TRIAL, never for main: the probe tone on a four-channel stream's slots 3 and 4
+                        words.probe(stream, &as_words, out.written);
                         const wrote = write(out, &as_words, &counts);
                         // the deck moves only by a block the device took
                         if (wrote == .done) {

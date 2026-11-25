@@ -120,6 +120,33 @@ pub const Block = struct {
     }
 };
 
+/// TRIAL, never for main: the probe tone a four-channel stream carries in its slots 3 and 4,
+/// the same on both, so that one run says which slots the DSP plays (the coordinator,
+/// 2026-11-24): 1 kHz at -20 dBFS, a tenth of full scale, its 441 frames ten whole cycles,
+/// read from frame `at` of the stream.
+pub fn probe(stream: config.audio.Stream, out: *Block, at: u64) void {
+    if (stream.channels != 4) return;
+    switch (stream.format) {
+        inline else => |format| {
+            const S = Of(format, 4);
+            const frames: *[block_frames]S.Frame = @ptrCast(&out.room);
+            for (frames, 0..) |*f, k| {
+                const v: S.Word = @intFromFloat(@round(probe_cycle[@intCast((at + k) % probe_cycle.len)] * S.scale));
+                f[2] = v;
+                f[3] = v;
+            }
+        },
+    }
+}
+
+/// Ten cycles of 1 kHz at a tenth of full scale, at 44,100 frames a second.
+const probe_cycle: [441]f32 = cycle: {
+    @setEvalBranchQuota(100_000);
+    var c: [441]f32 = undefined;
+    for (&c, 0..) |*v, n| v.* = @floatCast(0.1 * @sin(2.0 * std.math.pi * 1000.0 * @as(f64, @floatFromInt(n)) / 44_100.0));
+    break :cycle c;
+};
+
 /// Make `out`, a block of `stream`, of `block` at a level from `from` towards `to`, as
 /// `Of(...).make` does at the stream's format and channels. Returns the samples held to
 /// full scale.
@@ -269,4 +296,35 @@ test "a block of a deck's stream is its frames' bytes, at its format and channel
     try testing.expectEqual(@as(usize, block_frames * 8), unit.bytes().len);
     _ = make(two, &unit, &block, 1, 1);
     try testing.expectEqualSlices(u8, &.{ 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0xc0, 0xff }, unit.bytes()[0..8]);
+}
+
+test "TRIAL: the probe is 1 kHz at a tenth of full scale on slots 3 and 4 alone, continuing from block to block" {
+    const four: config.audio.Stream = .{ .format = .s16_le, .channels = 4 };
+    const S = Of(.s16_le, 4);
+    var block = flat(0.25);
+    var out: Block = .silent(four);
+    _ = make(four, &out, &block, 1, 1);
+    probe(four, &out, 0);
+    const frames: *const [block_frames]S.Frame = @ptrCast(&out.room);
+    var most: i16 = 0;
+    for (frames) |f| {
+        try testing.expectEqual(@as(i16, 8_192), f[0]);
+        try testing.expectEqual(@as(i16, 8_192), f[1]);
+        try testing.expectEqual(f[2], f[3]);
+        most = @max(most, f[2]);
+    }
+    // a tenth of full scale at its peak, to a word
+    try testing.expect(most >= 3_276 and most <= 3_277);
+    // a quarter cycle in (11.025 frames): near its peak; and the next block goes on from it
+    try testing.expect(frames[11][2] > 3_200);
+    probe(four, &out, block_frames);
+    const next: *const [block_frames]S.Frame = @ptrCast(&out.room);
+    try testing.expectEqual(@as(i16, @intFromFloat(@round(probe_cycle[block_frames % 441] * 32_768.0))), next[0][2]);
+    // a two-channel stream is left as it is
+    const two: config.audio.Stream = .{ .format = .s24_le, .channels = 2 };
+    var plain: Block = .silent(two);
+    _ = make(two, &plain, &block, 1, 1);
+    const before = plain;
+    probe(two, &plain, 0);
+    try testing.expectEqualSlices(u8, before.bytes(), plain.bytes());
 }

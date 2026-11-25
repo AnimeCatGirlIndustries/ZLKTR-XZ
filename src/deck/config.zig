@@ -354,7 +354,11 @@ pub const audio = struct {
     /// to the trial's. A deck's stereo is the first two channels; any after them are
     /// written silent.
     pub const streams = [2]Stream{
-        .{ .format = .s24_le, .channels = 2 },
+        // TRIAL, never for main: deck 1's link in TDM, four 16-bit slots in the DSP's 64
+        // clocks (the linux session's trial key, trees imx6q-xdj-xz-tdm-t2 and -t3; the
+        // coordinator, 2026-11-24): S16_LE in 4 channels, channel n in slot n. Its slots 3
+        // and 4 carry a probe tone (`words.probe`)
+        .{ .format = .s16_le, .channels = 4 },
         .{ .format = .s24_le, .channels = 2 },
     };
 
