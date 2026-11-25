@@ -66,8 +66,12 @@ or lowered. Polling is not a replacement for complete ingress metadata handling.
 The desktop owner reports `ninep-resume` clean at `7b323f2`, in
 `<projects>/zlktr-desktop/.tmp/ninep-resume`: `a3568d2` keeps discovery failures
 independent of the TCP service and `b009c79` adopts core `895459b`. Native/Linux
-builds, 11 desktop tests and the peer contract against this adopted XZ source
-passed there. Those are the desktop owner's checks, not repeats by this session.
+builds and 11 desktop tests passed there. Its pinned peer-contract rerun also
+passed 1/1 against XZ `383b829`, desktop `7b323f2` and core `895459b`. The evidence
+is `<vault>/runs/zlktr-desktop/20261125-discovery-lifecycle/peer-383b829.log` and
+`.json`; the JSON records exit 0, source hashes matching that XZ commit and stable
+inputs during the run. This session inspected both artifacts. These are the
+desktop owner's executed checks, not repeats by this session.
 Its native TCP probe explicitly reports `localNetworkDenied`; its latest raw
 multicast send remains `HostUnreachable` and must be rechecked after permission
 is enabled. The owner asked Colin about the responsible application's Local
