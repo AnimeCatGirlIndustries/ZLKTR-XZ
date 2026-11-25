@@ -322,7 +322,9 @@ do (it does not wait on its tick). A turn's work, the pages and a moved window's
 `config.load.turn_budget_us`, looked at between a page's blocks of 128 frames, between the
 frames a compressed file is decoded in, and between the pages a window's rows are made
 from: a page goes on being made at the next turn and is published when it is whole, so a
-turn runs past its budget by one block, one decoded frame or one page's rows at most.
+turn runs past its budget by what is not divided: the frame being decoded, the block being
+made or a page's rows, and when the frame or the block ends a page, its storing and its
+waveforms (below, on the unit).
 
 A page is made in these steps, from its plan (`convert.needs`), worked once: its source
 frames had, where they then stay until the page is made: for a WAV or an AIFF
@@ -460,6 +462,27 @@ a track loads.
 Taking a mapping away is paid for by the page on the emulator's machine: 1.0 s for 512 MiB
 never written, 0.25 s for 64 MiB written at both ends (2026-11-23, one run). Not measured
 on the unit. The program does not do it.
+
+On the unit, read by the coordinator on 2026-11-24 with `measure load` (main `0bcbebe`, kernel
+`bd03c76e`, the deck program stopped, run in its cgroup): five 240 s tracks of pink noise made
+for it, each alone in USB 1's root, the page cache dropped, one reading each. The records are
+`../xz-vault/sittings/20261124-loader-ar5-ar6/measure-load-<file>-0bcbebe.log`.
+
+| File | Whole | Audio a second | Unpacking or decoding | Making the pages | The waveforms | Moving the load window | Longest turn |
+|---|---|---|---|---|---|---|---|
+| WAV, 44,100 Hz, 16 bits | 2,991 ms | 80.1 s | 355 ms | 958 ms | 1,359 ms | 19 ms, 11 times, 3,488 kB | 7,069 us |
+| WAV, 48,000 Hz, 16 bits | 20,625 ms | 11.6 s | 354 ms | 18,328 ms | 1,194 ms | 31 ms, 12 times, 6,248 kB | 6,713 us |
+| WAV, 96,000 Hz, 24 bits | 35,675 ms | 6.72 s | 1,150 ms | 31,849 ms | 1,223 ms | 93 ms, 37 times, 18,606 kB | 7,156 us |
+| FLAC (`flac -8`), 44,100 Hz | 6,374 ms | 37.7 s | 4,161 ms, the longest frame 3,963 us | 823 ms | 1,173 ms | 10 ms, 4 times, 2,059 kB | 9,395 us |
+| MP3 (`lame -b 320`), 44,100 Hz | 7,632 ms | 31.4 s | 5,387 ms, the longest frame 2,358 us | 831 ms | 1,190 ms | 6 ms, 2 times, 1,044 kB | 9,394 us |
+
+The disk thread's own work is nearly all of each load: its parts are 2.69 s of the 44,100 Hz
+WAV's 2.99 s (14,154 kB of the file a second), and 6.2 s of the FLAC's
+6.4 s. A file at another rate is as fast as it is converted. A turn's longest is the budget,
+5 ms, and what is not divided: for a compressed file a decoded frame and then the page it ended.
+The same files on main `13a48c3`, before the window moved only when little was left to use,
+took 69,745 ms (48,000 Hz), 89,042 ms (96,000 Hz), 40,595 ms (FLAC) and 101,520 ms (MP3),
+with turns of 26 to 28 ms.
 
 ## How it is checked
 
@@ -640,8 +663,8 @@ closed, and with it closed the mount point is unmounted.
 | Gap |
 |---|
 | A WAV, an AIFF, a FLAC or an MP3 loads, and only as the first file of a drive's root that the loader takes; no browser's choice, no points, no grid |
-| An MP3 without the encoder's Xing or Info tag is refused `incomplete`: its length is not known until it is decoded whole. An MP3 that is not silence is decoded on the emulator by no test; the reference encoder's is decoded on the host by `codec-encoded`. The decoding's cost on the unit is not measured |
-| A FLAC is decoded on the emulator only as written by the test's own writer (verbatim frames); the reference encoder's output is decoded on the host by `codec-encoded`, never on the 32-bit machine, and the decoding's cost on the unit is not measured |
+| An MP3 without the encoder's Xing or Info tag is refused `incomplete`: its length is not known until it is decoded whole. An MP3 that is not silence is decoded on the emulator by no test; the reference encoder's is decoded on the host by `codec-encoded`, and on the unit by `measure load` alone (Limits and budgets) |
+| A FLAC is decoded on the emulator only as written by the test's own writer (verbatim frames); the reference encoder's output is decoded on the host by `codec-encoded`, and on the unit by `measure load` alone, by no test (Limits and budgets) |
 | A track is made whole from its start, whatever the playhead: a jump far into a track still loading plays silence until the pages there are made. A track longer than its lane's share (about 17 minutes) is refused (Colin, 2026-11-23: "Whole track in cache for now"; streaming the arena is decided later from the unit's measurements) |
 | A header with more before its audio than the load window holds (a large picture in its metadata) is refused `incomplete` |
 | A deck's playhead is followed only once the program sets `Shared.report`; the machine case publishes the report itself |
@@ -650,7 +673,7 @@ closed, and with it closed the mount point is unmounted.
 | The helper's stale answer (a name found for a load since let go) is dropped by its lane's count: written, and not run by a test |
 | The overview's and the detail rows' three bands are 0: only `peak` is made |
 | The arena's memory is mapped and not locked |
-| Every number of `config.load` is a first value: none is measured on the unit |
+| The numbers of `config.load` are choices: the loads they give are measured on the unit (Limits and budgets), the numbers themselves not tuned to it |
 | A check that is in flight when the thread stops leaves its node's descriptor to the program's end |
 | Shown on the emulator only, never on the unit: exFAT under the ring, a pull under an open file, an unmount with the ring still open |
 | An unmount straight after the last file is closed through the ring can be refused as busy: once in about 25 here, where twelve measured after it all succeeded at once. The kernel lets go of a file closed by a ring's request a moment after the request's completion. The machine test asks again for a second at the most; whatever unmounts a drive in the program must do the same (the plan's V9, T4). xzii closed its whole ring instead |
@@ -661,7 +684,6 @@ closed, and with it closed the mount point is unmounted.
 | One peer at a time, the first desktop found with a key; a deck is never connected to as a peer |
 | A picture is found in tags written to the ID3v2 and FLAC specifications by the tests, not in real taggers' files: a tag made with unsynchronisation, and a picture whose MIME, kind and description run past its frame's first 256 bytes, are passed over and show nothing. A few of Colin's own files are to be tried on the next trip to the unit |
 | A peer's deadline is a drive's (`config.load.read_within_ms`), unmeasured over a network (the files plan's V7) |
-| No number here is measured on the unit |
 | The program does not yet read `Shared.read`: what a drive says is applied when the controls thread's change reads it and its step applies it |
 | The drive kept on is the first with a file to be looked at, which is the first to be present: with both sticks in at the start, USB 1 is looked at first only if it is mounted first. A drive that comes later is not looked at while another is kept on |
 | The program does not yet set `Shared.preferences`: the controls thread's publishing comes with its change that takes `Preferences`. Until then nothing is written |
