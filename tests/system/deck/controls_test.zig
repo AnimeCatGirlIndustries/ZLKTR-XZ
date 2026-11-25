@@ -1,5 +1,6 @@
 //! What the controls thread carries out of what its step says, with no thread running and
-//! no link read: an input fed, and what lands on a deck's ring and on the disk thread's.
+//! no link read: an input fed, and what lands on a deck's ring, in its surface and on the
+//! disk thread's ring.
 //! The thread's wait and its links are its machine case's (tests/machine/far/); the step's
 //! own rules are beside it (src/deck/control/step.zig).
 const std = @import("std");
@@ -16,6 +17,7 @@ const Controls = deck.threads.Controls;
 /// The thread's value with what it is handed, as the program's start will hand it.
 const Made = struct {
     rings: [board.decks]engine.command.Ring = @splat(.{}),
+    surfaces: [board.decks]rt.Published(engine.command.Surface) = @splat(.{}),
     reports: [board.decks]rt.Published(engine.Report) = @splat(.{}),
     requests: deck.disk.request.Ring = .{},
     lanes: [Controls.Disk.lane_count]rt.Published(lane.Said) = @splat(.{}),
@@ -30,7 +32,7 @@ const Made = struct {
         try self.shared.init();
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
-        for (&decks, &self.rings, &self.reports) |*d, *ring, *report| d.* = .{ .commands = ring, .report = report };
+        for (&decks, &self.rings, &self.surfaces, &self.reports) |*d, *ring, *published, *report| d.* = .{ .commands = ring, .surface = published, .report = report };
         self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks });
     }
 
@@ -43,6 +45,13 @@ const Made = struct {
     fn sent(self: *Made, of: board.Deck) ?engine.Command {
         var command: engine.Command = undefined;
         return if (self.rings[@backingInt(of)].pop(&command)) command else null;
+    }
+
+    /// A deck's surface as last published, and its generation; null when never published.
+    fn surface(self: *Made, of: board.Deck) ?struct { engine.command.Surface, u32 } {
+        var read: engine.command.Surface = undefined;
+        const generation = self.surfaces[@backingInt(of)].read(&read) orelse return null;
+        return .{ read, generation };
     }
 };
 
@@ -105,31 +114,30 @@ test "a request the disk thread's ring has no room for is counted and wakes nobo
     try testing.expectEqual(@as(u64, deck.disk.request.waiting), os.sys.taken(made.disk_wake));
 }
 
-test "a tempo a deck's ring had no room for is sent again when it has, and a press it had no room for is only counted" {
+test "a deck's levels are published in its surface whatever its ring holds; an event its ring had no room for is counted and not sent again" {
     var made: Made = .{};
     try made.begin();
     defer made.end();
     const controls = &made.controls;
     // the left deck's ring is full: its thread has not run
-    const filler: engine.Command = .{ .press = .play };
+    const filler: engine.Command = .unload;
     while (made.rings[0].push(&filler)) {}
 
-    // the left slider to its top stop, and PLAY: neither has room
+    // the left slider to its top stop: a tenth slower, in the deck's surface, the ring
+    // untouched; and TEMPO RESET, an event with no room
     controls.feed(changed(.{ .tempo = .left }, 16354));
-    controls.feed(changed(.{ .play = .left }, 1));
-    try testing.expectEqual(@as(u32, 2), controls.dropped);
+    const published, _ = made.surface(.left).?;
+    try testing.expectEqual(@as(i32, -100_000), published.slider.?.ppm);
+    try testing.expectEqual(@as(?struct { engine.command.Surface, u32 }, null), made.surface(.right));
+    controls.feed(changed(.{ .tempo_reset = .left }, 1));
+    try testing.expectEqual(@as(u32, 1), controls.dropped);
     try testing.expectEqual(@as(u32, 0), controls.sent);
 
-    // the deck's thread runs and takes what its ring held
+    // the deck's thread runs and takes what its ring held; at the next look the press is not
+    // sent again
     while (made.sent(.left) != null) {}
-    // at the next look the slider's level is sent again; the press is not
-    controls.look();
-    try testing.expectEqual(@as(?engine.Command, .{ .tempo = -100_000 }), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
-    // and once sent it is not owed: another look sends nothing
     controls.look();
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
-    try testing.expectEqual(@as(u32, 1), controls.sent);
 }
 
 test "the settings kept on a drive: published, and the disk thread woken, at a hand's change and not at a level; a drive's file applied while no hand has changed anything, once" {
@@ -140,27 +148,30 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     const knob = deck.links.control_map.Control{ .vinyl_speed = .left };
     const top = deck.config.control.vinyl_top;
 
-    // the knob's first reading, at 0, a level: on the brake it holds, so caught, and the
-    // brake sent as a level; nothing published
+    // the knob's first reading, at 0, a level: on the brake it holds, so caught, and nothing
+    // moved: no surface, nothing published
     controls.feed(.{ .control = .{ .control = knob, .value = 0, .t_ns = 1, .level = true } });
-    try testing.expectEqual(@as(?engine.Command, .{ .vinyl = .{ .brake_ms = 0, .start_ms = 0 } }), made.sent(.left));
+    try testing.expectEqual(@as(?struct { engine.command.Surface, u32 }, null), made.surface(.left));
     var held: deck.disk.preferences.Preferences = undefined;
     try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
     try testing.expectEqual(@as(u64, 0), os.sys.taken(made.disk_wake));
 
-    // a drive's file read: applied, the left brake and start sent, the right deck locked
+    // a drive's file read: applied, the left brake and start in its surface, the right deck
+    // locked
     var file: deck.disk.preferences.Preferences = .{};
     file.deck[0] = .{ .brake_ms = 700, .start_ms = 700 };
     file.deck[1].locked = true;
     made.read.publish(&file);
     controls.look();
-    try testing.expectEqual(@as(?engine.Command, .{ .vinyl = .{ .brake_ms = 700, .start_ms = 700 } }), made.sent(.left));
-    try testing.expect(controls.state.surface[1].brakes.locked);
+    const applied, const generation = made.surface(.left).?;
+    try testing.expectEqual(@as(u16, 700), applied.brake_ms);
+    try testing.expectEqual(@as(u16, 700), applied.start_ms);
+    try testing.expect(controls.state.surface[1].settings.locked);
     // applying it is no hand's change: nothing published for the drive
     try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
     // read again at the next tick, the same generation: nothing more
     controls.look();
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
+    try testing.expectEqual(generation, made.surface(.left).?[1]);
 
     // the knob turned: it catches up to the file's 700 first, then sets the brake, a hand's
     // change: published, and the disk thread woken
@@ -169,12 +180,11 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     try testing.expectEqual(@as(u16, deck.config.control.vinyl_most_ms), held.deck[0].brake_ms);
     try testing.expect(held.deck[1].locked);
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
+    try testing.expectEqual(@as(u16, deck.config.control.vinyl_most_ms), made.surface(.left).?[0].brake_ms);
 
     // another drive's file now: not applied, a hand has changed something
     file.deck[0].brake_ms = 0;
     made.read.publish(&file);
-    while (made.sent(.left)) |_| {}
     controls.look();
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
-    try testing.expectEqual(@as(u16, deck.config.control.vinyl_most_ms), controls.state.surface[0].brakes.vinyl.brake_ms);
+    try testing.expectEqual(@as(u16, deck.config.control.vinyl_most_ms), controls.state.surface[0].settings.brake_ms);
 }

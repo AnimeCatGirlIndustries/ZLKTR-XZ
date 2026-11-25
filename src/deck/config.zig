@@ -331,6 +331,11 @@ pub const control = struct {
     /// at its other stop is no time, a cut. Colin, 2026-11-23: "0-5".
     pub const vinyl_most_ms = 5_000;
 
+    /// A choice: VINYL SPEED ADJUST's readings either side of its last change that are not a
+    /// change, of its 1,023: a raw wobble at rest neither keeps the overlay up nor moves a
+    /// value (spec/controls.md, "The overlay"; it replaces N16).
+    pub const knob_dead_band = 8;
+
     /// A choice: how much CDJ mode's jog, turned a whole turn with its top touched, adds to
     /// its deck's tempo, in parts a million. The deck thread's session's first value
     /// (2026-11-23), the controller's number since CDJ became a tempo's adjustment; to tune
