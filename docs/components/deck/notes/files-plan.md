@@ -108,9 +108,39 @@ To measure, each by the program of step T3 unless it says otherwise:
 | V4 | A page converted from 48,000 and 96,000 Hz, on the unit. **Read, 2026-11-23**: 5.7 ms a page from 48,000 Hz alone (the arena's reading); a 96,000 Hz page about 10 ms on the disk thread, inside a load of 15.7 ms a page (the numbers above). The disk thread then keeps its core, which the controls and the drawing share, about two thirds busy for the whole load. If a load is to be faster: the next page's read in flight while one is converted, toward 10 ms a page | the same; with the arena session, whose `convert` it is |
 | V5 | A file written whole (4 KiB, 1 MiB, 16 MiB): each call's time, and the longest read's wait beside it | the write rule's 6 s and the window's 8 s, both first guesses of xzii's |
 | V6 | A stick pulled at each call of a write: the file old or new, the file system clean | whether the write sequence holds on the unit (D28, unproven) |
-| V7 | A 9P read's round trip and rate over the unit's network, one and several in flight | reads in flight a peer; the deadline; the window a peer's lane keeps |
+| V7 | A 9P read's round trip and rate over the unit's network, one and several in flight (`peer-read`'s M1 and M2). The far end is a `zlktr serve` Colin starts himself, listening on the network; no tunnel carries it (Colin, 2026-11-24: "I hate that, completely hate it. If I need to run the server, let me know."). Every reading is written with the path it took: Wi-Fi (it measures the radio, not the deck's link) or wired (the far end on the unit's own wired network). Only a wired run answers this row. The opening's receive on the deck's processor (M3) and the time to notice a session has ended (M4) hold on any path. **Read over Wi-Fi, 2026-11-24** ([below](#the-peers-readings-over-wi-fi-2026-11-24)); wired, M4 and both decks playing are still to read | reads in flight a peer; the deadline; the window a peer's lane keeps |
 | V8 | Mount and unmount, a healthy stick and a failing one; a directory read | whether one helper thread is enough ([what has no completion](#what-the-kernel-gives-no-completion-for)) |
 | V9 | An unmount straight after the last file is closed on a ring that read it | xzii closed its whole ring first: the unmount was refused as busy on the emulator (X14). With two drives a ring cannot be closed for one. On the emulator, 2026-11-23 (`tests/machine/drive/`, the lock's kernel): with each file closed by a ring request and that request's completion taken, the unmount was refused as busy once in about 25, and in twelve measured after it succeeded at the first try every time (7 to 52 ms a call), the ring still open, after a write and after a pull. So the refusal is a race: the kernel lets go of such a file a moment after the close's completion. The ring need not be closed: an unmount is asked again while busy, for a bounded time (a second, in the test), and that is the helper thread's rule in T4. Not known: how long the kernel can take, and the unit |
+
+### The peer's readings over Wi-Fi, 2026-11-24
+
+`peer-read` (b55f7b2f…, built from `peer-volume`) on the unit, run by this session with `xs`,
+against Colin's `zlktr serve` on his Mac: a library of 71 WAVs, the first file read,
+3,244,390 bytes. **The path is Wi-Fi**: the Mac's one interface with an address is its Wi-Fi,
+two hops from the unit through the relay. The host was quiet (load 1.4 to 2.6). These say
+what the client does on the deck's processor and what this radio gives; they do not answer
+whether the deck's own link can stream (a wired run does).
+
+| Reading | Run 1: message size 65,536, 60 s | Run 2: 131,072, 30 s |
+|---|---|---|
+| Connect | 13.8 ms | 6.9 ms |
+| The opening, pairing by the code included | 54.5 ms | 64.9 ms |
+| Its longest single receive, the pairing's arithmetic on the deck's Cortex-A9 (M3) | 9.4 ms | 10.7 ms |
+| The file's open (the desktop reads the whole file into memory then) | 35.7 ms | 36.8 ms |
+| Pages of 24,576 bytes through the file, 1 / 2 / 4 in flight (M2) | 1,209 / 2,073 / 2,514 kB/s | 1,329 / 1,940 / 2,111 kB/s |
+| A page's read one at a time (M1): reads; least, mean, 99th in a hundred, most | 3,094; 8.7, 19.4, 44.2, 394 ms | 1,435; 9.0, 20.9, 55.6, 907 ms |
+| Of them, under 5.8 ms (a page's time for sixteen lanes) / under 49 ms (for two) | 0 / 3,074 (99.4 %) | 0 / 1,414 (98.5 %) |
+
+What they say, over this radio: the pairing's arithmetic is about 10 ms on the deck's
+processor, once a session. The whole 3.2 MB file arrives in 1.3 s with four reads in flight,
+about a quarter of what a stick gives the loader (9.6 MB a second, `config.load.read_bytes`'
+note): over four times the 0.53 MB a second two lanes need at 24 bits (above), and short of
+sixteen lanes' 4.2 MB a second. The larger message size buys nothing. A page
+one at a time takes about 20 ms, so two lanes' pages mostly arrive in time and sixteen never do.
+Run 2's slowest read, 0.9 s, is past the 500 ms deadline xzii's plan proposed, which by core's
+rule ends the session; run 1's, 0.4 s, is not. The deck's deadline for a peer is a drive's
+10 s today. The loader converts a track whole before it plays, so for a
+load these say a wait of about a second for a 3 MB file over Wi-Fi.
 
 ## What was found in xzii
 
