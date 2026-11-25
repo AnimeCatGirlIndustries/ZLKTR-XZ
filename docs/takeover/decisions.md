@@ -97,7 +97,7 @@ xzii-services, zlktr-core and xzii for answers that bear on this project.
 | D46 | 2026-11-24 | CDJ fits the existing abstractions and only adjusts the tempo; TEMPO RESET clears it | "I don't like the way the cdj module is architected, it should cleanly fit into the current abstractions and simply adjust the tempo. tempo reset then clears it. that's it." | AskUserQuestion (typed), the coordinator | superseded in part by D51 (what TEMPO RESET does). See C4 | deck/notes/jog-plan.md:23; deck/spec/deck.md:43; `engine/command.zig:21` |
 | D47 | 2026-11-24 | CDJ is the tempo plus the bend, the tempo picking up to the speed; a spec of every mode first | "I don't think I'm explaining the cdj it's temp + bend. it's like speeding up and having the tempo pick up to it. let's make sure we have specs for each mode." | direct, the coordinator | confirmed. See C2 | deck/notes/jog-modes.md:8 |
 | D48 | 2026-11-24 | CDJ: the counts turned are summed; the bend moves into the tempo while the heard speed holds; letting go of the top does nothing of its own | options chosen: "Counts turned, summed (Recommended)" (MQ12), "Bend moves into tempo (Recommended)" (MQ2), "Nothing of its own (Recommended)" (MQ3); no words of his | AskUserQuestion, the coordinator | confirmed (options) | deck/notes/jog-modes.md:222-225 |
-| D49 | 2026-11-24 | CDJ: the tempo picks up to the bend at once | option chosen: "At once" (MQ1), over the recommended "About a second" (63% in 1 s); no words of his | AskUserQuestion, the coordinator | confirmed (option), against his words in D47. See C2 | deck/notes/jog-modes.md:224; deck/spec/deck.md:43 lists it among his words |
+| D49 | 2026-11-24 | CDJ: the tempo picks up to the bend at once | option chosen: "At once" (MQ1), over the recommended "About a second" (63% in 1 s); no words of his | AskUserQuestion, the coordinator | superseded by D110 | deck/notes/jog-modes.md:224; deck/spec/deck.md:43 lists it among his words |
 | D50 | 2026-11-24 | A hand on the top engages the tempo lock; the slider does nothing until the lock is off | "tempo lock should engage when a hand touches the top, the slider would be inactive until disabled." | AskUserQuestion (typed), the coordinator (MQ13) | confirmed | deck/notes/jog-modes.md:226; `control/step.zig:160`; `control/tempo.zig:43` |
 | D51 | 2026-11-24 | TEMPO RESET sets 0; SHIFT with TEMPO RESET locks the tempo; one press unlocks. All of it on the deck's one tempo | "the tempo reset is just the tempo lock toggle, normally tempo reset sets to zero, shift + reset locks tempo, one click disables. this all should be working on the deck's tempo value, not cdj mode value or something." | AskUserQuestion (typed), the coordinator (MQ11) | confirmed | deck/notes/jog-modes.md:227; `control/tempo.zig:82` |
 | D52 | 2026-11-24 | Every change of the tempo while playing takes effect at once | option chosen: "Always at once" (MQ5, MQ9), over the recommended "Over the start time"; no words of his | AskUserQuestion, the coordinator | confirmed (option). deck/spec/deck.md:107 and `engine/deck.zig:227` quote the option's label as his words | deck/notes/jog-modes.md:228 |
@@ -105,6 +105,9 @@ xzii-services, zlktr-core and xzii for answers that bear on this project.
 | D54 | 2026-11-24 | The brake knob keeps its catch-up, even though it looked dead on the unit | "I turned the knob both directions all the way, and I am not seeing anything change on the time. Have the other session investigate. The settings panel isn't quite right and releasing. Keep the same catch up." He wrote this to a question that described the power-on case: after power-on a turn changes nothing until the knob reaches the held value | AskUserQuestion (typed), Jog wheel interface | confirmed. Whether it settles the power-on case is for him to say (N1) | `control/brakes.zig:48-51`; deck/notes/jog-plan.md:163, which still calls it the coordinator's default |
 | D55 | 2026-11-24 | Each deck's own thread reads its jog link | "`Deck threads read their jog` <- yes, why wasn't this implemented?" (to the jog session). Option chosen, to the coordinator: "Yes, decks read their jog", in the shape asked: the controls thread opens the link and lends it, writes the jog's display and publishes the mode and SHIFT; the deck reads the replies each turn and decides hold, nudge or scrub | AskUserQuestion (typed), Jog wheel interface; AskUserQuestion, the coordinator | confirmed | not applied: deck/notes/deck-thread-plan.md:499-502 and `threads/Controls.zig` still read the wheel on the controls thread (N8) |
 | D56 | 2026-11-24 | A scratch follows exactly what the wheel does | "You basically want to track exactly what the jog wheel is doing. Maybe the sinc needs to be more adaptive. Oh, quick movements totally cut out." | direct, Jog wheel interface | confirmed (a requirement, after the first try on the unit) | no spec yet |
+| D110 | 2026-11-25 | CDJ: the tempo climbs to the bend; the pitch bends at once and the tempo catches up, heard settling | option chosen: "Tempo climbs to it" ("The pitch bends at once, and the tempo catches up over about a second, so you hear it settle"), asked against his "it's like speeding up and having the tempo pick up to it" (D47) and the earlier "At once" (D49) | AskUserQuestion, the coordinator | confirmed; supersedes D49; settles C2 | to be written in spec/controls.md and spec/deck.md |
+| D111 | 2026-11-25 | Who turns the jog into a speed is not settled: Colin reviews the CDJ and scratch code, its assumptions and its implementation, before more is built; the basics first | "I want to review the cdj code. Scratch is just not working correctly, and I don't think the base abstractions are nailed. It doesn't track press after a spin. Has a tendency to wander after holding the jog down for a while. Still warbles. Etc. Etc. Let's make sure we have the basics, and I want to review the assumptions and implementation of the cdj code." | AskUserQuestion (typed), the coordinator | confirmed; C3 stays open until his review | the jog review (deck/notes/jog-review.md) |
+| D112 | 2026-11-25 | Letting go of a held platter: a configurable ramp, "scratch" beside brake, set on the brake and start setting (the overlay), not on the side; set once to preference | "configurable, scratch + brake. appears on the brake start setting, not the side. I image this is a set once to preference for of situation." Reading (the coordinator's, to be confirmed with the spec): a let-go time of its own, kept with the settings and set in the brake/start overlay, not by the VINYL SPEED ADJUST knob on the side | AskUserQuestion (typed), the coordinator | confirmed (his words); the reading unconfirmed | replaces jog-modes.md:87 (let-go through the brake/start times, N-listed) |
 
 ## Screen and UI
 
@@ -178,6 +181,7 @@ xzii-services, zlktr-core and xzii for answers that bear on this project.
 | D107 | 2026-11-24 | The power controller's settings are mapped to the firmware review's findings; the application is told what to change | "I want the power controller settings to get mapped to the findings. Let the application what needs to be changed." | direct, the kernel's session | confirmed | not yet applied here (the review `review/firmware-inventory-20261124`) |
 | D108 | 2026-11-20 | The supervisor puts the sound interrupt on core 3, at FIFO 85 | option chosen: "Move it to core 3 (Recommended)"; no words of his | AskUserQuestion, an xzii session | confirmed (option) | `src/board/root.zig`; state.md on `main`, line 149 |
 | D109 | 2026-11-22 | A supervisor started on a kernel with no io_uring sits on a diagnostic | option chosen: "Sit on diagnostic (Recommended)"; no words of his | AskUserQuestion, an xzii session | confirmed (option) | inventory.md:530 (stream H, "a start refused its ring") |
+| D113 | 2026-11-25 | The program brings the analogue outputs up as soon as its audio is running and silent, with no fixed wait | option chosen: "Program, when ready (Recommended)" ("The program unmutes through the driver as soon as its audio is running and silent, with no fixed wait") | AskUserQuestion, the coordinator | confirmed; settles C1; supersedes the 10 s wait (N12) | `config.zig` `outputs_after_ms` to go; deck/notes/deck-thread-plan.md:538 |
 
 ## Not his: defaults set by sessions or the coordinator
 
@@ -241,7 +245,7 @@ Each item here is a place where two records of his disagree, or where a record t
 disagrees with his own words. Until he answers, the later answer of his stands as written in
 the tables, and nothing new is built on the point.
 
-**C1. Who brings the analogue outputs up (DQ5).**
+**C1. Who brings the analogue outputs up (DQ5).** Settled 2026-11-25 by D113: the program, when ready.
 - 2026-11-20, to an xzii session: "The program should bring the audio online, and close down
   at end. The kernel and supervisor shouldn't be doing this." Options chosen: "Kernel sends
   nothing", "Unmute when ready" (D36).
@@ -254,7 +258,7 @@ the tables, and nothing new is built on the point.
   gave it himself, in the kernel's session. It reverses his typed words of seven hours before.
 - The 10 s wait now built (N12) matches neither "Unmute when ready" nor D34.
 
-**C2. How fast CDJ's tempo follows the bend (MQ1).**
+**C2. How fast CDJ's tempo follows the bend (MQ1).** Settled 2026-11-25 by D110: the tempo climbs to it.
 - 2026-11-24 09:05, direct to the coordinator: "it's temp + bend. it's like speeding up and
   having the tempo pick up to it." (D47)
 - 2026-11-24 10:52, the coordinator's question. He picked "At once" ("The tempo is the bend
@@ -262,7 +266,7 @@ the tables, and nothing new is built on the point.
 - "Pick up to it" reads as a climb. "At once" has none. deck/spec/deck.md:43-44 lists "goes
   into the tempo at once" among his quotes; it is an option label.
 
-**C3. Who turns the wheel into a speed.**
+**C3. Who turns the wheel into a speed.** Open: Colin reviews the CDJ and scratch code first (D111).
 - 2026-11-22, direct to the coordinator: "This is going to be the deck and a multiplier tied
   to a config." (D45). Also his brief of the deck thread, 2026-11-23: "It reads off the job
   wheel ..." (D44).
