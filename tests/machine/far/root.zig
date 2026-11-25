@@ -7,4 +7,5 @@ test {
     _ = @import("chart_test.zig");
     _ = @import("controls_test.zig");
     _ = @import("jog_far.zig");
+    _ = @import("jog_test.zig");
 }
