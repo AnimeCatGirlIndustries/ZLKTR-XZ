@@ -1017,6 +1017,12 @@ const Coast = struct {
     /// The hand rested on the platter, the count standing, before it let go.
     rested: bool = false,
     replies: []const Coasting,
+    /// After the last reply, a reply each millisecond for this long with the count standing and
+    /// the last period still in it (as a key's or the touch's reply carries it).
+    standing_ms: u32 = 0,
+    /// Then this long with no reply at all, blocks made: a jog's link sends only when something
+    /// changed, so after a platter's last count nothing comes.
+    silent_ms: u32 = 0,
 };
 
 const coasts = [_]Coast{
@@ -1029,6 +1035,13 @@ const coasts = [_]Coast{
         .{ .gap_ms = 8, .counts = 2, .thousandths = 70 },   .{ .gap_ms = 12, .counts = 1, .thousandths = 30 },
         .{ .gap_ms = 18, .counts = 1, .thousandths = 20 },  .{ .gap_ms = 24, .counts = 1, .thousandths = 15 },
     } },
+    .{ .what = "a tail under the still speed, then silence until the hold has ended", .silent_ms = 600, .replies = &.{
+        .{ .gap_ms = 3, .counts = 6, .thousandths = 600 }, .{ .gap_ms = 5, .counts = 4, .thousandths = 250 },
+        .{ .gap_ms = 8, .counts = 2, .thousandths = 80 },  .{ .gap_ms = 12, .counts = 1, .thousandths = 30 },
+        .{ .gap_ms = 20, .counts = 1, .thousandths = 20 },
+    } },
+    .{ .what = "a spin at the record's speed stopped dead, then replies with the count standing and the period still in them", .standing_ms = 80, .replies = &repeat(10, .{ .gap_ms = 2, .counts = 7, .thousandths = 1000 }) },
+    .{ .what = "a spin at the record's speed stopped dead, then silence until the hold has ended", .silent_ms = 600, .replies = &repeat(10, .{ .gap_ms = 2, .counts = 7, .thousandths = 1000 }) },
     .{ .what = "a flick at 3 slowing, a stall in its middle", .replies = &(repeat(8, .{ .gap_ms = 2, .counts = 22, .thousandths = 3000 }) ++ .{ Coasting{ .gap_ms = 30, .counts = 16, .thousandths = 2200 }, Coasting{ .gap_ms = 2, .counts = 8, .thousandths = 1100 }, Coasting{ .gap_ms = 14, .counts = 3, .thousandths = 300 } }) },
     .{ .what = "a backspin, a stall before its last reply", .rested = true, .replies = &(repeat(12, .{ .gap_ms = 3, .counts = -21, .thousandths = 1944 }) ++ .{Coasting{ .gap_ms = 20, .counts = -9, .thousandths = 500 }}) },
 };
@@ -1068,6 +1081,14 @@ test "a let-go on a stopped deck ends where every count put the track, within on
             h.reply(&deck, t, r.counts, if (r.thousandths == 0) null else periodFor(r.thousandths));
             counted += r.counts;
         }
+        const last = coast.replies[coast.replies.len - 1];
+        for (0..coast.standing_ms) |_| {
+            t += 1 * ms;
+            h.reply(&deck, t, 0, if (last.thousandths == 0) null else periodFor(last.thousandths));
+            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+        }
+        t += @as(u64, coast.silent_ms) * ms;
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         // the platter still, its replies saying so, until the deck is Free
         var blocks: u32 = 0;
         while (deck.platter != .free) : (blocks += 1) {

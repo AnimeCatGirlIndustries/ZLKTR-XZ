@@ -189,11 +189,9 @@ test "a platter turned under a hand, through its count's wrap, is held where the
         platter.send(.jog_l);
         far.sleepMs(5);
     }
-    running.look();
-    if (running.report.platter != .held or running.report.touch) {
-        std.debug.print("let go on a stopped deck, the deck did not follow the turning jog: its report {any}\n", .{running.report});
-        return error.TestUnexpectedResult;
-    }
+    // the let-go taken in, whenever the machine gets to it: that the deck followed the jog
+    // is said by where it comes to rest, 420 counts on, below
+    try running.until(untouched, "the hand let go");
     // the jog still: Free and stopped, where every count, the let-go's included, put the track
     platter.rest();
     platter.send(.jog_l);
@@ -217,6 +215,10 @@ const Coast = struct {
     /// its band. Else it let go from a drag.
     rested: bool,
     replies: []const Coasting,
+    /// After the last reply, how long nothing more is sent before a reply with no period: a
+    /// jog's link sends only when something changed (the far end's gated link is one exchange
+    /// a reply), so after a platter's last count nothing comes.
+    silent_ms: u32 = 0,
 };
 
 /// `n` replies, each `r`.
@@ -226,8 +228,8 @@ fn repeat(comptime n: usize, comptime r: Coasting) [n]Coasting {
 
 /// Coasts slow and quick, either way, their replies late and stalled: the emulator's own
 /// stalls come on top, and none of it may move where a coast ends. The deck starts at the
-/// track's first frame, and the coasts keep it past it: forwards 192 counts, then 212 and 24,
-/// and back 350 last, which leaves 78 behind it.
+/// track's first frame, and the coasts keep it past it: forwards 192 counts, then 212, 24 and
+/// 110, and back 350 last, which leaves 188 behind it.
 const coasts = [_]Coast{
     .{ .what = "a light spin from a hand at rest, each reply less than the band", .rested = true, .replies = &repeat(12, .{ .wait_ms = 5, .counts = 16, .speed = 900 }) },
     .{ .what = "a spin with a stall before its last reply, less than the band", .rested = false, .replies = &(repeat(8, .{ .wait_ms = 5, .counts = 20, .speed = 1111 }) ++ .{Coasting{ .wait_ms = 40, .counts = 12, .speed = 1111 }}) },
@@ -236,6 +238,7 @@ const coasts = [_]Coast{
         .{ .wait_ms = 5, .counts = 4, .speed = 250 },   .{ .wait_ms = 8, .counts = 2, .speed = 80 },
         .{ .wait_ms = 12, .counts = 1, .speed = 30 },   .{ .wait_ms = 20, .counts = 1, .speed = 20 },
     } },
+    .{ .what = "a spin at the record's speed stopped dead, then silence until the hold has ended", .rested = false, .silent_ms = 600, .replies = &repeat(10, .{ .wait_ms = 2, .counts = 7, .speed = 1000 }) },
     .{ .what = "a backspin at 3, its replies stalled", .rested = false, .replies = &(repeat(5, .{ .wait_ms = 20, .counts = -60, .speed = -3000 }) ++ .{Coasting{ .wait_ms = 15, .counts = -10, .speed = -500 }}) },
 };
 
@@ -279,6 +282,8 @@ test "let go on a stopped deck, at several speeds either way and however its rep
             platter.send(.jog_l);
             far.sleepMs(r.wait_ms);
         }
+        // nothing more sent: the platter's last count was the last reply
+        far.sleepMs(coast.silent_ms);
         platter.rest();
         platter.send(.jog_l);
         try running.until(atRest, "the platter at rest after its let-go");

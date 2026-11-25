@@ -134,7 +134,10 @@ pub const Tracker = struct {
         edges.cue = reply.cue and !self.cue;
         self.play = reply.play;
         self.cue = reply.cue;
-        self.keep(.{ .ns = ns, .count = self.count, .speed = self.speed });
+        // what the platter's speed is at this reply: a period still there with the count
+        // standing is decayed as stock's, by the time since the count moved, so that a time
+        // between two such replies is not the speed the platter had when it last moved
+        self.keep(.{ .ns = ns, .count = self.count, .speed = self.decayed(ns) });
         return edges;
     }
 
@@ -152,15 +155,16 @@ pub const Tracker = struct {
     }
 
     /// Where the platter is and how fast it turns at `ns`: between two replies, each in a
-    /// line between them; past the newest, its speed decayed as stock's and its place held
-    /// within one count of it. A speed under the still speed is 0.
+    /// line between them, each reply's speed as decayed at its time; past the newest, its
+    /// speed decayed as stock's and its place held within one count of it, and on its count
+    /// once it is still. A speed under the still speed is 0.
     pub fn at(self: *const Tracker, ns: u64) At {
         if (self.len == 0) return .{ .place = self.count * one, .speed = 0 };
         const newest = self.get(0);
         if (ns >= newest.ns) {
-            const speed = self.decayed(ns);
+            const speed = stilled(self.decayed(ns));
             const ahead = @divTrunc(@as(i128, speed) * jog.counts_a_turn * one * (ns - newest.ns), @as(i128, unit) * turn_ns);
-            return .{ .place = newest.count * one + @as(i64, @intCast(std.math.clamp(ahead, -one, one))), .speed = stilled(speed) };
+            return .{ .place = newest.count * one + @as(i64, @intCast(std.math.clamp(ahead, -one, one))), .speed = speed };
         }
         var back: u8 = 0;
         while (back + 1 < self.len) : (back += 1) {
@@ -298,6 +302,32 @@ test "10 ms with no new count begins stock's decay, and under 0.05 the speed is 
     // 11 ms on: K / 5,729 ticks, 0.0505: just above still
     const s = t.at(1012 * ms).speed;
     try testing.expect(s > 0 and s < @divTrunc(speedOf(289), 10));
+}
+
+test "replies with the count standing and the period still in them (a key or the touch changed) decay as stock's between them too: the reply's speed for 10 ms, then under the still speed" {
+    var t = started();
+    _ = t.feed(turning(1002, 289), 1001 * ms, 1);
+    // a reply each millisecond with the count standing, its period still there; read as the
+    // deck reads it, between the newest two
+    var n: u32 = 2;
+    while (n <= 40) : (n += 1) {
+        _ = t.feed(turning(1002, 289), (1000 + @as(u64, n)) * ms, n);
+        const between = t.at((1000 + @as(u64, n)) * ms - ms / 2);
+        // within 10 ms of the count's move, the reply's speed; past it K over the ticks since,
+        // 0.0505 at 11 ms, so the line from the last reply within 10 ms is between the two;
+        // then under the still speed
+        if (n <= 11) try testing.expectEqual(speedOf(289), between.speed);
+        if (n == 12) try testing.expect(between.speed > 0 and between.speed < speedOf(289));
+        if (n >= 13) try testing.expectEqual(@as(Step, 0), between.speed);
+        try testing.expectEqual(@as(i64, 1002 * one), between.place);
+    }
+}
+
+test "past the newest reply a platter still is on its count, not past it" {
+    var t = started();
+    _ = t.feed(turning(1002, 289), 1001 * ms, 1);
+    // 30 ms on with no reply: decayed under the still speed
+    try testing.expectEqual(At{ .place = 1002 * one, .speed = 0 }, t.at(1031 * ms));
 }
 
 test "a gap in the replies' numbers takes the count the nearer way, and is said" {
