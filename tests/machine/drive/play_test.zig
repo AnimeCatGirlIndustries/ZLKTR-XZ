@@ -59,22 +59,6 @@ fn makeTone() []const u8 {
     return buf;
 }
 
-/// Write a file in a mounted drive's root and have the drive hold it.
-fn putFile(comptime path: [*:0]const u8, bytes: []const u8) !void {
-    const fd = os.sys.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644) orelse return error.TestUnexpectedResult;
-    defer os.sys.close(fd);
-    var at: usize = 0;
-    while (at < bytes.len) at += os.sys.write(fd, bytes[at..]).wrote;
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.syncfs(fd)));
-}
-
-/// The kernel forgets what it holds of every file: the next read is the stick's.
-fn forgetFiles() !void {
-    const fd = os.sys.open("/proc/sys/vm/drop_caches", .{ .ACCMODE = .WRONLY }, 0) orelse return error.TestUnexpectedResult;
-    defer os.sys.close(fd);
-    try testing.expectEqual(@as(usize, 1), os.sys.write(fd, "3").wrote);
-}
-
 /// The decks' threads' shared values, and the left deck's thread.
 var decks: [board.decks]deck.threads.deck.Shared = @splat(.{});
 var left: DeckThread = undefined;
@@ -190,10 +174,10 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
-    try putFile("/run/stick/1/a tone to play.wav", makeTone());
+    try bench.putFile("/run/stick/1/a tone to play.wav", makeTone());
     // read from the stick at 400,000 bytes a second: a little over twice what the track
     // plays at, so the deck plays while its pages go on arriving
-    try forgetFiles();
+    try bench.forgetFiles();
     far.stickSlow(.usb_1, 400_000, 0);
     far.sleepMs(500);
 

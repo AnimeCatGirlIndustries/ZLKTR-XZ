@@ -298,8 +298,8 @@ kernel when it is whole (`os.sys.forgetPages`).
 | `empty` | a load is asked: the lane says `loading` and waits |
 | `waiting` | the region is free and its turn has come. With no drive present it is refused `no_stick` |
 | `finding` | the helper answers with the next name of the root after the one last tried. None: the load is refused with why the last file tried was not taken, or `unknown_item` when the root held no file |
-| `opening` | the file is open: its length is kept. Not opened: the next name is tried |
-| `reading` | the header's parser, run over what has arrived each time more has, gives the file's facts, or a refusal by name: the next name is tried. At most `config.load.candidates` files are tried. A header with more before its audio than the window holds is refused `incomplete` |
+| `opening` | the file is open: its length is kept. Not opened, or empty (`empty`): the next name is tried |
+| `reading` | the header's parser, run over what has arrived each time more has, gives the file's facts, or a refusal by name: the next name is tried. At most `config.load.candidates` files are tried. A header with more before its audio than the window holds is refused `incomplete`, and so is one whose audio would begin past the file's end. A parser passes over the last block before the audio by its length, unread, so the audio may begin past what has arrived: the bytes to it are read through (a picture may be among them), and decoding waits for them |
 | `filling` | its first `config.load.ready_pages` pages are made, or all there are: the lane says `ready` |
 | `ready` | an unload, another load, or its drive leaving. The rest of its pages go on being made until the track is whole |
 | `gone` | an unload or another load. Nothing more is read; what is resident still reads |
@@ -332,7 +332,9 @@ taken (`Builder.page`), the overview published when more columns are finished fr
 start. The page goes first, so whoever sees a column or a row finished finds the page's
 frames: the other way round, a reader of an overview just finished could find its last page
 not yet resident (seen once on the emulator, 2026-11-23). A page whose frames the file does
-not hold, having ended short of its header's word, is silence there.
+not hold, having ended short of its header's word, is silence there, however far past the
+window's bytes it lies. A window full of bytes the next page needs that make no page leaves
+the lane `gone`: no read could change that.
 
 The lane's detail rows (`waveform.detail`, below) follow its deck's playhead, which is where
 the deck's report says it is when the report is of this load. When the report moves the
@@ -347,12 +349,16 @@ made in the file's order whatever the playhead.
 | Its drive leaves while it holds the region and is committed | nothing more is read; the same as above |
 | Its drive leaves before it is committed | says `refused`, `no_stick` |
 | Its drive leaves when its track is whole | says `gone`: what is resident still reads |
-| It is unloaded, or another load is asked | frees its pages in the arena (`release`), ends its load if it holds the region (the next waiting lane's turn), leaves the queue if it waits, clears its overview and rows, and says `empty`; a result still to come for it reaches nothing, and a file such a result opened is closed |
+| It is unloaded, or another load is asked | frees its pages in the arena (`release`), ends its load if it holds the region (below), leaves the queue if it waits, clears its overview and rows, and says `empty` |
 
 Every op has `config.load.read_within_ms` to be answered: each turn the thread gives up
 every op past its deadline (`Files.overdue`), and ticks while any op is in flight. A given-up
 op's result still comes, `late` unless the kernel had finished it, and the load waits for it
-before the window is read into again. A file is closed by an op of its own, kept until
+before the window is read into again. A load that ends (whole, unloaded, refused, or its drive gone)
+while an op of it is in flight keeps the region, the peer's listing and its path until that
+op's result, as the op borrows them (`files/op.zig`): only then are its files closed, the
+region's pages given back and the next waiting lane's turn begun. The result itself reaches
+nothing else, and a file it opened is closed. A file is closed by an op of its own, kept until
 `Files` has room for it.
 
 What the log says of a load, for reading a drive's speed where the program runs: the file

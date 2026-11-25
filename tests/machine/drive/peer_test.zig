@@ -36,12 +36,12 @@ fn sampleOf(i: usize) i16 {
     return @intCast(@as(i32, @intCast(i % 20_000)) - 10_000);
 }
 
-/// A WAV of the tone: its RIFF header (a `fmt ` chunk of PCM, 2 channels, 44,100 Hz, 16
-/// bits) and its frames.
-fn makeTone() void {
-    const h = tone[0..44];
+/// A WAV of the tone, its frames the saw's from its frame `from`: its RIFF header (a `fmt `
+/// chunk of PCM, 2 channels, 44,100 Hz, 16 bits) and its frames.
+fn makeTone(wav: *[44 + tone_frames * 4]u8, from: usize) void {
+    const h = wav[0..44];
     @memcpy(h[0..4], "RIFF");
-    std.mem.writeInt(u32, h[4..8], @intCast(tone.len - 8), .little);
+    std.mem.writeInt(u32, h[4..8], @intCast(wav.len - 8), .little);
     @memcpy(h[8..16], "WAVEfmt ");
     std.mem.writeInt(u32, h[16..20], 16, .little);
     std.mem.writeInt(u16, h[20..22], 1, .little);
@@ -53,14 +53,19 @@ fn makeTone() void {
     @memcpy(h[36..40], "data");
     std.mem.writeInt(u32, h[40..44], tone_frames * 4, .little);
     for (0..tone_frames) |i| {
-        std.mem.writeInt(i16, tone[44 + i * 4 ..][0..2], sampleOf(i), .little);
-        std.mem.writeInt(i16, tone[44 + i * 4 + 2 ..][0..2], -sampleOf(i), .little);
+        std.mem.writeInt(i16, wav[44 + i * 4 ..][0..2], sampleOf(from + i), .little);
+        std.mem.writeInt(i16, wav[44 + i * 4 + 2 ..][0..2], -sampleOf(from + i), .little);
     }
 }
 
 /// The far end's tree: `lib/`, the library's directory, its `audio/`, and in it a text file
 /// whose name comes first and the tone.
 const Far = struct {
+    /// While set, a read of the tone past its first bytes is answered once it is cleared.
+    hold: std.atomic.Value(bool) = .init(false),
+    /// Such a read is being held.
+    holding: std.atomic.Value(bool) = .init(false),
+
     pub const Node = u8;
     const root: Node = 0;
     const lib: Node = 1;
@@ -141,7 +146,14 @@ const Far = struct {
         return .{ .refused = .read_only };
     }
 
-    pub fn read(_: *Far, node: Node, offset: u64, into: []u8, _: server.Token) server.Answer(u32) {
+    pub fn read(self: *Far, node: Node, offset: u64, into: []u8, _: server.Token) server.Answer(u32) {
+        // a read of the tone past its start held while the test says: one the deck has in
+        // flight for as long as the test likes, within its deadline
+        if (node == wav and offset != 0 and self.hold.load(.acquire)) {
+            self.holding.store(true, .release);
+            while (self.hold.load(.acquire)) far.sleepMs(2);
+            self.holding.store(false, .release);
+        }
         if (isDir(node)) {
             // a directory's entries, whole, from the start
             if (offset != 0) return .{ .done = 0 };
@@ -285,7 +297,7 @@ fn awaitPeer(shared: *Disk.Shared, want: Disk.Peer.State) !Disk.Peer {
 }
 
 test "a desktop found with a key is reached; LOAD with no stick in takes its library's first file the loader takes, its frames the file's; the far end going leaves the track gone" {
-    makeTone();
+    makeTone(&tone, 0);
     const brought = try loopbackUp();
     defer if (brought) loopbackDown();
 
@@ -337,6 +349,48 @@ test "a desktop found with a key is reached; LOAD with no stick in takes its lib
         try testing.expectEqual(want, frame[0]);
         try testing.expectEqual(-want, frame[1]);
     }
+
+    // a load let go of while a read of its is in flight: the read borrows the load window
+    // until its result, so a load asked after it begins only when that read has come back.
+    // Asked while no stick is in, it takes the stick put in while the read is held, which
+    // it would not had it begun at once: then it would have taken the peer's file
+    const right = lane.of(.right, 0);
+    far_end.far.hold.store(true, .release);
+    // a case that fails lets the far end go on, so that it can be joined
+    errdefer far_end.far.hold.store(false, .release);
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 4 } }));
+    os.sys.signal(shared.wake);
+    const held_by = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (!far_end.far.holding.load(.acquire) and os.sys.monotonicNs() < held_by) far.sleepMs(5);
+    try testing.expect(far_end.far.holding.load(.acquire));
+    try testing.expect(shared.requests.push(&.{ .unload = .{ .deck = .right } }));
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 5 } }));
+    os.sys.signal(shared.wake);
+    // the stick, within the held read's deadline (config.load.read_within_ms): its file's
+    // frames the saw's from another place than the peer's
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    var other: [tone.len]u8 = undefined;
+    makeTone(&other, 5_000);
+    try bench.putFile("/run/stick/1/b tone.wav", &other);
+    try testing.expectEqual(@as(?u32, 5), if (saidOf(shared, right)) |said| (if (said == .loading) said.loading.request else null) else null);
+    far_end.far.hold.store(false, .release);
+    const from_stick = (try awaitLane(shared, right, .ready)).ready;
+    try testing.expectEqual(@as(u32, 5), from_stick.request);
+    try testing.expectEqualStrings("b tone.wav", from_stick.name.slice());
+    for (0..(tone_frames + 4095) / 4096) |page| {
+        const first = page * 4096;
+        const n = @min(4096, tone_frames - first);
+        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, from_stick.loaded, @intCast(first), heard[0..n]));
+        for (heard[0..n], first..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(5_000 + i)) * 256)) * deck.arena.sample.scale, frame[0]);
+    }
+    try testing.expect(shared.requests.push(&.{ .unload = .{ .deck = .right } }));
+    os.sys.signal(shared.wake);
+    _ = try awaitLane(shared, right, .empty);
+    try bench.takeFile("/run/stick/1/b tone.wav");
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
 
     // the cable cut: the far end's connection ends; the peer goes, and its track is gone
     _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);

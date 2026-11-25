@@ -138,8 +138,11 @@ const Load = struct {
     /// No more of the file will arrive: all of it has, or its drive left, or its reads
     /// failed to the end of their tries.
     read_end: bool = false,
-    /// A read of it is in flight.
+    /// An op of it is in flight: one at a time, and only its result clears this.
     flying: bool = false,
+    /// Let go of: its lane is no longer its. It holds the region, the listing and their
+    /// files until the op in flight comes back, as the op borrows them (files/op.zig).
+    over: bool = false,
     /// Reads that failed one after another.
     failures: u8 = 0,
     /// Its header, once parsed: the lane is committed from then.
@@ -228,13 +231,13 @@ pub fn holding(self: *const Loader) bool {
 /// Whether a load is reading a socket's drive now: a write to it waits.
 pub fn reading(self: *const Loader, socket: Socket) bool {
     const load = self.active orelse return false;
-    return self.lane[load.lane].source.eql(.{ .drive = socket }) and !load.read_end;
+    return self.lane[load.lane].source.eql(.{ .drive = socket }) and (!load.read_end or load.flying);
 }
 
 /// Whether a page could be made now: the thread then turns again at once, not on a tick.
 pub fn busy(self: *const Loader) bool {
     const load = self.active orelse return false;
-    if (load.info == null or load.stalled) return false;
+    if (load.over or load.info == null or load.stalled) return false;
     return load.next_page < self.lane[load.lane].pages;
 }
 
@@ -267,7 +270,7 @@ fn unload(self: *Loader, l: u8) void {
     const lane = &self.lane[l];
     if (lane.state == .empty) return;
     lane.epoch +%= 1;
-    if (self.active) |load| if (load.lane == l) self.endLoad();
+    if (self.active) |load| if (load.lane == l and !load.over) self.endLoad();
     // out of the queue, the rest keeping their order
     var kept: u8 = 0;
     for (self.queue[0..self.queued]) |q| if (q != l) {
@@ -288,21 +291,43 @@ fn unload(self: *Loader, l: u8) void {
     self.say(l, .empty);
 }
 
-/// The load that holds the region is over: its file let go, the region's pages given back
-/// to the kernel, and the next waiting lane's turn.
+/// The load that holds the region is over. An op of it still in flight borrows the region,
+/// the listing or a path until its result, which ends the load (`finish`); a new load
+/// waits for that, and nothing of it is touched before.
 fn endLoad(self: *Loader) void {
-    const load = self.active orelse return;
+    const load = if (self.active) |*a| a else return;
+    load.over = true;
+    load.find = null;
+    if (!load.flying) self.finish();
+}
+
+/// The load over and nothing of it in flight: its files let go, the region's pages given
+/// back to the kernel, and the next waiting lane's turn.
+fn finish(self: *Loader) void {
+    const load = self.active.?;
+    std.debug.assert(load.over and !load.flying);
     if (load.file) |file| self.close(file);
-    // the pages the window's bytes were had in, to their last whole page
+    if (load.listing) |file| self.close(file);
+    // the pages the window's bytes were had in, to their last whole page: never more than
+    // the file's bytes read, however far the window was moved
     const used = std.mem.alignForward(usize, @intCast(@min(load.arrived, self.region.len)), std.heap.page_size_min);
     if (used != 0) os.sys.forgetPages(self.region[0..@min(used, self.region.len)]);
     self.active = null;
 }
 
+/// Nothing more of the load's file is to be read: it is let go of now, or when the read
+/// in flight comes back.
+fn readEnded(self: *Loader, load: *Load) void {
+    load.read_end = true;
+    if (load.flying) return;
+    if (load.file) |file| self.close(file);
+    load.file = null;
+}
+
 /// A drive is leaving: what was loaded from it is gone, and a load from it is refused or
 /// goes on with the bytes that arrived.
 pub fn left(self: *Loader, source: Source) void {
-    if (self.active) |*load| {
+    if (self.active) |*load| if (!load.over) {
         const lane = &self.lane[load.lane];
         if (lane.source.eql(source)) switch (lane.state) {
             .finding, .opening, .reading => {
@@ -312,19 +337,15 @@ pub fn left(self: *Loader, source: Source) void {
                 self.say(l, .{ .refused = .{ .request = asked, .why = .no_stick } });
             },
             // nothing more arrives: what has is made into pages, and the lane is gone at
-            // the first page it does not hold
-            .filling, .ready => {
-                load.read_end = true;
-                load.flying = false;
-                if (load.file) |file| self.close(file);
-                load.file = null;
-            },
+            // the first page it does not hold. A read in flight still comes back, given up
+            // by `Files` as the volume leaves.
+            .filling, .ready => self.readEnded(load),
             .empty, .waiting, .gone => {},
         };
-    }
+    };
     for (&self.lane, 0..) |*lane, i| {
         if (!lane.source.eql(source)) continue;
-        const holds_region = if (self.active) |load| load.lane == i else false;
+        const holds_region = if (self.active) |load| load.lane == i and !load.over else false;
         if (holds_region) continue;
         if (lane.state == .ready) {
             lane.state = .gone;
@@ -394,21 +415,27 @@ fn listed(self: *Loader, l: u8, entries: []const u8) void {
     lane.state = .opening;
 }
 
-/// The result of an op of a lane's.
+/// The result of an op of a lane's: of the load that holds the region, which has one op in
+/// flight at a time and holds the region until it comes back.
 pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.Done) void {
     const lane = &self.lane[l];
-    if (epoch != lane.epoch) {
-        // for a lane since unloaded: a file it opened is let go of, and nothing else is done
-        if (result == .opened) self.close(result.opened.file);
-        return;
-    }
-    const load = if (self.active) |*a| a else return;
-    if (load.lane != l) return;
+    const load = &self.active.?;
+    std.debug.assert(load.lane == l);
     load.flying = false;
+    if (load.over) {
+        // for a load let go of: a file its op opened is let go of too, and the region is
+        // free for the next
+        if (result == .opened) self.close(result.opened.file);
+        return self.finish();
+    }
+    // a lane's load is let go of whenever its count moves
+    std.debug.assert(epoch == lane.epoch);
     switch (what) {
         .open => switch (result) {
             .opened => |opened| {
                 load.file = opened.file;
+                // an empty file has nothing to read and nothing to wait for
+                if (opened.bytes == 0) return self.reject(l, .empty);
                 load.file_bytes = opened.bytes;
                 load.base = 0;
                 load.arrived = 0;
@@ -424,12 +451,9 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
                 load.arrived += n;
                 load.failures = 0;
                 load.stalled = false;
-                // fewer than asked only at the file's end: `Files` asks on after a short read
-                if (n == 0 or load.arrived >= load.file_bytes) {
-                    load.read_end = true;
-                    if (load.file) |file| self.close(file);
-                    load.file = null;
-                }
+                // fewer than asked only at the file's end: `Files` asks on after a short read;
+                // and nothing more is read once its drive has left
+                if (n == 0 or load.arrived >= load.file_bytes or load.read_end) self.readEnded(load);
                 if (load.info == null) self.parse(l);
                 if (self.active != null and self.active.?.info != null) self.look(l);
             },
@@ -459,15 +483,15 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
 /// another, nothing more arrives.
 fn readFailed(self: *Loader, l: u8, why: files.op.Fault) void {
     const load = &self.active.?;
+    // its drive left while the read was in flight: nothing more was to be read
+    if (load.read_end) return self.readEnded(load);
     load.failures += 1;
     log.warn("lane {d}: the file's bytes from {d} not read ({t}), try {d} of {d}", .{ l, load.arrived, why, load.failures, config.load.read_tries });
     if (load.failures < config.load.read_tries) return;
     // the drive's condition, not the program's: a warning
     log.warn("lane {d}: {d} reads failed one after another", .{ l, load.failures });
     if (load.info == null) return self.reject(l, .read_failed);
-    load.read_end = true;
-    if (load.file) |file| self.close(file);
-    load.file = null;
+    self.readEnded(load);
 }
 
 /// The picture embedded in the file looked for in what has arrived: found, copied into the
@@ -542,6 +566,14 @@ fn parse(self: *Loader, l: u8) void {
         return self.reject(l, codec.refusal(e));
     };
     if (!convert.takes(info.rate())) return self.reject(l, .unsupported_rate);
+    // where its audio begins, which need not have arrived: a parser passes over the last
+    // block before the audio by its length, unread
+    const audio_offset = switch (info) {
+        .flac => |f| f.audio_offset,
+        .mp3 => |m| m.audio_offset,
+        .pcm => |p| p.data_offset,
+    };
+    if (audio_offset > load.file_bytes) return self.reject(l, .incomplete);
     // its length in the arena's frames, by the one conversion every program shares
     const converted = core.units.framesAt(info.frames(), info.rate(), convert.rate);
     if (converted == 0) return self.reject(l, .empty);
@@ -562,8 +594,7 @@ fn parse(self: *Loader, l: u8) void {
     load.clipped = 0;
     load.stalled = false;
     load.cursor = switch (info) {
-        .flac => |f| f.audio_offset,
-        .mp3 => |m| m.audio_offset,
+        .flac, .mp3 => audio_offset,
         .pcm => 0,
     };
     load.skip = switch (info) {
@@ -626,10 +657,11 @@ fn supply(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frame
                 // its reads failed to the end
                 if (load.arrived < load.file_bytes) return .lost;
             }
-            // what the file ends short of its header's word is silence
+            // what the file ends short of its header's word is silence: of a page past its
+            // end, every frame, and nothing of the window is read for it
             const have: usize = @intCast(@min(end, load.arrived) -| bytes.offset);
-            const at: usize = @intCast(bytes.offset - load.base);
-            codec.pcm.unpack(info, self.region[at..][0..@min(have, bytes.len)], out);
+            const held: []const u8 = if (have == 0) &.{} else self.region[@intCast(bytes.offset - load.base)..][0..@min(have, bytes.len)];
+            codec.pcm.unpack(info, held, out);
             return .ready;
         },
         .flac, .mp3 => return self.decode(load, header, needs, out),
@@ -669,6 +701,10 @@ const One = enum { more, wait, lost, end };
 /// The next frame of a compressed file decoded from the window, its samples added to those
 /// held, at 24-bit scale.
 fn decodeOne(self: *Loader, load: *Load, header: codec.Header) One {
+    // the audio's start not arrived yet: the bytes before it are read through, and kept
+    // while the picture is looked for in them
+    if (load.cursor > load.arrived) return self.short(load);
+    std.debug.assert(load.base <= load.cursor);
     const at: usize = @intCast(load.cursor - load.base);
     const bytes = self.region[at..@intCast(load.arrived - load.base)];
     switch (header) {
@@ -854,6 +890,8 @@ pub fn turn(self: *Loader) !void {
     }
     if (self.active == null) self.begin();
     const load = if (self.active) |*a| a else return;
+    // let go of, and waiting for its op's result: nothing more is asked of it
+    if (load.over) return;
     const l = load.lane;
     const lane = &self.lane[l];
     switch (lane.state) {
@@ -876,9 +914,16 @@ pub fn turn(self: *Loader) !void {
         },
         .reading, .filling, .ready => {
             if (!load.flying and !load.read_end) if (load.file) |file| {
-                if (self.room(load) != 0) {
+                const free = self.room(load);
+                if (free == 0 and load.stalled) {
+                    // the window full of bytes a page needs, and no page made of them: no
+                    // read could change that
+                    log.warn("lane {d}: the load window's {d} bytes from byte {d} make no page", .{ l, self.region.len, load.base });
+                    return self.lost(l);
+                }
+                if (free != 0) {
                     const at: usize = @intCast(load.arrived - load.base);
-                    const want: usize = @intCast(@min(config.load.read_bytes, self.room(load), load.file_bytes - load.arrived));
+                    const want: usize = @intCast(@min(config.load.read_bytes, free, load.file_bytes - load.arrived));
                     if (want != 0) try self.ask(l, .read, .{ .read = .{ .file = file, .offset = load.arrived, .into = self.region[at..][0..want] } });
                 }
             };
