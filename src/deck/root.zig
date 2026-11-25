@@ -6,6 +6,7 @@
 //!   config      the deck program's own numbers
 //!   Thread      the frame every real-time thread is started in
 //!   lifecycle   the program from its start to its end: the beat, and the stop when told
+//!   trace       the decks' traces, kept by the main thread and written into /run when asked
 //!   timing     musical time: the clocks there are, and what follows them
 //!   links       the links to the control surface's microcontrollers, and what comes in over them
 //!   jog         the jog wheel, read on the deck's own thread: its reply, and the tracker of the platter
@@ -26,6 +27,7 @@ pub const config = @import("config.zig");
 pub const Thread = @import("app/Thread.zig");
 pub const lifecycle = @import("app/lifecycle.zig");
 pub const info = @import("app/info.zig");
+pub const trace = @import("app/trace.zig");
 pub const timing = @import("timing/root.zig");
 pub const links = @import("links/root.zig");
 pub const jog = @import("jog/root.zig");
@@ -49,6 +51,7 @@ test {
     _ = Thread;
     _ = lifecycle;
     _ = info;
+    _ = trace;
     _ = timing;
     _ = links;
     _ = jog;

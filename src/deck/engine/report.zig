@@ -178,6 +178,10 @@ pub const Counts = struct {
     letgos_taken_back: u32 = 0,
     /// Frames of a held platter's place given up past the greatest step.
     given_up: u32 = 0,
+    /// The platter's episodes that found the main thread's ring full, and were not said.
+    episodes_dropped: u32 = 0,
+    /// Lines of the trace that found its ring full, and were lost.
+    trace_dropped: u32 = 0,
 
     /// A cut a command made.
     pub fn cut(self: *Counts, made: deck.Cut) void {
@@ -209,6 +213,145 @@ pub const Counts = struct {
         self.held +%= @intFromBool(r.made.held);
         self.starved +%= @intFromBool(r.made.missing != 0);
         self.missing +%= r.made.missing;
+    }
+};
+
+/// One line of a deck's trace (a diagnostic, the coordinator, 2026-11-25): every reply of its
+/// jog as it came, and every block as it was made, so that a spin on the unit can be read
+/// afterwards, reply by reply and block by block.
+pub const Trace = union(enum) {
+    reply: TraceReply,
+    block: TraceBlock,
+};
+
+pub const TraceReply = struct {
+    /// The reply's time, the kernel's.
+    ns: u64,
+    count: u16,
+    /// Its period in ticks of 1.92 us; 0 for none.
+    period: u16,
+    down: bool,
+    touch: bool,
+    play: bool,
+};
+
+pub const TraceBlock = struct {
+    /// The turn's wake.
+    wake: u64,
+    /// The platter's state the block was made in.
+    state: platter.Tag,
+    past_newest: bool,
+    /// The tracker's place at the block's time on the platter, in counts in 2^-16, and its
+    /// speed.
+    place: i64,
+    speed: Step,
+    /// Where the deck was after the block, in 2^-32 of a frame.
+    at: u64,
+    /// The step the block ended at, and a held platter's correction in it.
+    step: Step,
+    correction: Step,
+};
+
+/// A block's line of the trace.
+pub fn traced(wake: u64, r: *const deck.Rendered) Trace {
+    return .{ .block = .{
+        .wake = wake,
+        .state = r.deck.platter,
+        .past_newest = r.past_newest,
+        .place = r.platter_at.place,
+        .speed = r.platter_at.speed,
+        .at = switch (r.deck.track) {
+            .empty => 0,
+            .loaded => |playing| playing.at.fixed(),
+        },
+        .step = r.step,
+        .correction = r.correction,
+    } };
+}
+
+/// A held or spinning platter's episode, said when it ends: which limit it met. Speeds and
+/// steps in thousandths of the record's own speed. Gathered on the deck's thread
+/// (`Watch`), said by the main thread at its beat (a diagnostic, the coordinator,
+/// 2026-11-25: "which limit each spin hits").
+pub const Episode = struct {
+    /// The state it was, and the one it went to.
+    left: platter.Tag,
+    to: platter.Tag,
+    /// A hold, how it began: by the switch or by motion.
+    by: platter.By,
+    /// How long it lasted.
+    ms: u32,
+    /// The platter's greatest speed in it, from the tracker, and the greatest step heard.
+    peak_speed: u32,
+    peak_step: u32,
+    /// Blocks made at the greatest step, 8, the step asked held to it.
+    at_greatest: u32,
+    /// Frames of the place given up past the greatest step.
+    given_up: u32,
+    /// Blocks whose time on the platter fell past the newest reply while it moved.
+    past_newest: u32,
+    /// Blocks the still threshold made silent (block.zig's `still`).
+    stilled: u32,
+    /// The platter's speed when it left the state: a hold's let-go.
+    left_at: i32,
+};
+
+/// Thousandths of the record's speed, of a step.
+fn thousandths(step: Step) i32 {
+    return @intCast(std.math.clamp(@divTrunc(@as(i128, step) * 1000, sinc.position.unit), std.math.minInt(i32), std.math.maxInt(i32)));
+}
+
+/// An episode gathered as it goes: the platter's state each turn, what each block was. Pure;
+/// the deck's thread holds one beside its deck.
+pub const Watch = struct {
+    tag: platter.Tag = .free,
+    since_ns: u64 = 0,
+    gathering: Episode = undefined,
+
+    /// The platter's state now, at `ns`, and its speed: the episode that ended, when it left
+    /// Held or Spin.
+    pub fn saw(self: *Watch, state: platter.State, ns: u64, speed: Step) ?Episode {
+        const tag = std.meta.activeTag(state);
+        if (tag == self.tag) return null;
+        var ended: ?Episode = null;
+        if (self.tag == .held or self.tag == .spin) {
+            var e = self.gathering;
+            e.to = tag;
+            e.ms = @intCast(@min(std.math.maxInt(u32), (ns -| self.since_ns) / std.time.ns_per_ms));
+            e.left_at = thousandths(speed);
+            ended = e;
+        }
+        self.tag = tag;
+        self.since_ns = ns;
+        if (tag == .held or tag == .spin) self.gathering = .{
+            .left = tag,
+            .to = tag,
+            .by = switch (state) {
+                .held => |held| held.by,
+                .free, .nudge, .spin, .scrub => .touch,
+            },
+            .ms = 0,
+            .peak_speed = 0,
+            .peak_step = 0,
+            .at_greatest = 0,
+            .given_up = 0,
+            .past_newest = 0,
+            .stilled = 0,
+            .left_at = 0,
+        };
+        return ended;
+    }
+
+    /// A block made while the platter was in Held or Spin, the platter's speed at its time.
+    pub fn block(self: *Watch, r: *const deck.Rendered, speed: Step) void {
+        if (self.tag != .held and self.tag != .spin) return;
+        const e = &self.gathering;
+        e.peak_speed = @max(e.peak_speed, @abs(thousandths(speed)));
+        e.peak_step = @max(e.peak_step, @abs(thousandths(r.step)));
+        e.at_greatest +%= @intFromBool(r.made.held);
+        e.given_up +%= r.given_up;
+        e.past_newest +%= @intFromBool(r.past_newest);
+        e.stilled +%= @intFromBool(r.made.still);
     }
 };
 
@@ -319,4 +462,43 @@ test "a deck that missed frames says which stem; the counts take each cut by its
     const over = sent(sent(paused.deck, play).deck, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 9 } } });
     counts.cut(over.cut.?);
     try testing.expectEqual(Counts{ .starts = 2, .stops = 1, .replaced = 1, .ended = 1, .moved = 0, .held = 0, .starved = 2, .missing = 200 }, counts);
+}
+
+test "a watched hold, then its spin: each said when it ends, with its length, its peaks and the limits it met" {
+    var w: Watch = .{};
+    const unit = sinc.position.unit;
+    try testing.expectEqual(@as(?Episode, null), w.saw(.{ .free = .{} }, 0, 0));
+    const held: platter.State = .{ .held = .{ .anchor_count = 0, .anchor_frame = 0, .follow = 0, .by = .motion } };
+    try testing.expectEqual(@as(?Episode, null), w.saw(held, 1_000_000_000, 0));
+    var r: deck.Rendered = undefined;
+    r.made = std.mem.zeroes(block.Made);
+    r.step = 8 * unit;
+    r.made.held = true;
+    r.given_up = 120;
+    r.past_newest = true;
+    w.block(&r, 12 * unit);
+    r.step = 2 * unit;
+    r.made.held = false;
+    r.given_up = 0;
+    r.past_newest = false;
+    w.block(&r, 2 * unit);
+    const spin: platter.State = .{ .spin = .{ .ref = .{ .speed = 0, .ns = 0, .count = 0, .frame = 0 } } };
+    const hold = w.saw(spin, 1_250_000_000, -3 * @divTrunc(unit, 2)).?;
+    try testing.expectEqual(platter.Tag.held, hold.left);
+    try testing.expectEqual(platter.Tag.spin, hold.to);
+    try testing.expectEqual(platter.By.motion, hold.by);
+    try testing.expectEqual(@as(u32, 250), hold.ms);
+    try testing.expectEqual(@as(u32, 12_000), hold.peak_speed);
+    try testing.expectEqual(@as(u32, 8_000), hold.peak_step);
+    try testing.expectEqual(@as(u32, 1), hold.at_greatest);
+    try testing.expectEqual(@as(u32, 120), hold.given_up);
+    try testing.expectEqual(@as(u32, 1), hold.past_newest);
+    try testing.expectEqual(@as(i32, -1_500), hold.left_at);
+    // the spin, still: its silence counted, said when it is free
+    r.step = 0;
+    r.made.still = true;
+    w.block(&r, 0);
+    const spun = w.saw(.{ .free = .{} }, 1_500_000_000, 0).?;
+    try testing.expectEqual(platter.Tag.spin, spun.left);
+    try testing.expectEqual(@as(u32, 1), spun.stilled);
 }
