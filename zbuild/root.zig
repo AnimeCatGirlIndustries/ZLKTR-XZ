@@ -82,7 +82,12 @@ const kept = [_][]const u8{
 
 /// BusyBox's tools that have a name in the image, each at the path BusyBox's own package
 /// gives it, as a link to /bin/busybox. A tool not named here is not there to run.
-const applets = plan_runs ++ scripts_run ++ tools_run ++ start_asks ++ at_the_shell;
+const applets = plan_runs ++ scripts_run ++ tools_run ++ start_asks ++ at_the_shell ++ run_ends;
+
+/// The ends of a run, asked of the supervisor by signal: `reboot` sends PID 1 SIGTERM, an
+/// orderly stop and a restart; `poweroff` SIGUSR2, an orderly stop and a power-off
+/// (docs/components/supervisor/spec/README.md, "How a run ends").
+const run_ends = [_][]const u8{ "sbin/reboot", "sbin/poweroff" };
 
 /// What the supervisor's plan starts: the DHCP client, the link-local address, the serial
 /// console's shell.
