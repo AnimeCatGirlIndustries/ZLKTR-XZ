@@ -63,15 +63,28 @@ need complete four-record bundles. The new interface lookup is bounded to 16
 IPv4 address rows; it refuses a full or ambiguous list. No stack budget was raised
 or lowered. Polling is not a replacement for complete ingress metadata handling.
 
-The desktop owner reports `ninep-resume` clean at `7b323f2`, in
-`<projects>/zlktr-desktop/.tmp/ninep-resume`: `a3568d2` keeps discovery failures
-independent of the TCP service and `b009c79` adopts core `895459b`. Native/Linux
-builds and 11 desktop tests passed there. Its pinned peer-contract rerun also
-passed 1/1 against XZ `383b829`, desktop `7b323f2` and core `895459b`. The evidence
-is `<vault>/runs/zlktr-desktop/20261125-discovery-lifecycle/peer-383b829.log` and
-`.json`; the JSON records exit 0, source hashes matching that XZ commit and stable
-inputs during the run. This session inspected both artifacts. These are the
-desktop owner's executed checks, not repeats by this session.
+The desktop worktree `<projects>/zlktr-desktop/.tmp/ninep-resume` was checked
+clean at `2d1e8fe`. It tracks interface name/index/address and carrier changes,
+rebuilds advertisements while preserving TCP identity/keys, and filters received
+metadata. Its owner reports 20/20 tests and native/Linux builds with core
+`7dc9718`; the peer contract passes 1/1 against XZ `61ec87c` (implementation
+`383b829`). Evidence is in `<vault>/runs/zlktr-desktop/20261125-discovery-interfaces/`.
+This session inspected `peer-check.log` and `verification.json`.
+
+The versioned native executable for Colin's manual restart is
+`<projects>/zlktr-desktop/.tmp/run/9p-2d1e8fe/zlktr`, under the desktop repository,
+not inside its worktree. Its SHA-256 was independently checked against that
+verification record:
+`d22053c72f88b9fc1152b2d48196499a047c52fe68241ca4710fa651161c0705`.
+The desktop hand-over owns the restart command; this session did not run it.
+
+The earlier pinned matrix, XZ `383b829` / desktop `7b323f2` / core `895459b`,
+also passed 1/1: `<vault>/runs/zlktr-desktop/20261125-discovery-lifecycle/peer-383b829.log`
+and `.json` record exit 0, matching commit hashes and stable inputs. This session
+inspected those artifacts too. These are the desktop owner's executed checks,
+not repeats here. XZ's full build/suite/emulator evidence above remains on core
+`895459b`; the newer core revision has the peer-contract check, not a new full
+XZ validation in this session.
 Its native TCP probe explicitly reports `localNetworkDenied`; its latest raw
 multicast send remains `HostUnreachable` and must be rechecked after permission
 is enabled. The owner asked Colin about the responsible application's Local
