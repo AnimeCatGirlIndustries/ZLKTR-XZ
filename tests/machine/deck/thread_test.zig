@@ -46,6 +46,35 @@ var memory: [board.decks][Small.memory_bytes]u8 = undefined;
 const patience_ns = 20 * std.time.ns_per_s;
 
 /// A deck's thread with what its starter places for it, and the test at both its ends.
+/// The deck's jog answering at its far end with PLAY down or up, its platter still at one
+/// count and untouched: what a hand on PLAY makes the jog's link say (spec/controls.md, "The
+/// jog's reply"). The deck's thread reads its own jog (D44, D55).
+fn jogPlay(link: board.links.Id, down: bool) void {
+    var frame: [deck.jog.reply.len]u8 = @splat(0);
+    frame[4] = @intFromBool(down);
+    std.mem.writeInt(u16, frame[8..10], 1000, .big);
+    board.links.stamp(&frame);
+    far.reply(link, &frame);
+}
+
+/// PLAY pressed and let go at the deck's jog: up first, so that the press is an edge and not
+/// a key found down at the link's first reply.
+fn pressPlay(link: board.links.Id) void {
+    jogPlay(link, false);
+    far.sleepMs(30);
+    jogPlay(link, true);
+    far.sleepMs(30);
+    jogPlay(link, false);
+}
+
+/// The jog's link of a deck.
+fn jogOf(which: board.Deck) board.links.Id {
+    return switch (which) {
+        .left => .jog_l,
+        .right => .jog_r,
+    };
+}
+
 const Running = struct {
     cache: Small = undefined,
     shared: deck.threads.deck.Shared = .{},
@@ -56,8 +85,13 @@ const Running = struct {
     going: bool = false,
     /// The thread was started at all.
     started: bool = false,
+    /// Which deck it is, once begun.
+    which: board.Deck = .left,
+    /// The slider's readings published.
+    readings: u32 = 0,
 
     fn begin(self: *Running, which: board.Deck) !void {
+        self.which = which;
         self.cache.init(&memory[@backingInt(which)]);
         self.thread.init(which, &self.shared, &self.cache);
         try self.thread.start();
@@ -87,6 +121,17 @@ const Running = struct {
 
     fn send(self: *Running, command: engine.Command) !void {
         try testing.expect(self.shared.commands.push(&command));
+    }
+
+    /// PLAY pressed at the deck's jog.
+    fn play(self: *Running) void {
+        pressPlay(jogOf(self.which));
+    }
+
+    /// The tempo slider read at `ppm`, published as the controls publish it.
+    fn tempo(self: *Running, ppm: i32) void {
+        self.readings += 1;
+        self.shared.surface.publish(&.{ .slider = .{ .ppm = ppm, .readings = self.readings } });
     }
 
     /// The deck's report and counts as they now stand: a read that met a write keeps the
@@ -226,7 +271,7 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     defer run.stop();
     try run.begin(.left);
     try run.send(.{ .load = run.place() });
-    try run.send(.{ .press = .play });
+    run.play();
     try run.until(playing, "that it was playing");
     try testing.expectEqual(@as(?arena.Loaded, run.cache.loaded(0)), run.report.of);
     try testing.expectEqual(@as(u32, track_frames), run.report.frames);
@@ -236,7 +281,7 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     try testing.expectEqual(engine.deck.stepOf(0), run.report.step);
     far.soundTone(.left, judged_frames, heard(0));
     // the tempo 8% up: 1,080 Hz
-    try run.send(.{ .tempo = 80_000 });
+    run.tempo(80_000);
     far.sleepMs(100);
     far.soundTake(.left);
     try run.cleanRun(clean_frames, .playing);
@@ -244,13 +289,13 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     try testing.expectEqual(@as(i32, 80_000), run.report.tempo);
     far.soundTone(.left, judged_frames, heard(80_000));
     // 8% down: 920 Hz
-    try run.send(.{ .tempo = -80_000 });
+    run.tempo(-80_000);
     far.sleepMs(100);
     far.soundTake(.left);
     try run.cleanRun(clean_frames, .playing);
     far.soundTone(.left, judged_frames, heard(-80_000));
     // PLAY again: paused, silent, the playhead where it was
-    try run.send(.{ .press = .play });
+    run.play();
     try run.until(stopped, "that it had stopped");
     const paused_at = run.report.at;
     far.sleepMs(100);
@@ -259,7 +304,7 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     try testing.expectEqual(paused_at, run.report.at);
     far.soundSilence(.left, judged_frames);
     // and PLAY once more: on from there
-    try run.send(.{ .press = .play });
+    run.play();
     try run.until(playing, "that it was playing again");
     try testing.expect(run.report.at.frame >= paused_at.frame);
     // every sample of it was resident, and each cut was counted by its kind
@@ -275,7 +320,7 @@ test "a link whose clock is held: the deck says it is suspended and holds its pl
     defer run.stop();
     try run.begin(.left);
     try run.send(.{ .load = run.place() });
-    try run.send(.{ .press = .play });
+    run.play();
     try run.until(playing, "that it was playing");
     far.soundClock(.left, .stop);
     try run.until(suspended, "that its stream was suspended");
@@ -304,8 +349,8 @@ test "both decks' threads at once, each on its own link: deck 2 plays while deck
     try left.begin(.left);
     try right.begin(.right);
     try right.send(.{ .load = right.place() });
-    try right.send(.{ .tempo = 80_000 });
-    try right.send(.{ .press = .play });
+    right.tempo(80_000);
+    right.play();
     try right.until(playing, "that it was playing");
     far.soundTake(.left);
     far.soundTake(.right);

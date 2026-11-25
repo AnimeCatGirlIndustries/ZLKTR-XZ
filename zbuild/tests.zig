@@ -162,7 +162,7 @@ pub const specs = [_]Spec{
     // program's and not a test's. With it the area's four binaries took 11.9 s where its
     // three took 10 to 12 (2026-11-23, the host's load at 13): a few seconds, most of them
     // the arena's filling and the float arithmetic the emulator is slow at
-    .{ .name = "measure-machine", .kind = .machine, .area = .deck, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/measure/root.zig", .imports = &.{.os} } } },
+    .{ .name = "measure-machine", .kind = .machine, .area = .deck, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/measure/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // the display's card on the machine's display unit: found, its mode set
     // its budget: about 1.7 s of its own on a quiet host; it met 5 s twice on 2026-11-23 with
     // the host's load at 25 and another machine running beside it
