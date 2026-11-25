@@ -323,10 +323,11 @@ pub const Rendered = struct {
 /// Make `out`, the deck's block, from its track in `arena`, and say what the deck is after
 /// it. A hot path, and one path: a deck that is empty or stopped makes its block of
 /// silence by this same call, at a step of 0 with its position held. `wake_ns` is the turn's
-/// wake; the platter is read `look_back_ms` before it (spec/deck.md, "A block's step").
+/// wake; the platter is read `look_back_ms` before it, or at a reply that showed it stopped
+/// (spec/deck.md, "A block's step").
 pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, deck: Deck, jog_: *const Tracker, wake_ns: u64) Rendered {
     var after = deck;
-    const t = wake_ns -| jog.look_back_ms * std.time.ns_per_ms;
+    const t = jog_.readAt(wake_ns);
     const ticked = platter.tick(deck.platter, jog_, seenOf(deck, wake_ns), t);
     after.platter = ticked.state;
     const a = jog_.at(t);
@@ -349,6 +350,8 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             var jumped = false;
             var held_place: ?i64 = null;
             var correction: Step = 0;
+            // a held platter at rest: the record is where it is, heard at step 0 (D38, D115)
+            var at_rest = false;
             // a spin whose deck has stopped is the platter followed until it is still, not a
             // wind-down of the deck's own (D115)
             if (after.platter == .spin and playing.transport == .stopped) after.platter = .{ .held = platter.released(jog_, seenOf(deck, wake_ns)) };
@@ -358,12 +361,22 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
                 // the platter's speed and the correction that keeps the deck on its place;
                 // the correction alone while the platter rests in its band
                 .held => |*held| held: {
-                    const resting = a.speed == 0 and t -| jog_.moved_ns >= jog.rest_after_ms * std.time.ns_per_ms;
+                    const resting = jog_.rested(t);
                     held.* = platter.follow(held.*, a.place, resting);
                     const moving = held.rest == null;
                     const f = held.follow;
                     const p: i64 = @intCast(within(held.anchor_frame + platter.framesOfPlace(f - held.anchor_count), playing.frames));
                     held_place = p;
+                    // at rest, under the hand or let go: the record stops where the platter
+                    // stopped, so the deck is put on its place at once and silently, a still
+                    // record heard at step 0, and never crawls back to it (the coordinator,
+                    // 2026-11-25: a deck that ran on past a platter stopped under the hand and
+                    // crawled back at the floor drifted)
+                    if (resting) {
+                        at_rest = true;
+                        now.at = .of(@intCast(p));
+                        break :held 0;
+                    }
                     const c = platter.correction(p - @as(i64, @intCast(playing.at.fixed())), a.speed);
                     correction = c;
                     break :held if (moving) a.speed + c else c;
@@ -398,7 +411,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             // a hand on the record is the platter's speed from its first block: a grab is never
             // a line from the spin or the motor it caught
             const grabbed = after.platter == .held and playing.made_as != .held;
-            const from: Step = if (!grabbed and (slides or playing.slid)) playing.step else to;
+            const from: Step = if (!grabbed and !at_rest and (slides or playing.slid)) playing.step else to;
             const made = block.make(A, arena, out, &playing.stems, 0, now.at, from, asked, null, playing.frames);
             // run back off the track's start, the deck rests on its first frame
             const off_start = std.meta.eql(made.at, Position.before_start);
@@ -747,12 +760,16 @@ const Hand = struct {
     seq: u32 = 0,
     touch: bool = false,
     shift: bool = false,
+    /// The period the last reply carried: a reply that changes only the touch carries it
+    /// still, as the jog's microcontroller does.
+    period: ?u16 = null,
     /// What the last event or block counted.
     noted: ?platter.Noted = null,
 
     /// A reply at `ns`, the count moved by `moved` with the period `period`.
     fn reply(h: *Hand, deck: *Deck, ns: u64, moved: i32, period: ?u16) void {
         h.raw = @bitCast(@as(i16, @bitCast(h.raw)) +% @as(i16, @intCast(moved)));
+        h.period = period;
         const r: Reply_ = .{ .play = false, .cue = false, .down = moved < 0, .touch = h.touch, .count = h.raw, .period = period };
         const edges = h.jog.feed(r, ns, h.seq);
         h.seq +%= 1;
@@ -761,10 +778,10 @@ const Hand = struct {
         if (n.noted) |noted| h.noted = noted;
     }
 
-    /// The touch put on or taken off, at `ns`, the count where it is.
+    /// The touch put on or taken off, at `ns`, the count where it is and the period as it was.
     fn press(h: *Hand, deck: *Deck, ns: u64, on: bool) void {
         h.touch = on;
-        h.reply(deck, ns, 0, null);
+        h.reply(deck, ns, 0, h.period);
     }
 
     /// One block made at `ns`.
@@ -1217,6 +1234,48 @@ test "a held platter turned steadily, its replies 10 ms apart, is heard steadily
             }
         }
         h.reply(&deck, t, 72, periodFor(2000));
+    }
+}
+
+test "a platter under the hand stopped dead from 5.6 times the record's speed: the first block that knows of the stop is silent and the deck on the platter's place, and it never crawls back" {
+    for ([_]u32{ 1, 10 }) |cadence_ms| {
+        var a: Small = undefined;
+        var deck = longTrack(&a);
+        deck.track.loaded.at = .{ .frame = 1000 };
+        var h = handAt(&deck, 0);
+        h.press(&deck, 1 * ms, true);
+        const anchor = deck.platter.held.anchor_frame;
+        var t: u64 = 1 * ms;
+        var wake: u64 = 4 * ms;
+        var counted: i64 = 0;
+        // 20 counts a millisecond, 5.56 times the record's speed, the period from that rate
+        const each: i32 = @intCast(20 * cadence_ms);
+        for (0..@divTrunc(60, cadence_ms)) |_| {
+            t += @as(u64, cadence_ms) * ms;
+            while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+            h.reply(&deck, t, each, periodFor(5556));
+            counted += each;
+        }
+        // the hand stops it dead: the next reply has the count where it was and no period
+        t += @as(u64, cadence_ms) * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+        h.reply(&deck, t, 0, null);
+        const want = anchor + platter.framesOfPlace(counted * tracker.one);
+        // the first block that knows of it: silent, at step 0, the deck on the place
+        const first = h.block_(&a, &deck, wake);
+        wake += block_ns;
+        try testing.expect(first.made.still);
+        try testing.expectEqual(@as(Step, 0), first.step);
+        const at: i64 = @intCast(deck.track.loaded.at.fixed());
+        try testing.expect(@abs(at - want) <= platter.count_frames);
+        // and there it stays, the hand still on it: no crawl back, nothing heard
+        for (0..30) |_| {
+            const r = h.block_(&a, &deck, wake);
+            wake += block_ns;
+            try testing.expect(r.made.still);
+            try testing.expectEqual(at, @as(i64, @intCast(deck.track.loaded.at.fixed())));
+        }
+        try testing.expect(deck.platter == .held);
     }
 }
 

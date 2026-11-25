@@ -88,6 +88,22 @@ const Running = struct {
         }
     }
 
+    /// Until the deck has taken in its jog's `replies`th reply since its start: a case's
+    /// replies reach the deck when the machine gets to them, and what the deck says before it
+    /// has the last is not what the case asks of it.
+    fn taken(self: *Running, replies: u32) !void {
+        const limit = os.sys.monotonicNs() + patience_ns;
+        while (true) {
+            self.look();
+            if (@as(i32, @bitCast(self.counts.jog_replies -% replies)) >= 0) return;
+            if (os.sys.monotonicNs() > limit) {
+                std.debug.print("the deck never took in its jog's reply {d}: its counts {any}\n", .{ replies, self.counts });
+                return error.TestUnexpectedResult;
+            }
+            far.sleepMs(2);
+        }
+    }
+
     /// The deck's playhead, in whole frames.
     fn at(self: *Running) i64 {
         self.look();
@@ -184,11 +200,15 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     // spin carried on (D115): the deck follows the turning jog, untouched, place and speed
     platter.touched = false;
     var counted: i64 = 1600;
+    // the deck has every reply before these: its held place was reached
+    running.look();
+    var sent = running.counts.jog_replies;
     // 20 counts every 5 ms: 4 a millisecond, 1.11 of the record's speed, its period so
     for (0..20) |_| {
         platter.turn(20, jog_far.rate(20, 5));
         counted += 20;
         platter.send(.jog_l);
+        sent +%= 1;
         far.sleepMs(5);
     }
     // the let-go taken in, whenever the machine gets to it: that the deck followed the jog
@@ -197,6 +217,8 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     // the jog still: Free and stopped, where every count, the let-go's included, put the track
     platter.rest();
     platter.send(.jog_l);
+    sent +%= 1;
+    try running.taken(sent);
     try running.until(atRest, "the platter at rest after its let-go");
     const followed = anchor_place + engine.platter.framesOfPlace(counted * deck.jog.tracker.one);
     if (@abs(placeOf(&running.report) - followed) > engine.platter.count_frames) {
@@ -265,6 +287,8 @@ test "let go on a stopped deck, at several speeds either way and however its rep
         try running.until(held, "the platter held");
         running.look();
         const anchor = placeOf(&running.report);
+        // the replies the deck is to have taken in when the coast is over
+        var sent = running.counts.jog_replies;
         var counted: i64 = 0;
         if (!coast.rested) {
             // a short drag the coast's way
@@ -273,6 +297,7 @@ test "let go on a stopped deck, at several speeds either way and however its rep
                 platter.turn(10 * way, jog_far.rate(10 * way, 5));
                 counted += 10 * way;
                 platter.send(.jog_l);
+                sent +%= 1;
                 far.sleepMs(5);
             }
         }
@@ -283,11 +308,16 @@ test "let go on a stopped deck, at several speeds either way and however its rep
             platter.turn(r.counts, jog_far.rate(r.counts, r.wait_ms));
             counted += r.counts;
             platter.send(.jog_l);
+            sent +%= 1;
         }
         // nothing more sent: the platter's last count was the last reply
         far.sleepMs(coast.silent_ms);
         platter.rest();
         platter.send(.jog_l);
+        sent +%= 1;
+        // every reply taken in, then at rest: a hold over before a late reply came is not
+        // where the coast ended
+        try running.taken(sent);
         try running.until(atRest, "the platter at rest after its let-go");
         const want = anchor + engine.platter.framesOfPlace(counted * deck.jog.tracker.one);
         const at = placeOf(&running.report);
@@ -297,6 +327,53 @@ test "let go on a stopped deck, at several speeds either way and however its rep
         }
     }
     try testing.expect(!failed);
+}
+
+test "a platter under the hand stopped dead from 5.6 times the record's speed: the deck at step 0 on its place, and it stays there, no crawl back" {
+    var running: Running = .{};
+    try running.begin(.{}, 4000);
+    defer running.stop();
+    var platter: jog_far.Platter = .{ .count = 4000 };
+    platter.send(.jog_l);
+    far.sleepMs(30);
+    platter.touched = true;
+    platter.send(.jog_l);
+    try running.until(held, "the platter held");
+    running.look();
+    const anchor = placeOf(&running.report);
+    // 200 counts every 10 ms, its period from that rate, then stopped dead: the count where
+    // it was and no period
+    for (0..6) |_| {
+        platter.turn(200, jog_far.rate(200, 10));
+        platter.send(.jog_l);
+        far.sleepMs(10);
+    }
+    platter.rest();
+    platter.send(.jog_l);
+    const want = anchor + engine.platter.framesOfPlace(1200 * deck.jog.tracker.one);
+    // on its place within a block of the deck's taking the stop in: 500 ms holds the far end's
+    // and the machine's own delays, where the correction's floor took over a second to crawl
+    // back from the far end's cadence of run-on
+    const limit = os.sys.monotonicNs() + 500 * std.time.ns_per_ms;
+    while (true) {
+        running.look();
+        if (held(&running.report) and running.report.step == 0 and @abs(placeOf(&running.report) - want) <= engine.platter.count_frames) break;
+        if (os.sys.monotonicNs() > limit) {
+            std.debug.print("stopped dead, not on its place within 500 ms: the deck at {d}, the counts at {d}: its report {any}\n", .{ running.report.at.frame, want >> 32, running.report });
+            return error.TestUnexpectedResult;
+        }
+        far.sleepMs(2);
+    }
+    // the hand still on it: the deck does not move again
+    const at = placeOf(&running.report);
+    for (0..10) |_| {
+        far.sleepMs(10);
+        running.look();
+        if (placeOf(&running.report) != at or running.report.step != 0) {
+            std.debug.print("stopped dead, the deck moved after it was on its place: from {d} to {d}, step {d}\n", .{ at >> 32, placeOf(&running.report) >> 32, running.report.step });
+            return error.TestUnexpectedResult;
+        }
+    }
 }
 
 test "a hold whose jog's link drops and comes back with the hand still on the platter is held again at once, where the deck is" {

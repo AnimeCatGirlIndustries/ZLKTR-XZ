@@ -92,6 +92,9 @@ pub const Tracker = struct {
     cadence_ns: u64 = 0,
     /// When the latest reply came.
     reply_ns: u64 = 0,
+    /// The reply that showed the platter stopped: no period, and the count where it was. Null
+    /// once the count moves.
+    stopped_ns: ?u64 = null,
     /// The touch, PLAY and CUE as the latest reply had them; when the touch last changed.
     touch: bool = false,
     touch_ns: u64 = 0,
@@ -110,7 +113,7 @@ pub const Tracker = struct {
         if (!self.answering) {
             // the first reply: the count as it is, with no movement and no speed; the keys
             // levels; a touch found down a hand already on the record
-            self.* = .{ .answering = true, .count = reply.count, .raw = reply.count, .period = reply.period, .moved_ns = ns, .reply_ns = ns, .touch = reply.touch, .touch_ns = ns, .play = reply.play, .cue = reply.cue, .seq = seq +% 1 };
+            self.* = .{ .answering = true, .count = reply.count, .raw = reply.count, .period = reply.period, .moved_ns = ns, .reply_ns = ns, .stopped_ns = if (reply.period == null) ns else null, .touch = reply.touch, .touch_ns = ns, .play = reply.play, .cue = reply.cue, .seq = seq +% 1 };
             self.keep(.{ .ns = ns, .count = self.count, .speed = 0 });
             if (reply.touch) edges.touch = true;
             return edges;
@@ -131,7 +134,8 @@ pub const Tracker = struct {
             self.count += moved;
             self.cadence_ns = ns -| self.reply_ns;
             self.moved_ns = ns;
-        }
+            self.stopped_ns = null;
+        } else if (reply.period == null and self.stopped_ns == null) self.stopped_ns = ns;
         self.reply_ns = ns;
         self.period = reply.period;
         self.speed = if (self.believed) if (reply.period) |p| if (reply.down) -speedOf(p) else speedOf(p) else 0 else 0;
@@ -159,6 +163,7 @@ pub const Tracker = struct {
         self.speed = 0;
         self.believed = false;
         self.touch = false;
+        self.stopped_ns = null;
         self.len = 0;
         if (was_touched) self.touch_ns = ns;
         return .{ .touch = if (was_touched) false else null };
@@ -194,6 +199,25 @@ pub const Tracker = struct {
         }
         const oldest = self.get(self.len - 1);
         return .{ .place = oldest.count * one, .speed = stilled(oldest.speed) };
+    }
+
+    /// The time a block made at `wake` reads the platter at: `look_back_ms` before it, so
+    /// that the time nearly always falls between two replies; but never before a reply that
+    /// has shown the platter stopped, so that the first block that knows of the stop is made
+    /// at it, and none slides on at the speed before it.
+    pub fn readAt(self: *const Tracker, wake: u64) u64 {
+        const back = wake -| jog.look_back_ms * std.time.ns_per_ms;
+        const stop = self.stopped_ns orelse return back;
+        return if (stop <= wake) @max(back, stop) else back;
+    }
+
+    /// Whether the platter is at rest at `ns`: still, and either a reply has shown it stopped
+    /// or its count has stood `rest_after_ms`. A slow deliberate move, its count moving every
+    /// few milliseconds under the still speed, is not.
+    pub fn rested(self: *const Tracker, ns: u64) bool {
+        if (self.at(ns).speed != 0) return false;
+        if (self.stopped_ns) |stop| if (stop <= ns) return true;
+        return ns -| self.moved_ns >= jog.rest_after_ms * std.time.ns_per_ms;
     }
 
     /// Whether `ns` falls past the newest reply kept.
