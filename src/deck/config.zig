@@ -550,6 +550,15 @@ pub const load = struct {
     pub const artwork_most = 32 * 1024;
 };
 
+/// The server's file navigator (src/deck/disk/browser.zig).
+pub const browser = struct {
+    /// Choices for the first file navigator: one bounded page, scanned a message at a
+    /// time. More entries are reached through NEXT and PREVIOUS, never discarded.
+    pub const entries = 32;
+    /// A volume-relative path, including nested directories. Names retain Files' limit.
+    pub const path_bytes = 4096;
+};
+
 /// A DJ's settings kept on a drive's `deck.conf` (src/deck/disk/preferences.zig).
 pub const preferences = struct {
     /// How long after the last change a hand made the settings are written (Colin, OQ3:

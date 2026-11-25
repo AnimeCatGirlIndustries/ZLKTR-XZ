@@ -17,6 +17,8 @@ pub const Who = union(enum) {
     lane: struct { lane: u8, epoch: u16, what: What },
     /// An op of the settings' write to a drive (`preferences.zig`).
     preferences,
+    /// The file navigator's one outstanding directory operation.
+    browser,
     /// A file let go of: its result changes nothing.
     closed,
 

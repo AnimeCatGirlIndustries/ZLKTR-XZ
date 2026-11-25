@@ -33,6 +33,7 @@ const Loader = @import("../disk/Loader.zig");
 const Mounter = @import("../disk/Mounter.zig");
 const preferences = @import("../disk/preferences.zig");
 const discovery = @import("../net/discovery.zig");
+const navigator = @import("../disk/browser.zig");
 
 const linux = std.os.linux;
 const log = std.log.scoped(.disk);
@@ -75,6 +76,8 @@ pub const Shared = struct {
     ours: ?discovery.Uid = null,
     /// The peer the thread reads from, as it last knew it: read by any thread.
     peer: rt.Published(Peer) = .{},
+    /// The navigator's page, published only when it changes.
+    browser: rt.Published(navigator.View) = .{},
     /// The counter the thread's ring wakes on: added to by whoever wants its attention.
     wake: i32,
 
@@ -88,21 +91,7 @@ pub const Shared = struct {
 };
 
 /// The peer read from, as other threads hear of it.
-pub const Peer = struct {
-    state: State = .none,
-    uid: discovery.Uid = .from(0),
-    name: [discovery.name_most]u8 = undefined,
-    name_len: u8 = 0,
-
-    pub const State = enum {
-        /// None: no desktop with a key is found, or the last went.
-        none,
-        /// Its socket is connecting, or its session opening.
-        reaching,
-        /// Its files may be read.
-        present,
-    };
-};
+pub const Peer = @import("../net/connection.zig").Connection;
 
 const Who = disk_io.Who;
 const Files = disk_io.Files;
@@ -175,6 +164,8 @@ peer_key: [64]u8 = undefined,
 peer_address: linux.sockaddr.in = undefined,
 peer_retry_ns: u64 = 0,
 peer_attached: bool = false,
+browser: navigator.Browser = .{},
+browser_said: struct { generation: u32 = 0, state: @FieldType(navigator.View, "state") = .offline } = .{},
 
 /// Make the thread's value, in place: `tracks` is the arena, placed by the program and
 /// this thread's alone to write; `region` the load region (`config.load.region_bytes`),
@@ -298,7 +289,7 @@ fn run(self: *Disk, thread: *Thread) !void {
                     armed.wake = false;
                     _ = os.sys.taken(self.shared.wake);
                     var asked: asking.Request = undefined;
-                    while (self.shared.requests.pop(&asked)) self.loader.request(asked);
+                    while (self.shared.requests.pop(&asked)) self.dispatchRequest(asked);
                 },
                 .helper => {
                     armed.helper = false;
@@ -346,7 +337,37 @@ fn turn(self: *Disk, all: *Files) !void {
     }
     try self.keep(all);
     try self.reach(all);
+    try self.browse(all);
     try all.pump();
+}
+
+fn dispatchRequest(self: *Disk, asked: asking.Request) void {
+    switch (asked) {
+        .browse => |action| self.browser.ask(action),
+        .load => |r| if (r.choice) |choice| {
+            if (self.browser.chosen(choice)) |path| {
+                self.loader.loadPath(r.deck, r.request, &path);
+            } else {
+                // The display was stale. Keep the deck's current cache and say why.
+                self.shared.lane[lane.of(r.deck, 0)].publish(&.{ .refused = .{ .request = r.request, .why = .unknown_item } });
+            }
+        } else self.loader.request(asked),
+        .unload => self.loader.request(asked),
+    }
+}
+
+fn browse(self: *Disk, all: *Files) !void {
+    self.browser.connected(self.peer_is.state == .present and !self.thread.stopAsked());
+    if (self.browser.next()) |op| switch (try all.submit(op, .browser, os.sys.monotonicNs() + config.load.read_within_ms * std.time.ns_per_ms)) {
+        .flying => self.browser.asked(),
+        .full => {},
+        .refused => |fault| self.browser.done(.{ .failed = fault }),
+    };
+    const view = &self.browser.view;
+    if (self.browser_said.generation != view.generation or self.browser_said.state != view.state) {
+        self.shared.browser.publish(view);
+        self.browser_said = .{ .generation = view.generation, .state = view.state };
+    }
 }
 
 /// The settings kept on a drive: what the controls thread published, read when it moved,
@@ -407,7 +428,7 @@ fn reach(self: *Disk, all: *Files) !void {
     self.peer_address = .{ .port = std.mem.nativeToBig(u16, desktop.port), .addr = @bitCast(desktop.address) };
     _ = try all.io.connect(@backingInt(Tag.connect), fd, @ptrCast(&self.peer_address), @sizeOf(linux.sockaddr.in));
     self.peer_fd = fd;
-    var is: Peer = .{ .state = .reaching, .uid = desktop.uid, .name_len = desktop.name_len };
+    var is: Peer = .{ .state = .reaching, .uid = desktop.uid, .name_len = desktop.name_len, .address = desktop.address, .port = desktop.port };
     @memcpy(is.name[0..desktop.name_len], desktop.nameText());
     self.setPeer(is);
     log.info("connecting to the desktop {s}", .{desktop.nameText()});
@@ -453,6 +474,7 @@ fn told(self: *Disk, news: Files.Told) void {
 
 fn setPeer(self: *Disk, is: Peer) void {
     self.peer_is = is;
+    self.browser.connected(is.state == .present and !self.thread.stopAsked());
     self.shared.peer.publish(&is);
 }
 
@@ -484,6 +506,7 @@ fn kept(self: *Disk, ended: ?preferences.Ended) void {
 
 /// Whether anything is owed that no completion will bring.
 fn owes(self: *const Disk) bool {
+    if (self.browser.waiting()) return true;
     for (std.enums.values(Socket)) |socket| {
         const s = @backingInt(socket);
         if (self.owed[s] != null or self.closing[s]) return true;
@@ -626,6 +649,7 @@ fn done(self: *Disk, all: *Files, who: Who, result: files.Done) !void {
     switch (who) {
         .closed => {},
         .preferences => self.kept(self.keeper.done(result)),
+        .browser => self.browser.done(result),
         .lane => |of| self.loader.done(of.lane, of.epoch, of.what, result),
         .check => |socket| {
             const s = @backingInt(socket);

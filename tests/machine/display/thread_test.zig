@@ -27,6 +27,8 @@ var reports: [board.decks]rt.Published(engine.Report) = @splat(.{});
 var lanes: [Draw.Disk.lane_count]rt.Published(lane.Said) = @splat(.{});
 var overviews: [Draw.Disk.lane_count]rt.Published(deck.waveform.Overview) = @splat(.{});
 var details: [Draw.Disk.lane_count]rt.Published(deck.waveform.Detail) = @splat(.{});
+var browser: rt.Published(deck.disk.browser.View) = .{};
+var peer: rt.Published(deck.net.connection.Connection) = .{};
 var controls: rt.Published(Controls.Said) = .{};
 /// And what the main thread would say for INFO.
 var versions: deck.info.Versions = .{ .build = .of("0123456789AB"), .changed = false, .kernel = .of("6.6.0"), .loader = null };
@@ -79,7 +81,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     for (0..300) |r| rows.made.set(r);
     details[left].publish(&rows);
 
-    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes, .overviews = &overviews, .details = &details }, &controls, .{ .versions = &versions, .status = &status }, &pairing);
+    thread.init(&shared, .{ .{ .report = &reports[0] }, .{ .report = &reports[1] } }, .{ .lanes = &lanes, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls, .{ .versions = &versions, .status = &status }, &pairing);
     try thread.start();
     defer if (thread.thread.current() != .ended) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -195,7 +197,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(122, 300, 0x2C2C2C);
-    far.pixel(600, 103, 0xFFB300);
+    far.pixel(500, 103, 0xFFB300);
     far.pixel(190, 103, 0x3C3C3C);
     far.pixel(10, 62, 0x1E1E1E);
     // INFO's first row is a heading, on the menu's ground
@@ -210,6 +212,35 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.picture();
     far.pixel(130, 114, 0x3C3C3C);
     try step.caughtUp();
+
+    // The outgoing connection's NETWORK tab, then the navigator's second row selected.
+    // The disk and controller publish independently, as they do in the program.
+    peer.publish(&.{ .state = .present, .name_len = 0, .port = 564, .address = .{ 192, 0, 2, 1 } });
+    said.menu = .{ .tab = .network };
+    controls.publish(&said);
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(600, 103, 0xFFB300);
+    far.pixel(130, 282, 0x3C3C3C);
+    try step.caughtUp();
+    var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .path = .of("lib/library/audio"), .count = 2 };
+    file_page.rows[0] = .{ .name = .of("FIRST.WAV"), .directory = false, .bytes = 100 };
+    file_page.rows[1] = .{ .name = .of("CHOSEN.WAV"), .directory = false, .bytes = 200 };
+    browser.publish(&file_page);
+    said.browser = .{ .generation = 7, .selected = 1 };
+    controls.publish(&said);
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(129, 178, 0xFFB300);
+    far.pixel(129, 138, 0x3C3C3C);
+    try step.caughtUp();
+    file_page.generation += 1;
+    browser.publish(&file_page);
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(129, 178, 0x3C3C3C);
+    try step.caughtUp();
+    said.browser = null;
 
     // closed: the decks' view again
     said.menu = null;

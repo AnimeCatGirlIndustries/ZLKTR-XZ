@@ -31,6 +31,7 @@ const library = "aaaabbbbccccdddd";
 /// where it is, the right its negative.
 const tone_frames = 2 * 44_100;
 var tone: [44 + tone_frames * 4]u8 = undefined;
+var chosen_tone: [44 + tone_frames * 4]u8 = undefined;
 
 fn sampleOf(i: usize) i16 {
     return @intCast(@as(i32, @intCast(i % 20_000)) - 10_000);
@@ -73,6 +74,7 @@ const Far = struct {
     const audio: Node = 3;
     const notes: Node = 4;
     const wav: Node = 5;
+    const chosen_wav: Node = 6;
     const notes_text = "not a wave file";
 
     fn isDir(node: Node) bool {
@@ -86,6 +88,7 @@ const Far = struct {
             lib_dir => library,
             audio => "audio",
             notes => "0 notes.txt",
+            chosen_wav => "b chosen.wav",
             else => "a tone.wav",
         };
     }
@@ -94,6 +97,7 @@ const Far = struct {
         return switch (node) {
             notes => notes_text,
             wav => &tone,
+            chosen_wav => &chosen_tone,
             else => "",
         };
     }
@@ -103,7 +107,7 @@ const Far = struct {
             root => &.{lib},
             lib => &.{lib_dir},
             lib_dir => &.{audio},
-            audio => &.{ wav, notes },
+            audio => &.{ chosen_wav, wav, notes },
             else => &.{},
         };
     }
@@ -296,8 +300,25 @@ fn awaitPeer(shared: *Disk.Shared, want: Disk.Peer.State) !Disk.Peer {
     return error.TestUnexpectedResult;
 }
 
-test "a desktop found with a key is reached; LOAD with no stick in takes its library's first file the loader takes, its frames the file's; the far end going leaves the track gone" {
+fn awaitBrowser(shared: *Disk.Shared, after: ?u32) !deck.disk.browser.View {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    var view: deck.disk.browser.View = undefined;
+    while (os.sys.monotonicNs() < until) {
+        if (shared.browser.read(&view) != null and view.state == .ready and (after == null or after.? != view.generation)) return view;
+        far.sleepMs(5);
+    }
+    return error.TestUnexpectedResult;
+}
+
+fn browse(shared: *Disk.Shared, action: deck.disk.browser.Action, generation: u32) !deck.disk.browser.View {
+    try testing.expect(shared.requests.push(&.{ .browse = action }));
+    os.sys.signal(shared.wake);
+    return awaitBrowser(shared, generation);
+}
+
+test "a desktop found with a key is reached; the navigator's chosen file reaches the deck cache; stale and unsupported choices never load another file; the far end going leaves the track gone" {
     makeTone(&tone, 0);
+    makeTone(&chosen_tone, 2_000);
     const brought = try loopbackUp();
     defer if (brought) loopbackDown();
 
@@ -333,22 +354,42 @@ test "a desktop found with a key is reached; LOAD with no stick in takes its lib
     const reached = try awaitPeer(shared, .present);
     try testing.expectEqualStrings("Studio", reached.name[0..reached.name_len]);
 
-    // LOAD, no stick in: the library's first file is a text file, which is not taken; the
-    // tone after it is
+    // Browse the served libraries to their audio, then LOAD the highlighted second
+    // playable file. Its distinct samples prove this did not load the first file.
+    var page = try awaitBrowser(shared, null);
+    try testing.expectEqualStrings(library, page.rows[0].name.slice());
+    page = try browse(shared, .{ .enter = .{ .generation = page.generation, .row = 0 } }, page.generation);
+    try testing.expectEqualStrings("audio", page.rows[0].name.slice());
+    page = try browse(shared, .{ .enter = .{ .generation = page.generation, .row = 0 } }, page.generation);
+    try testing.expectEqual(@as(u8, 3), page.count);
+    try testing.expectEqualStrings("b chosen.wav", page.rows[2].name.slice());
+    const choice: deck.disk.browser.Selection = .{ .generation = page.generation, .row = 2 };
     const left = lane.of(.left, 0);
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 3 } }));
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 3, .choice = choice } }));
     os.sys.signal(shared.wake);
     const ready = (try awaitLane(shared, left, .ready)).ready;
     try testing.expectEqual(@as(u32, 3), ready.request);
     try testing.expectEqual(@as(u32, tone_frames), ready.frames);
-    try testing.expectEqualStrings("a tone.wav", ready.name.slice());
+    try testing.expectEqualStrings("b chosen.wav", ready.name.slice());
     const arena = running.arena();
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
     for (heard[0..4096], 0..) |frame, i| {
-        const want: f32 = @as(f32, @floatFromInt(@as(i32, sampleOf(i)) * 256)) * deck.arena.sample.scale;
+        const want: f32 = @as(f32, @floatFromInt(@as(i32, sampleOf(2_000 + i)) * 256)) * deck.arena.sample.scale;
         try testing.expectEqual(want, frame[0]);
         try testing.expectEqual(-want, frame[1]);
     }
+
+    // Selecting an unsupported file fails that file; it does not pick a nearby track.
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 30, .choice = .{ .generation = page.generation, .row = 0 } } }));
+    os.sys.signal(shared.wake);
+    try testing.expectEqual(@as(u32, 30), (try awaitLane(shared, lane.of(.right, 0), .refused)).refused.request);
+
+    // A refresh makes the old row stale. It cannot replace the existing left cache.
+    page = try browse(shared, .refresh, page.generation);
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 31, .choice = choice } }));
+    os.sys.signal(shared.wake);
+    try testing.expectEqual(@as(u32, 31), (try awaitLane(shared, left, .refused)).refused.request);
+    try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
 
     // a load let go of while a read of its is in flight: the read borrows the load window
     // until its result, so a load asked after it begins only when that read has come back.
@@ -379,8 +420,8 @@ test "a desktop found with a key is reached; LOAD with no stick in takes its lib
     const from_stick = (try awaitLane(shared, right, .ready)).ready;
     try testing.expectEqual(@as(u32, 5), from_stick.request);
     try testing.expectEqualStrings("b tone.wav", from_stick.name.slice());
-    for (0..(tone_frames + 4095) / 4096) |page| {
-        const first = page * 4096;
+    for (0..(tone_frames + 4095) / 4096) |pcm_page| {
+        const first = pcm_page * 4096;
         const n = @min(4096, tone_frames - first);
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, from_stick.loaded, @intCast(first), heard[0..n]));
         for (heard[0..n], first..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(5_000 + i)) * 256)) * deck.arena.sample.scale, frame[0]);

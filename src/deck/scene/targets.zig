@@ -115,7 +115,7 @@ pub fn opener(deck: board.Deck) Box {
 }
 
 /// The settings menu's tabs, left to right.
-pub const Tab = enum(u8) { deck, mixer, system, info };
+pub const Tab = enum(u8) { deck, mixer, system, info, network };
 
 /// The settings menu while it is open: the tab shown, and how many rows it is scrolled
 /// from the top. The controller holds it and the scene draws it (ui-plan.md, "The menu's
@@ -200,6 +200,7 @@ pub fn rows(t: Tab) u16 {
         .deck => std.enums.values(DeckRow).len,
         .system => std.enums.values(SystemRow).len,
         .info => std.enums.values(InfoRow).len,
+        .network => std.enums.values(NetworkRow).len,
     };
 }
 
@@ -210,7 +211,7 @@ pub fn scrollMost(t: Tab) u16 {
 
 /// What a touch on the open menu's rows acts on: DECK's JOG DISPLAY row and SYSTEM's PAIR
 /// row, each the first of its tab's rows.
-pub const MenuPart = enum(u8) { pair, jog_display };
+pub const MenuPart = enum(u8) { pair, jog_display, files };
 
 /// DECK's rows, top to bottom: the jogs' display's mode, one for the machine (the jog display
 /// session's JD8; Colin, 2026-11-24, JDQ2: a setting of the menu's, SIMPLE by default).
@@ -219,14 +220,52 @@ pub const DeckRow = enum(u8) { jog_display };
 /// SYSTEM's rows, top to bottom.
 pub const SystemRow = enum(u8) { pair };
 
+pub const NetworkRow = enum(u8) { ethernet, address, pair, client, server, endpoint, port, files };
+
 /// The menu's row a touch at x, y on the open menu on `t` is on, of those a touch acts on:
 /// none off them. The rows a touch acts on are not scrolled: DECK's and SYSTEM's fit.
 pub fn menuHit(t: Tab, x: i32, y: i32) ?MenuPart {
     return switch (t) {
         .deck => if (rowBox(@backingInt(DeckRow.jog_display)).holds(x, y)) .jog_display else null,
         .system => if (rowBox(@backingInt(SystemRow.pair)).holds(x, y)) .pair else null,
+        .network => if (rowBox(@backingInt(NetworkRow.pair)).holds(x, y)) .pair else if (rowBox(@backingInt(NetworkRow.files)).holds(x, y)) .files else null,
         .mixer, .info => null,
     };
+}
+
+/// A navigator's selection belongs to a published directory generation. The controller
+/// and scene use the same scroll and places; a new generation starts at its first row.
+pub const Browser = struct { generation: u32 = 0, selected: u8 = 0, scroll: u8 = 0, pending: bool = false };
+pub const BrowserPart = enum { up, open, previous, next, refresh, close };
+const browser_buttons = std.enums.values(BrowserPart).len;
+const browser_button_w = (menu.w - (browser_buttons + 1) * screen.menu_pad) / browser_buttons;
+pub const browser_rows_top = rows_top + screen.menu_row;
+pub const browser_rows_fit: u8 = (menu.y + menu.h - screen.menu_pad - browser_rows_top) / screen.overlay_row;
+
+pub fn browserButton(part: BrowserPart) Box {
+    return .{
+        .x = menu.x + @as(i16, @intCast(screen.menu_pad + @as(u16, @backingInt(part)) * (browser_button_w + screen.menu_pad))),
+        .y = menu.y + screen.menu_pad,
+        .w = browser_button_w,
+        .h = screen.menu_tab,
+    };
+}
+
+pub fn browserRow(n: u8) Box {
+    std.debug.assert(n < browser_rows_fit);
+    return .{
+        .x = menu.x + screen.menu_pad,
+        .y = browser_rows_top + @as(i16, n) * screen.overlay_row,
+        .w = menu.w - 2 * screen.menu_pad,
+        .h = screen.overlay_row,
+    };
+}
+
+pub const BrowserHit = union(enum) { button: BrowserPart, row: u8 };
+pub fn browserHit(x: i32, y: i32) ?BrowserHit {
+    for (std.enums.values(BrowserPart)) |part| if (browserButton(part).holds(x, y)) return .{ .button = part };
+    for (0..browser_rows_fit) |n| if (browserRow(@intCast(n)).holds(x, y)) return .{ .row = @intCast(n) };
+    return null;
 }
 
 /// The pairing code's box, while a code stands: centred across both decks under the bands.
@@ -436,20 +475,21 @@ test "adjusted on its way in, it grows back from where it is; adjusted once gone
     try testing.expectEqual(@as(u64, 0), again.grown(t0 + 10_000 * ms));
 }
 
-test "the menu is between the side columns under the bands; its four tabs along its top, none overlapping" {
+test "the menu is between the side columns under the bands; its five tabs along its top, none overlapping" {
     try testing.expectEqual(Box{ .x = 120, .y = 56, .w = 560, .h = 424 }, menu);
-    try testing.expectEqual(Box{ .x = 128, .y = 64, .w = 130, .h = 40 }, tabBox(.deck));
-    try testing.expectEqual(Box{ .x = 266, .y = 64, .w = 130, .h = 40 }, tabBox(.mixer));
-    try testing.expectEqual(Box{ .x = 404, .y = 64, .w = 130, .h = 40 }, tabBox(.system));
-    try testing.expectEqual(Box{ .x = 542, .y = 64, .w = 130, .h = 40 }, tabBox(.info));
-    try testing.expect(@as(i32, tabBox(.info).x) + tabBox(.info).w <= @as(i32, menu.x) + menu.w);
+    try testing.expectEqual(Box{ .x = 128, .y = 64, .w = 102, .h = 40 }, tabBox(.deck));
+    try testing.expectEqual(Box{ .x = 238, .y = 64, .w = 102, .h = 40 }, tabBox(.mixer));
+    try testing.expectEqual(Box{ .x = 348, .y = 64, .w = 102, .h = 40 }, tabBox(.system));
+    try testing.expectEqual(Box{ .x = 458, .y = 64, .w = 102, .h = 40 }, tabBox(.info));
+    try testing.expectEqual(Box{ .x = 568, .y = 64, .w = 102, .h = 40 }, tabBox(.network));
+    try testing.expect(@as(i32, tabBox(.network).x) + tabBox(.network).w <= @as(i32, menu.x) + menu.w);
 }
 
 test "a touch on the open menu is on the tab it falls in; between tabs, under them, or off the menu, on none" {
     try testing.expectEqual(@as(?Tab, .deck), tab(128, 64));
-    try testing.expectEqual(@as(?Tab, .info), tab(542 + 129, 64 + 39));
+    try testing.expectEqual(@as(?Tab, .info), tab(458 + 101, 64 + 39));
     try testing.expectEqual(@as(?Tab, .mixer), tab(300, 80));
-    try testing.expectEqual(@as(?Tab, null), tab(260, 80));
+    try testing.expectEqual(@as(?Tab, null), tab(234, 80));
     try testing.expectEqual(@as(?Tab, null), tab(300, 120));
     try testing.expectEqual(@as(?Tab, null), tab(60, 80));
 }

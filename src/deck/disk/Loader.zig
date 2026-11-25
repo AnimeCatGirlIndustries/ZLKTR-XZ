@@ -34,6 +34,7 @@ const lane_module = @import("lane.zig");
 const request_module = @import("request.zig");
 const volume = @import("volume.zig");
 const Mounter = @import("Mounter.zig");
+const browser = @import("browser.zig");
 
 const log = std.log.scoped(.disk);
 const Socket = board.usb.Socket;
@@ -106,8 +107,10 @@ const Lane = struct {
     library: [16]u8 = undefined,
     library_len: u8 = 0,
     /// The file tried: its name in the drive's root.
-    path: [files.op.name_bytes:0]u8 = undefined,
+    path: [config.browser.path_bytes:0]u8 = undefined,
     path_len: u16 = 0,
+    /// A browser choice, held separately until the old load releases its borrowed path.
+    chosen: ?struct { path: browser.Path, peer_epoch: u32 } = null,
     /// How many files have been tried, and why the last was not taken.
     tried: u8 = 0,
     last: core.Refusal = .unknown_item,
@@ -231,6 +234,7 @@ queue: [lanes]u8 = undefined,
 queued: u8 = 0,
 /// Whether the peer's files may be read: the disk thread says.
 peer_present: bool = false,
+peer_epoch: u32 = 0,
 /// A peer's directory as read, to find a file in.
 listing: [config.load.listing_bytes]u8 = undefined,
 /// The directory being listed, while its open is in flight.
@@ -288,6 +292,7 @@ pub fn busy(self: *const Loader) bool {
 pub fn request(self: *Loader, asked: request_module.Request) void {
     switch (asked) {
         .load => |r| {
+            std.debug.assert(r.choice == null); // the disk thread resolves browser rows
             const l = lane_module.of(r.deck, 0);
             // a lane that holds a track lets it go first
             self.unload(l);
@@ -297,6 +302,7 @@ pub fn request(self: *Loader, asked: request_module.Request) void {
             // why, should the root hold no file at all: what LOAD names is not there
             lane.last = .unknown_item;
             lane.path_len = 0;
+            lane.chosen = null;
             lane.asked_ns = os.sys.monotonicNs();
             lane.state = .waiting;
             self.queue[self.queued] = l;
@@ -304,7 +310,15 @@ pub fn request(self: *Loader, asked: request_module.Request) void {
             self.say(l, .{ .loading = .{ .request = r.request } });
         },
         .unload => |r| self.unload(lane_module.of(r.deck, 0)),
+        .browse => unreachable, // the disk thread owns the navigator
     }
+}
+
+/// A displayed file chosen for this deck. It is copied before the browser can change;
+/// failure of this file never falls through to another file in the directory.
+pub fn loadPath(self: *Loader, deck: board.Deck, request_id: u32, path: *const browser.Path) void {
+    self.request(.{ .load = .{ .deck = deck, .request = request_id } });
+    self.lane[lane_module.of(deck, 0)].chosen = .{ .path = path.*, .peer_epoch = self.peer_epoch };
 }
 
 /// The lane lets go of whatever it has: its pages are free, its load is ended, and a
@@ -421,6 +435,7 @@ pub fn found(self: *Loader, socket: Socket, len: u16) void {
 /// The peer's files may be read now, or may not: the disk thread says. Going, what was
 /// loaded from it is gone as a pulled drive's is.
 pub fn peerPresent(self: *Loader, present: bool) void {
+    if (self.peer_present != present) self.peer_epoch +%= 1;
     self.peer_present = present;
     if (!present) self.left(.peer);
 }
@@ -670,6 +685,7 @@ fn parse(self: *Loader, l: u8) void {
 /// The file tried is not one the loader takes: the next of the drive's root is tried.
 fn reject(self: *Loader, l: u8, why: core.Refusal) void {
     const lane = &self.lane[l];
+    if (lane.chosen != null) return self.refuse(l, why);
     lane.last = why;
     const load = &self.active.?;
     if (load.file) |file| self.close(file);
@@ -1089,6 +1105,20 @@ fn begin(self: *Loader) void {
         std.mem.copyForwards(u8, self.queue[0 .. self.queued - 1], self.queue[1..self.queued]);
         self.queued -= 1;
         const lane = &self.lane[l];
+        if (lane.chosen) |*chosen| {
+            if (!self.peer_present or chosen.peer_epoch != self.peer_epoch) {
+                lane.state = .empty;
+                self.say(l, .{ .refused = .{ .request = lane.request, .why = .no_stick } });
+                continue;
+            }
+            lane.source = .peer;
+            @memcpy(lane.path[0..chosen.path.len], chosen.path.slice());
+            lane.path_len = chosen.path.len;
+            lane.path[lane.path_len] = 0;
+            self.active = .{ .lane = l };
+            lane.state = .opening;
+            return;
+        }
         lane.source = for (std.enums.values(Socket)) |socket| {
             if (self.drives[@backingInt(socket)].state == .present) break .{ .drive = socket };
         } else if (self.peer_present) .peer else {

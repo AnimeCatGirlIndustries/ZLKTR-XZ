@@ -9,11 +9,12 @@ const config = @import("../config.zig");
 const decks = @import("decks.zig");
 const overlay = @import("overlay.zig");
 const menu = @import("menu.zig");
+const browser = @import("browser.zig");
 const pairing = @import("pairing.zig");
 
 pub const List = draw.List(.{
-    .commands = decks.worst.commands + menu.worst.commands + pairing.worst.commands + overlay.worst.commands,
-    .glyphs = decks.worst.glyphs + menu.worst.glyphs + pairing.worst.glyphs + overlay.worst.glyphs,
+    .commands = decks.worst.commands + @max(menu.worst.commands, browser.worst.commands) + pairing.worst.commands + overlay.worst.commands,
+    .glyphs = decks.worst.glyphs + @max(menu.worst.glyphs, browser.worst.glyphs) + pairing.worst.glyphs + overlay.worst.glyphs,
 });
 
 /// A frame's place in time.
@@ -42,9 +43,9 @@ pub fn refreshOf(shown: ?draw.display.Shown, period_ns: u64, t_ns: u64) u64 {
 
 /// The frame for these decks, the menu if it is open, the pairing code's box if it is up, and
 /// the decks' overlays, written into `list` from nothing: in that order, each over the last.
-pub fn build(list: *List, shown: *const [board.decks]decks.Deck, open: ?menu.Shown, code: ?*const pairing.Pairing, overlays: *const [board.decks]overlay.Deck, frame: Frame) void {
+pub fn build(list: *List, shown: *const [board.decks]decks.Deck, open: ?menu.Shown, files: ?browser.Shown, code: ?*const pairing.Pairing, overlays: *const [board.decks]overlay.Deck, frame: Frame) void {
     decks.build(list, shown);
-    if (open) |m| menu.build(list, m);
+    if (files) |f| browser.build(list, f) else if (open) |m| menu.build(list, m);
     if (code) |p| pairing.build(list, p, frame.lit_ns);
     overlay.build(list, overlays, frame);
 }
@@ -86,7 +87,7 @@ test "the frame at its largest, both decks, the menu open on INFO, a code standi
     const versions: info.Versions = .{ .build = .of(&long), .changed = true, .kernel = .of(&long), .loader = .of(&long) };
     const status: info.Status = .{ .network = .{ .name = .of(&long), .state = .up, .speed_mbps = 4_000_000_000, .address = .{ 255, 255, 255, 255 } } };
     const code: pairing.Pairing = .{ .code = .{ 8, 8, 8, 8, 8, 8 }, .until_ns = t + 30 * std.time.ns_per_s, .tries = 3 };
-    build(&list, &.{ full, full }, .{ .menu = .{ .tab = .info }, .versions = &versions, .status = &status }, &code, &.{ up, up }, .{ .lit_ns = t + std.time.ns_per_s, .refresh = 0 });
+    build(&list, &.{ full, full }, .{ .menu = .{ .tab = .info }, .versions = &versions, .status = &status }, null, &code, &.{ up, up }, .{ .lit_ns = t + std.time.ns_per_s, .refresh = 0 });
     try testing.expectEqual(@as(u32, 0), list.dropped);
     // the decks and overlays at their largest exactly; the menu within its own
     try testing.expect(list.items().len <= decks.worst.commands + menu.worst.commands + pairing.worst.commands + overlay.worst.commands);

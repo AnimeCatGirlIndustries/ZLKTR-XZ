@@ -14,6 +14,7 @@ pub const tree = @import("tree.zig");
 pub const mdns = @import("mdns.zig");
 pub const discovery = @import("discovery.zig");
 pub const request = @import("request.zig");
+pub const connection = @import("connection.zig");
 
 pub const Request = request.Request;
 
@@ -24,4 +25,5 @@ test {
     _ = mdns;
     _ = discovery;
     _ = request;
+    _ = connection;
 }

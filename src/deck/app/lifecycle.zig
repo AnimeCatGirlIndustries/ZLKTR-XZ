@@ -256,7 +256,8 @@ pub fn run() Exit {
     // the controls thread: what reads the control surface and sends each deck its commands
     var of_decks: [board.decks]Controls.Deck = undefined;
     for (&of_decks, &decks_shared) |*of, *of_deck| of.* = .{ .commands = &of_deck.commands, .report = &of_deck.report };
-    controls.init(&controls_shared, of_decks, .{ .requests = &shared.requests, .wake = shared.wake, .lanes = &shared.lane, .read = &shared.read, .overviews = &shared.overview, .artworks = &shared.artwork });
+    controls.init(&controls_shared, of_decks, .{ .requests = &shared.requests, .wake = shared.wake, .lanes = &shared.lane, .read = &shared.read, .overviews = &shared.overview, .artworks = &shared.artwork, .browser = &shared.browser });
+    if (serving) controls.net = .{ .requests = &net_shared.requests, .wake = net_shared.wake, .pairing = &net_shared.pairing };
     controls.start() catch |e| {
         log.err("the controls thread cannot be started ({t})", .{e});
         return .internal;
@@ -273,7 +274,7 @@ pub fn run() Exit {
     // the draw thread: what makes the screen from what the decks and the disk thread say
     var draw_decks: [board.decks]Draw.Deck = undefined;
     for (&draw_decks, &decks_shared) |*of, *of_deck| of.* = .{ .report = &of_deck.report };
-    drawing.init(&draw_shared, draw_decks, .{ .lanes = &shared.lane, .overviews = &shared.overview, .details = &shared.detail }, &controls_shared.said, .{ .versions = &versions, .status = &status_shared }, if (serving) &net_shared.pairing else null);
+    drawing.init(&draw_shared, draw_decks, .{ .lanes = &shared.lane, .overviews = &shared.overview, .details = &shared.detail, .browser = &shared.browser, .peer = &shared.peer }, &controls_shared.said, .{ .versions = &versions, .status = &status_shared }, if (serving) &net_shared.pairing else null);
     drawing.start() catch |e| {
         log.err("the draw thread cannot be started ({t})", .{e});
         return .display;

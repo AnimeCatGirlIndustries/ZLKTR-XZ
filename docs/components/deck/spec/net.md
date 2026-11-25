@@ -5,9 +5,9 @@
 The deck's own 9P server, so that a desktop can pair with the deck by a code the deck shows
 and come back by the key the pairing gave ([the plan](../notes/peer-plan.md), steps P1 and
 P2), and its discovery on the network: the deck announced as a `_zlktr._tcp` service and the
-devices that announce one kept (P4). The tree it serves is `device` alone. What is not built
-is the plan's other steps: the control that asks for a code (P3), and the deck connecting out
-(P5).
+devices that announce one kept (P4). The tree it serves is `device` alone. The settings
+menu asks for pairing; the disk thread connects out to a discovered desktop for its files,
+as [files](files.md#the-file-navigator) specifies.
 
 ## Interfaces
 
@@ -17,6 +17,7 @@ is the plan's other steps: the control that asks for a code (P3), and the deck c
 | `src/deck/net/pairing.zig` | `Pairs`: the code shown (core's `pairing.Shown`), the session keys kept by the client's uid (`config.net.keys`, the oldest given up), and `Pairing`, what the screen draws |
 | `src/deck/net/tree.zig` | `Host`, the tree core's server machine serves, and `Server`, one connection's machine over it |
 | `src/deck/net/request.zig` | `Request` (`pair`, `cancel`) and its ring |
+| `src/deck/net/connection.zig` | The outgoing connection's state, server name, address and port, published by the disk thread; no session key is exposed |
 | `src/deck/net/mdns.zig` | mDNS messages: `A`, `PTR`, `SRV` and `TXT` records decoded from a datagram (compression followed back only, a loop or a forward pointer refused) and written into one, names compressed as another implementation compresses them. Std only, no I/O, capacities at compile time, vectors as data (`testdata/mdns.txt`, made by python-zeroconf through `tools/mdns_vectors.py`): written to zlktr-core's rules to move there unchanged |
 | `src/deck/net/discovery.zig` | `Discovery`: the deck's instance (`<name>-<uid>._zlktr._tcp.local`) and host (`deck-<uid>.local`), what is due to be sent, and the devices kept, from what is heard |
 | `src/deck/threads/Net.zig` | `deck-net`, the thread, and `Net.Shared` |
@@ -82,11 +83,29 @@ with it typed; `paired` is published with the client's uid; `device` reads as th
 record; a second connection resumes with the key alone; a key never given is refused. In
 the deck's 32-bit build on the emulator as well. And discovery: where there is no route to the mDNS group (the emulator's test machine), one is asked over the loopback with the loopback's address as its source, as `ip route add 224.0.0.0/4 dev lo src 127.0.0.1` does, and taken away after; the deck's announcement is heard on the group, its kind `deck`, its port 564 and its address the one multicast leaves from; a desktop's answer, written in the test, is published as a device with its uid, kind, name, port and address; a question for the service is answered. And a code asked and then ended through the ring is published `cancelled`, and core's opening with it typed then fails; the thread started three times in one binary binds 564 each time.
 
+## NETWORK
+
+[D122–D124](../../../takeover/decisions.md#the-9p-browser-2026-11-25) are the
+requirements. MENU opens the existing settings panel; NETWORK is its fifth tab,
+following INFO so existing tab numbers keep their meaning. It shows Ethernet link
+status and the local address, PAIR, the outgoing 9P connection state, server name,
+server address and port, and FILES. The endpoint comes from discovery; it is read
+only on this screen. Disconnected endpoint fields say "--".
+
+PAIR uses the same network request as SYSTEM's existing PAIR row. The displayed
+code and CANCEL keep their existing presentation; CANCEL goes to the network
+thread. When the deck has no identity and cannot serve, PAIR is inactive. Touches
+go to a whole brake overlay first, then the pairing dialog, then the menu beneath.
+
+FILES opens the [file navigator](files.md#the-file-navigator). The disk thread
+continues its existing rule of connecting to the first discovered desktop for
+which it holds a key. This screen does not choose among multiple paired desktops
+or add a manual endpoint editor.
+
 ## Gaps
 
 | Gap |
 |---|
-| Nothing asks for a code yet: the controls' binding waits for Colin's choice of control (the plan's PQ5) |
 | The emulator's machine has no identity record, so the program serves nothing there; the system test starts the thread with its own uid |
 | A connection held by a client that never sends holds its place until the client goes: no deadline |
 | The pairing's arithmetic on the unit's processor is unmeasured (core's M3); on the emulator the whole system test takes a few seconds |

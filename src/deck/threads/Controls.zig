@@ -28,6 +28,7 @@ const config = @import("../config.zig");
 const Thread = @import("../app/Thread.zig");
 const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
+const network = @import("../net/root.zig");
 const control_links = @import("../links/root.zig");
 const step = @import("../control/step.zig");
 const jog = @import("../control/jog.zig");
@@ -68,9 +69,16 @@ pub const Disk = struct {
     overviews: *[lane_count]rt.Published(waveform.Overview),
     /// Each lane's embedded picture as the loader found it: what a jog's artwork is.
     artworks: *[lane_count]rt.Published(loader.lane.Artwork),
+    browser: *rt.Published(loader.browser.View),
 
     /// The arena's lanes: a stem of a deck each.
     pub const lane_count = board.decks * config.deck.stems;
+};
+
+pub const Net = struct {
+    requests: *network.request.Ring,
+    wake: i32,
+    pairing: *rt.Published(network.pairing.Pairing),
 };
 
 /// What the thread says of itself, published at each tick.
@@ -86,10 +94,9 @@ pub const Said = struct {
     brakes: [board.decks]brakes.Brakes = @splat(.{}),
     /// Which each deck's VINYL SPEED ADJUST sets as this was published.
     knob: [board.decks]brakes.Knob = @splat(.brake),
-    /// The settings menu, null while it is closed. Nothing opens it until MENU is charted
-    /// and bound (the next sitting), when its rules come with MENU's row: the tab touched
-    /// and the browse encoder's scroll.
+    /// The settings menu and file navigator, null while closed.
     menu: ?targets.Menu = null,
+    browser: ?targets.Browser = null,
     /// What the jogs' displays show.
     jog_display: control_links.jog_display.Mode = .simple,
     /// Whether the touch screen's input device is open.
@@ -186,6 +193,7 @@ const JogDisplay = struct {
 shared: *Shared,
 decks: [board.decks]Deck,
 disk: Disk,
+net: ?Net = null,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.control.stack_bytes }),
 links: [board.links.count]Link = undefined,
 touch: TouchDevice = .{},
@@ -217,6 +225,7 @@ refused: u32 = 0,
 published_changed: u32 = 0,
 /// The generation of the disk thread's settings last given to the step.
 read_seen: ?u32 = null,
+browser_seen: ?u32 = null,
 
 /// Make the thread's value, in place. Nothing runs until `start`.
 pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk) void {
@@ -457,6 +466,18 @@ fn onTick(self: *Controls) void {
 /// Each deck's lane as the disk thread last published it, and the decks as their reports
 /// say, each fed to the step; then what is owed a deck or the outputs.
 pub fn look(self: *Controls) void {
+    const page = self.disk.browser;
+    if (self.browser_seen != page.generation()) {
+        var read_page: loader.browser.View = undefined;
+        if (page.read(&read_page)) |generation| {
+            self.browser_seen = generation;
+            self.feed(.{ .listing = &read_page });
+        }
+    }
+    if (self.net) |n| {
+        var p: network.pairing.Pairing = undefined;
+        if (n.pairing.read(&p) != null) self.feed(.{ .pairing = p });
+    }
     for (std.enums.values(board.Deck)) |deck| {
         var said: loader.lane.Said = undefined;
         // a state that cannot be read whole this time is no news until the next
@@ -583,6 +604,11 @@ fn apply(self: *Controls, effects: step.Effects) void {
     for (effects.slice()) |effect| switch (effect) {
         .deck => |to| self.send(to.deck, to.command),
         .disk => |request| self.ask(request),
+        .net => |request| if (self.net) |n| {
+            if (n.requests.push(&request)) {
+                os.sys.signal(n.wake);
+            } else self.refused +%= 1;
+        },
         .outputs => |up_or_down| self.outputs(up_or_down),
     };
 }
@@ -608,7 +634,10 @@ fn ask(self: *Controls, request: loader.Request) void {
     if (self.disk.requests.push(&request)) {
         self.asked +%= 1;
         os.sys.signal(self.disk.wake);
-    } else self.refused +%= 1;
+    } else {
+        self.refused +%= 1;
+        if (request == .browse) self.feed(.browse_refused);
+    }
 }
 
 /// The outputs asked of the power controller's link; owed when its node is not open or
@@ -626,6 +655,8 @@ fn publish(self: *Controls) void {
         .brakes = undefined,
         .knob = undefined,
         .touch = self.touch.fd != null,
+        .menu = self.state.menu,
+        .browser = self.state.browser,
         .jog_display = self.state.jog_display,
         .outputs = self.state.outputs,
         .sent = self.sent,

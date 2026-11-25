@@ -185,6 +185,14 @@ xzii-services, zlktr-core and xzii for answers that bear on this project.
 | D109 | 2026-11-22 | A supervisor started on a kernel with no io_uring sits on a diagnostic | option chosen: "Sit on diagnostic (Recommended)"; no words of his | AskUserQuestion, an xzii session | confirmed (option) | inventory.md:530 (stream H, "a start refused its ring") |
 | D113 | 2026-11-25 | The program brings the analogue outputs up as soon as its audio is running and silent, with no fixed wait | option chosen: "Program, when ready (Recommended)" ("The program unmutes through the driver as soon as its audio is running and silent, with no fixed wait") | AskUserQuestion, the coordinator | confirmed; settles C1; supersedes the 10 s wait (N12) | `config.zig` `outputs_after_ms` to go; deck/notes/deck-thread-plan.md:538 |
 
+## The 9P browser, 2026-11-25
+
+| | Date | Decision | Words or response | Reached us | Standing | Applied |
+|---|---|---|---|---|---|---|
+| D122 | 2026-11-25 | A NETWORK tab, connected 9P client settings, server files navigated by encoder or touch, and LOAD into the deck cache | "We should see see a network tab, and when connected, the 9p client connection settings. We should carry over the basics of this for the file navigator. If we can display the files on the server, move the highlighted track with the encoder or touch, load moves it into the deck's cache." | direct, ninep-browser session | confirmed | deck/spec/files.md, The file navigator; deck/spec/net.md, NETWORK |
+| D123 | 2026-11-25 | Use the settings UI on main | response selected: Use the settings UI already on main; no additional words | asynchronous question, ninep-browser session | confirmed | scene/menu.zig, scene/targets.zig |
+| D124 | 2026-11-25 | Use discovery and pairing for servers, without manual endpoint entry | response selected: Use discovered and paired servers; no additional words. The question proposed link status, pairing, connected server name/address/port and connection state, with its libraries and folders in FILES | asynchronous question, ninep-browser session | confirmed | deck/spec/net.md, NETWORK |
+
 ## Not his: defaults set by sessions or the coordinator
 
 Each choice below is in the docs or the code as if it were decided. No words of Colin's for it
@@ -240,6 +248,7 @@ works against one of his decisions, the last column says which.
 | N45 | The rates that load: 44,100, 48,000, 88,200 and 96,000 Hz | the sinc session | deck/notes/sinc-plan.md:243, :261 | D21 names no rates |
 | N46 | A hung deck program resets in about 15 s (the watchdog's period set short); 70.4 s is measured | the coordinator, proposed | inventory.md:508 (decision 15) | still asked |
 | N47 | A TEMPO slider is slower towards the top, as xzii assumed and never confirmed (KQ2) | the controls session | deck/notes/controls-plan.md:189 | |
+| N48 | The first file navigator: BROWSE opens or closes it, rotary push or OPEN enters the highlighted folder; touch selects, LOAD loads; UP, PREV, NEXT, REFRESH, CLOSE are visible. It starts at lib, sorts names by bytes, and scans pages of 32 with eight visible rows. MENU opens the last settings tab, INFO first, scroll reset | ninep-browser session, 2026-11-25; behavior stated to Colin while implementing D122, defaults rather than additional answers | deck/spec/files.md, The file navigator; config.browser; scene/targets.zig | beside D122 and N20 |
 
 ## Conflicts for Colin
 

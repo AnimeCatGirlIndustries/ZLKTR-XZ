@@ -7,10 +7,8 @@ unit's sockets, or another device. An act on a file is a value handed over (`Op`
 result taken later (`Done`); nothing here waits. This file specifies what is built, under
 `src/deck/files/`: the vocabulary (`op.zig`), the table of what is in flight
 (`Flights.zig`), and the ring side for files under a directory the caller gives
-(`Files.zig`). Nothing in the program calls it yet: what mounts a drive, the containers'
-headers, the reader, a lane's load and the disk thread are the steps after it
-([the plan](../notes/files-plan.md), steps T2 to T7). Another device's files, over 9P, are
-a second case beside the drive's and arrive with the session that reaches them (T9).
+(`Files.zig`). The disk thread uses it for drives, settings, the navigator and a lane's
+load. Another device's files, over 9P, are reached through the same interface.
 
 ## Interfaces
 
@@ -18,7 +16,7 @@ a second case beside the drive's and arrive with the session that reaches them (
 
 | Term | Is |
 |---|---|
-| Volume | where files are: an index into the volumes' table. A drive today |
+| Volume | where files are: an index into the volumes' table, including drives and the peer |
 | File | a file held open: an entry of the files' table and the count it was opened under. A file since closed, and its entry given to another, is known for one |
 | Path | names separated by `/`, from the volume's root. The empty path is the root itself |
 | Op | what is asked. Its memory (a path, the bytes written, the buffer read into) is the asker's and stays as it is from the op handed over to its result |
@@ -243,12 +241,13 @@ A name is the file's, kept to 64 bytes and cut at the end of a character. `lane.
 stem)` is which lane is a deck's stem: the deck's number times the stems a deck, and the
 stem; the one place the rule is written.
 
-`src/deck/disk/request.zig`. `Request`, at most 16 bytes, on a ring of eight the controls
+`src/deck/disk/request.zig`. `Request`, at most 32 bytes, on a ring of eight the controls
 thread alone pushes to, the thread's wake after it:
 
 | Request | Asks |
 |---|---|
-| `load { deck, request }` | a track loaded into the deck's lane; `request` is the asker's number and comes back in the lane's state. Until there is a browser the track is the first file in the drive's root directory, in the order of the names' bytes, that the loader takes; with a drive in each socket, USB 1's. A lane that holds a track lets it go first |
+| `load { deck, request, choice? }` | a track loaded into the deck's lane; `request` is the asker's number and comes back in the lane's state. A choice names the navigator's page generation and row; exactly that peer file is loaded. Without a choice, the existing first-loadable-file rule applies, USB 1 before USB 2 before the peer. A valid replacement lets the lane's old track go first |
+| `browse` | root, up, refresh, previous or next page, or enter the directory identified by page generation and row |
 | `unload { deck }` | the lane lets its track go |
 
 The disk thread loads nothing unasked.
@@ -274,13 +273,61 @@ The disk thread reads the devices the network thread found (`Disk.Shared.peers`,
 the key a pairing kept for it) and, with no peer, connects on its ring to the first
 desktop it holds a key for, its socket non-blocking, then attaches it, resuming with the
 key (`Disk.Shared.ours` is the deck's uid). Its state is published (`Disk.Shared.peer`:
-`none`, `reaching`, `present`, with the desktop's uid and name). One that could not be
+`none`, `reaching`, `present`, with the desktop's uid, name, address and port). One that could not be
 reached, or went, is tried again after `config.net.reconnect_ms`. At the stop it is let
 go with the drives.
 
+### The file navigator
+
+Built for [D122–D124](../../../takeover/decisions.md#the-9p-browser-2026-11-25).
+The interaction defaults are recorded as N48 there. The physical controls and
+their evidence are in [browser-controls](../notes/browser-controls.md).
+
+BROWSE opens or closes the navigator between the side columns, leaving the deck
+bands visible. NETWORK's FILES row also opens it. A touch selects a visible row;
+the rotary selector moves the highlight and scrolls it into view. Its push or
+OPEN enters a directory. LOAD 1 or LOAD 2 asks for the highlighted file in that
+deck's cache; a directory, an empty page, or a page still being read cannot load.
+MENU returns from files to settings. CLOSE returns to the screen beneath.
+
+The initial directory is the peer's `lib`: its libraries, their folders, and
+their files are listed as the server names them. UP stops at that directory.
+PREV and NEXT reach further pages, REFRESH reads the current directory again.
+No connection, reading, empty and failed listings are displayed explicitly.
+This navigator covers the peer; USB browsing is not built.
+
+`disk/browser.zig` reads directory messages through zero-byte EOF on the disk
+thread's existing `Files` and ring. A short nonzero message is not EOF. It keeps
+one bounded sorted page of `config.browser.entries` (32); a page boundary is a
+full filename, so another scan can find the next or previous page even if the
+server's entries are unsorted. The screen shows eight rows at a time, sharing
+their geometry with the controller. Display names may be shortened, but the
+chosen path retains the full name, within `config.browser.path_bytes` (4096).
+An overlong path fails visibly rather than silently choosing another entry.
+
+The disk thread publishes a `browser.View`. A navigation or connection change
+advances its generation. A load from a stale generation is refused without
+discarding the current cache. A valid choice is resolved to a full path on the
+disk thread and copied into the loader, together with the connection epoch. It
+cannot silently migrate to a reconnected server or fall back to another file.
+Both the navigator and loader keep any path or buffer borrowed by an in-flight
+operation unchanged until its completion, including after cancellation.
+
+The controls publish the highlight and scroll. Navigation pending on the disk
+ring blocks another action on the old page; a full ring releases that wait so
+the person can try again. The scene never highlights a row from a different
+generation than the controller saw. Pairing and brake overlays keep their
+existing drawing and touch priority above the navigator.
+
 ### The loader
 
-A lane's source is a socket's drive or the peer (`Loader.Source`): USB 1's drive if it is present, else USB 2's, else the peer's files when they may be read (Colin, 2026-11-23: LOAD takes a peer's first loadable file). A peer's file is found by listing through `files`: `lib/`, whose first directory by name is the library, then the library's `audio/`, whose first file after the one last tried, in the order of the names' bytes, is opened; one the loader does not take is passed over for the next, as on a drive. The peer going leaves its tracks `gone` and refuses a load under way `no_stick`, as a pulled drive does. A track is named by its file's last name.
+A lane's source is a socket's drive or the peer (`Loader.Source`). A navigator choice
+loads that peer file, even with a USB drive present; an unsupported file is refused
+without trying another. Outside the navigator the existing default remains: USB 1 if
+present, else USB 2, else the peer. That default finds the peer's first library under
+`lib/`, then its first loadable file under `audio/`, by the names' byte order, passing
+over files the loader does not take. The peer going leaves its tracks `gone` and refuses
+a load under way `no_stick`, as a pulled drive does. A track is named by its last filename.
 
 The picture embedded in the file (the jog display plan's JD6; Colin: embedded art only, passed through as is) is looked for as the file is read (`codec/picture.zig`): a FLAC's PICTURE block, an MP3's ID3v2 tag (`APIC`, v2.2's `PIC`), a WAV's `id3 ` or `ID3 ` chunk, an AIFF's `ID3 ` chunk, wherever among the chunks, a chunk after the audio waited for until its bytes arrive. A front cover is taken over any other, else the first; only a JPEG whose bytes fit `config.load.artwork_most` (32 KiB) whole. Its bytes are copied as they lie into the lane's slot, `Disk.Shared.artwork[lane]` (`lane.Artwork`: `of`, the load as `ready` names it; `len`, 0 for none; the bytes), published at the lane's ready and again when found later. Nothing here reads a JPEG: the jog display checks the form before it sends.
 
@@ -665,7 +712,7 @@ closed, and with it closed the mount point is unmounted.
 
 | Gap |
 |---|
-| A WAV, an AIFF, a FLAC or an MP3 loads, and only as the first file of a drive's root that the loader takes; no browser's choice, no points, no grid |
+| A WAV, an AIFF, a FLAC or an MP3 loads, including an exact choice from the peer navigator. USB still uses the first loadable root file; no USB browser, points or grid |
 | An MP3 without the encoder's Xing or Info tag is refused `incomplete`: its length is not known until it is decoded whole. An MP3 that is not silence is decoded on the emulator by no test; the reference encoder's is decoded on the host by `codec-encoded`, and on the unit by `measure load` alone (Limits and budgets) |
 | A FLAC is decoded on the emulator only as written by the test's own writer (verbatim frames); the reference encoder's output is decoded on the host by `codec-encoded`, and on the unit by `measure load` alone, by no test (Limits and budgets) |
 | A track is made whole from its start, whatever the playhead: a jump far into a track still loading plays silence until the pages there are made. A track longer than its lane's share (about 17 minutes) is refused (Colin, 2026-11-23: "Whole track in cache for now"; streaming the arena is decided later from the unit's measurements) |

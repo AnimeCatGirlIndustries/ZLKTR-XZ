@@ -40,6 +40,12 @@ pub const Control = union(enum) {
     tempo_reset: board.Deck,
     /// A deck's VINYL SPEED ADJUST knob: 10 bits, 0 at one stop.
     vinyl_speed: board.Deck,
+    /// The browse encoder's push, 1 while down.
+    browse_push,
+    /// The MENU key.
+    menu,
+    /// The key labelled BROWSE, distinct from the rotary selector.
+    browse_open,
 };
 
 pub const Field = union(enum) {
@@ -85,7 +91,9 @@ pub const map = [_]Row{
     .{ .link = .power, .offset = 14, .field = .word, .reads = .{ .control = .{ .tempo = .right } } },
     // DECK QUANTIZE button, 1 while pressed: validated
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x80 }, .reads = .charted },
-    // Browse rotation: candidate
+    // Browse rotation: candidate, with sign confirmed in the marked 2026-11-23 capture:
+    // five clockwise clicks increase the counter by five, anticlockwise returns it.
+    // docs/components/deck/notes/browser-controls.md records the evidence.
     .{ .link = .mixer, .offset = 20, .field = .word, .reads = .{ .control = .browse } },
     // CH1 volume fader off its bottom stop, 0 at the bottom and 1 above it: validated
     .{ .link = .mixer, .offset = 24, .field = .byte, .reads = .charted },
@@ -96,6 +104,13 @@ pub const map = [_]Row{
     // times alone, and again in another order; nothing else of any link changed with them
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .load = .left } } },
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .load = .right } } },
+    // Rotary selector push: candidate, three presses in the marked 2026-11-23 capture.
+    // Bit 7 of this byte also changes transiently; only bit 0 follows the held key.
+    .{ .link = .mixer, .offset = 19, .field = .{ .bits = 0x01 }, .reads = .{ .control = .browse_push } },
+    // MENU and BROWSE: candidates, three isolated presses each on 2026-11-25.
+    // The complete five-link capture and its scope are in browser-controls.md.
+    .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x08 }, .reads = .{ .control = .menu } },
+    .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x01 }, .reads = .{ .control = .browse_open } },
     // Each deck's PLAY, on its own jog's link: validated, at the same sitting, the same way
     .{ .link = .jog_l, .offset = 4, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .play = .left } } },
     .{ .link = .jog_r, .offset = 4, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .play = .right } } },
@@ -364,7 +379,7 @@ test "the browse encoder is told; a byte the map knows and binds to nothing is n
     var f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 24, 1 } });
     // the link's first reply: each of its controls as it stands, the two LOAD keys up
     const levels = d.feed(.mixer, .{ .t_ns = 0, .seq = 0, .bytes = &f }, &out);
-    try testing.expectEqual(@as(usize, 3), levels.len);
+    try testing.expectEqual(@as(usize, 6), levels.len);
     try testing.expectEqual(Change{ .control = .browse, .value = 0x8000, .t_ns = 0, .level = true }, levels[0]);
     try testing.expectEqual(Change{ .control = .{ .load = .left }, .value = 0, .t_ns = 0, .level = true }, levels[1]);
     try testing.expectEqual(Change{ .control = .{ .load = .right }, .value = 0, .t_ns = 0, .level = true }, levels[2]);

@@ -18,6 +18,7 @@ pub const screen = @import("screen.zig");
 pub const decks = @import("decks.zig");
 pub const overlay = @import("overlay.zig");
 pub const menu = @import("menu.zig");
+pub const browser = @import("browser.zig");
 pub const pairing = @import("pairing.zig");
 pub const targets = @import("targets.zig");
 
@@ -28,6 +29,7 @@ test {
     _ = decks;
     _ = overlay;
     _ = menu;
+    _ = browser;
     _ = pairing;
     _ = targets;
 }
