@@ -220,13 +220,15 @@ fn conversion(pages: u32) void {
     var clipped: u64 = 0;
     for (0..pages) |index| {
         const track_page: u32 = @intCast(10 + index % 1000);
-        const named = deck.disk.convert.needs(Cache, track_page, file_rate, file_frames);
+        // the page as the loader makes it: its plan, then each of its blocks
         const before = os.sys.monotonicNs();
-        const made = deck.disk.convert.make(Cache, &made_page, file[0..named.count], track_page, file_rate, file_frames);
+        const named = deck.disk.convert.needs(Cache, track_page, file_rate, file_frames);
+        for (0..deck.disk.convert.blocksOf(Cache, file_rate)) |b| {
+            clipped += deck.disk.convert.make(Cache, &made_page, file[0..named.count], named, track_page, @intCast(b), file_rate, file_frames).clipped;
+        }
         const taken = os.sys.monotonicNs() - before;
         sum += taken;
         worst = @max(worst, taken);
-        clipped += made.clipped;
     }
     std.mem.doNotOptimizeAway(made_page);
     const mean = sum / pages;
