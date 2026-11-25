@@ -9,6 +9,7 @@ const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
+const jog_far = @import("jog_far.zig");
 
 const testing = std.testing;
 const links = board.links;
@@ -340,15 +341,12 @@ test "the left jog touched and turned at its far end is held on its deck's ring;
     try testing.expectEqual(@as(u32, 0), (try running.said()).dropped);
 }
 
-/// A jog's reply that moves nothing the step reads: its period at `period`, which the
-/// decoder keeps and tells nobody. Each is a transfer of the jog's link, which carries the
-/// frame last written to the jog: the far end of a gated link exchanges only when it has
-/// something to send.
+/// A jog's reply that moves only its period, which no rule reads: each is a transfer of the
+/// jog's link, which carries the frame last written to the jog; the far end of a gated link
+/// exchanges only when it has something to send.
 fn periodReply(comptime id: links.Id, period: u16) [links.of(id).read]u8 {
-    var frame: [links.of(id).read]u8 = @splat(0);
-    std.mem.writeInt(u16, frame[10..12], period, .big);
-    links.stamp(&frame);
-    return frame;
+    const p: jog_far.Platter = .{ .period = period };
+    return p.bytes();
 }
 
 test "each jog is written its deck's display: the left, holding a track, the records of a load and then its status; the right, empty, the status of no track" {
