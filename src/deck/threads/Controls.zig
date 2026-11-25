@@ -1,7 +1,8 @@
-//! The controls thread (`deck-controls`): the one thread that reads the control surface's
-//! links and sends each deck its commands. It waits in its own ring and nowhere else. On
-//! that ring: each link's node, readable when a record waits; the touch screen's input
-//! device; a tick; and its own wake.
+//! The controls thread (`deck-controls`): the thread that reads the control surface's
+//! links but the jogs, and sends each deck its events and levels. It waits in its own ring
+//! and nowhere else. On that ring: each link's node it reads, readable when a record waits;
+//! each jog's, writable for its display; the touch screen's input device; a tick; and its
+//! own wake.
 //!
 //! What decides is `control/step.zig`, one pure function; this file feeds it each input and
 //! carries out each effect. A link's reply goes to the control map's decoder, each change
@@ -12,11 +13,13 @@
 //! reads each deck's lane as the disk thread published it and the decks' reports, for the
 //! step's sake, and opens again a link whose node went.
 //!
-//! It owns all five links, as xzii's program did: each is opened once, with its idle frame
-//! written at the open, and a link's node takes one reader. It writes each jog its
-//! display's frames too (`links/jog_display.zig`): a view of each deck made from its report
-//! at the start and on each tick, and a frame written each time the jog's node says the
-//! last has gone out, to a count a tick, never waiting.
+//! It opens all five links, each once, with its idle frame written at the open: the power
+//! controller's, the panel's and the mixer's to read and write, and each jog's write-only.
+//! A jog is read by its deck, the node's one reader, which the driver allows beside a
+//! writer (spec/controls.md, "The node's two opens"). This thread writes each jog its
+//! display's frames (`links/jog_display.zig`): a view of each deck made from its report at
+//! the start and on each tick, and a frame written each time the jog's node says the last
+//! has gone out, to a count a tick, never waiting.
 //!
 //! Not a thread with a deadline: it runs in the default class beside the disk thread. A
 //! press reaches a deck within a block of the deck's own, once this thread has run.
@@ -204,7 +207,7 @@ read_seen: ?u32 = null,
 /// Make the thread's value, in place. Nothing runs until `start`.
 pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk) void {
     self.* = .{ .shared = shared, .decks = decks, .disk = of_disk };
-    for (&self.links, board.links.table) |*link, of| link.* = .init(of.id, .read_write);
+    for (&self.links, board.links.table) |*link, of| link.* = .init(of.id, useOf(of.id));
 }
 
 pub fn start(self: *Controls) std.Thread.SpawnError!void {
@@ -260,7 +263,7 @@ fn run(self: *Controls, thread: *Thread) !void {
         }
 
         for (&self.links, 0..) |*link, i| {
-            if (armed.poll[i]) continue;
+            if (armed.poll[i] or !link.use.reads()) continue;
             const node = link.node orelse continue;
             _ = try io.poll_add(i, node, linux.POLL.IN);
             armed.poll[i] = true;
@@ -501,6 +504,16 @@ fn takeArt(self: *Controls, jog_of: *JogDisplay, deck: board.Deck) void {
     jog_of.art_taken +%= 1;
 }
 
+/// What this thread does with each link: it reads and writes the power controller's, the
+/// panel's and the mixer's; a jog's it only writes, the display's frames, since the jog is
+/// read by its deck (spec/controls.md, "The node's two opens").
+fn useOf(id: board.links.Id) Link.Use {
+    return switch (id) {
+        .power, .panel, .mixer => .read_write,
+        .jog_l, .jog_r => .write,
+    };
+}
+
 fn deckOfJog(id: board.links.Id) board.Deck {
     return switch (id) {
         .jog_l => .left,
@@ -540,7 +553,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
         .failed => |e| {
             jog_of.pending = record;
             jog_of.budget = 0;
-            if (!jog_of.fault_said) log.warn("{s}: its display's frame was not written ({t}): tried again at the next tick", .{ board.links.of(link.reader.link).node, e });
+            if (!jog_of.fault_said) log.warn("{s}: its display's frame was not written ({t}): tried again at the next tick, the node opened again if it went", .{ board.links.of(link.reader.link).node, e });
             jog_of.fault_said = true;
         },
     }

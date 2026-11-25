@@ -124,6 +124,8 @@ test "a node has one reader: a second open is refused until the first is closed"
 }
 
 test "a jog's node is read by one opener and written by another at once: a write-only open is no reader, a second reader is refused" {
+    // a first open since the driver bound: nothing an earlier case wrote waits on the node
+    try far.rebound(.jog_l);
     // the deck's open: its jog, for reading, the node's one reader
     var reads = Link.init(.jog_l, .read);
     try testing.expect(reads.open());
