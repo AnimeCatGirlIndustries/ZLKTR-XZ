@@ -2,7 +2,8 @@
 
 This is the next physical verification sequence for `ninep-browser`, implementation
 `383b829`. It has not run. The desktop owner is coordinating Colin's availability
-and one server restart when the unit displays a fresh pairing code. Preparation
+and one server restart, with its command waiting at the code prompt before the
+unit requests a fresh pairing code. Preparation
 here is read-only on the unit; no executable was uploaded or program signalled.
 The [browser hand-over](ninep-browser-handover.md) and
 [multicast hand-over](multicast-handover.md) hold the implementation and existing
@@ -20,8 +21,13 @@ corrected capture completed using shell builtins for the same reading.
 
 The desktop owner reports the old main-tree server still running without
 advertisement or startup pairing. The intended executable is the versioned one
-in the multicast hand-over. Its native LAN permission needs a successful check;
-the earlier denial is not resolved by the restart report alone. Leave server
+in the multicast hand-over. A new native probe still reported
+`localNetworkDenied` in the desktop agent's terminal context; this session read
+`<vault>/runs/zlktr-desktop/20261125-native-recheck/194947-policy/result.json`.
+The owner reports the existing server belongs to a different terminal context
+and has prepared a check there. Native LAN access needs a successful check in
+the actual launch context; an agent-context denial alone does not establish
+that result. Leave server
 replacement with its owner. Actual advertisement and reciprocal connection are
 observed after the coordinated startup below, avoiding a second server restart
 that would lose its in-memory key.
@@ -62,9 +68,28 @@ Once the operator and desktop owner are ready for the trial:
    A printed cleanup message alone is not restoration evidence. The unit lacks
    `rmdir`; use only confirmed tools and delete only the trial's owned files.
 
-The prior `.tmp/unit-screen-check.sh` is historical, not ready to run unchanged:
-its cleanup announcement did not verify the installed process. The next trial
-wrapper must implement the checks above before activation.
+The replacement wrapper is prepared locally at `.tmp/ram-trial/trial.sh`; it has
+not been uploaded or run on the unit. Its two arguments are the expected binary
+hash and duration, limited to 900 seconds. It expects a fresh, owned
+`/tmp/ninep-browser-383b829` directory containing `deck` and an `owner` file with
+`ninep-browser-383b829`. Launch it with `nohup`, stdin closed and output directed
+to a log outside that directory, under a 20-minute unit lease. A local uptime
+deadline ends the trial even without SSH; the directory's `stop` file ends it
+early. The wrapper verifies the original process and installed-file hashes,
+refuses existing path/hold/argument overrides, removes its own override before
+stopping the trial, verifies restoration, then removes its owned directory. A
+forced kill or failed verification is a failure, not a successful cleanup.
+The prior `.tmp/unit-screen-check.sh` is historical and must not be used.
+
+The replacement's shell syntax and 10/10 isolated Linux checks passed, runner
+exit 0. Those checks use a fake supervisor and real processes, `/proc` paths,
+hashes and signals in a disposable container with no network and an input-only
+workspace mount. They cover requested stop, deadline, detached HUP, TERM, an
+unexpected trial exit, refused startup, forced termination, bad candidate hash,
+existing override and failed restoration verification. They do not run the real
+deck/supervisor or establish unit behavior. Evidence is the sitting's
+`ram-wrapper-checks.log` and `.json`; the checked wrapper SHA-256 is
+`b682d8491821e9d6c6a6d5c673e517a9112f1c67f9c48025e14765c1c98c7dc0`.
 
 ## Operator sequence and pass evidence
 
@@ -72,7 +97,7 @@ wrapper must implement the checks above before activation.
 |---|---|---|
 | 1. Controls and offline view | MENU, touch NETWORK, then BROWSE and MENU again. | Existing settings open; NETWORK is the fifth tab. Link/local-address fields match privately. Without an outgoing peer the browser explicitly reports no connection. BROWSE toggles files and MENU returns to settings. |
 | 2. Pair cancellation | NETWORK > PAIR, then touch CANCEL. | Code dialog appears, cancellation is acknowledged and the dialog leaves. Do this before starting desktop pairing. |
-| 3. One-code reciprocal pairing | Prepare the desktop command and private endpoint first. Ask PAIR again; the desktop owner starts the pinned server with advertisement and this code within its 60-second lifetime. | Deck acknowledges pairing, desktop emits the complete PTR/SRV/TXT/A bundle, and outgoing 9P becomes present without another code. Name/address/port match the intended server privately. Keep both processes running afterward. |
+| 3. One-code reciprocal pairing | The desktop owner coordinates its pinned launcher and private endpoint, stopping at the code prompt before serving. Then ask PAIR again and enter that code once within its 60-second lifetime. | Deck acknowledges pairing, desktop emits the complete PTR/SRV/TXT/A bundle, and outgoing 9P becomes present without another code. Name/address/port match the intended server privately. Keep both processes running afterward. |
 | 4. Directories and selection | FILES or BROWSE; enter library/audio with rotary push and OPEN. Turn five detents each way, then touch another row. Exercise UP, REFRESH and CLOSE. | Correct row moves once per detent, scroll follows beyond eight visible rows, touch selects the touched row, folder entry is correct, and UP stops at `lib`. Closing files does not cancel a load. |
 | 5. Pagination | In the 71-file directory, NEXT twice and PREV twice. | All three sorted pages can be reached without repeats or missing boundary entries; no stale highlight survives a page change. Compare the listing privately with the desktop inventory. |
 | 6. Exact-file cache and audio | Select A, LOAD 1, then move the highlight to B without pressing LOAD. After A completes, LOAD 2 for B. Play each through its end. | Left contains A and right contains B: displayed names/durations, loader file records and heard audio agree. Highlight movement does not redirect an in-flight load. Record `whole track resident` for each lane; `ready` alone means only the first pages exist. |
