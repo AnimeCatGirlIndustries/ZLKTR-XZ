@@ -161,7 +161,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // / 255 = 30
     const now = os.sys.monotonicNs();
     var said: Controls.Said = .{};
-    said.brakes[0] = .{ .vinyl = .{ .brake_ms = 700, .start_ms = 700 }, .locked = true, .overlay = .{ .shown_ns = now -| std.time.ns_per_s, .adjusted_ns = now + 30 * std.time.ns_per_s } };
+    said.settings[0] = .{ .brake_ms = 700, .start_ms = 700, .locked = true, .overlay = .{ .shown_ns = now -| std.time.ns_per_s, .adjusted_ns = now + 30 * std.time.ns_per_s } };
     controls.publish(&said);
     try awaitFrames(frames(), 3);
     far.picture();
@@ -177,7 +177,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // the overlay's times as they start, never adjusted: the panel is gone whatever the
     // machine's clock (this case may run seconds after its boot), the lane's ground under it
     // again; the block stays, dark while locked
-    said.brakes[0].overlay = .{};
+    said.settings[0].overlay = .{};
     controls.publish(&said);
     try awaitFrames(frames(), 3);
     far.picture();

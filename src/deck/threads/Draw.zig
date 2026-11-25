@@ -259,7 +259,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     // each deck's overlay and the settings menu, as the controls thread last said them
     var controls: Controls.Said = undefined;
     if (self.controls.read(&controls) != null) {
-        for (&self.overlays, controls.brakes, controls.knob) |*o, b, knob| o.* = .{ .brakes = b, .knob = knob };
+        for (&self.overlays, controls.settings, controls.knob) |*o, s, knob| o.* = .{ .settings = s, .knob = knob };
         self.menu = controls.menu;
         self.jog_display = controls.jog_display;
     } else if (self.controls.generation() != 0) self.missed +%= 1;

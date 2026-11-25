@@ -41,7 +41,7 @@ const Codec = core.config_file.Codec(Table);
 /// The file's name in a drive's root.
 pub const file_name = core.config_file.name;
 
-/// What the controller holds of the settings: each deck's three, and the jogs' display, one
+/// What the controller holds of the settings: each deck's four, and the jogs' display, one
 /// for the machine. Plain, no rules: the controller's step makes them.
 pub const Preferences = struct {
     deck: [board.decks]Deck = @splat(.{}),
@@ -51,6 +51,8 @@ pub const Preferences = struct {
     pub const Deck = struct {
         brake_ms: u16 = 0,
         start_ms: u16 = 0,
+        /// The lift ramp (D117, D118; spec/controls.md, "What is kept in deck.conf").
+        lift_ms: u16 = config.control.lift_default_ms,
         locked: bool = false,
     };
 
@@ -60,6 +62,7 @@ pub const Preferences = struct {
         for (self.deck, 0..) |d, i| {
             out.set(row.brake_ms, i, d.brake_ms);
             out.set(row.start_ms, i, d.start_ms);
+            out.set(row.lift_ms, i, d.lift_ms);
             out.set(row.locked, i, @intFromBool(d.locked));
         }
         out.set(row.jog_display, null, switch (self.jog_display) {
@@ -76,6 +79,7 @@ pub const Preferences = struct {
         for (&out.deck, 0..) |*d, i| d.* = .{
             .brake_ms = @intCast(from.v[row.brake_ms][i]),
             .start_ms = @intCast(from.v[row.start_ms][i]),
+            .lift_ms = @intCast(from.v[row.lift_ms][i]),
             .locked = from.v[row.locked][i] != 0,
         };
         // the table's option by its index, as core stores it; the table takes no other value
@@ -92,6 +96,7 @@ pub const Preferences = struct {
 const row = struct {
     const brake_ms = Table.find("vinyl.brake_ms").?;
     const start_ms = Table.find("vinyl.start_ms").?;
+    const lift_ms = Table.find("vinyl.lift_ms").?;
     const locked = Table.find("vinyl.locked").?;
     const jog_display = Table.find("jog.display").?;
 };
@@ -99,11 +104,11 @@ const row = struct {
 comptime {
     // a field's defaults are the table's, and a value of the table fits the field
     const d: Preferences.Deck = .{};
-    for ([_]struct { usize, u32 }{ .{ row.brake_ms, d.brake_ms }, .{ row.start_ms, d.start_ms }, .{ row.locked, @intFromBool(d.locked) } }) |pair| {
+    for ([_]struct { usize, u32 }{ .{ row.brake_ms, d.brake_ms }, .{ row.start_ms, d.start_ms }, .{ row.lift_ms, d.lift_ms }, .{ row.locked, @intFromBool(d.locked) } }) |pair| {
         std.debug.assert(Table.rows[pair[0]].default == pair[1]);
         std.debug.assert(Table.rows[pair[0]].scope == .deck);
     }
-    for ([_]usize{ row.brake_ms, row.start_ms }) |r| std.debug.assert(Table.rows[r].kind.integer.max <= std.math.maxInt(u16));
+    for ([_]usize{ row.brake_ms, row.start_ms, row.lift_ms }) |r| std.debug.assert(Table.rows[r].kind.integer.max <= std.math.maxInt(u16));
     std.debug.assert(Table.rows[row.locked].kind == .boolean);
     // the jogs' display: one for the machine, its options the mode's, in its order, its default
     // the field's
@@ -403,6 +408,20 @@ test "the held settings as deck.conf's lines: what is not the default, a deck's 
     // the defaults write nothing
     const plain = (Preferences{}).values();
     try testing.expectEqualStrings("", Codec.write(&plain, &defaults, &out).?);
+}
+
+test "a deck's lift ramp is a line of its own, its default writing nothing; and back" {
+    var p: Preferences = .{};
+    p.deck[0].lift_ms = 250;
+    const values = p.values();
+    const defaults: Table.Values = .defaults();
+    var out: [256]u8 = undefined;
+    const text = Codec.write(&values, &defaults, &out).?;
+    try testing.expectEqualStrings("deck1.vinyl.lift_ms = 250\n", text);
+    var back: Table.Values = undefined;
+    try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse(text, .drive, &defaults, &back));
+    try testing.expectEqual(p, Preferences.of(&back));
+    try testing.expectEqual(@as(u16, config.control.lift_default_ms), Preferences.of(&back).deck[1].lift_ms);
 }
 
 test "the start's value writes nothing; a change is written whole to USB 1 the wait after it, and nothing more until the next" {
