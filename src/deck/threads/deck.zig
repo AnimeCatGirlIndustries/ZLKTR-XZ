@@ -61,6 +61,9 @@ pub const Shared = struct {
     report: rt.Published(engine.Report) = .{},
     /// What the deck counts: published when one has moved.
     counts: rt.Published(engine.report.Counts) = .{},
+    /// The controls' levels for this deck: written by the controls thread, read by the
+    /// deck's once a turn (spec/deck.md, "The surface").
+    surface: rt.Published(engine.command.Surface) = .{},
 };
 
 /// What is queued on the thread's ring at once: its one wait.

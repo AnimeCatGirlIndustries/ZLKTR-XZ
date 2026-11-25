@@ -58,10 +58,45 @@ pub const Load = struct {
     frames: u32,
 };
 
+/// TEMPO RESET pressed (spec/deck.md, "What a deck is sent"; the deck's rule is D51):
+/// whether SHIFT was down when it was pressed, not cooling (D53).
+pub const TempoReset = struct {
+    shift: bool,
+};
+
+/// What the controls thread publishes a deck, levels the deck reads once a turn, one attempt
+/// (spec/deck.md, "The surface"): the latest is the truth, so none is owed again when one is
+/// missed. Written by the controls thread alone.
+pub const Surface = struct {
+    /// SHIFT held: the jog scrubs only while it is, with no cool-down (D120). No jog mode is
+    /// sent while CDJ is paused (D111).
+    shift: bool = false,
+    /// The brake's and the start's times, and the lift ramp, the let-go's own ramp back to
+    /// the tempo on a playing deck: each a speed of one in that time (D41, D117, D118).
+    brake_ms: u16 = 0,
+    start_ms: u16 = 0,
+    lift_ms: u16 = config.control.lift_default_ms,
+    /// The tempo the TEMPO slider asks where it stands; null before it is read.
+    slider: ?Slider = null,
+};
+
+/// The TEMPO slider's reading as the tempo it asks.
+pub const Slider = struct {
+    /// Parts a million of the track's own speed.
+    ppm: i32,
+    /// Its readings counted, so that the deck sees a reading as new.
+    readings: u32,
+};
+
+/// The ring's events. REBUILD (spec/controls.md, "What is removed"): the ring carries `load`,
+/// `unload` and `tempo_reset` alone. The cases after them leave as their sender (the
+/// controls' step) and their receiver (the deck's `next`) are rewritten, each with the
+/// change that takes its last use away.
 pub const Command = union(enum) {
     load: Load,
     /// The deck holds nothing from here.
     unload,
+    tempo_reset: TempoReset,
     press: Button,
     /// The deck's speed against the track's own, in parts a million: 0 is as recorded. A
     /// level, not a change: the last one sent is the deck's tempo, loaded or not.

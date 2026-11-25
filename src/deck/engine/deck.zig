@@ -236,6 +236,8 @@ pub fn next(deck: Deck, sent: Command) Next {
             }
             return .{ .deck = to };
         },
+        // REBUILD: D51 comes with the deck's rewrite; nothing sends it until then
+        .tempo_reset => return .{ .deck = to },
         .vinyl => |vinyl| {
             to.vinyl = vinyl;
             return .{ .deck = to };

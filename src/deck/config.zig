@@ -228,6 +228,11 @@ pub const deck = struct {
 
 /// The control surface as the controller reads it (src/deck/control/).
 pub const control = struct {
+    /// The lift ramp until a hand sets one: a speed of one regained in a tenth of a second,
+    /// lifting the hand off a playing deck (D118). A choice, set by ear at the sitting, until
+    /// Colin sets his own (D112: "set once to preference"; spec/controls.md, the numbers).
+    pub const lift_default_ms = 100;
+
     /// One TEMPO slider's readings: at its bottom stop, at rest in its centre, at its top
     /// stop. A slider's reading is larger towards the top (src/deck/links/control_map.zig).
     pub const Slider = struct { bottom: u16, centre: u16, top: u16 };

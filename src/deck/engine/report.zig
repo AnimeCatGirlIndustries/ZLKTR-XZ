@@ -11,6 +11,7 @@ const timing = @import("../timing/report.zig");
 const Loaded = @import("../arena/arena.zig").Loaded;
 const block = @import("block.zig");
 const deck = @import("deck.zig");
+const platter = @import("platter.zig");
 
 const Position = sinc.position.Position;
 const Step = sinc.position.Step;
@@ -61,9 +62,17 @@ pub const Report = struct {
     of: ?Loaded,
     /// The track's length, in the arena's frames; 0 when the deck is empty.
     frames: u32,
-    /// The tempo the deck was last sent, in parts a million, whatever the transport makes
-    /// of the step.
+    /// The deck's tempo, in parts a million, whatever the transport makes of the step.
     tempo: i32,
+    /// The tempo is locked: the slider moves nothing (D50, D51).
+    tempo_locked: bool = false,
+    /// The slider has caught the tempo since a reset or an unlock left it elsewhere (D53).
+    slider_caught: bool = true,
+    /// The jog's top touched, as its latest reply had it: the controls read it to set the
+    /// lift ramp with the knob (D117).
+    touch: bool = false,
+    /// The platter's state, by its tag (spec/controls.md, "The states").
+    platter: platter.Tag = .free,
     transport: deck.Transport,
     /// A bit a stem: it missed frames in the last block.
     starved: u8,
@@ -101,6 +110,8 @@ pub fn of(d: *const deck.Deck, last: Last, device: Device) Report {
         .of = if (loaded) |playing| playing.stems[0].of else null,
         .frames = if (loaded) |playing| playing.frames else 0,
         .tempo = d.tempo,
+        // REBUILD: the deck's lock, catch-up, touch and platter are the rewritten deck's;
+        // until it lands they are their defaults: a deck with no lock and nothing on its platter
         .transport = if (loaded) |playing| playing.transport else .stopped,
         .starved = last.starved,
         .phase = device.phase,
