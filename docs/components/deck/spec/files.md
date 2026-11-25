@@ -311,9 +311,12 @@ the lane's pages are reserved in the arena. Until then nothing of the lane has c
 what it says.
 
 The file is read front to back in reads of `config.load.read_bytes`, one in flight, into
-the window after the bytes it holds. When the next read would not fit, the bytes from the
-next page's first source frame on are moved to the window's start; before the header is
-known nothing is moved. Pages are made in order from the track's start, each as soon as the
+the window after the bytes it holds, as much as there is room for. When a read would not fit,
+the bytes still to be used (from the next page's first source frame, or a compressed file's
+next frame) are moved to the window's start once they are `config.load.window_move_most` or
+fewer: until then the pages use what is held and the reads fill the room there is. So a byte
+is moved once at most and a move is short, and what is read ahead stays between that and the
+whole window. Before the header is known nothing is moved. Pages are made in order from the track's start, each as soon as the
 bytes it needs have arrived, and the thread turns again at once while there is work it could
 do (it does not wait on its tick). A turn's work, the pages and a moved window's rows, has
 `config.load.turn_budget_us`, looked at between a page's blocks of 128 frames, between the
@@ -372,7 +375,8 @@ What the log says of a load, for reading a drive's speed where the program runs:
 taken, with its frames, rate, depth and pages; `ready` with the milliseconds since the
 request and the file's bytes read by then; the whole track resident with the milliseconds,
 the bytes and their rate in kB/s; with it, where the disk thread's time went (decoding, with
-the longest one frame took; making the pages; the waveforms; moving the window) and its
+the longest one frame took; making the pages; the waveforms; moving the load window, with how
+many times and the bytes moved) and its
 longest turn while the track loaded; samples held to full scale, when any were; a read that
 failed, with why and which try.
 

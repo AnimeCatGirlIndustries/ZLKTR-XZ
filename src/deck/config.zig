@@ -518,6 +518,17 @@ pub const load = struct {
     /// 2026-11-23: docs/components/deck/notes/files-plan.md, The numbers).
     pub const read_bytes = 256 * 1024;
 
+    /// A choice: the most bytes still to be used that the window moves to its start to make
+    /// room for reads. It moves only once what is left to use is this little, so a byte is
+    /// moved once at most and a move is short, while what is read ahead stays between this
+    /// and the whole window. More than the most a page or a frame needs whole (a 96,000 Hz
+    /// 24-bit page's frames are 53 KiB), so a page that waits for bytes never holds the move
+    /// up; and less than the window by a read. Before, the window moved whenever a read did not
+    /// fit: a file made slower than it is read kept the window full and moved about 4 MB for
+    /// each page's 50 KB, 52 s of a 240 s 96,000 Hz track's 89 s load (measured on the unit,
+    /// 2026-11-24, main 13a48c3).
+    pub const window_move_most = 2 * read_bytes;
+
     /// A choice: how long a turn of the disk thread may spend making pages and the rows a
     /// moved window gained before it looks at its ring again. It is looked at between a
     /// page's blocks of 128 frames, its decoded frames and the rows' pages, so a turn runs

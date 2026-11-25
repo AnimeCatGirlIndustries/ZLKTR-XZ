@@ -200,8 +200,11 @@ const Spent = struct {
     convert_ns: u64 = 0,
     /// Its pages read back and taken into the overview and the rows.
     waveform_ns: u64 = 0,
-    /// The window's bytes moved to its start.
+    /// The load window's bytes still to be used moved to its start: the time, how many
+    /// times, and the bytes moved.
     window_ns: u64 = 0,
+    window_moves: u32 = 0,
+    window_moved: u64 = 0,
     /// The longest turn of the loader's work while it loaded: what a turn's budget comes to.
     turn_most_ns: u64 = 0,
 };
@@ -918,7 +921,7 @@ fn makePages(self: *Loader, until: u64) void {
             const ms = @max((now - lane.asked_ns) / std.time.ns_per_ms, 1);
             log.info("lane {d}: the whole track resident {d} ms after it was asked: {d} bytes read, {d} kB/s", .{ l, ms, load.arrived, load.arrived / ms });
             const spent = load.spent;
-            log.info("lane {d}: on the disk thread: decoding {d} ms (its longest frame {d} us), making the pages {d} ms, the waveforms {d} ms, moving the window {d} ms; its longest turn {d} us", .{ l, spent.decode_ns / std.time.ns_per_ms, spent.frame_most_ns / std.time.ns_per_us, spent.convert_ns / std.time.ns_per_ms, spent.waveform_ns / std.time.ns_per_ms, spent.window_ns / std.time.ns_per_ms, spent.turn_most_ns / std.time.ns_per_us });
+            log.info("lane {d}: on the disk thread: decoding {d} ms (its longest frame {d} us), making the pages {d} ms, the waveforms {d} ms, moving the load window {d} ms ({d} times, {d} kB); its longest turn {d} us", .{ l, spent.decode_ns / std.time.ns_per_ms, spent.frame_most_ns / std.time.ns_per_us, spent.convert_ns / std.time.ns_per_ms, spent.waveform_ns / std.time.ns_per_ms, spent.window_ns / std.time.ns_per_ms, spent.window_moves, spent.window_moved / 1000, spent.turn_most_ns / std.time.ns_per_us });
             if (load.clipped != 0) log.info("lane {d}: {d} samples held to full scale", .{ l, load.clipped });
             return self.endLoad();
         }
@@ -1046,6 +1049,14 @@ fn advance(self: *Loader, until: u64) !void {
 /// bytes from the next page's first are moved to the window's start when a read would not
 /// fit after them. Before the header is known nothing is let go.
 fn room(self: *Loader, load: *Load) usize {
+    comptime {
+        // a move leaves room for a whole read
+        std.debug.assert(config.load.window_move_most + config.load.read_bytes <= config.load.window_bytes);
+        // a page's frames, or a FLAC frame of the largest block at 24 bits, waiting for its
+        // last bytes is less than a move takes, so it never holds a move up
+        std.debug.assert(source_most * codec.pcm.Depth.s24.frameBytes() <= config.load.window_move_most);
+        std.debug.assert(codec.flac.max_block * codec.pcm.Depth.s24.frameBytes() + 1024 <= config.load.window_move_most);
+    }
     const free = self.region.len - @as(usize, @intCast(load.arrived - load.base));
     if (free >= config.load.read_bytes or load.info == null) return free;
     const lane = &self.lane[load.lane];
@@ -1055,13 +1066,17 @@ fn room(self: *Loader, load: *Load) usize {
         .pcm => |info| @min(load.arrived, info.bytesOf(convert.needs(Arena, load.next_page, info.rate, info.frames).first, 0).offset),
         .flac, .mp3 => @min(load.arrived, load.cursor),
     };
-    if (keep_from > load.base) {
+    // moved once what is still to be used is little: until then the reads fill the room
+    // there is and the pages use what is held, so a byte is moved once at most
+    if (keep_from > load.base and load.arrived - keep_from <= config.load.window_move_most) {
         const began = os.sys.monotonicNs();
         const from: usize = @intCast(keep_from - load.base);
         const to: usize = @intCast(load.arrived - load.base);
         std.mem.copyForwards(u8, self.region[0 .. to - from], self.region[from..to]);
         load.base = keep_from;
         load.spent.window_ns += os.sys.monotonicNs() - began;
+        load.spent.window_moves += 1;
+        load.spent.window_moved += to - from;
     }
     return self.region.len - @as(usize, @intCast(load.arrived - load.base));
 }
