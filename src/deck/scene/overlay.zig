@@ -34,15 +34,15 @@ const value_chars = 7;
 const instant = "INSTANT";
 
 /// The commands and glyphs of a deck's overlay at its largest: the flank's block (its cell,
-/// four texts, the dark over it) and the whole panel locked (its box; eleven cells; fourteen
+/// six texts, the dark over it) and the whole panel locked (its box; twelve cells; sixteen
 /// texts; the marks on what the knob sets, on the preset in force and on the lock; the dark
 /// in four pieces round the lock).
 pub const worst = struct {
-    const block_commands = 1 + 4 + 1;
-    const panel_commands = 1 + 11 + 14 + 3 + 4;
+    const block_commands = 1 + 6 + 1;
+    const panel_commands = 1 + 12 + 16 + 3 + 4;
     pub const commands = board.decks * (block_commands + panel_commands);
-    const block_glyphs = 2 * ("BRAKE".len + value_chars);
-    const panel_glyphs = 2 * ("BRAKE".len + value_chars) + "IMMEDIATE".len + "TURNTABLE".len + "POWEROFF".len + "SLOWON".len + 3 * "1/8".len + "1".len + "BEAT".len + "LOCK".len;
+    const block_glyphs = 3 * ("BRAKE".len + value_chars);
+    const panel_glyphs = 3 * ("BRAKE".len + value_chars) + "IMMEDIATE".len + "TURNTABLE".len + "POWEROFF".len + "SLOWON".len + 3 * "1/8".len + "1".len + "BEAT".len + "LOCK".len;
     pub const glyphs = board.decks * (block_glyphs + panel_glyphs);
 };
 
@@ -77,7 +77,7 @@ fn eased(w: u16, grown: u64) u16 {
     return @intCast(w - @as(u128, w) * left * left / (pop * pop));
 }
 
-/// The flank's block: brake and start as in force, dark while locked.
+/// The flank's block: brake, start and lift as in force, dark while locked.
 fn block(list: *List, which: board.Deck, b: *const settings.Settings) void {
     const r = rect(targets.opener(which));
     list.fill(r, palette.cell, whole);
@@ -87,6 +87,8 @@ fn block(list: *List, which: board.Deck, b: *const settings.Settings) void {
     list.text(&face.face, x, r.y + 4 + face.line, valueText(b.brake_ms, &buf), r.w, palette.label, whole);
     list.text(&face.face, x, r.y + 12 + 2 * face.line, "START", r.w, palette.label, whole);
     list.text(&face.face, x, r.y + 12 + 3 * face.line, valueText(b.start_ms, &buf), r.w, palette.label, whole);
+    list.text(&face.face, x, r.y + 20 + 4 * face.line, "LIFT", r.w, palette.label, whole);
+    list.text(&face.face, x, r.y + 20 + 5 * face.line, valueText(b.lift_ms, &buf), r.w, palette.label, whole);
     if (b.locked) list.fill(r, palette.background, config.screen.overlay_dark);
 }
 
@@ -94,18 +96,17 @@ fn block(list: *List, which: board.Deck, b: *const settings.Settings) void {
 fn panel(list: *List, which: board.Deck, deck: *const Deck, frame: Frame) void {
     const b = &deck.settings;
     var buf: [value_chars]u8 = undefined;
-    for ([_]settings.Knob{ .brake, .start }) |knob| {
+    for (std.enums.values(settings.Knob)) |knob| {
         const r = rect(targets.box(which, switch (knob) {
             .brake => .brake,
             .start => .start,
-            // its row is drawn with the lift's targets (D117), which this loop does not yet hold
-            .lift => unreachable,
+            .lift => .lift,
         }));
         list.fill(r, palette.cell, whole);
         lines(list, r, switch (knob) {
             .brake => "BRAKE",
             .start => "START",
-            .lift => unreachable,
+            .lift => "LIFT",
         }, null, palette.label);
         if (knob != deck.knob) {
             lines(list, r, null, valueText(b.of(knob), &buf), palette.label);
@@ -243,12 +244,13 @@ fn markOf(deck: board.Deck, part: targets.Part) Rect {
     return .{ .x = r.x, .y = r.y + 38, .w = r.w, .h = 2 };
 }
 
-test "never adjusted: each deck's flank block alone, brake and start as in force" {
+test "never adjusted: each deck's flank block alone, brake, start and lift as in force" {
     var list: List = .empty;
     build(&list, &.{ .{}, .{ .settings = .{ .brake_ms = 1_200, .start_ms = 5_000 } } }, whole_on);
-    // a cell and four texts a deck
-    try testing.expectEqual(@as(usize, 2 * 5), list.items().len);
-    try testing.expect(hasFill(&list, .{ .x = 8, .y = 60, .w = 104, .h = 88 }, palette.cell, whole));
+    // a cell and six texts a deck
+    try testing.expectEqual(@as(usize, 2 * 7), list.items().len);
+    try testing.expect(hasFill(&list, .{ .x = 8, .y = 60, .w = 104, .h = 112 }, palette.cell, whole));
+    try testing.expect(hasText(&list, targets.opener(.right), "LIFT"));
     try testing.expect(hasText(&list, targets.opener(.left), "INSTANT"));
     try testing.expect(hasText(&list, targets.opener(.right), "BRAKE"));
     try testing.expect(hasText(&list, targets.opener(.right), "1.20S"));
@@ -261,21 +263,32 @@ test "popping: the box alone, out of the deck's outer edge, eased; no text until
     // half the pop's time: 1 - (1/2)^2 = 3/4 of 264
     build(&list, &.{ deck, deck }, .{ .lit_ns = t0 + 75 * milli, .refresh = 0 });
     const got = list.items();
-    try testing.expectEqual(@as(usize, 2 * 6), got.len);
+    try testing.expectEqual(@as(usize, 2 * 8), got.len);
     try testing.expect(hasFill(&list, .{ .x = 120, .y = 60, .w = 198, .h = 296 }, palette.panel, whole));
     // the right deck's from its right edge
     try testing.expect(hasFill(&list, .{ .x = 416 + 66, .y = 60, .w = 198, .h = 296 }, palette.panel, whole));
     // a moment in, a sliver; a moment from whole, all of it to the pixel
     list.reset();
     build(&list, &.{ deck, .{} }, .{ .lit_ns = t0 + 1 * milli, .refresh = 0 });
-    try testing.expectEqual(@as(u16, 4), list.items()[5].rect.w);
+    try testing.expectEqual(@as(u16, 4), list.items()[7].rect.w);
     list.reset();
     build(&list, &.{ deck, .{} }, .{ .lit_ns = t0 + 149 * milli, .refresh = 0 });
-    try testing.expectEqual(@as(u16, 264), list.items()[5].rect.w);
+    try testing.expectEqual(@as(u16, 264), list.items()[7].rect.w);
     // shrinking back the same way
     list.reset();
     build(&list, &.{ deck, .{} }, .{ .lit_ns = t0 + 1_575 * milli, .refresh = 0 });
-    try testing.expectEqual(@as(u16, 198), list.items()[5].rect.w);
+    try testing.expectEqual(@as(u16, 198), list.items()[7].rect.w);
+}
+
+test "whole, the jog's top held: LIFT, under BRAKE, the knob's mark on it and its value" {
+    var list: List = .empty;
+    const deck: Deck = .{ .settings = .{ .lift_ms = 250, .overlay = up }, .knob = .lift };
+    build(&list, &.{ deck, .{} }, whole_on);
+    try testing.expect(hasText(&list, targets.box(.left, .lift), "LIFT"));
+    try testing.expect(hasText(&list, targets.box(.left, .lift), "0.25S"));
+    try testing.expect(hasFill(&list, markOf(.left, .lift), palette.chosen, whole));
+    try testing.expect(!hasFill(&list, markOf(.left, .brake), palette.chosen, whole));
+    try testing.expect(hasText(&list, targets.opener(.left), "0.25S"));
 }
 
 test "whole: brake and start, the knob's marked; the preset in force marked; the fractions and BEAT dim; the lock" {
@@ -336,12 +349,12 @@ test "locked: the whole panel dark but the lock's toggle, which is marked; the f
     build(&list, &.{ deck, .{} }, whole_on);
     const dark = config.screen.overlay_dark;
     try testing.expect(hasFill(&list, markOf(.left, .lock), palette.chosen, whole));
-    // the panel 120..384 by 60..356, the lock 256..376 by 308..348
-    try testing.expect(hasFill(&list, .{ .x = 120, .y = 60, .w = 264, .h = 248 }, palette.background, dark));
-    try testing.expect(hasFill(&list, .{ .x = 120, .y = 348, .w = 264, .h = 8 }, palette.background, dark));
-    try testing.expect(hasFill(&list, .{ .x = 120, .y = 308, .w = 136, .h = 40 }, palette.background, dark));
-    try testing.expect(hasFill(&list, .{ .x = 376, .y = 308, .w = 8, .h = 40 }, palette.background, dark));
-    try testing.expect(hasFill(&list, .{ .x = 8, .y = 60, .w = 104, .h = 88 }, palette.background, dark));
+    // the panel 120..384 by 60..356, the lock 256..376 by 116..156
+    try testing.expect(hasFill(&list, .{ .x = 120, .y = 60, .w = 264, .h = 56 }, palette.background, dark));
+    try testing.expect(hasFill(&list, .{ .x = 120, .y = 156, .w = 264, .h = 200 }, palette.background, dark));
+    try testing.expect(hasFill(&list, .{ .x = 120, .y = 116, .w = 136, .h = 40 }, palette.background, dark));
+    try testing.expect(hasFill(&list, .{ .x = 376, .y = 116, .w = 8, .h = 40 }, palette.background, dark));
+    try testing.expect(hasFill(&list, .{ .x = 8, .y = 60, .w = 104, .h = 112 }, palette.background, dark));
     // the dark comes after everything of the panel, so it is over it: the last of the left
     // panel's commands is dark
     var last: ?Cmd = null;

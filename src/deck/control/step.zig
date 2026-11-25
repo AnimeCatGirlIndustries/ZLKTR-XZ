@@ -235,8 +235,8 @@ pub fn step(state: *State, input: Input) Effects {
                     .turntable => .turntable,
                     .power => .power,
                     .beat, .eighth, .quarter, .half, .one => continue,
-                    // the knob's rows: a touch does nothing to them, and `hit` gives neither
-                    .brake, .start => continue,
+                    // the knob's rows: a touch does nothing to them, and `hit` gives none of them
+                    .brake, .start, .lift => continue,
                 };
                 s.choose(preset);
                 state.changed +%= 1;

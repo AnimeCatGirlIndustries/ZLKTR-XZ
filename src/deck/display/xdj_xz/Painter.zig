@@ -36,9 +36,10 @@ const Painter = @This();
 
 /// The most commands and glyphs of a frame's list, and the largest page (the display's
 /// limits are made from these). The glyphs: the settings menu's rows of text over the decks'
-/// bands and both overlays come to some 950 at the most; a glyph costs a quad's vertices.
+/// bands, the pairing code's box and both overlays with their lift rows come to some 1,090 at
+/// the most; a glyph costs a quad's vertices.
 pub const max_commands = 256;
-pub const max_glyphs = 1024;
+pub const max_glyphs = 1280;
 pub const page_w = 256;
 pub const page_h = 64;
 /// A waveform's slot: the widest strip, the tallest, and how many sources a frame has: a
