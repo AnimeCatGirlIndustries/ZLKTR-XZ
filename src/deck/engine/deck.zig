@@ -1174,3 +1174,250 @@ test "after a let-go the coasting jog is neither a nudge nor a hold by motion; o
     h.reply(&deck, wake, 1, null);
     try testing.expect(deck.platter == .nudge);
 }
+
+/// A hold on a playing deck spun backwards at -3 and let go: the deck spinning back to the
+/// tempo at a lift of `lift_ms`, the jog coasting with no replies. The clock after it.
+fn spinning(a: *Small, deck: *Deck, h: *Hand, lift_ms: u16) u64 {
+    deck.* = play(surfaced(longTrack(a), .{ .lift_ms = lift_ms })).deck;
+    deck.track.loaded.at = .{ .frame = 12_000 };
+    h.* = handAt(deck, 0);
+    var wake: u64 = 3 * ms;
+    for (0..4) |_| {
+        _ = h.block_(a, deck, wake);
+        wake += block_ns;
+    }
+    h.press(deck, wake, true);
+    var t = wake;
+    for (0..20) |_| {
+        t += 1 * ms;
+        h.reply(deck, t, -11, 96);
+        while (wake <= t) : (wake += block_ns) _ = h.block_(a, deck, wake);
+    }
+    h.press(deck, wake, false);
+    // past the release time: the spin confirmed
+    for (0..12) |_| {
+        _ = h.block_(a, deck, wake);
+        wake += block_ns;
+    }
+    return wake;
+}
+
+test "a press during a spin takes the platter's speed at once: across one block, and no backward run after it" {
+    var a: Small = undefined;
+    var deck: Deck = undefined;
+    var h: Hand = undefined;
+    var wake = spinning(&a, &deck, &h, 1000);
+    try testing.expect(deck.platter == .spin);
+    try testing.expect(deck.track.loaded.step < 0);
+    // the hand comes down on the still jog
+    h.press(&deck, wake, true);
+    try testing.expect(deck.platter == .held);
+    const anchor = deck.platter.held.anchor_frame;
+    // the block after the press slides from the spin's step to the platter's: the last
+    // backward travel; from the next one on the deck moves forwards to its place, never back
+    _ = h.block_(&a, &deck, wake);
+    wake += block_ns;
+    var was: i64 = @intCast(deck.track.loaded.at.fixed());
+    for (0..100) |_| {
+        const r = h.block_(&a, &deck, wake);
+        wake += block_ns;
+        try testing.expect(r.step >= 0);
+        const at: i64 = @intCast(deck.track.loaded.at.fixed());
+        try testing.expect(at >= was);
+        was = at;
+    }
+    try testing.expect(@abs(was - anchor) <= 2 * platter.count_frames);
+}
+
+test "a hand braking a coasting spin at 3 is a hold by motion from where the braking began; the correction stays within 15% of the platter's speed, and 3% of the record's once still" {
+    var a: Small = undefined;
+    var deck = play(surfaced(longTrack(&a), .{ .lift_ms = 1000 })).deck;
+    var h = handAt(&deck, 0);
+    var wake: u64 = 3 * ms;
+    for (0..4) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    // a hold at 3, let go: the jog coasts on at 3
+    h.press(&deck, wake, true);
+    var t = wake;
+    for (0..20) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, 11, 96);
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    h.press(&deck, t, false);
+    for (0..30) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, 11, 96);
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    try testing.expect(deck.platter == .spin);
+    // a hand catches it: the speed falls to 1 within 10 ms, and the hand moves on at 1
+    h.noted = null;
+    for (0..10) |n| {
+        t += 1 * ms;
+        h.reply(&deck, t, if (n < 5) 7 else 4, periodFor(if (n < 5) 2000 else 1000));
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    try testing.expect(deck.platter == .held);
+    try testing.expectEqual(platter.By.motion, deck.platter.held.by);
+    try testing.expectEqual(@as(?platter.Noted, .hold_by_motion), h.noted);
+    // the stroke goes on at 1: the correction is never past 15% of the platter's speed
+    const look = config.deck.jog.look_back_ms * ms;
+    for (0..60) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, 4, periodFor(1100));
+        while (wake <= t) : (wake += block_ns) {
+            const v = h.jog.at(wake - look).speed;
+            const r = h.block_(&a, &deck, wake);
+            if (!r.made.held) try testing.expect(@abs(r.step - v) * 1_000_000 <= @abs(v) * config.deck.jog.correction_share_ppm + unit);
+        }
+    }
+    // the hand still, the hold confirmed by its touch: the correction alone, never past 3%
+    // of the record's speed (a hold by motion no touch confirms would end as a let-go)
+    h.press(&deck, t, true);
+    for (0..200) |_| {
+        const still = h.jog.at(wake - look).speed == 0;
+        const r = h.block_(&a, &deck, wake);
+        wake += block_ns;
+        try testing.expect(deck.platter == .held);
+        if (still) try testing.expect(@abs(r.step) * 1_000_000 <= unit * config.deck.jog.correction_floor_ppm + unit / 1000);
+    }
+}
+
+test "a slow move past the band, under the still speed, is followed, behind by at most the band" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.at = .{ .frame = 3000 };
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    const start: i64 = @intCast(deck.track.loaded.at.fixed());
+    // 0.03 of the record's speed: a count every 9 ms, with no period the tracker believes
+    // fast enough to be a speed: the place alone moves
+    var t: u64 = 1 * ms;
+    var wake: u64 = 4 * ms;
+    for (0..200) |_| {
+        t += 9 * ms;
+        h.reply(&deck, t, 1, null);
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    for (0..300) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    const moved_: i64 = @as(i64, @intCast(deck.track.loaded.at.fixed())) - start;
+    const want: i64 = platter.framesOfPlace(200 * tracker.one);
+    const band: i64 = platter.framesOfPlace(config.deck.jog.hold_band * tracker.one);
+    try testing.expect(moved_ <= want + 2 * platter.count_frames);
+    try testing.expect(moved_ >= want - band - 2 * platter.count_frames);
+}
+
+test "a creep slow one way and quick back, a hundred times, leaves the place where it began, to within the band" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.at = .{ .frame = 3000 };
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    const start: i64 = @intCast(deck.track.loaded.at.fixed());
+    var t: u64 = 1 * ms;
+    var wake: u64 = 4 * ms;
+    for (0..100) |_| {
+        // slow forwards: 30 counts a count every 6 ms
+        for (0..30) |_| {
+            t += 6 * ms;
+            h.reply(&deck, t, 1, null);
+            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+        }
+        // quick back: 30 counts in 3 replies
+        for (0..3) |_| {
+            t += 1 * ms;
+            h.reply(&deck, t, -10, periodFor(2500));
+            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+        }
+    }
+    for (0..300) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    const band: i64 = platter.framesOfPlace(config.deck.jog.hold_band * tracker.one);
+    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - start) <= band + 2 * platter.count_frames);
+}
+
+test "a deck braking after PLAY is a running motor: a slow untouched turn on it is a nudge, not a hold" {
+    var a: Small = undefined;
+    var deck = play(surfaced(longTrack(&a), .{ .brake_ms = 2000 })).deck;
+    var h = handAt(&deck, 0);
+    var wake: u64 = 3 * ms;
+    for (0..10) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    deck = play(deck).deck;
+    _ = h.block_(&a, &deck, wake);
+    wake += block_ns;
+    try testing.expectEqual(Transport.stopped, deck.track.loaded.transport);
+    try testing.expect(deck.track.loaded.motor > 0);
+    h.reply(&deck, wake, 1, null);
+    try testing.expect(deck.platter == .nudge);
+}
+
+test "a hold by motion that no touch confirms ends as a let-go when the platter has been still for the release time, counted" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    var h = handAt(&deck, 0);
+    // a motor at rest: an untouched turn is a hold by motion at once
+    h.reply(&deck, 1 * ms, 3, null);
+    try testing.expect(deck.platter == .held);
+    try testing.expectEqual(platter.By.motion, deck.platter.held.by);
+    h.noted = null;
+    var wake: u64 = 3 * ms;
+    var blocks: u32 = 0;
+    while (deck.platter == .held) : (blocks += 1) {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+        try testing.expect(blocks < 100);
+    }
+    try testing.expect(deck.platter == .spin or deck.platter == .free);
+    try testing.expectEqual(@as(?platter.Noted, .hold_unconfirmed), h.noted);
+}
+
+test "a load, PLAY and a pause during a hold: the hold goes on at the new track's first frame; the motor starts and brakes underneath, heard after the let-go" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.at = .{ .frame = 4000 };
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    // a load: the hold goes on, its place the new track's first frame
+    deck = next(deck, &h.jog, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 64 * page_frames } } }, 2 * ms).deck;
+    try testing.expect(deck.platter == .held);
+    try testing.expectEqual(@as(i64, 0), deck.platter.held.anchor_frame);
+    // PLAY under the hand: the transport plays and the motor rises, but the deck is the
+    // platter's, still
+    deck = play(deck).deck;
+    try testing.expectEqual(Transport.playing, deck.track.loaded.transport);
+    var wake: u64 = 4 * ms;
+    for (0..10) |_| {
+        const r = h.block_(&a, &deck, wake);
+        wake += block_ns;
+        try testing.expect(r.made.still);
+    }
+    try testing.expectEqual(unit, deck.track.loaded.motor);
+    // let go: the deck goes to the motor, which plays
+    h.press(&deck, wake, false);
+    for (0..60) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expect(deck.platter == .free);
+    try testing.expectEqual(unit, deck.track.loaded.step);
+    // held again and paused under the hand: the motor brakes underneath
+    h.press(&deck, wake, true);
+    deck = play(deck).deck;
+    for (0..10) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expectEqual(@as(Step, 0), deck.track.loaded.motor);
+    try testing.expectEqual(Transport.stopped, deck.track.loaded.transport);
+}
