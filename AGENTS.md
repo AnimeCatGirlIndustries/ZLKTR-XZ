@@ -185,7 +185,6 @@ image is the coordinator's.
 The unit's Ethernet address or serial number, or any host's address. Anything taken from a
 deck's own software or storage. A model's name.
 
-
 What is kept but never checked in (vendor manuals and firmware, the unit's identity and
 flash backups, captures and logs from sittings) is in `../xz-vault`, organized and indexed
 by its own `README.md`. A document here points to a file there by path and says what it
