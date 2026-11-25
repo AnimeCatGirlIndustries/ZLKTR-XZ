@@ -1,8 +1,9 @@
 //! The supervisor: PID 1 on the deck. A fixed list of duties: it brings the system up
 //! (mounts, system state, the unit's identity and the network's link), starts the services
 //! and the deck program, then runs the loop that gates the watchdog on the program's
-//! heartbeat and restarts what exits, until the power switch goes off: then the program is
-//! told to stop, awaited, and the kernel asked to power off.
+//! heartbeat and restarts what exits, until an end is asked: the power switch off or SIGUSR2
+//! a power-off, SIGTERM a restart (docs/components/supervisor/spec/README.md). Then the
+//! program is told to stop, awaited, the sticks unmounted, and the kernel asked for the end.
 //!
 //! What it does is a plan's list of steps, chosen by the kernel's command line and carried
 //! out here by one switch; what the loop decides is the loop's machine, carried out here a
@@ -10,14 +11,14 @@
 //!
 //!   plan        the duties as data: each plan's list of steps, and the loop's numbers
 //!   start       the start's steps carried out against the kernel
-//!   wakes       what wakes the loop: a child that ended, the power switch, the clock
+//!   wakes       what wakes the loop: a child that ended, a signal, the power switch, the clock
 //!   loop        a turn of the loop as two decisions: the kick, the exits, the stop, the sleep
 //!   turn        a turn carried out: what the decisions need found out, and what they say done
 //!   services    a supervised process as a machine: when it is started, what its exit means
 //!   backoff     when a process that exited is started again, and when it is given up
 //!   watchdog    whether the watchdog is kicked: the gate on the program's heartbeat
 //!   wake        how long the loop sleeps
-//!   stop        switching off: what is done between the power switch and the power-off
+//!   stop        the end of a run: what is done between an end asked and the kernel's
 //!   cmdline     the kernel's command line: a key's value, and whether the audio core is isolated
 //!   identity    the unit's Ethernet address and serial number, from the loader's environment
 //!   irq         the audio interrupt and its thread, by name
@@ -102,10 +103,13 @@ pub fn main() void {
         }
 
         var last: services.Report = .{};
-        const end = machine.end(now, turn.switchOff(duties.switch_level), &last);
+        const end = machine.end(now, turn.switchOff(duties.switch_level), waking.take(), &last);
         turn.carryOut(&last);
         if (end.signal) |sig| turn.signal(end.pids[0..end.n_pids], sig);
-        if (end.action == .power_off) turn.powerOff(duties.sticks_dir);
+        switch (end.action) {
+            .finish => |then| turn.finish(then, duties.sticks_dir),
+            .none, .tell, .end, .to_power_off => {},
+        }
         waking.wait(end.sleep_until);
     }
 }

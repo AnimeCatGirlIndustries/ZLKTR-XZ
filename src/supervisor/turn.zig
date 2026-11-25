@@ -1,13 +1,14 @@
 //! A turn of the loop, carried out: what the loop's two decisions (loop.zig) need found out
 //! beforehand and done afterwards. Each function here is one of those: the children that
 //! ended, the program's last beat, what a process that is due finds, the start itself, a
-//! report said and written, the signals, the power switch, and the power-off.
+//! report said and written, the signals, the power switch, and the end.
 const std = @import("std");
 const os = @import("os");
 const backoff = @import("backoff.zig");
 const plan = @import("plan.zig");
 const services = @import("services.zig");
 const start = @import("start.zig");
+const Ending = @import("stop.zig").End;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.supervisor);
@@ -112,13 +113,16 @@ pub fn signal(pids: []const u32, sig: services.Signal) void {
     });
 }
 
-/// The end: everything written out, the sticks unmounted, and the kernel asked to power
-/// off, whose handlers send the power controller the last frame. It comes back only when
-/// the machine is still on, and says why.
-pub fn powerOff(sticks_dir: []const u8) void {
+/// The end: everything written out, the sticks unmounted, and the kernel asked for the end:
+/// a power-off, whose handlers send the power controller the last frame, or a restart. It
+/// comes back only when the machine is still running, and says why.
+pub fn finish(then: Ending, sticks_dir: []const u8) void {
     linux.sync();
     unmountUnder(sticks_dir);
-    log.info("power off: {t}", .{os.power.powerOff()});
+    switch (then) {
+        .power_off => log.info("power off: {t}", .{os.power.powerOff()}),
+        .restart => log.info("restart: {t}", .{os.power.restart()}),
+    }
 }
 
 /// Unmount every file system mounted under `dir` (the second field of /proc/mounts).
@@ -129,6 +133,6 @@ pub fn unmountUnder(dir: []const u8) void {
         var buf: [192]u8 = undefined;
         const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{target}, 0) catch continue;
         const e = os.mount.unmount(z);
-        if (e != .SUCCESS) log.warn("unmount {s}: {t}", .{ target, e });
+        if (e == .SUCCESS) log.info("unmounted {s}", .{target}) else log.warn("unmount {s}: {t}", .{ target, e });
     }
 }
