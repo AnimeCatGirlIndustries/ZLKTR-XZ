@@ -166,7 +166,7 @@ least that keeps that count small.
 | At rest | no replies come. The speed decays to under 0.05 within about 11 ms of the last count, and is 0 |
 | A gap in `seq` (the queue overflowed) | the count is taken the nearer way: exact unless the platter moved more than 32,767 counts (five turns) unseen, which at the greatest speed takes over a second. The speed is the new reply's. Counted |
 | The link not answering | the speed is 0 at once, and the switch is taken as off. The next reply is as after an open |
-| The first reply after an open, or after not answering | the count is taken as it is, with no movement; the speed is 0 until a second reply; the touch, PLAY and CUE are levels, not edges (a key found down was not pressed now) |
+| The first reply after an open, or after not answering | the count is taken as it is, with no movement; the speed is 0 until a second reply; PLAY and CUE are levels, not edges (a key found down was not pressed now). A touch found down is a hand already on the record, a state, as on a turntable: it is taken as the touch going on, and the platter is held at once, anchored where the deck is, nothing repaid (the coordinator's choice, 2026-11-25, from a turntable's behaviour; not Colin's words) |
 
 ## The platter's state machine
 
@@ -397,7 +397,8 @@ with SHIFT down (not cooling, D53) it locks; else it sets the tempo to 0 and the
 catches up from 0. A touch never locks the tempo.
 
 A key found down at a link's first reply, or the first after a gap, is a level and not a
-press: PLAY, CUE and TEMPO RESET do nothing then.
+press: PLAY, CUE and TEMPO RESET do nothing then. A touch found down there holds the platter
+at once (At the edges, above).
 
 ## The controls thread's state
 

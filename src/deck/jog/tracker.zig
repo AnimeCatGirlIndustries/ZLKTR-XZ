@@ -41,11 +41,13 @@ pub const Sample = struct {
     speed: Step,
 };
 
-/// What a reply changed that the platter's state machine and the deck act on: edges, never
-/// levels. At a link's first reply, or the first after it was not answering, nothing is an
-/// edge: a key found down was not pressed now.
+/// What a reply changed that the platter's state machine and the deck act on. At a link's
+/// first reply, or the first after it was not answering, PLAY and CUE are levels, not edges:
+/// a key found down was not pressed now. The touch found down there is a hand on the record,
+/// a state, as on a turntable: it is given as the touch going on, and the platter is held
+/// (the coordinator, for Colin, 2026-11-25).
 pub const Edges = struct {
-    /// The touch went on or off.
+    /// The touch went on or off; at the first reply, on when it is found down.
     touch: ?bool = null,
     /// PLAY went down.
     play: bool = false,
@@ -98,10 +100,11 @@ pub const Tracker = struct {
     pub fn feed(self: *Tracker, reply: Reply, ns: u64, seq: u32) Edges {
         var edges: Edges = .{};
         if (!self.answering) {
-            // the first reply: the count as it is, with no movement and no speed, and the
-            // keys and the touch levels
+            // the first reply: the count as it is, with no movement and no speed; the keys
+            // levels; a touch found down a hand already on the record
             self.* = .{ .answering = true, .count = reply.count, .raw = reply.count, .period = reply.period, .moved_ns = ns, .touch = reply.touch, .touch_ns = ns, .play = reply.play, .cue = reply.cue, .seq = seq +% 1 };
             self.keep(.{ .ns = ns, .count = self.count, .speed = 0 });
+            if (reply.touch) edges.touch = true;
             return edges;
         }
         edges.gap = seq != self.seq;
@@ -258,13 +261,13 @@ test "ten turns forwards through the 16-bit wrap are 64,800 counts more" {
     try testing.expectEqual(@as(i64, (60_000 + 64_800) * one), t.at(@as(u64, 21_600) * ms).place);
 }
 
-test "the first reply has no movement and no speed, and its keys and touch are levels, not edges" {
+test "the first reply has no movement and no speed, and its keys are levels, not edges; a touch found down is the touch going on" {
     var t: Tracker = .{};
     var r = turning(5000, 289);
     r.play = true;
     r.touch = true;
     const edges = t.feed(r, 0, 7);
-    try testing.expectEqual(Edges{}, edges);
+    try testing.expectEqual(Edges{ .touch = true }, edges);
     try testing.expectEqual(@as(i64, 5000), t.count);
     try testing.expectEqual(@as(Step, 0), t.at(0).speed);
     // and PLAY still down at the next reply is no press; let go and pressed again, it is
@@ -316,9 +319,9 @@ test "a link not answering zeroes the speed and lets go of the touch; its next r
     _ = t.feed(r, 1001 * ms, 1);
     try testing.expectEqual(@as(?bool, false), t.lost(1500 * ms).touch);
     try testing.expectEqual(@as(Step, 0), t.at(1500 * ms).speed);
-    // the next reply: no movement taken from what was before, no edge
+    // the next reply: no movement taken from what was before; the hand still on, the touch on
     r.count = 3000;
-    try testing.expectEqual(Edges{}, t.feed(r, 1600 * ms, 40));
+    try testing.expectEqual(Edges{ .touch = true }, t.feed(r, 1600 * ms, 40));
     try testing.expectEqual(@as(i64, 3000), t.count);
 }
 
