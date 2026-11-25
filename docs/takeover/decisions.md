@@ -246,6 +246,10 @@ works against one of his decisions, the last column says which.
 | N45 | The rates that load: 44,100, 48,000, 88,200 and 96,000 Hz | the sinc session | deck/notes/sinc-plan.md:243, :261 | D21 names no rates |
 | N46 | A hung deck program resets in about 15 s (the watchdog's period set short); 70.4 s is measured | the coordinator, proposed | inventory.md:508 (decision 15) | still asked |
 | N47 | A TEMPO slider is slower towards the top, as xzii assumed and never confirmed (KQ2) | the controls session | deck/notes/controls-plan.md:189 | |
+| N48 | A touch found down at the jog's first reply (after an open or a lost link) holds the platter at once; PLAY and CUE stay levels | the coordinator, 2026-11-25, from a turntable's behaviour | spec/controls.md, "At the edges" |
+| N49 | With SHIFT held and the jog's top touched together, the knob sets the lift (the top first) | the controls session, 2026-11-25 | spec/controls.md, the knob; `control/settings.zig` |
+| N50 | The brake panel's layout: BRAKE and START in row 1, LIFT and LOCK in row 2, BEAT in the presets bank's fourth place, the fractions below; the flank block 112 px | the UI session, 2026-11-25 | `scene/overlay.zig` |
+| N51 | The rebuild's tuning values, each to set at the sitting: look-back 2 ms, release 25 ms, rest after 10 ms, hold band 24 counts, hand speed 0.25, braking hand 25% in 20 ms, the correction's 50 ms and 3%/15% bounds, the lift default 100 ms, the knob's dead band 8 | the spec's drafting and the sessions, 2026-11-25 | spec/controls.md, "Choices that are not Colin's"; `config.zig` |
 
 ## Conflicts for Colin
 
