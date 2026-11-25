@@ -3,6 +3,11 @@
 Branch `ninep-browser`, implementation commit `fb149bd`, cut from `main` at
 `128f7aa`. The settings UI was already merged there; Colin chose that UI.
 
+The subsequent shared-codec adoption, multicast recovery and peer-identity fixes
+are handed over separately in [multicast-handover.md](multicast-handover.md),
+including the current desktop blocker. The verification below is the browser's
+original `fb149bd` evidence.
+
 MENU opens settings, with NETWORK's link, pairing and outgoing 9P connection
 details. BROWSE opens the server's libraries and folders; the rotary selector or
 touch moves the highlight, rotary push or OPEN enters a folder, and either LOAD
@@ -96,27 +101,12 @@ against Colin's desktop server are recorded in
 [files-plan.md](files-plan.md#the-peers-readings-over-wi-fi-2026-11-24). They establish
 direct peer reads and pairing over Wi-Fi, not this discovery-to-browser interaction.
 
-The desktop integration is now committed on `ninep-resume` in
-`<projects>/zlktr-desktop/.tmp/ninep-resume`: `e30ecd1` preserves the recovered
-readiness probes and `e7df294` implements discovery and reciprocal pairing. Its
-handover is `docs/streaming/desktop-discovery.md` in that worktree. The worktree
-was checked clean, and the production code was reviewed against the XZ contract:
-one desktop UID across pairing, serving and discovery; the retained key indexed
-by the controller UID; all four DNS-SD records in each announcement; and the
-existing `lib/<library>/audio` namespace. No XZ or shared-core change is needed
-for that contract.
+Desktop `e7df294` supplied the original matching four-record advertisements and
+reciprocal pairing; its 14 tests and decoder compatibility were reported by its
+owner, with native multicast blocked. The later shared-codec adoption, lifecycle
+fixes and native permission finding are recorded in the multicast hand-over above.
 
-The desktop session reports a passing native build, 14 tests, the test importing
-this branch's discovery decoder, and a Linux cross-build. Its loopback test
-includes the reverse connection, a selected file and reconnect. Live multicast
-is still blocked: the first native announcement returns `HostUnreachable`, while
-the independent Python send succeeds on the same interface. The cause remains
-unresolved; macOS Local Network access is a hypothesis, not a diagnosis. The
-desktop owner has requested that setting check. Live query replies, withdrawal
-and the unit integration trial remain pending; the existing server and unit were
-left unchanged by the desktop work.
-
-XZ's `.tmp/wt-jr` is the jog rebuild. The relevant 9P work is this `ninep-browser`
+At the earlier worktree inspection, XZ's `.tmp/wt-jr` was the jog rebuild. The relevant 9P work was this `ninep-browser`
 worktree and the already-merged `peer-late` worktree; no further uncommitted
 browser, peer, discovery or desktop changes were found in the XZ worktrees.
 

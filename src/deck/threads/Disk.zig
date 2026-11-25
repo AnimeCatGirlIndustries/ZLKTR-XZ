@@ -304,7 +304,7 @@ fn run(self: *Disk, thread: *Thread) !void {
         // a peer's results and news, which its socket's completions brought
         while (all.take()) |taken| switch (taken) {
             .done => |d| try self.done(&all, d.who, d.done),
-            .told => |news| self.told(news),
+            .told => |news| try self.told(&all, news),
         };
     }
     log.info("stopped", .{});
@@ -452,9 +452,14 @@ fn connected(self: *Disk, all: *Files, res: i32) !void {
 }
 
 /// What a peer's session said.
-fn told(self: *Disk, news: Files.Told) void {
+fn told(self: *Disk, all: *Files, news: Files.Told) !void {
     switch (news) {
-        .opened => {
+        .opened => |opened| {
+            if (opened.server != self.peer_is.uid) {
+                log.warn("the authenticated server differs from the selected peer: its files are refused", .{});
+                _ = try all.detach(opened.volume);
+                return;
+            }
             var is = self.peer_is;
             is.state = .present;
             self.setPeer(is);

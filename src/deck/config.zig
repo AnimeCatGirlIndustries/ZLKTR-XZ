@@ -617,6 +617,10 @@ pub const net = struct {
     /// a lease that arrives, or changes, is announced within it.
     pub const address_every_ms = 2000;
 
+    /// A choice: the IPv4 interface-address rows inspected when finding the multicast
+    /// source. A full buffer is refused, since it may hide an ambiguous second match.
+    pub const interfaces_most = 16;
+
     /// A choice: how often the deck asks the link for the service, after its first two
     /// questions, in seconds. RFC 6762 doubles the gap to an hour; a minute keeps a desktop
     /// that missed an announcement from waiting long.
@@ -636,7 +640,7 @@ pub const net = struct {
     pub const stop_within_ms = 500;
 
     /// A choice: the thread's stack. Core's machine answers on it, pairing's arithmetic
-    /// included, and a heard mDNS datagram is decoded on it, sixteen records held by value
-    /// (about 10 KiB, twice over as it is returned): 64 KiB was overrun with both.
+    /// included. The old by-value mDNS decode overran 64 KiB here. MC4 places the
+    /// message table in Discovery; the established thread budget is retained.
     pub const stack_bytes = 256 * 1024;
 };

@@ -188,7 +188,7 @@ test "a desktop pairs by the code the deck shows, reads the deck's device record
     try testing.expect((try open(other, &guessing)) == .failed);
 }
 
-const mdns = deck.net.mdns;
+const mdns = core.mdns;
 const Peer = deck.net.discovery.Peer;
 
 /// IPv4 multicast routed over the loopback, its source the loopback's address, as the route
@@ -286,6 +286,10 @@ fn toGroup(fd: i32, bytes: []const u8) !void {
 
 /// The deck's announcement, heard on the group within a few seconds: its records.
 fn awaitAnnouncement(fd: i32) !mdns.Message(.{ .questions = 4, .records = 8 }) {
+    return awaitAnnouncementWithTtl(fd, 4500);
+}
+
+fn awaitAnnouncementWithTtl(fd: i32, ttl: u32) !mdns.Message(.{ .questions = 4, .records = 8 }) {
     const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
     var datagram: [mdns.datagram_most]u8 = undefined;
     while (os.sys.monotonicNs() < until) {
@@ -295,8 +299,8 @@ fn awaitAnnouncement(fd: i32) !mdns.Message(.{ .questions = 4, .records = 8 }) {
         if (linux.errno(rc) != .SUCCESS) continue;
         const m = mdns.Message(.{ .questions = 4, .records = 8 }).decode(datagram[0..rc]) catch continue;
         if (!m.isResponse()) continue;
-        for (m.recordSlice()) |r| if (r.type == .txt) if (r.data.txt.get("uid")) |uid| {
-            if (std.mem.eql(u8, uid, "0123456789abcdef")) return m;
+        for (m.recordSlice()) |r| if (r.data == .txt) if (r.data.txt.get("uid")) |uid| {
+            if (std.mem.eql(u8, uid, "0123456789abcdef") and r.ttl == ttl) return m;
         };
     }
     return error.TestUnexpectedResult;
@@ -327,7 +331,8 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
     defer shared.deinit();
     thread.init(&shared, deck_uid, "test-build");
     try thread.start();
-    defer thread.stop();
+    var stopped = false;
+    defer if (!stopped) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
 
     // announced
@@ -380,6 +385,92 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
     try asking.question(.{ .name = service, .type = .ptr });
     try toGroup(desktop, asking.finish());
     _ = try awaitAnnouncement(desktop);
+
+    // Orderly stop withdraws before closing the socket; buffered startup packets
+    // cannot satisfy this check because only the zero-TTL answer is accepted.
+    thread.stop();
+    stopped = true;
+    const goodbye = try awaitAnnouncementWithTtl(desktop, 0);
+    try testing.expectEqual(@as(usize, 4), goodbye.recordSlice().len);
+    for (goodbye.recordSlice()) |record| try testing.expectEqual(@as(u32, 0), record.ttl);
+}
+
+test "a failed multicast membership is not retained; a real interface can join, leave and rejoin" {
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    const routed = try routeUp();
+    defer if (routed) {
+        _ = route(.delete);
+    };
+    const selected = (try deck.net.multicast.current()).?;
+    var group = try deck.net.multicast.Socket.open();
+    defer group.close();
+    // An interface index no kernel interface can have, with the real source address.
+    var absent = selected;
+    absent.index = std.math.maxInt(i32);
+    for (0..2) |_| {
+        try testing.expectError(error.NoSendingInterface, group.select(absent));
+        try testing.expectEqual(@as(?deck.net.multicast.Interface, null), group.joined);
+    }
+    try group.select(selected);
+    try testing.expectEqual(selected, group.joined.?);
+    try group.select(null);
+    try testing.expectEqual(@as(?deck.net.multicast.Interface, null), group.joined);
+    try group.select(selected);
+    try testing.expectEqual(selected, group.joined.?);
+}
+
+test "discovery retries a failed join and retains a failed send without spinning" {
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    const routed = try routeUp();
+    defer if (routed) {
+        _ = route(.delete);
+    };
+    try shared.init();
+    defer shared.deinit();
+    thread.init(&shared, deck_uid, "test-build");
+    var group = try deck.net.multicast.Socket.open();
+    const fd = group.fd;
+    defer {
+        group.fd = fd;
+        group.close();
+    }
+    const retry = deck.config.net.address_every_ms * std.time.ns_per_ms;
+    // Refuse the kernel operations, with no alternate socket path in the program.
+    group.fd = -1;
+    thread.discover(&group, 0);
+    try testing.expectEqual(@as(u32, 1), thread.discovery_status.join_failures);
+    thread.discover(&group, retry - 1);
+    try testing.expectEqual(@as(u32, 1), thread.discovery_status.join_failures);
+    thread.discover(&group, retry);
+    try testing.expectEqual(@as(u32, 2), thread.discovery_status.join_failures);
+    try testing.expect(group.joined == null);
+    group.fd = fd;
+    thread.discover(&group, 2 * retry);
+    try testing.expect(group.joined != null);
+    try testing.expect(thread.discovery_status.state == .ready);
+
+    var query: [128]u8 = undefined;
+    var writer: mdns.Writer(8) = try .init(&query, 0, 0);
+    try writer.question(.{ .name = try .of(&.{ "_zlktr", "_tcp", "local" }), .type = .ptr });
+    thread.discovery.heard(writer.finish(), 2 * retry + 1);
+    group.fd = -1;
+    thread.discover(&group, 2 * retry + 1);
+    try testing.expect(thread.discovery_status.state == .send_failed);
+    try testing.expectEqual(@as(u32, 1), thread.discovery_status.send_failures);
+    const pending = thread.datagram_pending;
+    try testing.expect(pending != 0);
+    var copy: [mdns.datagram_most]u8 = undefined;
+    @memcpy(copy[0..pending], thread.datagram_out[0..pending]);
+    group.fd = fd;
+    thread.discover(&group, 3 * retry);
+    try testing.expectEqual(pending, thread.datagram_pending);
+    try testing.expectEqualSlices(u8, copy[0..pending], thread.datagram_out[0..pending]);
+    thread.discover(&group, 3 * retry + 1);
+    try testing.expectEqual(@as(usize, 0), thread.datagram_pending);
+    try testing.expect(thread.discovery_status.state == .ready);
+    try testing.expectEqual(@as(u32, 1), thread.discovery_status.send_failures);
 }
 
 test "a code ended at the deck is said cancelled, and a desktop that types it then is refused" {

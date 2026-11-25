@@ -272,7 +272,11 @@ close once nothing of it is in flight (`quiet`).
 The disk thread reads the devices the network thread found (`Disk.Shared.peers`, each with
 the key a pairing kept for it) and, with no peer, connects on its ring to the first
 desktop it holds a key for, its socket non-blocking, then attaches it, resuming with the
-key (`Disk.Shared.ours` is the deck's uid). Its state is published (`Disk.Shared.peer`:
+key (`Disk.Shared.ours` is the deck's uid). The confirmed opening's server uid must
+match the selected paired uid before its files or navigator become available. A
+mismatch detaches the peer and follows the normal retry delay; it never changes
+the selected identity or its key. Discovery expiry or withdrawal alone does not
+end an authenticated connection. Its state is published (`Disk.Shared.peer`:
 `none`, `reaching`, `present`, with the desktop's uid, name, address and port). One that could not be
 reached, or went, is tried again after `config.net.reconnect_ms`. At the stop it is let
 go with the drives.
