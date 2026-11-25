@@ -200,8 +200,10 @@ pub fn touched(state: State, jog_: *const Tracker, seen: Seen, on: bool) Moved {
             // the let-go begins at the switch-off, provisionally
             .{ .state = .{ .spin = spinFrom(jog_, seen, true) } }
         else blk: {
+            // no hand: nothing of a rest under it is kept
             var waiting = held;
             waiting.off_ns = seen.wake_ns;
+            waiting.rest = null;
             break :blk .{ .state = .{ .held = waiting } };
         },
         .free, .nudge, .spin, .scrub => .{ .state = state },
@@ -306,16 +308,19 @@ pub fn tick(state: State, jog_: *const Tracker, seen: Seen, t: u64) Moved {
                     moving.still_ns = null;
                     break :blk .{ .state = .{ .held = moving } };
                 }
-                const since = held.still_ns orelse {
+                const was_still = held.still_ns orelse {
                     var resting = held;
                     resting.still_ns = seen.wake_ns;
                     break :blk .{ .state = .{ .held = resting } };
                 };
-                // and the deck on its place: a hold untouched ends where the platter is, never
-                // short of it or past it. The correction closes on its dead band's edge, a
-                // count, from outside, so on its place is within two
+                // still, and its count standing: a coast's last counts, under the still speed
+                // and ever further apart, are each followed
+                const since = @max(was_still, jog_.moved_ns);
+                // and the deck on its place, within a count: a hold untouched ends where the
+                // platter is, never short of it or past it (the correction of a still platter
+                // brings the deck inside its dead band)
                 const place = std.math.clamp(held.anchor_frame + framesOfPlace(held.follow - held.anchor_count), 0, @as(i64, seen.frames) << 32);
-                if (seen.wake_ns -| since >= release and @abs(place - seen.at) <= 2 * count_frames) {
+                if (seen.wake_ns -| since >= release and @abs(place - seen.at) <= count_frames) {
                     const noted: ?Noted = if (held.off_ns == null) .hold_unconfirmed else null;
                     // still: on a running motor (a hold by motion) the record returns to the
                     // tempo at the lift ramp; on a motor at rest it is Free and stopped
@@ -346,14 +351,20 @@ pub fn framesOfPlace(counts: i64) i64 {
 
 /// Where a held platter's follow point is, seen at `p` with the platter `still` or not
 /// (spec/controls.md, "Still, and the band"). While it moves the follow point is the exact
-/// count. When it comes to rest the band is centred on the rest point, and what the count
-/// does within it is a resting hand's jitter, held still. A count leaving the band ends the
-/// rest, and the follow point is the exact count again, with no lag carried. A rest ends by
-/// the band alone: a resting hand rocking a few counts one way may read as a speed, and is
-/// still a resting hand.
+/// count. When it comes to rest under a hand the band is centred on the rest point, and what
+/// the count does within it is the hand's jitter, held still. A count leaving the band ends
+/// the rest, and the follow point is the exact count again, with no lag carried. A rest ends
+/// by the band alone: a resting hand rocking a few counts one way may read as a speed, and is
+/// still a resting hand. Let go, there is no hand: the follow point is the exact count until
+/// the hold ends, every count of the coast followed.
 pub fn follow(held: Held, p: i64, still: bool) Held {
     const band = jog.hold_band * one;
     var after = held;
+    if (held.off_ns != null) {
+        after.follow = p;
+        after.rest = null;
+        return after;
+    }
     if (held.rest) |centre| {
         if (@abs(p - centre) <= band) {
             after.follow = centre;
@@ -367,12 +378,14 @@ pub fn follow(held: Held, p: i64, still: bool) Held {
 }
 
 /// The correction that keeps a held deck locked to its place: 0 within a count's frames;
-/// else the error less a count over `correction_ms` of frames, held either way to the
-/// greater of the floor and a share of the platter's speed (spec/deck.md, "The platter
+/// else, while the platter moves, the error less a count over `correction_ms` of frames, so
+/// that it rises from 0 at the dead band's edge; with the platter still, the whole error over
+/// them, so that the deck comes inside the dead band and stops there; either held either way
+/// to the greater of the floor and a share of the platter's speed (spec/deck.md, "The platter
 /// held", steps 2 and 3). `e` in 2^-32 of a frame; the correction a step.
 pub fn correction(e: i64, speed: Step) Step {
     if (@abs(e) <= count_frames) return 0;
-    const less = e - std.math.sign(e) * count_frames;
+    const less = if (speed == 0) e else e - std.math.sign(e) * count_frames;
     const frames: i64 = @divTrunc(@as(i64, jog.correction_ms) * config.arena.rate, 1000);
     const c = @divTrunc(less, frames);
     const floor: i64 = @intCast(@divTrunc(@as(i128, unit) * jog.correction_floor_ppm, 1_000_000));
@@ -413,11 +426,15 @@ test "the follow point is the exact count while the platter moves; at rest the b
     try testing.expectEqual(@as(?i64, null), held.rest);
 }
 
-test "the correction is 0 within a count, the error less a count over 50 ms past it, and held to the greater of 3% and 15% of the platter's speed" {
+test "the correction is 0 within a count; past it the error less a count over 50 ms while the platter moves, the whole error with it still; held to the greater of 3% and 15% of the platter's speed" {
     try testing.expectEqual(@as(Step, 0), correction(count_frames, 0));
     try testing.expectEqual(@as(Step, 0), correction(-count_frames, unit));
-    // fifty frames off, a platter still: (50 - 12.25) frames over 2,205, 1.7%, under the floor
-    try testing.expectEqual(@divTrunc((50 << 32) - count_frames, 2205), correction(50 << 32, 0));
+    // fifty frames off, a platter at the record's speed: (50 - 12.25) frames over 2,205
+    try testing.expectEqual(@divTrunc((50 << 32) - count_frames, 2205), correction(50 << 32, unit));
+    // a platter still: the whole fifty over 2,205, 2.3%, under the floor, so that the deck
+    // crosses into the dead band and stops in it; a hair outside it, still a push in
+    try testing.expectEqual(@divTrunc(50 << 32, 2205), correction(50 << 32, 0));
+    try testing.expectEqual(-@divTrunc(count_frames + 1, 2205), correction(-count_frames - 1, 0));
     // ten thousand frames off: held to 3% of the record's speed while still, to 15% of a
     // platter at 3
     try testing.expectEqual(@divTrunc(@as(Step, unit) * 30_000, 1_000_000), correction(10_000 << 32, 0));
