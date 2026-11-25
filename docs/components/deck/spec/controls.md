@@ -436,6 +436,10 @@ How the knob sets them:
   caught: it sets nothing until its reading reaches or passes the value, then follows it
   (D54, D63; at the start, N1). While not caught the screen blinks its place (D63, in time
   with the panel, D64).
+- A value at either end of the range (no time, or 5 s) is caught at its stop within the
+  dead band: a reading within `knob_dead_band` of a stop reads as that stop, since a pot
+  cannot pass its own stop, and one resting a few readings short of it would never catch a
+  value held there (D54; the dead knob of the unit test, 2026-11-24).
 - A preset sets brake and start together and the knob catches up to it (D62; the values,
   N13). With a preset chosen, turning the knob still updates that time once caught (D65).
 - The brake settings panel (the overlay) shows the lift ramp beside the brake and the start

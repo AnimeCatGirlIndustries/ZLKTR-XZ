@@ -169,16 +169,25 @@ pub const Settings = struct {
     }
 };
 
-/// VINYL SPEED ADJUST's reading as a time: a line from no time at the knob's 0 to the
-/// longest at its top, the same line for the brake, the start and the lift.
+/// VINYL SPEED ADJUST's reading as a time, the same line for the brake, the start and the
+/// lift. A reading within the knob's dead band of a stop is that stop: no time at the 0
+/// stop, the longest at the top. A pot cannot pass its own stop, and one that rests a few
+/// readings short of it would never reach a value held at the end of the range, so the knob
+/// would never catch it (D54; the dead knob of Colin's unit test, 2026-11-24). Between the
+/// two a line.
 pub fn knobMs(reading: u16) u16 {
-    const r: u32 = @min(reading, config.control.vinyl_top);
-    return @intCast(r * config.control.vinyl_most_ms / config.control.vinyl_top);
+    const zone = config.control.knob_dead_band;
+    const top = config.control.vinyl_top;
+    if (reading <= zone) return 0;
+    if (reading >= top - zone) return config.control.vinyl_most_ms;
+    return @intCast(@as(u32, reading - zone) * config.control.vinyl_most_ms / (top - 2 * zone));
 }
 
 comptime {
     std.debug.assert(config.control.vinyl_most_ms <= std.math.maxInt(u16));
     std.debug.assert(config.control.lift_default_ms <= config.control.vinyl_most_ms);
+    // a line between the stops' zones
+    std.debug.assert(2 * config.control.knob_dead_band < config.control.vinyl_top);
     for (std.enums.values(Preset)) |preset| {
         std.debug.assert(preset.times().brake_ms <= config.control.vinyl_most_ms);
         std.debug.assert(preset.times().start_ms <= config.control.vinyl_most_ms);
@@ -202,10 +211,16 @@ fn held(ms: u16) u16 {
     return knobMs(readingOf(ms));
 }
 
-test "VINYL SPEED ADJUST is no time at 0, the longest at its top and past it, a line between" {
+test "VINYL SPEED ADJUST is no time within its dead band of 0, the longest within it of its top and past it, a line between" {
+    const top = config.control.vinyl_top;
+    const most: u16 = config.control.vinyl_most_ms;
     try testing.expectEqual(@as(u16, 0), knobMs(0));
-    try testing.expectEqual(@as(u16, config.control.vinyl_most_ms), knobMs(config.control.vinyl_top));
-    try testing.expectEqual(@as(u16, config.control.vinyl_most_ms), knobMs(std.math.maxInt(u16)));
+    try testing.expectEqual(@as(u16, 0), knobMs(band));
+    try testing.expect(knobMs(band + 1) > 0);
+    try testing.expectEqual(most, knobMs(top));
+    try testing.expectEqual(most, knobMs(top - band));
+    try testing.expect(knobMs(top - band - 1) < most);
+    try testing.expectEqual(most, knobMs(std.math.maxInt(u16)));
     try testing.expectEqual(@as(u16, 2_497), knobMs(511));
     var last: u16 = 0;
     for (0..config.control.vinyl_top + 1) |r| {
@@ -342,4 +357,39 @@ test "the overlay pops out at a change and hides 1.5 s after the last" {
     _ = s.turned(700, false, t0 + std.time.ns_per_s);
     try testing.expect(s.overlay.whole(t0 + std.time.ns_per_s + targets.hide_ns));
     try testing.expectEqual(@as(u64, 0), s.overlay.grown(t0 + std.time.ns_per_s + targets.hide_ns + targets.pop_ns));
+}
+
+test "a value held at either end of the range is caught at its stop within the dead band, brake, start and lift: a pot cannot pass its own stop" {
+    const top = config.control.vinyl_top;
+    const most: u16 = config.control.vinyl_most_ms;
+    for ([_]Knob{ .brake, .start, .lift }) |knob| {
+        // 0 held, the knob resting a few readings above its 0 stop at power-on: caught
+        var low: Settings = .{ .brake_ms = 0, .start_ms = 0, .lift_ms = 0 };
+        low.sets = knob;
+        try testing.expect(!low.turned(band / 2, true, 1));
+        try testing.expect(low.caught);
+        // and from the middle, turned down to its stop, never reading 0: caught, the value
+        // left at 0, and followed once the knob comes back up
+        low = .{ .brake_ms = 0, .start_ms = 0, .lift_ms = 0 };
+        low.follow(knob);
+        _ = low.turned(500, true, 1);
+        try testing.expect(!low.caught);
+        try testing.expect(!low.turned(band, false, 2));
+        try testing.expect(low.caught);
+        try testing.expectEqual(@as(u16, 0), low.of(knob));
+        try testing.expect(low.turned(100, false, 3));
+        try testing.expectEqual(knobMs(100), low.of(knob));
+        // the longest held, the knob resting a few readings short of its top: caught
+        var high: Settings = .{ .brake_ms = most, .start_ms = most, .lift_ms = most };
+        high.follow(knob);
+        _ = high.turned(500, true, 1);
+        try testing.expect(!high.caught);
+        try testing.expect(!high.turned(top - band, false, 2));
+        try testing.expect(high.caught);
+        try testing.expectEqual(most, high.of(knob));
+        high = .{ .brake_ms = most, .start_ms = most, .lift_ms = most };
+        high.sets = knob;
+        try testing.expect(!high.turned(top - band / 2, true, 1));
+        try testing.expect(high.caught);
+    }
 }
