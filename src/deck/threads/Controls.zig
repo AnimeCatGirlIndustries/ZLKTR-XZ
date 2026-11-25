@@ -254,8 +254,9 @@ fn run(self: *Controls, thread: *Thread) !void {
         if (stop_by) |by| {
             const late = os.sys.monotonicNs() >= by;
             if (self.decksDone() or late) {
-                if (late) log.warn("the decks did not say they were done within {d} ms: the outputs are taken down without it", .{config.control.stop_within_ms});
+                if (late) log.warn("the decks did not say they were done within {d} ms: the outputs are taken down without it", .{config.control.stop_within_ms}) else log.info("stopping: the decks are done", .{});
                 self.feed(.stopped);
+                log.info("stopping: the outputs taken down; the links let go", .{});
                 break;
             }
         }
