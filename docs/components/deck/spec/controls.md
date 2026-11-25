@@ -97,7 +97,7 @@ What crosses:
 | From | To | What | How |
 |---|---|---|---|
 | the jog's link | the deck | every reply, with its time | the deck's own read of its node, each turn |
-| the controls | the deck | the mode, SHIFT (with the time of its last change), the brake, start and scratch times, the slider's asked tempo | one published `Surface` a deck, read once a turn, one attempt. Levels: the latest is the truth, so nothing is owed again |
+| the controls | the deck | the mode, SHIFT (with the time of its last change), the brake and start times and the scratch wind-down, the slider's asked tempo | one published `Surface` a deck, read once a turn, one attempt. Levels: the latest is the truth, so nothing is owed again |
 | the controls | the deck | load, unload, TEMPO RESET (with whether SHIFT was down) | the deck's ring. Events: each happened once |
 | the deck | everyone | its report: transport, tempo, the lock, whether the slider has caught up, the platter's state, the playhead | the published report, once a turn |
 | the controls | the screen | the mode, the settings, the knob, the overlay | the controls' published `Said`, as built, less the tempo and the lock |
@@ -181,7 +181,7 @@ a let-go does not forget the platter, and the tracker never starts again.
 | **Free** | not acted on | the motor: the tempo's step playing, nothing stopped, over the start and brake times | nothing |
 | **Nudge** | turned untouched while the motor runs: the rim (D39) | the motor bent by the platter's speed, within the nudge's most | nothing: the speed is the tracker's |
 | **Held** | the record under the hand, VINYL (D39) | the platter: its speed, its place locked to its count | the anchor (a count and a frame of the track), whether a switch or a motion began it, and when the switch went off, if it has |
-| **Spin** | let go of: the record carried on (D115) | the platter's speed at the let-go, brought in a line to the motor's over the scratch time (D112) | the speed at the let-go and its time |
+| **Spin** | let go of: the record carried on (D115), as a turntable's | the platter's speed at the let-go, winding toward the motor's speed at the scratch rate (D117): pulled back up or down to the tempo on a playing deck, winding down until it stops on a stopped one. The faster the spin, the longer it takes | the speed at the let-go and its time |
 | **Bend** | the top touched in CDJ mode (D39) | the motor at the deck's tempo, which the platter's turn moves as it is spun (D114) | the tempo at the touch and the count at the touch |
 | **Scrub** | turned with SHIFT held, in any mode (D38, D39) | the motor, and the playhead jumping with the count | the count at the last block |
 
@@ -240,7 +240,7 @@ the next touch (a choice; N23 is not taken).
 The switch closes 15 to 135 ms after the hand moves the platter. The tracker sees that
 motion; the question is what the machine does with it.
 
-**Proposed: a hold by motion, where nothing else can explain the motion** (question 2).
+**Proposed: a hold by motion, where nothing else can explain the motion** (the question below).
 
 - *A stopped deck, VINYL.* An untouched platter that moves past the still speed is held at
   once, anchored at the reply where it left rest. The deck had not moved, so the anchor is
@@ -319,7 +319,7 @@ nothing stopped, reached over the start or brake time.
 | TEMPO RESET | D51 | D51 | D51 | D51 | ignored (a choice) | D51 |
 | TEMPO slider | locked: ignored. Else it writes the tempo once it has caught it (D50, D53) | as Free | as Free | as Free | ignored: locked | as Free |
 | VINYL SPEED ADJUST | never the deck's: the controls' (below). The times it sets reach the deck as settings | | | | | |
-| Brake, start or scratch time changed | from the next block, in every state | | | | | |
+| Brake, start or scratch wind-down changed | from the next block, in every state | | | | | |
 | PLAY pressed | the motor starts or brakes | as Free; the bend kept | the motor starts or brakes underneath, heard after the let-go | the spin aims at the motor's new speed | as Free | as Free |
 | CUE pressed | ignored in every state: CUE comes with its own spec | | | | | |
 | LOAD (the track ready) | the new track, at its first frame, stopped | Free | the hold goes on; the platter's place is the new track's first frame | the spin goes on, on the new track, aiming at nothing (stopped) | the bend goes on; the tempo and lock kept (D53) | the scrub goes on, from the first frame |
@@ -348,11 +348,21 @@ and a drive's settings.
 
 ### The brake, start and scratch settings, and the knob
 
-A deck's settings: the brake time, the start time (each 0 to 5 s, D41), the scratch time
-(the let-go's ramp, D112), the overlay's lock (D61), and BEAT (refused until a deck has a
-beat grid, N24).
+A deck's settings: the brake time, the start time (each 0 to 5 s, D41), the scratch
+wind-down (D112, D117), the overlay's lock (D61), and BEAT (refused until a deck has a beat
+grid, N24).
 
-- VINYL SPEED ADJUST sets the brake; with SHIFT held or cooling, the start (D38).
+**The scratch wind-down is a turntable's** (D117). It is the time a let-go platter takes to
+lose a speed of one: a record spun at twice its speed takes twice it to come back to the
+tempo or to stop, a flick at 8 takes eight times it. It is a rate, as the brake and start
+are, never a fixed time for the whole way. A wind-down of 0 is a let-go straight to the
+motor's speed.
+
+- VINYL SPEED ADJUST sets the brake; with SHIFT held or cooling, the start (D38); **with the
+  jog's top held, the scratch wind-down** (D117: "a combo of holding scratch + the knob").
+  The deck publishes its touch in its report, and the controls read it there; the hold
+  the hand makes goes on as any hold (the gating table), so setting the wind-down is done
+  with the record under the hand, as on a turntable.
 - The knob is absolute, so after anything changes what it sets under it (the program's
   start, SHIFT over and back, an unlock, a preset, a drive's file) it is not caught: it sets
   nothing until its reading reaches or passes the value, then follows it (D54, D63; at the
@@ -360,8 +370,8 @@ beat grid, N24).
   D64).
 - A preset sets brake and start together and the knob catches up to it (D62; the values,
   N13). With a preset chosen, turning the knob still updates that time once caught (D65).
-- The scratch time is set on the overlay, not by the side knob (D112). How it is set is
-  question 1.
+- The brake settings panel (the overlay) shows the scratch wind-down beside the brake and
+  the start (D117), and pops out when the knob sets it, as for the brake.
 - Locked, the knob sets nothing and sends nothing; a turn still shows the overlay, dark
   (D63).
 
@@ -379,7 +389,7 @@ change of the raw reading". The pop takes 150 ms (N15).
 
 ### What is kept in `deck.conf`
 
-Each deck's brake, start and scratch times and the overlay's lock, and the jogs' display
+Each deck's brake and start times, scratch wind-down and the overlay's lock, and the jogs' display
 mode (D70). Written by the disk thread about 5 s after a hand's change (D63). A drive's file
 is applied at the start only while no hand has changed anything. The tempo, its lock and
 the mode are not kept.
@@ -443,7 +453,7 @@ in the change that adds it.
 | `deck.jog.scrub_turn_frames` | as now | N5 |
 | `deck.jog.cdj_ppm_a_turn` | 50,000 | N3, moved from the controls |
 | `deck.jog.records_a_turn` | 16 | a choice: a turn's bound; about 3 come a block |
-| `control.scratch_default_ms` | 0 | a choice, until he sets his own (D112: "set once to preference") |
+| `control.scratch_default_ms` | 1,000 | a choice, until he sets his own (D112: "set once to preference"): a speed of one lost in a second, the feel of a light platter |
 | `control.knob_dead_band` | 8 readings | a choice |
 | `control.shift_cool_down_ms`, `overlay_hide_ms` | 500, 1,500 | D38, D62 |
 | `deck.greatest_step` | 8 | N11; stock's player holds its speed at 8 too |
@@ -459,9 +469,9 @@ Every reply is made in the test with the field under test named; no captured byt
 |---|---|
 | The jog's reply | each field from a reply made with that field alone set: the count's two bytes, the period's, byte 6 as the sign, byte 7 as the touch, PLAY, CUE |
 | The tracker | a period of 289 ticks with byte 6 clear is the record's speed forwards, and with it set backwards; 0 and ffff are no speed; ten turns forwards through the 16-bit wrap are 64,800 counts more; 10 ms with no reply begins stock's decay, and under 0.05 the speed is 0; the first reply has no movement and no speed; a gap in `seq` takes the nearer way; a link not answering zeroes the speed; a period after a turn-round is not believed until two counts go the same way; a time between two replies is answered in a line; past the newest, held within one count |
-| The platter's state machine | every cell of the gating table; a spin carries the let-go's speed and reaches the motor's in the scratch time; a press during a spin takes the platter's speed at once, with no step in what is heard; a stopped deck turned before its switch is held from the first counts, its anchor exact; a hold by motion with no touch ends as a let-go when the platter goes still; a switch off for less than the release time does not let go; a flick past 8 is held at 8, the place given up and counted, and let go at 8; a load, PLAY and a pause during a hold |
+| The platter's state machine | every cell of the gating table; a spin carries the let-go's speed and winds to the motor's at the scratch rate, so a faster spin takes proportionally longer, and on a stopped deck it stops; a press during a spin takes the platter's speed at once, with no step in what is heard; a stopped deck turned before its switch is held from the first counts, its anchor exact; a hold by motion with no touch ends as a let-go when the platter goes still; a switch off for less than the release time does not let go; a flick past 8 is held at 8, the place given up and counted, and let go at 8; a load, PLAY and a pause during a hold |
 | The deck's step | below, in [deck.md](deck.md): no warble on a steady drag with replies 1 ms ± 0.5 ms apart, 1 to 4 counts each; ten held turns are ten turns of the track to within a count; a resting hand that rocks the count 40 counts in a second leaves the deck still and silent, and in CDJ leaves the tempo where it was |
-| The controls | SHIFT's cool-down; the knob's catch-up after the start, SHIFT, an unlock and a preset; its dead band; the overlay's show and hide; the scratch time set on the overlay; a drive's settings; TEMPO RESET sent with SHIFT down, and not in its cool-down |
+| The controls | SHIFT's cool-down; the knob's catch-up after the start, SHIFT, an unlock and a preset; its dead band; the overlay's show and hide; the scratch wind-down set by the knob with the jog's top held, and shown on the brake settings panel; a drive's settings; TEMPO RESET sent with SHIFT down, and not in its cool-down |
 
 ### On the emulator
 
@@ -490,19 +500,11 @@ A sitting must show:
 
 ## Questions for Colin
 
-1. **How is the scratch time set on the overlay?** D112 says it appears on the brake and
-   start setting, "not the side". Does "the side" mean the VINYL SPEED ADJUST knob on the
-   side, or the side information panel? *Recommended:* a SCRATCH row on the overlay; a touch
-   selects it, and while the overlay is up the knob sets the scratch time, caught up as the
-   brake is. If the knob is what he ruled out, touch presets on that row instead.
-2. **Should motion start a hold before the switch closes,** on a stopped deck and during a
-   spin? *Recommended: yes* (section [Motion before the touch](#motion-before-the-touch)).
-   The alternative is the switch alone, 15 to 135 ms late everywhere.
-3. **The spin's ramp: a time for the whole way, or a rate?** *Recommended:* the scratch time
-   is the whole way from the let-go's speed to the motor's, however fast the spin. The
-   alternative is a rate, as the brake and start are (a change of a speed of one in that
-   time), under which a spin at 8 takes seven times as long, which the review found too
-   long.
+1. **Should motion start a hold before the switch closes,** on a stopped deck and when
+   catching a spin? On a turntable the record moves the moment a hand moves it; our touch is
+   a pressure switch that closes 15 to 135 ms later. *Recommended: yes*, as a turntable
+   behaves (section [Motion before the touch](#motion-before-the-touch)). The alternative is
+   the switch alone, late everywhere.
 
 ## Choices that are not Colin's
 
@@ -510,7 +512,7 @@ New in this spec, each to stand until he says otherwise: the look-back of 2 ms; 
 time of 25 ms; a period believed only after two counts the same way; the braking hand's 25%
 in 20 ms; the correction's 50 ms, 3% and one-count dead band; the place given up past 8;
 JOG MODE read at the next touch; TEMPO RESET ignored with a hand on CDJ's top; the knob's
-dead band of 8; the scratch time's default of 0; the tempo's lock owned by the deck; 16
+dead band of 8; the scratch wind-down's default of 1 s; the tempo's lock owned by the deck; 16
 records a turn. N3, N4, N5, N11, N13, N15, N22 and N24 stand as listed in decisions.md. N6,
 N7, N8 and N16 are replaced here. N2 is replaced: CDJ's tempo is the deck's.
 
