@@ -31,7 +31,14 @@ pub const Shape = struct {
     peer: ?PeerShape = null,
 };
 
-pub const PeerShape = struct { files: u16, requests: u16, msize: u32 };
+pub const PeerShape = struct {
+    files: u16,
+    requests: u16,
+    msize: u32,
+    /// How long the flush of a request given up for its deadline may take: past it, the
+    /// session has stopped answering and ends (core's client, `late`).
+    flush_within_ns: u64,
+};
 
 /// The top byte of a ring request's word that says it is one of these: the rest of the
 /// ring's requests are the thread's own and carry another.
@@ -131,6 +138,9 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         io: *linux.IoUring,
         /// A peer request's op, by its token's slot; and what waits to be taken.
         tokens: [requests_most]?struct { id: flights.Id, generation: u16 } = @splat(null),
+        /// Requests given up for their deadlines, whose flush is awaited: asked late once more
+        /// past `deadline_ns`, which ends the session if the flush has not been answered.
+        flushing: [requests_most]?struct { token: peer.Token, deadline_ns: u64 } = @splat(null),
         waiting: [shape.flights + 4]Taken = undefined,
         waiting_from: usize = 0,
         waiting_count: usize = 0,
@@ -355,21 +365,50 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
 
         /// A peer's op past its deadline: its session ends (core's rule: no flush is tracked),
         /// and every op on it with it. False for an op that is not a peer's.
-        fn lateOnPeer(self: *Self, id: flights.Id) bool {
+        fn lateOnPeer(self: *Self, id: flights.Id, now_ns: u64) bool {
             const flight = self.flying.get(id) orelse return false;
             const link = switch (self.root[flight.volume.index()]) {
                 .peer => |l| l,
                 else => return false,
             };
-            for (self.tokens, 0..) |t, slot| if (t) |held| if (held.id.slot == id.slot and held.id.generation == id.generation) {
-                link.session.late(.{ .slot = @intCast(slot), .generation = held.generation });
+            const token: peer.Token = for (self.tokens, 0..) |t, slot| {
+                if (t) |held| if (held.id.slot == id.slot and held.id.generation == id.generation) break .{ .slot = @intCast(slot), .generation = held.generation };
+            } else {
+                // an op the session never took has no request to flush: the session ends
+                link.session.closed();
+                self.drain(link);
+                return true;
+            };
+            // core's rule: the request is flushed and the session goes on; the op fails `late`,
+            // and whoever asked may ask again
+            link.session.late(token);
+            self.tokens[token.slot] = null;
+            const who = flight.who;
+            switch (flight.op) {
+                .open => self.release(self.filling[id.slot]),
+                .close => |f| self.release(f.slot),
+                else => {},
+            }
+            _ = self.flying.end(id);
+            self.put(.{ .done = .{ .who = who, .done = .{ .failed = .late } } });
+            for (&self.flushing) |*entry| if (entry.* == null) {
+                entry.* = .{ .token = token, .deadline_ns = now_ns + shape.peer.?.flush_within_ns };
                 break;
             };
-            // an op the session never took (asked before it opened) has no token: the session
-            // ends all the same
-            if (link.session.phase != .ended) link.session.closed();
             self.drain(link);
             return true;
+        }
+
+        /// Flushes past their deadline: each request asked late once more, which ends the
+        /// session when its flush has not been answered, and does nothing when it has.
+        fn flushesOverdue(self: *Self, now_ns: u64) void {
+            for (&self.flushing) |*entry| if (entry.*) |held| if (now_ns >= held.deadline_ns) {
+                entry.* = null;
+                for (self.links) |maybe| if (maybe) |link| if (self.root[link.volume.index()] == .peer) {
+                    link.session.late(held.token);
+                    self.drain(link);
+                };
+            };
         }
 
         /// A file opened on a peer, as its session names it, or null.
@@ -601,9 +640,10 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         pub fn overdue(self: *Self, now_ns: u64) !void {
             while (self.flying.overdue(now_ns)) |id| {
                 self.late += 1;
-                if (comptime shape.peer != null) if (self.lateOnPeer(id)) continue;
+                if (comptime shape.peer != null) if (self.lateOnPeer(id, now_ns)) continue;
                 try self.giveUp(id);
             }
+            if (comptime shape.peer != null) self.flushesOverdue(now_ns);
         }
 
         /// Whether nothing of a volume is in hand: no op of it in flight, no file of it open.
@@ -626,7 +666,11 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
 
         /// The soonest deadline among what is in flight, for the thread's wait.
         pub fn soonest(self: *const Self) ?u64 {
-            return self.flying.soonest();
+            var soon = self.flying.soonest();
+            for (self.flushing) |entry| if (entry) |held| {
+                soon = if (soon) |s| @min(s, held.deadline_ns) else held.deadline_ns;
+            };
+            return soon;
         }
 
         // ---- an op's steps

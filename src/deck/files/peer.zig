@@ -92,7 +92,9 @@ pub fn Peer(comptime capacity: client.Capacity, comptime msize: u32) type {
             }
         }
 
-        /// A request's deadline has passed: the session ends.
+        /// A request's deadline has passed: core's client flushes it and the session goes on
+        /// (its C8); asked again while its flush is unanswered, the far end has stopped answering
+        /// and the session ends `late`.
         pub fn late(self: *Self, token: Token) void {
             switch (self.phase) {
                 .session => |*machine| if (machine.late(token)) |why| self.end(.{ .session = why }),
@@ -423,11 +425,21 @@ test "a name the far end does not hold is refused and the session goes on; the w
     try testing.expect(failed == .opening);
 }
 
-test "a request past its deadline ends the session; bytes that are no message end it too" {
+test "a request past its deadline is flushed and the session goes on; asked late again with its flush unanswered, the session ends; bytes that are no message end it too" {
     const rig = try Rig.make(1500);
     defer rig.destroy();
     _ = try rig.open();
-    const asked = rig.peer.submit(.{ .open = .{ .path = Far.name, .access = .read } });
+    _ = rig.peer.submit(.{ .open = .{ .path = Far.name, .access = .read } });
+    const opened = (try rig.step()).done.done.opened;
+    // a read given up before its reply is taken: flushed, and the session goes on
+    var page: [512]u8 = undefined;
+    const asked = rig.peer.submit(.{ .read = .{ .file = opened.file, .offset = 0, .into = &page } });
+    // sent, and the far end never given it: no reply will come
+    const out = rig.peer.pending().?;
+    rig.peer.sent(out.len);
+    rig.peer.late(asked.token);
+    try testing.expectEqual(TestPeer.Event.none, rig.peer.next());
+    // asked late again, its flush not yet answered: the far end has stopped answering
     rig.peer.late(asked.token);
     try testing.expectEqual(TestPeer.Event{ .ended = .{ .session = .late } }, rig.peer.next());
 

@@ -16,7 +16,9 @@ const files = deck.files;
 const Done = files.Done;
 
 const msize = 64 * 1024;
-const Files = files.Files(u8, .{ .flights = 8, .volumes = 1, .open = 4, .peer = .{ .files = 4, .requests = 4, .msize = msize } });
+const Files = files.Files(u8, .{ .flights = 8, .volumes = 1, .open = 4, .peer = .{ .files = 4, .requests = 4, .msize = msize, .flush_within_ns = flush_within_ns } });
+/// A flush's deadline, short for the tests.
+const flush_within_ns = 300 * std.time.ns_per_ms;
 const volume = files.Volume.of(0);
 const never = std.math.maxInt(u64);
 
@@ -29,6 +31,8 @@ const Far = struct {
     pub const Node = u32;
     const name = "a tone.wav";
     const length = 200_000;
+    /// The offset of a read held, never answered.
+    const stall_at = 100_000;
 
     fn byteAt(at: u64) u8 {
         return @truncate(at *% 7 +% at / 251);
@@ -64,6 +68,8 @@ const Far = struct {
     }
 
     pub fn read(_: *Far, node: Node, offset: u64, into: []u8, _: server.Token) server.Answer(u32) {
+        // a read the far end never answers: it is held until it is flushed
+        if (offset == stall_at) return .pending;
         if (node != 1 or offset >= length) return .{ .done = 0 };
         const n: usize = @intCast(@min(into.len, length - offset));
         for (into[0..n], 0..) |*b, i| b.* = byteAt(offset + i);
@@ -99,6 +105,9 @@ const FarServer = server.Server(Far, .{ .fids = 8, .pending = 1 });
 const FarEnd = struct {
     fd: i32,
     stop_after: ?usize = null,
+    /// After this many messages, every message is read and none answered: a far end that
+    /// has stopped answering, its socket still open.
+    deaf_after: ?usize = null,
     far: Far = .{},
     machine: FarServer = .init(msize),
     in: [msize]u8 = undefined,
@@ -112,9 +121,12 @@ const FarEnd = struct {
             if (!readAll(self.fd, self.in[0..4])) return;
             const size = std.mem.readInt(u32, self.in[0..4], .little);
             if (size < 7 or size > msize or !readAll(self.fd, self.in[4..size])) return;
+            if (self.deaf_after) |n| if (answered >= n) continue;
             switch (self.machine.answer(&self.far, self.in[0..size], &self.out)) {
                 .reply => |bytes| if (!writeAll(self.fd, bytes)) return,
-                .pending, .drop => return,
+                // held: its flush is answered when it comes
+                .pending => {},
+                .drop => return,
             }
             answered += 1;
         }
@@ -152,9 +164,14 @@ const Bench = struct {
 
     /// The socket pair, the far end on its thread, and the session opened by its key.
     fn begin(self: *Bench, stop_after: ?usize) !void {
+        return self.beginFar(.{ .fd = -1, .stop_after = stop_after });
+    }
+
+    fn beginFar(self: *Bench, far: FarEnd) !void {
         var pair: [2]i32 = undefined;
         try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair)));
-        far_end = .{ .fd = pair[1], .stop_after = stop_after };
+        far_end = far;
+        far_end.fd = pair[1];
         self.thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
         self.ours_fd = pair[0];
         self.io = try linux.IoUring.init(16, 0);
@@ -270,6 +287,77 @@ test "the far end going away ends the session: told so, a read in flight fails g
         },
     };
     try testing.expectEqual(Files.Submit{ .refused = .gone }, try bench.all.submit(.{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } }, 0, never));
+    // a file of the volume that left is still let go
+    try testing.expectEqual(Files.Submit{ .refused = .gone }, try bench.all.submit(.{ .close = file.file }, 0, never));
+}
+
+test "a read past its deadline fails late and is flushed; the session goes on, and the read asked again is answered" {
+    var bench: Bench = undefined;
+    try bench.begin(null);
+    defer bench.end();
+    _ = try bench.told();
+    const file = (try bench.do(.{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } })).opened;
+    // the far end holds this read: past its deadline it is given up
+    const soon = os.sys.monotonicNs() + 100 * std.time.ns_per_ms;
+    try testing.expectEqual(Files.Submit.flying, try bench.all.submit(.{ .read = .{ .file = file.file, .offset = Far.stall_at, .into = read_back[0..1024] } }, 9, soon));
+    while (true) {
+        try bench.all.overdue(os.sys.monotonicNs());
+        if (bench.all.take()) |t| {
+            try testing.expectEqual(@as(u8, 9), t.done.who);
+            try testing.expectEqual(Done{ .failed = .late }, t.done.done);
+            break;
+        }
+        try bench.all.pump();
+        os.sys.sleepNs(10 * std.time.ns_per_ms);
+        var cqes: [16]linux.io_uring_cqe = undefined;
+        if (bench.io.cq_ready() > 0) {
+            const n = try bench.io.copy_cqes(&cqes, 0);
+            for (cqes[0..n]) |cqe| _ = try bench.all.completed(cqe);
+        }
+    }
+    // the session and its file go on: another read is answered, byte for byte
+    try testing.expectEqual(Done{ .read = 1024 }, try bench.do(.{ .read = .{ .file = file.file, .offset = 0, .into = read_back[0..1024] } }));
+    for (read_back[0..1024], 0..) |b, i| try testing.expectEqual(Far.byteAt(i), b);
+    // and past the flush's deadline, its flush answered, nothing ends
+    os.sys.sleepNs(flush_within_ns + 50 * std.time.ns_per_ms);
+    try bench.all.overdue(os.sys.monotonicNs());
+    try testing.expectEqual(Done.ok, try bench.do(.{ .close = file.file }));
+}
+
+test "a far end that answers neither a read nor its flush: the read fails late, and at the flush's deadline the session ends" {
+    var bench: Bench = undefined;
+    // the opening's seven messages and the file's three, then silence
+    try bench.beginFar(.{ .fd = -1, .deaf_after = 10 });
+    defer bench.end();
+    _ = try bench.told();
+    const file = (try bench.do(.{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } })).opened;
+    const soon = os.sys.monotonicNs() + 100 * std.time.ns_per_ms;
+    try testing.expectEqual(Files.Submit.flying, try bench.all.submit(.{ .read = .{ .file = file.file, .offset = 0, .into = read_back[0..1024] } }, 9, soon));
+    var late = false;
+    var ended = false;
+    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    while (!(late and ended) and os.sys.monotonicNs() < until) {
+        try bench.all.overdue(os.sys.monotonicNs());
+        while (bench.all.take()) |t| switch (t) {
+            .done => |d| {
+                try testing.expectEqual(Done{ .failed = .late }, d.done);
+                late = true;
+            },
+            .told => |news| {
+                try testing.expect(news == .ended);
+                try testing.expectEqual(deck.files.peer.Ended{ .session = .late }, news.ended.why);
+                ended = true;
+            },
+        };
+        try bench.all.pump();
+        os.sys.sleepNs(10 * std.time.ns_per_ms);
+        if (bench.io.cq_ready() > 0) {
+            var cqes: [16]linux.io_uring_cqe = undefined;
+            const n = try bench.io.copy_cqes(&cqes, 0);
+            for (cqes[0..n]) |cqe| _ = try bench.all.completed(cqe);
+        }
+    }
+    try testing.expect(late and ended);
     // a file of the volume that left is still let go
     try testing.expectEqual(Files.Submit{ .refused = .gone }, try bench.all.submit(.{ .close = file.file }, 0, never));
 }
