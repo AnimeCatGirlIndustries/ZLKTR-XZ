@@ -1423,3 +1423,37 @@ test "a load, PLAY and a pause during a hold: the hold goes on at the new track'
     try testing.expectEqual(@as(Step, 0), deck.track.loaded.motor);
     try testing.expectEqual(Transport.stopped, deck.track.loaded.transport);
 }
+
+test "a hand already on the record when the jog's link answers again holds it at once, anchored where the deck is, nothing repaid; PLAY found down is no press" {
+    var a: Small = undefined;
+    var deck = play(longTrack(&a)).deck;
+    var h = handAt(&deck, 0);
+    var wake: u64 = 1 * ms;
+    for (0..5) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    h.press(&deck, wake, true);
+    try testing.expect(deck.platter == .held);
+    // the link stops answering mid-hold: the touch taken as off, a let-go on the running motor
+    const edges = h.jog.lost(wake);
+    deck = next(deck, &h.jog, .{ .reply = .{ .edges = edges, .ns = wake } }, wake).deck;
+    try testing.expect(deck.platter == .spin);
+    // back to the motor at the lift ramp, within the test's short track
+    for (0..60) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expect(deck.platter == .free);
+    // it answers again, the hand still on and PLAY found down: held at once where the deck is,
+    // and the transport as it was
+    const at: i64 = @intCast(deck.track.loaded.at.fixed());
+    const r: Reply_ = .{ .play = true, .cue = false, .down = false, .touch = true, .count = h.raw, .period = null };
+    const first = h.jog.feed(r, wake, h.seq);
+    try testing.expectEqual(@as(?bool, true), first.touch);
+    try testing.expect(!first.play);
+    deck = next(deck, &h.jog, .{ .reply = .{ .edges = first, .ns = wake } }, wake).deck;
+    try testing.expect(deck.platter == .held);
+    try testing.expectEqual(at, deck.platter.held.anchor_frame);
+    try testing.expectEqual(Transport.playing, deck.track.loaded.transport);
+}

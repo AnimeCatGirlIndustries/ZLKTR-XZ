@@ -107,6 +107,10 @@ fn spinning(r: *const engine.Report) bool {
     return r.platter == .spin and !r.touch;
 }
 
+fn untouched(r: *const engine.Report) bool {
+    return !r.touch;
+}
+
 fn atRest(r: *const engine.Report) bool {
     return r.platter == .free and r.step == 0;
 }
@@ -190,6 +194,38 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     }
     try running.until(atRest, "the platter at rest after its spin");
     try testing.expect(running.counts.jog_replies >= 11);
+}
+
+test "a hold whose jog's link drops and comes back with the hand still on the platter is held again at once, where the deck is" {
+    var running: Running = .{};
+    try running.begin(.{});
+    defer running.stop();
+    var platter: jog_far.Platter = .{ .count = 2000 };
+    platter.send(.jog_l);
+    far.sleepMs(30);
+    platter.touched = true;
+    platter.send(.jog_l);
+    try running.until(held, "the platter held");
+    const opens = running.counts.jog_opens;
+    // the link's driver unbound under the deck: its node gone, and the touch taken as off
+    try far.unbind(.jog_l);
+    try running.until(untouched, "the jog's link gone, the touch taken as off");
+    try far.bind(.jog_l);
+    // the deck opens the node again, tried every second
+    const limit = os.sys.monotonicNs() + patience_ns;
+    while (running.counts.jog_opens == opens) {
+        if (os.sys.monotonicNs() > limit) {
+            std.debug.print("the deck never opened its jog again: its counts {any}\n", .{running.counts});
+            return error.TestUnexpectedResult;
+        }
+        far.sleepMs(10);
+        running.look();
+    }
+    // the link answers again with the hand still on: its first reply holds at once
+    const at = running.at();
+    platter.send(.jog_l);
+    try running.until(held, "held again at once, the hand still on");
+    try testing.expect(@abs(running.at() - at) <= count_frames);
 }
 
 test "PLAY in the jog's reply moves the transport: pressed, the deck plays; pressed again, it stops" {
