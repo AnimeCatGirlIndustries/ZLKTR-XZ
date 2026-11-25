@@ -147,6 +147,7 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     platter.send(.jog_l);
     try running.until(held, "the platter held");
     const anchor = running.at();
+    const anchor_place = placeOf(&running.report);
 
     // turned forwards at twice the record's speed, 1,600 counts in eight replies, through
     // the count's wrap at 0x10000; then still under the hand
@@ -197,12 +198,98 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     platter.rest();
     platter.send(.jog_l);
     try running.until(atRest, "the platter at rest after its let-go");
-    const followed = anchor + framesOf(counted);
-    if (@abs(running.at() - followed) > 3 * count_frames) {
-        std.debug.print("at rest after the let-go, the deck at {d}, the counts at {d}: its report {any}\n", .{ running.report.at.frame, followed, running.report });
+    const followed = anchor_place + engine.platter.framesOfPlace(counted * deck.jog.tracker.one);
+    if (@abs(placeOf(&running.report) - followed) > engine.platter.count_frames) {
+        std.debug.print("at rest after the let-go, the deck at {d}, the counts at {d}: its report {any}\n", .{ running.report.at.frame, followed >> 32, running.report });
         return error.TestUnexpectedResult;
     }
     try testing.expect(running.counts.jog_replies >= 11);
+}
+
+/// A reply of a coasting platter: `wait_ms` after the last is sent, the count moved by
+/// `counts` at `speed`.
+const Coasting = struct { wait_ms: u64, counts: i32, speed: jog_far.Speed };
+
+/// A let-go on a stopped deck, and the platter's coast after it as its replies are sent.
+const Coast = struct {
+    what: []const u8,
+    /// The hand let go from rest: a hold by the switch on a still platter begins at rest in
+    /// its band. Else it let go from a drag.
+    rested: bool,
+    replies: []const Coasting,
+};
+
+/// `n` replies, each `r`.
+fn repeat(comptime n: usize, comptime r: Coasting) [n]Coasting {
+    return @splat(r);
+}
+
+/// Coasts slow and quick, either way, their replies late and stalled: the emulator's own
+/// stalls come on top, and none of it may move where a coast ends. The deck starts at the
+/// track's first frame, and the coasts keep it past it: forwards 192 counts, then 212 and 24,
+/// and back 350 last, which leaves 78 behind it.
+const coasts = [_]Coast{
+    .{ .what = "a light spin from a hand at rest, each reply less than the band", .rested = true, .replies = &repeat(12, .{ .wait_ms = 5, .counts = 16, .speed = 900 }) },
+    .{ .what = "a spin with a stall before its last reply, less than the band", .rested = false, .replies = &(repeat(8, .{ .wait_ms = 5, .counts = 20, .speed = 1111 }) ++ .{Coasting{ .wait_ms = 40, .counts = 12, .speed = 1111 }}) },
+    .{ .what = "a coast from a hand at rest slowing to a tail under the still speed", .rested = true, .replies = &.{
+        .{ .wait_ms = 3, .counts = 10, .speed = 1000 }, .{ .wait_ms = 3, .counts = 6, .speed = 600 },
+        .{ .wait_ms = 5, .counts = 4, .speed = 250 },   .{ .wait_ms = 8, .counts = 2, .speed = 80 },
+        .{ .wait_ms = 12, .counts = 1, .speed = 30 },   .{ .wait_ms = 20, .counts = 1, .speed = 20 },
+    } },
+    .{ .what = "a backspin at 3, its replies stalled", .rested = false, .replies = &(repeat(5, .{ .wait_ms = 20, .counts = -60, .speed = -3000 }) ++ .{Coasting{ .wait_ms = 15, .counts = -10, .speed = -500 }}) },
+};
+
+/// Where the deck is, in 2^-32 of a frame.
+fn placeOf(r: *const engine.Report) i64 {
+    return @intCast(r.at.fixed());
+}
+
+test "let go on a stopped deck, at several speeds either way and however its replies come, the deck ends where every count put the track, within one count" {
+    var running: Running = .{};
+    // a long brake, which a let-go on a stopped deck does not use
+    try running.begin(.{ .brake_ms = 2000 }, 30_000);
+    defer running.stop();
+    var platter: jog_far.Platter = .{ .count = 30_000 };
+    platter.send(.jog_l);
+    far.sleepMs(30);
+    var failed = false;
+    for (coasts) |coast| {
+        // a hand on the platter at rest: held where the deck is
+        platter.rest();
+        platter.touched = true;
+        platter.send(.jog_l);
+        try running.until(held, "the platter held");
+        running.look();
+        const anchor = placeOf(&running.report);
+        var counted: i64 = 0;
+        if (!coast.rested) {
+            // a short drag the coast's way
+            const way: i32 = if (coast.replies[0].counts < 0) -1 else 1;
+            for (0..4) |_| {
+                platter.turn(10 * way, 1400 * way);
+                counted += 10 * way;
+                platter.send(.jog_l);
+                far.sleepMs(5);
+            }
+        }
+        platter.touched = false;
+        for (coast.replies) |r| {
+            platter.turn(r.counts, r.speed);
+            counted += r.counts;
+            platter.send(.jog_l);
+            far.sleepMs(r.wait_ms);
+        }
+        platter.rest();
+        platter.send(.jog_l);
+        try running.until(atRest, "the platter at rest after its let-go");
+        const want = anchor + engine.platter.framesOfPlace(counted * deck.jog.tracker.one);
+        const at = placeOf(&running.report);
+        if (@abs(at - want) > engine.platter.count_frames) {
+            std.debug.print("{s}: at rest at frame {d}, the counts at {d}: its report {any}\n", .{ coast.what, at >> 32, want >> 32, running.report });
+            failed = true;
+        }
+    }
+    try testing.expect(!failed);
 }
 
 test "a hold whose jog's link drops and comes back with the hand still on the platter is held again at once, where the deck is" {

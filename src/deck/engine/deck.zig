@@ -998,7 +998,96 @@ test "a let-go on a stopped deck goes on following the platter exactly as it coa
     try testing.expectEqual(@as(Step, 0), deck.track.loaded.step);
     // and the deck is where every count, the coast's included, put the track
     const want = anchor + platter.framesOfPlace(counted * tracker.one);
-    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - want) <= 3 * platter.count_frames);
+    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - want) <= platter.count_frames);
+}
+
+/// A reply of a coasting platter: `gap_ms` after the last, the count moved by `counts`, its
+/// period that of `thousandths` of the record's speed (0: no period).
+const Coasting = struct { gap_ms: u64, counts: i32, thousandths: u32 };
+
+/// `n` replies, each `r`.
+fn repeat(comptime n: usize, comptime r: Coasting) [n]Coasting {
+    return @splat(r);
+}
+
+/// A let-go on a stopped deck and the platter's coast after it, as its replies come.
+const Coast = struct {
+    /// What the case is for.
+    what: []const u8,
+    /// The hand rested on the platter, the count standing, before it let go.
+    rested: bool = false,
+    replies: []const Coasting,
+};
+
+const coasts = [_]Coast{
+    .{ .what = "a hand rested before the let-go, each of the spin's replies moving less than the band", .rested = true, .replies = &(repeat(20, .{ .gap_ms = 5, .counts = 20, .thousandths = 1111 })) },
+    .{ .what = "a stall before the last reply, its counts less than the band", .replies = &(repeat(10, .{ .gap_ms = 5, .counts = 20, .thousandths = 1111 }) ++ .{Coasting{ .gap_ms = 15, .counts = 12, .thousandths = 1111 }}) },
+    .{ .what = "every reply stalled 40 ms, its period faster than its counts came", .replies = &(repeat(6, .{ .gap_ms = 40, .counts = 20, .thousandths = 1111 })) },
+    .{ .what = "a coast slowing to a tail under the still speed, its counts ever further apart", .replies = &.{
+        .{ .gap_ms = 2, .counts = 7, .thousandths = 1000 }, .{ .gap_ms = 2, .counts = 5, .thousandths = 700 },
+        .{ .gap_ms = 3, .counts = 4, .thousandths = 400 },  .{ .gap_ms = 5, .counts = 3, .thousandths = 170 },
+        .{ .gap_ms = 8, .counts = 2, .thousandths = 70 },   .{ .gap_ms = 12, .counts = 1, .thousandths = 30 },
+        .{ .gap_ms = 18, .counts = 1, .thousandths = 20 },  .{ .gap_ms = 24, .counts = 1, .thousandths = 15 },
+    } },
+    .{ .what = "a flick at 3 slowing, a stall in its middle", .replies = &(repeat(8, .{ .gap_ms = 2, .counts = 22, .thousandths = 3000 }) ++ .{ Coasting{ .gap_ms = 30, .counts = 16, .thousandths = 2200 }, Coasting{ .gap_ms = 2, .counts = 8, .thousandths = 1100 }, Coasting{ .gap_ms = 14, .counts = 3, .thousandths = 300 } }) },
+    .{ .what = "a backspin, a stall before its last reply", .rested = true, .replies = &(repeat(12, .{ .gap_ms = 3, .counts = -21, .thousandths = 1944 }) ++ .{Coasting{ .gap_ms = 20, .counts = -9, .thousandths = 500 }}) },
+};
+
+test "a let-go on a stopped deck ends where every count put the track, within one count, whatever the coast's speed and however its replies came" {
+    var failed = false;
+    each: for (coasts) |coast| {
+        var a: Small = undefined;
+        var deck = surfaced(longTrack(&a), .{ .brake_ms = 2000 });
+        deck.track.loaded.at = .{ .frame = 8000 };
+        var h = handAt(&deck, 0);
+        h.press(&deck, 1 * ms, true);
+        const anchor = deck.platter.held.anchor_frame;
+        var t: u64 = 1 * ms;
+        var wake: u64 = 4 * ms;
+        var counted: i64 = 0;
+        const way: i32 = if (coast.replies[0].counts < 0) -1 else 1;
+        // dragged at twice the record's speed for 10 ms
+        for (0..10) |_| {
+            t += 1 * ms;
+            h.reply(&deck, t, 7 * way, periodFor(1944));
+            counted += 7 * way;
+            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+        }
+        if (coast.rested) {
+            // the hand still on the platter for 300 ms, the count standing: at rest in its band
+            for (0..300) |_| {
+                t += 1 * ms;
+                h.reply(&deck, t, 0, null);
+                while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+            }
+        }
+        h.press(&deck, t, false);
+        for (coast.replies) |r| {
+            t += r.gap_ms * ms;
+            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+            h.reply(&deck, t, r.counts, if (r.thousandths == 0) null else periodFor(r.thousandths));
+            counted += r.counts;
+        }
+        // the platter still, its replies saying so, until the deck is Free
+        var blocks: u32 = 0;
+        while (deck.platter != .free) : (blocks += 1) {
+            t += 1 * ms;
+            h.reply(&deck, t, 0, null);
+            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+            if (blocks > 2000) {
+                std.debug.print("{s}: never Free, {any}\n", .{ coast.what, deck.platter });
+                failed = true;
+                continue :each;
+            }
+        }
+        const want = anchor + platter.framesOfPlace(counted * tracker.one);
+        const at: i64 = @intCast(deck.track.loaded.at.fixed());
+        if (deck.track.loaded.step != 0 or @abs(at - want) > platter.count_frames) {
+            std.debug.print("{s}: Free at {d} frames, the counts at {d}, its step {d}\n", .{ coast.what, at >> 32, want >> 32, deck.track.loaded.step });
+            failed = true;
+        }
+    }
+    try testing.expect(!failed);
 }
 
 test "on a running motor an untouched movement past the hand's speed is held from the reply where it left rest; a slow one-way turn is a nudge" {

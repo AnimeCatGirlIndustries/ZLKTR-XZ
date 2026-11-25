@@ -210,9 +210,12 @@ The step is the platter's speed and a correction that keeps the deck locked to t
 1. `e = place(T) - at`, `at` where the next block starts.
 2. Within one count's frames, `c` is 0: a platter at a count's edge does not make the deck
    hunt.
-3. Else `c` is `e`, less one count towards 0, over `correction_ms` of frames (50 ms), held
-   either way to the greater of `correction_floor` (3% of the record's speed) and
-   `correction_share` of the platter's speed (15% of `abs(v(T))`).
+3. Else, while the platter moves, `c` is `e`, less one count towards 0, over
+   `correction_ms` of frames (50 ms), so that it rises from 0 at the dead band's edge; with
+   the platter still, `c` is the whole `e` over them, so that the deck comes inside the dead
+   band and stops there, within a count of its place, and not on the band's edge forever
+   short of it. Either is held either way to the greater of `correction_floor` (3% of the
+   record's speed) and `correction_share` of the platter's speed (15% of `abs(v(T))`).
 4. While the platter moves, the step is `v(T) + c`; while it rests, `c` alone. Either is
    held to the greatest, 8. When it is held, the anchor moves so that `e` is 0 at the
    block's end: the place the deck cannot reach is given up, and counted.
