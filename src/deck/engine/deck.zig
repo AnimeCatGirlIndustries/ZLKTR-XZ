@@ -220,9 +220,6 @@ pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
                 }
                 return .{ .deck = to };
             },
-            // REBUILD: the old cases, which the deck no longer takes; each leaves Command with
-            // the last change that sends it
-            .press, .tempo, .jog, .vinyl => return .{ .deck = deck },
         },
         .surface => |surface| {
             to.settings = .{ .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms };
