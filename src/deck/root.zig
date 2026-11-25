@@ -8,6 +8,7 @@
 //!   lifecycle   the program from its start to its end: the beat, and the stop when told
 //!   timing     musical time: the clocks there are, and what follows them
 //!   links       the links to the control surface's microcontrollers, and what comes in over them
+//!   jog         the jog wheel, read on the deck's own thread: its reply, and the tracker of the platter
 //!   dsp         signal processing with no deck in it: windows, and the windowed-sinc kernel
 //!   sinc        the windowed-sinc engine: a track's frames resampled to a block at the deck's speed
 //!   arena       the deck's cache of audio: a pool of pages the disk thread fills and the decks read
@@ -27,6 +28,7 @@ pub const lifecycle = @import("app/lifecycle.zig");
 pub const info = @import("app/info.zig");
 pub const timing = @import("timing/root.zig");
 pub const links = @import("links/root.zig");
+pub const jog = @import("jog/root.zig");
 pub const dsp = @import("dsp/root.zig");
 pub const sinc = @import("sinc/root.zig");
 pub const arena = @import("arena/root.zig");
@@ -49,6 +51,7 @@ test {
     _ = info;
     _ = timing;
     _ = links;
+    _ = jog;
     _ = dsp;
     _ = sinc;
     _ = arena;

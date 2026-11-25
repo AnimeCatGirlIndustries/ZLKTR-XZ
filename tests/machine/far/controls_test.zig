@@ -1,14 +1,16 @@
 //! The controls thread on the machine, started as the program will start it: a slider moved
-//! at the power controller's far end is a tempo on that deck's ring; the outputs are
-//! brought up once the decks' streams are running and silent, with no wait; a stop takes
-//! them down; a jog touched and turned at its far end is a jog on its
-//! deck's ring, and SHIFT a scrub that its cool-down ends on the thread's tick. It runs
-//! after the links' own cases and the charting probe's, on links they have closed.
+//! at the power controller's far end is the tempo it asks in that deck's surface; the
+//! outputs are brought up once the decks' streams are running and silent, with no wait; a
+//! stop takes them down; LOAD is a load asked of the disk thread; each jog is written its
+//! display; the knob shows its overlay and a touch locks it. The jog's reading is the
+//! deck's, and its case is the deck's (tests/machine/far/jog_test.zig). It runs after the
+//! links' own cases and the charting probe's, on links they have closed.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
+const jog_far = @import("jog_far.zig");
 
 const testing = std.testing;
 const links = board.links;
@@ -32,10 +34,11 @@ fn reportAt(phase: engine.report.Phase) engine.Report {
     return .{ .clock = .{}, .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = null, .frames = 0, .tempo = 0, .transport = .stopped, .starved = 0, .phase = phase };
 }
 
-/// The thread with what the program's start hands it: a ring and a report a deck, and
-/// the disk thread's ring, its wake and its lanes' states.
+/// The thread with what the program's start hands it: a ring, a surface and a report a
+/// deck, and the disk thread's ring, its wake and its lanes' states.
 const Running = struct {
     rings: [board.decks]engine.command.Ring = @splat(.{}),
+    surfaces: [board.decks]rt.Published(engine.command.Surface) = @splat(.{}),
     reports: [board.decks]rt.Published(engine.Report) = @splat(.{}),
     requests: deck.disk.request.Ring = .{},
     lanes: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Said) = @splat(.{}),
@@ -50,33 +53,27 @@ const Running = struct {
         try self.shared.init();
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
-        for (&decks, &self.rings, &self.reports) |*d, *ring, *report| d.* = .{ .commands = ring, .report = report };
+        for (&decks, &self.rings, &self.surfaces, &self.reports) |*d, *ring, *published, *report| d.* = .{ .commands = ring, .surface = published, .report = report };
         self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks });
         try self.controls.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.controls.thread.awaitInPlace(5 * std.time.ns_per_s));
     }
 
-    /// The next tempo a deck is sent that is `want`, waited for; tempos before it (the
-    /// slider as it stood) and the brake and start (the power controller's knob as it
-    /// stands) are passed over. What is waited for is the command, not a time: the limit is
-    /// only how long a machine that has stalled under a busy host is given.
-    fn awaitTempo(self: *Running, of: board.Deck, want: i32) !void {
+    /// A deck's surface asking `want` of the slider, waited for. What is waited for is the
+    /// level, not a time: the limit is only how long a machine that has stalled under a
+    /// busy host is given.
+    fn awaitSlider(self: *Running, of: board.Deck, want: i32) !void {
         const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-        var last: ?engine.Command = null;
+        var last: ?engine.command.Surface = null;
         while (os.sys.monotonicNs() < until) {
-            var command: engine.Command = undefined;
-            if (!self.rings[@backingInt(of)].pop(&command)) {
-                far.sleepMs(1);
-                continue;
+            var surface: engine.command.Surface = undefined;
+            if (self.surfaces[@backingInt(of)].read(&surface) != null) {
+                last = surface;
+                if (surface.slider) |s| if (s.ppm == want) return;
             }
-            last = command;
-            switch (command) {
-                .tempo => |got| if (got == want) return,
-                .vinyl => {},
-                else => return error.TestUnexpectedResult,
-            }
+            far.sleepMs(1);
         }
-        std.debug.print("deck {t} was not sent a tempo of {d}; the last it was sent: {any}\n", .{ of, want, last });
+        std.debug.print("deck {t}'s surface did not ask a tempo of {d}; the last: {any}\n", .{ of, want, last });
         return error.TestUnexpectedResult;
     }
 
@@ -103,22 +100,25 @@ const Running = struct {
     }
 };
 
-test "the controls thread: a slider moved at the power controller's far end is a tempo on its deck's ring, and on no other; the outputs come up as soon as the decks are running and silent, and go down at the stop" {
+test "the controls thread: a slider moved at the power controller's far end is the tempo it asks in its deck's surface, and in no other; the outputs come up as soon as the decks are running and silent, and go down at the stop" {
     var running: Running = .{};
     try running.begin();
 
     // The left slider at its top stop (16,354), the right at rest in its centre (7,678):
-    // the left deck is sent a tenth slower, the right the track's own speed
+    // the left deck asked a tenth slower, the right the track's own speed
     far.reply(.power, &sliders(16354, 7678));
-    try running.awaitTempo(.left, -100_000);
-    try running.awaitTempo(.right, 0);
+    try running.awaitSlider(.left, -100_000);
+    try running.awaitSlider(.right, 0);
     // The left slider to its bottom stop (17): a tenth faster, to the left deck alone
     far.reply(.power, &sliders(17, 7678));
-    try running.awaitTempo(.left, 100_000);
-    // and the right deck nothing more than its knob as it stood
+    try running.awaitSlider(.left, 100_000);
     far.sleepMs(50);
+    var right: engine.command.Surface = undefined;
+    _ = running.surfaces[@backingInt(board.Deck.right)].read(&right);
+    try testing.expectEqual(@as(i32, 0), right.slider.?.ppm);
+    // no event reached either ring
     var command: engine.Command = undefined;
-    while (running.rings[@backingInt(board.Deck.right)].pop(&command)) try testing.expect(command == .vinyl);
+    for (&running.rings) |*ring| try testing.expect(!ring.pop(&command));
 
     // The outputs stay down while no deck has published a block
     try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
@@ -140,9 +140,7 @@ test "the controls thread: a slider moved at the power controller's far end is a
     const last = try running.said();
     try testing.expectEqual(deck.control.step.Outputs.down, last.outputs);
     try testing.expectEqual(@as(u32, 0), last.dropped);
-    try testing.expect(last.sent >= 3);
-    try testing.expectEqual(@as(?i32, 100_000), last.tempo[@backingInt(board.Deck.left)]);
-    try testing.expectEqual(@as(?i32, 0), last.tempo[@backingInt(board.Deck.right)]);
+    try testing.expectEqual(@as(u32, 0), last.sent);
     // no control here asks the disk thread anything: no row of the map is LOAD yet
     try testing.expectEqual(@as(u32, 0), last.asked);
     running.shared.deinit();
@@ -152,7 +150,7 @@ test "the controls thread: a slider moved at the power controller's far end is a
     // it is lent to or, as here, by whoever comes after. (A poll left waiting in the
     // thread's ring kept a node open past its close, and the driver gives a node to one
     // opener: this open was refused one run in three until the ring let go first.)
-    var power = deck.links.Link.init(.power);
+    var power = deck.links.Link.init(.power, .read_write);
     try testing.expect(power.open());
     // and the driver holds what was last asked of the outputs: down
     defer power.close();
@@ -204,16 +202,6 @@ fn press(running: *Running, row: deck.links.control_map.Row, seen: *const fn (*R
     return error.TestUnexpectedResult;
 }
 
-/// Whether a press of play has reached a deck's ring; tempos and anything else before it
-/// are passed over.
-fn playPressed(running: *Running, of: board.Deck) bool {
-    var command: engine.Command = undefined;
-    while (running.rings[@backingInt(of)].pop(&command)) {
-        if (command == .press and command.press == .play) return true;
-    }
-    return false;
-}
-
 /// Whether a load for a deck has been asked of the disk thread, with its wake.
 fn loadAsked(running: *Running, of: board.Deck) bool {
     var request: deck.disk.Request = undefined;
@@ -223,17 +211,17 @@ fn loadAsked(running: *Running, of: board.Deck) bool {
     return false;
 }
 
-test "PLAY pressed at its link's far end is a press on its deck's ring; LOAD pressed is a load asked of the disk thread, with its wake: for every row the map binds to either" {
+test "LOAD pressed at its link's far end is a load asked of the disk thread, with its wake: for every row the map binds to it" {
     var bound: u32 = 0;
     for (deck.links.control_map.map) |row| {
         if (row.reads != .control) continue;
         switch (row.reads.control) {
-            .play, .load => bound += 1,
-            .tempo, .browse, .jog, .jog_touch, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
+            .load => bound += 1,
+            .tempo, .browse, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
         }
     }
     if (bound == 0) {
-        std.debug.print("no row of the control map is bound to PLAY or LOAD yet: they are bound from the sitting's log\n", .{});
+        std.debug.print("no row of the control map is bound to LOAD yet: it is bound from the sitting's log\n", .{});
         return error.TestUnexpectedResult;
     }
 
@@ -247,50 +235,10 @@ test "PLAY pressed at its link's far end is a press on its deck's ring; LOAD pre
     for (deck.links.control_map.map) |row| {
         if (row.reads != .control) continue;
         switch (row.reads.control) {
-            .play => |of| try press(&running, row, &playPressed, of),
             .load => |of| try press(&running, row, &loadAsked, of),
-            .tempo, .browse, .jog, .jog_touch, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
+            .tempo, .browse, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
         }
     }
-}
-
-/// The left jog's reply: its platter at `count`, its top touched or not.
-fn jogReply(count: u16, touched: bool) [links.of(.jog_l).read]u8 {
-    var frame: [links.of(.jog_l).read]u8 = @splat(0);
-    frame[7] = @intFromBool(touched);
-    std.mem.writeInt(u16, frame[8..10], count, .big);
-    links.stamp(&frame);
-    return frame;
-}
-
-/// The power controller's reply with the left deck's SHIFT down or up, its switch on, the
-/// sliders and the rest at 0.
-fn shiftReply(down: bool) [links.of(.power).read]u8 {
-    var frame: [links.of(.power).read]u8 = @splat(0);
-    frame[11] = @intFromBool(down);
-    frame[links.power_switch_byte] = 1;
-    links.stamp(&frame);
-    return frame;
-}
-
-/// A jog at `count` meaning `as` on the left deck's ring, waited for, or at `count` meaning
-/// anything when `as` is null; any other command before it is passed over: a jog's reply
-/// missed is a level, which the step sends as the still jog, and the pure tests hold what
-/// each reply means. This holds that the path carries it.
-fn awaitJog(running: *Running, count: u16, as: ?engine.command.Meaning) !void {
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    var last: ?engine.Command = null;
-    while (os.sys.monotonicNs() < until) {
-        var command: engine.Command = undefined;
-        if (!running.rings[@backingInt(board.Deck.left)].pop(&command)) {
-            far.sleepMs(1);
-            continue;
-        }
-        last = command;
-        if (command == .jog and command.jog.count == count and (as == null or command.jog.as == as.?)) return;
-    }
-    std.debug.print("the left deck was not sent a jog at {d} meaning {any}; the last it was sent: {any}\n", .{ count, as, last });
-    return error.TestUnexpectedResult;
 }
 
 /// A reply of the power controller sent and read by the thread. The frame must differ from
@@ -309,46 +257,12 @@ fn powerRead(running: *Running, frame: []const u8) !void {
     return error.TestUnexpectedResult;
 }
 
-test "the left jog touched and turned at its far end is held on its deck's ring; turned with SHIFT a scrub; SHIFT let go, the thread's tick ends the scrub with the top still held" {
-    var running: Running = .{};
-    try running.begin();
-    defer {
-        running.controls.stop();
-        running.shared.deinit();
-        os.sys.close(running.disk_wake);
-    }
-    // the platter at rest at 1,000: noted as the link's first reply, or a nudge from the
-    // count an earlier case left standing at the far end if the thread read that first
-    far.reply(.jog_l, &jogReply(1000, false));
-    try awaitJog(&running, 1000, null);
-    // a hand on the top: the record held where it is, then turned with it
-    far.reply(.jog_l, &jogReply(1000, true));
-    try awaitJog(&running, 1000, .hold);
-    far.reply(.jog_l, &jogReply(1100, true));
-    try awaitJog(&running, 1100, .hold);
-    // SHIFT down and the platter turned on: a scrub
-    try powerRead(&running, &shiftReply(true));
-    far.reply(.jog_l, &jogReply(1300, true));
-    try awaitJog(&running, 1300, .scrub);
-    // SHIFT let go with the hand still on the top: held again, from the tick after the
-    // cool-down, with no reply of the jog
-    try powerRead(&running, &shiftReply(false));
-    try awaitJog(&running, 1300, .hold);
-    // let go: nobody on it
-    far.reply(.jog_l, &jogReply(1300, false));
-    try awaitJog(&running, 1300, .free);
-    try testing.expectEqual(@as(u32, 0), (try running.said()).dropped);
-}
-
-/// A jog's reply that moves nothing the step reads: its period at `period`, which the
-/// decoder keeps and tells nobody. Each is a transfer of the jog's link, which carries the
-/// frame last written to the jog: the far end of a gated link exchanges only when it has
-/// something to send.
+/// A jog's reply that moves only its period, which no rule reads: each is a transfer of the
+/// jog's link, which carries the frame last written to the jog; the far end of a gated link
+/// exchanges only when it has something to send.
 fn periodReply(comptime id: links.Id, period: u16) [links.of(id).read]u8 {
-    var frame: [links.of(id).read]u8 = @splat(0);
-    std.mem.writeInt(u16, frame[10..12], period, .big);
-    links.stamp(&frame);
-    return frame;
+    const p: jog_far.Platter = .{ .period = period };
+    return p.bytes();
 }
 
 test "each jog is written its deck's display: the left, holding a track, the records of a load and then its status; the right, empty, the status of no track" {
@@ -497,7 +411,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     }
 }
 
-test "the right jog's device removed while its display's frame waits to go out, and added again: the thread opens its link again, reads it and writes it its display" {
+test "the right jog's device removed while its display's frame waits to go out, and added again: the thread opens its node again, write-only, and writes it its display; the node's reader stays free for the deck" {
     var running: Running = .{};
     try running.begin();
     defer {
@@ -519,24 +433,81 @@ test "the right jog's device removed while its display's frame waits to go out, 
     }
     far.sleepMs(50);
     const before = try running.said();
+    // the thread reads no jog: none of its replies is counted
+    try testing.expectEqual(@as(u32, 0), before.replies[jog_r]);
 
-    // the device goes, under both of the thread's polls, and comes back. A poll that held
+    // the device goes, under the thread's poll for room, and comes back. A poll that held
     // the node would keep the driver from giving it to the thread's next open
     try far.unbind(.jog_r);
     far.sleepMs(100);
     try far.bind(.jog_r);
-    // opened again on a tick, it reads what its far end sends and is written again
+    // opened again on a tick, it is written again
     var i: u16 = 0;
     while (true) : (i += 1) {
         const now = try running.said();
-        if (now.replies[jog_r] > before.replies[jog_r] and now.written[jog_r] > before.written[jog_r]) break;
+        if (now.written[jog_r] > before.written[jog_r]) break;
         if (os.sys.monotonicNs() >= until + 15 * std.time.ns_per_s) {
-            std.debug.print("the right jog after its device came back: replies {d} (were {d}), frames written {d} (were {d})\n", .{ now.replies[jog_r], before.replies[jog_r], now.written[jog_r], before.written[jog_r] });
+            std.debug.print("the right jog after its device came back: frames written {d} (were {d})\n", .{ now.written[jog_r], before.written[jog_r] });
             return error.TestUnexpectedResult;
         }
         far.reply(.jog_r, &periodReply(.jog_r, 2000 + i));
         far.sleepMs(50);
     }
+    // and its one reader is free for the deck, beside the thread's write-only open
+    var reads = deck.links.Link.init(.jog_r, .read);
+    try testing.expect(reads.open());
+    reads.close();
+}
+
+test "a jog read by its deck while the controls thread writes it its display: the deck's open beside the thread's, each reply read through the jog's own table, the display written all the while" {
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.controls.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    const jog_l = @backingInt(links.Id.jog_l);
+    // the deck's open: the node's one reader, beside the thread's write-only open
+    var reads = deck.links.Link.init(.jog_l, .read);
+    try testing.expect(reads.open());
+    defer reads.close();
+    // a platter turned at the record's own speed, then backwards, then through the wrap,
+    // touched and let go, each reply at the far end; what the deck reads is that platter
+    var platter: jog_far.Platter = .{ .count = 0xfff0 };
+    const moves = [_]struct { counts: i32, speed: jog_far.Speed, touched: bool }{
+        .{ .counts = 4, .speed = 1000, .touched = true },
+        .{ .counts = 4, .speed = 1000, .touched = true },
+        .{ .counts = 12, .speed = 2000, .touched = true },
+        .{ .counts = -3, .speed = -500, .touched = true },
+        .{ .counts = 0, .speed = 0, .touched = false },
+    };
+    const written_before = (try running.said()).written[jog_l];
+    for (moves) |m| {
+        if (m.speed == 0) platter.rest() else platter.turn(m.counts, m.speed);
+        platter.touched = m.touched;
+        platter.send(.jog_l);
+        const want = deck.jog.reply.read(&platter.bytes());
+        // the replies before it, the one an earlier case left among them, are passed over
+        const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+        while (true) {
+            if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
+            switch (reads.next()) {
+                .record => |r| switch (r) {
+                    .frame => |frame| if (std.meta.eql(deck.jog.reply.read(frame.bytes[0..deck.jog.reply.len]), want)) break,
+                    .state => {},
+                },
+                .nothing => far.sleepMs(1),
+                .gone => return error.TestUnexpectedResult,
+            }
+        }
+    }
+    // through the wrap: 0xfff0 + 4 + 4 + 12 - 3
+    try testing.expectEqual(@as(u16, 0x0001), platter.count);
+    // the thread wrote the display while the deck read: each reply was a transfer, which
+    // took a frame out and made room for the next
+    try testing.expect((try running.said()).written[jog_l] > written_before);
+    try testing.expectEqual(@as(u32, 0), (try running.said()).replies[jog_l]);
 }
 
 /// The power controller's reply with the left deck's VINYL SPEED ADJUST at `reading`, its
@@ -567,16 +538,16 @@ test "the left deck's knob turned at the power controller's far end shows its ov
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
-    // the knob at 1, and turned to 512: the overlay up. Neither is the all-zero frame the jog's
-    // case leaves standing (`powerRead`)
+    // the knob at 1, and turned to 512: the overlay up. Neither is the frame an earlier case
+    // may leave standing (`powerRead`)
     try powerRead(&running, &knobReply(1));
     try powerRead(&running, &knobReply(512));
     const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while ((try running.said()).brakes[0].overlay.adjusted_ns == 0) {
+    while ((try running.said()).settings[0].overlay.adjusted_ns == 0) {
         if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
         far.sleepMs(2);
     }
-    try testing.expectEqual(deck.control.brakes.Knob.brake, (try running.said()).knob[0]);
+    try testing.expectEqual(deck.control.settings.Knob.brake, (try running.said()).knob[0]);
     // the emulator's machine has the touch controller: the thread says its device is open
     try testing.expect((try running.said()).touch);
 
@@ -587,20 +558,21 @@ test "the left deck's knob turned at the power controller's far end shows its ov
     try testing.expectEqual(deck.links.touch.Point{ .x = cx, .y = cy }, deck.links.touch.calibrate(raw[0], raw[1]));
     // The panel whole when the finger goes down: a pop's time after the last turn, well
     // before it hides. A machine slowed past that by its host is turned once more first
-    var times = (try running.said()).brakes[0].overlay;
+    var times = (try running.said()).settings[0].overlay;
     if (os.sys.monotonicNs() + 500 * std.time.ns_per_ms > times.adjusted_ns + targets.hide_ns) {
-        try powerRead(&running, &knobReply(513));
-        while ((try running.said()).brakes[0].overlay.adjusted_ns == times.adjusted_ns) far.sleepMs(2);
-        times = (try running.said()).brakes[0].overlay;
+        // past the knob's dead band: a change
+        try powerRead(&running, &knobReply(512 + deck.config.control.knob_dead_band + 1));
+        while ((try running.said()).settings[0].overlay.adjusted_ns == times.adjusted_ns) far.sleepMs(2);
+        times = (try running.said()).settings[0].overlay;
     }
     while (os.sys.monotonicNs() < times.adjusted_ns + targets.pop_ns) far.sleepMs(2);
     far.touch(raw[0], raw[1], 300);
     const press_until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < press_until and !(try running.said()).brakes[0].locked) far.sleepMs(5);
+    while (os.sys.monotonicNs() < press_until and !(try running.said()).settings[0].locked) far.sleepMs(5);
     far.touchUp();
-    if (!(try running.said()).brakes[0].locked) {
+    if (!(try running.said()).settings[0].locked) {
         std.debug.print("a touch at the left deck's lock did not lock it\n", .{});
         return error.TestUnexpectedResult;
     }
-    try testing.expect(!(try running.said()).brakes[1].locked);
+    try testing.expect(!(try running.said()).settings[1].locked);
 }

@@ -67,6 +67,35 @@ var left: DeckThread = undefined;
 /// busy host needs.
 const patience_ns = 20 * std.time.ns_per_s;
 
+/// The deck's jog answering at its far end with PLAY down or up, its platter still at one
+/// count and untouched: what a hand on PLAY makes the jog's link say (spec/controls.md, "The
+/// jog's reply"). The deck's thread reads its own jog (D44, D55).
+fn jogPlay(link: board.links.Id, down: bool) void {
+    var frame: [deck.jog.reply.len]u8 = @splat(0);
+    frame[4] = @intFromBool(down);
+    std.mem.writeInt(u16, frame[8..10], 1000, .big);
+    board.links.stamp(&frame);
+    far.reply(link, &frame);
+}
+
+/// PLAY pressed and let go at the deck's jog: up first, so that the press is an edge and not
+/// a key found down at the link's first reply.
+fn pressPlay(link: board.links.Id) void {
+    jogPlay(link, false);
+    far.sleepMs(30);
+    jogPlay(link, true);
+    far.sleepMs(30);
+    jogPlay(link, false);
+}
+
+/// The jog's link of a deck.
+fn jogOf(which: board.Deck) board.links.Id {
+    return switch (which) {
+        .left => .jog_l,
+        .right => .jog_r,
+    };
+}
+
 /// The left deck as the case sees it: its report and counts as last read whole.
 const Deck = struct {
     report: engine.Report = undefined,
@@ -81,6 +110,16 @@ const Deck = struct {
 
     fn send(_: *Deck, command: engine.Command) !void {
         try testing.expect(decks[0].commands.push(&command));
+    }
+
+    /// PLAY pressed at the left deck's jog.
+    fn play(_: *Deck) void {
+        pressPlay(.jog_l);
+    }
+
+    /// The tempo slider read at `ppm`, published as the controls publish it.
+    fn tempo(_: *Deck, ppm: i32) void {
+        decks[0].surface.publish(&.{ .slider = .{ .ppm = ppm, .readings = 1 } });
     }
 
     fn until(self: *Deck, comptime is: fn (*const engine.Report) bool, what: []const u8) !void {
@@ -199,7 +238,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
 
     var d: Deck = .{};
     try d.send(.{ .load = .{ .of = ready.loaded, .frames = ready.frames } });
-    try d.send(.{ .press = .play });
+    d.play();
     try d.until(playing, "that it was playing");
     // past the pages it was ready on: heard at the tone's own pitch
     try d.until(pastReady, "that it had played past the pages its track was ready on");
@@ -207,14 +246,14 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     try d.cleanRun(clean_frames, .playing);
     far.soundTone(.left, judged_frames, heard(0));
     // the tempo 8% up: 1,080 Hz
-    try d.send(.{ .tempo = 80_000 });
+    d.tempo(80_000);
     far.sleepMs(100);
     far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
     try testing.expectEqual(@as(i32, 80_000), d.report.tempo);
     far.soundTone(.left, judged_frames, heard(80_000));
     // PLAY again: paused, silent
-    try d.send(.{ .press = .play });
+    d.play();
     try d.until(stopped, "that it had stopped");
     far.sleepMs(100);
     far.soundTake(.left);

@@ -1,22 +1,25 @@
-//! The controls thread (`deck-controls`): the one thread that reads the control surface's
-//! links and sends each deck its commands. It waits in its own ring and nowhere else. On
-//! that ring: each link's node, readable when a record waits; the touch screen's input
-//! device; a tick; and its own wake.
+//! The controls thread (`deck-controls`): the thread that reads the control surface's
+//! links but the jogs, and sends each deck its events and levels. It waits in its own ring
+//! and nowhere else. On that ring: each link's node it reads, readable when a record waits;
+//! each jog's, writable for its display; the touch screen's input device; a tick; and its
+//! own wake.
 //!
 //! What decides is `control/step.zig`, one pure function; this file feeds it each input and
 //! carries out each effect. A link's reply goes to the control map's decoder, each change
-//! it tells to the step, and each command the step names onto that deck's ring, of which
-//! this thread is the one producer; a load it names is asked of the disk thread, on that
-//! thread's ring, of which this thread is the one sender too. On the tick it reads each
-//! deck's lane as the disk thread published it and the decks' reports, for the step's
-//! sake, sends again a level a ring had no room for, and opens again a link whose node
-//! went.
+//! it tells to the step. An event the step names goes onto that deck's ring, of which this
+//! thread is the one producer; a deck's levels (SHIFT, its times, the slider) are published
+//! in its surface, which this thread alone writes; a load it names is asked of the disk
+//! thread, on that thread's ring, of which this thread is the one sender too. On the tick it
+//! reads each deck's lane as the disk thread published it and the decks' reports, for the
+//! step's sake, and opens again a link whose node went.
 //!
-//! It owns all five links, as xzii's program did: each is opened once, with its idle frame
-//! written at the open, and a link's node takes one reader. It writes each jog its
-//! display's frames too (`links/jog_display.zig`): a view of each deck made from its report
-//! at the start and on each tick, and a frame written each time the jog's node says the
-//! last has gone out, to a count a tick, never waiting.
+//! It opens all five links, each once, with its idle frame written at the open: the power
+//! controller's, the panel's and the mixer's to read and write, and each jog's write-only.
+//! A jog is read by its deck, the node's one reader, which the driver allows beside a
+//! writer (spec/controls.md, "The node's two opens"). This thread writes each jog its
+//! display's frames (`links/jog_display.zig`): a view of each deck made from its report at
+//! the start and on each tick, and a frame written each time the jog's node says the last
+//! has gone out, to a count a tick, never waiting.
 //!
 //! Not a thread with a deadline: it runs in the default class beside the disk thread. A
 //! press reaches a deck within a block of the deck's own, once this thread has run.
@@ -30,8 +33,7 @@ const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
 const control_links = @import("../links/root.zig");
 const step = @import("../control/step.zig");
-const jog = @import("../control/jog.zig");
-const brakes = @import("../control/brakes.zig");
+const settings = @import("../control/settings.zig");
 const targets = @import("../scene/targets.zig");
 const jog_view = @import("../control/jog_view.zig");
 const waveform = @import("../waveform/overview.zig");
@@ -49,10 +51,11 @@ const Controls = @This();
 /// The thread's name, as the kernel shows it.
 pub const name = "deck-controls";
 
-/// What the thread is handed of a deck, and all it holds of one: the ring it sends on,
-/// and the report it reads.
+/// What the thread is handed of a deck, and all it holds of one: the ring it sends events
+/// on, the surface it publishes the deck's levels in, and the report it reads.
 pub const Deck = struct {
     commands: *engine.command.Ring,
+    surface: *rt.Published(engine.command.Surface),
     report: *rt.Published(engine.Report),
 };
 
@@ -75,17 +78,12 @@ pub const Disk = struct {
 
 /// What the thread says of itself, published at each tick.
 pub const Said = struct {
-    /// Each deck's tempo as last sent; null until anything has given one.
-    tempo: [board.decks]?i32 = @splat(null),
-    /// Each deck's tempo lock: the slider inactive.
-    tempo_locked: [board.decks]bool = @splat(false),
-    /// Each deck's jog mode as last set.
-    jog_mode: [board.decks]jog.Mode = @splat(.vinyl),
-    /// Each deck's brake and start, their mode, the lock and the overlay's times: what the
-    /// screen's overlay is drawn from.
-    brakes: [board.decks]brakes.Brakes = @splat(.{}),
+    /// Each deck's brake, start and lift, BEAT, the lock, the knob's place and the overlay's
+    /// times: what the screen's overlay is drawn from. The tempo and its lock are the deck's,
+    /// in its report.
+    settings: [board.decks]settings.Settings = @splat(.{}),
     /// Which each deck's VINYL SPEED ADJUST sets as this was published.
-    knob: [board.decks]brakes.Knob = @splat(.brake),
+    knob: [board.decks]settings.Knob = @splat(.brake),
     /// The settings menu, null while it is closed. Nothing opens it until MENU is charted
     /// and bound (the next sitting), when its rules come with MENU's row: the tab touched
     /// and the browse encoder's scroll.
@@ -96,7 +94,7 @@ pub const Said = struct {
     touch: bool = false,
     /// What was last asked of the analogue outputs.
     outputs: step.Outputs = .down,
-    /// Commands put on a deck's ring, and commands a ring had no room for.
+    /// Events put on a deck's ring, and events a ring had no room for.
     sent: u32 = 0,
     dropped: u32 = 0,
     /// Requests put on the disk thread's ring, and requests it had no room for.
@@ -128,17 +126,6 @@ pub const Shared = struct {
     pub fn deinit(self: *Shared) void {
         os.sys.close(self.wake);
     }
-};
-
-/// A deck's commands that are levels, or that the next would not carry: owed the deck again
-/// at the tick when its ring had no room. A jog's count is carried by the next jog, but its
-/// meaning is not when the platter is still: a hold let go and lost would leave the record
-/// held.
-const Owed = packed struct(u8) {
-    tempo: bool = false,
-    vinyl: bool = false,
-    jog: bool = false,
-    _: u5 = 0,
 };
 
 /// The ring's words: a link's reading by its place in the board's table, then the touch
@@ -193,15 +180,14 @@ touch: TouchDevice = .{},
 touch_sought_ns: u64 = 0,
 decoder: control_map.Decoder = .{},
 state: step.State = .{},
-/// What a deck's ring found no room for, of what is sent again: its tempo, its brake and
-/// start, and its jog, each as the step last gave it.
-owed: [board.decks]Owed = @splat(.{}),
 /// What is still to be asked of the outputs: the power controller's node was not open.
 outputs_owed: ?step.Outputs = null,
 /// Each deck's phase as its report last gave it; null until it has published one.
 phase: [board.decks]?engine.report.Phase = @splat(null),
 /// Whether each deck's last report was of a silent block: its step 0.
 silent: [board.decks]bool = @splat(false),
+/// Whether each deck's jog top was touched, as its last report said.
+touched: [board.decks]bool = @splat(false),
 jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
 /// the loader publishing, and then what it copied is not used.
@@ -221,7 +207,7 @@ read_seen: ?u32 = null,
 /// Make the thread's value, in place. Nothing runs until `start`.
 pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk) void {
     self.* = .{ .shared = shared, .decks = decks, .disk = of_disk };
-    for (&self.links, board.links.table) |*link, of| link.* = .init(of.id);
+    for (&self.links, board.links.table) |*link, of| link.* = .init(of.id, useOf(of.id));
 }
 
 pub fn start(self: *Controls) std.Thread.SpawnError!void {
@@ -258,6 +244,7 @@ fn run(self: *Controls, thread: *Thread) !void {
     self.viewJogs();
     self.publish();
     self.publishPreferences();
+    for (std.enums.values(board.Deck)) |deck| self.publishSurface(deck);
     thread.inPlace();
     log.info("started", .{});
 
@@ -276,7 +263,7 @@ fn run(self: *Controls, thread: *Thread) !void {
         }
 
         for (&self.links, 0..) |*link, i| {
-            if (armed.poll[i]) continue;
+            if (armed.poll[i] or !link.use.reads()) continue;
             const node = link.node orelse continue;
             _ = try io.poll_add(i, node, linux.POLL.IN);
             armed.poll[i] = true;
@@ -455,7 +442,7 @@ fn onTick(self: *Controls) void {
 }
 
 /// Each deck's lane as the disk thread last published it, and the decks as their reports
-/// say, each fed to the step; then what is owed a deck or the outputs.
+/// say, each fed to the step; then what is owed the outputs.
 pub fn look(self: *Controls) void {
     for (std.enums.values(board.Deck)) |deck| {
         var said: loader.lane.Said = undefined;
@@ -469,23 +456,16 @@ pub fn look(self: *Controls) void {
         self.feed(.{ .preferences = kept });
     };
     var ready = true;
-    for (self.decks, &self.phase, &self.silent) |deck, *phase, *silent| {
+    for (self.decks, &self.phase, &self.silent, &self.touched) |deck, *phase, *silent, *touched| {
         var report: engine.Report = undefined;
         if (deck.report.read(&report) != null) {
             phase.* = report.phase;
             silent.* = report.step == 0;
+            touched.* = report.touch;
         }
         if (phase.* != .running or !silent.*) ready = false;
     }
-    self.feed(.{ .decks = .{ .ready = ready, .since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
-    for (std.enums.values(board.Deck)) |deck| {
-        const d = @backingInt(deck);
-        const owed = self.owed[d];
-        const surface = &self.state.surface[d];
-        if (owed.tempo) if (self.state.tempo[d].value) |level| self.send(deck, .{ .tempo = level });
-        if (owed.vinyl) self.send(deck, .{ .vinyl = surface.brakes.vinyl });
-        if (owed.jog) if (surface.sent) |last| self.send(deck, .{ .jog = last });
-    }
+    self.feed(.{ .decks = .{ .ready = ready, .touched = self.touched, .since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
     if (self.outputs_owed) |owed| self.outputs(owed);
 }
 
@@ -522,6 +502,16 @@ fn takeArt(self: *Controls, jog_of: *JogDisplay, deck: board.Deck) void {
     jog_of.art.len = got.len;
     jog_of.art.of = got.of;
     jog_of.art_taken +%= 1;
+}
+
+/// What this thread does with each link: it reads and writes the power controller's, the
+/// panel's and the mixer's; a jog's it only writes, the display's frames, since the jog is
+/// read by its deck (spec/controls.md, "The node's two opens").
+fn useOf(id: board.links.Id) Link.Use {
+    return switch (id) {
+        .power, .panel, .mixer => .read_write,
+        .jog_l, .jog_r => .write,
+    };
 }
 
 fn deckOfJog(id: board.links.Id) board.Deck {
@@ -563,7 +553,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
         .failed => |e| {
             jog_of.pending = record;
             jog_of.budget = 0;
-            if (!jog_of.fault_said) log.warn("{s}: its display's frame was not written ({t}): tried again at the next tick", .{ board.links.of(link.reader.link).node, e });
+            if (!jog_of.fault_said) log.warn("{s}: its display's frame was not written ({t}): tried again at the next tick, the node opened again if it went", .{ board.links.of(link.reader.link).node, e });
             jog_of.fault_said = true;
         },
     }
@@ -582,24 +572,22 @@ fn decksDone(self: *const Controls) bool {
 fn apply(self: *Controls, effects: step.Effects) void {
     for (effects.slice()) |effect| switch (effect) {
         .deck => |to| self.send(to.deck, to.command),
+        .surface => |deck| self.publishSurface(deck),
         .disk => |request| self.ask(request),
         .outputs => |up_or_down| self.outputs(up_or_down),
     };
 }
 
-/// A command onto its deck's ring. One it has no room for is counted; a tempo, a vinyl
-/// and a jog are owed the deck again.
+/// An event onto its deck's ring. One it has no room for is counted: an event happened
+/// once, and is not sent again.
 fn send(self: *Controls, deck: board.Deck, command: engine.Command) void {
-    const d = @backingInt(deck);
-    const pushed = self.decks[d].commands.push(&command);
-    if (pushed) self.sent +%= 1 else self.dropped +%= 1;
-    const owed = &self.owed[d];
-    switch (command) {
-        .tempo => owed.tempo = !pushed,
-        .vinyl => owed.vinyl = !pushed,
-        .jog => owed.jog = !pushed,
-        .load, .unload, .press => {},
-    }
+    if (self.decks[@backingInt(deck)].commands.push(&command)) self.sent +%= 1 else self.dropped +%= 1;
+}
+
+/// A deck's levels, as the step holds them, published for its thread.
+fn publishSurface(self: *Controls, deck: board.Deck) void {
+    const surface = step.surfaceOf(&self.state, deck);
+    self.decks[@backingInt(deck)].surface.publish(&surface);
 }
 
 /// A request onto the disk thread's ring, and the thread woken. One the ring has no room
@@ -620,10 +608,7 @@ fn outputs(self: *Controls, up_or_down: step.Outputs) void {
 
 fn publish(self: *Controls) void {
     var said: Said = .{
-        .tempo = undefined,
-        .tempo_locked = undefined,
-        .jog_mode = undefined,
-        .brakes = undefined,
+        .settings = undefined,
         .knob = undefined,
         .touch = self.touch.fd != null,
         .jog_display = self.state.jog_display,
@@ -639,15 +624,10 @@ fn publish(self: *Controls) void {
         n.* = link.reader.frames;
         w.* = link.written;
     }
-    for (&said.tempo, &said.tempo_locked, self.state.tempo) |*level, *locked, t| {
-        level.* = t.value;
-        locked.* = t.locked;
-    }
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
-    for (&said.jog_mode, &said.brakes, &said.knob, self.state.surface) |*mode, *b, *knob, surface| {
-        mode.* = surface.mode;
-        b.* = surface.brakes;
-        knob.* = surface.knob(now_ms);
+    for (&said.settings, &said.knob, self.state.surface) |*s, *knob, d| {
+        s.* = d.settings;
+        knob.* = d.knob(now_ms);
     }
     self.shared.said.publish(&said);
 }

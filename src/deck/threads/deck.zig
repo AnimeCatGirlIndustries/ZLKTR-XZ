@@ -14,7 +14,10 @@
 //!   1  one wait, in the ring: the device ready for a block; or, with the stream
 //!      suspended, `config.audio.retry_ms`
 //!   2  the clock; whether a stop is asked; the turn the phase names
-//!   3  up to `config.deck.commands_a_turn` commands taken and applied
+//!   3  what the deck learns (spec/deck.md, "The deck's thread's turn"): up to
+//!      `config.deck.jog.records_a_turn` records read from its own jog's node, never
+//!      waiting, each into its tracker and its edges applied; the controls' surface read
+//!      once; up to `config.deck.commands_a_turn` commands taken and applied
 //!   4  the deck's block made (`engine.deck.render`) and turned into the device's words
 //!   5  one write; after an underrun, one prepare and the same block written once more
 //!   6  the device's status: one call
@@ -39,6 +42,9 @@ const Output = @import("../audio/Output.zig");
 const words = @import("../audio/words.zig");
 const timing = @import("../timing/report.zig");
 const phase = @import("deck_phase.zig");
+const links = @import("../links/root.zig");
+const jog_reply = @import("../jog/reply.zig");
+const Tracker = @import("../jog/tracker.zig").Tracker;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.deck);
@@ -61,6 +67,9 @@ pub const Shared = struct {
     report: rt.Published(engine.Report) = .{},
     /// What the deck counts: published when one has moved.
     counts: rt.Published(engine.report.Counts) = .{},
+    /// The controls' levels for this deck: written by the controls thread, read by the
+    /// deck's once a turn (spec/deck.md, "The surface").
+    surface: rt.Published(engine.command.Surface) = .{},
 };
 
 /// What is queued on the thread's ring at once: its one wait.
@@ -112,17 +121,24 @@ pub fn Of(comptime A: type) type {
                 return .failed;
             };
             defer io.deinit();
+            // its jog's node opened before it is in place, so that a reply that comes once it
+            // is is read, and not met as the level of a node newly opened
+            var jog: Jog = .{ .reader = .{ .link = jogLink(self.which) } };
+            defer jog.close();
+            var counts: engine.report.Counts = .{};
+            jog.open(os.sys.monotonicNs(), &counts);
             thread.inPlace();
-            const ended = self.run(thread, &out, &io);
+            const ended = self.run(thread, &out, &io, &jog, counts);
             if (ended == .failed) log.err("{s}: its device said what it cannot go on from", .{name(self.which)});
             return ended;
         }
 
         /// The thread's turns, until it is done or its device fails it.
-        fn run(self: *Self, thread: *Thread, out: *Output, io: *linux.IoUring) Thread.Ended {
+        fn run(self: *Self, thread: *Thread, out: *Output, io: *linux.IoUring, jog: *Jog, opened: engine.report.Counts) Thread.Ended {
             var deck: engine.Deck = .{};
+            var surface_seen: ?u32 = null;
             var state: phase.State = .running;
-            var counts: engine.report.Counts = .{};
+            var counts = opened;
             var published = counts;
             var clock: timing.Report = .{};
             const silence: [words.block_frames]words.Frame = @splat(.{ 0, 0 });
@@ -145,13 +161,17 @@ pub fn Of(comptime A: type) type {
                 const now, const does = phase.turn(state, thread.stopAsked());
                 state = now;
 
-                // 3: what the deck was sent
+                // 3: what the deck learns: its jog's replies, the controls' surface, its ring
+                jog.read(self.which, &deck, woke, &counts);
+                var surface: engine.command.Surface = undefined;
+                if (self.shared.surface.read(&surface)) |generation| if (surface_seen != generation) {
+                    surface_seen = generation;
+                    applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, .{ .surface = surface }, woke));
+                };
                 var taken: u32 = 0;
                 var sent: engine.Command = undefined;
                 while (taken < config.deck.commands_a_turn and self.shared.commands.pop(&sent)) : (taken += 1) {
-                    const next = engine.deck.next(deck, sent);
-                    deck = next.deck;
-                    if (next.cut) |cut| counts.cut(cut);
+                    applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, .{ .command = sent }, woke));
                 }
 
                 // 4 and 5: the block made and written, or what else the turn is
@@ -159,7 +179,7 @@ pub fn Of(comptime A: type) type {
                 const said: Output.Said = switch (does) {
                     .block => |level| block: {
                         var made: [words.block_frames][2]f32 = undefined;
-                        const rendered = engine.deck.render(A, self.arena, &made, deck);
+                        const rendered = engine.deck.render(A, self.arena, &made, deck, &jog.tracker, woke);
                         var as_words: [words.block_frames]words.Frame = undefined;
                         counts.clipped +%= words.make(&as_words, &made, level.from, level.to);
                         const wrote = write(out, &as_words, &counts);
@@ -174,7 +194,7 @@ pub fn Of(comptime A: type) type {
                     .silence => write(out, &silence, &counts),
                     .prepare => out.prepare(),
                     .end => {
-                        self.shared.report.publish(&engine.report.of(&deck, .{}, .{ .clock = clock, .written = out.written, .phase = state }));
+                        self.shared.report.publish(&engine.report.of(&deck, .{}, .{ .clock = clock, .written = out.written, .phase = state }, jog.tracker.touch));
                         return if (state == .done) .requested else .failed;
                     },
                 };
@@ -192,7 +212,7 @@ pub fn Of(comptime A: type) type {
                 state = phase.after(state, after, edge);
 
                 // 7: what the deck says
-                self.shared.report.publish(&engine.report.of(&deck, last, .{ .clock = clock, .written = out.written, .phase = state }));
+                self.shared.report.publish(&engine.report.of(&deck, last, .{ .clock = clock, .written = out.written, .phase = state }, jog.tracker.touch));
 
                 // 8: what the turn cost
                 const us: u32 = @intCast(@min((os.sys.monotonicNs() - woke) / std.time.ns_per_us, std.math.maxInt(u32)));
@@ -208,6 +228,88 @@ pub fn Of(comptime A: type) type {
         }
     };
 }
+
+/// The jog link of a deck: its own, which its thread alone reads (D44, D55).
+fn jogLink(which: board.Deck) board.links.Id {
+    return switch (which) {
+        .left => .jog_l,
+        .right => .jog_r,
+    };
+}
+
+/// An event applied to the deck, and what it made counted.
+fn applied(deck: *engine.Deck, counts: *engine.report.Counts, next: engine.deck.Next) void {
+    deck.* = next.deck;
+    if (next.cut) |cut| counts.cut(cut);
+    if (next.noted) |noted| counts.noted(noted);
+}
+
+/// A deck's jog, read on its own thread: its node, open for reading when it is there, its
+/// reader and its tracker. A node that is not there, or goes, is tried again every
+/// `config.deck.jog.reopen_ms`; meanwhile the platter is as a link not answering, and the
+/// deck plays on under its motor (spec/deck.md, "The deck's thread's turn").
+const Jog = struct {
+    fd: ?i32 = null,
+    reader: links.Reader,
+    tracker: Tracker = .{},
+    /// When the node is next tried, while it is not open.
+    retry_ns: u64 = 0,
+
+    /// Up to `records_a_turn` records read, never waiting: each reply into the tracker and
+    /// its edges applied to the deck at `woke`.
+    fn read(self: *Jog, which: board.Deck, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
+        if (self.fd == null) self.open(woke, counts);
+        const fd = self.fd orelse return;
+        var read_n: u32 = 0;
+        while (read_n < config.deck.jog.records_a_turn) : (read_n += 1) {
+            switch (self.reader.next(fd)) {
+                .record => |record| switch (record) {
+                    .frame => |frame| {
+                        if (frame.bytes.len != jog_reply.len) continue;
+                        const edges = self.tracker.feed(jog_reply.read(frame.bytes[0..jog_reply.len]), frame.t_ns, frame.seq);
+                        counts.jog_replies +%= 1;
+                        counts.jog_gaps +%= @intFromBool(edges.gap);
+                        applied(deck, counts, engine.deck.next(deck.*, &self.tracker, .{ .reply = .{ .edges = edges, .ns = frame.t_ns } }, woke));
+                    },
+                    .state => |said| switch (said.now) {
+                        .answering => {},
+                        .not_answering => self.lost(deck, woke, counts),
+                    },
+                },
+                .nothing => return,
+                .gone => {
+                    self.close();
+                    self.retry_ns = woke + config.deck.jog.reopen_ms * std.time.ns_per_ms;
+                    self.lost(deck, woke, counts);
+                    log.warn("{s}: its jog's node has gone; tried again every {d} ms", .{ name(which), config.deck.jog.reopen_ms });
+                    return;
+                },
+            }
+        }
+    }
+
+    /// The node opened for reading, when it is not open and its next try is due: counted.
+    fn open(self: *Jog, now: u64, counts: *engine.report.Counts) void {
+        if (self.fd != null or now < self.retry_ns) return;
+        self.retry_ns = now + config.deck.jog.reopen_ms * std.time.ns_per_ms;
+        const node = board.links.of(self.reader.link).node;
+        self.fd = os.sys.open(node, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) orelse return;
+        self.reader.begin();
+        counts.jog_opens +%= 1;
+    }
+
+    /// The link not answering: the speed 0 and the touch let go, applied to the deck.
+    fn lost(self: *Jog, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
+        counts.jog_lost +%= 1;
+        const edges = self.tracker.lost(woke);
+        applied(deck, counts, engine.deck.next(deck.*, &self.tracker, .{ .reply = .{ .edges = edges, .ns = woke } }, woke));
+    }
+
+    fn close(self: *Jog) void {
+        if (self.fd) |fd| os.sys.close(fd);
+        self.fd = null;
+    }
+};
 
 /// One block written, and what the device said to it, counted. An underrun is prepared
 /// over and the block written once more: one prepare and one write at the most, so the

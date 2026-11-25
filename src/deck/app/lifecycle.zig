@@ -255,7 +255,7 @@ pub fn run() Exit {
 
     // the controls thread: what reads the control surface and sends each deck its commands
     var of_decks: [board.decks]Controls.Deck = undefined;
-    for (&of_decks, &decks_shared) |*of, *of_deck| of.* = .{ .commands = &of_deck.commands, .report = &of_deck.report };
+    for (&of_decks, &decks_shared) |*of, *of_deck| of.* = .{ .commands = &of_deck.commands, .surface = &of_deck.surface, .report = &of_deck.report };
     controls.init(&controls_shared, of_decks, .{ .requests = &shared.requests, .wake = shared.wake, .lanes = &shared.lane, .read = &shared.read, .overviews = &shared.overview, .artworks = &shared.artwork });
     controls.start() catch |e| {
         log.err("the controls thread cannot be started ({t})", .{e});
@@ -301,6 +301,7 @@ pub fn run() Exit {
     var drawn: Draw.Said = .{};
     // each controller link's count of replies at the last beat, for INFO's replies a second
     var replies: [board.links.count]u32 = @splat(0);
+    var jog_replies: [board.decks]u32 = @splat(0);
     while (true) {
         if (!polling) {
             const poll = io.get_sqe() catch return .event_ring;
@@ -340,7 +341,7 @@ pub fn run() Exit {
                 return .display;
             }
             sayDrawn(&drawn);
-            gather(&replies, &counts);
+            gather(&replies, &jog_replies);
             if (going or first) os.heartbeat.touch() else log.warn("a deck has said nothing for a beat: no beat", .{});
             first = false;
             const timer = io.get_sqe() catch return .event_ring;
@@ -368,9 +369,9 @@ pub fn run() Exit {
 
 /// INFO's status as of this beat, published for the draw thread: what the controls thread,
 /// the decks, the draw thread and the disk thread last said, the SoC's temperature and the
-/// network's interface. `replies` is each link's count at the last beat, moved on to this
-/// one's; `counts` each deck's counts as last said in the log.
-fn gather(replies: *[board.links.count]u32, counts: *const [board.decks]engine.report.Counts) void {
+/// network's interface. `replies` is each link's count of replies the controls thread read at
+/// the last beat, and `jog_replies` each deck's of its own jog's, both moved on to this one's.
+fn gather(replies: *[board.links.count]u32, jog_replies: *[board.decks]u32) void {
     var status: info.Status = .{};
     var said: Controls.Said = undefined;
     if (controls_shared.said.read(&said) != null) {
@@ -380,10 +381,17 @@ fn gather(replies: *[board.links.count]u32, counts: *const [board.decks]engine.r
         }
         status.touch = said.touch;
     }
-    for (&status.sound, &decks_shared, counts) |*sound, *of_deck, *counted| {
+    for (&status.sound, &status.jogs, &decks_shared, jog_replies) |*sound, *jog, *of_deck, *last| {
         var report: engine.Report = undefined;
         if (of_deck.report.read(&report) != null) sound.phase = report.phase;
-        sound.underruns = counted.underruns;
+        // each deck reads its own jog (the deck session's jog-read): its counts, not the
+        // controls thread's replies, say whether its link answers
+        var c: engine.report.Counts = undefined;
+        if (of_deck.counts.read(&c) != null) {
+            sound.underruns = c.underruns;
+            jog.* = .{ .replies = info.perSecond(c.jog_replies, last.*, config.heartbeat.period_ms), .opens = c.jog_opens, .gaps = c.jog_gaps };
+            last.* = c.jog_replies;
+        }
     }
     var drawn: Draw.Said = undefined;
     if (draw_shared.said.read(&drawn) != null) {

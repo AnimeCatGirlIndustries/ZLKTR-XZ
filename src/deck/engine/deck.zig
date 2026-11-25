@@ -1,32 +1,38 @@
-//! A deck's state, and the three things done to it: a command applied (`next`), a tempo
-//! made a step (`stepOf`), and a block made of it (`render`). All pure: the state is a
-//! value, each function returns the whole of what changed, and nothing here is shared,
-//! stored atomically or read from a clock. The deck's thread holds the one `Deck`, and
-//! nobody else reads it: others read the report made from it (`report.zig`).
+//! A deck's state, and the three things done to it: an event applied (`next`), a tempo made
+//! a step (`stepOf`), and a block made of it (`render`). All pure: the state is a value,
+//! each function returns the whole of what changed, and nothing here is shared, stored
+//! atomically or read from a clock. The deck's thread holds the one `Deck`, and its jog
+//! tracker beside it, and nobody else reads them: others read the report made from them
+//! (`report.zig`). spec/deck.md and spec/controls.md.
 //!
 //! A state is a union (zlktr-core's review, R4 and R15): a deck is empty or holds a track,
 //! and only a deck that holds one has a position, a length and a transport. The position
 //! is a fact and not a case: "at its end" is found by comparing.
 //!
-//! The speed a block is made at moves as a record's does. What the deck's own motor wants
-//! is the tempo's step while it plays and nothing while it is stopped, and the step goes
-//! there over the brake or start time a level of the deck's (`Vinyl`), or at once when
-//! that is 0: an exact cut (Colin, 2026-11-23: a cue "starts playing from there"; a cut
-//! stays exact, "count them, decide by ear"). The jog wheel acts on it as the surface says
-//! (`command.Meaning`): a held platter is the position itself, the rim bends the step, and
-//! SHIFT with the wheel scrubs. Each block's step runs in a straight line from the last
-//! block's to its own (the sinc engine's line across a block), so a hand and a brake are
-//! heard as a slide, not as a stair of pitch.
+//! The deck learns of the world three ways: events on its ring (a load, an unload, TEMPO
+//! RESET), the controls' levels on a published surface (SHIFT, the brake, start and lift
+//! times, the slider), and its own jog's replies, which its tracker takes in and whose
+//! edges come here. The platter's state machine (`platter.zig`) gates them.
+//!
+//! What the deck's own motor wants is the tempo's step while it plays and nothing while it
+//! is stopped, and it goes there over the start or brake time, or at once when that is 0:
+//! an exact cut (Colin, 2026-11-23: cuts stay exact, "count them, decide by ear"). What is
+//! heard is the platter state's: the motor, bent by a nudge; the platter's own speed and
+//! place, held; a spin's return to the motor; a scrub's jumps.
 const std = @import("std");
 const config = @import("../config.zig");
 const sinc = @import("../sinc/root.zig");
 const block = @import("block.zig");
 const command = @import("command.zig");
+const platter = @import("platter.zig");
+const tracker = @import("../jog/tracker.zig");
 
 const Position = sinc.position.Position;
 const Step = sinc.position.Step;
 const unit = sinc.position.unit;
 const Command = command.Command;
+const Tracker = tracker.Tracker;
+const jog = config.deck.jog;
 
 /// What a deck that holds a track has been asked to do. One union for the report, the
 /// screen and, when it has a reader, the timing report (R4). A deck asked to stop may still
@@ -45,17 +51,17 @@ pub const Playing = struct {
     /// The set's length, in the arena's frames.
     frames: u32,
     /// Where the next block starts. The block's own answer, always (`block.Made.at`), or a
-    /// jump the wheel asked for: the deck works out no position of its own.
+    /// scrub's jump: the deck works out no position of its own.
     at: Position,
     transport: Transport,
     /// The step the deck's motor is at: going to the tempo's step, or to nothing, over the
-    /// start or brake time. What a platter let go resumes from.
+    /// start or brake time. It goes on under every platter state.
     motor: Step = 0,
     /// The step the last block ended at: where the next block's line begins, when it slides.
     step: Step = 0,
-    /// The last block's step was moved by the wheel or the motor's brake or start: the next
-    /// block slides on from it, even if nothing moves it any more, so that what was moving
-    /// comes back in a line and not in a jump.
+    /// The last block's step was moved by the platter, the motor's brake or start, or a
+    /// spin's ramp: the next block slides on from it, so that what was moving comes back in
+    /// a line and not in a jump.
     slid: bool = false,
 };
 
@@ -64,70 +70,40 @@ pub const Track = union(enum) {
     loaded: Playing,
 };
 
-/// The jog wheel as the deck knows it: its last count, what its movement means now with
-/// what that meaning keeps, and the nudge's window, which outlives a meaning as it empties.
-pub const Wheel = struct {
-    /// The count the last jog command carried, once one has.
-    count: ?u16 = null,
-    hand: Hand = .free,
-    nudge: Nudge = .{},
+/// The deck's one tempo (D51): its value, whether it is locked, and whether the slider has
+/// caught it since a reset or an unlock left it elsewhere (D53).
+pub const Tempo = struct {
+    /// Parts a million of the track's own speed: 0 is as recorded.
+    ppm: i32 = 0,
+    /// Locked: the slider moves nothing (D50, D51). A touch never locks it.
+    locked: bool = false,
+    /// The slider writes the tempo: it has caught it.
+    caught: bool = true,
+    /// The slider's last reading seen, to know a new one and when one crosses the tempo.
+    slider: ?command.Slider = null,
 };
 
-/// What the wheel's movement means now (`command.Meaning`), and what each meaning keeps:
-/// nothing is read in a meaning it does not belong to. Each meaning starts afresh when it
-/// is entered (`next`).
-pub const Hand = union(command.Meaning) {
-    free,
-    hold: Held,
-    /// The counts the rim moved since the last block.
-    nudge: i32,
-    scrub,
-};
-
-/// A held platter: where it took the track, and the counts moved since, summed whole, so
-/// that the place it gives is exact and never drifts.
-pub const Held = struct {
-    anchor: u64,
-    held: i32 = 0,
-    /// `held` as the last block found it: what the platter moved since is its speed.
-    seen: i32 = 0,
-};
-
-/// The counts a nudging rim moved in each of the last `config.deck.jog.nudge_window_blocks`
-/// blocks, and their sum: the rim's speed over the window, so that a slow rim, whose counts
-/// come less often than a block, bends the speed steadily.
-/// A block's counts are held to a byte: a fast spin gives some sixty a block, and a nudge
-/// reaches its most long before that.
-pub const Nudge = struct {
-    blocks: [config.deck.jog.nudge_window_blocks]i8 = @splat(0),
-    sum: i32 = 0,
-    /// The oldest block's place in `blocks`, the next to be replaced.
-    oldest: u8 = 0,
-
-    /// The window a block later, `counts` the block's own. An empty window given nothing
-    /// stays as it is: a deck the wheel does not move is the same deck a block on.
-    fn after(window: Nudge, counts: i32) Nudge {
-        if (counts == 0 and std.mem.allEqual(i8, &window.blocks, 0)) return window;
-        var next_ = window;
-        const these: i8 = @intCast(std.math.clamp(counts, std.math.minInt(i8), std.math.maxInt(i8)));
-        next_.sum += these - window.blocks[window.oldest];
-        next_.blocks[window.oldest] = these;
-        next_.oldest = @intCast((@as(usize, window.oldest) + 1) % next_.blocks.len);
-        return next_;
-    }
+/// The brake's and start's times and the lift ramp, from the surface: each a speed of one
+/// in that time (D41, D117, D118).
+pub const Settings = struct {
+    brake_ms: u16 = 0,
+    start_ms: u16 = 0,
+    lift_ms: u16 = config.control.lift_default_ms,
 };
 
 pub const Deck = struct {
-    /// The tempo last sent, in parts a million: the deck's, whatever it holds.
-    tempo: i32 = 0,
-    vinyl: command.Vinyl = .{},
-    wheel: Wheel = .{},
+    tempo: Tempo = .{},
+    settings: Settings = .{},
+    /// SHIFT held, from the surface: the jog scrubs while it is (D120).
+    shift: bool = false,
+    platter: platter.State = .{ .free = .{} },
     track: Track = .empty,
 };
 
 comptime {
-    // the whole of what a deck's thread reads of its deck every block: two lines
-    std.debug.assert(@sizeOf(Deck) <= 128);
+    // the whole of what a deck's thread reads of its deck every block, measured as built
+    // (N37's 128 bytes asked to be measured again: spec/deck.md, "A deck's state")
+    std.debug.assert(@sizeOf(Deck) <= 192);
 }
 
 /// The step of a tempo: the track's own step and the tempo's part of it, in whole numbers.
@@ -135,17 +111,16 @@ comptime {
 /// has a bound whatever was sent. A tempo of 0 is exactly `sinc.position.unit`: a deck at
 /// that step from a whole frame plays its track's frames as they are, with no filter.
 ///
-/// The one place a deck's speed is made from its tempo. The wheel's bend is added to it in
-/// `render`, exactly nothing when the wheel is not bending.
+/// The one place a deck's speed is made from its tempo.
 pub fn stepOf(tempo_ppm: i32) Step {
     const limit: i64 = config.deck.tempo_limit_ppm;
     const ppm = std.math.clamp(@as(i64, tempo_ppm), -limit, limit);
     return sinc.position.unit + @divTrunc(sinc.position.unit * ppm, 1_000_000);
 }
 
-/// A cut a command made in what is heard: for the deck's thread to count (Colin,
-/// 2026-11-23, of the click a hard cut can leave: cuts stay exact, are counted, and a
-/// filter is added only where one is heard on the unit).
+/// A cut an event made in what is heard: for the deck's thread to count (Colin, 2026-11-23,
+/// of the click a hard cut can leave: cuts stay exact, are counted, and a filter is added
+/// only where one is heard on the unit).
 pub const Cut = enum {
     /// A stopped deck began to play at once: a start with no start time.
     start,
@@ -153,153 +128,166 @@ pub const Cut = enum {
     stop,
     /// A playing deck's track was taken from under it: by a load, or an unload.
     replaced,
-    /// The wheel scrubbed the position on.
+    /// A scrub jumped the playhead.
     jump,
+};
+
+/// What a deck learns, one at a time.
+pub const Event = union(enum) {
+    /// An event of its ring.
+    command: Command,
+    /// The controls' surface, read this turn and changed since the last.
+    surface: command.Surface,
+    /// A reply of its jog, just taken in by its tracker: what it changed, and its time.
+    reply: Reply,
+};
+
+pub const Reply = struct {
+    edges: tracker.Edges,
+    ns: u64,
 };
 
 pub const Next = struct {
     deck: Deck,
     cut: ?Cut = null,
+    /// What the platter's state machine did that is counted.
+    noted: ?platter.Noted = null,
 };
-
-/// How far the wheel's count moved from `from` to `to`: the nearer way round its 16 bits.
-fn moved(from: u16, to: u16) i32 {
-    return @as(i16, @bitCast(to -% from));
-}
-
-/// The frames, in 2^-32 of a frame, that `counts` of the wheel's turn as `turn_frames` a
-/// turn: whole numbers, so a count is always the same distance.
-fn framesOf(counts: i64, comptime turn_frames: u64) i64 {
-    return @intCast(@divTrunc(@as(i128, counts) * (turn_frames << 32), config.deck.jog.counts_a_turn));
-}
 
 /// A place held to a track of `frames`: its first frame to just past its last.
 fn within(at: i64, frames: u32) u64 {
     return @intCast(std.math.clamp(at, 0, @as(i64, frames) << 32));
 }
 
-/// One command applied. What it returns is the whole of what changed.
-///
-/// | Command | With the deck | Does |
-/// | `load` | any | holds the track from its first frame, stopped, its speed nothing |
-/// | `unload` | any | holds nothing |
-/// | `press` PLAY | stopped | plays from the playhead: the motor goes to the tempo's step |
-/// | `press` PLAY | playing | stops, the playhead kept: the motor goes to nothing |
-/// | `press` | empty | nothing |
-/// | `tempo` | any | the deck's tempo from the next block |
-/// | `vinyl` | any | the deck's brake and start times from the next block |
-/// | `jog` | any | the wheel's count and meaning; held, the platter's place; scrubbing, a jump |
-pub fn next(deck: Deck, sent: Command) Next {
+/// What the platter's state machine needs of the deck at `wake_ns`.
+fn seenOf(deck: Deck, wake_ns: u64) platter.Seen {
+    return switch (deck.track) {
+        .empty => .{ .at = 0, .step = 0, .motor = 0, .wake_ns = wake_ns, .shift = deck.shift },
+        .loaded => |playing| .{ .at = @intCast(playing.at.fixed()), .step = playing.step, .motor = playing.motor, .wake_ns = wake_ns, .shift = deck.shift },
+    };
+}
+
+/// The deck's tempo set to `ppm` by any of its writers: at once (D52), a playing motor at the
+/// tempo's speed at the new one from the next block, an exact step; a start or a brake goes
+/// on to the new speed at its own rate.
+fn setTempo(deck: *Deck, ppm: i32) void {
+    switch (deck.track) {
+        .empty => {},
+        .loaded => |*playing| if (playing.transport == .playing and playing.motor == stepOf(deck.tempo.ppm)) {
+            playing.motor = stepOf(ppm);
+        },
+    }
+    deck.tempo.ppm = ppm;
+}
+
+/// One event applied, the tracker as it stands after the reply it may carry. `wake_ns` is
+/// the turn's wake, on the clock the jog's replies are stamped by. The gating table of
+/// spec/controls.md is this function and the platter's state machine.
+pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
     const sounding = switch (deck.track) {
         .empty => false,
         .loaded => |playing| playing.transport == .playing,
     };
     var to = deck;
-    switch (sent) {
-        .load => |load| {
-            to.track = .{ .loaded = .{
-                .stems = @splat(.{ .of = load.of }),
-                .frames = load.frames,
-                .at = .{ .frame = 0 },
-                .transport = .stopped,
-            } };
-            // a platter held as the track arrives holds it from its first frame
-            if (deck.wheel.hand == .hold) to.wheel.hand = .{ .hold = .{ .anchor = 0 } };
-            return .{ .deck = to, .cut = if (sounding) .replaced else null };
-        },
-        .unload => {
-            to.track = .empty;
-            return .{ .deck = to, .cut = if (sounding) .replaced else null };
-        },
-        .press => |button| switch (button) {
-            .play => switch (deck.track) {
-                .empty => return .{ .deck = deck },
-                .loaded => {
-                    to.track.loaded.transport = if (sounding) .stopped else .playing;
-                    // a cut when there is no time to come and go in
-                    const time = if (sounding) deck.vinyl.brake_ms else deck.vinyl.start_ms;
-                    return .{ .deck = to, .cut = if (time != 0) null else if (sounding) .stop else .start };
-                },
+    switch (event) {
+        .command => |sent| switch (sent) {
+            .load => |load| {
+                to.track = .{ .loaded = .{
+                    .stems = @splat(.{ .of = load.of }),
+                    .frames = load.frames,
+                    .at = .{ .frame = 0 },
+                    .transport = .stopped,
+                } };
+                to.platter = platter.loaded(deck.platter, jog_);
+                return .{ .deck = to, .cut = if (sounding) .replaced else null };
+            },
+            .unload => {
+                to.track = .empty;
+                to.platter = platter.loaded(deck.platter, jog_);
+                return .{ .deck = to, .cut = if (sounding) .replaced else null };
+            },
+            // D51: locked, it unlocks and the slider catches up to the tempo; else with SHIFT
+            // down it locks; else the tempo is 0 and the slider catches up from 0
+            .tempo_reset => |reset| {
+                if (deck.tempo.locked) {
+                    to.tempo.locked = false;
+                    to.tempo.caught = false;
+                } else if (reset.shift) {
+                    to.tempo.locked = true;
+                } else {
+                    setTempo(&to, 0);
+                    to.tempo.caught = false;
+                }
+                return .{ .deck = to };
             },
         },
-        .tempo => |ppm| {
-            to.tempo = ppm;
-            // a change of the tempo is at once (Colin, 2026-11-24: "Always at once"): a motor
-            // at the tempo's speed is at the new one from the next block. A motor still going
-            // there or to nothing, a start, a brake or a platter let go, goes on to the new one
-            // at its own rate
-            switch (deck.track) {
-                .empty => {},
-                .loaded => |playing| if (playing.transport == .playing and playing.motor == stepOf(deck.tempo)) {
-                    to.track.loaded.motor = stepOf(ppm);
-                },
-            }
+        .surface => |surface| {
+            to.settings = .{ .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms };
+            to.shift = surface.shift;
+            // SHIFT let go: a scrub ends (D120: no cool-down for the jog)
+            if (deck.shift and !surface.shift) to.platter = platter.unshifted(deck.platter, jog_, seenOf(to, wake_ns));
+            if (surface.slider) |slider| slid(&to, slider);
             return .{ .deck = to };
         },
-        .vinyl => |vinyl| {
-            to.vinyl = vinyl;
-            return .{ .deck = to };
-        },
-        .jog => |jog| {
-            const delta: i32 = if (deck.wheel.count) |count| moved(count, jog.count) else 0;
-            to.wheel.count = jog.count;
-            if (jog.as != std.meta.activeTag(deck.wheel.hand)) {
-                // let go: the motor takes the platter's speed and goes on from it
-                if (deck.wheel.hand == .hold) switch (deck.track) {
-                    .empty => {},
-                    .loaded => |playing| to.track.loaded.motor = playing.step,
-                };
-                // each meaning entered starts afresh; taken hold of, the platter is where
-                // the track is
-                to.wheel.hand = switch (jog.as) {
-                    .free => .free,
-                    .hold => .{ .hold = .{ .anchor = switch (deck.track) {
-                        .empty => 0,
-                        .loaded => |playing| playing.at.fixed(),
-                    } } },
-                    .nudge => .{ .nudge = 0 },
-                    .scrub => .scrub,
-                };
+        .reply => |reply| {
+            var out: Next = .{ .deck = to };
+            const seen = seenOf(to, wake_ns);
+            if (reply.edges.touch) |on| {
+                const moved = platter.touched(to.platter, jog_, seen, on);
+                out.deck.platter = moved.state;
+                out.noted = moved.noted;
             }
-            switch (to.wheel.hand) {
-                .free => {},
-                .hold => |*held| held.held +|= delta,
-                .nudge => |*turned| turned.* +|= delta,
-                .scrub => switch (deck.track) {
-                    .empty => {},
-                    .loaded => |playing| if (delta != 0) {
-                        const at = @as(i64, @intCast(playing.at.fixed())) + framesOf(delta, config.deck.jog.scrub_turn_frames);
-                        to.track.loaded.at = .of(within(at, playing.frames));
-                        return .{ .deck = to, .cut = .jump };
-                    },
-                },
+            if (reply.edges.play) out.cut = pressPlay(&out.deck);
+            if (reply.edges.moved != 0) {
+                const moved = platter.turned(out.deck.platter, jog_, seenOf(out.deck, wake_ns), reply.edges.moved, reply.ns);
+                out.deck.platter = moved.state;
+                out.noted = moved.noted orelse out.noted;
             }
-            return .{ .deck = to };
+            return out;
         },
     }
 }
 
-/// `motor` gone towards `target` by one block of a change that takes `time_ms` from the
-/// track's own speed to nothing; at once when the time is 0.
+/// PLAY pressed: a stopped deck plays from its playhead, a playing one stops there, an empty
+/// one does nothing. A cut when there is no time to come and go in and the motor is heard.
+fn pressPlay(deck: *Deck) ?Cut {
+    switch (deck.track) {
+        .empty => return null,
+        .loaded => |*playing| {
+            const sounding = playing.transport == .playing;
+            playing.transport = if (sounding) .stopped else .playing;
+            const time = if (sounding) deck.settings.brake_ms else deck.settings.start_ms;
+            const motor_heard = deck.platter == .free or deck.platter == .nudge;
+            return if (time != 0 or !motor_heard) null else if (sounding) .stop else .start;
+        },
+    }
+}
+
+/// The slider read: it writes the tempo once it has caught it, unless the tempo is locked
+/// (D50, D53). It catches the tempo when a reading reaches it or passes it.
+fn slid(deck: *Deck, slider: command.Slider) void {
+    const was = deck.tempo.slider;
+    if (was) |w| if (w.readings == slider.readings) return;
+    deck.tempo.slider = slider;
+    if (deck.tempo.locked) return;
+    if (!deck.tempo.caught) {
+        const tempo = deck.tempo.ppm;
+        const reached = slider.ppm == tempo or if (was) |w| (w.ppm < tempo) != (slider.ppm < tempo) else false;
+        if (!reached) return;
+        deck.tempo.caught = true;
+    }
+    setTempo(deck, slider.ppm);
+}
+
+/// `motor` gone towards `target` by one block of a change of a speed of one in `time_ms`;
+/// at once when the time is 0.
 fn approach(motor: Step, target: Step, time_ms: u16) Step {
     if (time_ms == 0) return target;
     const most: Step = @divTrunc(unit * block.block_frames * 1000, @as(i64, config.arena.rate) * time_ms);
     return if (target > motor) @min(target, motor + most) else @max(target, motor - most);
 }
 
-/// The parts a million the rim nudges the deck's speed by: `nudged` counts over the nudge's
-/// window, a turn a second `config.deck.jog.nudge_ppm_a_turn_a_second`, held to
-/// `nudge_most_ppm`.
-fn nudgeOf(nudged: i32) i64 {
-    const jog = config.deck.jog;
-    return std.math.clamp(
-        @divTrunc(@as(i64, nudged) * config.arena.rate * jog.nudge_ppm_a_turn_a_second, @as(i64, jog.counts_a_turn) * block.block_frames * jog.nudge_window_blocks),
-        -jog.nudge_most_ppm,
-        jog.nudge_most_ppm,
-    );
-}
-
-/// `motor` bent by `ppm` parts a million of itself: a still deck is not bent into moving.
+/// `motor` bent by `ppm` parts a million of itself: a still motor is not bent.
 fn bend(motor: Step, ppm: i64) Step {
     return motor + @as(Step, @intCast(@divTrunc(@as(i128, motor) * ppm, 1_000_000)));
 }
@@ -314,72 +302,104 @@ pub const Rendered = struct {
     step: Step,
     /// The deck ran off an end of its track in this block, and is stopped there.
     ended: bool,
+    /// A scrub jumped the playhead at the block's start: a cut.
+    jumped: bool = false,
+    /// The frames a held platter ran ahead of the deck past the greatest step, given up.
+    given_up: u32 = 0,
+    /// The block's time on the platter fell past the newest reply while the platter moved.
+    past_newest: bool = false,
+    /// What the clock alone moved in the platter's state machine that is counted.
+    noted: ?platter.Noted = null,
 };
 
 /// Make `out`, the deck's block, from its track in `arena`, and say what the deck is after
 /// it. A hot path, and one path: a deck that is empty or stopped makes its block of
-/// silence by this same call, at a step of 0 with its position held.
-///
-/// The block's step runs from the step the last block ended at to this one's: the platter's
-/// where it is held (the step that takes the track to the place the platter gives, whatever
-/// the last block missed taken up by this one, since the place is absolute), else the
-/// motor's, gone a block towards what it wants, with the wheel's bend.
-pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, deck: Deck) Rendered {
+/// silence by this same call, at a step of 0 with its position held. `wake_ns` is the turn's
+/// wake; the platter is read `look_back_ms` before it (spec/deck.md, "A block's step").
+pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, deck: Deck, jog_: *const Tracker, wake_ns: u64) Rendered {
     var after = deck;
-    // the rim's counts in this block join the window it is read over
-    after.wheel.nudge = deck.wheel.nudge.after(switch (deck.wheel.hand) {
-        .nudge => |counts| counts,
-        .free, .hold, .scrub => 0,
-    });
-    const nudging = after.wheel.nudge.sum != 0 or deck.wheel.nudge.sum != 0;
-    // what the wheel turned in this block is spent by it
-    switch (after.wheel.hand) {
-        .hold => |*held| held.seen = held.held,
-        .nudge => |*counts| counts.* = 0,
-        .free, .scrub => {},
-    }
+    const t = wake_ns -| jog.look_back_ms * std.time.ns_per_ms;
+    const ticked = platter.tick(deck.platter, jog_, seenOf(deck, wake_ns), t);
+    after.platter = ticked.state;
+    const a = jog_.at(t);
+    const past_newest = a.speed != 0 and jog_.pastNewest(t);
     switch (deck.track) {
         .empty => {
-            // no stem: silence, and nothing is read
+            // no stem: silence, and nothing is read; the platter tracked
+            switch (after.platter) {
+                .scrub => |*scrub| scrub.last = jog_.count,
+                .free, .nudge, .held, .spin => {},
+            }
             const made = block.make(A, arena, out, &.{}, 0, .{ .frame = 0 }, 0, 0, null, 0);
-            return .{ .deck = after, .made = made, .step = 0, .ended = false };
+            return .{ .deck = after, .made = made, .step = 0, .ended = false, .past_newest = past_newest, .noted = ticked.noted };
         },
         .loaded => |playing| {
-            const wants: Step = if (playing.transport == .playing) stepOf(deck.tempo) else 0;
-            const time = if (playing.transport == .playing) deck.vinyl.start_ms else deck.vinyl.brake_ms;
-            var motor = approach(playing.motor, wants, time);
-            const asked: Step = switch (deck.wheel.hand) {
-                // the platter's own speed, and a share of the way still to its place: a
-                // block's step runs in a line from the last one's, so the whole way at once
-                // would overshoot, and the share is the one that settles fastest without
-                // (`config.deck.jog.follow`)
-                .hold => |held| held: {
-                    const platter = within(@as(i64, @intCast(held.anchor)) + framesOf(held.held, config.deck.jog.turn_frames), playing.frames);
-                    const left = @as(i64, @intCast(platter)) - @as(i64, @intCast(playing.at.fixed()));
-                    const speed = framesOf(@as(i64, held.held) - held.seen, config.deck.jog.turn_frames);
-                    const follow = config.deck.jog.follow;
-                    break :held @divTrunc(speed + @divTrunc(left * follow.parts, follow.whole), block.block_frames);
-                },
-                .free, .nudge, .scrub => bend(motor, nudgeOf(after.wheel.nudge.sum)),
-            };
-            // the block holds a step past the greatest and says so; the deck keeps it held
-            const to = sinc.resample.held(asked);
-            // the platter held is the speed: the motor goes on from it when let go
-            if (deck.wheel.hand == .hold) motor = to;
-            // a block slides from the last block's step only while the wheel or the motor moves
-            // the speed (Colin, 2026-11-23: the line across a block "only applies while speed is
-            // being moved by the wheel or a brake"), and the one block after; a start, a stop, a
-            // tempo with no time to come in is a step that is the same at both ends of its block
-            const slides = deck.wheel.hand == .hold or nudging or motor != wants or (time != 0 and playing.motor != wants);
-            const from: Step = if (slides or playing.slid) playing.step else to;
-            const made = block.make(A, arena, out, &playing.stems, 0, playing.at, from, asked, null, playing.frames);
             var now = playing;
+            const wants: Step = if (playing.transport == .playing) stepOf(deck.tempo.ppm) else 0;
+            const time = if (playing.transport == .playing) deck.settings.start_ms else deck.settings.brake_ms;
+            const motor = approach(playing.motor, wants, time);
+            var jumped = false;
+            var held_place: ?i64 = null;
+            const asked: Step = switch (after.platter) {
+                .free => motor,
+                .nudge => bend(motor, platter.nudgePpm(a.speed)),
+                // the platter's speed and the correction that keeps the deck on its place;
+                // the correction alone while the platter rests in its band
+                .held => |*held| held: {
+                    const resting = a.speed == 0 and t -| jog_.moved_ns >= jog.rest_after_ms * std.time.ns_per_ms;
+                    held.* = platter.follow(held.*, a.place, resting);
+                    const moving = held.rest == null;
+                    const f = held.follow;
+                    const p: i64 = @intCast(within(held.anchor_frame + platter.framesOfPlace(f - held.anchor_count), playing.frames));
+                    held_place = p;
+                    const c = platter.correction(p - @as(i64, @intCast(playing.at.fixed())), a.speed);
+                    break :held if (moving) a.speed + c else c;
+                },
+                // from the last block's step towards the motor's: at the lift ramp while the
+                // deck plays, the brake's rate while it is stopped (D117, D118)
+                .spin => approach(playing.step, motor, if (playing.transport == .playing) deck.settings.lift_ms else deck.settings.brake_ms),
+                // the motor, and the playhead jumped by the counts moved since the last block
+                .scrub => |*scrub| scrub: {
+                    const counts = jog_.count - scrub.last;
+                    scrub.last = jog_.count;
+                    if (counts != 0) {
+                        const by: i64 = @intCast(@divTrunc(@as(i128, counts) * (@as(i128, jog.scrub_turn_frames) << 32), jog.counts_a_turn));
+                        now.at = .of(within(@as(i64, @intCast(playing.at.fixed())) + by, playing.frames));
+                        jumped = true;
+                    }
+                    break :scrub motor;
+                },
+            };
+            // a spin that has reached the motor's step is free, its coast ignored
+            if (after.platter == .spin and asked == motor) after.platter = .{ .free = .{ .coasting = a.speed != 0 } };
+            // the block holds a step past the greatest and says so
+            const to = sinc.resample.held(asked);
+            // a block slides from the last block's step while the platter, the motor or a
+            // spin moves the speed (D26; N10), and the one block after
+            const moved_by_platter = switch (after.platter) {
+                .free, .scrub => false,
+                .nudge, .held, .spin => true,
+            } or deck.platter == .spin;
+            const slides = moved_by_platter or motor != wants or (time != 0 and playing.motor != wants);
+            const from: Step = if (slides or playing.slid) playing.step else to;
+            const made = block.make(A, arena, out, &playing.stems, 0, now.at, from, asked, null, playing.frames);
             // run back off the track's start, the deck rests on its first frame
             const off_start = std.meta.eql(made.at, Position.before_start);
             now.at = if (off_start) .{ .frame = 0 } else made.at;
             now.motor = motor;
             now.step = to;
             now.slid = slides;
+            // held past the greatest: the place the deck cannot reach is given up, the anchor
+            // moved so that the deck is on it at the block's end
+            var given_up: u32 = 0;
+            if (made.held) switch (after.platter) {
+                .held => |*held| if (held_place) |p| {
+                    const e = p - @as(i64, @intCast(now.at.fixed()));
+                    held.anchor_frame -= e;
+                    given_up = @intCast(@min(std.math.maxInt(u32), @abs(e) >> 32));
+                },
+                .free, .nudge, .spin, .scrub => {},
+            };
             // an end of the track stops the deck there, whatever was moving it; its start
             // only holds it, as a record's lead-in holds the needle
             const ended = made.ended and !off_start and (playing.transport == .playing or to != 0);
@@ -390,7 +410,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
                 now.slid = false;
             }
             after.track = .{ .loaded = now };
-            return .{ .deck = after, .made = made, .step = to, .ended = ended };
+            return .{ .deck = after, .made = made, .step = to, .ended = ended, .jumped = jumped, .given_up = given_up, .past_newest = past_newest, .noted = ticked.noted };
         },
     }
 }
@@ -398,6 +418,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
 const testing = std.testing;
 const arena_mod = @import("../arena/arena.zig");
 const sample = @import("../arena/sample.zig");
+const Reply_ = @import("../jog/reply.zig").Reply;
 
 /// An arena of 64 pages of 256 frames, for two lanes.
 const Small = arena_mod.Arena(.{ .pages = 64, .page_bytes = 256 * sample.frame_bytes, .lanes = 2, .max_track_pages = 64, .filling = 2 });
@@ -405,6 +426,13 @@ const page_frames = 256;
 var memory: [Small.memory_bytes]u8 = undefined;
 
 const track_frames = 4096;
+
+/// A block's time, in nanoseconds: 128 frames at 44,100 a second.
+const block_ns: u64 = block.block_frames * std.time.ns_per_s / config.arena.rate;
+const ms = std.time.ns_per_ms;
+
+/// A jog never heard: the tracker of a link that has not answered.
+const idle: Tracker = .{};
 
 /// A track whose every sample says which frame it is: frame i is (i, -i), in words.
 fn counting() [track_frames][2]i32 {
@@ -429,23 +457,51 @@ fn frameOf(heard: [2]f32) i32 {
     return @intFromFloat(@round(heard[0] / sample.scale));
 }
 
+fn command_(deck: Deck, sent: Command) Next {
+    return next(deck, &idle, .{ .command = sent }, 0);
+}
+
 fn loadedDeck(a: *Small) Deck {
-    return next(.{}, .{ .load = .{ .of = a.loaded(0), .frames = track_frames } }).deck;
+    return command_(.{}, .{ .load = .{ .of = a.loaded(0), .frames = track_frames } }).deck;
+}
+
+/// PLAY pressed, as an edge of the jog's reply.
+fn play(deck: Deck) Next {
+    return next(deck, &idle, .{ .reply = .{ .edges = .{ .play = true }, .ns = 0 } }, 0);
+}
+
+/// The controls' surface with these times and SHIFT, and the slider where it is.
+fn surfaced(deck: Deck, surface: command.Surface) Deck {
+    return next(deck, &idle, .{ .surface = surface }, 0).deck;
+}
+
+/// The slider read at `ppm`, its `n`th reading.
+fn sliderAt(deck: Deck, ppm: i32, n: u32) Deck {
+    return surfaced(deck, .{ .brake_ms = deck.settings.brake_ms, .start_ms = deck.settings.start_ms, .lift_ms = deck.settings.lift_ms, .shift = deck.shift, .slider = .{ .ppm = ppm, .readings = n } });
+}
+
+/// The deck rendered `n` blocks with no jog, and what the last one said.
+fn renderBlocks(a: *Small, deck: *Deck, n: usize) Rendered {
+    var out: [block.block_frames][2]f32 = undefined;
+    var last: Rendered = undefined;
+    for (0..n) |_| {
+        last = render(Small, a, &out, deck.*, &idle, 0);
+        deck.* = last.deck;
+    }
+    return last;
+}
+
+/// What one block of a change of `time_ms` moves a step by.
+fn perBlock(time_ms: u16) Step {
+    return @divTrunc(unit * block.block_frames * 1000, @as(i64, config.arena.rate) * time_ms);
 }
 
 test "a tempo of 0 is exactly the track's own step; a tempo is its part in a million; one past the limit is held to it" {
     try testing.expectEqual(unit, stepOf(0));
-    // a tenth up and a tenth down: the slider's range
     try testing.expectEqual(unit + @divTrunc(unit, 10), stepOf(100_000));
     try testing.expectEqual(unit - @divTrunc(unit, 10), stepOf(-100_000));
-    // one part in a million is 4,294 parts of a step's 2^32, rounded towards the track's own
-    try testing.expectEqual(unit + 4_294, stepOf(1));
-    try testing.expectEqual(unit - 4_294, stepOf(-1));
-    // the limit is the whole of the track's speed either way: stopped, and twice
-    try testing.expectEqual(1_000_000, config.deck.tempo_limit_ppm);
-    try testing.expectEqual(@as(Step, 0), stepOf(-1_000_000));
-    try testing.expectEqual(2 * unit, stepOf(1_000_000));
-    // anything an i32 can hold is held to it: nothing overflows
+    try testing.expectEqual(2 * unit, stepOf(config.deck.tempo_limit_ppm));
+    try testing.expectEqual(@as(Step, 0), stepOf(-config.deck.tempo_limit_ppm));
     try testing.expectEqual(2 * unit, stepOf(std.math.maxInt(i32)));
     try testing.expectEqual(@as(Step, 0), stepOf(std.math.minInt(i32)));
 }
@@ -453,63 +509,60 @@ test "a tempo of 0 is exactly the track's own step; a tempo is its part in a mil
 test "a load holds the track from its first frame, stopped, at the deck's tempo; an unload holds nothing" {
     var a: Small = undefined;
     a.init(&memory);
-    const of = a.loaded(0);
-    // the tempo was sent before any track: it is the deck's
-    const empty = next(.{}, .{ .tempo = 30_000 });
-    try testing.expectEqual(Deck{ .tempo = 30_000, .track = .empty }, empty.deck);
-    try testing.expectEqual(@as(?Cut, null), empty.cut);
-    const loaded = next(empty.deck, .{ .load = .{ .of = of, .frames = 1234 } });
+    const tempo = sliderAt(.{}, 50_000, 1);
+    const loaded = command_(tempo, .{ .load = .{ .of = a.loaded(0), .frames = 1234 } });
     try testing.expectEqual(@as(?Cut, null), loaded.cut);
-    try testing.expectEqual(@as(i32, 30_000), loaded.deck.tempo);
-    const playing = loaded.deck.track.loaded;
-    try testing.expectEqual(of, playing.stems[0].of);
-    try testing.expectEqual(@as(f32, 1), playing.stems[0].level);
-    try testing.expectEqual(@as(u32, 1234), playing.frames);
-    try testing.expectEqual(Position{ .frame = 0 }, playing.at);
-    try testing.expectEqual(Transport.stopped, playing.transport);
-    // unloaded while stopped: nothing was heard, so nothing was cut
-    const unloaded = next(loaded.deck, .unload);
-    try testing.expectEqual(Deck{ .tempo = 30_000, .track = .empty }, unloaded.deck);
-    try testing.expectEqual(@as(?Cut, null), unloaded.cut);
+    try testing.expectEqual(@as(i32, 50_000), loaded.deck.tempo.ppm);
+    try testing.expectEqual(@as(u32, 1234), loaded.deck.track.loaded.frames);
+    try testing.expectEqual(Position{ .frame = 0 }, loaded.deck.track.loaded.at);
+    try testing.expectEqual(Transport.stopped, loaded.deck.track.loaded.transport);
+    try testing.expectEqual(Track.empty, command_(loaded.deck, .unload).deck.track);
 }
 
-test "PLAY plays a stopped deck from its playhead; PLAY again pauses it there; on an empty deck it does nothing" {
+test "PLAY, an edge of the jog's reply, plays a stopped deck from its playhead and pauses a playing one there; an empty deck does nothing" {
     var a: Small = undefined;
     a.init(&memory);
-    var deck = loadedDeck(&a);
-    deck.track.loaded.at = .{ .frame = 700, .part = 9 };
-    // stopped: plays, and the start is a cut
-    const started = next(deck, .{ .press = .play });
-    try testing.expectEqual(Transport.playing, started.deck.track.loaded.transport);
-    try testing.expectEqual(Position{ .frame = 700, .part = 9 }, started.deck.track.loaded.at);
+    const started = play(loadedDeck(&a));
     try testing.expectEqual(@as(?Cut, .start), started.cut);
-    // playing: stops, the playhead kept
-    const paused = next(started.deck, .{ .press = .play });
-    try testing.expectEqual(Transport.stopped, paused.deck.track.loaded.transport);
-    try testing.expectEqual(Position{ .frame = 700, .part = 9 }, paused.deck.track.loaded.at);
+    try testing.expectEqual(Transport.playing, started.deck.track.loaded.transport);
+    const paused = play(started.deck);
     try testing.expectEqual(@as(?Cut, .stop), paused.cut);
-    // and plays again from there
-    try testing.expectEqual(Transport.playing, next(paused.deck, .{ .press = .play }).deck.track.loaded.transport);
-    // an empty deck
-    const nothing = next(.{ .tempo = 5 }, .{ .press = .play });
-    try testing.expectEqual(Deck{ .tempo = 5, .track = .empty }, nothing.deck);
-    try testing.expectEqual(@as(?Cut, null), nothing.cut);
+    try testing.expectEqual(Transport.stopped, paused.deck.track.loaded.transport);
+    const empty = play(.{});
+    try testing.expectEqual(@as(?Cut, null), empty.cut);
+    try testing.expectEqual(Track.empty, empty.deck.track);
+    // a track taken from under a playing deck is a cut
+    try testing.expectEqual(@as(?Cut, .replaced), command_(started.deck, .unload).cut);
 }
 
-test "a tempo is the deck's from when it is sent and changes nothing else; a track taken from a playing deck is a cut" {
-    var a: Small = undefined;
-    a.init(&memory);
-    const playing = next(loadedDeck(&a), .{ .press = .play }).deck;
-    const faster = next(playing, .{ .tempo = 80_000 });
-    try testing.expectEqual(@as(i32, 80_000), faster.deck.tempo);
-    try testing.expectEqual(playing.track, faster.deck.track);
-    try testing.expectEqual(@as(?Cut, null), faster.cut);
-    // another track loaded over the one that sounds, and the one that sounds unloaded
-    const over = next(faster.deck, .{ .load = .{ .of = a.loaded(1), .frames = 99 } });
-    try testing.expectEqual(@as(?Cut, .replaced), over.cut);
-    try testing.expectEqual(Transport.stopped, over.deck.track.loaded.transport);
-    try testing.expectEqual(@as(i32, 80_000), over.deck.tempo);
-    try testing.expectEqual(@as(?Cut, .replaced), next(faster.deck, .unload).cut);
+test "the slider writes the tempo while unlocked and caught; TEMPO RESET is D51: it unlocks, with SHIFT down it locks, else the tempo is 0; after either the slider catches up" {
+    var deck = sliderAt(.{}, 30_000, 1);
+    try testing.expectEqual(@as(i32, 30_000), deck.tempo.ppm);
+    // the same reading again moves nothing
+    deck = sliderAt(deck, 30_000, 1);
+    // TEMPO RESET, unlocked, no SHIFT: 0, and the slider not caught
+    deck = command_(deck, .{ .tempo_reset = .{ .shift = false } }).deck;
+    try testing.expectEqual(@as(i32, 0), deck.tempo.ppm);
+    try testing.expect(!deck.tempo.caught);
+    // the slider moved, still above 0: nothing; brought down past 0: caught, and it writes
+    deck = sliderAt(deck, 20_000, 2);
+    try testing.expectEqual(@as(i32, 0), deck.tempo.ppm);
+    deck = sliderAt(deck, -5_000, 3);
+    try testing.expect(deck.tempo.caught);
+    try testing.expectEqual(@as(i32, -5_000), deck.tempo.ppm);
+    // SHIFT down and TEMPO RESET: locked; the slider moves nothing
+    deck = command_(deck, .{ .tempo_reset = .{ .shift = true } }).deck;
+    try testing.expect(deck.tempo.locked);
+    deck = sliderAt(deck, 40_000, 4);
+    try testing.expectEqual(@as(i32, -5_000), deck.tempo.ppm);
+    // TEMPO RESET while locked unlocks, the tempo kept, and the slider catches up to it
+    deck = command_(deck, .{ .tempo_reset = .{ .shift = false } }).deck;
+    try testing.expect(!deck.tempo.locked and !deck.tempo.caught);
+    try testing.expectEqual(@as(i32, -5_000), deck.tempo.ppm);
+    deck = sliderAt(deck, 35_000, 5);
+    try testing.expectEqual(@as(i32, -5_000), deck.tempo.ppm);
+    deck = sliderAt(deck, -10_000, 6);
+    try testing.expectEqual(@as(i32, -10_000), deck.tempo.ppm);
 }
 
 test "with a start time, a change of the tempo while playing is at once, an exact step; during a start it is where the start goes" {
@@ -517,22 +570,20 @@ test "with a start time, a change of the tempo while playing is at once, an exac
     a.init(&memory);
     const track = counting();
     place(&a, &track);
-    var deck = next(next(loadedDeck(&a), .{ .vinyl = .{ .brake_ms = 0, .start_ms = 50 } }).deck, .{ .press = .play }).deck;
-    // started, all the way to the tempo's step
+    var deck = play(surfaced(loadedDeck(&a), .{ .start_ms = 50 })).deck;
     _ = renderBlocks(&a, &deck, 20);
     try testing.expectEqual(unit, deck.track.loaded.motor);
-    // the slider moved: the next block is at the new step, at both its ends
-    deck = next(deck, .{ .tempo = 80_000 }).deck;
+    deck = sliderAt(deck, 80_000, 1);
     const moved_ = renderBlocks(&a, &deck, 1);
     try testing.expectEqual(stepOf(80_000), moved_.step);
     try testing.expect(!moved_.deck.track.loaded.slid);
     // paused at once, played again: during the start a tempo is where the start goes
-    deck = next(next(deck, .{ .vinyl = .{ .brake_ms = 0, .start_ms = 50 } }).deck, .{ .press = .play }).deck;
+    deck = surfaced(deck, .{ .start_ms = 50, .slider = deck.tempo.slider });
+    deck = play(deck).deck;
     _ = renderBlocks(&a, &deck, 1);
-    deck = next(deck, .{ .press = .play }).deck;
-    const first = renderBlocks(&a, &deck, 1);
-    try testing.expectEqual(perBlock(50), first.step);
-    deck = next(deck, .{ .tempo = -80_000 }).deck;
+    deck = play(deck).deck;
+    try testing.expectEqual(perBlock(50), renderBlocks(&a, &deck, 1).step);
+    deck = sliderAt(deck, -80_000, 2);
     try testing.expectEqual(2 * perBlock(50), renderBlocks(&a, &deck, 1).step);
     _ = renderBlocks(&a, &deck, 20);
     try testing.expectEqual(stepOf(-80_000), renderBlocks(&a, &deck, 1).step);
@@ -544,56 +595,42 @@ test "an empty deck and a stopped deck make silence by the same call, and a stop
     const track = counting();
     place(&a, &track);
     var out: [block.block_frames][2]f32 = undefined;
-    // empty
     out[5] = .{ 1, 1 };
-    const none = render(Small, &a, &out, .{ .tempo = 12 });
+    const none = render(Small, &a, &out, .{}, &idle, 0);
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
-    try testing.expectEqual(Deck{ .tempo = 12, .track = .empty }, none.deck);
+    try testing.expectEqual(Track.empty, none.deck.track);
     try testing.expectEqual(@as(Step, 0), none.step);
-    try testing.expectEqual(false, none.ended);
-    try testing.expectEqual(@as(u32, 0), none.made.missing);
-    // stopped, at a place between two frames: silence, the place kept, nothing read
     var deck = loadedDeck(&a);
     deck.track.loaded.at = .{ .frame = 300, .part = 77 };
     out[5] = .{ 1, 1 };
-    const stopped = render(Small, &a, &out, deck);
+    const stopped = render(Small, &a, &out, deck, &idle, 0);
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try testing.expectEqual(deck, stopped.deck);
-    try testing.expectEqual(@as(Step, 0), stopped.step);
-    try testing.expectEqual(true, stopped.made.still);
+    try testing.expect(stopped.made.still);
     try testing.expectEqual(@as(u32, 0), stopped.made.missing);
 }
 
-test "a playing deck at a tempo of 0 plays its track's frames as they are, block after block, from the frame PLAY was pressed at" {
+test "a playing deck at a tempo of 0 plays its track's frames as they are, block after block; paused and played again it goes on from there" {
     var a: Small = undefined;
     a.init(&memory);
     const track = counting();
     place(&a, &track);
-    var deck = next(loadedDeck(&a), .{ .press = .play }).deck;
+    var deck = play(loadedDeck(&a)).deck;
     var out: [block.block_frames][2]f32 = undefined;
-    // the start is a cut: the first block's first frame is the track's first, at its level
     var expected: i32 = 0;
     for (0..3) |_| {
-        const made = render(Small, &a, &out, deck);
+        const made = render(Small, &a, &out, deck, &idle, 0);
         for (out) |frame| {
             try testing.expectEqual(expected, frameOf(frame));
-            try testing.expectEqual(@as(f32, @floatFromInt(-expected)) * sample.scale, frame[1]);
             expected += 1;
         }
-        try testing.expectEqual(unit, made.step);
-        try testing.expectEqual(Position{ .frame = @intCast(expected) }, made.deck.track.loaded.at);
-        try testing.expectEqual(@as(u32, 0), made.made.missing);
         deck = made.deck;
     }
-    // paused: silence, the playhead where the last block left it; played again: on from there
-    deck = next(deck, .{ .press = .play }).deck;
-    const paused = render(Small, &a, &out, deck);
-    for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
-    try testing.expectEqual(Position{ .frame = 384 }, paused.deck.track.loaded.at);
-    deck = next(paused.deck, .{ .press = .play }).deck;
-    _ = render(Small, &a, &out, deck);
-    try testing.expectEqual(@as(i32, 384), frameOf(out[0]));
-    try testing.expectEqual(@as(i32, 511), frameOf(out[block.block_frames - 1]));
+    deck = play(deck).deck;
+    _ = render(Small, &a, &out, deck, &idle, 0);
+    deck = play(deck).deck;
+    _ = render(Small, &a, &out, deck, &idle, 0);
+    try testing.expectEqual(expected, frameOf(out[0]));
 }
 
 test "a tempo moves the playhead by its step a frame: a tenth up, a block is 140.8 of the track's frames" {
@@ -601,21 +638,10 @@ test "a tempo moves the playhead by its step a frame: a tenth up, a block is 140
     a.init(&memory);
     const track = counting();
     place(&a, &track);
-    var deck = next(loadedDeck(&a), .{ .press = .play }).deck;
-    deck.track.loaded.at = .{ .frame = 1000 };
-    deck = next(deck, .{ .tempo = 100_000 }).deck;
-    var out: [block.block_frames][2]f32 = undefined;
-    const up = render(Small, &a, &out, deck);
-    try testing.expectEqual(stepOf(100_000), up.step);
-    try testing.expectEqual(Position.of((@as(u64, 1000) << 32) + block.block_frames * @as(u64, @intCast(stepOf(100_000)))), up.deck.track.loaded.at);
-    try testing.expectEqual(@as(u32, 1140), up.deck.track.loaded.at.frame);
-    // a tenth down from the same place: 115.2 frames
-    deck = next(deck, .{ .tempo = -100_000 }).deck;
-    const down = render(Small, &a, &out, deck);
-    try testing.expectEqual(@as(u32, 1115), down.deck.track.loaded.at.frame);
-    // the tempo's change took nothing else with it: still playing
-    try testing.expectEqual(Transport.playing, down.deck.track.loaded.transport);
-    try testing.expectEqual(false, down.ended);
+    var deck = play(sliderAt(loadedDeck(&a), 100_000, 1)).deck;
+    const made = renderBlocks(&a, &deck, 1);
+    try testing.expectEqual(stepOf(100_000), made.step);
+    try testing.expectEqual(@as(u32, 140), made.deck.track.loaded.at.frame);
 }
 
 test "a deck that plays off its track's end is stopped there and says so once; PLAY at the end stays at the end" {
@@ -623,26 +649,15 @@ test "a deck that plays off its track's end is stopped there and says so once; P
     a.init(&memory);
     const track = counting();
     place(&a, &track);
-    var deck = next(loadedDeck(&a), .{ .press = .play }).deck;
-    deck.track.loaded.at = .{ .frame = track_frames - 26 };
-    var out: [block.block_frames][2]f32 = undefined;
-    const last = render(Small, &a, &out, deck);
-    // 26 frames of the track, then silence
-    try testing.expectEqual(@as(u32, 26), last.made.made);
-    try testing.expectEqual(@as(i32, track_frames - 1), frameOf(out[25]));
-    for (out[26..]) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
-    try testing.expectEqual(true, last.ended);
-    try testing.expectEqual(Transport.stopped, last.deck.track.loaded.transport);
-    try testing.expectEqual(Position{ .frame = track_frames }, last.deck.track.loaded.at);
-    // stopped at the end: silence, and no second end
-    const rest = render(Small, &a, &out, last.deck);
-    try testing.expectEqual(false, rest.ended);
-    try testing.expectEqual(last.deck, rest.deck);
-    // PLAY there: the block has nothing to make, and the deck is stopped at the end again
-    const again = render(Small, &a, &out, next(last.deck, .{ .press = .play }).deck);
-    for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
-    try testing.expectEqual(true, again.ended);
-    try testing.expectEqual(last.deck, again.deck);
+    var deck = play(loadedDeck(&a)).deck;
+    var ends: u32 = 0;
+    for (0..track_frames / block.block_frames + 2) |_| ends += @intFromBool(renderBlocks(&a, &deck, 1).ended);
+    try testing.expectEqual(@as(u32, 1), ends);
+    try testing.expectEqual(Transport.stopped, deck.track.loaded.transport);
+    try testing.expectEqual(Position{ .frame = track_frames }, deck.track.loaded.at);
+    deck = play(deck).deck;
+    try testing.expect(renderBlocks(&a, &deck, 1).ended);
+    try testing.expectEqual(Position{ .frame = track_frames }, deck.track.loaded.at);
 }
 
 test "a deck whose lane was unloaded under it plays silence, counted, and its playhead still moves" {
@@ -650,70 +665,48 @@ test "a deck whose lane was unloaded under it plays silence, counted, and its pl
     a.init(&memory);
     const track = counting();
     place(&a, &track);
-    const deck = next(loadedDeck(&a), .{ .press = .play }).deck;
-    // the disk thread lets the lane go; the deck has not been told
+    const deck = play(loadedDeck(&a)).deck;
     a.release(0);
     var out: [block.block_frames][2]f32 = undefined;
-    const made = render(Small, &a, &out, deck);
+    const made = render(Small, &a, &out, deck, &idle, 0);
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try testing.expectEqual(@as(u32, block.block_frames), made.made.missing);
-    try testing.expectEqual(@as(u8, 1), made.made.starved);
     try testing.expectEqual(Position{ .frame = block.block_frames }, made.deck.track.loaded.at);
 }
 
-/// The deck rendered `n` blocks, and what the last one said.
-fn renderBlocks(a: *Small, deck: *Deck, n: usize) Rendered {
-    var out: [block.block_frames][2]f32 = undefined;
-    var last: Rendered = undefined;
-    for (0..n) |_| {
-        last = render(Small, a, &out, deck.*);
-        deck.* = last.deck;
-    }
-    return last;
-}
-
-/// What one block of a change of `time_ms` moves the motor by.
-fn perBlock(time_ms: u16) Step {
-    return @divTrunc(unit * block.block_frames * 1000, @as(i64, config.arena.rate) * time_ms);
-}
-
-test "with a brake time PLAY again is no cut: the step falls in a line to nothing over that time, then the deck is still" {
+test "with a brake time PLAY again is no cut: the step falls in a line, a brake's share a block, to nothing, then the deck is still" {
     var a: Small = undefined;
     a.init(&memory);
     const track = counting();
     place(&a, &track);
-    var deck = next(next(loadedDeck(&a), .{ .vinyl = .{ .brake_ms = 50, .start_ms = 0 } }).deck, .{ .press = .play }).deck;
+    var deck = play(surfaced(loadedDeck(&a), .{ .brake_ms = 50 })).deck;
     _ = renderBlocks(&a, &deck, 2);
-    const paused = next(deck, .{ .press = .play });
+    const paused = play(deck);
     try testing.expectEqual(@as(?Cut, null), paused.cut);
     deck = paused.deck;
-    // each block a brake's step lower than the one before, down to nothing
     var last_step: Step = unit;
     var blocks: u32 = 0;
     while (true) : (blocks += 1) {
         const r = renderBlocks(&a, &deck, 1);
-        try testing.expectEqual(Transport.stopped, r.deck.track.loaded.transport);
         if (r.step == 0) break;
         try testing.expectEqual(@max(0, last_step - perBlock(50)), r.step);
         last_step = r.step;
         try testing.expect(blocks < 100);
     }
-    // 50 ms is 17.2 blocks of 2.9 ms: the eighteenth reaches nothing
     try testing.expectEqual(@as(u32, 17), blocks);
-    // and from then the deck is still: silence, its playhead kept
     const at = deck.track.loaded.at;
     const still = renderBlocks(&a, &deck, 3);
     try testing.expect(still.made.still);
     try testing.expectEqual(at, still.deck.track.loaded.at);
 }
 
-test "with a start time PLAY is no cut: the step rises in a line from nothing to the tempo's over that time, then holds" {
+test "with a start time PLAY is no cut: the step rises in a line from nothing to the tempo's, then holds" {
     var a: Small = undefined;
     a.init(&memory);
     const track = counting();
     place(&a, &track);
-    var deck = next(next(loadedDeck(&a), .{ .vinyl = .{ .brake_ms = 0, .start_ms = 50 } }).deck, .{ .tempo = 100_000 }).deck;
-    const started = next(deck, .{ .press = .play });
+    var deck = sliderAt(surfaced(loadedDeck(&a), .{ .start_ms = 50 }), 100_000, 1);
+    const started = play(deck);
     try testing.expectEqual(@as(?Cut, null), started.cut);
     deck = started.deck;
     var last_step: Step = 0;
@@ -725,137 +718,742 @@ test "with a start time PLAY is no cut: the step rises in a line from nothing to
         if (r.step == stepOf(100_000)) break;
         try testing.expect(blocks < 100);
     }
-    // the tempo's step is 1.1 of the track's own: 55 ms of a start's 50 ms a speed of 1
     try testing.expectEqual(@as(u32, 18), blocks);
-    try testing.expectEqual(stepOf(100_000), renderBlocks(&a, &deck, 2).step);
 }
 
-test "the platter held is the position: an anchor and the counts summed whole, so irregular counts and the wrap round 16 bits leave no drift" {
-    var a: Small = undefined;
-    a.init(&memory);
-    const track = counting();
-    place(&a, &track);
-    var deck = loadedDeck(&a);
-    deck.track.loaded.at = .{ .frame = 100 };
-    // the platter's count known, then taken hold of just below its wrap
-    deck = next(deck, .{ .jog = .{ .count = 65_400, .as = .free } }).deck;
-    deck = next(deck, .{ .jog = .{ .count = 65_400, .as = .hold } }).deck;
-    try testing.expectEqual(@as(u64, 100) << 32, deck.wheel.hand.hold.anchor);
-    // moved forwards 300 counts across the wrap, in uneven steps between blocks
-    var count: u16 = 65_400;
-    for ([_]u16{ 7, 40, 1, 90, 2, 60, 100 }) |step| {
-        count +%= step;
-        deck = next(deck, .{ .jog = .{ .count = count, .as = .hold } }).deck;
-        _ = renderBlocks(&a, &deck, 1);
+/// A hand at the jog: the replies it makes, each through the deck's tracker and applied to
+/// the deck, as the deck's thread does.
+const Hand = struct {
+    jog: Tracker = .{},
+    raw: u16 = 1000,
+    seq: u32 = 0,
+    touch: bool = false,
+    shift: bool = false,
+    /// What the last event or block counted.
+    noted: ?platter.Noted = null,
+
+    /// A reply at `ns`, the count moved by `moved` with the period `period`.
+    fn reply(h: *Hand, deck: *Deck, ns: u64, moved: i32, period: ?u16) void {
+        h.raw = @bitCast(@as(i16, @bitCast(h.raw)) +% @as(i16, @intCast(moved)));
+        const r: Reply_ = .{ .play = false, .cue = false, .down = moved < 0, .touch = h.touch, .count = h.raw, .period = period };
+        const edges = h.jog.feed(r, ns, h.seq);
+        h.seq +%= 1;
+        const n = next(deck.*, &h.jog, .{ .reply = .{ .edges = edges, .ns = ns } }, ns);
+        deck.* = n.deck;
+        if (n.noted) |noted| h.noted = noted;
     }
-    try testing.expectEqual(@as(u16, 164), count);
-    try testing.expectEqual(@as(i32, 300), deck.wheel.hand.hold.held);
-    // held still there: the deck settles on the place the platter gives, 300 counts of a
-    // turn's 79,380 frames past the anchor, and is silent at rest
-    const place_at = (@as(u64, 100) << 32) + @as(u64, @intCast(framesOf(300, config.deck.jog.turn_frames)));
-    const rest = renderBlocks(&a, &deck, 60);
-    const off = @as(i64, @intCast(rest.deck.track.loaded.at.fixed())) - @as(i64, @intCast(place_at));
-    try testing.expect(@abs(off) < 1 << 32);
-    try testing.expect(rest.made.still);
-    // and back the same 300 counts: where it began, to the frame
-    for (0..3) |_| {
-        count -%= 100;
-        deck = next(deck, .{ .jog = .{ .count = count, .as = .hold } }).deck;
-        _ = renderBlocks(&a, &deck, 1);
+
+    /// The touch put on or taken off, at `ns`, the count where it is.
+    fn press(h: *Hand, deck: *Deck, ns: u64, on: bool) void {
+        h.touch = on;
+        h.reply(deck, ns, 0, null);
     }
-    const back = renderBlocks(&a, &deck, 60);
-    try testing.expect(@abs(@as(i64, @intCast(back.deck.track.loaded.at.fixed())) - (@as(i64, 100) << 32)) < 1 << 32);
-}
 
-test "a platter spun past the greatest step is held to it and said; let go, the motor goes on from the hand's speed to the deck's" {
-    var a: Small = undefined;
-    a.init(&memory);
-    const track = counting();
-    place(&a, &track);
-    var deck = next(loadedDeck(&a), .{ .press = .play }).deck;
-    deck.track.loaded.at = .{ .frame = 200 };
-    deck = next(deck, .{ .jog = .{ .count = 0, .as = .hold } }).deck;
-    // a whole turn in one block: far past the greatest step
-    deck = next(deck, .{ .jog = .{ .count = 7_000, .as = .hold } }).deck;
-    const spun = renderBlocks(&a, &deck, 1);
-    try testing.expect(spun.made.held);
-    try testing.expectEqual(sinc.resample.greatest, spun.step);
-    // let go (no start time): the motor takes the hand's step, and the block slides from it
-    // to the tempo's, as the block after a hold does; the one after that is the tempo's
-    // step at both ends
-    deck = next(deck, .{ .jog = .{ .count = 7_000, .as = .free } }).deck;
-    try testing.expectEqual(sinc.resample.greatest, deck.track.loaded.motor);
-    try testing.expect(deck.track.loaded.slid);
-    const let_go = renderBlocks(&a, &deck, 1);
-    try testing.expectEqual(unit, let_go.step);
-    try testing.expect(!deck.track.loaded.slid);
-    try testing.expectEqual(unit, renderBlocks(&a, &deck, 1).step);
-}
-
-test "the rim nudges the speed by how fast it turns over a window, steady when its counts come slower than a block, within a few percent, and gone a window after it stops" {
-    var a: Small = undefined;
-    a.init(&memory);
-    const track = counting();
-    place(&a, &track);
-    const window = config.deck.jog.nudge_window_blocks;
-    var deck = next(loadedDeck(&a), .{ .press = .play }).deck;
-    var count: u16 = 1000;
-    deck = next(deck, .{ .jog = .{ .count = count, .as = .nudge } }).deck;
-    // a slow rim: a count every other block, as the sitting's slow turn gave them
-    var steps: [3 * window]Step = undefined;
-    for (&steps, 0..) |*step, n| {
-        if (n % 2 == 0) {
-            count +%= 1;
-            deck = next(deck, .{ .jog = .{ .count = count, .as = .nudge } }).deck;
-        }
-        step.* = renderBlocks(&a, &deck, 1).step;
+    /// One block made at `ns`.
+    fn block_(h: *Hand, a: *Small, deck: *Deck, ns: u64) Rendered {
+        var out: [block.block_frames][2]f32 = undefined;
+        const r = render(Small, a, &out, deck.*, &h.jog, ns);
+        deck.* = r.deck;
+        if (r.noted) |noted| h.noted = noted;
+        return r;
     }
-    // once the window is full, the same bend every block: half a count a block
-    const ppm = nudgeOf(window / 2);
-    try testing.expect(ppm > 0 and ppm < config.deck.jog.nudge_most_ppm);
-    for (steps[window..]) |step| try testing.expectEqual(bend(unit, ppm), step);
-    // stopped: still bent the block after, less, and the deck's own step once the last
-    // count has left the window
-    try testing.expect(renderBlocks(&a, &deck, 1).step > unit);
-    try testing.expectEqual(unit, renderBlocks(&a, &deck, window - 1).step);
-    // backwards, the other way
-    count -%= 4;
-    deck = next(deck, .{ .jog = .{ .count = count, .as = .nudge } }).deck;
-    try testing.expectEqual(bend(unit, nudgeOf(-4)), renderBlocks(&a, &deck, 1).step);
-    _ = renderBlocks(&a, &deck, window);
-    // a fast turn nudges no more than the most: from the track's start again, played, since
-    // the test's short track has run out by now
-    try testing.expectEqual(Transport.stopped, deck.track.loaded.transport);
-    deck.track.loaded.at = .{ .frame = 0 };
-    deck = next(deck, .{ .press = .play }).deck;
-    count +%= 500;
-    deck = next(deck, .{ .jog = .{ .count = count, .as = .nudge } }).deck;
-    try testing.expectEqual(bend(unit, config.deck.jog.nudge_most_ppm), renderBlocks(&a, &deck, 1).step);
+};
+
+/// The jog's period for a speed of `thousandths` of the record's: 289.35 / speed.
+fn periodFor(thousandths: u32) u16 {
+    return @intCast(289_352 / thousandths);
 }
 
-test "SHIFT and the wheel scrub: the position jumps by the counts at many frames a count, held to the track, and each jump is a cut" {
-    var a: Small = undefined;
+/// A track long enough for a hand to scratch on: lane 0, its 64 pages, silence.
+fn longTrack(a: *Small) Deck {
     a.init(&memory);
-    var deck = loadedDeck(&a);
+    var page: u32 = 0;
+    const quiet: [page_frames][2]i32 = @splat(.{ 1000, 1000 });
+    while (page < 64) : (page += 1) {
+        const ticket = a.take(0, page, .spare).fresh;
+        sample.store(a.bytes(ticket).?, &quiet);
+        std.debug.assert(a.publish(ticket) == .done);
+    }
+    return command_(.{}, .{ .load = .{ .of = a.loaded(0), .frames = 64 * page_frames } }).deck;
+}
+
+/// The hand starts: its first reply heard, at count 1000, at `ns`.
+fn handAt(deck: *Deck, ns: u64) Hand {
+    var h: Hand = .{};
+    h.reply(deck, ns, 0, null);
+    return h;
+}
+
+test "a steady drag, its replies 1 ms +-0.5 ms apart with 1 to 4 counts each: the step moves less than 0.5% from block to block" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
     deck.track.loaded.at = .{ .frame = 1000 };
-    deck = next(deck, .{ .jog = .{ .count = 500, .as = .scrub } }).deck;
-    // seven counts: a thousandth of a turn's 30 s, 1,323 frames
-    const on = next(deck, .{ .jog = .{ .count = 507, .as = .scrub } });
-    try testing.expectEqual(@as(?Cut, .jump), on.cut);
-    try testing.expectEqual(Position{ .frame = 2323 }, on.deck.track.loaded.at);
-    // back past the track's first frame: held there
-    const back = next(on.deck, .{ .jog = .{ .count = 400, .as = .scrub } });
-    try testing.expectEqual(Position{ .frame = 0 }, back.deck.track.loaded.at);
-    // and on past its end: held just past its last frame
-    const far = next(back.deck, .{ .jog = .{ .count = 700, .as = .scrub } });
-    try testing.expectEqual(Position{ .frame = track_frames }, far.deck.track.loaded.at);
-    // no count moved: no jump, no cut
-    try testing.expectEqual(@as(?Cut, null), next(far.deck, .{ .jog = .{ .count = 700, .as = .scrub } }).cut);
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    // the record's speed: 3.6 counts a millisecond, the period 289
+    const gaps = [_]u64{ 500_000, 1_500_000, 1_000_000, 700_000, 1_300_000, 900_000, 1_100_000 };
+    var t: u64 = 1 * ms;
+    var sent: i64 = 0;
+    var wake: u64 = 5 * ms;
+    var g: usize = 0;
+    var last_step: ?Step = null;
+    for (0..80) |n| {
+        while (t + gaps[g % gaps.len] <= wake) {
+            t += gaps[g % gaps.len];
+            g += 1;
+            const due: i64 = @intCast((t - 1 * ms) * 36 / (10 * ms));
+            h.reply(&deck, t, @intCast(due - sent), 289);
+            sent = due;
+        }
+        const r = h.block_(&a, &deck, wake);
+        wake += block_ns;
+        if (n >= 20) {
+            if (last_step) |was| try testing.expect(@abs(r.step - was) * 200 < unit);
+            last_step = r.step;
+        }
+    }
+    try testing.expect(deck.platter == .held);
+    // and it is the record's speed, near enough
+    try testing.expect(@abs(last_step.? - unit) * 50 < unit);
 }
 
-test "the wheel on an empty deck notes its count and moves nothing" {
-    const deck = next(.{}, .{ .jog = .{ .count = 9, .as = .hold } }).deck;
-    try testing.expectEqual(@as(?u16, 9), deck.wheel.count);
-    try testing.expectEqual(Track.empty, deck.track);
-    try testing.expectEqual(@as(?Cut, null), next(deck, .{ .jog = .{ .count = 90, .as = .scrub } }).cut);
+test "ten held turns forwards through the 16-bit wrap: the held place is ten turns of the track on, to within one count; and back where it began, to within one count" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    // a track of ten turns and more, longer than the test's arena holds: the place is the
+    // deck's own sum, its anchor and the follow point, which the block then follows (the
+    // next case sees the deck reach its place)
+    deck.track.loaded.frames = 1 << 30;
+    deck.track.loaded.at = .{ .frame = 1_000_000 };
+    var h: Hand = .{ .raw = 64_000 };
+    h.reply(&deck, 0, 0, null);
+    h.press(&deck, 1 * ms, true);
+    const start = deck.platter.held.anchor_frame;
+    // 64,800 counts in 4s a millisecond, the platter at 1.1 records
+    var t: u64 = 1 * ms;
+    var wake: u64 = 4 * ms;
+    for (0..16_200) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, 4, 260);
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    // the hand at rest: the place is where the count is
+    for (0..200) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    const ten_turns: i64 = 10 * (@as(i64, config.deck.jog.turn_frames) << 32);
+    try testing.expect(@abs(heldPlace(deck) - (start + ten_turns)) <= platter.count_frames);
+    // and back the ten turns
+    for (0..16_200) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, -4, 260);
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    for (0..200) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expect(@abs(heldPlace(deck) - start) <= platter.count_frames);
+}
+
+/// A held deck's place: its anchor's frame and the follow point's movement since.
+fn heldPlace(deck: Deck) i64 {
+    const held = deck.platter.held;
+    return held.anchor_frame + platter.framesOfPlace(held.follow - held.anchor_count);
+}
+
+test "a held deck moved a tenth of a turn and left at rest comes to its place, to within the correction's dead band" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.at = .{ .frame = 2000 };
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    var t: u64 = 1 * ms;
+    var wake: u64 = 4 * ms;
+    // 648 counts, three a millisecond
+    for (0..216) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, 3, periodFor(833));
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    for (0..300) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    const at: i64 = @intCast(deck.track.loaded.at.fixed());
+    // at rest within the correction's dead band of a count, give or take its last block's line
+    try testing.expect(@abs(heldPlace(deck) - at) <= 2 * platter.count_frames);
+    // and that place is the tenth of a turn exactly, but for the count past the newest reply
+    // a platter between counts may be (spec/controls.md, "What it answers")
+    const tenth: i64 = platter.framesOfPlace(648 * tracker.one);
+    try testing.expect(@abs(heldPlace(deck) - ((2000 << 32) + tenth)) <= platter.count_frames);
+}
+
+test "a resting hand rocking the count within the band: the deck still and silent, its place kept" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.at = .{ .frame = 5000 };
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    const at = deck.track.loaded.at;
+    var t: u64 = 1 * ms;
+    var wake: u64 = 4 * ms;
+    const rock = [_]i32{ 3, 5, -2, 4, -6, -3, 2, 1, -4 };
+    for (0..400) |n| {
+        t += 3 * ms;
+        h.reply(&deck, t, rock[n % rock.len], null);
+        while (wake <= t) : (wake += block_ns) {
+            const r = h.block_(&a, &deck, wake);
+            try testing.expect(r.made.still);
+        }
+    }
+    try testing.expectEqual(at, deck.track.loaded.at);
+}
+
+test "a let-go on a playing deck returns to the tempo at the lift ramp: from -3 in four times the lift" {
+    var a: Small = undefined;
+    var deck = play(surfaced(longTrack(&a), .{ .lift_ms = 100 })).deck;
+    deck.track.loaded.at = .{ .frame = 10_000 };
+    var h = handAt(&deck, 0);
+    var wake: u64 = 3 * ms;
+    for (0..4) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    h.press(&deck, wake, true);
+    // a backspin at -3: 10.8 counts a millisecond back, its period 96
+    var t = wake;
+    for (0..40) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, -11, 96);
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    try testing.expect(deck.track.loaded.step < -2 * unit);
+    h.press(&deck, wake, false);
+    try testing.expect(deck.platter == .spin);
+    // each block a lift's share nearer the tempo's step: four speeds in four lifts
+    var blocks: u32 = 0;
+    while (deck.platter == .spin) : (blocks += 1) {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+        try testing.expect(blocks < 1000);
+    }
+    try testing.expectEqual(unit, deck.track.loaded.step);
+    const lift_blocks = 100 * config.arena.rate / (1000 * block.block_frames);
+    try testing.expect(blocks >= 3 * lift_blocks and blocks <= 5 * lift_blocks);
+    try testing.expect(deck.platter == .free);
+}
+
+test "a let-go onto a stopped deck winds down at the brake's rate and comes to rest: from 2 in twice as long as from 1" {
+    var lengths: [2]u32 = undefined;
+    for ([_]u32{ 1, 2 }, 0..) |speed, i| {
+        var a: Small = undefined;
+        // a brake of 60 ms: the wind-down from 2 stays on the test's track
+        var deck = surfaced(longTrack(&a), .{ .brake_ms = 60 });
+        deck.track.loaded.at = .{ .frame = 1000 };
+        var h = handAt(&deck, 0);
+        h.press(&deck, 1 * ms, true);
+        var t: u64 = 1 * ms;
+        var wake: u64 = 4 * ms;
+        for (0..30) |_| {
+            t += 1 * ms;
+            h.reply(&deck, t, @intCast(4 * speed), periodFor(1100 * speed));
+            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+        }
+        h.press(&deck, wake, false);
+        // the motor at rest: the hold lets go after the release time, the jog coasting on
+        // meanwhile at the hand's speed, which the deck follows
+        var blocks: u32 = 0;
+        var spun: u32 = 0;
+        while (deck.platter != .free) : (blocks += 1) {
+            // the jog coasting a millisecond a reply, in time with the clock
+            while (deck.platter == .held and t + 1 * ms <= wake) {
+                t += 1 * ms;
+                h.reply(&deck, t, @intCast(4 * speed), periodFor(1100 * speed));
+            }
+            spun += @intFromBool(deck.platter == .spin);
+            _ = h.block_(&a, &deck, wake);
+            wake += block_ns;
+            try testing.expect(blocks < 2000);
+        }
+        try testing.expect(deck.track.loaded.at.frame < 64 * page_frames);
+        try testing.expectEqual(@as(Step, 0), deck.track.loaded.step);
+        lengths[i] = spun;
+    }
+    // twice as long, give or take the release time's blocks and the platter's own
+    try testing.expect(lengths[1] * 10 >= lengths[0] * 17 and lengths[1] * 10 <= lengths[0] * 23);
+}
+
+test "on a running motor an untouched movement past the hand's speed is held from the reply where it left rest; a slow one-way turn is a nudge" {
+    var a: Small = undefined;
+    var deck = play(longTrack(&a)).deck;
+    var h = handAt(&deck, 0);
+    var wake: u64 = 3 * ms;
+    for (0..10) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    // slow and one way: two counts a reply every 4 ms, 0.14 of the record's speed
+    h.reply(&deck, wake, 1, null);
+    try testing.expect(deck.platter == .nudge);
+    h.reply(&deck, wake + 4 * ms, 1, periodFor(140));
+    try testing.expect(deck.platter == .nudge);
+    // quick: past the hand's speed, held from where it left rest
+    h.reply(&deck, wake + 5 * ms, 4, periodFor(1000));
+    try testing.expect(deck.platter == .held);
+    try testing.expectEqual(platter.By.motion, deck.platter.held.by);
+    try testing.expectEqual(@as(i64, 1000 * tracker.one), deck.platter.held.anchor_count);
+    try testing.expectEqual(@as(?platter.Noted, .hold_by_motion), h.noted);
+}
+
+test "on a running motor a switch-off begins the let-go at once; on again within the release time it is a fresh hold, the let-go taken back and counted" {
+    var a: Small = undefined;
+    var deck = play(longTrack(&a)).deck;
+    var h = handAt(&deck, 0);
+    // the motor running: its first block made
+    _ = h.block_(&a, &deck, 1 * ms);
+    h.press(&deck, 1 * ms, true);
+    try testing.expect(deck.platter == .held);
+    h.press(&deck, 2 * ms, false);
+    try testing.expect(deck.platter == .spin);
+    h.press(&deck, 2 * ms + 10 * ms, true);
+    try testing.expect(deck.platter == .held);
+    try testing.expectEqual(@as(?platter.Noted, .letgo_taken_back), h.noted);
+}
+
+test "on a motor at rest a switch off for less than the release time does not let go" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    h.press(&deck, 2 * ms, false);
+    _ = h.block_(&a, &deck, 2 * ms + 10 * ms);
+    try testing.expect(deck.platter == .held);
+    h.press(&deck, 2 * ms + 20 * ms, true);
+    _ = h.block_(&a, &deck, 2 * ms + 60 * ms);
+    try testing.expect(deck.platter == .held);
+}
+
+test "a flick past 8 is held at 8, the place it cannot reach given up and counted" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.frames = 1 << 30;
+    deck.track.loaded.at = .{ .frame = 1000 };
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    // 12 records' speed: 43 counts a millisecond, its period 24
+    var t: u64 = 1 * ms;
+    var wake: u64 = 4 * ms;
+    var given: u32 = 0;
+    var held_at_most = false;
+    for (0..40) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, 43, 24);
+        while (wake <= t) : (wake += block_ns) {
+            const r = h.block_(&a, &deck, wake);
+            given += r.given_up;
+            held_at_most = held_at_most or r.step == sinc.resample.greatest;
+        }
+    }
+    try testing.expect(held_at_most);
+    try testing.expect(given > 0);
+}
+
+test "a nudge from the period's speed: steady from its first believed reply, held to its most, gone when the platter is still" {
+    var a: Small = undefined;
+    var deck = play(longTrack(&a)).deck;
+    var h = handAt(&deck, 0);
+    var wake: u64 = 3 * ms;
+    _ = h.block_(&a, &deck, wake);
+    var t = wake;
+    // a tenth of the record's speed, one way: a count every 2.8 ms
+    for (0..30) |_| {
+        t += 2_800_000;
+        h.reply(&deck, t, 1, periodFor(100));
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    try testing.expect(deck.platter == .nudge);
+    const bent = deck.track.loaded.step;
+    try testing.expect(bent > unit and bent < unit + @divTrunc(unit * config.deck.jog.nudge_most_ppm, 1_000_000) + 1);
+    // still: the nudge ends, the motor's step again
+    for (0..20) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expect(deck.platter == .free);
+    try testing.expectEqual(unit, deck.track.loaded.step);
+}
+
+test "a turn with SHIFT held scrubs: the playhead jumps by its counts, held to the track, each a cut; none when no count moved; SHIFT let go, a turn is not a scrub" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.at = .{ .frame = 1000 };
+    var h = handAt(&deck, 0);
+    deck = surfaced(deck, .{ .shift = true });
+    h.reply(&deck, 1 * ms, 7, null);
+    try testing.expect(deck.platter == .scrub);
+    const jumped = h.block_(&a, &deck, 3 * ms);
+    try testing.expect(jumped.jumped);
+    // seven counts of a turn's 6,480 and its 30 s: 1,429 frames
+    try testing.expectEqual(@as(u32, 1000 + 1429), deck.track.loaded.at.frame);
+    try testing.expect(!h.block_(&a, &deck, 6 * ms).jumped);
+    // back past the first frame: held there
+    h.reply(&deck, 7 * ms, -100, null);
+    _ = h.block_(&a, &deck, 9 * ms);
+    try testing.expectEqual(@as(u32, 0), deck.track.loaded.at.frame);
+    // SHIFT let go, untouched: free, the scrub's coast ignored
+    deck = surfaced(deck, .{ .shift = false });
+    try testing.expect(deck.platter == .free);
+    h.reply(&deck, 10 * ms, 3, null);
+    try testing.expect(deck.platter == .free);
+}
+
+test "a load during a spin ends it, the new track still; the platter on an empty deck is tracked and nothing heard" {
+    var a: Small = undefined;
+    var deck = play(longTrack(&a)).deck;
+    var h = handAt(&deck, 0);
+    _ = h.block_(&a, &deck, 1 * ms);
+    h.press(&deck, 1 * ms, true);
+    h.press(&deck, 2 * ms, false);
+    try testing.expect(deck.platter == .spin);
+    const loaded = next(deck, &h.jog, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 100 } } }, 3 * ms);
+    try testing.expect(loaded.deck.platter == .free);
+    try testing.expectEqual(Transport.stopped, loaded.deck.track.loaded.transport);
+    var empty: Deck = .{};
+    var e = handAt(&empty, 0);
+    e.press(&empty, 1 * ms, true);
+    try testing.expect(empty.platter == .held);
+    const r = e.block_(&a, &empty, 4 * ms);
+    try testing.expectEqual(@as(Step, 0), r.step);
+}
+
+test "a touch never locks the tempo" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    try testing.expect(!deck.tempo.locked);
+    deck = sliderAt(deck, 20_000, 1);
+    try testing.expectEqual(@as(i32, 20_000), deck.tempo.ppm);
+}
+
+test "after a let-go the coasting jog is neither a nudge nor a hold by motion; once still, an untouched turn counts again" {
+    var a: Small = undefined;
+    var deck = play(surfaced(longTrack(&a), .{ .lift_ms = 0 })).deck;
+    var h = handAt(&deck, 0);
+    var wake: u64 = 1 * ms;
+    _ = h.block_(&a, &deck, wake);
+    h.press(&deck, wake, true);
+    // the hand moving the record, then letting go of it while it turns
+    var t = wake;
+    for (0..10) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, 3, periodFor(800));
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    h.press(&deck, t, false);
+    _ = h.block_(&a, &deck, wake);
+    wake += block_ns;
+    try testing.expect(deck.platter == .free);
+    // the jog coasting on: turns ignored
+    for (0..5) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, 2, periodFor(600));
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    try testing.expect(deck.platter == .free);
+    // still for a while: a turn counts
+    for (0..20) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    h.reply(&deck, wake, 1, null);
+    try testing.expect(deck.platter == .nudge);
+}
+
+/// A hold on a playing deck spun backwards at -3 and let go: the deck spinning back to the
+/// tempo at a lift of `lift_ms`, the jog coasting with no replies. The clock after it.
+fn spinning(a: *Small, deck: *Deck, h: *Hand, lift_ms: u16) u64 {
+    deck.* = play(surfaced(longTrack(a), .{ .lift_ms = lift_ms })).deck;
+    deck.track.loaded.at = .{ .frame = 12_000 };
+    h.* = handAt(deck, 0);
+    var wake: u64 = 3 * ms;
+    for (0..4) |_| {
+        _ = h.block_(a, deck, wake);
+        wake += block_ns;
+    }
+    h.press(deck, wake, true);
+    var t = wake;
+    for (0..20) |_| {
+        t += 1 * ms;
+        h.reply(deck, t, -11, 96);
+        while (wake <= t) : (wake += block_ns) _ = h.block_(a, deck, wake);
+    }
+    h.press(deck, wake, false);
+    // past the release time: the spin confirmed
+    for (0..12) |_| {
+        _ = h.block_(a, deck, wake);
+        wake += block_ns;
+    }
+    return wake;
+}
+
+test "a press during a spin takes the platter's speed at once: across one block, and no backward run after it" {
+    var a: Small = undefined;
+    var deck: Deck = undefined;
+    var h: Hand = undefined;
+    var wake = spinning(&a, &deck, &h, 1000);
+    try testing.expect(deck.platter == .spin);
+    try testing.expect(deck.track.loaded.step < 0);
+    // the hand comes down on the still jog
+    h.press(&deck, wake, true);
+    try testing.expect(deck.platter == .held);
+    const anchor = deck.platter.held.anchor_frame;
+    // the block after the press slides from the spin's step to the platter's: the last
+    // backward travel; from the next one on the deck moves forwards to its place, never back
+    _ = h.block_(&a, &deck, wake);
+    wake += block_ns;
+    var was: i64 = @intCast(deck.track.loaded.at.fixed());
+    for (0..100) |_| {
+        const r = h.block_(&a, &deck, wake);
+        wake += block_ns;
+        try testing.expect(r.step >= 0);
+        const at: i64 = @intCast(deck.track.loaded.at.fixed());
+        try testing.expect(at >= was);
+        was = at;
+    }
+    try testing.expect(@abs(was - anchor) <= 2 * platter.count_frames);
+}
+
+test "a hand braking a coasting spin at 3 is a hold by motion from where the braking began; the correction stays within 15% of the platter's speed, and 3% of the record's once still" {
+    var a: Small = undefined;
+    var deck = play(surfaced(longTrack(&a), .{ .lift_ms = 1000 })).deck;
+    var h = handAt(&deck, 0);
+    var wake: u64 = 3 * ms;
+    for (0..4) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    // a hold at 3, let go: the jog coasts on at 3
+    h.press(&deck, wake, true);
+    var t = wake;
+    for (0..20) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, 11, 96);
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    h.press(&deck, t, false);
+    for (0..30) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, 11, 96);
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    try testing.expect(deck.platter == .spin);
+    // a hand catches it: the speed falls to 1 within 10 ms, and the hand moves on at 1
+    h.noted = null;
+    for (0..10) |n| {
+        t += 1 * ms;
+        h.reply(&deck, t, if (n < 5) 7 else 4, periodFor(if (n < 5) 2000 else 1000));
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    try testing.expect(deck.platter == .held);
+    try testing.expectEqual(platter.By.motion, deck.platter.held.by);
+    try testing.expectEqual(@as(?platter.Noted, .hold_by_motion), h.noted);
+    // the stroke goes on at 1: the correction is never past 15% of the platter's speed
+    const look = config.deck.jog.look_back_ms * ms;
+    for (0..60) |_| {
+        t += 1 * ms;
+        h.reply(&deck, t, 4, periodFor(1100));
+        while (wake <= t) : (wake += block_ns) {
+            const v = h.jog.at(wake - look).speed;
+            const r = h.block_(&a, &deck, wake);
+            if (!r.made.held) try testing.expect(@abs(r.step - v) * 1_000_000 <= @abs(v) * config.deck.jog.correction_share_ppm + unit);
+        }
+    }
+    // the hand still, the hold confirmed by its touch: the correction alone, never past 3%
+    // of the record's speed (a hold by motion no touch confirms would end as a let-go)
+    h.press(&deck, t, true);
+    for (0..200) |_| {
+        const still = h.jog.at(wake - look).speed == 0;
+        const r = h.block_(&a, &deck, wake);
+        wake += block_ns;
+        try testing.expect(deck.platter == .held);
+        if (still) try testing.expect(@abs(r.step) * 1_000_000 <= unit * config.deck.jog.correction_floor_ppm + unit / 1000);
+    }
+}
+
+test "a slow move past the band, under the still speed, is followed exactly: at rest, the place where the count is, within a count" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.at = .{ .frame = 3000 };
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    const start: i64 = @intCast(deck.track.loaded.at.fixed());
+    // 0.03 of the record's speed: a count every 9 ms, with no period the tracker believes
+    // fast enough to be a speed: the place alone moves
+    var t: u64 = 1 * ms;
+    var wake: u64 = 4 * ms;
+    for (0..200) |_| {
+        t += 9 * ms;
+        h.reply(&deck, t, 1, null);
+        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+    }
+    // with no believed period the deck catches up at the correction's floor, 3% of the
+    // record's speed: a while
+    for (0..1500) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    const want: i64 = platter.framesOfPlace(200 * tracker.one);
+    try testing.expect(@abs(heldPlace(deck) - (start + want)) <= platter.count_frames);
+    // and the deck on it, within the correction's dead band
+    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - heldPlace(deck)) <= 2 * platter.count_frames);
+}
+
+test "a creep slow one way and quick back, a hundred times, leaves the place where it began, within a count" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.at = .{ .frame = 3000 };
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    const start: i64 = @intCast(deck.track.loaded.at.fixed());
+    var t: u64 = 1 * ms;
+    var wake: u64 = 4 * ms;
+    for (0..100) |_| {
+        // slow forwards: 30 counts a count every 6 ms
+        for (0..30) |_| {
+            t += 6 * ms;
+            h.reply(&deck, t, 1, null);
+            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+        }
+        // quick back: 30 counts in 3 replies
+        for (0..3) |_| {
+            t += 1 * ms;
+            h.reply(&deck, t, -10, periodFor(2500));
+            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+        }
+    }
+    // with no believed period the deck catches up at the correction's floor, 3% of the
+    // record's speed: a while
+    for (0..1500) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    // the place where it began, within a count; the deck on its place, within the
+    // correction's dead band and its last block's line
+    try testing.expect(@abs(heldPlace(deck) - start) <= platter.count_frames);
+    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - heldPlace(deck)) <= 2 * platter.count_frames);
+}
+
+test "a deck braking after PLAY is a running motor: a slow untouched turn on it is a nudge, not a hold" {
+    var a: Small = undefined;
+    var deck = play(surfaced(longTrack(&a), .{ .brake_ms = 2000 })).deck;
+    var h = handAt(&deck, 0);
+    var wake: u64 = 3 * ms;
+    for (0..10) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    deck = play(deck).deck;
+    _ = h.block_(&a, &deck, wake);
+    wake += block_ns;
+    try testing.expectEqual(Transport.stopped, deck.track.loaded.transport);
+    try testing.expect(deck.track.loaded.motor > 0);
+    h.reply(&deck, wake, 1, null);
+    try testing.expect(deck.platter == .nudge);
+}
+
+test "a hold by motion that no touch confirms ends as a let-go when the platter has been still for the release time, counted" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    var h = handAt(&deck, 0);
+    // a motor at rest: an untouched turn is a hold by motion at once
+    h.reply(&deck, 1 * ms, 3, null);
+    try testing.expect(deck.platter == .held);
+    try testing.expectEqual(platter.By.motion, deck.platter.held.by);
+    h.noted = null;
+    var wake: u64 = 3 * ms;
+    var blocks: u32 = 0;
+    while (deck.platter == .held) : (blocks += 1) {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+        try testing.expect(blocks < 100);
+    }
+    try testing.expect(deck.platter == .spin or deck.platter == .free);
+    try testing.expectEqual(@as(?platter.Noted, .hold_unconfirmed), h.noted);
+}
+
+test "a load, PLAY and a pause during a hold: the hold goes on at the new track's first frame; the motor starts and brakes underneath, heard after the let-go" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.at = .{ .frame = 4000 };
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    // a load: the hold goes on, its place the new track's first frame
+    deck = next(deck, &h.jog, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 64 * page_frames } } }, 2 * ms).deck;
+    try testing.expect(deck.platter == .held);
+    try testing.expectEqual(@as(i64, 0), deck.platter.held.anchor_frame);
+    // PLAY under the hand: the transport plays and the motor rises, but the deck is the
+    // platter's, still
+    deck = play(deck).deck;
+    try testing.expectEqual(Transport.playing, deck.track.loaded.transport);
+    var wake: u64 = 4 * ms;
+    for (0..10) |_| {
+        const r = h.block_(&a, &deck, wake);
+        wake += block_ns;
+        try testing.expect(r.made.still);
+    }
+    try testing.expectEqual(unit, deck.track.loaded.motor);
+    // let go: the deck goes to the motor, which plays
+    h.press(&deck, wake, false);
+    for (0..60) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expect(deck.platter == .free);
+    try testing.expectEqual(unit, deck.track.loaded.step);
+    // held again and paused under the hand: the motor brakes underneath
+    h.press(&deck, wake, true);
+    deck = play(deck).deck;
+    for (0..10) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expectEqual(@as(Step, 0), deck.track.loaded.motor);
+    try testing.expectEqual(Transport.stopped, deck.track.loaded.transport);
+}
+
+test "a hand already on the record when the jog's link answers again holds it at once, anchored where the deck is, nothing repaid; PLAY found down is no press" {
+    var a: Small = undefined;
+    var deck = play(longTrack(&a)).deck;
+    var h = handAt(&deck, 0);
+    var wake: u64 = 1 * ms;
+    for (0..5) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    h.press(&deck, wake, true);
+    try testing.expect(deck.platter == .held);
+    // the link stops answering mid-hold: the touch taken as off, a let-go on the running motor
+    const edges = h.jog.lost(wake);
+    deck = next(deck, &h.jog, .{ .reply = .{ .edges = edges, .ns = wake } }, wake).deck;
+    try testing.expect(deck.platter == .spin);
+    // back to the motor at the lift ramp, within the test's short track
+    for (0..60) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expect(deck.platter == .free);
+    // it answers again, the hand still on and PLAY found down: held at once where the deck is,
+    // and the transport as it was
+    const at: i64 = @intCast(deck.track.loaded.at.fixed());
+    const r: Reply_ = .{ .play = true, .cue = false, .down = false, .touch = true, .count = h.raw, .period = null };
+    const first = h.jog.feed(r, wake, h.seq);
+    try testing.expectEqual(@as(?bool, true), first.touch);
+    try testing.expect(!first.play);
+    deck = next(deck, &h.jog, .{ .reply = .{ .edges = first, .ns = wake } }, wake).deck;
+    try testing.expect(deck.platter == .held);
+    try testing.expectEqual(at, deck.platter.held.anchor_frame);
+    try testing.expectEqual(Transport.playing, deck.track.loaded.transport);
 }

@@ -58,7 +58,7 @@ pub fn run(in: i32, out_fd: i32) void {
     var buf: [chart.line_max]u8 = undefined;
     var all: [links.count]Link = undefined;
     for (&all, links.table) |*link, of| {
-        link.* = .init(of.id);
+        link.* = .init(of.id, .read_write);
         const opened = link.open();
         out.say(said.note(&buf, of.id, os.sys.monotonicNs(), if (opened) "open" else "not open"));
         if (opened) poll(&io, link.node.?, @backingInt(of.id)) catch return out.print("links-chart: the ring is full\n", .{});

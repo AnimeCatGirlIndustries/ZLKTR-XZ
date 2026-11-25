@@ -14,7 +14,7 @@ What it joins is specified elsewhere: [a deck's state](deck.md), [its block](eng
 
 | | Is |
 |---|---|
-| `deck.Shared` | what every other thread reaches of a deck, placed once and never moved: its command ring (one producer), its published report, its published counts |
+| `deck.Shared` | what every other thread reaches of a deck, placed once and never moved: its command ring (one producer), its published report, its published counts, and the controls' published surface it reads |
 | `deck.Of(A)` | a deck's thread over an arena of type `A`: `init(which, shared, arena)`, `start()`, `stop()` |
 | `deck.name(which)` | `deck-1`, `deck-2`: the thread's name in the kernel |
 | `deck_phase.State`, `turn`, `after`, `waits` | the phase, [below](#the-phase) |
@@ -31,12 +31,18 @@ is in place when its device is prepared and its ring made.
 |---|---|---|---|
 | 1 | The one wait, in the thread's ring: the device ready for a block; or, with the stream suspended, `config.audio.retry_ms` | [below](#the-waits-bound) | one |
 | 2 | The clock; whether a stop is asked; the turn the phase names | | one clock read |
-| 3 | Commands taken from the ring, each applied (`engine.deck.next`), its cut counted | `config.deck.commands_a_turn`, 16; the rest wait a block | |
-| 4 | The deck's block made (`engine.deck.render`) and turned into the device's words at the phase's level (`words.make`), clips counted | the block's own | |
+| 3 | What the deck learns, each applied (`engine.deck.next`), its cut and what its platter did counted: its own jog's records read, never waiting, each into its tracker (`jog/tracker.zig`) and its edges applied; the controls' surface read once, applied when it changed; commands taken from the ring | `config.deck.jog.records_a_turn`, 16, then one surface, then `config.deck.commands_a_turn`, 16; the rest wait a block | one read a record, and while the jog's node is not open, one open a `config.deck.jog.reopen_ms` |
+| 4 | The deck's block made (`engine.deck.render`), its step from the platter's state and the tracker at the turn's wake less `config.deck.jog.look_back_ms`, and turned into the device's words at the phase's level (`words.make`), clips counted | the block's own | |
 | 5 | The write. After an underrun: one prepare, and the same block written once more | one write, or two and a prepare | one to three |
 | 6 | The device's status: its stream, its last period's end | | one |
 | 7 | The report published; the counts, when one has moved | one copy of 72 bytes | |
 | 8 | The clock: the turn's cost counted when over `config.audio.turn_budget_us`, and the longest kept | | one clock read |
+
+The jog's node is the deck's own (D44, D55): opened for reading at the thread's start, the
+node's one reader, while the controls thread writes the jog's display to it write-only. When
+it is not there, or goes, it is tried again every `config.deck.jog.reopen_ms`, and meanwhile
+the platter is as a link not answering: the deck plays on under its motor. Its replies read,
+its gaps, its losses and its opens are counted.
 
 An empty deck and a stopped one make their block of silence by the same turn. The deck
 moves only by a block the device took: a block refused (no room, a stream suspended) is

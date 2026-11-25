@@ -1,0 +1,417 @@
+//! The platter's state machine (spec/controls.md, "The platter's state machine"): what the
+//! platter is doing, which gates every input of a deck. Pure; called by the deck's `next`
+//! with each edge of the jog's reply and each SHIFT change, and by its `render` once a block
+//! for what the clock alone moves. Its state persists: a let-go does not forget the platter,
+//! and the tracker never starts again.
+//!
+//! What it needs of the deck is `Seen`: where the deck is, the step it last made, its motor,
+//! and the turn's wake. What it gives back is the state after, and what is to be counted.
+const std = @import("std");
+const config = @import("../config.zig");
+const sinc = @import("../sinc/root.zig");
+const tracker = @import("../jog/tracker.zig");
+
+const Tracker = tracker.Tracker;
+const Step = sinc.position.Step;
+const unit = sinc.position.unit;
+const jog = config.deck.jog;
+const one = tracker.one;
+const ns_per_ms = std.time.ns_per_ms;
+
+/// What the platter is doing (spec/controls.md, "The states").
+pub const Tag = enum(u8) {
+    /// Not acted on: the motor is heard.
+    free,
+    /// Turned untouched from rest, slowly and one way, while the motor runs: the rim (D39).
+    nudge,
+    /// The record under the hand (D39).
+    held,
+    /// Let go of: the record carried on (D115), returning to the motor.
+    spin,
+    /// Turned with SHIFT held (D38, D120).
+    scrub,
+};
+
+/// The platter's state, and what each state keeps: nothing is read in a state it does not
+/// belong to.
+pub const State = union(Tag) {
+    free: Free,
+    nudge: Nudge,
+    held: Held,
+    spin: Spin,
+    scrub: Scrub,
+};
+
+pub const Free = struct {
+    /// The platter has not been still since the last let-go or scrub: it is coasting from the
+    /// hand, and its turn is not a turn (spec/controls.md, "A let-go's coast").
+    coasting: bool = false,
+};
+
+/// The reply where the platter left rest, and where the deck was then: what a hold by motion
+/// is anchored at (D119).
+pub const Rest = struct {
+    /// The count there, in `one`s.
+    count: i64,
+    /// The deck's place then, in 2^-32 of a frame.
+    frame: i64,
+    /// The way the platter left it.
+    way: i2,
+};
+
+pub const Nudge = struct {
+    rest: Rest,
+};
+
+/// How a hold began.
+pub const By = enum { touch, motion };
+
+pub const Held = struct {
+    /// Where the hold took the platter and the track, set once (spec/deck.md, "The platter
+    /// held"): moved only by the place given up past the greatest step.
+    anchor_count: i64,
+    anchor_frame: i64,
+    /// The follow point, in `one`s: the platter's place while it moves, exactly; the rest
+    /// point while it rests (spec/controls.md, "Still, and the band").
+    follow: i64,
+    /// The platter has come to rest here, in `one`s: the band is centred on it, and what the
+    /// count does within the band is a resting hand, not heard. Null while it moves.
+    rest: ?i64 = null,
+    by: By,
+    /// On a motor at rest, the touch went off then: the hold lets go after the release time.
+    off_ns: ?u64 = null,
+    /// A hold by motion with no touch: the platter still since then.
+    still_ns: ?u64 = null,
+};
+
+pub const Spin = struct {
+    /// Begun at a switch-off on a running motor, not yet the release time ago: a touch again
+    /// before then is a fresh hold, nothing repaid.
+    provisional_until: ?u64 = null,
+    /// The platter's speed some time ago, to see a hand braking it (spec/controls.md, "Motion
+    /// before the touch": a spin).
+    ref: Ref,
+};
+
+/// A sight of the coasting platter: its speed, when, its count, and where the deck was.
+pub const Ref = struct {
+    speed: Step,
+    ns: u64,
+    count: i64,
+    frame: i64,
+};
+
+pub const Scrub = struct {
+    /// The count the last block had, whole.
+    last: i64,
+};
+
+/// What the machine needs of the deck at an event.
+pub const Seen = struct {
+    /// Where the deck is: where its next block starts, in 2^-32 of a frame; 0 when empty.
+    at: i64,
+    /// The step the last block ended at.
+    step: Step,
+    /// The motor's step: not 0 is a running motor, whatever the transport.
+    motor: Step,
+    /// The turn's wake, the clock the jog's replies are stamped by.
+    wake_ns: u64,
+    /// SHIFT held.
+    shift: bool,
+
+    fn running(seen: Seen) bool {
+        return seen.motor != 0;
+    }
+
+    /// Where the deck was at `ns`: where it is less what it has played since, at its last
+    /// step (spec/deck.md, "The platter held": its steps are its own).
+    fn atTime(seen: Seen, ns: u64) i64 {
+        const since: i128 = @divTrunc(@as(i128, seen.wake_ns -| ns) * config.arena.rate, std.time.ns_per_s);
+        return seen.at - @as(i64, @intCast(@as(i128, seen.step) * since));
+    }
+};
+
+/// What is counted of a transition (spec/deck.md, "What a deck says").
+pub const Noted = enum {
+    /// A hold begun by motion, before any touch.
+    hold_by_motion,
+    /// A hold by motion that ended with no touch confirming it.
+    hold_unconfirmed,
+    /// A provisional let-go taken back by a touch within the release time.
+    letgo_taken_back,
+};
+
+pub const Moved = struct {
+    state: State,
+    noted: ?Noted = null,
+};
+
+/// The hand's speed (D119's threshold), as a step.
+const hand_speed: Step = @intCast(@divTrunc(@as(i128, unit) * jog.hand_speed_ppm, 1_000_000));
+
+/// A hold by the switch, anchored where the deck is now: at rest from its start when the
+/// platter is still, so that a resting hand's jitter is not heard.
+fn holdHere(jog_: *const Tracker, seen: Seen) Held {
+    const count = jog_.count * one;
+    const still = jog_.at(seen.wake_ns).speed == 0;
+    return .{ .anchor_count = count, .anchor_frame = seen.at, .follow = count, .rest = if (still) count else null, .by = .touch };
+}
+
+/// A hold by motion, anchored at a reply and where the deck was then.
+fn holdAt(count: i64, frame: i64) Held {
+    return .{ .anchor_count = count, .anchor_frame = frame, .follow = count, .by = .motion };
+}
+
+/// A spin begun now, the platter's speed at the let-go its first sight.
+fn spinFrom(jog_: *const Tracker, seen: Seen, provisional: bool) Spin {
+    return .{
+        .provisional_until = if (provisional) seen.wake_ns + jog.release_ms * ns_per_ms else null,
+        .ref = .{ .speed = jog_.speed, .ns = seen.wake_ns, .count = jog_.count * one, .frame = seen.at },
+    };
+}
+
+/// The touch went on or off.
+pub fn touched(state: State, jog_: *const Tracker, seen: Seen, on: bool) Moved {
+    if (on) return switch (state) {
+        .free, .nudge => .{ .state = .{ .held = holdHere(jog_, seen) } },
+        .held => |held| .{ .state = .{ .held = confirmed(held) } },
+        .spin => |spin| .{
+            .state = .{ .held = holdHere(jog_, seen) },
+            .noted = if (spin.provisional_until != null) .letgo_taken_back else null,
+        },
+        // kept for after (D39): the tracker has it
+        .scrub => .{ .state = state },
+    };
+    return switch (state) {
+        .held => |held| if (seen.running())
+            // the let-go begins at the switch-off, provisionally
+            .{ .state = .{ .spin = spinFrom(jog_, seen, true) } }
+        else blk: {
+            var waiting = held;
+            waiting.off_ns = seen.wake_ns;
+            break :blk .{ .state = .{ .held = waiting } };
+        },
+        .free, .nudge, .spin, .scrub => .{ .state = state },
+    };
+}
+
+/// A hold that a touch confirms: by the switch from here, nothing waiting to let go.
+fn confirmed(held: Held) Held {
+    var by_touch = held;
+    by_touch.by = .touch;
+    by_touch.off_ns = null;
+    by_touch.still_ns = null;
+    return by_touch;
+}
+
+/// A reply that moved the count by `moved`, at `ns`. With SHIFT held it is a scrub's turn; a
+/// touched one is followed by the hold; an untouched one is gated by the state.
+pub fn turned(state: State, jog_: *const Tracker, seen: Seen, moved: i32, ns: u64) Moved {
+    if (seen.shift) return switch (state) {
+        .scrub => .{ .state = state },
+        // a spin ends; whatever was, the platter scrubs from the count before this turn
+        .free, .nudge, .held, .spin => .{ .state = .{ .scrub = .{ .last = jog_.count - moved } } },
+    };
+    if (jog_.touch) return .{ .state = state };
+    const way: i2 = if (moved > 0) 1 else -1;
+    return switch (state) {
+        .free => |free| if (free.coasting) .{ .state = state } else blk: {
+            // from rest: the count before this turn, and where the deck was at this reply
+            const rest: Rest = .{ .count = (jog_.count - moved) * one, .frame = seen.atTime(ns), .way = way };
+            if (!seen.running() or @abs(jog_.speed) > hand_speed)
+                break :blk .{ .state = .{ .held = holdAt(rest.count, rest.frame) }, .noted = .hold_by_motion };
+            break :blk .{ .state = .{ .nudge = .{ .rest = rest } } };
+        },
+        .nudge => |nudge| if (way != nudge.rest.way or @abs(jog_.speed) > hand_speed)
+            .{ .state = .{ .held = holdAt(nudge.rest.count, nudge.rest.frame) }, .noted = .hold_by_motion }
+        else
+            .{ .state = state },
+        .held => |held| blk: {
+            // a hold by motion that moves again is not still
+            var moving = held;
+            moving.still_ns = null;
+            break :blk .{ .state = .{ .held = moving } };
+        },
+        .spin => |spin| blk: {
+            const now = jog_.speed;
+            const was = spin.ref;
+            // a hand braking the coasting platter: much of its speed lost within the window,
+            // or turned round
+            if (was.speed != 0 and ns -| was.ns <= jog.grab_window_ms * ns_per_ms) {
+                const kept = @divTrunc(@as(i128, @abs(was.speed)) * (1_000_000 - jog.grab_drop_ppm), 1_000_000);
+                const turned_round = (now > 0) != (was.speed > 0) and now != 0;
+                if (turned_round or @abs(now) < kept)
+                    break :blk .{ .state = .{ .held = holdAt(was.count, was.frame) }, .noted = .hold_by_motion };
+            }
+            var watching = spin;
+            if (ns -| was.ns > jog.grab_window_ms * ns_per_ms)
+                watching.ref = .{ .speed = now, .ns = ns, .count = jog_.count * one, .frame = seen.atTime(ns) };
+            break :blk .{ .state = .{ .spin = watching } };
+        },
+        .scrub => .{ .state = state },
+    };
+}
+
+/// SHIFT let go: a scrub ends, held if touched, else free with the scrub's coast ignored.
+pub fn unshifted(state: State, jog_: *const Tracker, seen: Seen) State {
+    return switch (state) {
+        .scrub => if (jog_.touch) .{ .held = holdHere(jog_, seen) } else .{ .free = .{ .coasting = true } },
+        .free, .nudge, .held, .spin => state,
+    };
+}
+
+/// A load or an unload: a spin ends, held if touched (anchored at the new track's first
+/// frame), else free; a hold's place is the new track's first frame; anything else goes on.
+pub fn loaded(state: State, jog_: *const Tracker) State {
+    const first: Seen = .{ .at = 0, .step = 0, .motor = 0, .wake_ns = 0, .shift = false };
+    return switch (state) {
+        .spin => if (jog_.touch) .{ .held = holdHere(jog_, first) } else .{ .free = .{ .coasting = true } },
+        .held => |held| blk: {
+            var moved = held;
+            moved.anchor_frame = 0;
+            moved.anchor_count = moved.follow;
+            break :blk .{ .held = moved };
+        },
+        .free, .nudge, .scrub => state,
+    };
+}
+
+/// What the clock alone moves, at the block's time `t` on the platter: a nudge or a coast
+/// ending when the platter is still, a hold's let-go after the release time, a provisional
+/// spin confirmed.
+pub fn tick(state: State, jog_: *const Tracker, seen: Seen, t: u64) Moved {
+    const still = jog_.at(t).speed == 0;
+    return switch (state) {
+        .free => |free| .{ .state = .{ .free = .{ .coasting = free.coasting and !still } } },
+        .nudge => if (still) .{ .state = .{ .free = .{} } } else .{ .state = state },
+        .held => |held| blk: {
+            const release = jog.release_ms * ns_per_ms;
+            if (held.off_ns) |off| if (!jog_.touch and seen.wake_ns -| off >= release)
+                break :blk .{ .state = .{ .spin = spinFrom(jog_, seen, false) } };
+            if (held.by == .motion and !jog_.touch) {
+                if (!still) {
+                    var moving = held;
+                    moving.still_ns = null;
+                    break :blk .{ .state = .{ .held = moving } };
+                }
+                const since = held.still_ns orelse {
+                    var resting = held;
+                    resting.still_ns = seen.wake_ns;
+                    break :blk .{ .state = .{ .held = resting } };
+                };
+                if (seen.wake_ns -| since >= release)
+                    break :blk .{ .state = .{ .spin = spinFrom(jog_, seen, false) }, .noted = .hold_unconfirmed };
+            }
+            break :blk .{ .state = state };
+        },
+        .spin => |spin| blk: {
+            var confirmed_spin = spin;
+            if (spin.provisional_until) |until| if (seen.wake_ns >= until) {
+                confirmed_spin.provisional_until = null;
+            };
+            break :blk .{ .state = .{ .spin = confirmed_spin } };
+        },
+        .scrub => .{ .state = state },
+    };
+}
+
+/// A count's frames, in 2^-32 of a frame: 12.25.
+pub const count_frames: i64 = framesOfPlace(one);
+
+/// The frames of a place in counts (`one`s), in 2^-32 of a frame.
+pub fn framesOfPlace(counts: i64) i64 {
+    return @intCast(@divTrunc(@as(i128, counts) * (@as(i128, jog.turn_frames) << 32), @as(i128, jog.counts_a_turn) * one));
+}
+
+/// Where a held platter's follow point is, seen at `p` with the platter `still` or not
+/// (spec/controls.md, "Still, and the band"). While it moves the follow point is the exact
+/// count. When it comes to rest the band is centred on the rest point, and what the count
+/// does within it is a resting hand's jitter, held still. A count leaving the band ends the
+/// rest, and the follow point is the exact count again, with no lag carried. A rest ends by
+/// the band alone: a resting hand rocking a few counts one way may read as a speed, and is
+/// still a resting hand.
+pub fn follow(held: Held, p: i64, still: bool) Held {
+    const band = jog.hold_band * one;
+    var after = held;
+    if (held.rest) |centre| {
+        if (@abs(p - centre) <= band) {
+            after.follow = centre;
+            return after;
+        }
+        after.rest = null;
+    }
+    after.follow = p;
+    if (still) after.rest = p;
+    return after;
+}
+
+/// The correction that keeps a held deck locked to its place: 0 within a count's frames;
+/// else the error less a count over `correction_ms` of frames, held either way to the
+/// greater of the floor and a share of the platter's speed (spec/deck.md, "The platter
+/// held", steps 2 and 3). `e` in 2^-32 of a frame; the correction a step.
+pub fn correction(e: i64, speed: Step) Step {
+    if (@abs(e) <= count_frames) return 0;
+    const less = e - std.math.sign(e) * count_frames;
+    const frames: i64 = @divTrunc(@as(i64, jog.correction_ms) * config.arena.rate, 1000);
+    const c = @divTrunc(less, frames);
+    const floor: i64 = @intCast(@divTrunc(@as(i128, unit) * jog.correction_floor_ppm, 1_000_000));
+    const share: i64 = @intCast(@divTrunc(@as(i128, @abs(speed)) * jog.correction_share_ppm, 1_000_000));
+    const most: i64 = @max(floor, share);
+    return std.math.clamp(c, -most, most);
+}
+
+/// The parts a million a nudge bends the motor by, from the platter's speed: a turn a second
+/// `nudge_ppm_a_turn_a_second`, held to `nudge_most_ppm` (N4).
+pub fn nudgePpm(speed: Step) i64 {
+    // turns a second: the speed in records' speeds over a turn's 1.8 s
+    const turn_ms: i128 = @divTrunc(@as(i128, jog.turn_frames) * 1000, config.arena.rate);
+    const ppm: i64 = @intCast(@divTrunc(@as(i128, speed) * jog.nudge_ppm_a_turn_a_second * 1000, @as(i128, unit) * turn_ms));
+    return std.math.clamp(ppm, -jog.nudge_most_ppm, jog.nudge_most_ppm);
+}
+
+const testing = std.testing;
+
+test "the follow point is the exact count while the platter moves; at rest the band holds its jitter; leaving the band, the exact count again with no lag" {
+    const band = jog.hold_band * one;
+    var held: Held = .{ .anchor_count = 0, .anchor_frame = 0, .follow = 0, .by = .touch };
+    // moving: exactly the count
+    held = follow(held, 100 * one, false);
+    try testing.expectEqual(@as(i64, 100 * one), held.follow);
+    try testing.expectEqual(@as(?i64, null), held.rest);
+    // still there: the rest point
+    held = follow(held, 101 * one, true);
+    try testing.expectEqual(@as(?i64, 101 * one), held.rest);
+    // jitter within the band either way, moving or not: held at the rest point
+    held = follow(held, 101 * one + band, false);
+    try testing.expectEqual(@as(i64, 101 * one), held.follow);
+    held = follow(held, 101 * one - band, true);
+    try testing.expectEqual(@as(i64, 101 * one), held.follow);
+    // past the band: the exact count, the rest over
+    held = follow(held, 101 * one + band + one, false);
+    try testing.expectEqual(101 * one + band + one, held.follow);
+    try testing.expectEqual(@as(?i64, null), held.rest);
+}
+
+test "the correction is 0 within a count, the error less a count over 50 ms past it, and held to the greater of 3% and 15% of the platter's speed" {
+    try testing.expectEqual(@as(Step, 0), correction(count_frames, 0));
+    try testing.expectEqual(@as(Step, 0), correction(-count_frames, unit));
+    // fifty frames off, a platter still: (50 - 12.25) frames over 2,205, 1.7%, under the floor
+    try testing.expectEqual(@divTrunc((50 << 32) - count_frames, 2205), correction(50 << 32, 0));
+    // ten thousand frames off: held to 3% of the record's speed while still, to 15% of a
+    // platter at 3
+    try testing.expectEqual(@divTrunc(@as(Step, unit) * 30_000, 1_000_000), correction(10_000 << 32, 0));
+    try testing.expectEqual(-@divTrunc(3 * @as(Step, unit) * 150_000, 1_000_000), correction(-10_000 << 32, -3 * unit));
+}
+
+test "a count is 12.25 frames: a turn's 1.8 s of 44,100 over 6,480 counts" {
+    try testing.expectEqual(@as(i64, 12 << 32 | 1 << 30), count_frames);
+}
+
+test "a nudge bends by 250,000 parts a million for a turn a second, held to 4%" {
+    // a platter at the record's speed is a turn in 1.8 s: 138,888 ppm, held to 40,000
+    try testing.expectEqual(@as(i64, jog.nudge_most_ppm), nudgePpm(unit));
+    // a tenth of that: 13,888
+    const tenth = nudgePpm(@divTrunc(unit, 10));
+    try testing.expect(tenth > 13_800 and tenth < 13_900);
+    try testing.expectEqual(-tenth, nudgePpm(-@divTrunc(unit, 10)));
+}

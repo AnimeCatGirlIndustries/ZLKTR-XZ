@@ -174,7 +174,7 @@ as a step.
 |---|---|
 | Free | the motor's |
 | Nudge | the motor's, bent by `nudge_ppm_a_turn_a_second` times the platter's turns a second, held to `nudge_most_ppm` (N4). A still motor is not bent |
-| Held | the platter's: `v(T)` and the correction below; the correction alone while the follow point rests in its band |
+| Held | the platter's: `v(T)` and the correction below; the correction alone while the platter rests in its band |
 | Spin | goes a block from the last block's step towards the motor's by at most `unit * 128 / (44,100 * ramp)`: a speed of one in `ramp`, so a spin at `v0` takes `abs(v0 - motor) * ramp` to reach the motor. `ramp` is the lift ramp while the deck plays (D118: its own ramp back to the tempo), and the brake's time while it is stopped (D117, D118: it winds down and stops). `v0` is the platter's speed at the let-go, held to the greatest; on a running motor it begins at the switch-off ([controls.md](controls.md), "The release time"). At the motor's step it is Free; on a stopped deck that is when it stops. A ramp of 0 is the motor's at the next block |
 | Scrub | the motor's; and the playhead jumped, at the block's start, by the counts the platter moved since the last block, at `scrub_turn_frames` a turn (N5), held to the track: a cut, a jump |
 
@@ -188,9 +188,10 @@ The held platter's place in the track is
 
 `place(T) = anchor.frame + (f(T) - anchor.count) * turn_frames / counts_a_turn`,
 
-12.25 frames a count, held to the track, where `f(T)` is the follow point: `p(T)` seen
-through the hold's band ([controls.md](controls.md), "Still, and the band"). It rests while
-`p(T)` is within `hold_band` counts of it, and is dragged with `p(T)` past the band's edge.
+12.25 frames a count, held to the track, where `f(T)` is the follow point
+([controls.md](controls.md), "Still, and the band"): `p(T)` exactly while the platter moves;
+once it has come to rest, the rest point, while `p(T)` stays within `hold_band` counts of it;
+`p(T)` exactly again once it leaves the band, with no lag carried.
 The anchor is set once, when the hold begins, and never taken again (but for the place given
 up past 8, step 4):
 
@@ -201,7 +202,8 @@ up past 8, step 4):
   its motor's steps bent by any nudge. In a spin it is where it is now less the spin's
   travel since that reply. The deck knows each: its steps are its own.
 
-The follow point starts at the anchor's count.
+The follow point starts at the anchor's count, at rest there when the hold begins by the
+switch on a still platter.
 
 The step is the platter's speed and a correction that keeps the deck locked to the place:
 
@@ -211,7 +213,7 @@ The step is the platter's speed and a correction that keeps the deck locked to t
 3. Else `c` is `e`, less one count towards 0, over `correction_ms` of frames (50 ms), held
    either way to the greater of `correction_floor` (3% of the record's speed) and
    `correction_share` of the platter's speed (15% of `abs(v(T))`).
-4. While the follow point moves, the step is `v(T) + c`; while it rests, `c` alone. Either is
+4. While the platter moves, the step is `v(T) + c`; while it rests, `c` alone. Either is
    held to the greatest, 8. When it is held, the anchor moves so that `e` is 0 at the
    block's end: the place the deck cannot reach is given up, and counted.
 
@@ -246,8 +248,7 @@ step past the greatest (8) is held to it, and the block says so.
 
 Then the block is made at `T`. The jog's node is opened at the thread's start; when it is
 not there, or goes, it is tried again every second (a choice), and meanwhile the platter is
-as a link not answering: the deck plays on under its motor. deck-thread.md is brought to
-this with the code.
+as a link not answering: the deck plays on under its motor ([deck-thread.md](deck-thread.md)).
 
 ### Where a deck is heard
 

@@ -5,10 +5,12 @@
 //!   block     a track deck's block: a set's stems read from the arena, summed, and made the block by the sinc engine
 //!   command   what a deck's thread is sent: one union, and the ring it comes by
 //!   deck      a deck's state: a command applied, a tempo made a step, a block made of the deck
+//!   platter   the platter's state machine: what the platter is doing, gating every input of a deck
 //!   report    what a deck says of itself once a block, and what it counts
 pub const block = @import("block.zig");
 pub const command = @import("command.zig");
 pub const deck = @import("deck.zig");
+pub const platter = @import("platter.zig");
 pub const report = @import("report.zig");
 
 pub const Command = command.Command;
@@ -19,5 +21,6 @@ test {
     _ = block;
     _ = command;
     _ = deck;
+    _ = platter;
     _ = report;
 }

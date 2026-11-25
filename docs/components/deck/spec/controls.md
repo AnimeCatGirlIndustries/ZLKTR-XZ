@@ -166,7 +166,7 @@ least that keeps that count small.
 | At rest | no replies come. The speed decays to under 0.05 within about 11 ms of the last count, and is 0 |
 | A gap in `seq` (the queue overflowed) | the count is taken the nearer way: exact unless the platter moved more than 32,767 counts (five turns) unseen, which at the greatest speed takes over a second. The speed is the new reply's. Counted |
 | The link not answering | the speed is 0 at once, and the switch is taken as off. The next reply is as after an open |
-| The first reply after an open, or after not answering | the count is taken as it is, with no movement; the speed is 0 until a second reply; the touch, PLAY and CUE are levels, not edges (a key found down was not pressed now) |
+| The first reply after an open, or after not answering | the count is taken as it is, with no movement; the speed is 0 until a second reply; PLAY and CUE are levels, not edges (a key found down was not pressed now). A touch found down is a hand already on the record, a state, as on a turntable: it is taken as the touch going on, and the platter is held at once, anchored where the deck is, nothing repaid (the coordinator's choice, 2026-11-25, from a turntable's behaviour; not Colin's words) |
 
 ## The platter's state machine
 
@@ -301,17 +301,26 @@ anchor with the count while the platter is slow, which this draft first proposed
 slow deliberate move (the hand easing onto a kick's front edge) and lets a creep that is
 slow one way and quick the other add up: the wander of D111, brought back.
 
-A resting hand is silenced by a **band on the place** instead (hysteresis):
+A resting hand is silenced by a **band around the rest point** instead, which holds still
+only the jitter of a platter at rest and never lags a deliberate move (D38: a band that
+lagged a move would be drift under the hand):
 
-- The held platter has a **follow point**, a count, which starts at the anchor's. While the
-  count stays within `hold_band` counts of the follow point, the follow point does not move.
-  When the count passes the band's edge, the follow point is dragged with it, staying the
-  band's width behind.
+- The held platter has a **follow point**, a count. **While the platter moves, the follow
+  point is the exact count.**
+- **When it comes to rest** (its speed under the still speed, and its count unmoved for
+  `rest_after_ms`, 10 ms), the band is centred on the rest point: while the count stays
+  within `hold_band` counts of it, the follow point stays at the rest point, and the count's
+  jitter is not heard. A hold begun by the switch on a still platter begins at rest there.
+- **A count leaving the band ends the rest**: the follow point is the exact count again, with
+  no lag carried. Only the band ends a rest: a resting hand rocking a few counts one way may
+  read as a speed, and is still a resting hand. A slow deliberate move, a count every few
+  milliseconds one way, never comes to rest, so it is followed exactly once it leaves the
+  band.
 - The heard place is the anchor's frame plus the follow point's movement since the anchor.
-  So a resting hand's creep inside the band is never heard; a move past it is followed
-  exactly, behind by at most the band, and that offset is bounded and never adds up.
-- While the follow point rests, the platter's speed is not heard: the step is the
-  correction alone, which is 0 inside its one-count dead band.
+  So ten held turns end within one count, as deck.md says, and a move and back ends where it
+  began.
+- While the platter rests, its speed is not heard: the step is the correction alone, which is
+  0 inside its one-count dead band.
 
 `hold_band` is a choice, set at the sitting from the creep measured under a resting hand
 (20 to 45 counts back and forth in a second, jog-review.md): the least that keeps a minute's
@@ -388,7 +397,8 @@ with SHIFT down (not cooling, D53) it locks; else it sets the tempo to 0 and the
 catches up from 0. A touch never locks the tempo.
 
 A key found down at a link's first reply, or the first after a gap, is a level and not a
-press: PLAY, CUE and TEMPO RESET do nothing then.
+press: PLAY, CUE and TEMPO RESET do nothing then. A touch found down there holds the platter
+at once (At the edges, above).
 
 ## The controls thread's state
 
@@ -436,6 +446,10 @@ How the knob sets them:
   caught: it sets nothing until its reading reaches or passes the value, then follows it
   (D54, D63; at the start, N1). While not caught the screen blinks its place (D63, in time
   with the panel, D64).
+- A value at either end of the range (no time, or 5 s) is caught at its stop within the
+  dead band: a reading within `knob_dead_band` of a stop reads as that stop, since a pot
+  cannot pass its own stop, and one resting a few readings short of it would never catch a
+  value held there (D54; the dead knob of the unit test, 2026-11-24).
 - A preset sets brake and start together and the knob catches up to it (D62; the values,
   N13). With a preset chosen, turning the knob still updates that time once caught (D65).
 - The brake settings panel (the overlay) shows the lift ramp beside the brake and the start
@@ -522,6 +536,7 @@ in the change that adds it.
 | `deck.jog.correction_ms`, the dead band | 50, one count | a choice ([deck.md](deck.md)) |
 | `deck.jog.correction_floor`, `correction_share` | 3% of the record's speed, 15% of the platter's speed | a choice: the correction's bound is the greater of the two ([deck.md](deck.md)) |
 | `deck.jog.hold_band` | set at the sitting | a choice: the least band that keeps a minute's resting hand silent |
+| `deck.jog.rest_after_ms` | 10 | a choice: a held platter has come to rest when its speed is still and its count has stood this long (stock's 10 ms before its speed decays) |
 | `deck.jog.nudge_ppm_a_turn_a_second`, `nudge_most_ppm` | as now | N4 |
 | `deck.jog.scrub_turn_frames` | as now | N5 |
 | `deck.jog.records_a_turn` | 16 | a choice: a turn's bound; about 3 come a block |
@@ -594,8 +609,9 @@ motor's step not 0, whatever the transport; the hand's speed of 0.25 (D119's thr
 "turned round" read as a reversal within one movement, so a slow one-way drag back on the
 rim stays a nudge; a hold by motion on a motor at rest from any movement, and in a spin from
 a braking hand; a let-go's coast, and a scrub's, ignored until the platter has been still; a
-hold that never takes its anchor again, with a resting hand silenced by a band on the place
-(its width set at the sitting); the braking hand's 25% in 20 ms; the correction's 50 ms and
+hold that never takes its anchor again, with a resting hand silenced by a band around the
+rest point (its width set at the sitting), the follow point exact while the platter moves and
+a rest begun once its count has stood 10 ms; the braking hand's 25% in 20 ms; the correction's 50 ms and
 one-count dead band, and its bound the greater of 3% of the record's speed and 15% of the
 platter's; a load or an unload ending a spin; the place given up past 8; the knob's dead
 band of 8; the lift ramp's default of 100 ms; the tempo's lock owned by the deck; 16 records

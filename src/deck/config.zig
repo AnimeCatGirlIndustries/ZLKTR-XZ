@@ -183,10 +183,80 @@ pub const deck = struct {
 
     /// The jog wheel as a record: how its count becomes frames (src/deck/engine/deck.zig).
     pub const jog = struct {
-        /// The count's steps in one turn of the platter. About 7,000, from quarter turns
-        /// read on the unit by the controls' session, 2026-11-23; a first value, to be
-        /// measured over whole turns.
-        pub const counts_a_turn = 7_000;
+        /// The count's steps in one turn of the platter: the stock application's engine
+        /// constant (spec/controls.md, "The jog's reply"), to be checked by ten turns of a
+        /// marked platter at the sitting.
+        pub const counts_a_turn = 6_480;
+
+        /// The counts the jog's period spans: stock's, and the sitting's log of 2026-11-23
+        /// (2.006 and 1.999 counts a period).
+        pub const counts_a_period = 2;
+
+        /// The jog's period's tick, in picoseconds: 1.92 us, stock's.
+        pub const period_tick_ps = 1_920_000;
+
+        /// How long after the count last moved the speed begins to decay as stock's, in
+        /// milliseconds: `K / max(period, ticks since then)`. Stock's 10 ms; its re-send
+        /// every 3 ms is not carried, since the deck reads the same curve at each block.
+        pub const decay_after_ms = 10;
+
+        /// Under this the platter is still: 0.05 of the record's speed, in parts a million
+        /// (stock's player). It decides when the platter is still; it never moves an anchor.
+        pub const still_ppm = 50_000;
+
+        /// The replies the tracker keeps, what a time between replies is answered from: 8
+        /// (spec/controls.md, "What it keeps").
+        pub const recent = 8;
+
+        /// A choice: the records of the jog's link a deck's turn reads at most, never
+        /// waiting: about three come a block.
+        pub const records_a_turn = 16;
+
+        /// A choice: how often a deck's thread tries its jog's node again while it is not
+        /// there, in milliseconds (spec/deck.md, "The deck's thread's turn").
+        pub const reopen_ms = 1_000;
+
+        /// A choice: how far behind the turn's wake the platter is read, in milliseconds,
+        /// so that the time nearly always falls between two replies, about 1 ms apart while
+        /// it moves (spec/controls.md, "The look-back"). Set at the sitting from the deck's
+        /// count of times it fell past the newest reply.
+        pub const look_back_ms = 2;
+
+        /// A choice: how long the touch must be off before a hold lets go, in milliseconds:
+        /// the least that outlasts the switch's flicker under a scratching hand, set at the
+        /// sitting (N25's value meanwhile; spec/controls.md, "The release time").
+        pub const release_ms = 25;
+
+        /// A choice: the hand's speed, in parts a million of the record's speed (D119's
+        /// threshold): on a running motor an untouched movement faster than it, or turned
+        /// round, is a hand, and slower and one way is the rim. Set at the sitting.
+        pub const hand_speed_ppm = 250_000;
+
+        /// A choice: a hand catching a spin, as against the jog's own friction: more than
+        /// this share of its speed lost within the window, in parts a million, or turned
+        /// round. First values, set from the coast measured at the sitting.
+        pub const grab_drop_ppm = 250_000;
+        pub const grab_window_ms = 20;
+
+        /// A choice: the held platter's correction takes its error over this many
+        /// milliseconds of frames, held either way to the greater of the floor (a share of
+        /// the record's speed) and a share of the platter's speed, both in parts a million;
+        /// within one count's frames it is 0 (spec/deck.md, "The platter held").
+        pub const correction_ms = 50;
+        pub const correction_floor_ppm = 30_000;
+        pub const correction_share_ppm = 150_000;
+
+        /// A choice: the hold's band, in counts: while the count stays within it of the
+        /// follow point a resting hand is not heard. The creep under a resting hand was 20
+        /// to 45 counts back and forth in a second (jog-review.md); set at the sitting to the
+        /// least that keeps a minute's resting hand silent.
+        pub const hold_band = 24;
+
+        /// A choice: a held platter has come to rest when its speed is still and its count
+        /// has stood this long, in milliseconds: stock's 10 ms before its speed decays. A slow
+        /// deliberate move, a count every few milliseconds one way, never rests, and is
+        /// followed exactly (spec/controls.md, "Still, and the band").
+        pub const rest_after_ms = 10;
 
         /// The frames one turn of a held platter moves the track, as a record at 33 1/3
         /// turns a minute: 1.8 s of audio a turn at the arena's rate. Colin, 2026-11-23:
@@ -201,33 +271,19 @@ pub const deck = struct {
         /// 2026-11-23, "nudge is within a few percent"; 4% a first value.
         pub const nudge_most_ppm = 40_000;
 
-        /// The blocks a nudge's speed is read over: 8, 23 ms. A jog's board replies only
-        /// when its count moves, so a slow rim leaves blocks with no count: turned slowly at
-        /// the sitting of 2026-11-23, its replies came 1.4 to 4 ms apart, a count each (the
-        /// controls' session, from its probe's log). A nudge read a block at a time would be
-        /// on and off from one block to the next; read over this window it is the rim's
-        /// speed, gone a window after the rim stops.
-        pub const nudge_window_blocks = 8;
-
         /// A choice: the frames one turn moves the track with SHIFT held, scrubbing: 30 s
         /// a turn. A first value, to tune by hand.
         pub const scrub_turn_frames = arena.rate * 30;
-
-        /// The share of the way still to a held platter's place a block's step takes, beside
-        /// the platter's own speed. A block's step runs in a line from the last one's, so a
-        /// block moves by half the two steps' sum, and what is left after block k is
-        /// e(k+1) = (1 - c/2) e(k) - (c/2) e(k-1). Its two roots meet, the fastest settling
-        /// with no overshoot, at c = 6 - 4 sqrt 2 = 0.3431: then each block leaves 0.41 of
-        /// what was left. Derived, not tuned.
-        pub const follow = struct {
-            pub const parts = 3_431;
-            pub const whole = 10_000;
-        };
     };
 };
 
 /// The control surface as the controller reads it (src/deck/control/).
 pub const control = struct {
+    /// The lift ramp until a hand sets one: a speed of one regained in a tenth of a second,
+    /// lifting the hand off a playing deck (D118). A choice, set by ear at the sitting, until
+    /// Colin sets his own (D112: "set once to preference"; spec/controls.md, the numbers).
+    pub const lift_default_ms = 100;
+
     /// One TEMPO slider's readings: at its bottom stop, at rest in its centre, at its top
     /// stop. A slider's reading is larger towards the top (src/deck/links/control_map.zig).
     pub const Slider = struct { bottom: u16, centre: u16, top: u16 };
@@ -265,6 +321,11 @@ pub const control = struct {
     /// The longest brake or start VINYL SPEED ADJUST sets, at its top, in milliseconds; 0
     /// at its other stop is no time, a cut. Colin, 2026-11-23: "0-5".
     pub const vinyl_most_ms = 5_000;
+
+    /// A choice: VINYL SPEED ADJUST's readings either side of its last change that are not a
+    /// change, of its 1,023: a raw wobble at rest neither keeps the overlay up nor moves a
+    /// value (spec/controls.md, "The overlay"; it replaces N16).
+    pub const knob_dead_band = 8;
 
     /// A choice: how much CDJ mode's jog, turned a whole turn with its top touched, adds to
     /// its deck's tempo, in parts a million. The deck thread's session's first value

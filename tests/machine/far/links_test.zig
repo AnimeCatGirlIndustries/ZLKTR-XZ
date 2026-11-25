@@ -51,7 +51,7 @@ fn drain(link: *Link) void {
 }
 
 test "the panel: a reply at its far end is told once; the same again is not; a changed one is" {
-    var link = Link.init(.panel);
+    var link = Link.init(.panel, .read_write);
     try testing.expect(link.open());
     defer link.close();
     drain(&link);
@@ -79,7 +79,7 @@ test "the panel: a reply at its far end is told once; the same again is not; a c
 }
 
 test "the power controller: a slider moved at its far end is a change of that deck's tempo control" {
-    var link = Link.init(.power);
+    var link = Link.init(.power, .read_write);
     try testing.expect(link.open());
     defer link.close();
     var decoder: control_map.Decoder = .{};
@@ -106,19 +106,23 @@ test "the power controller: a slider moved at its far end is a change of that de
     try testing.expect(!changes[0].level);
 }
 
-test "the left jog's first open: each reply sent is a frame, in order; one that fails its check is not told; a display frame written is what it was sent" {
+test "the left jog's first open, read as its deck reads it and written as its display is: each reply sent is a frame, in order; one that fails its check is not told; the display's frame is what it was sent" {
     try far.rebound(.jog_l);
-    var link = Link.init(.jog_l);
+    // the deck's open, for reading, and the display's, write-only, as the program has them
+    var link = Link.init(.jog_l, .read);
     try testing.expect(link.open());
     defer link.close();
-    // a jog is written nothing at its open: its frames are its display's
-    try testing.expectEqual(@as(u32, 0), link.written);
-    // the display's first frame with nothing loaded, written as its owner writes it, and
-    // taken: nothing waits before it
+    var display = Link.init(.jog_l, .write);
+    try testing.expect(display.open());
+    defer display.close();
+    // nothing is written at either open: a jog's frames are its display's
+    try testing.expectEqual(@as(u32, 0), link.written + display.written);
+    // the display's first frame with nothing loaded, as its thread writes it, and taken:
+    // the driver was rebound, so nothing waits before it
     var shown: [links.of(.jog_l).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, link.counter, &shown);
-    try testing.expectEqual(deck.links.Link.Wrote.wrote, link.write(&shown));
-    try testing.expectEqual(@as(u32, 1), link.written);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, display.counter, &shown);
+    try testing.expectEqual(deck.links.Link.Wrote.wrote, display.write(&shown));
+    try testing.expectEqual(@as(u32, 1), display.written);
 
     const a = replyOf(.jog_l, &.{ .{ 10, 0x01 }, .{ 11, 0x21 } });
     const b = replyOf(.jog_l, &.{.{ 11, 150 }});
@@ -130,16 +134,14 @@ test "the left jog's first open: each reply sent is a frame, in order; one that 
     far.reply(.jog_l, &bad);
     far.reply(.jog_l, &c);
 
-    var decoder: control_map.Decoder = .{};
-    var out: [control_map.max_changes]control_map.Change = undefined;
+    // each read as the deck reads it, through the jog's own table
     var seq: ?u32 = null;
     for ([_]*const [links.of(.jog_l).read]u8{ &a, &b, &c }, [_]u16{ 289, 150, 77 }) |want, period| {
         const frame = try awaitFrame(&link);
         try testing.expectEqualSlices(u8, want, frame.bytes);
         if (seq) |last| try testing.expectEqual(last + 1, frame.seq);
         seq = frame.seq;
-        _ = decoder.feed(.jog_l, frame, &out);
-        try testing.expectEqual(period, decoder.jog_period[0]);
+        try testing.expectEqual(@as(?u16, period), deck.jog.reply.read(frame.bytes[0..deck.jog.reply.len]).period);
     }
     try testing.expectEqual(@as(u32, 3), link.reader.frames);
     try testing.expectEqual(@as(u32, 0), link.reader.lost);

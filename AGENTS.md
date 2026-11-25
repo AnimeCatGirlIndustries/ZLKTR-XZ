@@ -103,6 +103,7 @@ narrowed to its area and its case.
 | `src/deck/audio/` | `deck`: its machine cases, on the card, are in the area's `deck-machine` |
 | `src/draw/` | `deck`: the drawing library, pure, a module of its own |
 | `src/deck/links/` | `deck`, `links`, `far` |
+| `src/deck/jog/` | `deck`, `links`, `far`: the jog's reply and its tracker, read on the deck's thread from its jog's link |
 | `src/deck/files/`, `src/deck/disk/`, `src/deck/threads/` | `deck`, `drive`, `supervisor`, `boot`, `root`: the disk thread, which the program starts, is made of them |
 | `src/deck/arena/`, `src/deck/codec/`, `src/deck/waveform/` | `deck`, `drive`: pure, and what the disk thread's loader makes a track's pages and its overview with |
 | `src/deck/net/` | `deck`, `supervisor`, `boot`, `root`: the network thread, which the program starts, is made of it; its system test is in the area `deck` |
