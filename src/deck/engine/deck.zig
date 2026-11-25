@@ -313,6 +313,11 @@ pub const Rendered = struct {
     past_newest: bool = false,
     /// What the clock alone moved in the platter's state machine that is counted.
     noted: ?platter.Noted = null,
+    /// A held platter's correction in this block's step: what kept the deck on its place.
+    correction: Step = 0,
+    /// The tracker's answer at the block's time on the platter: its place, in counts in
+    /// 2^-16, and its speed.
+    platter_at: tracker.At = .{ .place = 0, .speed = 0 },
 };
 
 /// Make `out`, the deck's block, from its track in `arena`, and say what the deck is after
@@ -334,7 +339,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
                 .free, .nudge, .held, .spin => {},
             }
             const made = block.make(A, arena, out, &.{}, 0, .{ .frame = 0 }, 0, 0, null, 0);
-            return .{ .deck = after, .made = made, .step = 0, .ended = false, .past_newest = past_newest, .noted = ticked.noted };
+            return .{ .deck = after, .made = made, .step = 0, .ended = false, .past_newest = past_newest, .noted = ticked.noted, .platter_at = a };
         },
         .loaded => |playing| {
             var now = playing;
@@ -343,6 +348,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             const motor = approach(playing.motor, wants, time);
             var jumped = false;
             var held_place: ?i64 = null;
+            var correction: Step = 0;
             // a spin whose deck has stopped is the platter followed until it is still, not a
             // wind-down of the deck's own (D115)
             if (after.platter == .spin and playing.transport == .stopped) after.platter = .{ .held = platter.released(jog_, seenOf(deck, wake_ns)) };
@@ -359,6 +365,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
                     const p: i64 = @intCast(within(held.anchor_frame + platter.framesOfPlace(f - held.anchor_count), playing.frames));
                     held_place = p;
                     const c = platter.correction(p - @as(i64, @intCast(playing.at.fixed())), a.speed);
+                    correction = c;
                     break :held if (moving) a.speed + c else c;
                 },
                 // a playing deck's let-go: from the last block's step to the tempo's at the lift
@@ -421,7 +428,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
                 now.slid = false;
             }
             after.track = .{ .loaded = now };
-            return .{ .deck = after, .made = made, .step = to, .ended = ended, .jumped = jumped, .given_up = given_up, .past_newest = past_newest, .noted = ticked.noted };
+            return .{ .deck = after, .made = made, .step = to, .ended = ended, .jumped = jumped, .given_up = given_up, .past_newest = past_newest, .noted = ticked.noted, .correction = correction, .platter_at = a };
         },
     }
 }

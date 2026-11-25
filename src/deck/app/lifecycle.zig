@@ -38,6 +38,7 @@ const Net = @import("../threads/Net.zig");
 const identity = @import("../net/identity.zig");
 const build_version = @import("build_version");
 const info = @import("info.zig");
+const trace = @import("trace.zig");
 const rt = @import("zlktr_core").rt;
 
 const linux = std.os.linux;
@@ -334,6 +335,7 @@ pub fn run() Exit {
                 if (now == said.*) going = false;
                 said.* = now;
                 sayCounts(which, of_deck, counted);
+                sayEpisodes(which, of_deck);
             }
             // the display gone is the program's end, as a deck gone is
             if (drawing.thread.current() != .in_place) {
@@ -342,6 +344,9 @@ pub fn run() Exit {
             }
             sayDrawn(&drawn);
             gather(&replies, &jog_replies);
+            // the decks' traces kept, and written when asked
+            trace.gather(&decks_shared);
+            trace.dumpIfAsked();
             if (going or first) os.heartbeat.touch() else log.warn("a deck has said nothing for a beat: no beat", .{});
             first = false;
             const timer = io.get_sqe() catch return .event_ring;
@@ -436,10 +441,37 @@ fn sayCounts(which: board.Deck, of_deck: *deck_thread.Shared, said: *engine.repo
     const cut = c.starts != said.starts or c.stops != said.stops or c.replaced != said.replaced or c.jumps != said.jumps or c.ended != said.ended or c.moved != said.moved;
     const trouble = c.underruns != said.underruns or c.suspensions != said.suspensions or c.no_room != said.no_room or
         c.over_budget != said.over_budget or c.turn_us_most != said.turn_us_most or c.clipped != said.clipped or c.starved != said.starved;
-    if (!cut and !trouble) return;
+    const platter = c.holds_by_motion != said.holds_by_motion or c.holds_unconfirmed != said.holds_unconfirmed or
+        c.letgos_taken_back != said.letgos_taken_back or c.given_up != said.given_up or c.episodes_dropped != said.episodes_dropped;
+    if (!cut and !trouble and !platter) return;
     said.* = c;
     const mean = if (c.turns == 0) 0 else c.turn_us_total / c.turns;
-    log.info("{s}: cuts: starts {d}, stops {d}, tracks replaced {d}, jumps {d}, ends {d}, moved onto a frame {d}; underruns {d}, suspensions {d}, blocks with no room {d}, turns over budget {d} (the mean {d} us, the longest {d} us), clipped {d}, blocks starved {d}", .{ deck_thread.name(which), c.starts, c.stops, c.replaced, c.jumps, c.ended, c.moved, c.underruns, c.suspensions, c.no_room, c.over_budget, mean, c.turn_us_most, c.clipped, c.starved });
+    log.info("{s}: cuts: starts {d}, stops {d}, tracks replaced {d}, jumps {d}, ends {d}, moved onto a frame {d}; underruns {d}, suspensions {d}, blocks with no room {d}, turns over budget {d} (the mean {d} us, the longest {d} us), clipped {d}, blocks starved {d}; jog: holds by motion {d}, unconfirmed {d}, let-gos taken back {d}, frames given up {d}, past the newest reply {d}, episodes not said {d}", .{ deck_thread.name(which), c.starts, c.stops, c.replaced, c.jumps, c.ended, c.moved, c.underruns, c.suspensions, c.no_room, c.over_budget, mean, c.turn_us_most, c.clipped, c.starved, c.holds_by_motion, c.holds_unconfirmed, c.letgos_taken_back, c.given_up, c.jog_past_newest, c.episodes_dropped });
+}
+
+/// Say each of a deck's platter episodes that ended since the last beat: a hold or a spin,
+/// how long, and which limit it met (a diagnostic: the coordinator, 2026-11-25). Speeds and
+/// steps are the record's own speed's thousandths. Said by the main thread; the deck's
+/// thread says nothing itself.
+fn sayEpisodes(which: board.Deck, of_deck: *deck_thread.Shared) void {
+    var e: engine.report.Episode = undefined;
+    var n: u32 = 0;
+    while (n < deck_thread.Episodes.capacity and of_deck.episodes.pop(&e)) : (n += 1) {
+        log.info("{s}: platter {t} {d} ms{s} to {t}: platter's peak speed {d}, heard's peak step {d} (thousandths); blocks at the greatest step {d}, frames given up {d}, blocks past the newest reply {d}, blocks the still threshold silenced {d}; the platter at {d} when it left", .{
+            deck_thread.name(which),
+            e.left,
+            e.ms,
+            if (e.left == .held) (if (e.by == .motion) ", begun by motion" else ", begun by the switch") else "",
+            e.to,
+            e.peak_speed,
+            e.peak_step,
+            e.at_greatest,
+            e.given_up,
+            e.past_newest,
+            e.stilled,
+            e.left_at,
+        });
+    }
 }
 
 test "the published statuses keep their numbers" {

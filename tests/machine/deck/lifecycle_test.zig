@@ -111,3 +111,47 @@ test "told to stop by INT, as from a terminal, it ends with status 0 too" {
     try testing.expectEqual(linux.E.SUCCESS, os.process.signal(pid, .INT));
     try testing.expectEqual(os.process.Ended.How{ .exited = 0 }, (try ended(pid)).how);
 }
+
+fn there(path: [*:0]const u8) bool {
+    return !os.sys.failed(linux.faccessat(linux.AT.FDCWD, path, linux.F_OK, 0));
+}
+
+test "asked by its file, the running program writes each deck's trace into /run and takes the ask away" {
+    _ = linux.unlink(os.heartbeat.beat_path);
+    _ = linux.unlink("/run/deck-1.trace");
+    _ = linux.unlink("/run/deck-2.trace");
+    const pid = try started();
+    errdefer _ = os.process.signal(pid, .KILL);
+    try testing.expect(awaitBeat(limit_ns));
+    const fd = os.sys.open(deck.trace.ask_path, .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644) orelse {
+        std.debug.print("the ask could not be made\n", .{});
+        return error.TestUnexpectedResult;
+    };
+    os.sys.close(fd);
+    // taken at a beat
+    const until = os.sys.monotonicNs() + 3 * deck.config.heartbeat.period_ms * std.time.ns_per_ms;
+    while (there(deck.trace.ask_path) and os.sys.monotonicNs() < until) {
+        const nap: linux.timespec = .{ .sec = 0, .nsec = 20 * std.time.ns_per_ms };
+        _ = linux.nanosleep(&nap, null);
+    }
+    if (there(deck.trace.ask_path)) {
+        std.debug.print("the ask was not taken within three beats\n", .{});
+        return error.TestUnexpectedResult;
+    }
+    if (!there("/run/deck-1.trace") or !there("/run/deck-2.trace")) {
+        std.debug.print("the ask was taken but a deck's trace is not in /run\n", .{});
+        return error.TestUnexpectedResult;
+    }
+    // the blocks the decks made are in it
+    var buf: [256]u8 = undefined;
+    const text = switch (os.sys.readFile("/run/deck-1.trace", &buf)) {
+        .whole, .too_long => buf[0..],
+        .err => return error.TestUnexpectedResult,
+    };
+    if (!(std.mem.startsWith(u8, text, "b ") or std.mem.indexOf(u8, text, "\nb ") != null)) {
+        std.debug.print("deck 1's trace holds no block: it begins {s}\n", .{text[0..80]});
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqual(linux.E.SUCCESS, os.process.signal(pid, .TERM));
+    try testing.expectEqual(os.process.Ended.How{ .exited = 0 }, (try ended(pid)).how);
+}

@@ -67,6 +67,12 @@ pub const Shared = struct {
     report: rt.Published(engine.Report) = .{},
     /// What the deck counts: published when one has moved.
     counts: rt.Published(engine.report.Counts) = .{},
+    /// The platter's held and spinning episodes as each ends: pushed by the deck's thread,
+    /// popped and said by the main thread at its beat.
+    episodes: Episodes = .{},
+    /// The trace: every jog reply and every block, pushed by the deck's thread, drained by the
+    /// main thread at its beat into its history (`app/trace.zig`).
+    trace: TraceRing = .{},
     /// The controls' levels for this deck: written by the controls thread, read by the
     /// deck's once a turn (spec/deck.md, "The surface").
     surface: rt.Published(engine.command.Surface) = .{},
@@ -137,6 +143,7 @@ pub fn Of(comptime A: type) type {
         fn run(self: *Self, thread: *Thread, out: *Output, io: *linux.IoUring, jog: *Jog, opened: engine.report.Counts) Thread.Ended {
             var deck: engine.Deck = .{};
             var surface_seen: ?u32 = null;
+            var watch: engine.report.Watch = .{};
             var state: phase.State = .running;
             var counts = opened;
             var published = counts;
@@ -162,7 +169,7 @@ pub fn Of(comptime A: type) type {
                 state = now;
 
                 // 3: what the deck learns: its jog's replies, the controls' surface, its ring
-                jog.read(self.which, &deck, woke, &counts);
+                jog.read(self.which, self.shared, &deck, woke, &counts);
                 var surface: engine.command.Surface = undefined;
                 if (self.shared.surface.read(&surface)) |generation| if (surface_seen != generation) {
                     surface_seen = generation;
@@ -173,6 +180,9 @@ pub fn Of(comptime A: type) type {
                 while (taken < config.deck.commands_a_turn and self.shared.commands.pop(&sent)) : (taken += 1) {
                     applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, .{ .command = sent }, woke));
                 }
+                // the platter's episode, when what was learnt ended one
+                const t = woke -| config.deck.jog.look_back_ms * std.time.ns_per_ms;
+                episodeEnded(self.shared, &counts, watch.saw(deck.platter, woke, jog.tracker.at(t).speed));
 
                 // 4 and 5: the block made and written, or what else the turn is
                 var last: engine.report.Last = .{};
@@ -188,6 +198,9 @@ pub fn Of(comptime A: type) type {
                             deck = rendered.deck;
                             counts.rendered(&rendered);
                             last = .of(&rendered);
+                            watch.block(&rendered, jog.tracker.at(t).speed);
+                            trace(self.shared, &counts, engine.report.traced(woke, &rendered));
+                            episodeEnded(self.shared, &counts, watch.saw(deck.platter, woke, jog.tracker.at(t).speed));
                         }
                         break :block wrote;
                     },
@@ -229,6 +242,25 @@ pub fn Of(comptime A: type) type {
     };
 }
 
+/// The ring a deck's platter episodes go by: a few a second at most come, and the beat takes
+/// them every second.
+pub const Episodes = rt.Ring(engine.report.Episode, .{ .capacity = 16, .element_bytes = @sizeOf(engine.report.Episode) });
+
+/// The trace's ring: a beat of a deck's lines, a reply about a millisecond while the jog
+/// turns and a block every 2.9 ms, with room to spare.
+pub const TraceRing = rt.Ring(engine.report.Trace, .{ .capacity = 2048, .element_bytes = @sizeOf(engine.report.Trace) });
+
+/// A line onto the trace's ring; one that finds it full is counted.
+fn trace(shared: *Shared, counts: *engine.report.Counts, line: engine.report.Trace) void {
+    if (!shared.trace.push(&line)) counts.trace_dropped +%= 1;
+}
+
+/// The episode that ended, onto the main thread's ring; one that finds it full is counted.
+fn episodeEnded(shared: *Shared, counts: *engine.report.Counts, ended: ?engine.report.Episode) void {
+    const e = ended orelse return;
+    if (!shared.episodes.push(&e)) counts.episodes_dropped +%= 1;
+}
+
 /// The jog link of a deck: its own, which its thread alone reads (D44, D55).
 fn jogLink(which: board.Deck) board.links.Id {
     return switch (which) {
@@ -257,7 +289,7 @@ const Jog = struct {
 
     /// Up to `records_a_turn` records read, never waiting: each reply into the tracker and
     /// its edges applied to the deck at `woke`.
-    fn read(self: *Jog, which: board.Deck, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
+    fn read(self: *Jog, which: board.Deck, shared: *Shared, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
         if (self.fd == null) self.open(woke, counts);
         const fd = self.fd orelse return;
         var read_n: u32 = 0;
@@ -266,7 +298,9 @@ const Jog = struct {
                 .record => |record| switch (record) {
                     .frame => |frame| {
                         if (frame.bytes.len != jog_reply.len) continue;
-                        const edges = self.tracker.feed(jog_reply.read(frame.bytes[0..jog_reply.len]), frame.t_ns, frame.seq);
+                        const reply = jog_reply.read(frame.bytes[0..jog_reply.len]);
+                        trace(shared, counts, .{ .reply = .{ .ns = frame.t_ns, .count = reply.count, .period = reply.period orelse 0, .down = reply.down, .touch = reply.touch, .play = reply.play } });
+                        const edges = self.tracker.feed(reply, frame.t_ns, frame.seq);
                         counts.jog_replies +%= 1;
                         counts.jog_gaps +%= @intFromBool(edges.gap);
                         applied(deck, counts, engine.deck.next(deck.*, &self.tracker, .{ .reply = .{ .edges = edges, .ns = frame.t_ns } }, woke));
