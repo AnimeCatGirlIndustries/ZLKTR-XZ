@@ -195,10 +195,12 @@ pub const deck = struct {
         /// The jog's period's tick, in picoseconds: 1.92 us, stock's.
         pub const period_tick_ps = 1_920_000;
 
-        /// How long after the count last moved the speed begins to decay as stock's, in
-        /// milliseconds: `K / max(period, ticks since then)`. Stock's 10 ms; its re-send
-        /// every 3 ms is not carried, since the deck reads the same curve at each block.
-        pub const decay_after_ms = 10;
+        /// The longest the platter's next count is waited for before its speed falls, in
+        /// milliseconds: the next is due one reply's interval after the last that moved it,
+        /// held to this (spec/controls.md, "What it answers"). Stock's player waits this
+        /// long whatever the replies' cadence; ours waits only that cadence, and this bounds
+        /// the wait after a reply that came late.
+        pub const cadence_most_ms = 10;
 
         /// Under this the platter is still: 0.05 of the record's speed, in parts a million
         /// (stock's player). It decides when the platter is still; it never moves an anchor.
@@ -253,7 +255,7 @@ pub const deck = struct {
         pub const hold_band = 24;
 
         /// A choice: a held platter has come to rest when its speed is still and its count
-        /// has stood this long, in milliseconds: stock's 10 ms before its speed decays. A slow
+        /// has stood this long, in milliseconds. A slow
         /// deliberate move, a count every few milliseconds one way, never rests, and is
         /// followed exactly (spec/controls.md, "Still, and the band").
         pub const rest_after_ms = 10;

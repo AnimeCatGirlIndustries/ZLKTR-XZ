@@ -316,11 +316,12 @@ pub fn tick(state: State, jog_: *const Tracker, seen: Seen, t: u64) Moved {
                 // still, and its count standing: a coast's last counts, under the still speed
                 // and ever further apart, are each followed
                 const since = @max(was_still, jog_.moved_ns);
-                // and the deck on its place, within a count: a hold untouched ends where the
-                // platter is, never short of it or past it (the correction of a still platter
-                // brings the deck inside its dead band)
+                // and the deck on its place, within a frame: a hold untouched ends where the
+                // platter is, never short of it or past it, so that a hold the next counts begin
+                // anchors where the last one left the track (the correction of a still platter
+                // settles the deck onto its place)
                 const place = std.math.clamp(held.anchor_frame + framesOfPlace(held.follow - held.anchor_count), 0, @as(i64, seen.frames) << 32);
-                if (seen.wake_ns -| since >= release and @abs(place - seen.at) <= count_frames) {
+                if (seen.wake_ns -| since >= release and @abs(place - seen.at) <= settled) {
                     const noted: ?Noted = if (held.off_ns == null) .hold_unconfirmed else null;
                     // still: on a running motor (a hold by motion) the record returns to the
                     // tempo at the lift ramp; on a motor at rest it is Free and stopped
@@ -344,6 +345,9 @@ pub fn tick(state: State, jog_: *const Tracker, seen: Seen, t: u64) Moved {
 /// A count's frames, in 2^-32 of a frame: 12.25.
 pub const count_frames: i64 = framesOfPlace(one);
 
+/// A deck settled on a still platter's place: within a frame of it.
+pub const settled: i64 = 1 << 32;
+
 /// The frames of a place in counts (`one`s), in 2^-32 of a frame.
 pub fn framesOfPlace(counts: i64) i64 {
     return @intCast(@divTrunc(@as(i128, counts) * (@as(i128, jog.turn_frames) << 32), @as(i128, jog.counts_a_turn) * one));
@@ -355,12 +359,12 @@ pub fn framesOfPlace(counts: i64) i64 {
 /// the count does within it is the hand's jitter, held still. A count leaving the band ends
 /// the rest, and the follow point is the exact count again, with no lag carried. A rest ends
 /// by the band alone: a resting hand rocking a few counts one way may read as a speed, and is
-/// still a resting hand. Let go, there is no hand: the follow point is the exact count until
-/// the hold ends, every count of the coast followed.
+/// still a resting hand. A hand is known by its touch: let go, or held by motion before any
+/// touch, the follow point is the exact count until the hold ends, every count followed.
 pub fn follow(held: Held, p: i64, still: bool) Held {
     const band = jog.hold_band * one;
     var after = held;
-    if (held.off_ns != null) {
+    if (held.by != .touch or held.off_ns != null) {
         after.follow = p;
         after.rest = null;
         return after;
@@ -377,16 +381,18 @@ pub fn follow(held: Held, p: i64, still: bool) Held {
     return after;
 }
 
-/// The correction that keeps a held deck locked to its place: 0 within a count's frames;
-/// else, while the platter moves, the error less a count over `correction_ms` of frames, so
-/// that it rises from 0 at the dead band's edge; with the platter still, the whole error over
-/// them, so that the deck comes inside the dead band and stops there; either held either way
-/// to the greater of the floor and a share of the platter's speed (spec/deck.md, "The platter
-/// held", steps 2 and 3). `e` in 2^-32 of a frame; the correction a step.
+/// The correction that keeps a held deck locked to its place (spec/deck.md, "The platter
+/// held", steps 2 and 3). While the platter moves: 0 within a count's frames, so that a
+/// platter at a count's edge does not make the deck hunt, and past it the error less a count
+/// over `correction_ms` of frames, rising from 0 at the dead band's edge. With the platter
+/// still its place stands, and there is nothing to hunt: the whole error over them, so that
+/// the deck settles onto its place, a silent crawl at the last. Either is held either way to
+/// the greater of the floor and a share of the platter's speed. `e` in 2^-32 of a frame; the
+/// correction a step.
 pub fn correction(e: i64, speed: Step) Step {
-    if (@abs(e) <= count_frames) return 0;
-    const less = if (speed == 0) e else e - std.math.sign(e) * count_frames;
     const frames: i64 = @divTrunc(@as(i64, jog.correction_ms) * config.arena.rate, 1000);
+    if (speed != 0 and @abs(e) <= count_frames) return 0;
+    const less = if (speed == 0) e else e - std.math.sign(e) * count_frames;
     const c = @divTrunc(less, frames);
     const floor: i64 = @intCast(@divTrunc(@as(i128, unit) * jog.correction_floor_ppm, 1_000_000));
     const share: i64 = @intCast(@divTrunc(@as(i128, @abs(speed)) * jog.correction_share_ppm, 1_000_000));
@@ -426,9 +432,11 @@ test "the follow point is the exact count while the platter moves; at rest the b
     try testing.expectEqual(@as(?i64, null), held.rest);
 }
 
-test "the correction is 0 within a count; past it the error less a count over 50 ms while the platter moves, the whole error with it still; held to the greater of 3% and 15% of the platter's speed" {
-    try testing.expectEqual(@as(Step, 0), correction(count_frames, 0));
+test "while the platter moves the correction is 0 within a count and past it the error less a count over 50 ms; still, the whole error; held to the greater of 3% and 15% of the platter's speed" {
     try testing.expectEqual(@as(Step, 0), correction(-count_frames, unit));
+    try testing.expectEqual(@as(Step, 0), correction(0, 0));
+    // still, inside a count too: the deck settles onto its place
+    try testing.expectEqual(@divTrunc(count_frames, 2205), correction(count_frames, 0));
     // fifty frames off, a platter at the record's speed: (50 - 12.25) frames over 2,205
     try testing.expectEqual(@divTrunc((50 << 32) - count_frames, 2205), correction(50 << 32, unit));
     // a platter still: the whole fifty over 2,205, 2.3%, under the floor, so that the deck

@@ -208,21 +208,24 @@ switch on a still platter.
 The step is the platter's speed and a correction that keeps the deck locked to the place:
 
 1. `e = place(T) - at`, `at` where the next block starts.
-2. Within one count's frames, `c` is 0: a platter at a count's edge does not make the deck
-   hunt.
-3. Else, while the platter moves, `c` is `e`, less one count towards 0, over
-   `correction_ms` of frames (50 ms), so that it rises from 0 at the dead band's edge; with
-   the platter still, `c` is the whole `e` over them, so that the deck comes inside the dead
-   band and stops there, within a count of its place, and not on the band's edge forever
-   short of it. Either is held either way to the greater of `correction_floor` (3% of the
+2. While the platter moves, within one count's frames `c` is 0: a platter at a count's edge
+   does not make the deck hunt. Past it `c` is `e`, less one count towards 0, over
+   `correction_ms` of frames (50 ms), so that it rises from 0 at the dead band's edge.
+3. With the platter still its place stands and there is nothing to hunt: `c` is the whole
+   `e` over them, so that the deck settles onto its place, a silent crawl at the last (a
+   silent block still moves the deck). An untouched hold ends only with the deck within a
+   frame of it, so that a hold the next counts begin anchors where the last one left the
+   track (the coordinator, 2026-11-25: a let-go ends within one count of the counts, every
+   time; with a dead band a deck stopped anywhere within a count, and episodes split by late
+   replies carried that error into the next). Either is held either way to the greater of `correction_floor` (3% of the
    record's speed) and `correction_share` of the platter's speed (15% of `abs(v(T))`).
 4. While the platter moves, the step is `v(T) + c`; while it rests, `c` alone. Either is
    held to the greatest, 8. When it is held, the anchor moves so that `e` is 0 at the
    block's end: the place the deck cannot reach is given up, and counted.
 
 The correction is bounded so that it is never heard as more than a nudge. With the platter
-still it is at most 3% of the record's speed, and 0 inside the dead band, so a resting hand
-is silent. With the platter moving it may reach 15% of the platter's speed, which inside a
+still it is at most 3% of the record's speed, and a resting hand is silent: the band holds
+its follow point still, and the deck settles on it and stays. With the platter moving it may reach 15% of the platter's speed, which inside a
 stroke is heard as the stroke and not as a correction: it lets a hold by motion caught in a
 spin repay the spin's travel past the braking reply (at a spin of 3, 20 ms past it is about
 2,600 frames) while the hand still moves, instead of crawling back under a still hand for

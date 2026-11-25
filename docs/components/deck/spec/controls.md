@@ -138,9 +138,20 @@ The tracker is held beside the deck's state in its thread, not inside it.
 - **Between two replies,** place and speed each in a line between them, by their times;
   each reply's speed is its period's decayed at its own time as below, so that a reply with
   the count standing and the old period still in it (the touch's or a key's) is not the
-  speed the platter had when its count last moved.
-- **After the newest reply,** its speed, decayed as stock's after 10 ms since the count
-  last moved: `K / max(period, ticks since then)`. The place is the newest count plus that
+  speed the platter had when its count last moved. Where the older reply's speed has fallen
+  still before the newer reply came, the platter was at rest in the gap: the speed there is
+  that fall, not a line to the newer reply's.
+- **After the newest reply,** its speed until the next count is due, one cadence after the
+  reply that last moved it (the cadence the time between that reply and the one before it,
+  held to `cadence_most_ms`, 10 ms); past that, stock's formula from when it was due:
+  `K / max(period, ticks overdue)`, two counts over the time the count is overdue, so no
+  faster than a platter whose count has not come can be turning. Replies sparse but steady
+  are never overdue and their speed stands; a platter stopped dead is overdue one cadence on.
+  Stock's player instead waits 10 ms whatever the cadence; the deck steps at this speed, and
+  that wait ran a deck 35 counts past a platter stopped dead at the record's speed and 144
+  after a flick at 3 with one late reply, then crawled it back (the coordinator, 2026-11-25:
+  drop the wait; the cadence rule agreed after measuring that decay from the last reply with
+  no wait goes stop-and-go on replies 10 ms apart). The place is the newest count plus that
   speed times the time since, held to within one count of the newest (a further count would
   have sent a reply), and the newest count once the speed is still: a still platter is on
   its count, not past it (the coordinator's rule, 2026-11-25: a let-go ends within one count
@@ -169,7 +180,7 @@ least that keeps that count small.
 | Case | What the tracker does |
 |---|---|
 | The wrap at 16 bits | nothing to see: the count is 64 bits, and each movement is taken the nearer way round 16 bits |
-| At rest | no replies come. The speed decays to under 0.05 within about 11 ms of the last count, and is 0 |
+| At rest | no replies come. The speed decays to under 0.05 within about 11 ms of the next count's being due, and is 0 |
 | A gap in `seq` (the queue overflowed) | the count is taken the nearer way: exact unless the platter moved more than 32,767 counts (five turns) unseen, which at the greatest speed takes over a second. The speed is the new reply's. Counted |
 | The link not answering | the speed is 0 at once, and the switch is taken as off. The next reply is as after an open |
 | The first reply after an open, or after not answering | the count is taken as it is, with no movement; the speed is 0 until a second reply; PLAY and CUE are levels, not edges (a key found down was not pressed now). A touch found down is a hand already on the record, a state, as on a turntable: it is taken as the touch going on, and the platter is held at once, anchored where the deck is, nothing repaid (the coordinator's choice, 2026-11-25, from a turntable's behaviour; not Colin's words) |
@@ -324,8 +335,10 @@ lagged a move would be drift under the hand):
 - The held platter has a **follow point**, a count. **While the platter moves, the follow
   point is the exact count.**
 - **When it comes to rest under a hand** (its speed under the still speed, and its count
-  unmoved for `rest_after_ms`, 10 ms; touched, or a hold by motion), the band is centred on
-  the rest point; a let-go has no hand on the platter and no band. While the count stays
+  unmoved for `rest_after_ms`, 10 ms), the band is centred on the rest point. A hand is
+  known by its touch: a let-go, or a hold by motion before any touch, has no band, and every
+  count is followed (the coordinator, 2026-11-25: a hold by motion that began on a coast's
+  late counts held them as a resting hand's jitter). While the count stays
   within `hold_band` counts of it, the follow point stays at the rest point, and the count's
   jitter is not heard. A hold begun by the switch on a still platter begins at rest there.
 - **A count leaving the band ends the rest**: the follow point is the exact count again, with
@@ -336,8 +349,8 @@ lagged a move would be drift under the hand):
 - The heard place is the anchor's frame plus the follow point's movement since the anchor.
   So ten held turns end within one count, as deck.md says, and a move and back ends where it
   began.
-- While the platter rests, its speed is not heard: the step is the correction alone, which is
-  0 inside its one-count dead band.
+- While the platter rests, its speed is not heard: the step is the correction alone, which
+  settles the deck onto the rest point and is then 0.
 
 `hold_band` is a choice, set at the sitting from the creep measured under a resting hand
 (20 to 45 counts back and forth in a second, jog-review.md): the least that keeps a minute's
@@ -353,7 +366,8 @@ Two speed thresholds stay, kept apart:
    is silent. The engine's, unchanged.
 
 Beside them, the hold's place has a dead band of one count (12.25 frames) in the
-correction: a platter at a count's edge does not make the deck hunt.
+correction while the platter moves: a platter at a count's edge does not make the deck hunt.
+With the platter still there is none, and the deck settles onto its place (deck.md).
 
 ### A flick past 8
 
@@ -550,7 +564,7 @@ in the change that adds it.
 | `deck.jog.counts_a_turn` | 6,480 | stock's engine constant; checked by ten turns at the sitting |
 | `deck.jog.counts_a_period` | 2 | stock; the sitting's log (2.006 and 1.999) |
 | `deck.jog.period_tick_ps` | 1,920,000 | stock |
-| `deck.jog.decay_after_ms` | 10 | stock. Its 3 ms re-send is not carried: the deck reads the same curve at each block |
+| `deck.jog.cadence_most_ms` | 10 | a choice: the longest the next count is waited for, after however late a reply; stock's player's wait, as a ceiling |
 | `deck.jog.still` | 0.05 of the record's speed | stock's player |
 | `deck.jog.turn_frames` | 1.8 s at the arena's rate | D40, as now |
 | `deck.jog.look_back_ms` | 2 | a choice, set at the sitting |
@@ -560,7 +574,7 @@ in the change that adds it.
 | `deck.jog.correction_ms`, the dead band | 50, one count | a choice ([deck.md](deck.md)) |
 | `deck.jog.correction_floor`, `correction_share` | 3% of the record's speed, 15% of the platter's speed | a choice: the correction's bound is the greater of the two ([deck.md](deck.md)) |
 | `deck.jog.hold_band` | set at the sitting | a choice: the least band that keeps a minute's resting hand silent |
-| `deck.jog.rest_after_ms` | 10 | a choice: a held platter has come to rest when its speed is still and its count has stood this long (stock's 10 ms before its speed decays) |
+| `deck.jog.rest_after_ms` | 10 | a choice: a held platter has come to rest when its speed is still and its count has stood this long |
 | `deck.jog.nudge_ppm_a_turn_a_second`, `nudge_most_ppm` | as now | N4 |
 | `deck.jog.scrub_turn_frames` | as now | N5 |
 | `deck.jog.records_a_turn` | 16 | a choice: a turn's bound; about 3 come a block |
@@ -579,9 +593,9 @@ Every reply is made in the test with the field under test named; no captured byt
 | Of | Cases |
 |---|---|
 | The jog's reply | each field from a reply made with that field alone set: the count's two bytes, the period's, byte 6 as the sign, byte 7 as the touch, PLAY, CUE |
-| The tracker | a period of 289 ticks with byte 6 clear is the record's speed forwards, and with it set backwards; 0 and ffff are no speed; ten turns forwards through the 16-bit wrap are 64,800 counts more; 10 ms with no reply begins stock's decay, between replies with the count standing too, and under 0.05 the speed is 0; the first reply has no movement and no speed; a gap in `seq` takes the nearer way; a link not answering zeroes the speed; a period after a turn-round is not believed until two counts go the same way; a time between two replies is answered in a line; past the newest, held within one count, and on its count once still |
-| The platter's state machine | every cell of the gating table; a let-go on a playing deck returns to the tempo at the lift ramp, from −3 in four times the lift; onto a stopped deck the coasting platter is followed exactly until it is still, then Free and stopped where the counts put it, within one count, for coasts slow and quick, forwards and back, a hand rested before the let-go, a tail under the still speed, replies stalled or late, replies with the count standing and the period still in them, and silence after the last reply past the release time; a press during a spin takes the platter's speed at once, with no step in what is heard; a deck whose motor is at rest, turned before its switch, is held from the first counts, its anchor exact; on a running motor, an untouched movement past the hand's speed, or one that turns round, is held from the reply where it left rest, and the deck's travel since is repaid within the stroke; a slow one-way rim turn is a nudge, and becomes that hold when it passes the hand's speed or turns round; a deck braking after PLAY is as a running motor; a hold by motion with no touch ends as a let-go when the platter goes still; on a running motor a switch-off begins the let-go at once, and a switch on again within the release time is a fresh hold anchored where the deck is, nothing repaid; on a motor at rest a switch off for less than the release time does not let go; after a let-go or a scrub, a jog still coasting is neither a nudge nor a hold by motion, and an untouched turn counts again once the platter has been still; a turn with SHIFT held scrubs, and a turn just after SHIFT is let go does not; JOG MODE changes nothing; a touch never locks the tempo; a load during a spin ends it, the new track still; a flick past 8 is held at 8, the place given up and counted, and let go at 8; a load, PLAY and a pause during a hold |
-| The deck's step | below, in [deck.md](deck.md): no warble on a steady drag with replies 1 ms ± 0.5 ms apart, 1 to 4 counts each; ten held turns are ten turns of the track to within a count; a resting hand that rocks the count within the band leaves the deck still and silent; a slow deliberate move under the still speed, past the band, is followed to within the band; a creep slow one way and quick the other, a hundred times, leaves the place where it began, to within the band |
+| The tracker | a period of 289 ticks with byte 6 clear is the record's speed forwards, and with it set backwards; 0 and ffff are no speed; ten turns forwards through the 16-bit wrap are 64,800 counts more; the speed stands until the next count is due a cadence on, held to 10 ms, then falls by stock's formula, between replies with the count standing too, and under 0.05 it is 0; replies 10 ms apart and steady are never overdue; the first reply has no movement and no speed; a gap in `seq` takes the nearer way; a link not answering zeroes the speed; a period after a turn-round is not believed until two counts go the same way; a time between two replies is answered in a line; past the newest, held within one count, and on its count once still; across a gap in which it came to rest, the older reply's fall |
+| The platter's state machine | every cell of the gating table; a let-go on a playing deck returns to the tempo at the lift ramp, from −3 in four times the lift; onto a stopped deck the coasting platter is followed exactly until it is still, then Free and stopped where the counts put it, within one count, for coasts slow and quick, forwards and back, a hand rested before the let-go, a tail under the still speed, replies stalled or late, replies with the count standing and the period still in them, and silence after the last reply past the release time, and replies in bursts too far apart for one hold; a press during a spin takes the platter's speed at once, with no step in what is heard; a deck whose motor is at rest, turned before its switch, is held from the first counts, its anchor exact; on a running motor, an untouched movement past the hand's speed, or one that turns round, is held from the reply where it left rest, and the deck's travel since is repaid within the stroke; a slow one-way rim turn is a nudge, and becomes that hold when it passes the hand's speed or turns round; a deck braking after PLAY is as a running motor; a hold by motion with no touch ends as a let-go when the platter goes still; on a running motor a switch-off begins the let-go at once, and a switch on again within the release time is a fresh hold anchored where the deck is, nothing repaid; on a motor at rest a switch off for less than the release time does not let go; after a let-go or a scrub, a jog still coasting is neither a nudge nor a hold by motion, and an untouched turn counts again once the platter has been still; a turn with SHIFT held scrubs, and a turn just after SHIFT is let go does not; JOG MODE changes nothing; a touch never locks the tempo; a load during a spin ends it, the new track still; a flick past 8 is held at 8, the place given up and counted, and let go at 8; a load, PLAY and a pause during a hold |
+| The deck's step | below, in [deck.md](deck.md): no warble on a steady drag with replies 1 ms ± 0.5 ms apart, 1 to 4 counts each; ten held turns are ten turns of the track to within a count; a resting hand that rocks the count within the band leaves the deck still and silent; a slow deliberate move under the still speed, past the band, is followed to within the band; a creep slow one way and quick the other, a hundred times, leaves the place where it began, to within the band; a held platter turned steadily with replies 10 ms apart is heard steadily; a platter stopped dead, from the record's speed and from a flick at 3, touched and let go, runs the deck on no further than its cadence, a block and stock's formula allow, and the deck ends within one count of it. Every case gives a block only the replies stamped before its wake, as the deck's thread has them |
 | The controls | SHIFT's cool-down for the knob; the knob's catch-up after the start, SHIFT or JOG MODE held and let go, an unlock and a preset; its dead band; the overlay's show and hide; the lift ramp set by the knob with JOG MODE held, and shown on the brake settings panel; a drive's settings; TEMPO RESET sent with SHIFT down, and not in its cool-down |
 
 ### On the emulator

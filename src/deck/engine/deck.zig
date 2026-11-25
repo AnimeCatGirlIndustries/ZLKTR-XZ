@@ -852,8 +852,8 @@ test "ten held turns forwards through the 16-bit wrap: the held place is ten tur
     var wake: u64 = 4 * ms;
     for (0..16_200) |_| {
         t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, 4, 260);
-        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
     // the hand at rest: the place is where the count is
     for (0..200) |_| {
@@ -865,8 +865,8 @@ test "ten held turns forwards through the 16-bit wrap: the held place is ten tur
     // and back the ten turns
     for (0..16_200) |_| {
         t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, -4, 260);
-        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
     for (0..200) |_| {
         _ = h.block_(&a, &deck, wake);
@@ -892,8 +892,8 @@ test "a held deck moved a tenth of a turn and left at rest comes to its place, t
     // 648 counts, three a millisecond
     for (0..216) |_| {
         t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, 3, periodFor(833));
-        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
     for (0..300) |_| {
         _ = h.block_(&a, &deck, wake);
@@ -920,11 +920,11 @@ test "a resting hand rocking the count within the band: the deck still and silen
     const rock = [_]i32{ 3, 5, -2, 4, -6, -3, 2, 1, -4 };
     for (0..400) |n| {
         t += 3 * ms;
-        h.reply(&deck, t, rock[n % rock.len], null);
-        while (wake <= t) : (wake += block_ns) {
+        while (wake < t) : (wake += block_ns) {
             const r = h.block_(&a, &deck, wake);
             try testing.expect(r.made.still);
         }
+        h.reply(&deck, t, rock[n % rock.len], null);
     }
     try testing.expectEqual(at, deck.track.loaded.at);
 }
@@ -944,8 +944,8 @@ test "a let-go on a playing deck returns to the tempo at the lift ramp: from -3 
     var t = wake;
     for (0..40) |_| {
         t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, -11, 96);
-        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
     try testing.expect(deck.track.loaded.step < -2 * unit);
     h.press(&deck, wake, false);
@@ -977,9 +977,9 @@ test "a let-go on a stopped deck goes on following the platter exactly as it coa
     // scratched forwards at twice the record's speed for 30 ms
     for (0..30) |_| {
         t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, 7, periodFor(1944));
         counted += 7;
-        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
     // let go: the jog coasts on, slowing by its friction, and the deck follows it
     h.press(&deck, t, false);
@@ -988,12 +988,12 @@ test "a let-go on a stopped deck goes on following the platter exactly as it coa
     for (coast) |counts| {
         t += 1 * ms;
         // its period what those counts in a millisecond are: 3.6 a millisecond is the record's
-        h.reply(&deck, t, counts, periodFor(@intCast(@as(i32, 278) * counts)));
-        counted += counts;
-        while (wake <= t) : (wake += block_ns) {
+        while (wake < t) : (wake += block_ns) {
             _ = h.block_(&a, &deck, wake);
             try testing.expect(deck.platter == .held);
         }
+        h.reply(&deck, t, counts, periodFor(@intCast(@as(i32, 278) * counts)));
+        counted += counts;
     }
     // still: the hold ends after the release time, Free and stopped
     var blocks: u32 = 0;
@@ -1050,6 +1050,7 @@ const coasts = [_]Coast{
     .{ .what = "a spin at the record's speed stopped dead, then replies with the count standing and the period still in them", .standing_ms = 80, .replies = &repeat(10, .{ .gap_ms = 2, .counts = 7, .thousandths = 1000 }) },
     .{ .what = "a spin at the record's speed stopped dead, then silence until the hold has ended", .silent_ms = 600, .replies = &repeat(10, .{ .gap_ms = 2, .counts = 7, .thousandths = 1000 }) },
     .{ .what = "a flick at 3 slowing, a stall in its middle", .replies = &(repeat(8, .{ .gap_ms = 2, .counts = 22, .thousandths = 3000 }) ++ .{ Coasting{ .gap_ms = 30, .counts = 16, .thousandths = 2200 }, Coasting{ .gap_ms = 2, .counts = 8, .thousandths = 1100 }, Coasting{ .gap_ms = 14, .counts = 3, .thousandths = 300 } }) },
+    .{ .what = "a coast whose replies come in bursts 300 ms apart, each hold over before the next burst", .replies = &(repeat(5, .{ .gap_ms = 1, .counts = 4, .thousandths = 1111 }) ++ .{Coasting{ .gap_ms = 300, .counts = 4, .thousandths = 1111 }} ++ repeat(4, .{ .gap_ms = 1, .counts = 4, .thousandths = 1111 }) ++ .{Coasting{ .gap_ms = 300, .counts = 4, .thousandths = 1111 }} ++ repeat(4, .{ .gap_ms = 1, .counts = 4, .thousandths = 1111 }) ++ .{Coasting{ .gap_ms = 300, .counts = 4, .thousandths = 1111 }} ++ repeat(4, .{ .gap_ms = 1, .counts = 4, .thousandths = 1111 })) },
     .{ .what = "a backspin, a stall before its last reply", .rested = true, .replies = &(repeat(12, .{ .gap_ms = 3, .counts = -21, .thousandths = 1944 }) ++ .{Coasting{ .gap_ms = 20, .counts = -9, .thousandths = 500 }}) },
 };
 
@@ -1069,16 +1070,16 @@ test "a let-go on a stopped deck ends where every count put the track, within on
         // dragged at twice the record's speed for 10 ms
         for (0..10) |_| {
             t += 1 * ms;
+            while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
             h.reply(&deck, t, 7 * way, periodFor(1944));
             counted += 7 * way;
-            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         }
         if (coast.rested) {
             // the hand still on the platter for 300 ms, the count standing: at rest in its band
             for (0..300) |_| {
                 t += 1 * ms;
+                while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
                 h.reply(&deck, t, 0, null);
-                while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
             }
         }
         h.press(&deck, t, false);
@@ -1091,8 +1092,8 @@ test "a let-go on a stopped deck ends where every count put the track, within on
         const last = coast.replies[coast.replies.len - 1];
         for (0..coast.standing_ms) |_| {
             t += 1 * ms;
+            while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
             h.reply(&deck, t, 0, if (last.thousandths == 0) null else periodFor(last.thousandths));
-            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         }
         t += @as(u64, coast.silent_ms) * ms;
         while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
@@ -1100,8 +1101,8 @@ test "a let-go on a stopped deck ends where every count put the track, within on
         var blocks: u32 = 0;
         while (deck.platter != .free) : (blocks += 1) {
             t += 1 * ms;
+            while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
             h.reply(&deck, t, 0, null);
-            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
             if (blocks > 2000) {
                 std.debug.print("{s}: never Free, {any}\n", .{ coast.what, deck.platter });
                 failed = true;
@@ -1116,6 +1117,107 @@ test "a let-go on a stopped deck ends where every count put the track, within on
         }
     }
     try testing.expect(!failed);
+}
+
+/// A platter turned at a steady speed and stopped dead: its replies `cadence_ms` apart.
+const Stop = struct {
+    what: []const u8,
+    thousandths: u32,
+    cadence_ms: u32,
+    /// Held under the hand to the stop; else let go before it, the deck stopped.
+    touched: bool,
+};
+
+const stops = [_]Stop{
+    .{ .what = "the record's speed, replies 1 ms apart, let go", .thousandths = 1000, .cadence_ms = 1, .touched = false },
+    .{ .what = "the record's speed, replies 1 ms apart, under the hand", .thousandths = 1000, .cadence_ms = 1, .touched = true },
+    .{ .what = "a flick at 3, replies 1 ms apart, let go", .thousandths = 3000, .cadence_ms = 1, .touched = false },
+    .{ .what = "a flick at 3, replies 2 ms apart, under the hand", .thousandths = 3000, .cadence_ms = 2, .touched = true },
+    .{ .what = "the record's speed, replies 10 ms apart, let go", .thousandths = 1000, .cadence_ms = 10, .touched = false },
+};
+
+/// The counts a platter stopped dead at `thousandths` may run the deck on: the speed stands
+/// until the next count was due, a cadence on, and a block more, since a block reads the
+/// platter once at its time and slides its step across its 2.9 ms; then it falls by stock's
+/// formula, two counts over the time overdue, from the period's time to the still speed's
+/// 11.1 ms; and a count either way for where between counts the platter stopped and the
+/// deck's own dead band. Stock's 10 ms wait ran the deck 35 counts past at the record's speed.
+fn runOn(thousandths: u32, cadence_ms: u32) f64 {
+    const speed: f64 = @as(f64, @floatFromInt(thousandths)) / 1000;
+    const counts_a_ms = speed * 3.6;
+    const period_ms = 2 / counts_a_ms;
+    const block_ms: f64 = @as(f64, @floatFromInt(block_ns)) / ms;
+    return counts_a_ms * (@as(f64, @floatFromInt(cadence_ms)) + block_ms) + 2 * @log(11.1 / period_ms) + 2;
+}
+
+test "a platter stopped dead runs the deck on no further than its cadence and stock's formula allow, and the deck ends within one count of it" {
+    var failed = false;
+    for (stops) |stop| {
+        var a: Small = undefined;
+        var deck = surfaced(longTrack(&a), .{ .brake_ms = 2000 });
+        deck.track.loaded.at = .{ .frame = 3000 };
+        var h = handAt(&deck, 0);
+        h.press(&deck, 1 * ms, true);
+        const anchor = deck.platter.held.anchor_frame;
+        var t: u64 = 1 * ms;
+        var wake: u64 = 4 * ms;
+        var counted: i64 = 0;
+        // counts a reply at the speed and the cadence, 3.6 a millisecond at the record's, and
+        // the period from their actual rate, as a platter's is
+        const each: i32 = @intCast(@divTrunc(@as(u64, stop.thousandths) * 36 * stop.cadence_ms, 10_000));
+        const actual: u32 = @intCast(@divTrunc(@as(u64, @intCast(each)) * 10_000, 36 * @as(u64, stop.cadence_ms)));
+        var past: i64 = 0;
+        for (0..@divTrunc(60, stop.cadence_ms) + 1) |n| {
+            t += @as(u64, stop.cadence_ms) * ms;
+            while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+            if (n == 3 and !stop.touched) h.press(&deck, t, false);
+            h.reply(&deck, t, each, periodFor(actual));
+            counted += each;
+        }
+        // stopped dead: nothing more comes; blocks for 600 ms
+        const want = anchor + platter.framesOfPlace(counted * tracker.one);
+        for (0..@divTrunc(600 * ms, block_ns)) |_| {
+            _ = h.block_(&a, &deck, wake);
+            wake += block_ns;
+            past = @max(past, @as(i64, @intCast(deck.track.loaded.at.fixed())) - want);
+        }
+        const allowed: i64 = @intFromFloat(runOn(actual, stop.cadence_ms) * @as(f64, @floatFromInt(platter.count_frames)));
+        const at: i64 = @intCast(deck.track.loaded.at.fixed());
+        if (past > allowed) {
+            std.debug.print("{s}: ran {d} frames past the platter, {d} allowed\n", .{ stop.what, past >> 32, allowed >> 32 });
+            failed = true;
+        }
+        if (@abs(at - want) > platter.count_frames or (!stop.touched and deck.platter != .free)) {
+            std.debug.print("{s}: at {d} frames, the counts at {d}, {t}\n", .{ stop.what, at >> 32, want >> 32, deck.platter });
+            failed = true;
+        }
+    }
+    try testing.expect(!failed);
+}
+
+test "a held platter turned steadily, its replies 10 ms apart, is heard steadily: no block's step falls away between them" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.at = .{ .frame = 1000 };
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    var t: u64 = 1 * ms;
+    var wake: u64 = 4 * ms;
+    // twice the record's speed: 72 counts every 10 ms, the period 144
+    for (0..30) |n| {
+        t += 10 * ms;
+        while (wake < t) : (wake += block_ns) {
+            const r = h.block_(&a, &deck, wake);
+            // past the first replies, the platter read at every block at the replies' speed,
+            // never fallen between them; the step that and the correction's 15% of it at most
+            const speed = tracker.speedOf(periodFor(2000));
+            if (n >= 2) {
+                try testing.expectEqual(speed, r.platter_at.speed);
+                try testing.expect(@abs(r.step - speed) * 1_000_000 <= speed * config.deck.jog.correction_share_ppm + unit / 1000);
+            }
+        }
+        h.reply(&deck, t, 72, periodFor(2000));
+    }
 }
 
 test "on a running motor an untouched movement past the hand's speed is held from the reply where it left rest; a slow one-way turn is a nudge" {
@@ -1182,12 +1284,12 @@ test "a flick past 8 is held at 8, the place it cannot reach given up and counte
     var held_at_most = false;
     for (0..40) |_| {
         t += 1 * ms;
-        h.reply(&deck, t, 43, 24);
-        while (wake <= t) : (wake += block_ns) {
+        while (wake < t) : (wake += block_ns) {
             const r = h.block_(&a, &deck, wake);
             given += r.given_up;
             held_at_most = held_at_most or r.step == sinc.resample.greatest;
         }
+        h.reply(&deck, t, 43, 24);
     }
     try testing.expect(held_at_most);
     try testing.expect(given > 0);
@@ -1203,8 +1305,8 @@ test "a nudge from the period's speed: steady from its first believed reply, hel
     // a tenth of the record's speed, one way: a count every 2.8 ms
     for (0..30) |_| {
         t += 2_800_000;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, 1, periodFor(100));
-        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
     try testing.expect(deck.platter == .nudge);
     const bent = deck.track.loaded.step;
@@ -1282,8 +1384,8 @@ test "after a let-go the coasting jog is neither a nudge nor a hold by motion; o
     var t = wake;
     for (0..10) |_| {
         t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, 3, periodFor(800));
-        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
     h.press(&deck, t, false);
     _ = h.block_(&a, &deck, wake);
@@ -1292,8 +1394,8 @@ test "after a let-go the coasting jog is neither a nudge nor a hold by motion; o
     // the jog coasting on: turns ignored
     for (0..5) |_| {
         t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, 2, periodFor(600));
-        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
     try testing.expect(deck.platter == .free);
     // still for a while: a turn counts
@@ -1320,8 +1422,8 @@ fn spinning(a: *Small, deck: *Deck, h: *Hand, lift_ms: u16) u64 {
     var t = wake;
     for (0..20) |_| {
         t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(a, deck, wake);
         h.reply(deck, t, -11, 96);
-        while (wake <= t) : (wake += block_ns) _ = h.block_(a, deck, wake);
     }
     h.press(deck, wake, false);
     // past the release time: the spin confirmed
@@ -1373,22 +1475,22 @@ test "a hand braking a coasting spin at 3 is a hold by motion from where the bra
     var t = wake;
     for (0..20) |_| {
         t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, 11, 96);
-        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
     h.press(&deck, t, false);
     for (0..30) |_| {
         t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, 11, 96);
-        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
     try testing.expect(deck.platter == .spin);
     // a hand catches it: the speed falls to 1 within 10 ms, and the hand moves on at 1
     h.noted = null;
     for (0..10) |n| {
         t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, if (n < 5) 7 else 4, periodFor(if (n < 5) 2000 else 1000));
-        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
     try testing.expect(deck.platter == .held);
     try testing.expectEqual(platter.By.motion, deck.platter.held.by);
@@ -1397,12 +1499,12 @@ test "a hand braking a coasting spin at 3 is a hold by motion from where the bra
     const look = config.deck.jog.look_back_ms * ms;
     for (0..60) |_| {
         t += 1 * ms;
-        h.reply(&deck, t, 4, periodFor(1100));
-        while (wake <= t) : (wake += block_ns) {
+        while (wake < t) : (wake += block_ns) {
             const v = h.jog.at(wake - look).speed;
             const r = h.block_(&a, &deck, wake);
             if (!r.made.held) try testing.expect(@abs(r.step - v) * 1_000_000 <= @abs(v) * config.deck.jog.correction_share_ppm + unit);
         }
+        h.reply(&deck, t, 4, periodFor(1100));
     }
     // the hand still, the hold confirmed by its touch: the correction alone, never past 3%
     // of the record's speed (a hold by motion no touch confirms would end as a let-go)
@@ -1429,8 +1531,8 @@ test "a slow move past the band, under the still speed, is followed exactly: at 
     var wake: u64 = 4 * ms;
     for (0..200) |_| {
         t += 9 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, 1, null);
-        while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
     }
     // with no believed period the deck catches up at the correction's floor, 3% of the
     // record's speed: a while
@@ -1457,14 +1559,14 @@ test "a creep slow one way and quick back, a hundred times, leaves the place whe
         // slow forwards: 30 counts a count every 6 ms
         for (0..30) |_| {
             t += 6 * ms;
+            while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
             h.reply(&deck, t, 1, null);
-            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         }
         // quick back: 30 counts in 3 replies
         for (0..3) |_| {
             t += 1 * ms;
+            while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
             h.reply(&deck, t, -10, periodFor(2500));
-            while (wake <= t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         }
     }
     // with no believed period the deck catches up at the correction's floor, 3% of the
