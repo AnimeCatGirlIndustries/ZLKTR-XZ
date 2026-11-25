@@ -92,6 +92,10 @@ const Running = struct {
 
     fn begin(self: *Running, which: board.Deck) !void {
         self.which = which;
+        // the jog's far end from a known reply, untouched at count 1000, before the deck opens
+        // it: what an earlier binary left there is not this case's
+        jogPlay(jogOf(which), false);
+        far.sleepMs(30);
         self.cache.init(&memory[@backingInt(which)]);
         self.thread.init(which, &self.shared, &self.cache);
         try self.thread.start();

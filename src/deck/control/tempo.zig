@@ -1,8 +1,7 @@
 //! A TEMPO slider's reading as the tempo it asks: parts a million of the track's own speed,
 //! 0 as recorded. The deck owns its tempo, its lock and the slider's catch-up (D51, D53;
 //! spec/controls.md, "Who owns what"): the controls give it only what the slider asks, in
-//! its published surface. CDJ's adjustment of the tempo is gone with no successor while CDJ
-//! is paused (D111).
+//! its published surface.
 //!
 //! Within the hold of the slider's centre the tempo is exactly 0, so the deck's step is
 //! exactly the track's and its block copies frames where it would otherwise filter them.

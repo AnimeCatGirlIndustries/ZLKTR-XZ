@@ -202,6 +202,9 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     var running: bench.Running = undefined;
     try running.beginWith(.{ .decks = &decks });
     defer running.end();
+    // the jog's far end from a known reply, untouched, before the deck opens it
+    jogPlay(.jog_l, false);
+    far.sleepMs(30);
     left.init(.left, &decks[0], running.arena());
     try left.start();
     var deck_going = true;

@@ -327,12 +327,6 @@ pub const control = struct {
     /// value (spec/controls.md, "The overlay"; it replaces N16).
     pub const knob_dead_band = 8;
 
-    /// A choice: how much CDJ mode's jog, turned a whole turn with its top touched, adds to
-    /// its deck's tempo, in parts a million. The deck thread's session's first value
-    /// (2026-11-23), the controller's number since CDJ became a tempo's adjustment; to tune
-    /// by ear.
-    pub const cdj_ppm_a_turn = 50_000;
-
     /// A choice: the controls thread's tick, in milliseconds: how often it looks at the
     /// decks' reports, sends again what a ring had no room for, ends a SHIFT's cool-down,
     /// and tries a link whose node went. Nothing a player does waits on it but the jog's

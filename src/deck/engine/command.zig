@@ -27,8 +27,7 @@ pub const TempoReset = struct {
 /// (spec/deck.md, "The surface"): the latest is the truth, so none is owed again when one is
 /// missed. Written by the controls thread alone.
 pub const Surface = struct {
-    /// SHIFT held: the jog scrubs only while it is, with no cool-down (D120). No jog mode is
-    /// sent while CDJ is paused (D111).
+    /// SHIFT held: the jog scrubs only while it is, with no cool-down (D120).
     shift: bool = false,
     /// The brake's and the start's times, and the lift ramp, the let-go's own ramp back to
     /// the tempo on a playing deck: each a speed of one in that time (D41, D117, D118).

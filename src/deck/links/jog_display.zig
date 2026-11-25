@@ -75,7 +75,7 @@ pub const Track = union(enum) {
 pub const View = struct {
     /// The deck's tempo, its offset from the track's own speed in hundredths of a percent:
     /// the report's tempo in parts a million over 100. The deck's one tempo, which the
-    /// slider or CDJ's turn moves (notes/jog-modes.md), not the slider's reading. The stock
+    /// slider and TEMPO RESET move, not the slider's reading. The stock
     /// program sends it with no track loaded too.
     tempo: i16 = 0,
     track: Track = .empty,

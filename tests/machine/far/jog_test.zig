@@ -45,10 +45,15 @@ const Running = struct {
     counts: engine.report.Counts = .{},
     going: bool = false,
 
-    fn begin(self: *Running, surface: engine.command.Surface) !void {
+    /// The deck's thread started, its jog's far end first given its platter at rest and
+    /// untouched at `count`, the count the case's platter starts at: what an earlier binary or
+    /// case left there is not this case's, and the case's first reply moves nothing.
+    fn begin(self: *Running, surface: engine.command.Surface, count: u16) !void {
         self.cache.init(&memory);
         self.thread.init(.left, &self.shared, &self.cache);
         self.shared.surface.publish(&surface);
+        (jog_far.Platter{ .count = count }).send(.jog_l);
+        far.sleepMs(30);
         try self.thread.start();
         self.going = true;
         try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -103,10 +108,6 @@ fn held(r: *const engine.Report) bool {
     return r.platter == .held and r.touch;
 }
 
-fn spinning(r: *const engine.Report) bool {
-    return r.platter == .spin and !r.touch;
-}
-
 fn untouched(r: *const engine.Report) bool {
     return !r.touch;
 }
@@ -131,10 +132,10 @@ fn framesOf(counts: i64) i64 {
 /// One count of the platter, in frames: what the deck's place may differ by from the counts'.
 const count_frames: u64 = @intCast(framesOf(1) + 1);
 
-test "a platter turned under a hand, through its count's wrap, is held where the counts put the track; a gap changes nothing; let go fast, it spins and comes to rest at the brake" {
+test "a platter turned under a hand, through its count's wrap, is held where the counts put the track; a gap changes nothing; let go on a stopped deck, the turning jog is followed until it is still" {
     var running: Running = .{};
-    // a brake long enough for a let-go's spin to be seen on a machine that stalls
-    try running.begin(.{ .brake_ms = 2000 });
+    // a long brake, which a let-go on a stopped deck does not use: the platter is followed
+    try running.begin(.{ .brake_ms = 2000 }, 0xff00);
     defer running.stop();
 
     // the platter at rest and untouched, its count just short of the wrap: the link's first
@@ -176,29 +177,37 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     try testing.expect(held(&running.report));
     try testing.expect(@abs(running.at() - want) <= count_frames);
 
-    // let go while turning fast: the record carries on, then winds down at the brake. The
-    // platter keeps turning untouched until the deck says so: a let-go is counted after the
-    // release time, and a platter that went quiet would have no speed left by then
+    // let go while turning: on a stopped deck the record is the platter's still, the hand's
+    // spin carried on (D115): the deck follows the turning jog, untouched, place and speed
     platter.touched = false;
-    const let_go_by = os.sys.monotonicNs() + patience_ns;
-    while (true) {
-        platter.turn(20, 1500);
+    var counted: i64 = 1600;
+    // 20 counts every 5 ms: 4 a millisecond, 1.11 of the record's speed, its period so
+    for (0..20) |_| {
+        platter.turn(20, 1111);
+        counted += 20;
         platter.send(.jog_l);
         far.sleepMs(5);
-        running.look();
-        if (spinning(&running.report)) break;
-        if (os.sys.monotonicNs() > let_go_by) {
-            std.debug.print("the platter let go never spun: its report {any}\n", .{running.report});
-            return error.TestUnexpectedResult;
-        }
     }
-    try running.until(atRest, "the platter at rest after its spin");
+    running.look();
+    if (running.report.platter != .held or running.report.touch) {
+        std.debug.print("let go on a stopped deck, the deck did not follow the turning jog: its report {any}\n", .{running.report});
+        return error.TestUnexpectedResult;
+    }
+    // the jog still: Free and stopped, where every count, the let-go's included, put the track
+    platter.rest();
+    platter.send(.jog_l);
+    try running.until(atRest, "the platter at rest after its let-go");
+    const followed = anchor + framesOf(counted);
+    if (@abs(running.at() - followed) > 3 * count_frames) {
+        std.debug.print("at rest after the let-go, the deck at {d}, the counts at {d}: its report {any}\n", .{ running.report.at.frame, followed, running.report });
+        return error.TestUnexpectedResult;
+    }
     try testing.expect(running.counts.jog_replies >= 11);
 }
 
 test "a hold whose jog's link drops and comes back with the hand still on the platter is held again at once, where the deck is" {
     var running: Running = .{};
-    try running.begin(.{});
+    try running.begin(.{}, 2000);
     defer running.stop();
     var platter: jog_far.Platter = .{ .count = 2000 };
     platter.send(.jog_l);
@@ -230,7 +239,7 @@ test "a hold whose jog's link drops and comes back with the hand still on the pl
 
 test "PLAY in the jog's reply moves the transport: pressed, the deck plays; pressed again, it stops" {
     var running: Running = .{};
-    try running.begin(.{});
+    try running.begin(.{}, 1000);
     defer running.stop();
     var platter: jog_far.Platter = .{ .count = 1000 };
     // up first, so that the press is an edge and not a key found down at the first reply
@@ -250,7 +259,7 @@ test "PLAY in the jog's reply moves the transport: pressed, the deck plays; pres
 
 test "the deck reads its jog while the controls thread writes the jog's display to the same node" {
     var running: Running = .{};
-    try running.begin(.{});
+    try running.begin(.{}, 500);
     defer running.stop();
     // the controls thread with the deck's own ring, surface and report, the disk's as stubs
     const Disk = struct {
