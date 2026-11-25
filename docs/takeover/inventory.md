@@ -1,5 +1,13 @@
 # Takeover inventory: xzii to zlktr-xz
 
+> **Frozen: the record of 2026-11-22.** This is what was found in xzii and proposed when the
+> move began; it is not kept current and is not a source for what to build. Where it says
+> "not started", "untouched" or "waits for Colin", that was true on 2026-11-22. Its
+> decisions (section 10) are carried into [decisions.md](decisions.md), which is the record;
+> the tree as built is described by the specs under `docs/components/`, and what stands now
+> by [state.md](state.md). Section 6 (what is not moved) and section 7 (names) remain the
+> reference for a piece still to come from xzii.
+
 Everything found in `../xzii` that the move has to carry, change, or leave behind. Compiled
 2026-11-22 from xzii `main` at `bfd982e7`, by reading; nothing was built or run. Paths are
 relative to `/Volumes/PMD/Projects/xzii` unless they say otherwise.
