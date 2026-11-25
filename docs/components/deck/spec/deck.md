@@ -166,7 +166,10 @@ a block's time: the platter's speed is the jog's own period, measured by its tim
 1.92 µs, and its place is its absolute count.
 
 **The block's time on the platter** is `T`, the turn's wake time less the look-back
-(`config.deck.jog.look_back_ms`, 2 ms; [controls.md](controls.md), "The look-back"). The
+(`config.deck.jog.look_back_ms`, 2 ms; [controls.md](controls.md), "The look-back"), but
+never before a reply that has shown the platter stopped (no period, the count where it
+was): the first block that knows of a stop is made at it, and none slides on at the speed
+before it. The
 tracker gives the platter's place `p(T)`, in counts with a fraction, and its speed `v(T)`,
 as a step.
 
@@ -174,7 +177,7 @@ as a step.
 |---|---|
 | Free | the motor's |
 | Nudge | the motor's, bent by `nudge_ppm_a_turn_a_second` times the platter's turns a second, held to `nudge_most_ppm` (N4). A still motor is not bent |
-| Held | the platter's: `v(T)` and the correction below; the correction alone while the platter rests in its band |
+| Held | the platter's: `v(T)` and the correction below. At rest (still, and a reply has shown it stopped or its count has stood `rest_after_ms`), 0, with no line from the last block's step, and the deck put on the platter's place: the record stops where the platter stopped (D38: "keep its position and not drift"; D115), heard as a still record, at step 0, never as a crawl back to it |
 | Spin | goes a block from the last block's step towards the motor's by at most `unit * 128 / (44,100 * ramp)`: a speed of one in `ramp`, so a spin at `v0` takes `abs(v0 - motor) * ramp` to reach the motor. `ramp` is the lift ramp (D118: its own ramp back to the tempo). `v0` is the platter's speed at the let-go, held to the greatest; it begins at the switch-off ([controls.md](controls.md), "The release time"). At the motor's step it is Free. A ramp of 0 is the motor's at the next block. A spin is a playing deck's alone: on a stopped deck the let-go is the platter followed, as Held, until it is still, then Free and stopped (D115; a spin found on a deck PLAY has stopped becomes that) |
 | Scrub | the motor's; and the playhead jumped, at the block's start, by the counts the platter moved since the last block, at `scrub_turn_frames` a turn (N5), held to the track: a cut, a jump |
 
@@ -211,21 +214,24 @@ The step is the platter's speed and a correction that keeps the deck locked to t
 2. While the platter moves, within one count's frames `c` is 0: a platter at a count's edge
    does not make the deck hunt. Past it `c` is `e`, less one count towards 0, over
    `correction_ms` of frames (50 ms), so that it rises from 0 at the dead band's edge.
-3. With the platter still its place stands and there is nothing to hunt: `c` is the whole
-   `e` over them, so that the deck settles onto its place, a silent crawl at the last (a
-   silent block still moves the deck). An untouched hold ends only with the deck within a
-   frame of it, so that a hold the next counts begin anchors where the last one left the
-   track (the coordinator, 2026-11-25: a let-go ends within one count of the counts, every
-   time; with a dead band a deck stopped anywhere within a count, and episodes split by late
-   replies carried that error into the next). Either is held either way to the greater of `correction_floor` (3% of the
+3. With the platter at rest (still, and a reply has shown it stopped or its count has stood
+   `rest_after_ms`) there is no correction: the deck is put on its place at the block's
+   start and the block is made at step 0, silent, whatever the error was. A deck that ran on
+   past a platter stopped under the hand and crawled back at the floor, 0.75 s from a stop at
+   5.6, drifted (the coordinator, 2026-11-25; D38, D115: a turntable's record stops where the
+   hand stops). An untouched hold ends only with the deck within a frame of its place, so
+   that a hold the next counts begin anchors where the last one left the track. With the
+   platter still but not at rest, a slow deliberate move under the still speed, `c` is the
+   whole `e` over `correction_ms`, with no dead band. Either is held either way to the greater of `correction_floor` (3% of the
    record's speed) and `correction_share` of the platter's speed (15% of `abs(v(T))`).
 4. While the platter moves, the step is `v(T) + c`; while it rests, `c` alone. Either is
    held to the greatest, 8. When it is held, the anchor moves so that `e` is 0 at the
    block's end: the place the deck cannot reach is given up, and counted.
 
-The correction is bounded so that it is never heard as more than a nudge. With the platter
-still it is at most 3% of the record's speed, and a resting hand is silent: the band holds
-its follow point still, and the deck settles on it and stays. With the platter moving it may reach 15% of the platter's speed, which inside a
+The correction is bounded so that it is never heard as more than a nudge while the platter
+moves: under a slow move it is at most 3% of the record's speed. At rest there is none to
+hear: the deck is on its place at step 0, and a resting hand is silent, the band holding
+its follow point still. With the platter moving it may reach 15% of the platter's speed, which inside a
 stroke is heard as the stroke and not as a correction: it lets a hold by motion caught in a
 spin repay the spin's travel past the braking reply (at a spin of 3, 20 ms past it is about
 2,600 frames) while the hand still moves, instead of crawling back under a still hand for

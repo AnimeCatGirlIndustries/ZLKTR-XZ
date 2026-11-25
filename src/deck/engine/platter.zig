@@ -318,8 +318,8 @@ pub fn tick(state: State, jog_: *const Tracker, seen: Seen, t: u64) Moved {
                 const since = @max(was_still, jog_.moved_ns);
                 // and the deck on its place, within a frame: a hold untouched ends where the
                 // platter is, never short of it or past it, so that a hold the next counts begin
-                // anchors where the last one left the track (the correction of a still platter
-                // settles the deck onto its place)
+                // anchors where the last one left the track (at rest the deck's block puts it on
+                // its place: deck.zig, `render`)
                 const place = std.math.clamp(held.anchor_frame + framesOfPlace(held.follow - held.anchor_count), 0, @as(i64, seen.frames) << 32);
                 if (seen.wake_ns -| since >= release and @abs(place - seen.at) <= settled) {
                     const noted: ?Noted = if (held.off_ns == null) .hold_unconfirmed else null;
