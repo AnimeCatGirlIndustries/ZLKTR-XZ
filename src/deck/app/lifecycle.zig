@@ -230,9 +230,14 @@ pub fn run() Exit {
     var controls_started = false;
     var draw_started = false;
     defer {
+        // each step of the stop said, so that a stop that does not end says where it waits
+        log.info("stopping: the decks asked to stop", .{});
         for (decks[0..decks_started]) |*d| d.thread.askToStop();
         if (controls_started) controls.stop();
-        for (decks[0..decks_started]) |*d| d.thread.join();
+        for (decks[0..decks_started], 0..) |*d, i| {
+            d.thread.join();
+            log.info("{s}'s thread has ended", .{deck_thread.name(@fromBackingInt(@intCast(i)))});
+        }
         // after the decks' fade, which it has drawn
         if (draw_started) drawing.stop();
     }

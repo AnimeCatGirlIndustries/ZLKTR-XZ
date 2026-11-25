@@ -149,10 +149,10 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     const anchor = running.at();
     const anchor_place = placeOf(&running.report);
 
-    // turned forwards at twice the record's speed, 1,600 counts in eight replies, through
-    // the count's wrap at 0x10000; then still under the hand
+    // turned forwards, 1,600 counts in eight replies 10 ms apart, 5.6 times the record's speed,
+    // through the count's wrap at 0x10000; then still under the hand
     for (0..8) |_| {
-        platter.turn(200, 2000);
+        platter.turn(200, jog_far.rate(200, 10));
         platter.send(.jog_l);
         far.sleepMs(10);
     }
@@ -184,7 +184,7 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     var counted: i64 = 1600;
     // 20 counts every 5 ms: 4 a millisecond, 1.11 of the record's speed, its period so
     for (0..20) |_| {
-        platter.turn(20, 1111);
+        platter.turn(20, jog_far.rate(20, 5));
         counted += 20;
         platter.send(.jog_l);
         far.sleepMs(5);
@@ -204,9 +204,9 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     try testing.expect(running.counts.jog_replies >= 11);
 }
 
-/// A reply of a coasting platter: `wait_ms` after the last is sent, the count moved by
-/// `counts` at `speed`.
-const Coasting = struct { wait_ms: u64, counts: i32, speed: jog_far.Speed };
+/// A reply of a coasting platter: `wait_ms` after the last, the count moved by `counts` in
+/// that time, its period the rate they came at.
+const Coasting = struct { wait_ms: u64, counts: i32 };
 
 /// A let-go on a stopped deck, and the platter's coast after it as its replies are sent.
 const Coast = struct {
@@ -229,17 +229,16 @@ fn repeat(comptime n: usize, comptime r: Coasting) [n]Coasting {
 /// Coasts slow and quick, either way, their replies late and stalled: the emulator's own
 /// stalls come on top, and none of it may move where a coast ends. The deck starts at the
 /// track's first frame, and the coasts keep it past it: forwards 192 counts, then 212, 24 and
-/// 110, and back 350 last, which leaves 188 behind it.
+/// 110, and back 326 last, which leaves 212 behind it.
 const coasts = [_]Coast{
-    .{ .what = "a light spin from a hand at rest, each reply less than the band", .rested = true, .replies = &repeat(12, .{ .wait_ms = 5, .counts = 16, .speed = 900 }) },
-    .{ .what = "a spin with a stall before its last reply, less than the band", .rested = false, .replies = &(repeat(8, .{ .wait_ms = 5, .counts = 20, .speed = 1111 }) ++ .{Coasting{ .wait_ms = 40, .counts = 12, .speed = 1111 }}) },
+    .{ .what = "a light spin from a hand at rest, each reply less than the band", .rested = true, .replies = &repeat(12, .{ .wait_ms = 5, .counts = 16 }) },
+    .{ .what = "a spin slowing hard before its last reply, 40 ms on and less than the band", .rested = false, .replies = &(repeat(8, .{ .wait_ms = 5, .counts = 20 }) ++ .{Coasting{ .wait_ms = 40, .counts = 12 }}) },
     .{ .what = "a coast from a hand at rest slowing to a tail under the still speed", .rested = true, .replies = &.{
-        .{ .wait_ms = 3, .counts = 10, .speed = 1000 }, .{ .wait_ms = 3, .counts = 6, .speed = 600 },
-        .{ .wait_ms = 5, .counts = 4, .speed = 250 },   .{ .wait_ms = 8, .counts = 2, .speed = 80 },
-        .{ .wait_ms = 12, .counts = 1, .speed = 30 },   .{ .wait_ms = 20, .counts = 1, .speed = 20 },
+        .{ .wait_ms = 3, .counts = 10 }, .{ .wait_ms = 3, .counts = 6 },  .{ .wait_ms = 5, .counts = 4 },
+        .{ .wait_ms = 8, .counts = 2 },  .{ .wait_ms = 12, .counts = 1 }, .{ .wait_ms = 20, .counts = 1 },
     } },
-    .{ .what = "a spin at the record's speed stopped dead, then silence until the hold has ended", .rested = false, .silent_ms = 600, .replies = &repeat(10, .{ .wait_ms = 2, .counts = 7, .speed = 1000 }) },
-    .{ .what = "a backspin at 3, its replies stalled", .rested = false, .replies = &(repeat(5, .{ .wait_ms = 20, .counts = -60, .speed = -3000 }) ++ .{Coasting{ .wait_ms = 15, .counts = -10, .speed = -500 }}) },
+    .{ .what = "a spin at the record's speed stopped dead, then silence until the hold has ended", .rested = false, .silent_ms = 600, .replies = &repeat(10, .{ .wait_ms = 2, .counts = 7 }) },
+    .{ .what = "a backspin at 2, a reply 20 ms late in it", .rested = false, .replies = &(repeat(6, .{ .wait_ms = 3, .counts = -22 }) ++ .{ Coasting{ .wait_ms = 20, .counts = -144 }, Coasting{ .wait_ms = 10, .counts = -10 } }) },
 };
 
 /// Where the deck is, in 2^-32 of a frame.
@@ -269,7 +268,7 @@ test "let go on a stopped deck, at several speeds either way and however its rep
             // a short drag the coast's way
             const way: i32 = if (coast.replies[0].counts < 0) -1 else 1;
             for (0..4) |_| {
-                platter.turn(10 * way, 1400 * way);
+                platter.turn(10 * way, jog_far.rate(10 * way, 5));
                 counted += 10 * way;
                 platter.send(.jog_l);
                 far.sleepMs(5);
@@ -277,10 +276,11 @@ test "let go on a stopped deck, at several speeds either way and however its rep
         }
         platter.touched = false;
         for (coast.replies) |r| {
-            platter.turn(r.counts, r.speed);
+            // the counts of the time since the last reply, at the rate they came
+            far.sleepMs(r.wait_ms);
+            platter.turn(r.counts, jog_far.rate(r.counts, r.wait_ms));
             counted += r.counts;
             platter.send(.jog_l);
-            far.sleepMs(r.wait_ms);
         }
         // nothing more sent: the platter's last count was the last reply
         far.sleepMs(coast.silent_ms);
@@ -389,7 +389,7 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     far.sleepMs(30);
     platter.touched = true;
     for (0..10) |_| {
-        platter.turn(20, 500);
+        platter.turn(20, jog_far.rate(20, 20));
         platter.send(.jog_l);
         far.sleepMs(20);
     }

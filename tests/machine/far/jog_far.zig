@@ -62,6 +62,13 @@ pub const Platter = struct {
     }
 };
 
+/// The speed `counts` in `ms` are: 3.6 counts a millisecond is the record's. A case that
+/// moves a deck gives each reply the period of the rate its counts came at, as a platter's
+/// microcontroller does; a period that disagrees with its counts is a platter that is not.
+pub fn rate(counts: i32, ms: u64) Speed {
+    return @intCast(@divTrunc(@as(i64, counts) * 10_000, 36 * @as(i64, @intCast(ms))));
+}
+
 /// The period of `speed`, held to what the field holds; none at rest.
 pub fn periodAt(speed: Speed) ?u16 {
     if (speed == 0) return null;
@@ -104,4 +111,10 @@ test "a platter turned back counts down, its direction set; through the wrap; at
     try testing.expectEqual(@as(?u16, null), reply.read(&p.bytes()).period);
     // slower than the field can say: held to its longest
     try testing.expectEqual(@as(?u16, 0xfffe), periodAt(1));
+}
+
+test "the rate of counts in a time: 36 in 10 ms is the record's speed, back is negative" {
+    try testing.expectEqual(@as(Speed, 1000), rate(36, 10));
+    try testing.expectEqual(@as(Speed, -2000), rate(-72, 10));
+    try testing.expectEqual(@as(Speed, 5555), rate(200, 10));
 }

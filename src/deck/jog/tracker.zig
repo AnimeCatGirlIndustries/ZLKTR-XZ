@@ -34,11 +34,14 @@ pub fn speedOf(period: u32) Step {
 /// Under this the platter is still (stock's player).
 pub const still: Step = @intCast(@divTrunc(@as(i128, unit) * jog.still_ppm, 1_000_000));
 
-/// What a reply left: its time, the count unwrapped, and the speed it gave.
+/// What a reply left: its time, the count unwrapped, and the speed it gave; and what that
+/// speed falls by after it: its period, and when the next count was due.
 pub const Sample = struct {
     ns: u64,
     count: i64,
     speed: Step,
+    period: ?u16 = null,
+    due: u64 = 0,
 };
 
 /// What a reply changed that the platter's state machine and the deck act on. At a link's
@@ -82,8 +85,13 @@ pub const Tracker = struct {
     believed: bool = false,
     /// The way the count last moved: -1, 0 before it has, or 1.
     way: i2 = 0,
-    /// When the count last moved.
+    /// When the count last moved: the reply that moved it.
     moved_ns: u64 = 0,
+    /// How long before that reply the one before it came: the replies' cadence while the
+    /// platter moves, so that the next count is due this long after the last.
+    cadence_ns: u64 = 0,
+    /// When the latest reply came.
+    reply_ns: u64 = 0,
     /// The touch, PLAY and CUE as the latest reply had them; when the touch last changed.
     touch: bool = false,
     touch_ns: u64 = 0,
@@ -102,7 +110,7 @@ pub const Tracker = struct {
         if (!self.answering) {
             // the first reply: the count as it is, with no movement and no speed; the keys
             // levels; a touch found down a hand already on the record
-            self.* = .{ .answering = true, .count = reply.count, .raw = reply.count, .period = reply.period, .moved_ns = ns, .touch = reply.touch, .touch_ns = ns, .play = reply.play, .cue = reply.cue, .seq = seq +% 1 };
+            self.* = .{ .answering = true, .count = reply.count, .raw = reply.count, .period = reply.period, .moved_ns = ns, .reply_ns = ns, .touch = reply.touch, .touch_ns = ns, .play = reply.play, .cue = reply.cue, .seq = seq +% 1 };
             self.keep(.{ .ns = ns, .count = self.count, .speed = 0 });
             if (reply.touch) edges.touch = true;
             return edges;
@@ -121,8 +129,10 @@ pub const Tracker = struct {
             self.believed = (@abs(moved) >= 2 or way == self.way) and counting_down == reply.down;
             self.way = way;
             self.count += moved;
+            self.cadence_ns = ns -| self.reply_ns;
             self.moved_ns = ns;
         }
+        self.reply_ns = ns;
         self.period = reply.period;
         self.speed = if (self.believed) if (reply.period) |p| if (reply.down) -speedOf(p) else speedOf(p) else 0 else 0;
         if (reply.touch != self.touch) {
@@ -137,7 +147,7 @@ pub const Tracker = struct {
         // what the platter's speed is at this reply: a period still there with the count
         // standing is decayed as stock's, by the time since the count moved, so that a time
         // between two such replies is not the speed the platter had when it last moved
-        self.keep(.{ .ns = ns, .count = self.count, .speed = self.decayed(ns) });
+        self.keep(.{ .ns = ns, .count = self.count, .speed = self.decayed(ns), .period = self.period, .due = self.due() });
         return edges;
     }
 
@@ -174,6 +184,11 @@ pub const Tracker = struct {
             const span: i128 = newer.ns - older.ns;
             const into: i128 = ns - older.ns;
             const place = older.count * one + @as(i64, @intCast(@divTrunc(@as(i128, newer.count - older.count) * one * into, span)));
+            // the older reply's speed fallen still before the newer came: the platter was at
+            // rest in the gap, and its speed there is that fall, not a line to the newer
+            // reply's, which would hear it turning all through it
+            if (stilled(fall(older.speed, older.period, older.due, newer.ns)) == 0)
+                return .{ .place = place, .speed = stilled(fall(older.speed, older.period, older.due, ns)) };
             const speed = older.speed + @as(Step, @intCast(@divTrunc(@as(i128, newer.speed - older.speed) * into, span)));
             return .{ .place = place, .speed = stilled(speed) };
         }
@@ -186,15 +201,18 @@ pub const Tracker = struct {
         return self.len != 0 and ns > self.get(0).ns;
     }
 
-    /// The latest speed at `ns`, decayed as stock's once the count has not moved for
-    /// `decay_after_ms`: `K / max(period, ticks since it last moved)`.
+    /// The latest speed at `ns`: the reply's until the next count is due, one cadence after
+    /// the reply that last moved it (held to `cadence_most_ms`); past that, stock's formula
+    /// from then, `K / max(period, ticks overdue)`: two counts over the time the count is
+    /// overdue, so no faster than a platter whose count has not come can be turning. Replies
+    /// sparse but steady are never overdue; a platter stopped dead is overdue one cadence on.
     fn decayed(self: *const Tracker, ns: u64) Step {
-        const period = self.period orelse return self.speed;
-        if (self.speed == 0 or ns -| self.moved_ns <= jog.decay_after_ms * std.time.ns_per_ms) return self.speed;
-        const ticks: u64 = (ns - self.moved_ns) * 1000 / jog.period_tick_ps;
-        const longest: u32 = @intCast(@min(std.math.maxInt(u32), @max(period, ticks)));
-        const speed = speedOf(longest);
-        return if (self.speed < 0) -speed else speed;
+        return fall(self.speed, self.period, self.due(), ns);
+    }
+
+    /// When the next count is due: one cadence after the reply that last moved the count.
+    fn due(self: *const Tracker) u64 {
+        return self.moved_ns + @min(self.cadence_ns, jog.cadence_most_ms * std.time.ns_per_ms);
     }
 
     fn keep(self: *Tracker, sample: Sample) void {
@@ -210,6 +228,17 @@ pub const Tracker = struct {
         return self.recent[(@as(usize, self.newest) + n - back) % n];
     }
 };
+
+/// `speed` at `ns`, its next count due at `due`: as it is until then; past it stock's
+/// formula from then, `K / max(period, ticks overdue)`.
+fn fall(speed: Step, period: ?u16, due: u64, ns: u64) Step {
+    const p = period orelse return speed;
+    if (speed == 0 or ns <= due) return speed;
+    const ticks: u64 = (ns - due) * 1000 / jog.period_tick_ps;
+    const longest: u32 = @intCast(@min(std.math.maxInt(u32), @max(p, ticks)));
+    const fallen = speedOf(longest);
+    return if (speed < 0) -fallen else fallen;
+}
 
 /// A speed under the still speed is 0.
 fn stilled(speed: Step) Step {
@@ -292,19 +321,41 @@ test "the touch's edges, on and off" {
     try testing.expectEqual(@as(?bool, false), t.feed(r, 1003 * ms, 3).touch);
 }
 
-test "10 ms with no new count begins stock's decay, and under 0.05 the speed is 0" {
+test "the next count is due one cadence after the last: until then the reply's speed; overdue, stock's formula from then, and under 0.05 it is 0" {
     var t = started();
+    // a reply a millisecond after the first: the cadence is 1 ms, the next count due at 1002
     _ = t.feed(turning(1002, 289), 1001 * ms, 1);
-    // within 10 ms of the last count: the reply's speed
-    try testing.expectEqual(speedOf(289), t.at(1010 * ms).speed);
-    // 20 ms on: K / (20 ms of 1.92 us ticks), about 0.028: under 0.05, still
-    try testing.expectEqual(@as(Step, 0), t.at(1021 * ms).speed);
-    // 11 ms on: K / 5,729 ticks, 0.0505: just above still
-    const s = t.at(1012 * ms).speed;
-    try testing.expect(s > 0 and s < @divTrunc(speedOf(289), 10));
+    try testing.expectEqual(speedOf(289), t.at(1001 * ms + ms / 2).speed);
+    try testing.expectEqual(speedOf(289), t.at(1002 * ms).speed);
+    // 1 ms overdue: K / 520 ticks, 0.556
+    try testing.expectEqual(speedOf(520), t.at(1003 * ms).speed);
+    // 11 ms overdue: K / 5,729 ticks, 0.0505, just above still; 20 ms, still
+    try testing.expectEqual(speedOf(5729), t.at(1013 * ms).speed);
+    try testing.expectEqual(@as(Step, 0), t.at(1022 * ms).speed);
 }
 
-test "replies with the count standing and the period still in them (a key or the touch changed) decay as stock's between them too: the reply's speed for 10 ms, then under the still speed" {
+test "replies sparse but steady are never overdue: the speed stands between them" {
+    var t = started();
+    // twice the record's speed, 72 counts every 10 ms
+    var n: u32 = 1;
+    var count: u16 = 1000;
+    while (n <= 5) : (n += 1) {
+        count += 72;
+        _ = t.feed(turning(count, 144), (1000 + 10 * @as(u64, n)) * ms, n);
+    }
+    // 9.9 ms past the newest, the next not yet due
+    try testing.expectEqual(speedOf(144), t.at(1059 * ms + 9 * ms / 10).speed);
+}
+
+test "the wait for the next count is held to 10 ms, after however late a reply" {
+    var t = started();
+    // a reply 40 ms after the one before: due 10 ms after it, not 40
+    _ = t.feed(turning(1002, 289), 1040 * ms, 1);
+    try testing.expectEqual(speedOf(289), t.at(1050 * ms).speed);
+    try testing.expectEqual(speedOf(520), t.at(1051 * ms).speed);
+}
+
+test "replies with the count standing and the period still in them (a key or the touch changed) are overdue as the platter is: between them the speed falls too" {
     var t = started();
     _ = t.feed(turning(1002, 289), 1001 * ms, 1);
     // a reply each millisecond with the count standing, its period still there; read as the
@@ -313,14 +364,24 @@ test "replies with the count standing and the period still in them (a key or the
     while (n <= 40) : (n += 1) {
         _ = t.feed(turning(1002, 289), (1000 + @as(u64, n)) * ms, n);
         const between = t.at((1000 + @as(u64, n)) * ms - ms / 2);
-        // within 10 ms of the count's move, the reply's speed; past it K over the ticks since,
-        // 0.0505 at 11 ms, so the line from the last reply within 10 ms is between the two;
-        // then under the still speed
-        if (n <= 11) try testing.expectEqual(speedOf(289), between.speed);
-        if (n == 12) try testing.expect(between.speed > 0 and between.speed < speedOf(289));
-        if (n >= 13) try testing.expectEqual(@as(Step, 0), between.speed);
+        // due at 1002: the line from the reply's speed there to the next reply's, overdue;
+        // still once the replies either side are more than 11.6 ms overdue
+        if (n == 2) try testing.expectEqual(speedOf(289), between.speed);
+        if (n == 3) try testing.expect(between.speed > speedOf(520) and between.speed < speedOf(289));
+        if (n >= 15) try testing.expectEqual(@as(Step, 0), between.speed);
         try testing.expectEqual(@as(i64, 1002 * one), between.place);
     }
+}
+
+test "across a gap in which the platter came to rest the speed is the older reply's fall, not a line to the newer reply's" {
+    var t = started();
+    _ = t.feed(turning(1004, 289), 1001 * ms, 1);
+    // 300 ms on, the platter turning again
+    _ = t.feed(turning(1008, 289), 1301 * ms, 2);
+    // 2 ms before the newer reply: still, though both replies were at the record's speed
+    try testing.expectEqual(@as(Step, 0), t.at(1299 * ms).speed);
+    // and within the older's cadence after it, its own speed
+    try testing.expectEqual(speedOf(289), t.at(1001 * ms + ms / 2).speed);
 }
 
 test "past the newest reply a platter still is on its count, not past it" {
