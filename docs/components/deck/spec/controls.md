@@ -1,6 +1,6 @@
 # controls: the jog wheel, the platter's state and the controls
 
-**DRAFT for Colin's reading, 2026-11-25.** Nothing here is built. It is the remediation D115
+**Approved by Colin, 2026-11-25 ("ok send this to the other sessions to work on"); being built.** Until the rebuild is merged, the code is the old one this replaces. It is the remediation D115
 and D116 ask for, written before any code. Decisions are cited by id from
 [decisions.md](../../../takeover/decisions.md); a choice that is not his is marked
 "a choice" and listed at the end.

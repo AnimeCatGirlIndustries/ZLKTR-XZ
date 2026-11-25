@@ -9,7 +9,7 @@ and counts (`report.zig`). All of it is pure; [the deck's thread](deck-thread.md
 the state, takes the commands and publishes the report. The block a deck is made into is
 [the engine](engine.md)'s.
 
-The sections marked DRAFT are the deck's half of the jog and controls' remediation (D115,
+The sections marked REBUILD (approved by Colin, 2026-11-25, being built) are the deck's half of the jog and controls' remediation (D115,
 D116), not yet built. The jog tracker, the platter's state machine and the gating table are
 in [controls.md](controls.md); this file gives what the deck holds, what it is sent and
 reads, and how each block's step is made.
@@ -18,7 +18,7 @@ reads, and how each block's step is made.
 
 ### What a deck is sent, and what it reads
 
-**DRAFT for Colin's reading, 2026-11-25.**
+**REBUILD: approved 2026-11-25, being built.**
 
 A deck learns of the world three ways. Its ring carries events from the controls thread;
 a published surface carries the controls' levels; and the deck reads its own jog's link
@@ -50,7 +50,7 @@ The jog's reply, the tracker and the machine are [controls.md](controls.md)'s.
 
 ### A deck's state
 
-**DRAFT for Colin's reading, 2026-11-25.**
+**REBUILD: approved 2026-11-25, being built.**
 
 `deck.Deck`: the deck's tempo, its settings, the platter's state, and a track: `empty`, or
 `loaded` with the set's stems, its length, where the next block starts, its transport
@@ -74,7 +74,7 @@ when it is built. The jog tracker is held beside it in the thread, not in it.
 ### What a deck says
 
 `report.Report`, 72 bytes, made once a turn by `report.of` from the deck as it stands, what its last block was
-and what the thread knows of its device. The DRAFT adds the tempo's lock, the slider's
+and what the thread knows of its device. The REBUILD adds the tempo's lock, the slider's
 catch-up and the platter's state, so its size is measured again (N37); the screen and the
 jog display read the tempo and the lock here, not from the controls.
 
@@ -84,8 +84,8 @@ jog display read the tempo and the lock here, not from the controls.
 | `written` | frames written to the device in this stream, the last block included |
 | `at`, `step` | where the next block starts; the signed step the last was made at, 0 for a deck that is not playing |
 | `of`, `frames` | the load the playhead is of, absent when the deck is empty; the track's length |
-| `tempo` | the deck's tempo; DRAFT: with whether it is locked and whether the slider has caught it |
-| `platter` | DRAFT: the platter's state, by its tag |
+| `tempo` | the deck's tempo; REBUILD: with whether it is locked and whether the slider has caught it |
+| `platter` | REBUILD: the platter's state, by its tag |
 | `transport` | `stopped` or `playing` |
 | `starved` | a bit a stem that missed frames in the last block |
 | `phase` | what the thread is at with its device: `running`, `suspended`, `trying`, `fading`, `done`, `failed` |
@@ -94,7 +94,7 @@ jog display read the tempo and the lock here, not from the controls.
 playing deck, a track's end), blocks that moved the position onto a whole frame, blocks
 whose step was held, blocks and frames that were not resident; and what its thread counts
 of the device and of itself: clipped samples, underruns, suspensions, blocks with no room,
-turns over budget and the longest turn. DRAFT, of the jog: replies read, gaps in their
+turns over budget and the longest turn. REBUILD, of the jog: replies read, gaps in their
 numbers, times the link was not answering, blocks whose time fell past the newest reply
 while the platter moved, holds begun by motion and those no touch confirmed, provisional
 let-gos taken back by a touch within the release time, and place given up past the greatest
@@ -104,7 +104,7 @@ step.
 
 ### An event applied
 
-**DRAFT for Colin's reading, 2026-11-25.**
+**REBUILD: approved 2026-11-25, being built.**
 
 What every input does in every platter state is the gating table of
 [controls.md](controls.md). What the deck itself does with each:
@@ -159,7 +159,7 @@ is `ready`.
 
 ### A block's step
 
-**DRAFT for Colin's reading, 2026-11-25.**
+**REBUILD: approved 2026-11-25, being built.**
 
 Each block's step comes from the platter's state and the jog tracker. No count is divided by
 a block's time: the platter's speed is the jog's own period, measured by its timer to
@@ -236,7 +236,7 @@ step past the greatest (8) is held to it, and the block says so.
 
 ### The deck's thread's turn
 
-**DRAFT for Colin's reading, 2026-11-25.** Step 3 of the turn
+**REBUILD: approved 2026-11-25, being built.** Step 3 of the turn
 ([deck-thread.md](deck-thread.md)) becomes three, each with a bound that is a count:
 
 1. up to `config.deck.jog.records_a_turn` records read from the jog's node, never waiting,
@@ -271,9 +271,9 @@ an arena of 256-frame pages.
 | Checks | |
 |---|---|
 | A tempo as a step | 0 is exactly the track's own; a tenth either way; one part in a million; the limit; anything an `i32` holds is held to it |
-| Commands | a load from the first frame, stopped, keeping the tempo; an unload; PLAY plays, PLAY again pauses with the playhead kept, and plays on from there; PLAY on an empty deck; a tempo changes nothing else; each cut by its kind. DRAFT: PLAY as an edge of the jog's reply, and a key found down after a gap is no press; TEMPO RESET by D51, with SHIFT down and in its cool-down; the slider ignored while locked and until it has caught the tempo |
+| Commands | a load from the first frame, stopped, keeping the tempo; an unload; PLAY plays, PLAY again pauses with the playhead kept, and plays on from there; PLAY on an empty deck; a tempo changes nothing else; each cut by its kind. REBUILD: PLAY as an edge of the jog's reply, and a key found down after a gap is no press; TEMPO RESET by D51, with SHIFT down and in its cool-down; the slider ignored while locked and until it has caught the tempo |
 | Brake and start | with a brake's time PLAY again is no cut: the step falls in a line, a brake's share a block, to nothing in that time, and the deck is then still with its place kept; with a start's time it rises to the tempo's step and holds; with a start time, a tempo moved while playing is the new step at the next block, at both its ends, and one moved during a start is where the start goes |
-| The platter (DRAFT, replaces "The wheel") | replies made in the test, with the field under test named. A steady drag, its replies 1 ms ± 0.5 ms apart with 1 to 4 counts each: the step from block to block moves less than 0.5% (a choice of bound), where counts a block would swing it by tens of percent. Ten held turns forwards through the 16-bit wrap: the place is ten turns of the track (793,800 frames) on, to within one count's frames, and back to the frame it began on. A resting hand rocking the count within the band: the deck still and silent, its place kept. A slow move past the band, under the still speed: followed, behind by at most the band. A creep slow one way and quick back, a hundred times: the place where it began, to within the band. A let-go on a playing deck: the step begins at the platter's and returns to the tempo's at the lift ramp, from −3 in four times the lift. A let-go onto a stopped deck: it winds down at the brake's rate and comes to rest, from 2 in twice as long as from 1. A hand's movement on a playing deck, past the hand's speed or turned round: held from the reply where it left rest, the deck's travel since repaid within the stroke. On a running motor the wind begins at the switch-off, and a switch on again within the release time holds afresh where the deck is. A press in a spin: the step is the platter's at once, with no backward run. A hold by motion caught in a spin at 3: the travel past the braking reply repaid within the stroke, the correction never past 15% of the platter's speed, nor past 3% of the record's once it is still. A load in a spin: the spin ends, the new track still. A flick past 8: held at 8, the place given up and counted. A nudge from the period's speed, steady from the first reply, held to its most, gone when the platter is still. A scrub's jump, held to the track at both ends, a cut, and none when no count moved. The platter on an empty deck: tracked, nothing heard |
+| The platter (REBUILD, replaces "The wheel") | replies made in the test, with the field under test named. A steady drag, its replies 1 ms ± 0.5 ms apart with 1 to 4 counts each: the step from block to block moves less than 0.5% (a choice of bound), where counts a block would swing it by tens of percent. Ten held turns forwards through the 16-bit wrap: the place is ten turns of the track (793,800 frames) on, to within one count's frames, and back to the frame it began on. A resting hand rocking the count within the band: the deck still and silent, its place kept. A slow move past the band, under the still speed: followed, behind by at most the band. A creep slow one way and quick back, a hundred times: the place where it began, to within the band. A let-go on a playing deck: the step begins at the platter's and returns to the tempo's at the lift ramp, from −3 in four times the lift. A let-go onto a stopped deck: it winds down at the brake's rate and comes to rest, from 2 in twice as long as from 1. A hand's movement on a playing deck, past the hand's speed or turned round: held from the reply where it left rest, the deck's travel since repaid within the stroke. On a running motor the wind begins at the switch-off, and a switch on again within the release time holds afresh where the deck is. A press in a spin: the step is the platter's at once, with no backward run. A hold by motion caught in a spin at 3: the travel past the braking reply repaid within the stroke, the correction never past 15% of the platter's speed, nor past 3% of the record's once it is still. A load in a spin: the spin ends, the new track still. A flick past 8: held at 8, the place given up and counted. A nudge from the period's speed, steady from the first reply, held to its most, gone when the platter is still. A scrub's jump, held to the track at both ends, a cut, and none when no count moved. The platter on an empty deck: tracked, nothing heard |
 | A block | an empty and a stopped deck silent by the same call, the stopped deck's place kept; a playing deck at a tempo of 0 gives its track's frames as they are, block after block, from its first frame; paused and played again it goes on from where it was; a tempo moves the playhead by its step; a track's end stops the deck once; PLAY at the end stays at the end; a lane unloaded under a deck is silence, counted |
 | The report | an empty deck's; a playing deck's load, length, playhead and step; a stopped deck's step of 0 with its tempo; the stem that missed; the counts after a run of cuts and blocks |
 
@@ -291,10 +291,10 @@ The tracker's and the state machine's own tests, the emulator's case and the sit
 | One call for a deck that plays and one that does not | one loop in the thread; a stopped deck costs a block's walk and no read |
 | One published value | R26: one copy, read in place; `timing.Report` is a field of it, not a second value |
 | The report is 72 bytes, not the prototype plan's 64 | the tempo, asked for by the screen, and the device's clock do not fit; the loop in force will be added to it |
-| DRAFT: the deck reads its jog, and its PLAY with it | D44, D55; PLAY is byte 4 of the jog's reply, and a node has one reader |
-| DRAFT: events on the ring, levels on a published surface | a level that finds a ring full needs sending again; a published level does not |
-| DRAFT: the speed from the jog's period, the place from its count | a reply's time is known to about 1 ms, 3.6 counts at the record's speed; the period is measured by the jog to 1.92 µs. Stock does the same |
-| DRAFT: the tempo's lock on the deck | D51 puts the lock on the deck's one tempo; TEMPO RESET's event and the slider's level reach the deck, which decides. A touch locks nothing while CDJ is paused (D111) |
+| REBUILD: the deck reads its jog, and its PLAY with it | D44, D55; PLAY is byte 4 of the jog's reply, and a node has one reader |
+| REBUILD: events on the ring, levels on a published surface | a level that finds a ring full needs sending again; a published level does not |
+| REBUILD: the speed from the jog's period, the place from its count | a reply's time is known to about 1 ms, 3.6 counts at the record's speed; the period is measured by the jog to 1.92 µs. Stock does the same |
+| REBUILD: the tempo's lock on the deck | D51 puts the lock on the deck's one tempo; TEMPO RESET's event and the slider's level reach the deck, which decides. A touch locks nothing while CDJ is paused (D111) |
 
 ## Gaps
 
