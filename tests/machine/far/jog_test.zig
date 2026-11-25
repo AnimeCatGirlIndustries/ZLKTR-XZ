@@ -154,9 +154,10 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     try testing.expectEqual(@as(u16, 1344), platter.count);
     platter.rest();
     platter.send(.jog_l);
-    // the heard place follows the count's follow point, dragged a band's width behind a
-    // move past the band (spec/controls.md, "Still, and the band")
-    const want = anchor + framesOf(1600 - jog_config.hold_band);
+    // the held place is the anchor plus every count moved: exact, with no band behind it
+    // after a move; the band holds only a rest's jitter (D38, "keep its position and not
+    // drift"; spec/controls.md, "Still, and the band")
+    const want = anchor + framesOf(1600);
     const limit = os.sys.monotonicNs() + patience_ns;
     while (@abs(running.at() - want) > count_frames or !held(&running.report)) {
         if (os.sys.monotonicNs() > limit) {
