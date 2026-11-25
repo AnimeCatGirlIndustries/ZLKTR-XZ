@@ -60,7 +60,8 @@ pub const Frames = struct {
 
 /// Which of a file's frames page `track_page` of its track needs: for a file at the
 /// arena's rate, the page's own; for another, the frames under the page and the kernel's
-/// reach either side. Cut to the file: a page past its end needs none.
+/// reach either side. Cut to the file: a page past its end needs none. The page's plan,
+/// worked once and handed to `make` with the frames.
 pub fn needs(comptime A: type, track_page: u32, file_rate: u32, file_frames: u32) Frames {
     std.debug.assert(takes(file_rate));
     const page_frames = read.pageFrames(A);
@@ -69,67 +70,69 @@ pub fn needs(comptime A: type, track_page: u32, file_rate: u32, file_frames: u32
         if (first >= file_frames) return .{};
         return .{ .first = @intCast(first), .count = @intCast(@min(page_frames, file_frames - first)) };
     }
-    // every block's frames: from the lowest any block reads to the highest
-    var low: u64 = std.math.maxInt(u64);
-    var high: u64 = 0;
-    var done: u32 = 0;
-    while (done < page_frames) : (done += block) {
-        const span = spanOf(first + done, file_rate, file_frames);
-        if (span.count == 0) continue;
-        low = @min(low, span.first);
-        high = @max(high, @as(u64, span.first) + span.count);
-    }
-    if (high == 0) return .{};
-    return .{ .first = @intCast(low), .count = @intCast(high - low) };
+    // the step is the same for every block and goes forwards, so each block's span starts
+    // and ends no earlier than the one before: the page's frames run from its first
+    // block's first to the end of its last block that reads any
+    const low = spanOf(first, file_rate, file_frames);
+    if (low.count == 0) return .{};
+    var last: u32 = page_frames - block;
+    const high = while (true) : (last -= block) {
+        const span = spanOf(first + last, file_rate, file_frames);
+        if (span.count != 0) break span;
+    };
+    return .{ .first = low.first, .count = high.first + high.count - low.first };
 }
 
-/// What making a page found.
+/// The blocks a page is made in, each by a call of `make`: for a file at the arena's rate
+/// the page is stored as it is, at once; for another, each of the resampler's blocks.
+pub fn blocksOf(comptime A: type, file_rate: u32) u32 {
+    return if (file_rate == rate) 1 else read.pageFrames(A) / block;
+}
+
+/// What making a block of a page found.
 pub const Made = struct {
     /// Samples a conversion made beyond full scale, which were held to it.
     clipped: u32 = 0,
 };
 
-/// Make page `track_page` of a track in `page`, a page's memory, from `source`: the
-/// frames `needs` named for the same page, rate and length, each sample at 24-bit scale.
-/// What the file does not have is silence.
-pub fn make(comptime A: type, page: []u8, source: []const [2]i32, track_page: u32, file_rate: u32, file_frames: u32) Made {
+/// Make block `b` of page `track_page` of a track in `page`, a page's memory, from
+/// `source`: the frames of `named`, what `needs` gave for the same page, rate and length,
+/// each sample at 24-bit scale. What the file does not have is silence. A page is made by
+/// its blocks in any order, each of them once (`blocksOf`).
+pub fn make(comptime A: type, page: []u8, source: []const [2]i32, named: Frames, track_page: u32, b: u32, file_rate: u32, file_frames: u32) Made {
     const page_frames = read.pageFrames(A);
     std.debug.assert(page.len == page_frames * sample.frame_bytes);
-    const named = needs(A, track_page, file_rate, file_frames);
-    std.debug.assert(source.len == named.count);
+    std.debug.assert(source.len == named.count and b < blocksOf(A, file_rate));
     if (file_rate == rate) {
         sample.store(page, source);
         return .{};
     }
-    return converted(page_frames, page, source, named, track_page, file_rate, file_frames);
+    return converted(page_frames, page, source, named, track_page, b, file_rate, file_frames);
 }
 
-/// A page made through the resampler: a block at a time, each from its own exact place.
-fn converted(comptime page_frames: u32, page: []u8, source: []const [2]i32, named: Frames, track_page: u32, file_rate: u32, file_frames: u32) Made {
+/// A block of a page made through the resampler, from its own exact place.
+fn converted(comptime page_frames: u32, page: []u8, source: []const [2]i32, named: Frames, track_page: u32, b: u32, file_rate: u32, file_frames: u32) Made {
     comptime std.debug.assert(page_frames % block == 0);
-    const first = @as(u64, track_page) * page_frames;
+    const done = b * block;
     const step = stepOf(file_rate);
     var made: Made = .{};
-    var done: u32 = 0;
-    while (done < page_frames) : (done += block) {
-        // the block's walk, made once: where each of its frames is read, and which of the
-        // file's frames that takes
-        var places: [block]u64 = undefined;
-        const walked = sinc.resample.walk(&places, placeOf(first + done, file_rate), step, step, null, file_frames);
-        const span = walked.spans.before;
-        // the block's source frames, as the resampler reads them. A block past the file's
-        // end reads none, and its span names no place
-        const from = if (span.count == 0) 0 else span.first - named.first;
-        var floats: [block_source][2]f32 = undefined;
-        for (floats[0..span.count], source[from..][0..span.count]) |*f, s| {
-            f.* = .{ @as(f32, @floatFromInt(s[0])) * sample.scale, @as(f32, @floatFromInt(s[1])) * sample.scale };
-        }
-        var out: [block][2]f32 = undefined;
-        sinc.resample.fill(&out, .{ .before = floats[0..span.count], .after = &.{} }, &places, walked);
-        var stored: [block][2]i32 = undefined;
-        for (&stored, out) |*s, o| s.* = .{ rounded(o[0], &made), rounded(o[1], &made) };
-        sample.put(page, done, &stored);
+    // the block's walk, made once: where each of its frames is read, and which of the
+    // file's frames that takes
+    var places: [block]u64 = undefined;
+    const walked = sinc.resample.walk(&places, placeOf(@as(u64, track_page) * page_frames + done, file_rate), step, step, null, file_frames);
+    const span = walked.spans.before;
+    // the block's source frames, as the resampler reads them. A block past the file's
+    // end reads none, and its span names no place
+    const from = if (span.count == 0) 0 else span.first - named.first;
+    var floats: [block_source][2]f32 = undefined;
+    for (floats[0..span.count], source[from..][0..span.count]) |*f, s| {
+        f.* = .{ @as(f32, @floatFromInt(s[0])) * sample.scale, @as(f32, @floatFromInt(s[1])) * sample.scale };
     }
+    var out: [block][2]f32 = undefined;
+    sinc.resample.fill(&out, .{ .before = floats[0..span.count], .after = &.{} }, &places, walked);
+    var stored: [block][2]i32 = undefined;
+    for (&stored, out) |*s, o| s.* = .{ rounded(o[0], &made), rounded(o[1], &made) };
+    sample.put(page, done, &stored);
     return made;
 }
 
@@ -188,12 +191,41 @@ fn tone(comptime n: usize, hz: f64, file_rate: u32, amplitude: f64) [n][2]i32 {
 }
 
 /// Make page `track_page` of a file's track as the loader does: ask what it needs, hand
-/// exactly that over.
+/// exactly that over, a block at a time.
 fn pageOf(file: []const [2]i32, track_page: u32, file_rate: u32) struct { [small_bytes]u8, Made } {
     const named = needs(Small, track_page, file_rate, @intCast(file.len));
     var page: [small_bytes]u8 = undefined;
-    const made = make(Small, &page, file[named.first..][0..named.count], track_page, file_rate, @intCast(file.len));
+    var made: Made = .{};
+    for (0..blocksOf(Small, file_rate)) |b| {
+        made.clipped += make(Small, &page, file[named.first..][0..named.count], named, track_page, @intCast(b), file_rate, @intCast(file.len)).clipped;
+    }
     return .{ page, made };
+}
+
+/// Which of a file's frames a page needs, found the long way: every block's span, the
+/// lowest first to the highest end. What `needs` gives from its first and last blocks.
+fn needsOfEveryBlock(track_page: u32, file_rate: u32, file_frames: u32) Frames {
+    if (file_rate == rate) return needs(Small, track_page, file_rate, file_frames);
+    var low: u64 = std.math.maxInt(u64);
+    var high: u64 = 0;
+    var done: u32 = 0;
+    while (done < small_frames) : (done += block) {
+        const span = spanOf(@as(u64, track_page) * small_frames + done, file_rate, file_frames);
+        if (span.count == 0) continue;
+        low = @min(low, span.first);
+        high = @max(high, @as(u64, span.first) + span.count);
+    }
+    if (high == 0) return .{};
+    return .{ .first = @intCast(low), .count = @intCast(high - low) };
+}
+
+test "a page's frames found from its first and last blocks are those every block of it reads, at every rate, to past the file's end" {
+    for (config.arena.file_rates) |r| {
+        for ([_]u32{ 1, 2, 255, 256, 300, 4_000, 100_000 }) |file_frames| {
+            var p: u32 = 0;
+            while (p < 20) : (p += 1) try testing.expectEqual(needsOfEveryBlock(p, r, file_frames), needs(Small, p, r, file_frames));
+        }
+    }
 }
 
 test "the arena takes files at the four rates of its configuration and no other" {
@@ -245,7 +277,8 @@ test "storing a file at the arena's rate is the conversion made cheaply: the sam
     const stored, _ = pageOf(&file, 1, 44_100);
     var through: [small_bytes]u8 = undefined;
     // every frame of the file handed over, named as such, so the resampler finds each
-    const made = converted(small_frames, &through, &file, .{ .first = 0, .count = 700 }, 1, 44_100, 700);
+    var made: Made = .{};
+    for (0..small_frames / block) |b| made.clipped += converted(small_frames, &through, &file, .{ .first = 0, .count = 700 }, 1, @intCast(b), 44_100, 700).clipped;
     try testing.expectEqualSlices(u8, &stored, &through);
     try testing.expectEqual(@as(u32, 0), made.clipped);
 }

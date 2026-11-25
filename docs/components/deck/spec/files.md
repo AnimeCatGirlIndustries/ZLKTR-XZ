@@ -314,10 +314,15 @@ The file is read front to back in reads of `config.load.read_bytes`, one in flig
 the window after the bytes it holds. When the next read would not fit, the bytes from the
 next page's first source frame on are moved to the window's start; before the header is
 known nothing is moved. Pages are made in order from the track's start, each as soon as the
-bytes it needs have arrived, as many a turn as `config.load.turn_budget_us` allows, and the
-thread turns again at once while a page could be made (it does not wait on its tick).
+bytes it needs have arrived, and the thread turns again at once while there is work it could
+do (it does not wait on its tick). A turn's work, the pages and a moved window's rows, has
+`config.load.turn_budget_us`, looked at between a page's blocks of 128 frames, between the
+frames a compressed file is decoded in, and between the pages a window's rows are made
+from: a page goes on being made at the next turn and is published when it is whole, so a
+turn runs past its budget by one block, one decoded frame or one page's rows at most.
 
-A page is made in one pass: its source frames (`convert.needs`) had: for a WAV or an AIFF
+A page is made in these steps, from its plan (`convert.needs`), worked once: its source
+frames had, where they then stay until the page is made: for a WAV or an AIFF
 unpacked from the window where they lie (`pcm.Info.bytesOf`, `pcm.unpack`); for a FLAC
 decoded in order from the window into a ring of frames (a page's and one FLAC frame more),
 each format a step of its own (an MP3's samples placed where the last ended, its delay
@@ -338,8 +343,10 @@ the lane `gone`: no read could change that.
 
 The lane's detail rows (`waveform.detail`, below) follow its deck's playhead, which is where
 the deck's report says it is when the report is of this load. When the report moves the
-window, the rows it gains are made at once from the pages of the window already resident
-(`arena.read`), and the rest as their pages are made. A gone track's window still follows its
+window, the rows it gains are made from the pages of the window already resident
+(`arena.read`) in the turns' budget, before the load's pages, a page at a time from where
+the last turn left off; moved again, the window starts over from its own first page. The
+rest are made as their pages are. A gone track's window still follows its
 playhead, made from what is resident. What changed is published once a turn. The pages are
 made in the file's order whatever the playhead.
 
@@ -364,7 +371,9 @@ nothing else, and a file it opened is closed. A file is closed by an op of its o
 What the log says of a load, for reading a drive's speed where the program runs: the file
 taken, with its frames, rate, depth and pages; `ready` with the milliseconds since the
 request and the file's bytes read by then; the whole track resident with the milliseconds,
-the bytes and their rate in kB/s; samples held to full scale, when any were; a read that
+the bytes and their rate in kB/s; with it, where the disk thread's time went (decoding, with
+the longest one frame took; making the pages; the waveforms; moving the window) and its
+longest turn while the track loaded; samples held to full scale, when any were; a read that
 failed, with why and which try.
 
 `src/deck/disk/convert.zig`: which of a file's frames a page needs, and the page made from

@@ -124,6 +124,10 @@ const Lane = struct {
     /// published.
     rows: Rows = .{},
     rows_changed: bool = false,
+    /// The next page of a moved window to make its rows from: the rows the window gained are
+    /// made from what is resident a page at a time, within the turns' budget. Null when
+    /// none is owed. Moved again, the window starts over from its own first page.
+    remake_from: ?u32 = null,
 };
 
 /// The load that holds the region.
@@ -167,6 +171,39 @@ const Load = struct {
     listing: ?files.File = null,
     /// The picture embedded in the file, while it is still looked for.
     find: ?codec.picture.Find = null,
+    /// The page being made, a block at a time across turns: its plan, its frames and its
+    /// page of the arena.
+    making: ?Making = null,
+    /// What the load's work on the disk thread took, for the log.
+    spent: Spent = .{},
+};
+
+/// A page of the load being made: what `convert.needs` gave for it, the frames it named (in
+/// `staging` or `decoded`, untouched until the page is made), its page of the arena, and its
+/// next block to make.
+const Making = struct {
+    page: u32,
+    named: convert.Frames,
+    source: []const [2]i32,
+    ticket: arena_module.Ticket,
+    block: u32 = 0,
+};
+
+/// Time a load's work took on the disk thread, by its part: what the log says of where a
+/// load's time goes, for the measuring program's readings on the unit.
+const Spent = struct {
+    /// Its pages' frames had: unpacked, or decoded; and the longest one frame took to decode,
+    /// the least that cannot be divided.
+    decode_ns: u64 = 0,
+    frame_most_ns: u64 = 0,
+    /// Its pages made of them: stored, or converted.
+    convert_ns: u64 = 0,
+    /// Its pages read back and taken into the overview and the rows.
+    waveform_ns: u64 = 0,
+    /// The window's bytes moved to its start.
+    window_ns: u64 = 0,
+    /// The longest turn of the loader's work while it loaded: what a turn's budget comes to.
+    turn_most_ns: u64 = 0,
 };
 
 arena: *Arena,
@@ -234,11 +271,14 @@ pub fn reading(self: *const Loader, socket: Socket) bool {
     return self.lane[load.lane].source.eql(.{ .drive = socket }) and (!load.read_end or load.flying);
 }
 
-/// Whether a page could be made now: the thread then turns again at once, not on a tick.
+/// Whether there is work to do now: a moved window's rows, a page being made, or one that
+/// could be. The thread then turns again at once, not on a tick.
 pub fn busy(self: *const Loader) bool {
+    for (&self.lane) |*l| if (l.remake_from != null) return true;
     const load = self.active orelse return false;
-    if (load.over or load.info == null or load.stalled) return false;
-    return load.next_page < self.lane[load.lane].pages;
+    if (load.over or load.info == null) return false;
+    if (load.making != null) return true;
+    return !load.stalled and load.next_page < self.lane[load.lane].pages;
 }
 
 /// A request of the controls thread.
@@ -286,6 +326,7 @@ fn unload(self: *Loader, l: u8) void {
     self.overviews[l].publish(&lane.overview.view);
     lane.rows.clear();
     lane.rows_changed = false;
+    lane.remake_from = null;
     self.details[l].publish(&lane.rows.view);
     lane.state = .empty;
     self.say(l, .empty);
@@ -298,6 +339,9 @@ fn endLoad(self: *Loader) void {
     const load = if (self.active) |*a| a else return;
     load.over = true;
     load.find = null;
+    // a page half made is not going to be: its page of the arena is free again
+    if (load.making) |m| _ = self.arena.abandon(m.ticket);
+    load.making = null;
     if (!load.flying) self.finish();
 }
 
@@ -614,6 +658,7 @@ fn parse(self: *Loader, l: u8) void {
     self.overviews[l].publish(&lane.overview.view);
     lane.rows.begin(lane.loaded, frames);
     lane.rows_changed = false;
+    lane.remake_from = null;
     self.details[l].publish(&lane.rows.view);
     lane.state = .filling;
     log.info("lane {d}: {s}: {t}, {d} frames at {d} Hz, {?d} bits: {d} pages", .{ l, lane.path[0..lane.path_len], std.meta.activeTag(info), info.frames(), info.rate(), info.bits(), pages });
@@ -640,13 +685,15 @@ fn refuse(self: *Loader, l: u8, why: core.Refusal) void {
     self.say(l, .{ .refused = .{ .request = asked, .why = why } });
 }
 
-/// Whether a page's source frames could be had: had (in `out`); not until more of the
-/// file arrives; or never, the file's bytes ending before them.
-const Supply = enum { ready, wait, lost };
+/// Whether a page's source frames could be had: had, here; not until more of the file
+/// arrives; not within this turn's budget, to go on with at the next; or never, the file's
+/// bytes ending before them.
+const Supply = union(enum) { ready: []const [2]i32, wait, later, lost };
 
-/// A page's source frames, `needs`, into `out`: unpacked from the window for samples that
-/// lie as they are, decoded in order for a compressed file.
-fn supply(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frames, out: [][2]i32) Supply {
+/// A page's source frames, `needs`: unpacked from the window into `staging` for samples
+/// that lie as they are, decoded in order into `decoded` for a compressed file. They stay
+/// where they are until the next page's are asked for.
+fn supply(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frames, until: u64) Supply {
     switch (header) {
         .pcm => |info| {
             const bytes = info.bytesOf(needs.first, needs.count);
@@ -661,17 +708,20 @@ fn supply(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frame
             // end, every frame, and nothing of the window is read for it
             const have: usize = @intCast(@min(end, load.arrived) -| bytes.offset);
             const held: []const u8 = if (have == 0) &.{} else self.region[@intCast(bytes.offset - load.base)..][0..@min(have, bytes.len)];
+            const out = self.staging[0..needs.count];
             codec.pcm.unpack(info, held, out);
-            return .ready;
+            return .{ .ready = out };
         },
-        .flac, .mp3 => return self.decode(load, header, needs, out),
+        .flac, .mp3 => return self.decode(load, header, needs, until),
     }
 }
 
 /// A compressed file's frames for a page: what is held of frames before them let go, its
-/// frames decoded from the window in order until they reach the page's last, and the page's
-/// copied out. A frame not wholly arrived waits for more of the file.
-fn decode(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frames, out: [][2]i32) Supply {
+/// frames decoded from the window in order until they reach the page's last, a frame at a
+/// time within the turn's budget, and the page's frames where they are held. A frame not
+/// wholly arrived waits for more of the file.
+fn decode(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frames, until: u64) Supply {
+    if (needs.count == 0) return .{ .ready = &.{} };
     // the frames before this page's first are no page's from here
     if (needs.first > load.decoded_from) {
         const drop: usize = @intCast(@min(needs.first - load.decoded_from, load.decoded_count));
@@ -679,19 +729,29 @@ fn decode(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frame
         load.decoded_from += drop;
         load.decoded_count -= drop;
     }
-    while (load.decoded_from + load.decoded_count < @as(u64, needs.first) + needs.count and !load.decoded_end) {
-        switch (self.decodeOne(load, header)) {
-            .more => {},
+    const end = @as(u64, needs.first) + needs.count;
+    while (load.decoded_from + load.decoded_count < end and !load.decoded_end) {
+        const began = os.sys.monotonicNs();
+        const one = self.decodeOne(load, header);
+        const now = os.sys.monotonicNs();
+        load.spent.frame_most_ns = @max(load.spent.frame_most_ns, now - began);
+        switch (one) {
+            .more => if (now >= until and load.decoded_from + load.decoded_count < end) return .later,
             .wait => return .wait,
             .lost => return .lost,
             // the file ends before its header's length: what it does not hold is silence
             .end => load.decoded_end = true,
         }
     }
-    for (out, needs.first..) |*f, frame| {
-        f.* = if (frame >= load.decoded_from and frame < load.decoded_from + load.decoded_count) self.decoded[@intCast(frame - load.decoded_from)] else .{ 0, 0 };
+    // past the frames the file holds, once no more will come: silence, held as the rest are
+    if (load.decoded_from + load.decoded_count < end) {
+        std.debug.assert(load.decoded_end);
+        if (load.decoded_count == 0) load.decoded_from = needs.first;
+        const short_by: usize = @intCast(end - (load.decoded_from + load.decoded_count));
+        @memset(self.decoded[load.decoded_count..][0..short_by], .{ 0, 0 });
+        load.decoded_count += short_by;
     }
-    return .ready;
+    return .{ .ready = self.decoded[@intCast(needs.first - load.decoded_from)..][0..needs.count] };
 }
 
 /// What decoding one frame came to: its samples held, or more of the file wanted, or no more
@@ -783,53 +843,86 @@ fn toSample(x: f32, clipped: *u32) i32 {
 }
 
 /// Pages of the load that holds the region, in order from its next, as many as have their
-/// bytes and the turn's budget allows.
-fn makePages(self: *Loader) void {
+/// bytes and the turn's budget allows. A page is made a block at a time and its frames
+/// decoded a frame at a time, the budget looked at between them: a page goes on being made
+/// at the next turn, and is published when it is whole.
+fn makePages(self: *Loader, until: u64) void {
     const load = if (self.active) |*a| a else return;
     const info = load.info orelse return;
     const l = load.lane;
     const lane = &self.lane[l];
-    const until = os.sys.monotonicNs() + config.load.turn_budget_us * std.time.ns_per_us;
-    while (load.next_page < lane.pages) {
-        const p = load.next_page;
-        const needs = convert.needs(Arena, p, info.rate(), info.frames());
-        const source = self.staging[0..needs.count];
-        switch (self.supply(load, info, needs, source)) {
-            .ready => {},
-            .wait => {
-                load.stalled = true;
-                return;
-            },
-            .lost => return self.lost(l),
+    const blocks = convert.blocksOf(Arena, info.rate());
+    while (true) {
+        if (load.making == null) {
+            if (load.next_page >= lane.pages) return;
+            const p = load.next_page;
+            // the page's plan, worked once
+            const named = convert.needs(Arena, p, info.rate(), info.frames());
+            const began = os.sys.monotonicNs();
+            const supplied = self.supply(load, info, named, until);
+            load.spent.decode_ns += os.sys.monotonicNs() - began;
+            const source = switch (supplied) {
+                .ready => |frames| frames,
+                .wait => {
+                    load.stalled = true;
+                    return;
+                },
+                .later => return,
+                .lost => return self.lost(l),
+            };
+            const ticket = switch (self.arena.take(l, p, .guaranteed)) {
+                .fresh => |ticket| ticket,
+                // being made already, or as many are being made as may be: asked again later
+                .held, .filling, .later, .none, .over_reservation => return,
+            };
+            load.making = .{ .page = p, .named = named, .source = source, .ticket = ticket };
         }
-        const ticket = switch (self.arena.take(l, p, .guaranteed)) {
-            .fresh => |ticket| ticket,
-            // being made already, or as many are being made as may be: asked again later
-            .held, .filling, .later, .none, .over_reservation => return,
+        const making = &load.making.?;
+        const page = self.arena.bytes(making.ticket) orelse {
+            load.making = null;
+            return;
         };
-        const page = self.arena.bytes(ticket) orelse return;
-        const made = convert.make(Arena, page, source, p, info.rate(), info.frames());
-        load.clipped +|= made.clipped;
+        var began = os.sys.monotonicNs();
+        while (making.block < blocks) {
+            load.clipped +|= convert.make(Arena, page, making.source, making.named, making.page, making.block, info.rate(), info.frames()).clipped;
+            making.block += 1;
+            if (making.block == blocks) break;
+            const now = os.sys.monotonicNs();
+            if (now >= until) {
+                load.spent.convert_ns += now - began;
+                return;
+            }
+        }
+        const p = making.page;
+        const ticket = making.ticket;
+        load.making = null;
+        var now = os.sys.monotonicNs();
+        load.spent.convert_ns += now - began;
+        began = now;
         const here = @min(page_frames, lane.frames - p * page_frames);
         arena_module.sample.load(self.pcm[0..here], page, 0);
         // the page first: whoever reads the overview or the rows finished finds its frames
         _ = self.arena.publish(ticket);
         if (lane.overview.page(p, self.pcm[0..here])) self.overviews[l].publish(&lane.overview.view);
         if (lane.rows.page(p, self.pcm[0..here])) lane.rows_changed = true;
+        now = os.sys.monotonicNs();
+        load.spent.waveform_ns += now - began;
         load.next_page += 1;
         if (lane.state == .filling and load.next_page >= @min(lane.pages, config.load.ready_pages)) {
             lane.state = .ready;
             self.say(l, .{ .ready = self.track(lane) });
             self.showArt(l);
-            log.info("lane {d}: ready {d} ms after it was asked, {d} of the file's bytes read", .{ l, (os.sys.monotonicNs() - lane.asked_ns) / std.time.ns_per_ms, load.arrived });
+            log.info("lane {d}: ready {d} ms after it was asked, {d} of the file's bytes read", .{ l, (now - lane.asked_ns) / std.time.ns_per_ms, load.arrived });
         }
         if (load.next_page == lane.pages) {
-            const ms = @max((os.sys.monotonicNs() - lane.asked_ns) / std.time.ns_per_ms, 1);
+            const ms = @max((now - lane.asked_ns) / std.time.ns_per_ms, 1);
             log.info("lane {d}: the whole track resident {d} ms after it was asked: {d} bytes read, {d} kB/s", .{ l, ms, load.arrived, load.arrived / ms });
+            const spent = load.spent;
+            log.info("lane {d}: on the disk thread: decoding {d} ms (its longest frame {d} us), making the pages {d} ms, the waveforms {d} ms, moving the window {d} ms; its longest turn {d} us", .{ l, spent.decode_ns / std.time.ns_per_ms, spent.frame_most_ns / std.time.ns_per_us, spent.convert_ns / std.time.ns_per_ms, spent.waveform_ns / std.time.ns_per_ms, spent.window_ns / std.time.ns_per_ms, spent.turn_most_ns / std.time.ns_per_us });
             if (load.clipped != 0) log.info("lane {d}: {d} samples held to full scale", .{ l, load.clipped });
             return self.endLoad();
         }
-        if (os.sys.monotonicNs() >= until) return;
+        if (now >= until) return;
     }
 }
 
@@ -848,7 +941,8 @@ fn lost(self: *Loader, l: u8) void {
 }
 
 /// Where each deck's playhead is, from what the decks publish: a lane's detail rows are
-/// those around it, and the arena keeps what is nearest it.
+/// those around it, and the arena keeps what is nearest it. A window that moves owes the
+/// rows it gained, made in the turns' budget (`remakeRows`).
 pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engine.Report)) void {
     for (std.enums.values(board.Deck)) |deck| {
         const published = reports[@backingInt(deck)] orelse continue;
@@ -862,7 +956,9 @@ pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engi
         const of = report.of orelse continue;
         if (@as(u32, @bitCast(of)) != @as(u32, @bitCast(lane.loaded))) continue;
         if (lane.rows.follow(report.at.frame / detail.row_frames)) {
-            self.remake(l);
+            // what the window it left still owed is no row of this one's
+            const window_first = lane.rows.view.first * detail.row_frames;
+            lane.remake_from = if (window_first < lane.frames) window_first / page_frames else null;
             lane.rows_changed = true;
         }
         const page = @min(report.at.frame / page_frames, lane.pages - 1);
@@ -872,14 +968,11 @@ pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engi
     }
 }
 
-/// What the loader does next: rows published, files let go of, the next load begun, the
-/// one in hand asked of its drive and its pages made.
+/// What the loader does next: files let go of, the next load begun, the rows moved windows
+/// owe, the load in hand asked of its drive and its pages made, the rows made published.
+/// The rows and the pages share one budget, `config.load.turn_budget_us`, looked at between
+/// a page's blocks, its decoded frames and the rows' pages.
 pub fn turn(self: *Loader) !void {
-    // rows made since the last turn, published once
-    for (&self.lane, 0..) |*lane, l| if (lane.rows_changed) {
-        lane.rows_changed = false;
-        self.details[l].publish(&lane.rows.view);
-    };
     // files to let go of
     for (&self.closes) |*pending| {
         const file = pending.* orelse continue;
@@ -889,6 +982,22 @@ pub fn turn(self: *Loader) !void {
         }
     }
     if (self.active == null) self.begin();
+    const began = os.sys.monotonicNs();
+    const until = began + config.load.turn_budget_us * std.time.ns_per_us;
+    // a moved window's rows first: they are on the screen now, where a hand moved the
+    // playhead; the load's pages are behind what plays
+    self.remakeRows(until);
+    try self.advance(until);
+    // rows made this turn, published once
+    for (&self.lane, 0..) |*lane, l| if (lane.rows_changed) {
+        lane.rows_changed = false;
+        self.details[l].publish(&lane.rows.view);
+    };
+    if (self.active) |*load| load.spent.turn_most_ns = @max(load.spent.turn_most_ns, os.sys.monotonicNs() - began);
+}
+
+/// The load that holds the region moved on: asked of its drive, and its pages made.
+fn advance(self: *Loader, until: u64) !void {
     const load = if (self.active) |*a| a else return;
     // let go of, and waiting for its op's result: nothing more is asked of it
     if (load.over) return;
@@ -927,7 +1036,7 @@ pub fn turn(self: *Loader) !void {
                     if (want != 0) try self.ask(l, .read, .{ .read = .{ .file = file, .offset = load.arrived, .into = self.region[at..][0..want] } });
                 }
             };
-            self.makePages();
+            self.makePages(until);
         },
         .empty, .waiting, .gone => {},
     }
@@ -947,10 +1056,12 @@ fn room(self: *Loader, load: *Load) usize {
         .flac, .mp3 => @min(load.arrived, load.cursor),
     };
     if (keep_from > load.base) {
+        const began = os.sys.monotonicNs();
         const from: usize = @intCast(keep_from - load.base);
         const to: usize = @intCast(load.arrived - load.base);
         std.mem.copyForwards(u8, self.region[0 .. to - from], self.region[from..to]);
         load.base = keep_from;
+        load.spent.window_ns += os.sys.monotonicNs() - began;
     }
     return self.region.len - @as(usize, @intCast(load.arrived - load.base));
 }
@@ -989,19 +1100,24 @@ fn ask(self: *Loader, l: u8, what: io.Who.What, asked: files.Op) !void {
     }
 }
 
-/// The window of a lane's rows has moved: its rows not made are made from the pages of
-/// the window that are resident. One that is not is made when it is.
-fn remake(self: *Loader, l: u8) void {
-    const lane = &self.lane[l];
-    const window_first = lane.rows.view.first * detail.row_frames;
-    if (window_first >= lane.frames) return;
-    const window_end = @min(@as(u64, lane.rows.view.first + config.waveform.detail_rows) * detail.row_frames, lane.frames);
-    var p = window_first / page_frames;
-    while (@as(u64, p) * page_frames < window_end) : (p += 1) {
-        if (!lane.rows.wants(p)) continue;
-        const n = @min(page_frames, lane.frames - p * page_frames);
-        if (arena_module.read.run(Arena, self.arena, lane.loaded, p * page_frames, self.pcm[0..n]) != 0) continue;
-        _ = lane.rows.page(p, self.pcm[0..n]);
+/// The rows moved windows owe, made from the pages of each window that are resident, a page
+/// at a time from where the last turn left off, until the budget is spent. A page that is
+/// not resident gives its rows when it is made.
+fn remakeRows(self: *Loader, until: u64) void {
+    for (&self.lane) |*lane| {
+        var p = lane.remake_from orelse continue;
+        const window_end = @min(@as(u64, lane.rows.view.first + config.waveform.detail_rows) * detail.row_frames, lane.frames);
+        while (@as(u64, p) * page_frames < window_end) : (p += 1) {
+            if (!lane.rows.wants(p)) continue;
+            const n = @min(page_frames, lane.frames - p * page_frames);
+            if (arena_module.read.run(Arena, self.arena, lane.loaded, p * page_frames, self.pcm[0..n]) != 0) continue;
+            if (lane.rows.page(p, self.pcm[0..n])) lane.rows_changed = true;
+            if (os.sys.monotonicNs() >= until) {
+                lane.remake_from = p + 1;
+                return;
+            }
+        }
+        lane.remake_from = null;
     }
 }
 

@@ -518,9 +518,11 @@ pub const load = struct {
     /// 2026-11-23: docs/components/deck/notes/files-plan.md, The numbers).
     pub const read_bytes = 256 * 1024;
 
-    /// A choice: how long a turn of the disk thread may spend making pages before it looks
-    /// at its ring again: a 96,000 Hz page took about 10 ms on the unit, so a turn makes
-    /// one or a few, and a request, a helper's answer or an op's result waits no longer.
+    /// A choice: how long a turn of the disk thread may spend making pages and the rows a
+    /// moved window gained before it looks at its ring again. It is looked at between a
+    /// page's blocks of 128 frames, its decoded frames and the rows' pages, so a turn runs
+    /// past it by one of those at most: a 96,000 Hz page took about 10 ms on the unit, a
+    /// thirty-second of that a block.
     pub const turn_budget_us = 5_000;
 
     /// A choice: how many files of a drive's root are tried, in the order of their names,
