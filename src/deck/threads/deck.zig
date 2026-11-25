@@ -127,6 +127,10 @@ pub fn Of(comptime A: type) type {
             var clock: timing.Report = .{};
             const stream = config.audio.streams[@backingInt(self.which)];
             const silence: words.Block = .silent(stream);
+            // TRIAL, never for main: a four-channel deck sounds only with the trial's file there
+            // at its start; otherwise every slot it writes is silent
+            const trial_silent = stream.channels == 4 and os.sys.failed(linux.faccessat(linux.AT.FDCWD, config.audio.trial_sound_file, linux.F_OK, 0));
+            if (stream.channels == 4) log.info("{s}: TRIAL: four slots, {s}", .{ name(self.which), if (trial_silent) "all silent (no " ++ config.audio.trial_sound_file ++ ")" else "the track on 1 and 2, the probe on 3 and 4" });
             const retry: linux.kernel_timespec = .{ .sec = 0, .nsec = config.audio.retry_ms * std.time.ns_per_ms };
             while (true) {
                 // 1: the one wait; a state that waits on nothing is the thread's end, already said
@@ -165,7 +169,7 @@ pub fn Of(comptime A: type) type {
                         counts.clipped +%= words.make(stream, &as_words, &made, level.from, level.to);
                         // TRIAL, never for main: the probe tone on a four-channel stream's slots 3 and 4
                         words.probe(stream, &as_words, out.written);
-                        const wrote = write(out, &as_words, &counts);
+                        const wrote = write(out, if (trial_silent) &silence else &as_words, &counts);
                         // the deck moves only by a block the device took
                         if (wrote == .done) {
                             deck = rendered.deck;

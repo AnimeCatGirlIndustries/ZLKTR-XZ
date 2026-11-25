@@ -362,6 +362,15 @@ pub const audio = struct {
         .{ .format = .s24_le, .channels = 2 },
     };
 
+    /// TRIAL, never for main: while this file is not there, a four-channel deck writes all
+    /// four slots silent, its track and its probe made and dropped; with it there at the
+    /// deck's start, the track and the probe go out. Outputs down and silence first on the
+    /// trial's trees (the linux session, 2026-11-24: the DSP may read T2's slots as mixed
+    /// 24-bit words and T3's shifted a bit, likely loud): the first run on each tree shows
+    /// only whether the stream keeps 44,100 frames a second, and the sound waits for the
+    /// file, made by hand (`touch`), and the program started again; T3's with Colin's yes.
+    pub const trial_sound_file = "/run/deck-trial.sound";
+
     /// A deck's stream on the card.
     pub const Stream = struct {
         format: Format,
