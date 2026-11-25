@@ -149,10 +149,12 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     const anchor = running.at();
     const anchor_place = placeOf(&running.report);
 
-    // turned forwards, 1,600 counts in eight replies 10 ms apart, 5.6 times the record's speed,
-    // through the count's wrap at 0x10000; then still under the hand
-    for (0..8) |_| {
-        platter.turn(200, jog_far.rate(200, 10));
+    // turned forwards, 1,600 counts in replies 10 ms apart: seven at 5.6 times the record's
+    // speed, then the hand slowing to a stop, through the count's wrap at 0x10000; then still
+    // under the hand. A stop from 5.6 would run the deck on one cadence of the far end's
+    // replies, 10 ms, and back at the correction's floor for over a second
+    for ([_]i32{ 200, 200, 200, 200, 200, 200, 200, 120, 60, 20 }) |counts| {
+        platter.turn(counts, jog_far.rate(counts, 10));
         platter.send(.jog_l);
         far.sleepMs(10);
     }
@@ -174,7 +176,7 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     }
 
     // a gap in the replies, the hand still on it: the place stands
-    jog_far.gap(300);
+    jog_far.gap(100);
     try testing.expect(held(&running.report));
     try testing.expect(@abs(running.at() - want) <= count_frames);
 
