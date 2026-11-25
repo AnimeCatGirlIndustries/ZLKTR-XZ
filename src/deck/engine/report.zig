@@ -157,6 +157,15 @@ pub const Counts = struct {
     /// Turns made, and their time all told in microseconds: with the count, a turn's mean.
     turns: u32 = 0,
     turn_us_total: u64 = 0,
+    /// The jog's replies read by the deck's thread from its own link, a running count: the
+    /// screen's INFO shows their rate, the difference between two looks.
+    jog_replies: u32 = 0,
+    /// Replies the jog's link missed between two read: gaps in their numbers.
+    jog_gaps: u32 = 0,
+    /// Times the jog's link was found not answering, its node gone or unreadable.
+    jog_lost: u32 = 0,
+    /// Times the deck's thread opened its jog's node: at its start, and again after it went.
+    jog_opens: u32 = 0,
 
     /// A cut a command made.
     pub fn cut(self: *Counts, made: deck.Cut) void {

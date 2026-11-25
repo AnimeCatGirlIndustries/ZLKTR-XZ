@@ -841,10 +841,10 @@ test "SHIFT and the wheel scrub: the position jumps by the counts at many frames
     var deck = loadedDeck(&a);
     deck.track.loaded.at = .{ .frame = 1000 };
     deck = next(deck, .{ .jog = .{ .count = 500, .as = .scrub } }).deck;
-    // seven counts: a thousandth of a turn's 30 s, 1,323 frames
+    // seven counts of a turn's 6,480 and its 30 s: 1,429 frames
     const on = next(deck, .{ .jog = .{ .count = 507, .as = .scrub } });
     try testing.expectEqual(@as(?Cut, .jump), on.cut);
-    try testing.expectEqual(Position{ .frame = 2323 }, on.deck.track.loaded.at);
+    try testing.expectEqual(@as(u32, 2429), on.deck.track.loaded.at.frame);
     // back past the track's first frame: held there
     const back = next(on.deck, .{ .jog = .{ .count = 400, .as = .scrub } });
     try testing.expectEqual(Position{ .frame = 0 }, back.deck.track.loaded.at);
