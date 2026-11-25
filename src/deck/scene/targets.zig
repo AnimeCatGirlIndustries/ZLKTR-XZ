@@ -29,7 +29,7 @@ pub const Box = struct {
 };
 
 /// The parts of a panel. BRAKE and START side by side, and under them LIFT, which the knob
-/// sets (LIFT with the jog's top held, D117) and a touch does nothing to; beside LIFT the
+/// sets (LIFT with JOG MODE held, D122) and a touch does nothing to; beside LIFT the
 /// lock; the time presets two by two, BEAT in the bank's fourth place; the beat fractions two
 /// by two. The lift's row is the screen's choice of where it goes (D117 says only that the
 /// panel shows it), made because a third value does not fit beside BRAKE and START.

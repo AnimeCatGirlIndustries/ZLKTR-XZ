@@ -6,7 +6,7 @@ and D116 ask for, written before any code. Decisions are cited by id from
 "a choice" and listed at the end.
 
 CDJ mode is paused until Colin takes it up (D111). The old CDJ code is removed (D116); until
-then the deck has one jog mode, VINYL, and JOG MODE does nothing.
+then the deck has one jog mode, VINYL. JOG MODE's only use is as the button held for the knob to set the lift (D122).
 
 ## Purpose
 
@@ -382,7 +382,7 @@ nothing stopped, reached over the start or brake time.
 | The platter still | marks the coast over | Free | the follow point rests: silent, the place kept | ignored | creep absorbed |
 | SHIFT held, and a turn | Scrub | Scrub | Scrub | Scrub; the spin ends | jumps the playhead |
 | SHIFT let go | | | | | Held if touched, else Free (D120: no cool-down for the jog) |
-| JOG MODE | nothing, in every state: CDJ is paused (D111) | | | | |
+| JOG MODE | nothing to the platter, in every state; held, the brake knob sets the lift (D122) | | | | |
 | TEMPO RESET | D51, in every state | | | | |
 | TEMPO slider | locked: ignored. Else it writes the tempo once it has caught it (D50, D53), in every state | | | | |
 | VINYL SPEED ADJUST | never the deck's: the controls' (below). The times it sets reach the deck as settings | | | | |
@@ -411,7 +411,7 @@ and a drive's settings.
 | Piece | States | Rule |
 |---|---|---|
 | SHIFT, a deck | up; down; cooling until a time | down while held; let go, it cools for 0.5 s, then is up. The cool-down is for SHIFT with the brake knob alone, never the jog (D38, D120): the deck is published only whether SHIFT is held, and scrubs only while it is |
-| JOG MODE, a deck | none while CDJ is paused | its press is read and does nothing (D111) |
+| JOG MODE, a deck | up; down; cooling until a time | held, the brake knob sets the lift (D122); let go, it cools for 0.5 s as SHIFT does (D120). No mode: CDJ is paused (D111) |
 
 ### The brake, start and lift settings, and the knob
 
@@ -435,14 +435,19 @@ proportionally longer to get there, never a fixed time for the whole way.
 
 How the knob sets them:
 
-- VINYL SPEED ADJUST sets the brake; with SHIFT held or cooling, the start (D38, D120);
-  **with the jog's top held, the lift ramp** (D117: "a combo of holding scratch + the
-  knob"). The deck publishes its touch in its report, and the controls read it there; the
-  hold the hand makes goes on as any hold (the gating table), so setting the lift is done
-  with the record under the hand, as on a turntable: on a playing deck that deck is held
-  silent while it is set.
+- **The brake knob (VINYL SPEED ADJUST) sets:**
+
+  | Held | The knob sets |
+  |---|---|
+  | nothing | the brake |
+  | SHIFT | the start (D38) |
+  | JOG MODE, the button printed "VINYL" | the lift ramp (D122) |
+
+  Letting go of SHIFT or JOG MODE keeps the knob on what it set for the 0.5 s cool-down
+  (D38, D120); the cool-down is the knob's alone, never the jog's. The jog and its top
+  have nothing to do with the knob.
 - The knob is absolute, so after anything changes what it sets under it (the program's
-  start, SHIFT over and back, the top held and let go, a preset, a drive's file) it is not
+  start, SHIFT or JOG MODE held and let go, a preset, a drive's file) it is not
   caught: it sets nothing until its reading reaches or passes the value, then follows it
   (D54, D63; at the start, N1). While not caught the screen blinks its place (D63, in time
   with the panel, D64).
@@ -558,7 +563,7 @@ Every reply is made in the test with the field under test named; no captured byt
 | The tracker | a period of 289 ticks with byte 6 clear is the record's speed forwards, and with it set backwards; 0 and ffff are no speed; ten turns forwards through the 16-bit wrap are 64,800 counts more; 10 ms with no reply begins stock's decay, and under 0.05 the speed is 0; the first reply has no movement and no speed; a gap in `seq` takes the nearer way; a link not answering zeroes the speed; a period after a turn-round is not believed until two counts go the same way; a time between two replies is answered in a line; past the newest, held within one count |
 | The platter's state machine | every cell of the gating table; a let-go on a playing deck returns to the tempo at the lift ramp, from −3 in four times the lift; onto a stopped deck it winds down at the brake's rate and stops, from 2 in twice the brake time; a press during a spin takes the platter's speed at once, with no step in what is heard; a deck whose motor is at rest, turned before its switch, is held from the first counts, its anchor exact; on a running motor, an untouched movement past the hand's speed, or one that turns round, is held from the reply where it left rest, and the deck's travel since is repaid within the stroke; a slow one-way rim turn is a nudge, and becomes that hold when it passes the hand's speed or turns round; a deck braking after PLAY is as a running motor; a hold by motion with no touch ends as a let-go when the platter goes still; on a running motor a switch-off begins the let-go at once, and a switch on again within the release time is a fresh hold anchored where the deck is, nothing repaid; on a motor at rest a switch off for less than the release time does not let go; after a let-go or a scrub, a jog still coasting is neither a nudge nor a hold by motion, and an untouched turn counts again once the platter has been still; a turn with SHIFT held scrubs, and a turn just after SHIFT is let go does not; JOG MODE changes nothing; a touch never locks the tempo; a load during a spin ends it, the new track still; a flick past 8 is held at 8, the place given up and counted, and let go at 8; a load, PLAY and a pause during a hold |
 | The deck's step | below, in [deck.md](deck.md): no warble on a steady drag with replies 1 ms ± 0.5 ms apart, 1 to 4 counts each; ten held turns are ten turns of the track to within a count; a resting hand that rocks the count within the band leaves the deck still and silent; a slow deliberate move under the still speed, past the band, is followed to within the band; a creep slow one way and quick the other, a hundred times, leaves the place where it began, to within the band |
-| The controls | SHIFT's cool-down for the knob; the knob's catch-up after the start, SHIFT, the top held and let go, an unlock and a preset; its dead band; the overlay's show and hide; the lift ramp set by the knob with the jog's top held, and shown on the brake settings panel; a drive's settings; TEMPO RESET sent with SHIFT down, and not in its cool-down |
+| The controls | SHIFT's cool-down for the knob; the knob's catch-up after the start, SHIFT or JOG MODE held and let go, an unlock and a preset; its dead band; the overlay's show and hide; the lift ramp set by the knob with JOG MODE held, and shown on the brake settings panel; a drive's settings; TEMPO RESET sent with SHIFT down, and not in its cool-down |
 
 ### On the emulator
 
@@ -623,6 +628,6 @@ wait with CDJ (D111).
 ## Decisions this rests on
 
 D24, D26, D38, D39, D40, D41, D44, D45, D50 (the slider inactive while locked), D51, D53,
-D54, D55, D56, D61, D62, D63, D64, D65, D70, D111, D112, D115, D116, D117, D118, D119, D120.
+D54, D55, D56, D61, D62, D63, D64, D65, D70, D111, D112, D115, D116, D117, D118, D119, D120, D122.
 C3 (who turns the wheel into a speed) is open until Colin's review (D111); this spec puts all
 of it on the deck, as D45 and D55 do.

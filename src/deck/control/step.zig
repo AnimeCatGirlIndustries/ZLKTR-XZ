@@ -65,9 +65,9 @@ pub const Input = union(enum) {
     lane: struct { deck: board.Deck, said: disk.lane.Said },
     /// The decks as the thread found them on its tick: whether every deck's stream is
     /// running and its last block was silent (its report's phase `running` and its step 0);
-    /// each deck's jog top touched, as its report says; and how long it is since the
-    /// kernel's start (the monotonic clock, the one a reply's time is on).
-    decks: struct { ready: bool, touched: [board.decks]bool, since_start_ms: u64 },
+    /// and how long it is since the kernel's start (the monotonic clock, the one a reply's
+    /// time is on).
+    decks: struct { ready: bool, since_start_ms: u64 },
     /// The touch screen: a finger at a pixel of the panel, or lifted, and when it was read
     /// (the monotonic clock).
     touch: struct { at: ?touch.Point, t_ns: u64 },
@@ -137,12 +137,18 @@ pub fn step(state: *State, input: Input) Effects {
                 .shift => |deck| {
                     const d = &state.surface[@backingInt(deck)];
                     const was = d.down();
-                    d.shift = d.shiftTo(change.value != 0, now_ms);
+                    d.shift = d.shift.next(change.value != 0, now_ms);
                     d.settings.follow(d.knob(now_ms));
                     if (d.down() != was) effects.add(.{ .surface = deck });
                 },
-                // JOG MODE: read, and nothing while CDJ is paused (D111).
-                .jog_mode => {},
+                // JOG MODE, the button printed "VINYL": held, the brake knob sets the lift
+                // (D122); let go, it cools down as SHIFT does (D120). The deck is given
+                // nothing of it.
+                .jog_mode => |deck| {
+                    const d = &state.surface[@backingInt(deck)];
+                    d.jog_mode = d.jog_mode.next(change.value != 0, now_ms);
+                    d.settings.follow(d.knob(now_ms));
+                },
                 // TEMPO RESET pressed: the deck's rule (D51), sent with whether SHIFT is down,
                 // not cooling (D53).
                 .tempo_reset => |deck| {
@@ -193,12 +199,9 @@ pub fn step(state: *State, input: Input) Effects {
                 state.outputs = .up;
                 effects.add(.{ .outputs = .up });
             }
-            // What each knob sets, again: the jog's top held or let go (D117), and SHIFT's
-            // cool-down ended. Neither moves a level the deck is given.
-            for (&state.surface, decks.touched) |*d, touched| {
-                d.touched = touched;
-                d.settings.follow(d.knob(decks.since_start_ms));
-            }
+            // What each knob sets, again: a cool-down of SHIFT or JOG MODE ended. It moves
+            // no level the deck is given.
+            for (&state.surface) |*d| d.settings.follow(d.knob(decks.since_start_ms));
         },
         // A finger on a deck's block on its flank opens its overlay or keeps it up, at any
         // time, locked or not. On the overlay while it is whole it keeps it up, and put down
@@ -293,10 +296,9 @@ fn changedAt(control: control_map.Control, value: u16, ms: u64) Input {
     return .{ .control = .{ .control = control, .value = value, .t_ns = ms * std.time.ns_per_ms, .level = false } };
 }
 
-/// The thread's tick at `ms`, the decks not yet running silent, with the jogs' tops as
-/// `touched` says.
-fn tickAt(ms: u64, touched: [board.decks]bool) Input {
-    return .{ .decks = .{ .ready = false, .touched = touched, .since_start_ms = ms } };
+/// The thread's tick at `ms`, the decks not yet running silent.
+fn tickAt(ms: u64) Input {
+    return .{ .decks = .{ .ready = false, .since_start_ms = ms } };
 }
 
 /// A knob's change told at `ms` milliseconds.
@@ -347,11 +349,11 @@ test "the browse encoder has no rule yet: counted as unruled, and nothing given"
     try testing.expectEqual(@as(u32, 1), state.unruled);
 }
 
-test "JOG MODE pressed changes nothing: CDJ is paused" {
+test "JOG MODE pressed gives the deck nothing: held it only turns the brake knob to the lift" {
     var state: State = .{};
     try expectNothing(step(&state, changed(.{ .jog_mode = .left }, 1)));
+    try testing.expectEqual(settings.Knob.lift, state.surface[0].settings.sets);
     try expectNothing(step(&state, changed(.{ .jog_mode = .left }, 0)));
-    try testing.expectEqual(State{}, state);
 }
 
 test "TEMPO RESET is sent with SHIFT down, and without in SHIFT's cool-down; a press found down after a gap is nothing; let go is nothing" {
@@ -380,7 +382,7 @@ test "SHIFT is given the deck down at once and up at once: its cool-down is the 
     // up told again as a level: nothing
     try expectNothing(step(&state, level(.{ .shift = .right }, 0)));
     // nor the tick that ends the cool-down
-    try expectNothing(step(&state, tickAt(200 + config.control.shift_cool_down_ms, @splat(false))));
+    try expectNothing(step(&state, tickAt(200 + config.control.shift_cool_down_ms)));
 }
 
 test "a control with no rule changes nothing and is counted" {
@@ -392,20 +394,20 @@ test "a control with no rule changes nothing and is counted" {
 
 test "the outputs are brought up once: at the first tick the decks are running and silent, however soon after the kernel's start" {
     var state: State = .{};
-    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .touched = @splat(false), .since_start_ms = 60_000 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = 60_000 } }));
     try testing.expectEqual(Outputs.down, state.outputs);
-    const up = step(&state, .{ .decks = .{ .ready = true, .touched = @splat(false), .since_start_ms = 1 } });
+    const up = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 1 } });
     try testing.expectEqual(@as(usize, 1), up.slice().len);
     try testing.expectEqual(Effect{ .outputs = .up }, up.slice()[0]);
-    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .touched = @splat(false), .since_start_ms = 11 } }));
-    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .touched = @splat(false), .since_start_ms = 21 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 11 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = 21 } }));
     try testing.expectEqual(Outputs.up, state.outputs);
 }
 
 test "at a stop the outputs are taken down if they were up, once" {
     var state: State = .{};
     try expectNothing(step(&state, .stopped));
-    _ = step(&state, .{ .decks = .{ .ready = true, .touched = @splat(false), .since_start_ms = 20_000 } });
+    _ = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 20_000 } });
     const down = step(&state, .stopped);
     try testing.expectEqual(@as(usize, 1), down.slice().len);
     try testing.expectEqual(Effect{ .outputs = .down }, down.slice()[0]);
@@ -508,7 +510,7 @@ fn readingOf(ms: u16) u16 {
     return r;
 }
 
-test "VINYL SPEED ADJUST sets the brake, given the deck; with SHIFT held or in its cool-down the start; with the jog's top held the lift; each once caught up" {
+test "VINYL SPEED ADJUST sets the brake, given the deck; with SHIFT held or in its cool-down the start; with JOG MODE held the lift; each once caught up" {
     var state: State = .{};
     // power-on: the knob on the brake's 0, a level: caught, nothing given
     try expectNothing(step(&state, level(.{ .vinyl_speed = .left }, 0)));
@@ -530,19 +532,20 @@ test "VINYL SPEED ADJUST sets the brake, given the deck; with SHIFT held or in i
     try expectSurface(.left, step(&state, knobAt(.left, 120, 1_600)));
     try testing.expectEqual(settings.knobMs(120), surfaceOf(&state, .left).start_ms);
     // the cool-down over at the tick: the brake again, which the knob must reach
-    _ = step(&state, tickAt(1_500 + config.control.shift_cool_down_ms, @splat(false)));
+    _ = step(&state, tickAt(1_500 + config.control.shift_cool_down_ms));
     try expectNothing(step(&state, knobAt(.left, 150, 2_100)));
     try expectSurface(.left, step(&state, knobAt(.left, 220, 2_200)));
     try testing.expectEqual(settings.knobMs(220), surfaceOf(&state, .left).brake_ms);
-    // the jog's top held, as the deck reports it: the lift, caught when the knob reaches it
-    _ = step(&state, tickAt(2_300, .{ true, false }));
+    // JOG MODE held: the lift, caught when the knob reaches it
+    _ = step(&state, changedAt(.{ .jog_mode = .left }, 1, 2_300));
     const lift = readingOf(config.control.lift_default_ms);
     try expectNothing(step(&state, knobAt(.left, lift + 20, 2_400)));
     try expectSurface(.left, step(&state, knobAt(.left, lift - 10, 2_500)));
     try testing.expectEqual(settings.knobMs(lift - 10), surfaceOf(&state, .left).lift_ms);
     try testing.expectEqual(settings.knobMs(220), surfaceOf(&state, .left).brake_ms);
-    // let go: the brake again, not caught
-    _ = step(&state, tickAt(2_600, @splat(false)));
+    // let go, and its cool-down over: the brake again, not caught
+    _ = step(&state, changedAt(.{ .jog_mode = .left }, 0, 2_600));
+    _ = step(&state, tickAt(2_600 + config.control.shift_cool_down_ms));
     try testing.expectEqual(settings.Knob.brake, state.surface[0].settings.sets);
     try testing.expect(!state.surface[0].settings.caught);
 }
@@ -736,12 +739,12 @@ test "no input leaves more to be done than an input may" {
     read.deck[1].lift_ms = 700;
     const inputs = [_]Input{
         level(.{ .tempo = .left }, 0),                           changed(.{ .tempo = .right }, 16383),
-        changed(.browse, 1),                                     .{ .decks = .{ .ready = true, .touched = .{ true, false }, .since_start_ms = 1 << 40 } },
+        changed(.browse, 1),                                     .{ .decks = .{ .ready = true, .since_start_ms = 1 << 40 } },
         .stopped,                                                changed(.{ .load = .left }, 1),
         laneSaid(.left, .{ .ready = trackOf(.left, 1, 1, 10) }), laneSaid(.left, .empty),
         changed(.{ .shift = .left }, 1),                         changedAt(.{ .shift = .right }, 0, 1),
         changed(.{ .jog_mode = .right }, 1),                     changed(.{ .tempo_reset = .left }, 1),
-        changed(.{ .vinyl_speed = .right }, 700),                tickAt(1 << 40, @splat(true)),
+        changed(.{ .vinyl_speed = .right }, 700),                tickAt(1 << 40),
         touchOn(.left, .lock, 1 << 40),                          lifted(1 << 40),
         .{ .preferences = read },
     };
