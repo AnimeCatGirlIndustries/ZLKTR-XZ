@@ -280,7 +280,7 @@ test "popping: the box alone, out of the deck's outer edge, eased; no text until
     try testing.expectEqual(@as(u16, 198), list.items()[7].rect.w);
 }
 
-test "whole, the jog's top held: LIFT, under BRAKE, the knob's mark on it and its value" {
+test "whole, JOG MODE held: LIFT, under BRAKE, the knob's mark on it and its value" {
     var list: List = .empty;
     const deck: Deck = .{ .settings = .{ .lift_ms = 250, .overlay = up }, .knob = .lift };
     build(&list, &.{ deck, .{} }, whole_on);

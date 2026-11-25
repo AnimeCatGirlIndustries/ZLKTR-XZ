@@ -1,31 +1,51 @@
 //! A deck's controls as the controls thread holds them (spec/controls.md, "The controls
-//! thread's state"): SHIFT and its cool-down, the jog's top as the deck reports it, the
-//! brake, start and lift settings, and the TEMPO slider's reading. What the deck is given of
+//! thread's state"): SHIFT and JOG MODE held and their cool-downs, the brake, start and lift
+//! settings, and the TEMPO slider's reading. What the deck is given of
 //! it is one published `engine.command.Surface`, levels it reads once a turn (spec/deck.md,
 //! "The surface"). `step` alone changes it; this file says what it is and answers what it
 //! says.
 //!
-//! No jog mode while CDJ is paused (D111): JOG MODE is read and does nothing.
+//! JOG MODE (the button printed "VINYL") held turns the brake knob to the lift (D122).
 const std = @import("std");
 const config = @import("../config.zig");
 const command = @import("../engine/command.zig");
 const settings = @import("settings.zig");
 
-/// SHIFT, a deck's.
-pub const Shift = union(enum) {
+/// A button that changes what the brake knob sets while it is held: SHIFT (the start) or
+/// JOG MODE (the lift).
+pub const Hold = union(enum) {
     up,
     down,
     /// Let go, and still held for the brake knob until this time, in milliseconds of the
     /// monotonic clock: the cool-down (D38). It is the knob's alone, never the jog's (D120).
     cooling: u64,
+
+    /// Whether it is held for the brake knob at `now_ms`: down, or let go less than the
+    /// cool-down ago.
+    pub fn holding(self: Hold, now_ms: u64) bool {
+        return switch (self) {
+            .up => false,
+            .down => true,
+            .cooling => |until| now_ms < until,
+        };
+    }
+
+    /// The next state, from the key's value at `now_ms`: let go after being down, it cools
+    /// down; up told again, as a level, does not start the cool-down over.
+    pub fn next(self: Hold, is_down: bool, now_ms: u64) Hold {
+        if (is_down) return .down;
+        return switch (self) {
+            .down => .{ .cooling = now_ms + config.control.shift_cool_down_ms },
+            .up, .cooling => self,
+        };
+    }
 };
 
 /// One deck's controls.
 pub const Deck = struct {
-    shift: Shift = .up,
-    /// The jog's top touched, as the deck's report last said: with it held the knob sets the
-    /// lift ramp (D117).
-    touched: bool = false,
+    shift: Hold = .up,
+    /// JOG MODE, the button printed "VINYL": held, the brake knob sets the lift (D122).
+    jog_mode: Hold = .up,
     settings: settings.Settings = .{},
     /// The TEMPO slider's reading as the tempo it asks, and its readings counted; null
     /// before it was read.
@@ -37,34 +57,12 @@ pub const Deck = struct {
         return self.shift == .down;
     }
 
-    /// Whether SHIFT is held for the brake knob at `now_ms`: down, or let go less than the
-    /// cool-down ago.
-    pub fn shifted(self: Deck, now_ms: u64) bool {
-        return switch (self.shift) {
-            .up => false,
-            .down => true,
-            .cooling => |until| now_ms < until,
-        };
-    }
-
-    /// What VINYL SPEED ADJUST sets at `now_ms`: with the jog's top held the lift ramp
-    /// (D117); else with SHIFT held or cooling the start (D38, D120); else the brake. The top
-    /// held comes first: SHIFT with a turn of the jog is a scrub, and the lift is set with
-    /// the record under the hand (a choice: the spec does not order the two).
+    /// What VINYL SPEED ADJUST, the brake knob, sets at `now_ms`: with JOG MODE held or
+    /// cooling the lift (D122); with SHIFT held or cooling the start (D38); else the brake.
     pub fn knob(self: Deck, now_ms: u64) settings.Knob {
-        if (self.touched) return .lift;
-        if (self.shifted(now_ms)) return .start;
+        if (self.jog_mode.holding(now_ms)) return .lift;
+        if (self.shift.holding(now_ms)) return .start;
         return .brake;
-    }
-
-    /// SHIFT's next state, from its key's value at `now_ms`: let go after being down, it
-    /// cools down; up told again, as a level, does not start the cool-down over.
-    pub fn shiftTo(self: Deck, is_down: bool, now_ms: u64) Shift {
-        if (is_down) return .down;
-        return switch (self.shift) {
-            .down => .{ .cooling = now_ms + config.control.shift_cool_down_ms },
-            .up, .cooling => self.shift,
-        };
     }
 
     /// The slider read as asking `ppm`; a level is where it stands. Whether the deck is to
@@ -93,26 +91,26 @@ pub const Deck = struct {
 const testing = std.testing;
 const cool = config.control.shift_cool_down_ms;
 
-test "SHIFT let go is held for the knob for the cool-down and not a millisecond past it; to the deck it is up at once" {
+test "a held button let go is held for the knob for the cool-down and not a millisecond past it; to the deck SHIFT is up at once" {
     var d: Deck = .{};
-    try testing.expect(!d.shifted(0));
-    d.shift = d.shiftTo(true, 1_000);
-    try testing.expect(d.shifted(1_000));
+    try testing.expect(!d.shift.holding(0));
+    d.shift = d.shift.next(true, 1_000);
+    try testing.expect(d.shift.holding(1_000));
     try testing.expect(d.down());
-    d.shift = d.shiftTo(false, 2_000);
-    try testing.expectEqual(Shift{ .cooling = 2_000 + cool }, d.shift);
-    try testing.expect(d.shifted(2_000 + cool - 1));
-    try testing.expect(!d.shifted(2_000 + cool));
+    d.shift = d.shift.next(false, 2_000);
+    try testing.expectEqual(Hold{ .cooling = 2_000 + cool }, d.shift);
+    try testing.expect(d.shift.holding(2_000 + cool - 1));
+    try testing.expect(!d.shift.holding(2_000 + cool));
     // the deck and TEMPO RESET see no cool-down (D120, D53)
     try testing.expect(!d.down());
     try testing.expect(!d.published().shift);
     // up told again, as a level after a gap, does not start the cool-down over
-    d.shift = d.shiftTo(false, 2_300);
-    try testing.expectEqual(Shift{ .cooling = 2_000 + cool }, d.shift);
-    try testing.expectEqual(Shift.up, (Deck{}).shiftTo(false, 5));
+    d.shift = d.shift.next(false, 2_300);
+    try testing.expectEqual(Hold{ .cooling = 2_000 + cool }, d.shift);
+    try testing.expectEqual(Hold.up, @as(Hold, .up).next(false, 5));
 }
 
-test "the knob sets the brake; with SHIFT held or cooling the start; with the jog's top held the lift" {
+test "the brake knob sets the brake; with SHIFT held or cooling the start; with JOG MODE held or cooling the lift" {
     var d: Deck = .{};
     try testing.expectEqual(settings.Knob.brake, d.knob(0));
     d.shift = .down;
@@ -120,10 +118,11 @@ test "the knob sets the brake; with SHIFT held or cooling the start; with the jo
     d.shift = .{ .cooling = 500 };
     try testing.expectEqual(settings.Knob.start, d.knob(499));
     try testing.expectEqual(settings.Knob.brake, d.knob(500));
-    d.touched = true;
+    d.jog_mode = .down;
     try testing.expectEqual(settings.Knob.lift, d.knob(0));
-    d.shift = .down;
-    try testing.expectEqual(settings.Knob.lift, d.knob(0));
+    d.jog_mode = d.jog_mode.next(false, 1_000);
+    try testing.expectEqual(settings.Knob.lift, d.knob(1_000 + cool - 1));
+    try testing.expectEqual(settings.Knob.brake, d.knob(1_000 + cool));
 }
 
 test "the slider is given the deck when it asks another tempo, or as a level, each reading counted" {

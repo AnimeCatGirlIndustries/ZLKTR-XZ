@@ -186,8 +186,6 @@ outputs_owed: ?step.Outputs = null,
 phase: [board.decks]?engine.report.Phase = @splat(null),
 /// Whether each deck's last report was of a silent block: its step 0.
 silent: [board.decks]bool = @splat(false),
-/// Whether each deck's jog top was touched, as its last report said.
-touched: [board.decks]bool = @splat(false),
 jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
 /// the loader publishing, and then what it copied is not used.
@@ -456,16 +454,15 @@ pub fn look(self: *Controls) void {
         self.feed(.{ .preferences = kept });
     };
     var ready = true;
-    for (self.decks, &self.phase, &self.silent, &self.touched) |deck, *phase, *silent, *touched| {
+    for (self.decks, &self.phase, &self.silent) |deck, *phase, *silent| {
         var report: engine.Report = undefined;
         if (deck.report.read(&report) != null) {
             phase.* = report.phase;
             silent.* = report.step == 0;
-            touched.* = report.touch;
         }
         if (phase.* != .running or !silent.*) ready = false;
     }
-    self.feed(.{ .decks = .{ .ready = ready, .touched = self.touched, .since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
+    self.feed(.{ .decks = .{ .ready = ready, .since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
     if (self.outputs_owed) |owed| self.outputs(owed);
 }
 
