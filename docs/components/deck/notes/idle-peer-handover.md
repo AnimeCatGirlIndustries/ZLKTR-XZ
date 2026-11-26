@@ -33,10 +33,44 @@ retry timer, the same two cases pass, exit 0, in 8218 ms including machine start
 The ordinary disk tick remains independent so a pending retry cannot postpone
 new work or stopping.
 
-Required `fmt`, `build`, `test`, and affected emulator areas (`deck`, `drive`,
-`supervisor`, `boot`, `root`) are pending. No candidate is handed over for another
-unit trial until those pass. The previous pinned `c42909a` executable remains
-unchanged locally and is not the corrected idle-peer candidate.
+## Verification
+
+Clean source `9d0bf27f40847a41eb78e0d38c94189c5d0ae61b` passed every required check,
+each with exit status 0:
+
+- `zig build fmt`.
+- `zig build --summary all`: 69/69 steps.
+- `zig build test --summary all`: 33/33 steps.
+- `XZII_HOLDER=ninep-browser zig build test-deck -Dtest-area=deck
+  -Dtest-area=drive -Dtest-area=supervisor -Dtest-area=boot -Dtest-area=root`:
+  eight test binaries passed in 138278 ms; boot passed all 11 expected lines in
+  3950 ms; root passed all 10 lines and 17 SSH questions in 13627 ms. These are
+  the affected areas, not the whole suite. There was no retry. The runner rejoined
+  two console lines interrupted by kernel output.
+
+The build briefly raised host load above 12. The emulator waited for a quieter
+host: 11.18 at launch, 11.83 during the run and 11.09 near completion. It used
+kernel `bd03c76ec2b1`, emulator `ac32aff0c7907698e6f2256b80c1f84ac6003dc1`
+and QEMU `8dee9dd5cebc`. Core was clean at
+`563c7f6bcaa4b74db879f6d21a01b8f2a032fe47` before the build; its `src` tree
+`dfeaa95d6e6f52fce3f29f2fc53465e92f94fc46` is unchanged from `7dc9718` and was
+checked again during validation.
+
+The stripped ReleaseSafe executable is pinned locally at
+`.tmp/run/ninep-9d0bf27/deck`, 1,681,456 bytes, SHA-256
+`89d02712c90f23f61442973fad5305576b6b45065824b52043f284013dee6a5a`.
+It was built from clean source before the documentation-only validation update.
+The unchanged reviewed wrapper is beside it, SHA-256
+`185568e33f055535c80a3be3cc8fb7290e27441e1186f9eb4d09e6df7b48a0fc`.
+`verification.json` pins the candidate and checks. It has not been uploaded to the
+unit. The desktop owner first prepares a fresh startup code prompt, then confirms
+readiness for the next bounded RAM activation and one-action operator guidance.
+
+Evidence: `<vault>/sittings/20261125-ninep-browser/idle-peer-before.log` records
+the deliberate failure; `idle-peer-focused.log` the final focused pass;
+`idle-peer-fmt.log`, `idle-peer-build.log`, `idle-peer-test.log` and
+`idle-peer-test-deck.log` the full checks; `idle-peer-verification.json` the pins.
+Automatic connection and selected-file LOAD on the physical unit remain open.
 
 Specification changes: `spec/net.md`, Purpose and Interfaces/`peer_wake`;
 `spec/files.md`, disk wait sources and peer retry behavior. Decision D125 records

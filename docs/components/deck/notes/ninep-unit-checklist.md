@@ -7,9 +7,10 @@ installed app; its findings and correction are in
 `c42909a` passed its required checks and subsequently proved physical PAIR and
 CANCEL. The return connection and LOAD remain unverified; the installed app is
 restored. The [idle-peer correction](idle-peer-handover.md) addresses the missing
-disk notification and retry scheduling found during that window. Wait for its
-validated hand-over before another activation. Desktop retains the old server's
-evidence and coordinates fresh startup pairing for the next unit process.
+disk notification and retry scheduling found during that window; source
+`9d0bf27` has passed the full required checks. Desktop retains the old server's
+evidence and prepares a fresh startup code prompt before confirming readiness
+for the next unit activation.
 The [browser hand-over](ninep-browser-handover.md) and
 [multicast hand-over](multicast-handover.md) hold the implementation and existing
 test evidence. This checklist changes no product specification or decision.
@@ -53,9 +54,9 @@ locally as A and B; names and endpoint values stay in the private evidence. The
 
 ## Trial preparation and restoration
 
-Use the pinned stripped ReleaseSafe candidate `.tmp/run/ninep-c42909a/deck`.
+Use the pinned stripped ReleaseSafe candidate `.tmp/run/ninep-9d0bf27/deck`.
 Its hash, clean source commit, core runtime and complete required-check evidence
-are in the [startup hand-over](pairing-startup-handover.md#verification).
+are in the [idle-peer hand-over](idle-peer-handover.md#verification).
 Recheck that hash before any upload. A different binary needs its own provenance.
 
 Once the operator and desktop owner are ready for the trial:
@@ -79,7 +80,7 @@ Once the operator and desktop owner are ready for the trial:
    A printed cleanup message alone is not restoration evidence. The unit lacks
    `rmdir`; use only confirmed tools and delete only the trial's owned files.
 
-The reviewed wrapper is pinned at `.tmp/run/ninep-c42909a/trial.sh`, unchanged
+The reviewed wrapper is pinned at `.tmp/run/ninep-9d0bf27/trial.sh`, unchanged
 from `.tmp/ram-trial/trial.sh` used successfully for the first trial's early
 restoration. Its two arguments are the expected binary
 hash and duration, limited to 900 seconds. It expects a fresh, owned
