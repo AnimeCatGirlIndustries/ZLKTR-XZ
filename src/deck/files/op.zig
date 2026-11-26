@@ -9,6 +9,7 @@
 //! An op's memory is its asker's: a path, the bytes written and the buffer read into stay
 //! as they are, and are touched by nobody else, from the op handed over to its result.
 const std = @import("std");
+const core = @import("zlktr_core");
 
 /// Where files are. An index into the volumes' table.
 pub const Volume = enum(u8) {
@@ -74,6 +75,12 @@ pub const Op = union(enum) {
     open: struct { volume: Volume, path: Path, access: Access },
     /// Bytes of a file from an offset. Its result is short only at the file's end.
     read: struct { file: File, offset: u64, into: []u8 },
+    /// A directory's entries from where the last list of it ended, a directory opened
+    /// anew from its first: whole entries, as many as fit `into`, in zlktr-core's listing
+    /// form (`core.listing`), the same from a drive and from another device. Its result is
+    /// the bytes written, and nothing at the directory's end. `into` holds at least one
+    /// entry of the longest name (`list_least`). The entries come in no order.
+    list: struct { file: File, into: []u8 },
     /// Bytes to a file at an offset: all of them, or a fault.
     write: struct { file: File, offset: u64, bytes: []const u8 },
     /// A file's bytes, or a directory's names, are on the volume when this is done.
@@ -90,10 +97,13 @@ pub const Op = union(enum) {
             .open => |o| o.volume,
             .rename => |r| r.volume,
             .remove => |r| r.volume,
-            .read, .write, .sync, .close => null,
+            .read, .list, .write, .sync, .close => null,
         };
     }
 };
+
+/// The least a list's buffer holds: one entry of the longest name.
+pub const list_least = core.listing.entryBytes(name_bytes);
 
 pub const Opened = struct {
     file: File,
@@ -108,6 +118,8 @@ pub const Done = union(enum) {
     opened: Opened,
     /// Bytes read: fewer than asked only at the file's end.
     read: u32,
+    /// Bytes of entries listed: none at the directory's end.
+    listed: u32,
     /// Every byte asked was written.
     wrote,
     /// A sync, a close, a rename or a removal done.

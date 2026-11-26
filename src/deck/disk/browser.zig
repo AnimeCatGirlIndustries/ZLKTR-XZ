@@ -1,6 +1,8 @@
-//! The peer's file navigator. The disk thread asks its ops on the same Files as a load.
-//! One directory is read a message at a time, through EOF, keeping a bounded sorted page.
-//! A request names the generation the user saw: stale rows never name another file.
+//! The file navigator. The disk thread asks its ops on the same Files as a load, and of a
+//! volume as of any other: a directory is opened and listed (`files.Op.list`), whatever
+//! holds it. One directory is listed a buffer at a time, to its end, keeping a bounded
+//! sorted page. A request names the generation the user saw: stale rows never name another
+//! file. It browses the peer, from `lib`, until the controls choose a volume.
 const std = @import("std");
 const core = @import("zlktr_core");
 const config = @import("../config.zig");
@@ -79,10 +81,9 @@ pub const Browser = struct {
     // changes the desired path, never the one an outstanding open borrowed.
     job: ?struct {
         generation: u32,
-        stage: enum { open, read, close },
+        stage: enum { open, list, close },
         flying: bool = false,
         file: ?files.File = null,
-        offset: u64 = 0,
     } = null,
     job_path: Path = undefined,
     buffer: [config.load.listing_bytes]u8 = undefined,
@@ -172,7 +173,7 @@ pub const Browser = struct {
         const job = &self.job.?;
         return switch (job.stage) {
             .open => .{ .open = .{ .volume = io.peer, .path = self.job_path.slice(), .access = .directory } },
-            .read => .{ .read = .{ .file = job.file.?, .offset = job.offset, .into = &self.buffer } },
+            .list => .{ .list = .{ .file = job.file.?, .into = &self.buffer } },
             .close => .{ .close = job.file.? },
         };
     }
@@ -192,10 +193,10 @@ pub const Browser = struct {
         if (job.generation != self.view.generation) return;
         switch (job.stage) {
             .open => if (result == .opened) {
-                job.stage = .read;
+                job.stage = .list;
             } else self.fail(if (result == .failed) result.failed else .failing),
-            .read => if (result == .read) {
-                const n = result.read;
+            .list => if (result == .listed) {
+                const n = result.listed;
                 if (n == 0) {
                     self.view.state = .ready;
                     self.view.count = self.count;
@@ -207,13 +208,7 @@ pub const Browser = struct {
                         .bytes = entry.bytes,
                     };
                     job.stage = .close;
-                } else {
-                    self.listed(self.buffer[0..n]) catch {
-                        self.fail(.refused);
-                        return;
-                    };
-                    job.offset += n;
-                }
+                } else self.listed(self.buffer[0..n]) catch self.fail(.refused);
             } else self.fail(if (result == .failed) result.failed else .failing),
             .close => unreachable,
         }
@@ -227,10 +222,7 @@ pub const Browser = struct {
 
     fn listed(self: *Browser, bytes: []const u8) !void {
         var at: usize = 0;
-        while (at < bytes.len) {
-            const decoded = try core.ninep.codec.decodeStat(bytes[at..]);
-            at += decoded.len;
-            const stat = decoded.stat;
+        while (try core.listing.next(bytes, &at)) |stat| {
             if (!validName(stat.name)) return error.InvalidName;
             const order = std.mem.order(u8, stat.name, self.boundary.slice());
             if (if (self.backwards) order != .lt else order != .gt) continue;
@@ -247,7 +239,7 @@ pub const Browser = struct {
                 self.count -= 1;
             }
             std.mem.copyBackwards(Entry, self.entries[place + 1 .. self.count + 1], self.entries[place..self.count]);
-            self.entries[place] = .{ .name = .of(stat.name), .directory = stat.qid.type & core.ninep.protocol.qid_type.dir != 0, .bytes = stat.length };
+            self.entries[place] = .{ .name = .of(stat.name), .directory = stat.directory, .bytes = stat.bytes };
             self.count += 1;
         }
     }
@@ -269,29 +261,16 @@ fn startPage(browser: *Browser) !void {
 
 fn giveEntry(browser: *Browser, name: []const u8, directory: bool) !void {
     const op = browser.next().?;
-    try testing.expect(op == .read);
-    const stat: core.ninep.protocol.Stat = .{
-        .type = 0,
-        .dev = 0,
-        .qid = .{ .type = if (directory) core.ninep.protocol.qid_type.dir else 0, .version = 1, .path = 1 },
-        .mode = 0,
-        .atime = 0,
-        .mtime = 0,
-        .length = 100,
-        .name = name,
-        .uid = "",
-        .gid = "",
-        .muid = "",
-    };
-    const bytes = try core.ninep.codec.encodeStat(op.read.into, stat);
+    try testing.expect(op == .list);
+    const wrote = (try core.listing.put(op.list.into, .{ .name = name, .directory = directory, .bytes = 100, .version = 1 })).?;
     browser.asked();
-    browser.done(.{ .read = @intCast(bytes.len) });
+    browser.done(.{ .listed = @intCast(wrote) });
 }
 
 fn endPage(browser: *Browser) !void {
-    try testing.expect(browser.next().? == .read);
+    try testing.expect(browser.next().? == .list);
     browser.asked();
-    browser.done(.{ .read = 0 });
+    browser.done(.{ .listed = 0 });
     try testing.expect(browser.next().? == .close);
     browser.asked();
     browser.done(.ok);

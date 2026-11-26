@@ -1,0 +1,95 @@
+//! A drive's directory listed: the call the kernel gives a ring no request for, made by
+//! the disk thread's helper (`disk/Mounter.zig`) and by nobody else, since it waits on the
+//! drive. The entries are written in zlktr-core's listing form, so that what lists a
+//! directory reads a drive's as it reads another device's (`op.zig`, `list`).
+const std = @import("std");
+const core = @import("zlktr_core");
+const op = @import("op.zig");
+
+const linux = std.os.linux;
+const native_endian = @import("builtin").cpu.arch.endian();
+
+pub const Listed = union(enum) {
+    /// Bytes of entries written; none at the directory's end.
+    listed: u32,
+    failed: linux.E,
+};
+
+/// The next entries of the directory `fd`, from where its last listing ended: whole
+/// entries, as many as fit `into`, which holds at least `op.list_least`. A file and a
+/// directory are entries; a link, a device and a name longer than the program asks for are
+/// passed over. The directory's place is left after the last entry written, so the next
+/// call goes on from it.
+pub fn list(fd: i32, into: []u8) Listed {
+    std.debug.assert(into.len >= op.list_least);
+    var put: usize = 0;
+    // the kernel's own records of a directory's entries: an inode and the next record's
+    // offset, eight bytes each, the record's length in two, its kind in one, then the
+    // name and its zero
+    var records: [4096]u8 align(8) = undefined;
+    while (true) {
+        // where the directory is before these records, to go back to when none fits
+        var place: i64 = switch (seek(fd, 0, linux.SEEK.CUR)) {
+            .at => |at| at,
+            .failed => |e| return .{ .failed = e },
+        };
+        const got = linux.getdents64(fd, &records, records.len);
+        if (linux.errno(got) != .SUCCESS) return .{ .failed = linux.errno(got) };
+        if (got == 0) return .{ .listed = @intCast(put) };
+        var at: usize = 0;
+        while (at < got) {
+            const after = std.mem.readInt(i64, records[at + 8 ..][0..8], native_endian);
+            const len = std.mem.readInt(u16, records[at + 16 ..][0..2], native_endian);
+            const name: [:0]const u8 = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(records[at + 19 ..].ptr)), 0);
+            at += len;
+            const entry = entryOf(fd, name) orelse {
+                place = after;
+                continue;
+            };
+            const wrote = core.listing.put(into[put..], entry) catch {
+                // a name 9P's text cannot carry is no entry of a listing
+                place = after;
+                continue;
+            } orelse {
+                // no room: the directory goes back to before this entry
+                return switch (seek(fd, place, linux.SEEK.SET)) {
+                    .at => .{ .listed = @intCast(put) },
+                    .failed => |e| .{ .failed = e },
+                };
+            };
+            put += wrote;
+            place = after;
+        }
+    }
+}
+
+/// The file's place moved, on the deck's 32-bit kernel interface and a 64-bit one alike.
+fn seek(fd: i32, offset: i64, whence: u32) union(enum) { at: i64, failed: linux.E } {
+    if (@sizeOf(usize) == 4) {
+        var result: linux.off_t = undefined;
+        const rc = linux.llseek(fd, offset, &result, whence);
+        if (linux.errno(rc) != .SUCCESS) return .{ .failed = linux.errno(rc) };
+        return .{ .at = result };
+    }
+    const rc = linux.lseek(fd, offset, whence);
+    if (linux.errno(rc) != .SUCCESS) return .{ .failed = linux.errno(rc) };
+    return .{ .at = @bitCast(rc) };
+}
+
+/// A name's entry: its kind, length and time, asked of the directory without following a
+/// link. Null for `.` and `..`, a name too long, and what is neither a file nor a directory.
+fn entryOf(fd: i32, name: [:0]const u8) ?core.listing.Entry {
+    if (name.len == 0 or name.len > op.name_bytes) return null;
+    if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return null;
+    var facts: linux.Statx = undefined;
+    const rc = linux.statx(fd, name.ptr, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true, .SIZE = true, .MTIME = true }, &facts);
+    if (linux.errno(rc) != .SUCCESS) return null;
+    const directory = facts.mode & linux.S.IFMT == linux.S.IFDIR;
+    if (!directory and facts.mode & linux.S.IFMT != linux.S.IFREG) return null;
+    return .{
+        .name = name,
+        .directory = directory,
+        .bytes = if (directory) 0 else facts.size,
+        .version = @truncate(@as(u64, @bitCast(facts.mtime.sec))),
+    };
+}

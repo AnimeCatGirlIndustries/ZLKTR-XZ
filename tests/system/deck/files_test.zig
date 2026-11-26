@@ -325,3 +325,80 @@ test "nothing of a volume is in hand until a file of it is open or an op in flig
     try testing.expectEqual(Done{ .failed = .not_a_file }, try bench.open("f", .device));
     try testing.expect(bench.all.quiet(drive));
 }
+
+/// What the thread's helper does with a list owed: the call that waits on the drive, made
+/// here by the test, and its answer handed back.
+fn listNow(bench: *Bench) !Done {
+    const owed = bench.all.listOwed().?;
+    try testing.expectEqual(@as(?Files.Owed, null), bench.all.listOwed());
+    bench.all.listed(owed.id, files.dir.list(owed.fd, owed.into));
+    return bench.all.take().?.done.done;
+}
+
+test "a drive's directory is listed a buffer at a time to its end: every file and directory once, a link and a dot entry never; a file is not listed and a directory is not read" {
+    var bench: Bench = undefined;
+    try bench.begin();
+    const count = 40;
+    var names: [count][16:0]u8 = undefined;
+    for (&names, 0..) |*name, i| {
+        _ = try std.fmt.bufPrintSentinel(name, "track-{d:0>2}.wav", .{i}, 0);
+        try bench.put(name, pattern(100)[0 .. i + 1]);
+    }
+    try testing.expect(!os.sys.failed(linux.mkdirat(bench.dir, "crate", 0o700)));
+    try testing.expect(!os.sys.failed(linux.symlinkat("track-00.wav", bench.dir, "a link")));
+    defer {
+        for (&names) |*name| _ = linux.unlinkat(bench.dir, name, 0);
+        _ = linux.unlinkat(bench.dir, "a link", 0);
+        _ = linux.unlinkat(bench.dir, "crate", linux.AT.REMOVEDIR);
+        bench.end(&.{});
+    }
+
+    const root = (try bench.open(files.op.root, .directory)).opened;
+    // room for an entry of the longest name and a few short ones: several lists
+    var into: [files.op.list_least + 200]u8 = undefined;
+    var seen: [count]bool = @splat(false);
+    var crate = false;
+    var lists: usize = 0;
+    while (true) : (lists += 1) {
+        try bench.ask(.{ .list = .{ .file = root.file, .into = &into } }, 3);
+        const n = (try listNow(&bench)).listed;
+        if (n == 0) break;
+        var at: usize = 0;
+        while (try deck.core.listing.next(into[0..n], &at)) |entry| {
+            if (std.mem.eql(u8, entry.name, "crate")) {
+                try testing.expect(entry.directory and !crate);
+                crate = true;
+                continue;
+            }
+            const i = try std.fmt.parseInt(usize, entry.name["track-".len..][0..2], 10);
+            try testing.expectEqualStrings(std.mem.sliceTo(&names[i], 0), entry.name);
+            try testing.expect(!entry.directory and !seen[i]);
+            try testing.expectEqual(@as(u64, i + 1), entry.bytes);
+            seen[i] = true;
+        }
+    }
+    // forty-one entries of about sixty bytes each, a thousand bytes a list
+    try testing.expect(lists >= 3);
+    try testing.expect(crate);
+    for (seen) |was| try testing.expect(was);
+    // at its end it stays at its end
+    try bench.ask(.{ .list = .{ .file = root.file, .into = &into } }, 3);
+    try testing.expectEqual(Done{ .listed = 0 }, try listNow(&bench));
+
+    // a buffer too short for one entry, a file listed and a directory read are each refused
+    try testing.expectEqual(Files.Submit{ .refused = .refused }, try bench.all.submit(.{ .list = .{ .file = root.file, .into = into[0..100] } }, 0, never));
+    const file = (try bench.open("track-07.wav", .read)).opened;
+    try testing.expectEqual(Files.Submit{ .refused = .not_a_file }, try bench.all.submit(.{ .list = .{ .file = file.file, .into = &into } }, 0, never));
+    try testing.expectEqual(Done{ .failed = .not_a_file }, try bench.do(.{ .read = .{ .file = root.file, .offset = 0, .into = &into } }));
+
+    // a list not yet with the helper when its drive leaves ends there, as gone; and the
+    // directory, with a list in flight, is not closed under it
+    try bench.ask(.{ .list = .{ .file = root.file, .into = &into } }, 5);
+    try testing.expectEqual(Files.Submit.full, try bench.all.submit(.{ .close = root.file }, 0, never));
+    _ = try bench.all.detach(drive);
+    const left = bench.all.take().?.done;
+    try testing.expectEqual(@as(u8, 5), left.who);
+    try testing.expectEqual(Done{ .failed = .gone }, left.done);
+    try testing.expectEqual(Done.ok, try bench.do(.{ .close = root.file }));
+    try testing.expectEqual(Done.ok, try bench.do(.{ .close = file.file }));
+}

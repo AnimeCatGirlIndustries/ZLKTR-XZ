@@ -6,9 +6,11 @@
 //!   op       what is asked of a file and what comes back: `Op`, `Done`, `Fault`, a path
 //!   Flights  the ops in flight: who asked, of which volume, by when
 //!   Files    the files in hand and the ring: an op queued, a completion as its result
+//!   dir      a drive's directory listed, by the thread that may wait on the drive
 pub const op = @import("op.zig");
 pub const flights = @import("Flights.zig");
 pub const files = @import("Files.zig");
+pub const dir = @import("dir.zig");
 
 pub const Op = op.Op;
 pub const Done = op.Done;
@@ -22,4 +24,5 @@ test {
     _ = op;
     _ = flights;
     _ = files;
+    _ = dir;
 }

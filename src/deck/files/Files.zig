@@ -17,6 +17,7 @@ const os = @import("os");
 const core = @import("zlktr_core");
 const op = @import("op.zig");
 const flights = @import("Flights.zig");
+const dir = @import("dir.zig");
 
 const ninep_link = core.ninep.link;
 const client = core.ninep.client;
@@ -102,11 +103,11 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             free,
             /// Its open is in flight: `fd` once the kernel has given one; none on a peer.
             opening: struct { volume: op.Volume, fd: ?i32 },
-            open: struct { volume: op.Volume, fd: i32 },
+            open: struct { volume: op.Volume, fd: i32, directory: bool },
             /// Its close is in flight: no more is asked of it.
             closing: struct { volume: op.Volume, fd: i32 },
-            /// A peer's file, as its session names it.
-            remote: struct { volume: op.Volume, file: client.File },
+            /// A peer's file, as its session names it; a directory's next list is from `next`.
+            remote: struct { volume: op.Volume, file: client.File, directory: bool, next: u64 = 0 },
         };
 
         /// A peer's session: core's link (its opening, then its client machine, over a
@@ -328,7 +329,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                     switch (done) {
                         .opened => |file| {
                             const as_asked = if (o.access == .directory) file.directory else !file.directory;
-                            self.file[slot].held = .{ .remote = .{ .volume = flight.volume, .file = file.file } };
+                            self.file[slot].held = .{ .remote = .{ .volume = flight.volume, .file = file.file, .directory = file.directory } };
                             if (!as_asked) {
                                 // not what was asked: the session lets it go, nobody waits for it
                                 _ = self.root[flight.volume.index()].peer.session.submit(.{ .close = file.file });
@@ -345,6 +346,14 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                 },
                 .read => switch (done) {
                     .read => |n| .{ .read = n },
+                    else => .{ .failed = refusal(done) },
+                },
+                .list => |l| switch (done) {
+                    .read => |n| listed: {
+                        // the next list goes on from where this one ended
+                        self.file[l.file.slot].held.remote.next += n;
+                        break :listed .{ .listed = n };
+                    },
                     else => .{ .failed = refusal(done) },
                 },
                 .close => |f| closed: {
@@ -421,12 +430,12 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         }
 
         /// A file opened on a peer, as its session names it, or null.
-        fn remoteOf(self: *const Self, f: op.File) ?struct { volume: op.Volume, file: client.File } {
+        fn remoteOf(self: *const Self, f: op.File) ?struct { volume: op.Volume, file: client.File, directory: bool, next: u64 } {
             if (f.slot >= shape.open) return null;
             const entry = &self.file[f.slot];
             if (entry.generation != f.generation) return null;
             return switch (entry.held) {
-                .remote => |held| .{ .volume = held.volume, .file = held.file },
+                .remote => |held| .{ .volume = held.volume, .file = held.file, .directory = held.directory, .next = held.next },
                 else => null,
             };
         }
@@ -444,8 +453,16 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                 },
                 .read => |r| read: {
                     const held = self.remoteOf(r.file) orelse return null;
+                    if (held.directory) return .{ .refused = .not_a_file };
                     if (r.into.len == 0 or r.into.len > std.math.maxInt(u32)) return .{ .refused = .refused };
                     break :read .{ held.volume, .{ .read = .{ .file = held.file, .offset = r.offset, .into = r.into } } };
+                },
+                .list => |l| list: {
+                    const held = self.remoteOf(l.file) orelse return null;
+                    if (!held.directory) return .{ .refused = .not_a_file };
+                    if (l.into.len < op.list_least or l.into.len > std.math.maxInt(u32)) return .{ .refused = .refused };
+                    // a directory's read is its entries, whole, from where the last ended
+                    break :list .{ held.volume, .{ .read = .{ .file = held.file, .offset = held.next, .into = l.into } } };
                 },
                 .close => |f| close: {
                     const held = self.remoteOf(f) orelse return null;
@@ -544,6 +561,12 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                     if (r.into.len == 0 or r.into.len > std.math.maxInt(u32)) return .{ .refused = .refused };
                     volume, fd = .{ held.volume, held.fd };
                 },
+                .list => |l| {
+                    const held = self.opened(l.file) orelse return .{ .refused = .gone };
+                    if (!held.directory) return .{ .refused = .not_a_file };
+                    if (l.into.len < op.list_least or l.into.len > std.math.maxInt(u32)) return .{ .refused = .refused };
+                    volume, fd = .{ held.volume, held.fd };
+                },
                 .write => |w| {
                     const held = self.opened(w.file) orelse return .{ .refused = .gone };
                     if (w.bytes.len == 0 or w.bytes.len > std.math.maxInt(u32)) return .{ .refused = .refused };
@@ -555,10 +578,12 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                 },
                 .close => |f| {
                     const held = self.opened(f) orelse return .{ .refused = .gone };
+                    // the helper is listing it: closed once that has answered
+                    if (self.listing(f)) return .full;
                     volume, fd = .{ held.volume, held.fd };
                 },
             }
-            const dir: i32 = switch (self.root[volume.index()]) {
+            const under: i32 = switch (self.root[volume.index()]) {
                 .drive => |root_fd| root_fd,
                 .peer => unreachable, // a peer's ops are asked above
                 // a file of a volume that left is still closed: its descriptor is ours
@@ -583,7 +608,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                     // the root itself is the directory it is opened under
                     const path: [*:0]const u8 = if (o.path.len == 0) "." else o.path.ptr;
                     try self.queue();
-                    try os.uring.openBeneath(self.io, tag, dir, path, how(o.access));
+                    try os.uring.openBeneath(self.io, tag, under, path, how(o.access));
                     self.file[slot].held = .{ .opening = .{ .volume = volume, .fd = null } };
                     self.filling[id.slot] = @intCast(slot);
                 },
@@ -591,6 +616,9 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                     try self.queue();
                     _ = try self.io.read(tag, fd, .{ .buffer = r.into }, r.offset);
                 },
+                // the kernel gives a ring no request for a directory's entries: the thread
+                // hands it to its helper (`listOwed`), and says what came of it (`listed`)
+                .list => {},
                 .write => |w| {
                     try self.queue();
                     _ = try self.io.write(tag, fd, w.bytes, w.offset);
@@ -606,11 +634,11 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                 },
                 .rename => |r| {
                     try self.queue();
-                    _ = try self.io.renameat(tag, dir, r.from.ptr, dir, r.to.ptr, 0);
+                    _ = try self.io.renameat(tag, under, r.from.ptr, under, r.to.ptr, 0);
                 },
                 .remove => |r| {
                     try self.queue();
-                    _ = try self.io.unlinkat(tag, dir, r.path.ptr, 0);
+                    _ = try self.io.unlinkat(tag, under, r.path.ptr, 0);
                 },
             }
             return .flying;
@@ -682,6 +710,52 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             return soon;
         }
 
+        // ---- a drive's directory listed, by the thread's helper
+
+        /// A list of a drive's directory to hand to the helper, which makes the call that
+        /// waits on the drive (`dir.list`).
+        pub const Owed = struct { id: flights.Id, fd: i32, into: []u8 };
+
+        /// The next list of a drive not yet handed to the helper, taken as handed. The
+        /// thread asks until null, and says `listUnasked` for one the helper had no room for.
+        pub fn listOwed(self: *Self) ?Owed {
+            for (&self.flying.slot, 0..) |*s, i| {
+                const flight = if (s.flight) |*f| f else continue;
+                if (flight.op != .list or flight.step != 0 or flight.given_up) continue;
+                if (self.root[flight.volume.index()] != .drive) continue;
+                const held = self.opened(flight.op.list.file) orelse continue;
+                flight.step = 1;
+                return .{ .id = .{ .slot = @intCast(i), .generation = s.generation }, .fd = held.fd, .into = flight.op.list.into };
+            }
+            return null;
+        }
+
+        /// The helper had no room: the list is owed again.
+        pub fn listUnasked(self: *Self, id: flights.Id) void {
+            if (self.flying.get(id)) |flight| flight.step = 0;
+        }
+
+        /// The helper's answer to a list: its op's result waits to be taken (`take`).
+        pub fn listed(self: *Self, id: flights.Id, result: dir.Listed) void {
+            const flight = self.flying.get(id) orelse return;
+            const done: op.Done = if (flight.given_up) .{ .failed = self.why(flight, .CANCELED) } else switch (result) {
+                .listed => |n| .{ .listed = n },
+                .failed => |e| .{ .failed = self.why(flight, e) },
+            };
+            const who = flight.who;
+            _ = self.flying.end(id);
+            self.put(.{ .done = .{ .who = who, .done = done } });
+        }
+
+        /// Whether a list of this file is in flight.
+        fn listing(self: *const Self, f: op.File) bool {
+            for (&self.flying.slot) |*s| {
+                const flight = if (s.flight) |*fl| fl else continue;
+                if (flight.op == .list and flight.op.list.file.slot == f.slot and flight.op.list.file.generation == f.generation) return true;
+            }
+            return false;
+        }
+
         // ---- an op's steps
 
         /// What a completion means for its op: the op's result, or null when another of
@@ -721,7 +795,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                                 .device => is_device,
                             };
                             if (!as_asked) return try self.undo(id, flight, fd, .not_a_file);
-                            held.* = .{ .open = .{ .volume = flight.volume, .fd = fd } };
+                            held.* = .{ .open = .{ .volume = flight.volume, .fd = fd, .directory = is_directory } };
                             const changed: u64 = @as(u64, @bitCast(facts.mtime.sec)) *% std.time.ns_per_s +% facts.mtime.nsec;
                             return .{ .opened = .{
                                 .file = .{ .slot = @intCast(slot), .generation = self.file[slot].generation },
@@ -769,6 +843,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                     return if (failed) .{ .failed = self.why(flight, cqe.err()) } else .ok;
                 },
                 .sync, .rename, .remove => return if (failed) .{ .failed = self.why(flight, cqe.err()) } else .ok,
+                .list => unreachable, // no ring request is a list's
             }
         }
 
@@ -793,6 +868,17 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         }
 
         fn giveUp(self: *Self, id: flights.Id) !void {
+            if (self.flying.get(id)) |flight| if (flight.op == .list) {
+                // a list is the helper's, which no ring request reaches: one not yet handed
+                // over ends here, and one it has ends when it answers (`listed`)
+                if (flight.step == 0) {
+                    const who = flight.who;
+                    const done: op.Done = .{ .failed = self.why(flight, .CANCELED) };
+                    _ = self.flying.end(id);
+                    self.put(.{ .done = .{ .who = who, .done = done } });
+                }
+                return;
+            };
             try self.queue();
             _ = try self.io.cancel(word(id, .give_up), word(id, .op), 0);
         }
@@ -809,7 +895,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             self.file[slot].generation +%= 1;
         }
 
-        const Open = struct { volume: op.Volume, fd: i32 };
+        const Open = struct { volume: op.Volume, fd: i32, directory: bool };
 
         /// A file as held open, or null: never opened, closed since, or being closed.
         fn opened(self: *const Self, f: op.File) ?Open {
@@ -817,7 +903,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             const entry = &self.file[f.slot];
             if (entry.generation != f.generation) return null;
             return switch (entry.held) {
-                .open => |held| .{ .volume = held.volume, .fd = held.fd },
+                .open => |held| .{ .volume = held.volume, .fd = held.fd, .directory = held.directory },
                 .free, .opening, .closing, .remote => null,
             };
         }

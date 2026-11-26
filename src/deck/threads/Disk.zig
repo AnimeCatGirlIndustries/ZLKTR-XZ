@@ -168,6 +168,8 @@ peer_attached: bool = false,
 /// whether they have been.
 peer_by_ns: u64 = 0,
 peer_given_up: bool = false,
+/// A list the helper had no room for: handed over at a later turn.
+lists_owed: bool = false,
 browser: navigator.Browser = .{},
 browser_said: struct { generation: u32 = 0, state: @FieldType(navigator.View, "state") = .offline } = .{},
 
@@ -215,7 +217,7 @@ fn run(self: *Disk, thread: *Thread) !void {
     defer self.mounter.stop();
     // what a program before this one left mounted is taken away before anything is mounted
     _ = self.mounter.ask(.sweep);
-    self.loader.init(self.tracks, &all, &self.mounter, &self.drives, &self.shared.lane, &self.shared.overview, &self.shared.detail, &self.shared.artwork, self.region);
+    self.loader.init(self.tracks, &all, &self.drives, &self.shared.lane, &self.shared.overview, &self.shared.detail, &self.shared.artwork, self.region);
 
     for (std.enums.values(Socket)) |socket| self.shared.drive[@backingInt(socket)].publish(&self.drives[@backingInt(socket)].state);
     // every block device there is, said again: a stick already in is met as one plugged now
@@ -317,13 +319,18 @@ fn run(self: *Disk, thread: *Thread) !void {
                 .give_up => {},
             },
         };
-        // a peer's results and news, which its socket's completions brought
-        while (all.take()) |taken| switch (taken) {
-            .done => |d| try self.done(&all, d.who, d.done),
-            .told => |news| try self.told(&all, news),
-        };
+        try self.taken(&all);
     }
     log.info("stopped", .{});
+}
+
+/// The results and news that came by no completion of the ring's own: a peer's, which its
+/// socket's completions brought, and a drive's list, which the helper answered.
+fn taken(self: *Disk, all: *Files) !void {
+    while (all.take()) |t| switch (t) {
+        .done => |d| try self.done(all, d.who, d.done),
+        .told => |news| try self.told(all, news),
+    };
 }
 
 /// What every turn does whatever woke it: every op past its deadline given up, each check
@@ -354,7 +361,16 @@ fn turn(self: *Disk, all: *Files) !void {
     try self.keep(all);
     try self.reach(all);
     try self.browse(all);
+    // a drive's directory is listed by the helper: each list not yet handed to it is
+    while (all.listOwed()) |owed| {
+        if (self.mounter.ask(.{ .list = .{ .id = owed.id, .fd = owed.fd, .into = owed.into.ptr, .len = @intCast(owed.into.len) } })) continue;
+        all.listUnasked(owed.id);
+        self.lists_owed = true;
+        break;
+    } else self.lists_owed = false;
     try all.pump();
+    // what this turn ended without the ring: an op given up before it was begun
+    try self.taken(all);
 }
 
 fn dispatchRequest(self: *Disk, asked: asking.Request) void {
@@ -547,7 +563,7 @@ fn kept(self: *Disk, ended: ?preferences.Ended) void {
 
 /// Whether anything is owed that no completion will bring.
 fn owes(self: *const Disk) bool {
-    if (self.browser.waiting()) return true;
+    if (self.browser.waiting() or self.lists_owed) return true;
     // a peer being reached has a deadline no completion marks
     if (self.peer_is.state == .reaching) return true;
     for (std.enums.values(Socket)) |socket| {
@@ -653,7 +669,7 @@ fn answered(self: *Disk, all: *Files, answer: Mounter.Answer) !void {
             self.asked[s] = false;
             try self.apply(all, unmounted.socket, self.drives[s].on(.{ .unmounted = unmounted.made }));
         },
-        .found => |found| self.loader.found(found.socket, found.len),
+        .listed => |listed| all.listed(listed.id, if (listed.result < 0) .{ .failed = @fromBackingInt(@as(u16, @intCast(-listed.result))) } else .{ .listed = @intCast(listed.result) }),
     }
 }
 

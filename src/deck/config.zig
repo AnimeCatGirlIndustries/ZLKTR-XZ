@@ -592,8 +592,9 @@ pub const load = struct {
     /// write (5.9 s; xzii's storage spec). A first value.
     pub const read_within_ms = 10_000;
 
-    /// A choice: a peer's directory read at once, to find a file in: its first entries,
-    /// about a hundred and fifty of a stat each.
+    /// A choice: a directory's entries listed at once, to find a file in or to browse: a
+    /// buffer's worth, about a hundred and fifty entries of a short name each, and the
+    /// rest in as many more lists as it takes.
     pub const listing_bytes = 16 * 1024;
 
     /// The most bytes of a picture embedded in a file that are passed to the jog: a lane's

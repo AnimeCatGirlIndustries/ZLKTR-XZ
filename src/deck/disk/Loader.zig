@@ -33,7 +33,6 @@ const io = @import("io.zig");
 const lane_module = @import("lane.zig");
 const request_module = @import("request.zig");
 const volume = @import("volume.zig");
-const Mounter = @import("Mounter.zig");
 const browser = @import("browser.zig");
 
 const log = std.log.scoped(.disk);
@@ -85,7 +84,7 @@ const Lane = struct {
         empty,
         /// Asked, waiting for the region: another lane's load holds it.
         waiting,
-        /// The helper is to find the next file of the drive's root.
+        /// The next file is being found: its directory is listed.
         finding,
         /// The file is being opened.
         opening,
@@ -214,7 +213,6 @@ const Spent = struct {
 
 arena: *Arena,
 all: *io.Files,
-mounter: *Mounter,
 /// Each socket's drive, as the thread holds it: read here, never changed.
 drives: *const [sockets]volume.Drive,
 /// What each lane says, its overview and its rows: published here.
@@ -235,13 +233,14 @@ queued: u8 = 0,
 /// Whether the peer's files may be read: the disk thread says.
 peer_present: bool = false,
 peer_epoch: u32 = 0,
-/// A peer's directory as read, to find a file in.
+/// A directory's entries as listed, to find a file in: a buffer's worth at a time.
 listing: [config.load.listing_bytes]u8 = undefined,
 /// The directory being listed, while its open is in flight.
 listing_path: [32:0]u8 = undefined,
-/// Which lane's finding of a name each socket's helper call is for, and under which
-/// count of that lane's: an answer for a load since let go is not the next load's.
-finding: [sockets]?struct { lane: u8, epoch: u16 } = @splat(null),
+/// The name found so far in the directory being listed: the first, in the order of the
+/// names' bytes, after the one last tried. None while `best_len` is 0.
+best: [files.op.name_bytes]u8 = undefined,
+best_len: u16 = 0,
 /// Files to be let go of when the files' table has room for the op.
 closes: [2 * lanes]?files.File = @splat(null),
 /// A page's file frames, between the region's bytes and the page made; and the page's own
@@ -255,8 +254,8 @@ block: codec.flac.Block = undefined,
 mp3: codec.mp3.Decoder = .{},
 
 /// Make the loader's value, in place. Every lane says it is empty.
-pub fn init(self: *Loader, arena: *Arena, all: *io.Files, mounter: *Mounter, drives: *const [sockets]volume.Drive, said: *[lanes]rt.Published(Said), overviews: *[lanes]rt.Published(waveform.Overview), details: *[lanes]rt.Published(detail.Detail), artworks: *[lanes]rt.Published(lane_module.Artwork), region: []u8) void {
-    self.* = .{ .arena = arena, .all = all, .mounter = mounter, .drives = drives, .said = said, .overviews = overviews, .details = details, .artworks = artworks, .region = region };
+pub fn init(self: *Loader, arena: *Arena, all: *io.Files, drives: *const [sockets]volume.Drive, said: *[lanes]rt.Published(Said), overviews: *[lanes]rt.Published(waveform.Overview), details: *[lanes]rt.Published(detail.Detail), artworks: *[lanes]rt.Published(lane_module.Artwork), region: []u8) void {
+    self.* = .{ .arena = arena, .all = all, .drives = drives, .said = said, .overviews = overviews, .details = details, .artworks = artworks, .region = region };
     for (0..lanes) |l| {
         self.say(@intCast(l), .empty);
         self.overviews[l].publish(&self.lane[l].overview.view);
@@ -415,23 +414,6 @@ pub fn left(self: *Loader, source: Source) void {
     }
 }
 
-/// The helper found the next name of a socket's root, or that there is none.
-pub fn found(self: *Loader, socket: Socket, len: u16) void {
-    const s = @backingInt(socket);
-    const asked = self.finding[s] orelse return;
-    self.finding[s] = null;
-    const l = asked.lane;
-    const lane = &self.lane[l];
-    // the lane moved on while the helper looked: a load since asked asks again on its turn
-    if (lane.epoch != asked.epoch or lane.state != .finding or !lane.source.eql(.{ .drive = socket })) return;
-    if (len == 0) return self.refuse(l, lane.last);
-    @memcpy(lane.path[0..len], self.mounter.names[s].found[0..len]);
-    lane.path[len] = 0;
-    lane.path_len = len;
-    lane.tried += 1;
-    lane.state = .opening;
-}
-
 /// The peer's files may be read now, or may not: the disk thread says. Going, what was
 /// loaded from it is gone as a pulled drive's is.
 pub fn peerPresent(self: *Loader, present: bool) void {
@@ -440,39 +422,53 @@ pub fn peerPresent(self: *Loader, present: bool) void {
     if (!present) self.left(.peer);
 }
 
-/// A peer's directory read: the first of its entries the lane is after. In `lib/`, the first
-/// library, by its directory's name; in a library's `audio/`, the first file after the one
-/// last tried, in the order of the names' bytes, as a drive's root is taken.
+/// Some of a directory's entries, listed: the best of them kept. In a peer's `lib/`, the
+/// first library, by its directory's name; in a library's `audio/` and in a drive's root,
+/// the first file after the one last tried, in the order of the names' bytes. A directory
+/// has no order of its own, so every entry is looked at.
 fn listed(self: *Loader, l: u8, entries: []const u8) void {
     const lane = &self.lane[l];
-    const in_lib = lane.library_len == 0;
+    const in_lib = lane.source == .peer and lane.library_len == 0;
     // the name last tried: what the next is after
     const after: []const u8 = if (in_lib) "" else after: {
         const tried = lane.path[0..lane.path_len];
-        break :after if (std.mem.lastIndexOfScalar(u8, tried, '/')) |slash| tried[slash + 1 ..] else "";
+        break :after if (std.mem.lastIndexOfScalar(u8, tried, '/')) |slash| tried[slash + 1 ..] else tried;
     };
-    var best: ?[]const u8 = null;
     var at: usize = 0;
-    while (at < entries.len) {
-        const entry = core.ninep.codec.decodeStat(entries[at..]) catch break;
-        at += entry.len;
-        const name = entry.stat.name;
-        const directory = entry.stat.qid.type & core.ninep.protocol.qid_type.dir != 0;
-        if (in_lib != directory or name.len == 0) continue;
-        if (!in_lib and std.mem.order(u8, name, after) != .gt) continue;
-        if (in_lib and name.len > lane.library.len) continue;
-        if (best == null or std.mem.order(u8, name, best.?) == .lt) best = name;
+    while (core.listing.next(entries, &at) catch null) |entry| {
+        if (in_lib != entry.directory or entry.name.len == 0 or entry.name.len > self.best.len) continue;
+        if (!in_lib and std.mem.order(u8, entry.name, after) != .gt) continue;
+        if (in_lib and entry.name.len > lane.library.len) continue;
+        if (self.best_len != 0 and std.mem.order(u8, entry.name, self.best[0..self.best_len]) != .lt) continue;
+        @memcpy(self.best[0..entry.name.len], entry.name);
+        self.best_len = @intCast(entry.name.len);
     }
-    const name = best orelse return self.refuse(l, lane.last);
-    if (in_lib) {
-        @memcpy(lane.library[0..name.len], name);
-        lane.library_len = @intCast(name.len);
-        // the library's audio is listed next, at the lane's next turn
-        return;
+}
+
+/// The directory is listed to its end: the name found is the file tried next, or, in a
+/// peer's `lib/`, the library whose audio is listed next.
+fn found(self: *Loader, l: u8) void {
+    const lane = &self.lane[l];
+    if (self.best_len == 0) return self.refuse(l, lane.last);
+    const name = self.best[0..self.best_len];
+    switch (lane.source) {
+        .peer => {
+            if (lane.library_len == 0) {
+                @memcpy(lane.library[0..name.len], name);
+                lane.library_len = @intCast(name.len);
+                // the library's audio is listed next, at the lane's next turn
+                return;
+            }
+            const path = std.fmt.bufPrint(&lane.path, "lib/{s}/audio/{s}", .{ lane.library[0..lane.library_len], name }) catch return self.refuse(l, lane.last);
+            lane.path[path.len] = 0;
+            lane.path_len = @intCast(path.len);
+        },
+        .drive => {
+            @memcpy(lane.path[0..name.len], name);
+            lane.path[name.len] = 0;
+            lane.path_len = @intCast(name.len);
+        },
     }
-    const path = std.fmt.bufPrint(&lane.path, "lib/{s}/audio/{s}", .{ lane.library[0..lane.library_len], name }) catch return self.refuse(l, lane.last);
-    lane.path[path.len] = 0;
-    lane.path_len = @intCast(path.len);
     lane.tried += 1;
     lane.state = .opening;
 }
@@ -520,23 +516,31 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
                 if (self.active != null and self.active.?.info != null) self.look(l);
             },
             .failed => |fault| self.readFailed(l, fault),
-            .opened, .wrote, .ok => self.readFailed(l, .refused),
+            .opened, .listed, .wrote, .ok => self.readFailed(l, .refused),
         },
         .list_open => switch (result) {
             .opened => |opened| {
                 load.listing = opened.file;
-                self.ask(l, .list_read, .{ .read = .{ .file = opened.file, .offset = 0, .into = &self.listing } }) catch return self.refuse(l, .read_failed);
+                self.ask(l, .list_read, .{ .list = .{ .file = opened.file, .into = &self.listing } }) catch return self.refuse(l, .read_failed);
             },
-            // no library, or none with audio: nothing on the peer is loaded
+            // no library, or none with audio: nothing of the volume is loaded
             else => self.refuse(l, lane.last),
         },
-        .list_read => {
-            if (load.listing) |file| self.close(file);
-            load.listing = null;
-            switch (result) {
-                .read => |n| self.listed(l, self.listing[0..n]),
-                else => self.refuse(l, .read_failed),
-            }
+        .list_read => switch (result) {
+            // some of its entries, and the ones after them asked for; none: its end
+            .listed => |n| if (n != 0) {
+                self.listed(l, self.listing[0..n]);
+                self.ask(l, .list_read, .{ .list = .{ .file = load.listing.?, .into = &self.listing } }) catch return self.refuse(l, .read_failed);
+            } else {
+                self.close(load.listing.?);
+                load.listing = null;
+                self.found(l);
+            },
+            else => {
+                if (load.listing) |file| self.close(file);
+                load.listing = null;
+                self.refuse(l, .read_failed);
+            },
         },
     }
 }
@@ -1023,19 +1027,16 @@ fn advance(self: *Loader, until: u64) !void {
     const l = load.lane;
     const lane = &self.lane[l];
     switch (lane.state) {
-        .finding => switch (lane.source) {
-            .drive => |socket| {
-                const s = @backingInt(socket);
-                if (self.finding[s] != null) return;
-                self.mounter.names[s].setAfter(lane.path[0..lane.path_len]);
-                if (self.mounter.ask(.{ .first = socket })) self.finding[s] = .{ .lane = l, .epoch = lane.epoch };
-            },
-            // a peer's directory is listed through `files`: its library's first, then its audio
-            .peer => if (!load.flying and load.listing == null) {
-                // the path is kept in the loader's value: a request borrows it until its result
-                const path = if (lane.library_len == 0) "lib" else std.fmt.bufPrintSentinel(&self.listing_path, "lib/{s}/audio", .{lane.library[0..lane.library_len]}, 0) catch unreachable;
-                try self.ask(l, .list_open, .{ .open = .{ .volume = io.peer, .path = path, .access = .directory } });
-            },
+        // the directory the next file is found in is listed through `files`, a drive's as a
+        // peer's: a drive's root; a peer's libraries first, then its library's audio
+        .finding => if (!load.flying and load.listing == null) {
+            // the path is kept in the loader's value: a request borrows it until its result
+            const path: files.Path = switch (lane.source) {
+                .drive => files.op.root,
+                .peer => if (lane.library_len == 0) "lib" else std.fmt.bufPrintSentinel(&self.listing_path, "lib/{s}/audio", .{lane.library[0..lane.library_len]}, 0) catch unreachable,
+            };
+            self.best_len = 0;
+            try self.ask(l, .list_open, .{ .open = .{ .volume = lane.source.volume(), .path = path, .access = .directory } });
         },
         .opening => if (!load.flying) {
             try self.ask(l, .open, .{ .open = .{ .volume = lane.source.volume(), .path = lane.path[0..lane.path_len :0], .access = .read } });
