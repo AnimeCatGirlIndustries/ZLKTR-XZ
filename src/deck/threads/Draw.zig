@@ -132,8 +132,9 @@ connection: Connection = .{},
 /// The jogs' display's mode, as the controls thread last published it: DECK's row.
 jog_display: links.jog_display.Mode = .simple,
 status: info.Status = .{},
-/// The pairing as the deck-net thread last published it, read whole.
-code: scene.pairing.Pairing = .{},
+/// The pairing as the deck-net thread last published it, read whole. A publication
+/// pointer alone is not readiness: startup may still be pending or have failed.
+code: ?scene.pairing.Pairing = null,
 /// The refresh the display last said it showed a frame on: what the blink is counted from.
 last_shown: ?draw.display.Shown = null,
 pace: draw.pace.State = .{},
@@ -294,10 +295,11 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
             self.code = read_code;
         } else if (published.generation() != 0) self.missed +%= 1;
     }
-    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status, .pairing = if (self.pairing != null) &self.code else null, .jog_display = self.jog_display, .connection = &self.connection } else null;
+    const pairing = if (self.code) |*code| code else null;
+    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status, .pairing = pairing, .jog_display = self.jog_display, .connection = &self.connection } else null;
     const browsing: ?scene.browser.Shown = if (self.browser) |b| .{ .selection = b, .page = &self.browser_page } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
-    scene.screen.build(list, &decks, open, browsing, if (self.pairing != null) &self.code else null, &self.overlays, at);
+    scene.screen.build(list, &decks, open, browsing, pairing, &self.overlays, at);
     self.dropped +%= list.dropped;
 }
 

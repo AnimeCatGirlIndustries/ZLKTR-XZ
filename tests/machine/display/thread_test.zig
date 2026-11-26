@@ -222,6 +222,15 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.picture();
     far.pixel(600, 103, 0xFFB300);
     far.pixel(130, 282, 0x3C3C3C);
+    // A network publication pointer with no initial snapshot (pending or failed
+    // startup) says NOT SERVING in dim ink, not WITH THE DESKTOP in enabled ink.
+    // The first glyph's top-left stroke: value starts at x284, row 2 at y160.
+    far.pixel(285, 165, 0x686868);
+    try step.caughtUp();
+    pairing.publish(&.{});
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(285, 165, label);
     try step.caughtUp();
     var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .path = .of("lib/library/audio"), .count = 2 };
     file_page.rows[0] = .{ .name = .of("FIRST.WAV"), .directory = false, .bytes = 100 };

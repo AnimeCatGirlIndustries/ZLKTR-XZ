@@ -27,7 +27,7 @@ What another thread reaches is `Net.Shared`, placed once by the program:
 
 | Field | Is | Whose |
 |---|---|---|
-| `pairing` | an `rt.Published(Pairing)`: `code` (the six digits as values 0 to 9 while shown), `until_ns` (when it stops standing, monotonic), `tries`, `ended` (`paired`, `expired`, `refused` for tries spent, `cancelled` at the deck) with `ended_ns`, `paired` (the last client's uid) and `paired_name` (its name as its announcement gave it, filled in when discovery hears it, the pairing published again then) | the thread publishes when it changes; the screen reads |
+| `pairing` | an `rt.Published(Pairing)`: `code` (the six digits as values 0 to 9 while shown), `until_ns` (when it stops standing, monotonic), `tries`, `ended` (`paired`, `expired`, `refused` for tries spent, `cancelled` at the deck) with `ended_ns`, `paired` (the last client's uid) and `paired_name` (its name as its announcement gave it, filled in when discovery hears it, the pairing published again then) | the thread publishes an initial idle view after successful setup, before saying it is in place, then when it changes; controls and screen read |
 | `peers` | an `rt.PublishedList(Peer, config.net.peers)`: each device found, its uid, kind (`desktop`, `deck`, `other`), name, address, port and when its records run out, and the session key kept for it at a pairing, when one is (published again when a pairing keeps one) | the thread publishes when they change; the disk thread (P5) and the screen read |
 | `discovery` | an `rt.Published(DiscoveryStatus)`: no interface, ready, interface lookup failed, join failed or send failed; join/send failure counters and the last socket error | diagnostic publication, separate from the peer list; no new screen behavior |
 | `requests` | the ring of `Request` | the controls thread alone pushes, then adds to `wake` |
@@ -114,7 +114,10 @@ only on this screen. Disconnected endpoint fields say "--".
 
 PAIR uses the same network request as SYSTEM's existing PAIR row. The displayed
 code and CANCEL keep their existing presentation; CANCEL goes to the network
-thread. When the deck has no identity and cannot serve, PAIR is inactive. Touches
+thread. Until the network thread publishes its initial view, including when it
+has no identity or startup fails, PAIR is inactive and says NOT SERVING. Both
+controls and drawing require a successfully read view; a publication pointer
+alone is not readiness. Touches
 go to a whole brake overlay first, then the pairing dialog, then the menu beneath.
 
 FILES opens the [file navigator](files.md#the-file-navigator). The disk thread

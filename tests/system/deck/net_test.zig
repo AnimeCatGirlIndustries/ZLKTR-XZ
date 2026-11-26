@@ -20,6 +20,10 @@ const desktop_uid: core.ids.Uid = .from(0x0FED_CBA9_8765_4321);
 var shared: Net.Shared = undefined;
 var thread: Net = undefined;
 var buffer: [msize]u8 = undefined;
+// Placed with the network thread: this case uses the real controls adapter without
+// opening its hardware links. No fixture publishes pairing on the network's behalf.
+var pair_controls: @import("controls_test.zig").Made = .{};
+var failed_controls: @import("controls_test.zig").Made = .{};
 
 /// The loopback up for the test: the emulator's test machine starts with it down, as the
 /// kernel makes it, and another case is about that, so it is brought up only where it is
@@ -135,6 +139,97 @@ fn pairedNow(view: Pairing) bool {
 
 fn cancelledNow(view: Pairing) bool {
     return view.ended == .cancelled;
+}
+
+test "startup pairing publication lets fresh controls request and cancel the first code" {
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    try shared.init();
+    defer shared.deinit();
+    try pair_controls.begin();
+    defer pair_controls.end();
+    const controls = &pair_controls.controls;
+    controls.net = .{ .requests = &shared.requests, .wake = shared.wake, .pairing = &shared.pairing };
+    thread.init(&shared, deck_uid, "test-build");
+
+    // A pointer alone is not readiness. This is the same unpublished state a
+    // startup failure leaves, and the first touch must not ask a stopped server.
+    controls.look();
+    try testing.expect(controls.state.pairing == null);
+    controls.feed(.{ .control = .{ .control = .menu, .value = 1, .t_ns = 0, .level = false } });
+    const targets = deck.scene.targets;
+    const tab = targets.tabBox(.network);
+    controls.feed(.{ .touch = .{ .at = .{ .x = tab.x + 5, .y = tab.y + 5 }, .t_ns = 1 } });
+    controls.feed(.{ .touch = .{ .at = null, .t_ns = 2 } });
+    const pair = targets.rowBox(@backingInt(targets.NetworkRow.pair));
+    controls.feed(.{ .touch = .{ .at = .{ .x = pair.x + 5, .y = pair.y + 5 }, .t_ns = 3 } });
+    var requested: deck.net.Request = undefined;
+    try testing.expect(!shared.requests.pop(&requested));
+    try testing.expectEqual(@as(u64, 0), os.sys.taken(shared.wake));
+    controls.feed(.{ .touch = .{ .at = null, .t_ns = 4 } });
+
+    try thread.start();
+    defer thread.stop();
+    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    controls.look();
+    try testing.expect(controls.state.pairing != null);
+    try testing.expect(controls.state.pairing.?.code == null);
+    controls.feed(.{ .touch = .{ .at = .{ .x = pair.x + 5, .y = pair.y + 5 }, .t_ns = os.sys.monotonicNs() } });
+    _ = try awaitPairing(&codeShown);
+
+    controls.look();
+    controls.feed(.{ .touch = .{ .at = null, .t_ns = os.sys.monotonicNs() } });
+    const cancel = targets.pairingBox(.cancel);
+    controls.feed(.{ .touch = .{ .at = .{ .x = cancel.x + 5, .y = cancel.y + 5 }, .t_ns = os.sys.monotonicNs() } });
+    _ = try awaitPairing(&cancelledNow);
+}
+
+test "failed network startup leaves pairing unpublished and PAIR inactive" {
+    // Isolate the intentionally failing service and its expected error log from
+    // the test runner. The child still asserts the thread's failure and every
+    // readiness/control result; only those assertions permit a successful exit.
+    const child = linux.fork();
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(child));
+    if (child == 0) {
+        failedStartup() catch |err| {
+            std.debug.print("failed-start readiness check: {t}\n", .{err});
+            linux.exit_group(1);
+        };
+        linux.exit_group(0);
+    }
+    var status: i32 = 0;
+    try testing.expectEqual(child, linux.wait4(@intCast(child), &status, 0, null));
+    try testing.expectEqual(@as(i32, 0), status);
+}
+
+fn failedStartup() !void {
+    const sock = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(sock));
+    const occupied: i32 = @intCast(sock);
+    defer os.sys.close(occupied);
+    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, deck.config.net.port), .addr = 0 };
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.bind(occupied, @ptrCast(&address), @sizeOf(linux.sockaddr.in))));
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(occupied, 1)));
+
+    try shared.init();
+    defer shared.deinit();
+    try failed_controls.begin();
+    defer failed_controls.end();
+    const controls = &failed_controls.controls;
+    controls.net = .{ .requests = &shared.requests, .wake = shared.wake, .pairing = &shared.pairing };
+    thread.init(&shared, deck_uid, "test-build");
+    try thread.start();
+    defer thread.stop();
+    try testing.expectEqual(deck.Thread.Placed{ .ended = .body }, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try testing.expectEqual(@as(u32, 0), shared.pairing.generation());
+    controls.look();
+    try testing.expect(controls.state.pairing == null);
+    controls.state.menu = .{ .tab = .network };
+    const pair = deck.scene.targets.rowBox(@backingInt(deck.scene.targets.NetworkRow.pair));
+    controls.feed(.{ .touch = .{ .at = .{ .x = pair.x + 5, .y = pair.y + 5 }, .t_ns = os.sys.monotonicNs() } });
+    var requested: deck.net.Request = undefined;
+    try testing.expect(!shared.requests.pop(&requested));
+    try testing.expectEqual(@as(u64, 0), os.sys.taken(shared.wake));
 }
 
 test "a desktop pairs by the code the deck shows, reads the deck's device record, and comes back with the key it was given; a key the deck never gave is refused" {

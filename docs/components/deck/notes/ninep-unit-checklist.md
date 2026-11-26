@@ -1,10 +1,12 @@
 # 9P unit check, prepared 2026-11-25
 
-This is the next physical verification sequence for `ninep-browser`, implementation
-`383b829`. It has not run. The desktop owner is coordinating Colin's availability
-and one server restart, with its command waiting at the code prompt before the
-unit requests a fresh pairing code. Preparation
-here is read-only on the unit; no executable was uploaded or program signalled.
+This is the physical verification sequence for `ninep-browser`. The first trial,
+implementation `383b829`, stopped at a PAIR startup failure and restored the
+installed app; its findings and correction are in
+[pairing-startup-handover.md](pairing-startup-handover.md). The remaining steps need
+the validated replacement candidate. Colin remains available; the desktop owner
+coordinates its command waiting at the code prompt before the unit requests a
+fresh pairing code.
 The [browser hand-over](ninep-browser-handover.md) and
 [multicast hand-over](multicast-handover.md) hold the implementation and existing
 test evidence. This checklist changes no product specification or decision.

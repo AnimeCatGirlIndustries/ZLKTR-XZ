@@ -14,7 +14,7 @@ const lane = deck.disk.lane;
 const Controls = deck.threads.Controls;
 
 /// The thread's value with what it is handed, as the program's start will hand it.
-const Made = struct {
+pub const Made = struct {
     rings: [board.decks]engine.command.Ring = @splat(.{}),
     reports: [board.decks]rt.Published(engine.Report) = @splat(.{}),
     requests: deck.disk.request.Ring = .{},
@@ -27,7 +27,7 @@ const Made = struct {
     shared: Controls.Shared = undefined,
     controls: Controls = undefined,
 
-    fn begin(self: *Made) !void {
+    pub fn begin(self: *Made) !void {
         try self.shared.init();
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
@@ -35,7 +35,7 @@ const Made = struct {
         self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .browser = &self.browser });
     }
 
-    fn end(self: *Made) void {
+    pub fn end(self: *Made) void {
         os.sys.close(self.disk_wake);
         self.shared.deinit();
     }

@@ -155,6 +155,9 @@ fn run(self: *Net, thread: *Thread) !void {
     defer for (&self.connections) |*c| if (c.fd) |fd| os.sys.close(fd);
     var group = try multicast.Socket.open();
     defer group.close();
+    // Controls cannot ask for the first code until this initial idle view exists.
+    // Publish only after startup succeeds, before inPlace lets the callers proceed.
+    self.shared.pairing.publish(&self.pairing);
     thread.inPlace();
     log.info("serving 9P on port {d}", .{self.port});
 
