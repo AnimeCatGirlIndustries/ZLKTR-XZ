@@ -28,7 +28,7 @@ Heard on the unit on 2026-11-23 at about 22:45. Since then main carries: WAV, AI
 loads through a 4 MiB load window; embedded artwork; both decks scrolling; the sockets named
 by the panel; settings kept in `deck.conf`; the settings menu with INFO; the jog display;
 the jog modes (one tempo a deck, a tempo lock); the deck's own 9P server, discovery, pairing
-and the peer as a source for LOAD; the supervisor's orderly stop by signal; the jog and controls rebuilt on a jog tracker and one platter state machine (spec/controls.md; CDJ paused); the NETWORK tab and 9P file browser.
+and the peer as a source for LOAD; the supervisor's orderly stop by signal; the jog and controls rebuilt on a jog tracker and one platter state machine (spec/controls.md; CDJ paused); the NETWORK tab and 9P file browser, shown working on the unit by Colin and done (D127).
 
 ## On the unit
 
@@ -88,9 +88,7 @@ What Colin's return settles, in order:
 2. The knob: brake at both stops; SHIFT + knob the start; JOG MODE (VINYL) + knob the lift
    (D122), shown on the panel.
 3. The power switch off: the fade, the stick unmounted, the power-off.
-4. The 9P browser against his `zlktr serve`: NETWORK tab, pairing, browse, LOAD; then wired,
-   a pulled cable (M4), both decks playing.
-5. Ten whole jog turns reading 64,800 counts; the link slip counters across restarts.
+4. Ten whole jog turns reading 64,800 counts; the link slip counters across restarts.
 
 ## The development machine
 
