@@ -144,8 +144,10 @@ const Load = struct {
     /// No more of the file will arrive: all of it has, or its drive left, or its reads
     /// failed to the end of their tries.
     read_end: bool = false,
-    /// An op of it is in flight: one at a time, and only its result clears this.
+    /// An op of it is in flight: one at a time, and only its result clears this. `who` is
+    /// who asked it, as `files` knows it.
     flying: bool = false,
+    who: io.Who = .closed,
     /// Let go of: its lane is no longer its. It holds the region, the listing and their
     /// files until the op in flight comes back, as the op borrows them (files/op.zig).
     over: bool = false,
@@ -358,7 +360,11 @@ fn endLoad(self: *Loader) void {
     // a page half made is not going to be: its page of the arena is free again
     if (load.making) |m| _ = self.arena.abandon(m.ticket);
     load.making = null;
-    if (!load.flying) self.finish();
+    if (!load.flying) return self.finish();
+    // its op in flight is wanted no more: given up now, so that the region is the next
+    // load's when the op's result comes, and not at a read's deadline. If it cannot be
+    // asked, the op runs to its result or its deadline as it would have
+    self.all.abandon(load.who, os.sys.monotonicNs()) catch {};
 }
 
 /// The load over and nothing of it in flight: its files let go, the region's pages given
@@ -1138,8 +1144,12 @@ fn begin(self: *Loader) void {
 /// Hand an op of the load in hand over; a refusal is its result now.
 fn ask(self: *Loader, l: u8, what: io.Who.What, asked: files.Op) !void {
     const lane = &self.lane[l];
-    switch (try self.all.submit(asked, .{ .lane = .{ .lane = l, .epoch = lane.epoch, .what = what } }, deadline())) {
-        .flying => self.active.?.flying = true,
+    const who: io.Who = .{ .lane = .{ .lane = l, .epoch = lane.epoch, .what = what } };
+    switch (try self.all.submit(asked, who, deadline())) {
+        .flying => {
+            self.active.?.flying = true;
+            self.active.?.who = who;
+        },
         // no room now: asked again next turn
         .full => {},
         .refused => |fault| self.done(l, lane.epoch, what, .{ .failed = fault }),

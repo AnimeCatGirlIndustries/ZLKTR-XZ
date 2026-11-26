@@ -413,10 +413,13 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try testing.expectEqual(@as(u32, 31), (try awaitLane(shared, left, .refused)).refused.request);
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
 
-    // a load let go of while a read of its is in flight: the read borrows the load window
-    // until its result, so a load asked after it begins only when that read has come back.
-    // Asked while no stick is in, it takes the stick put in while the read is held, which
-    // it would not had it begun at once: then it would have taken the peer's file
+    // a load let go of while a read of its is in flight gives the read up at once
+    // (`Files.abandon`): the read's result comes, late, its request flushed, and the load
+    // window is the next load's then, not when the far end answers or at the read's
+    // deadline. So a load asked after it, while no stick is in, begins at once and takes
+    // the peer's file; a stick put in while the far end still holds the read comes too
+    // late to be its source. Had the load waited for the held read, it would have taken
+    // the stick's file
     const right = lane.of(.right, 0);
     far_end.far.hold.store(true, .release);
     // a case that fails lets the far end go on, so that it can be joined
@@ -429,8 +432,8 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try testing.expect(shared.requests.push(&.{ .unload = .{ .deck = .right } }));
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 5 } }));
     os.sys.signal(shared.wake);
-    // the stick, within the held read's deadline (config.load.read_within_ms): its file's
-    // frames the saw's from another place than the peer's
+    // the stick, while the far end still holds the read: its file's frames the saw's from
+    // another place than the peer's
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
@@ -439,14 +442,14 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try bench.putFile("/run/stick/1/b tone.wav", &other);
     try testing.expectEqual(@as(?u32, 5), if (saidOf(shared, right)) |said| (if (said == .loading) said.loading.request else null) else null);
     far_end.far.hold.store(false, .release);
-    const from_stick = (try awaitLane(shared, right, .ready)).ready;
-    try testing.expectEqual(@as(u32, 5), from_stick.request);
-    try testing.expectEqualStrings("b tone.wav", from_stick.name.slice());
+    const from_peer = (try awaitLane(shared, right, .ready)).ready;
+    try testing.expectEqual(@as(u32, 5), from_peer.request);
+    try testing.expectEqualStrings("a tone.wav", from_peer.name.slice());
     for (0..(tone_frames + 4095) / 4096) |pcm_page| {
         const first = pcm_page * 4096;
         const n = @min(4096, tone_frames - first);
-        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, from_stick.loaded, @intCast(first), heard[0..n]));
-        for (heard[0..n], first..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(5_000 + i)) * 256)) * deck.arena.sample.scale, frame[0]);
+        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, from_peer.loaded, @intCast(first), heard[0..n]));
+        for (heard[0..n], first..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(i)) * 256)) * deck.arena.sample.scale, frame[0]);
     }
     try testing.expect(shared.requests.push(&.{ .unload = .{ .deck = .right } }));
     os.sys.signal(shared.wake);

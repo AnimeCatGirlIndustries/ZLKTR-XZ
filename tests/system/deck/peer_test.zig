@@ -398,3 +398,25 @@ test "a session that ends with a flush still awaited takes the flush with it: th
     try testing.expectEqual(@as(?Files.Taken, null), bench.all.take());
     try testing.expectEqual(@as(?u64, null), bench.all.soonest());
 }
+
+test "an op its asker wants no more is given up at once, however far its deadline: a read the far end holds fails late now, its request flushed, and the session and its file go on" {
+    var bench: Bench = undefined;
+    try bench.begin(null);
+    defer bench.end();
+    _ = try bench.told();
+    const file = (try bench.do(.{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } })).opened;
+    // the far end holds this read, and its deadline never comes
+    try testing.expectEqual(Files.Submit.flying, try bench.all.submit(.{ .read = .{ .file = file.file, .offset = Far.stall_at, .into = read_back[0..1024] } }, 9, never));
+    try bench.all.pump();
+    // another asker's op is not this one's to give up
+    try bench.all.abandon(8, os.sys.monotonicNs());
+    try testing.expectEqual(@as(?Files.Taken, null), bench.all.take());
+    try bench.all.abandon(9, os.sys.monotonicNs());
+    const given_up = bench.all.take().?.done;
+    try testing.expectEqual(@as(u8, 9), given_up.who);
+    try testing.expectEqual(Done{ .failed = .late }, given_up.done);
+    // the buffer it borrowed is its asker's again, and the session answers the next read
+    try testing.expectEqual(Done{ .read = 1024 }, try bench.do(.{ .read = .{ .file = file.file, .offset = 0, .into = read_back[0..1024] } }));
+    for (read_back[0..1024], 0..) |b, i| try testing.expectEqual(Far.byteAt(i), b);
+    try testing.expectEqual(Done.ok, try bench.do(.{ .close = file.file }));
+}

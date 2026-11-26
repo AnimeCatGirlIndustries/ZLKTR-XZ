@@ -683,6 +683,22 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             if (comptime shape.peer != null) self.flushesOverdue(now_ns);
         }
 
+        /// Whoever asked wants its op no more: every op of `who` in flight is given up now,
+        /// as one past its deadline is. Its result still comes, `late` unless it had
+        /// finished: at once for a peer's, whose request is flushed, and when the kernel or
+        /// the helper lets go of it for a drive's. So what an op borrows is free as soon as
+        /// may be, and not at a deadline set for a drive that stalls.
+        pub fn abandon(self: *Self, who: Who, now_ns: u64) !void {
+            for (&self.flying.slot, 0..) |*s, i| {
+                const flight = if (s.flight) |*f| f else continue;
+                if (flight.given_up or !std.meta.eql(flight.who, who)) continue;
+                flight.given_up = true;
+                const id: flights.Id = .{ .slot = @intCast(i), .generation = s.generation };
+                if (comptime shape.peer != null) if (self.lateOnPeer(id, now_ns)) continue;
+                try self.giveUp(id);
+            }
+        }
+
         /// Whether nothing of a volume is in hand: no op of it in flight, no file of it open.
         /// A volume that is leaving may be let go of when this is so.
         pub fn quiet(self: *const Self, volume: op.Volume) bool {
