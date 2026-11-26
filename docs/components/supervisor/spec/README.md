@@ -35,9 +35,19 @@ The same for every end, and the stop the power switch has always made:
    SIGKILL, and waited for 1 s more. The watchdog is kicked throughout.
 3. The program gone (or its wait over), the end is said: `stopped: the kernel is asked to
    power off`, or `stopped: the kernel is asked to restart`. Everything is written out
-   (`sync`), and every file system mounted under the sticks' directory (`/run/stick/`) is
-   unmounted, each one said: `unmounted PATH`, or why not.
-4. The kernel is asked for the end. It does not come back; if it does, why is said.
+   (`sync`), said with how long it took: `written out in N ms`; and every file system mounted
+   under the sticks' directory (`/run/stick/`) is unmounted, each one said: `unmounted PATH`,
+   or why not.
+4. The kernel is asked for the end, said just before: `the kernel is asked for the restart
+   now` (or `power_off`). It does not come back; if it does, why is said.
+
+Each wait in steps 3 and 4 is the kernel's and has no bound of its own: a write-out stuck on
+a drive, an unmount that flushes to one, a driver's shutdown handler. The watchdog is not
+kicked from step 3 on, so one that does not end is ended by the watchdog's reset (the
+driver's period, 60 s as the emulator's machine reads it; in the kernel's own shutdown its
+driver arms it at its longest). Each step is said so that the line that does not come says
+where an end waited (the coordinator, 2026-11-26, after a `reboot` on the unit from which it
+never came back).
 
 A restart is the kernel's restart of the machine: the loader starts again and boots whatever
 image is selected. A power-off is the kernel's: its link driver sends the power controller

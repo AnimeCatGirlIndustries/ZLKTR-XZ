@@ -115,10 +115,16 @@ pub fn signal(pids: []const u32, sig: services.Signal) void {
 
 /// The end: everything written out, the sticks unmounted, and the kernel asked for the end:
 /// a power-off, whose handlers send the power controller the last frame, or a restart. It
-/// comes back only when the machine is still running, and says why.
+/// comes back only when the machine is still running, and says why. Each wait in it is the
+/// kernel's and has no bound of its own: the watchdog, not kicked from here, ends one that
+/// does not end. So each step is said as it is done, and the line that does not come says
+/// where the end waits.
 pub fn finish(then: Ending, sticks_dir: []const u8) void {
+    const began = os.sys.monotonicNs();
     linux.sync();
+    log.info("written out in {d} ms", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
     unmountUnder(sticks_dir);
+    log.info("the kernel is asked for the {t} now", .{then});
     switch (then) {
         .power_off => log.info("power off: {t}", .{os.power.powerOff()}),
         .restart => log.info("restart: {t}", .{os.power.restart()}),
