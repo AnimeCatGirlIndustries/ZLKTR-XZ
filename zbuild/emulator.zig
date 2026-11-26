@@ -84,7 +84,7 @@ const boot_off_says = [_][]const u8{
 /// at the end of the first program).
 const restart_off_says = boot_off_says ++ [_][]const u8{
     "power-off: the last frame is going to the power controller",
-    "power-off: the supply is still on after 3000 ms: the switch is on: restarting",
+    "power-off: the supply is still on after 3000 ms: restarting",
 };
 
 /// What the restart asked by a signal says, in this order, with the power switch never moved:
