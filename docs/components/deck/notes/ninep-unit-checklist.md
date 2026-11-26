@@ -3,8 +3,8 @@
 This is the physical verification sequence for `ninep-browser`. The first trial,
 implementation `383b829`, stopped at a PAIR startup failure and restored the
 installed app; its findings and correction are in
-[pairing-startup-handover.md](pairing-startup-handover.md). The remaining steps need
-the validated replacement candidate. Colin remains available; the desktop owner
+[pairing-startup-handover.md](pairing-startup-handover.md). The replacement candidate
+`c42909a` has passed its required checks. Colin remains available; the desktop owner
 coordinates its command waiting at the code prompt before the unit requests a
 fresh pairing code.
 The [browser hand-over](ninep-browser-handover.md) and
@@ -13,17 +13,18 @@ test evidence. This checklist changes no product specification or decision.
 
 ## Read-only checkpoint
 
-The unit runs `/usr/bin/deck` under `/sbin/supervisor`, with Ethernet carrier up
-and one 9P listener. `/run/deck.path`, `/run/deck.hold` and `/run/deck.args` are
-absent. Its `/tmp` has 32 MiB available and memory is sufficient for the existing
-program's trial. The unit lease was free when checked; check again before use.
-Evidence: `<vault>/sittings/20261125-ninep-browser/readiness-20261125-corrected.log`.
-An earlier capture in that sitting stopped at the missing `cut` utility; the
-corrected capture completed using shell builtins for the same reading.
+The first trial restored `/usr/bin/deck` under `/sbin/supervisor` with its
+pre-trial hash; all overrides, staging and trial paths were absent, and the unit
+lease was released. Evidence:
+`<vault>/sittings/20261125-ninep-browser/trial-20261126T0419Z-restoration.log`.
+Refresh this baseline before another activation, including memory and `/tmp`
+capacity. The earlier preflight had sufficient memory and 32 MiB in `/tmp`.
+The unit lacks `cut`; read uptime with shell builtins.
 
-The desktop owner reports the old main-tree server still running without
-advertisement or startup pairing. The intended executable is the versioned one
-in the multicast hand-over. Its native check now passes in Colin's terminal:
+The desktop owner stopped the old main-tree server and has the pinned launcher's
+code prompt waiting before serving; its runtime is `2d1e8fe`. The intended
+executable is the versioned one in the multicast hand-over. Its native check
+passes in Colin's terminal:
 `<vault>/runs/zlktr-desktop/20261125-native-recheck/terminal.oxQXeh/result.json`
 records two announcements, a PTR query reply, agreement between advertised and
 9P identity, a complete TTL-zero goodbye and idle TCP shutdown. This session
@@ -34,8 +35,8 @@ This is host multicast evidence, not unit reception.
 The agent-context probe in `194947-policy/result.json` reported
 `localNetworkDenied`; the earlier terminal check in `terminal.nY9H72` failed
 with `HostUnreachable`, both under that native-recheck directory. The reason the
-latest terminal check succeeds is not established. Operator readiness is still
-pending with the desktop owner, who also owns the server inspection/restart.
+latest terminal check succeeds is not established. Colin has said he remains
+available for the follow-up trial; the desktop owner owns the server and prompts.
 Unit reception and reciprocal connection remain the coordinated startup below,
 with one code entry and no extra restart that would lose its in-memory key.
 
@@ -46,13 +47,10 @@ locally as A and B; names and endpoint values stay in the private evidence. The
 
 ## Trial preparation and restoration
 
-Use the existing stripped ReleaseSafe executable at the worktree's
-`zig-out/release/bin/deck`, 1,679,696 bytes, SHA-256
-`c6c6fcbaf2e84235daf0fcf3e8d8d989a65683591e3631f244392ea82275bf37`.
-It is the final multicast build made before committing `383b829`, so INFO carries
-the `2225801f69bb` changed-tree build label. Full XZ validation used core `895459b`;
-desktop's newer core compatibility check is separately recorded in the hand-over.
-Recheck the hash before any upload. A different binary needs its own provenance.
+Use the pinned stripped ReleaseSafe candidate `.tmp/run/ninep-c42909a/deck`.
+Its hash, clean source commit, core runtime and complete required-check evidence
+are in the [startup hand-over](pairing-startup-handover.md#verification).
+Recheck that hash before any upload. A different binary needs its own provenance.
 
 Once the operator and desktop owner are ready for the trial:
 
@@ -75,11 +73,14 @@ Once the operator and desktop owner are ready for the trial:
    A printed cleanup message alone is not restoration evidence. The unit lacks
    `rmdir`; use only confirmed tools and delete only the trial's owned files.
 
-The replacement wrapper is prepared locally at `.tmp/ram-trial/trial.sh`; it has
-not been uploaded or run on the unit. Its two arguments are the expected binary
+The reviewed wrapper is pinned at `.tmp/run/ninep-c42909a/trial.sh`, unchanged
+from `.tmp/ram-trial/trial.sh` used successfully for the first trial's early
+restoration. Its two arguments are the expected binary
 hash and duration, limited to 900 seconds. It expects a fresh, owned
 `/tmp/ninep-browser-383b829` directory containing `deck` and an `owner` file with
-`ninep-browser-383b829`. Launch it with `nohup`, stdin closed and output directed
+`ninep-browser-383b829`. This is the wrapper's existing RAM slot name; the uploaded
+hash and INFO source label identify the new candidate. Launch it with `nohup`,
+stdin closed and output directed
 to a log outside that directory, under a 20-minute unit lease. A local uptime
 deadline ends the trial even without SSH; the directory's `stop` file ends it
 early. The wrapper verifies the original process and installed-file hashes,

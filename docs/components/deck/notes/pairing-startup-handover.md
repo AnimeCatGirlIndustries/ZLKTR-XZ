@@ -51,10 +51,38 @@ the intentionally failing service runs in a child so its expected error log is
 separate from the runner. The display machine case checks the actual disabled
 PAIR pixels before first publication and enabled pixels afterward.
 
-Focused host checks have passed. Full `fmt`, `build`, `test` and affected emulator
-areas (`deck`, `drive`, `supervisor`, `boot`, `root`, `display`) are pending for this
-candidate. No next unit trial starts from this pending hand-over. The next candidate
-and final pass lines will be recorded here after validation.
+Source `c42909a` passed all required checks, each with exit status 0:
+
+- `zig build fmt`.
+- `zig build --summary all`: 69/69 steps.
+- `zig build test --summary all`: 33/33 steps.
+- `XZII_HOLDER=ninep-browser zig build test-deck -Dtest-area=deck
+  -Dtest-area=drive -Dtest-area=supervisor -Dtest-area=boot -Dtest-area=root
+  -Dtest-area=display`: nine test binaries passed in 126752 ms; boot passed all
+  11 expected lines in 3916 ms; root passed all 10 lines and 17 SSH questions in
+  12508 ms. These are the affected areas, not the whole suite. Host load was
+  3.74 at launch and 4.01 during the run. The runner rejoined three console lines
+  interrupted by kernel output; there was no retry.
+
+The emulator used kernel `bd03c76ec2b1`, emulator `ac32aff0c7907698e6f2256b80c1f84ac6003dc1`
+and QEMU `8dee9dd5cebc`. Core checkout `452eab962722a3045983dff79b4f083fd72d935f`
+has the same `src` tree as `7dc9718` (later changes are documentation).
+The fresh-state case failed before the fix (exit 1) and passed after it (exit 0);
+the occupied-listener case passed separately (exit 0).
+
+The stripped ReleaseSafe candidate is locally pinned at
+`.tmp/run/ninep-c42909a/deck`, 1,680,432 bytes, SHA-256
+`a97bdab6ac870fdac40a7ecedfdcce473be3377253ef299520dc8e4fac09bffd`.
+It was built from clean `c42909a`, before this documentation update. Its adjacent
+`verification.json` records the source/core pins and checks. The unchanged trial
+wrapper is pinned alongside it with SHA-256
+`185568e33f055535c80a3be3cc8fb7290e27441e1186f9eb4d09e6df7b48a0fc`.
+The corrected candidate has not yet run on the unit. Physical PAIR, browsing and
+9P LOAD remain open until the coordinated follow-up trial.
+
+Evidence: `<vault>/sittings/20261125-ninep-browser/pairing-startup-*` contains the
+before/after regression logs, failed-start check, final build/test/emulator logs
+and candidate verification. The full pass lines are in `pairing-startup-test-deck.log`.
 
 Specification changes: `spec/net.md`, Interfaces/Shared pairing publication and
 NETWORK readiness. Decisions are unchanged. The [physical checklist](ninep-unit-checklist.md)
