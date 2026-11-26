@@ -135,7 +135,7 @@ or add a manual endpoint editor.
 |---|
 | The emulator's machine has no identity record, so the program serves nothing there; the system test starts the thread with its own uid |
 | A connection held by a client that never sends holds its place until the client goes: no deadline |
-| The pairing's arithmetic on the unit's processor is unmeasured (core's M3); on the emulator the whole system test takes a few seconds |
+| The pairing's arithmetic on the unit's processor: about 10 ms, once a session (core's M3, read 2026-11-24 over Wi-Fi: the files plan's V7); on the emulator the whole system test takes a few seconds |
 | Nothing is sealed: unsealed sessions are allowed for now (Colin, 2026-11-23) |
 | The deck does not probe or defend its names before it announces them (RFC 6762, 8.1): they hold its uid |
 | Per-record expiry, split-packet assembly, cache-flush/grace, complete responder scheduling and receive interface/source/truncation validation remain the shared multicast work plan's MC2–MC5. This slice keeps the complete four-record packet requirement |

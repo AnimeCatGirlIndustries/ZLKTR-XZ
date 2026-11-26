@@ -743,7 +743,5 @@ closed, and with it closed the mount point is unmounted.
 | One peer at a time, the first desktop found with a key; a deck is never connected to as a peer |
 | A picture is found in tags written to the ID3v2 and FLAC specifications by the tests, not in real taggers' files: a tag made with unsynchronisation, and a picture whose MIME, kind and description run past its frame's first 256 bytes, are passed over and show nothing. A few of Colin's own files are to be tried on the next trip to the unit |
 | A peer's deadline is a drive's (`config.load.read_within_ms`, 10 s), set from no wired reading: the 9P work is done by D127 and none is owed (the files plan's V7). A late read is flushed and the session goes on (core's C8), so a stall costs a retry, not the session |
-| The program does not yet read `Shared.read`: what a drive says is applied when the controls thread's change reads it and its step applies it |
 | The drive kept on is the first with a file to be looked at, which is the first to be present: with both sticks in at the start, USB 1 is looked at first only if it is mounted first. A drive that comes later is not looked at while another is kept on |
-| The program does not yet set `Shared.preferences`: the controls thread's publishing comes with its change that takes `Preferences`. Until then nothing is written |
 | A pull at each step of the write is not shown on the emulator: the pure tests show a failing op lets the write's files go, and the stick's case one write whole |
