@@ -15,7 +15,7 @@ const lane = deck.disk.lane;
 const Controls = deck.threads.Controls;
 
 /// The thread's value with what it is handed, as the program's start will hand it.
-const Made = struct {
+pub const Made = struct {
     rings: [board.decks]engine.command.Ring = @splat(.{}),
     surfaces: [board.decks]rt.Published(engine.command.Surface) = @splat(.{}),
     reports: [board.decks]rt.Published(engine.Report) = @splat(.{}),
@@ -24,19 +24,20 @@ const Made = struct {
     read: rt.Published(deck.disk.preferences.Preferences) = .{},
     overviews: [Controls.Disk.lane_count]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
     artworks: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
+    browser: rt.Published(deck.disk.browser.View) = .{},
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
     controls: Controls = undefined,
 
-    fn begin(self: *Made) !void {
+    pub fn begin(self: *Made) !void {
         try self.shared.init();
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, &self.rings, &self.surfaces, &self.reports) |*d, *ring, *published, *report| d.* = .{ .commands = ring, .surface = published, .report = report };
-        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks });
+        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .browser = &self.browser });
     }
 
-    fn end(self: *Made) void {
+    pub fn end(self: *Made) void {
         os.sys.close(self.disk_wake);
         self.shared.deinit();
     }
@@ -58,6 +59,64 @@ const Made = struct {
 /// A control's change as the decoder tells it.
 fn changed(control: deck.links.control_map.Control, value: u16) deck.control.step.Input {
     return .{ .control = .{ .control = control, .value = value, .t_ns = 0, .level = false } };
+}
+
+test "the navigator publication reaches controls and the chosen row reaches disk; a full ring leaves navigation usable" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    var page: deck.disk.browser.View = .{ .generation = 9, .state = .ready, .count = 2 };
+    page.rows[0] = .{ .name = .of("folder"), .directory = true, .bytes = 0 };
+    page.rows[1] = .{ .name = .of("chosen.wav"), .directory = false, .bytes = 100 };
+    made.browser.publish(&page);
+    made.controls.look();
+    made.controls.feed(changed(.browse_open, 1));
+    made.controls.feed(.{ .control = .{ .control = .browse, .value = 10, .level = true, .t_ns = 0 } });
+    made.controls.feed(changed(.browse, 11));
+    made.controls.feed(changed(.{ .load = .right }, 1));
+    var request: deck.disk.Request = undefined;
+    try testing.expect(made.requests.pop(&request));
+    try testing.expectEqual(deck.disk.Request{ .load = .{ .deck = .right, .request = 1, .choice = .{ .generation = 9, .row = 1 } } }, request);
+    try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
+    const filler: deck.disk.Request = .{ .unload = .{ .deck = .left } };
+    while (made.requests.push(&filler)) {}
+    const refresh = deck.scene.targets.browserButton(.refresh);
+    made.controls.feed(.{ .touch = .{ .at = .{ .x = refresh.x + 5, .y = refresh.y + 5 }, .t_ns = 1 } });
+    try testing.expect(!made.controls.state.browser.?.pending);
+    try testing.expectEqual(@as(u32, 1), made.controls.refused);
+    try testing.expectEqual(@as(u64, 0), os.sys.taken(made.disk_wake));
+}
+
+test "NETWORK PAIR and the dialog CANCEL reach the network ring and wake it" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    var requests: deck.net.request.Ring = .{};
+    var pairing: rt.Published(deck.net.pairing.Pairing) = .{};
+    const wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
+    defer os.sys.close(wake);
+    made.controls.net = .{ .requests = &requests, .wake = wake, .pairing = &pairing };
+    pairing.publish(&.{});
+    made.controls.look();
+    made.controls.feed(changed(.menu, 1));
+    const targets = deck.scene.targets;
+    const tab = targets.tabBox(.network);
+    made.controls.feed(.{ .touch = .{ .at = .{ .x = tab.x + 5, .y = tab.y + 5 }, .t_ns = 1 } });
+    made.controls.feed(.{ .touch = .{ .at = null, .t_ns = 2 } });
+    const pair = targets.rowBox(@backingInt(targets.NetworkRow.pair));
+    made.controls.feed(.{ .touch = .{ .at = .{ .x = pair.x + 5, .y = pair.y + 5 }, .t_ns = 3 } });
+    var request: deck.net.Request = undefined;
+    try testing.expect(requests.pop(&request));
+    try testing.expectEqual(deck.net.Request.pair, request);
+    try testing.expectEqual(@as(u64, 1), os.sys.taken(wake));
+    pairing.publish(&.{ .code = .{ 1, 2, 3, 4, 5, 6 }, .until_ns = 100 * std.time.ns_per_s });
+    made.controls.look();
+    made.controls.feed(.{ .touch = .{ .at = null, .t_ns = 4 } });
+    const cancel = targets.pairingBox(.cancel);
+    made.controls.feed(.{ .touch = .{ .at = .{ .x = cancel.x + 5, .y = cancel.y + 5 }, .t_ns = 5 } });
+    try testing.expect(requests.pop(&request));
+    try testing.expectEqual(deck.net.Request.cancel, request);
+    try testing.expectEqual(@as(u64, 1), os.sys.taken(wake));
 }
 
 test "LOAD pressed is a request on the disk thread's ring and its wake; its lane ready is a load on that deck's ring, once" {

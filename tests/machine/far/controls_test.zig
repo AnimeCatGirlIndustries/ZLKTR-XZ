@@ -45,6 +45,7 @@ const Running = struct {
     read: rt.Published(deck.disk.preferences.Preferences) = .{},
     overviews: [Controls.Disk.lane_count]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
     artworks: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
+    browser: rt.Published(deck.disk.browser.View) = .{},
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
     controls: Controls = undefined,
@@ -54,7 +55,7 @@ const Running = struct {
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, &self.rings, &self.surfaces, &self.reports) |*d, *ring, *published, *report| d.* = .{ .commands = ring, .surface = published, .report = report };
-        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks });
+        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .browser = &self.browser });
         try self.controls.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.controls.thread.awaitInPlace(5 * std.time.ns_per_s));
     }
@@ -217,7 +218,7 @@ test "LOAD pressed at its link's far end is a load asked of the disk thread, wit
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => bound += 1,
-            .tempo, .browse, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
+            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
         }
     }
     if (bound == 0) {
@@ -236,7 +237,7 @@ test "LOAD pressed at its link's far end is a load asked of the disk thread, wit
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => |of| try press(&running, row, &loadAsked, of),
-            .tempo, .browse, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
+            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
         }
     }
 }
@@ -527,6 +528,80 @@ fn rawOf(x: i32, y: i32) struct { u16, u16 } {
     const raw_x: u16 = @intFromFloat(@round((@as(f32, @floatFromInt(x)) - t.x_at_zero) / t.x_per_raw));
     const raw_y: u16 = @intFromFloat(@round((@as(f32, @floatFromInt(y)) - t.y_at_zero) / t.y_per_raw));
     return .{ raw_x, raw_y };
+}
+
+fn menuOpened(running: *Running, _: board.Deck) bool {
+    const said = running.said() catch return false;
+    return said.menu != null;
+}
+
+fn browserOpened(running: *Running, _: board.Deck) bool {
+    const said = running.said() catch return false;
+    return said.browser != null and said.menu == null;
+}
+
+fn selectedLoadAsked(running: *Running, of: board.Deck) bool {
+    var request: deck.disk.Request = undefined;
+    while (running.requests.pop(&request)) {
+        if (request != .load or request.load.deck != of) continue;
+        const choice = request.load.choice orelse return false;
+        return choice.generation == 17 and choice.row == 2 and os.sys.taken(running.disk_wake) != 0;
+    }
+    return false;
+}
+
+fn awaitSelection(running: *Running, row: u8) !void {
+    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) {
+        if ((try running.said()).browser) |browser| {
+            if (browser.generation == 17 and browser.selected == row) return;
+        }
+        far.sleepMs(2);
+    }
+    return error.TestUnexpectedResult;
+}
+
+test "MENU and BROWSE at the mixer open their screens; selector and pressure-bearing touch select the file that LOAD asks for" {
+    var running: Running = .{};
+    var page: deck.disk.browser.View = .{ .generation = 17, .state = .ready, .count = 3 };
+    for (page.rows[0..page.count]) |*row| row.* = .{ .name = .of("track.wav"), .directory = false, .bytes = 100 };
+    running.browser.publish(&page);
+    try running.begin();
+    defer {
+        far.touchUp();
+        running.controls.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    for (deck.links.control_map.map) |row| {
+        if (row.reads == .control and row.reads.control == .menu) try press(&running, row, &menuOpened, .left);
+    }
+    for (deck.links.control_map.map) |row| {
+        if (row.reads == .control and row.reads.control == .browse_open) try press(&running, row, &browserOpened, .left);
+    }
+    try awaitSelection(&running, 0);
+    // The rotary selector's count, big endian, increases by one clockwise.
+    var mixer: [links.of(.mixer).read]u8 = @splat(0);
+    std.mem.writeInt(u16, mixer[20..22], 1, .big);
+    links.stamp(&mixer);
+    far.reply(.mixer, &mixer);
+    try awaitSelection(&running, 1);
+    try testing.expect((try running.said()).touch);
+    const target = deck.scene.targets.browserRow(2);
+    const raw = rawOf(target.x + @as(i32, target.w / 2), target.y + @as(i32, target.h / 2));
+    far.touch(raw[0], raw[1], 300);
+    try awaitSelection(&running, 2);
+    far.touchUp();
+    // Keep the selector's count at one while pressing LOAD: a button must not
+    // fabricate a reverse turn of the independent counter.
+    mixer[17] = 0x10;
+    links.stamp(&mixer);
+    far.reply(.mixer, &mixer);
+    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    while (!selectedLoadAsked(&running, .left)) {
+        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
+        far.sleepMs(2);
+    }
 }
 
 test "the left deck's knob turned at the power controller's far end shows its overlay; a touch on its lock at the touch controller locks it" {

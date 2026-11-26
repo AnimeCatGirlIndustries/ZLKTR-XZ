@@ -30,6 +30,7 @@ const Display = @import("../display/root.zig").xdj_xz.Display;
 const Controls = @import("Controls.zig");
 const info = @import("../app/info.zig");
 const links = @import("../links/root.zig");
+const Connection = @import("../net/connection.zig").Connection;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.draw);
@@ -50,6 +51,8 @@ pub const Disk = struct {
     lanes: *[lane_count]rt.Published(loader.lane.Said),
     overviews: *[lane_count]rt.Published(waveform.Overview),
     details: *[lane_count]rt.Published(detail.Detail),
+    browser: *rt.Published(loader.browser.View),
+    peer: *rt.Published(Connection),
 
     /// The arena's lanes: a stem of a deck each.
     pub const lane_count = board.decks * config.deck.stems;
@@ -122,11 +125,16 @@ overlays: [board.decks]scene.overlay.Deck = @splat(.{}),
 /// The settings menu as the controls thread last published it: null while it is closed. And
 /// INFO's status as last read whole, read while the menu is open.
 menu: ?scene.targets.Menu = null,
+browser: ?scene.targets.Browser = null,
+browser_page: loader.browser.View = .{},
+browser_seen: ?u32 = null,
+connection: Connection = .{},
 /// The jogs' display's mode, as the controls thread last published it: DECK's row.
 jog_display: links.jog_display.Mode = .simple,
 status: info.Status = .{},
-/// The pairing as the deck-net thread last published it, read whole.
-code: scene.pairing.Pairing = .{},
+/// The pairing as the deck-net thread last published it, read whole. A publication
+/// pointer alone is not readiness: startup may still be pending or have failed.
+code: ?scene.pairing.Pairing = null,
 /// The refresh the display last said it showed a frame on: what the blink is counted from.
 last_shown: ?draw.display.Shown = null,
 pace: draw.pace.State = .{},
@@ -261,6 +269,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     if (self.controls.read(&controls) != null) {
         for (&self.overlays, controls.settings, controls.knob) |*o, s, knob| o.* = .{ .settings = s, .knob = knob };
         self.menu = controls.menu;
+        self.browser = controls.browser;
         self.jog_display = controls.jog_display;
     } else if (self.controls.generation() != 0) self.missed +%= 1;
     // INFO's status, while the menu is open
@@ -269,6 +278,15 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         if (self.of_info.status.read(&read_status) != null) {
             self.status = read_status;
         } else if (self.of_info.status.generation() != 0) self.missed +%= 1;
+        var peer: Connection = undefined;
+        if (self.disk.peer.read(&peer) != null) self.connection = peer;
+    }
+    if (self.browser != null and self.browser_seen != self.disk.browser.generation()) {
+        var page: loader.browser.View = undefined;
+        if (self.disk.browser.read(&page)) |generation| {
+            self.browser_page = page;
+            self.browser_seen = generation;
+        }
     }
     // the pairing, when the deck serves
     if (self.pairing) |published| {
@@ -277,9 +295,11 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
             self.code = read_code;
         } else if (published.generation() != 0) self.missed +%= 1;
     }
-    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status, .pairing = if (self.pairing != null) &self.code else null, .jog_display = self.jog_display } else null;
+    const pairing = if (self.code) |*code| code else null;
+    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status, .pairing = pairing, .jog_display = self.jog_display, .connection = &self.connection } else null;
+    const browsing: ?scene.browser.Shown = if (self.browser) |b| .{ .selection = b, .page = &self.browser_page } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
-    scene.screen.build(list, &decks, open, if (self.pairing != null) &self.code else null, &self.overlays, at);
+    scene.screen.build(list, &decks, open, browsing, pairing, &self.overlays, at);
     self.dropped +%= list.dropped;
 }
 

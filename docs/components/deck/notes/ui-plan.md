@@ -674,10 +674,12 @@ docs/components/deck/spec/control.md). Its ids are `MN` a step, `MNQ` a question
 
 ### What it shows
 
-A row of four tabs along its top: DECK, MIXER, SYSTEM, INFO, the one shown marked. Under
+A row of tabs along its top: DECK, MIXER, SYSTEM, INFO and NETWORK, the one shown marked. Under
 them the tab's rows, a label and a value each, scrolled by the browse encoder when there
-are more than fit. DECK, MIXER and SYSTEM hold nothing yet and say so; INFO opens first
-until another tab has something (MNQ1).
+are more than fit. DECK holds JOG DISPLAY, SYSTEM holds PAIR, and MIXER has no rows yet.
+NETWORK is specified in [net.md](../spec/net.md#network); the file navigator in
+[files.md](../spec/files.md#the-file-navigator). INFO opens first; later openings restore
+the last tab, with its scroll reset (decisions N52).
 
 INFO's rows, grouped:
 
@@ -695,7 +697,7 @@ row out, so the rows do not move.
 
 | What | Whose | Where it reaches the screen |
 |---|---|---|
-| The MENU button: its byte on the controller links, charted | the controls session, at a sitting on the unit (the map has no row for it yet) | a control of `control_map` |
+| The MENU button: its byte on the controller links, charted | [browser-controls](browser-controls.md), the mapping evidence | a control of `control_map` |
 | The menu's state: open or not, the tab, the scroll | the controller's state, written by `control.step` alone, as the overlay's is: MENU, a touch on a tab and the browse encoder are its inputs | published beside the overlay's, read by the draw thread once a frame |
 | The tabs' places | this plan's, in the targets table beside the overlay's, so the step hit-tests where the scene draws | `targets.zig` |
 | The versions | read once at the program's start by the main thread; the build's from an option the build gives the program (`build.zig`, the coordinator's to merge) | a value published once |
@@ -712,7 +714,7 @@ written, and the controls' plans link here.
 
 - **The state.** `control.step` holds it and the controls thread publishes it in `Said`
   beside `brakes`: `menu: ?Menu`, null while closed; `Menu = struct { tab: Tab, scroll: u16 }`,
-  `Tab = enum { deck, mixer, system, info }` (`targets.Tab`).
+  `Tab = enum { deck, mixer, system, info, network }` (`targets.Tab`).
 - **MENU.** A press (a change to down; a level is no press) opens the menu, or closes it.
   While an overlay is up, MENU opens or closes the menu and leaves the overlay alone.
 - **A tab.** A touch-down on a tab while the menu is open chooses it, the scroll back to 0.
@@ -726,18 +728,16 @@ written, and the controls' plans link here.
   time is published then.
 - **The overlay over the menu.** A knob turn pops the deck's panel over the menu, since it
   is the deck's.
-- **Charting.** MENU goes on the next sitting's list (likely the panel link's: it did not
-  move at the last sitting), and the browse encoder's press with it (charted, mixer byte
-  19, not bound).
-- **When.** The controls session builds the state on top of its touch input (`overlay-touch`),
-  which is held with the jog's stack until Colin answers the jog modes' spec, and after
-  MENU is charted.
+- **Charting and binding.** MENU and BROWSE were captured on 2026-11-25; the earlier
+  marked rotary capture was recovered. Their bindings and evidence are in
+  [browser-controls](browser-controls.md). The controls now publish the menu and
+  navigator states; pairing requests use the network thread's ring.
 
 ### The steps
 
 | | Step | Shown by | Needs |
 |---|---|---|---|
-| MN1 | This section; the menu's state and inputs agreed with the controls session; the MENU button charted | their word: agreed 2026-11-24 ([the seam](#the-menus-seam-agreed)); the button's row in the map from a sitting | a trip, for the chart |
+| MN1 | This section; the menu's state and inputs agreed with the controls session; the MENU button charted | their word: agreed 2026-11-24 ([the seam](#the-menus-seam-agreed)); the button's row in the map from the 2026-11-25 sitting | built; unit UI trial remains MN6 |
 | MN2 | The build's version given to the program by the build | `zig build` and a pure test that it is there | the coordinator, for `build.zig` |
 | MN3 | The versions and the status: one value each, made by pure functions from what is read and published; the main thread reading and publishing them | pure tests on the making; a machine case: the kernel's release and the network's state on the emulator | |
 | MN4 | The scene: the menu between the side columns, its tabs, INFO's rows, scrolled; the tabs in the targets table | pure tests on the lists | MN1's state |
@@ -782,7 +782,7 @@ serving (a unit with no uid, the emulator's machine).
 | What | Whose |
 |---|---|
 | The code, its deadline, the tries, why it ended, the peer paired: published by the deck-net thread | the files session |
-| The PAIR row's touch and CANCEL's touch, each a request on the deck-net thread's ring | the controls session, with the menu's rules once MENU is charted |
+| The PAIR row's touch and CANCEL's touch, each a request on the deck-net thread's ring | `control.step`, carried out by `threads/Controls.zig` |
 | The box's place, CANCEL's and the PAIR row's: `targets.pairing`, `targets.pairingHit`, `targets.menuHit` | this plan |
 | The box drawn, the PAIR row drawn | this plan, from what the deck-net thread publishes, handed to the draw thread only when the deck serves |
 

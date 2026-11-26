@@ -22,6 +22,7 @@ pub const Loader = @import("Loader.zig");
 pub const convert = @import("convert.zig");
 pub const whole = @import("whole.zig");
 pub const preferences = @import("preferences.zig");
+pub const browser = @import("browser.zig");
 
 pub const Request = request.Request;
 
@@ -36,4 +37,5 @@ test {
     _ = convert;
     _ = whole;
     _ = preferences;
+    _ = browser;
 }

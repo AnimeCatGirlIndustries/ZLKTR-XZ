@@ -26,6 +26,7 @@ const settings = @import("settings.zig");
 const touch = @import("../links/touch.zig");
 const targets = @import("../scene/targets.zig");
 const jog_display = @import("../links/jog_display.zig");
+const net = @import("../net/root.zig");
 
 pub const State = struct {
     /// What was last asked of the analogue outputs.
@@ -50,6 +51,12 @@ pub const State = struct {
     /// What the jogs' displays show, one for the machine: a setting of the menu's, kept on a
     /// drive, SIMPLE by default (Colin, the jog display plan's JDQ2).
     jog_display: jog_display.Mode = .simple,
+    menu: ?targets.Menu = null,
+    last_tab: targets.Tab = .info,
+    browser: ?targets.Browser = null,
+    listing: disk.browser.View = .{},
+    browse_count: ?u16 = null,
+    pairing: ?net.pairing.Pairing = null,
     /// Changes of a control this function has no rule for.
     unruled: u32 = 0,
 };
@@ -73,6 +80,12 @@ pub const Input = union(enum) {
     touch: struct { at: ?touch.Point, t_ns: u64 },
     /// The settings read from a drive's `deck.conf`, as the disk thread published them.
     preferences: disk.preferences.Preferences,
+    /// The file list, as published by the disk thread; the page generation scopes selection.
+    listing: *const disk.browser.View,
+    /// The network thread's current pairing dialog, null when not serving.
+    pairing: ?net.pairing.Pairing,
+    /// A navigation request found the disk ring full; keep the last page usable.
+    browse_refused,
     /// The program is stopping and the decks have said they are done.
     stopped,
 };
@@ -84,6 +97,7 @@ pub const Effect = union(enum) {
     surface: board.Deck,
     /// Ask this of the disk thread.
     disk: disk.Request,
+    net: net.Request,
     /// Bring the analogue outputs up, or take them down.
     outputs: Outputs,
 };
@@ -126,12 +140,43 @@ pub fn step(state: *State, input: Input) Effects {
                 // reply, or the first after a gap, is a level, not a press.
                 .load => |deck| {
                     if (!change.level and change.value != 0) {
+                        var choice: ?disk.browser.Selection = null;
+                        if (state.browser) |b| {
+                            choice = selection(state, b) orelse return effects;
+                            if (state.listing.rows[b.selected].directory) return effects;
+                        }
                         state.request +%= 1;
                         state.asked[@backingInt(deck)] = state.request;
-                        effects.add(.{ .disk = .{ .load = .{ .deck = deck, .request = state.request } } });
+                        effects.add(.{ .disk = .{ .load = .{ .deck = deck, .request = state.request, .choice = choice } } });
                     }
                 },
-                .browse => state.unruled +%= 1,
+                .menu => if (!change.level and change.value != 0) {
+                    if (state.browser != null) {
+                        state.browser = null;
+                        state.menu = .{ .tab = state.last_tab };
+                    } else state.menu = if (state.menu == null) .{ .tab = state.last_tab } else null;
+                },
+                .browse_push => if (!change.level and change.value != 0) {
+                    enter(state, &effects);
+                },
+                .browse_open => if (!change.level and change.value != 0) {
+                    state.menu = null;
+                    if (state.browser != null) state.browser = null else openBrowser(state);
+                },
+                .browse => {
+                    const last = state.browse_count;
+                    state.browse_count = change.value;
+                    if (change.level or last == null) return effects;
+                    const delta: i16 = @bitCast(change.value -% last.?);
+                    if (state.browser) |*b| {
+                        if (selection(state, b.*) == null) return effects;
+                        b.selected = @intCast(std.math.clamp(@as(i32, b.selected) + delta, 0, state.listing.count -| 1));
+                        if (b.selected < b.scroll) b.scroll = b.selected;
+                        if (b.selected >= b.scroll + targets.browser_rows_fit) b.scroll = b.selected - targets.browser_rows_fit + 1;
+                    } else if (state.menu) |*m| {
+                        m.scroll = @intCast(std.math.clamp(@as(i32, m.scroll) + delta, 0, targets.scrollMost(m.tab)));
+                    }
+                },
                 // SHIFT: held, or let go into its cool-down, which is the knob's alone (D120).
                 // The deck is given only whether it is down.
                 .shift => |deck| {
@@ -214,14 +259,17 @@ pub fn step(state: *State, input: Input) Effects {
             const down = t.at != null and !state.touching;
             state.touching = t.at != null;
             const at = t.at orelse return effects;
+            var covered = false;
             for (&state.surface, std.enums.values(board.Deck)) |*d, deck| {
                 const s = &d.settings;
                 if (targets.opener(deck).holds(at.x, at.y)) {
                     s.shown(t.t_ns);
+                    covered = true;
                     continue;
                 }
                 if (!s.overlay.whole(t.t_ns) or !targets.panel(deck).holds(at.x, at.y)) continue;
                 s.shown(t.t_ns);
+                covered = true;
                 if (!down) continue;
                 const part = targets.hit(deck, at.x, at.y) orelse continue;
                 if (s.locked and part != .lock) continue;
@@ -242,6 +290,62 @@ pub fn step(state: *State, input: Input) Effects {
                 state.changed +%= 1;
                 effects.add(.{ .surface = deck });
             }
+            if (covered or !down) return effects;
+            if (state.pairing) |p| {
+                if (targets.pairingUp(p.code != null, if (p.ended != null) p.ended_ns else null, t.t_ns)) {
+                    if (targets.pairingHit(at.x, at.y)) |part| {
+                        if (part == .cancel and p.code != null) effects.add(.{ .net = .cancel });
+                        return effects;
+                    }
+                }
+            }
+            if (state.browser) |*b| {
+                const hit = targets.browserHit(at.x, at.y) orelse return effects;
+                switch (hit) {
+                    .row => |row| {
+                        if (!b.pending and state.listing.state == .ready and b.generation == state.listing.generation and b.scroll + row < state.listing.count) b.selected = b.scroll + row;
+                    },
+                    .button => |button| switch (button) {
+                        .close => state.browser = null,
+                        .open => enter(state, &effects),
+                        .up => if (state.listing.up) askBrowse(state, &effects, .up),
+                        .previous => if (state.listing.before) askBrowse(state, &effects, .previous),
+                        .next => if (state.listing.after) askBrowse(state, &effects, .next),
+                        .refresh => if (state.listing.state != .offline) askBrowse(state, &effects, .refresh),
+                    },
+                }
+                return effects;
+            }
+            if (state.menu) |*m| {
+                if (targets.tab(at.x, at.y)) |tab| {
+                    m.* = .{ .tab = tab };
+                    state.last_tab = tab;
+                } else if (targets.menuHit(m.tab, at.x, at.y)) |part| switch (part) {
+                    .pair => if (state.pairing != null) {
+                        effects.add(.{ .net = .pair });
+                    },
+                    .jog_display => {
+                        state.jog_display = switch (state.jog_display) {
+                            .info => .simple,
+                            .simple => .artwork,
+                            .artwork => .info,
+                        };
+                        state.changed +%= 1;
+                    },
+                    .files => openBrowser(state),
+                };
+            }
+        },
+        .listing => |page| {
+            state.listing = page.*;
+            if (state.browser) |*b| {
+                if (b.generation != page.generation) b.* = .{ .generation = page.generation };
+                if (page.state != .ready) b.selected = 0;
+            }
+        },
+        .pairing => |p| state.pairing = p,
+        .browse_refused => if (state.browser) |*b| {
+            b.pending = false;
         },
         // A drive's settings, applied only if no hand has changed anything since the start
         // (else what is held stands, and the disk thread writes it over the file): each
@@ -267,6 +371,29 @@ pub fn step(state: *State, input: Input) Effects {
 }
 
 /// What a deck is given in its published surface.
+fn openBrowser(state: *State) void {
+    state.browser = .{ .generation = state.listing.generation };
+}
+
+fn selection(state: *const State, b: targets.Browser) ?disk.browser.Selection {
+    if (b.pending or state.listing.state != .ready or b.generation != state.listing.generation or b.selected >= state.listing.count) return null;
+    return .{ .generation = b.generation, .row = b.selected };
+}
+
+fn enter(state: *State, effects: *Effects) void {
+    const b = state.browser orelse return;
+    const chosen = selection(state, b) orelse return;
+    if (state.listing.rows[b.selected].directory) askBrowse(state, effects, .{ .enter = chosen });
+}
+
+fn askBrowse(state: *State, effects: *Effects, action: disk.browser.Action) void {
+    const b = state.browser orelse return;
+    if (b.pending) return;
+    effects.add(.{ .disk = .{ .browse = action } });
+    // No second touch or LOAD may act on the old page while the disk accepts navigation.
+    state.browser.?.pending = true;
+}
+
 pub fn surfaceOf(state: *const State, deck: board.Deck) engine.command.Surface {
     return state.surface[@backingInt(deck)].published();
 }
@@ -343,12 +470,6 @@ test "a slider at rest in its centre asks the track's own speed, once: its wande
     try testing.expectEqual(engine.command.Slider{ .ppm = tempo.of(.left, 8130 + 97), .readings = 3 }, surfaceOf(&state, .left).slider.?);
 }
 
-test "the browse encoder has no rule yet: counted as unruled, and nothing given" {
-    var state: State = .{};
-    try expectNothing(step(&state, changed(.browse, 0x8001)));
-    try testing.expectEqual(@as(u32, 1), state.unruled);
-}
-
 test "JOG MODE pressed gives the deck nothing: held it only turns the brake knob to the lift" {
     var state: State = .{};
     try expectNothing(step(&state, changed(.{ .jog_mode = .left }, 1)));
@@ -385,11 +506,120 @@ test "SHIFT is given the deck down at once and up at once: its cool-down is the 
     try expectNothing(step(&state, tickAt(200 + config.control.shift_cool_down_ms)));
 }
 
-test "a control with no rule changes nothing and is counted" {
+test "the browse count is kept while no view is open, without another action" {
     var state: State = .{};
     try expectNothing(step(&state, changed(.browse, 0x8001)));
     try expectNothing(step(&state, level(.browse, 0x8000)));
-    try testing.expectEqual(State{ .unruled = 2 }, state);
+    try testing.expectEqual(@as(u32, 0), state.unruled);
+    try testing.expectEqual(@as(u16, 0x8000), state.browse_count.?);
+    try testing.expect(state.browser == null and state.menu == null);
+}
+
+fn listedPage(generation: u32) disk.browser.View {
+    var page: disk.browser.View = .{ .generation = generation, .state = .ready, .count = config.browser.entries };
+    for (&page.rows) |*row| row.* = .{ .name = .of("track.wav"), .directory = false, .bytes = 100 };
+    return page;
+}
+
+test "the navigator highlights by encoder and touch, and LOAD names that page and row for either deck" {
+    var state: State = .{};
+    const page = listedPage(73);
+    _ = step(&state, .{ .listing = &page });
+    _ = step(&state, level(.browse, 0xfffe));
+    try expectNothing(step(&state, level(.browse_open, 1)));
+    try testing.expect(state.browser == null);
+    _ = step(&state, changed(.browse_open, 1));
+    _ = step(&state, changed(.browse, 0xffff));
+    _ = step(&state, changed(.browse, 0));
+    try testing.expectEqual(@as(u8, 2), state.browser.?.selected);
+    _ = step(&state, changed(.browse, 10));
+    try testing.expectEqual(@as(u8, 12), state.browser.?.selected);
+    try testing.expectEqual(@as(u8, 5), state.browser.?.scroll);
+    const row = targets.browserRow(1);
+    _ = step(&state, touchAt(row.x + 10, row.y + 10, 1));
+    try testing.expectEqual(@as(u8, 6), state.browser.?.selected);
+    try expectDisk(.{ .load = .{ .deck = .left, .request = 1, .choice = .{ .generation = 73, .row = 6 } } }, step(&state, changed(.{ .load = .left }, 1)));
+    try expectDisk(.{ .load = .{ .deck = .right, .request = 2, .choice = .{ .generation = 73, .row = 6 } } }, step(&state, changed(.{ .load = .right }, 1)));
+    // Reopening a link reports its count as a level; it must not jump the highlight.
+    _ = step(&state, level(.browse, 0x8000));
+    try testing.expectEqual(@as(u8, 6), state.browser.?.selected);
+    _ = step(&state, changed(.browse, 0x7ff0));
+    try testing.expectEqual(@as(u8, 0), state.browser.?.selected);
+    try testing.expectEqual(@as(u8, 0), state.browser.?.scroll);
+}
+
+test "the navigator enters directories, blocks loads while navigation waits, and discards a stale highlight" {
+    var state: State = .{};
+    var page = listedPage(5);
+    page.rows[0].directory = true;
+    _ = step(&state, .{ .listing = &page });
+    _ = step(&state, changed(.browse_open, 1));
+    try expectNothing(step(&state, changed(.{ .load = .left }, 1)));
+    try expectDisk(.{ .browse = .{ .enter = .{ .generation = 5, .row = 0 } } }, step(&state, changed(.browse_push, 1)));
+    try testing.expect(state.browser.?.pending);
+    try expectNothing(step(&state, changed(.browse_push, 1)));
+    try expectNothing(step(&state, changed(.{ .load = .left }, 1)));
+    // A ring refusal restores the old page; the next press may try again.
+    _ = step(&state, .browse_refused);
+    try testing.expect(!state.browser.?.pending);
+    _ = step(&state, changed(.browse_push, 1));
+    _ = step(&state, .{ .listing = &page });
+    try testing.expect(state.browser.?.pending);
+    page.generation += 1;
+    page.rows[0].directory = false;
+    _ = step(&state, .{ .listing = &page });
+    try testing.expect(!state.browser.?.pending);
+    try expectDisk(.{ .load = .{ .deck = .left, .request = 1, .choice = .{ .generation = 6, .row = 0 } } }, step(&state, changed(.{ .load = .left }, 1)));
+    page.generation += 1;
+    page.state = .offline;
+    page.count = 0;
+    _ = step(&state, .{ .listing = &page });
+    try expectNothing(step(&state, changed(.{ .load = .right }, 1)));
+}
+
+test "MENU opens settings, tabs and encoder scroll them, NETWORK opens files, and MENU returns from files" {
+    var state: State = .{};
+    try expectNothing(step(&state, level(.menu, 1)));
+    try testing.expect(state.menu == null);
+    _ = step(&state, changed(.menu, 1));
+    try testing.expectEqual(targets.Tab.info, state.menu.?.tab);
+    _ = step(&state, level(.browse, 500));
+    _ = step(&state, changed(.browse, 520));
+    try testing.expectEqual(targets.scrollMost(.info), state.menu.?.scroll);
+    const tab = targets.tabBox(.network);
+    _ = step(&state, touchAt(tab.x + 5, tab.y + 5, 1));
+    try testing.expectEqual(targets.Menu{ .tab = .network }, state.menu.?);
+    _ = step(&state, lifted(2));
+    const files = targets.rowBox(@backingInt(targets.NetworkRow.files));
+    _ = step(&state, touchAt(files.x + 5, files.y + 5, 3));
+    try testing.expect(state.browser != null);
+    _ = step(&state, changed(.menu, 1));
+    try testing.expect(state.browser == null);
+    try testing.expectEqual(targets.Tab.network, state.menu.?.tab);
+    _ = step(&state, changed(.menu, 1));
+    try testing.expect(state.menu == null);
+    _ = step(&state, changed(.menu, 1));
+    try testing.expectEqual(targets.Tab.network, state.menu.?.tab);
+}
+
+test "NETWORK asks for pairing, CANCEL ends it, and an overlay takes touches before the menu" {
+    var state: State = .{ .menu = .{ .tab = .network }, .pairing = .{} };
+    const pair = targets.rowBox(@backingInt(targets.NetworkRow.pair));
+    const asked_pair = step(&state, touchAt(pair.x + 5, pair.y + 5, 1));
+    try testing.expectEqual(@as(usize, 1), asked_pair.slice().len);
+    try testing.expectEqual(net.Request.pair, asked_pair.list[0].net);
+    _ = step(&state, lifted(2));
+    _ = step(&state, .{ .pairing = .{ .code = .{ 1, 2, 3, 4, 5, 6 }, .until_ns = 100 * std.time.ns_per_s } });
+    const cancel = targets.pairingBox(.cancel);
+    const cancelled = step(&state, touchAt(cancel.x + 5, cancel.y + 5, 3));
+    try testing.expectEqual(net.Request.cancel, cancelled.list[0].net);
+    _ = step(&state, lifted(4));
+    _ = step(&state, .{ .pairing = .{} });
+    const t = 100 * std.time.ns_per_s;
+    state.surface[0].settings.shown(t);
+    // The overlay covers the left of NETWORK's pair row. It must not start pairing.
+    const taken = step(&state, touchAt(pair.x + 5, pair.y + 5, t + targets.pop_ns));
+    for (taken.slice()) |effect| try testing.expect(effect != .net);
 }
 
 test "the outputs are brought up once: at the first tick the decks are running and silent, however soon after the kernel's start" {

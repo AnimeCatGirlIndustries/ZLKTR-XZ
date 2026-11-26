@@ -24,13 +24,22 @@ const log = std.log.scoped(.net);
 const tree = net.tree;
 const Server = tree.Server;
 const msize = config.net.msize;
-const mdns = net.mdns;
+const mdns = @import("zlktr_core").mdns;
+const multicast = net.multicast;
 const Discovery = net.discovery.Discovery(config.net.peers);
 
 const Net = @This();
 
 /// The thread's name, as the kernel shows it.
 pub const name = "deck-net";
+
+/// Diagnostic state, separate from an empty list of discovered devices.
+pub const DiscoveryStatus = struct {
+    state: enum { no_interface, ready, interface_failed, join_failed, send_failed } = .no_interface,
+    send_failures: u32 = 0,
+    join_failures: u32 = 0,
+    last_error: linux.E = .SUCCESS,
+};
 
 /// What every other thread reaches of the network thread. Placed once, by the program's
 /// start.
@@ -41,6 +50,10 @@ pub const Shared = struct {
     /// The devices found on the network, while their announcements live: published when
     /// they change.
     peers: rt.PublishedList(net.discovery.Peer, config.net.peers) = .{},
+    /// The disk thread's counter, when it consumes peers. The program wires it
+    /// before Net starts; no request is pushed on the controls-owned disk ring.
+    peer_wake: ?i32 = null,
+    discovery: rt.Published(DiscoveryStatus) = .{},
     requests: net.request.Ring = .{},
     /// The counter the thread's ring wakes on.
     wake: i32,
@@ -98,9 +111,12 @@ connections: [config.net.connections]Connection = @splat(.{}),
 port: u16,
 /// The deck announced, and the devices found.
 discovery: Discovery,
-/// The address mDNS is joined on, and when it is next looked at.
-joined: ?[4]u8 = null,
+/// When the multicast interface is next looked at, including a failed join's retry.
 look_ns: u64 = 0,
+discovery_status: DiscoveryStatus = .{},
+/// A failed nonblocking send retains this packet until its bounded retry or a link change.
+datagram_pending: usize = 0,
+send_after_ns: u64 = 0,
 /// A datagram received, and one to send.
 datagram_in: [mdns.datagram_most]u8 = undefined,
 datagram_out: [mdns.datagram_most]u8 = undefined,
@@ -140,8 +156,11 @@ fn run(self: *Net, thread: *Thread) !void {
     const listener = try listen(self.port);
     defer os.sys.close(listener);
     defer for (&self.connections) |*c| if (c.fd) |fd| os.sys.close(fd);
-    const group = try groupSocket();
-    defer os.sys.close(group);
+    var group = try multicast.Socket.open();
+    defer group.close();
+    // Controls cannot ask for the first code until this initial idle view exists.
+    // Publish only after startup succeeds, before inPlace lets the callers proceed.
+    self.shared.pairing.publish(&self.pairing);
     thread.inPlace();
     log.info("serving 9P on port {d}", .{self.port});
 
@@ -158,7 +177,7 @@ fn run(self: *Net, thread: *Thread) !void {
             if (view.ended == .paired and view.code == null) self.discovery.changed = true;
             if (view.ended) |why| if (view.code == null) log.info("the pairing code is gone: {t}", .{why});
         }
-        self.discover(group, now);
+        self.discover(&group, now);
 
         if (!armed.accept and self.free() != null) {
             _ = try io.accept(@backingInt(Tag.accept), listener, null, null, linux.SOCK.CLOEXEC);
@@ -173,13 +192,13 @@ fn run(self: *Net, thread: *Thread) !void {
         if (!armed.tick) {
             var wait = self.look_ns -| now;
             if (self.host.pairs.showing()) wait = @min(wait, config.net.tick_ms * std.time.ns_per_ms);
-            if (self.discovery.due()) |at| wait = @min(wait, at -| now);
+            if (self.discoveryDue()) |at| wait = @min(wait, at -| now);
             self.wait_for = .{ .sec = @intCast(wait / std.time.ns_per_s), .nsec = @intCast(wait % std.time.ns_per_s) };
             _ = try io.timeout(@backingInt(Tag.tick), &self.wait_for, 0, 0);
             armed.tick = true;
         }
         if (!armed.mdns) {
-            _ = try io.recv(@backingInt(Tag.mdns), group, .{ .buffer = &self.datagram_in }, 0);
+            _ = try io.recv(@backingInt(Tag.mdns), group.fd, .{ .buffer = &self.datagram_in }, 0);
             armed.mdns = true;
         }
         for (&self.connections, 0..) |*c, i| try arm(&io, c, i);
@@ -215,7 +234,7 @@ fn run(self: *Net, thread: *Thread) !void {
                 .tick => armed.tick = false,
                 .mdns => {
                     armed.mdns = false;
-                    if (cqe.res > 0) self.discovery.heard(self.datagram_in[0..@intCast(cqe.res)], os.sys.monotonicNs());
+                    if (group.joined != null and cqe.res > 0) self.discovery.heard(self.datagram_in[0..@intCast(cqe.res)], os.sys.monotonicNs());
                 },
             }
         }
@@ -225,8 +244,16 @@ fn run(self: *Net, thread: *Thread) !void {
     // before the thread ends: a request still queued holds its socket past its close until
     // the ring's teardown, which the kernel finishes later, and a start straight after would
     // find the port held
+    // Withdrawal must precede shutting down the datagram socket. It is best effort,
+    // bounded to one nonblocking send: stopping never waits for the network.
+    if (group.joined != null) {
+        if (self.discovery.announcement(&self.datagram_out, 0, 0)) |bytes| {
+            const err = group.send(bytes);
+            if (err != .SUCCESS) log.warn("mDNS goodbye could not be sent ({t})", .{err});
+        } else |_| {}
+    }
     _ = linux.shutdown(listener, linux.SHUT.RDWR);
-    _ = linux.shutdown(group, linux.SHUT.RDWR);
+    _ = linux.shutdown(group.fd, linux.SHUT.RDWR);
     for (&self.connections) |*c| if (c.fd) |fd| {
         _ = linux.shutdown(fd, linux.SHUT.RDWR);
     };
@@ -396,73 +423,66 @@ fn fill(bytes: []u8) void {
     }
 }
 
-/// mDNS's socket: the group's port bound on every address, shared with any other listener
-/// there. Datagrams are sent from it straight, which never waits.
-fn groupSocket() !i32 {
-    const rc = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
-    if (linux.errno(rc) != .SUCCESS) return error.NoSocket;
-    const fd: i32 = @intCast(rc);
-    errdefer os.sys.close(fd);
-    const one: c_int = 1;
-    _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, std.mem.asBytes(&one), @sizeOf(c_int));
-    _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEPORT, std.mem.asBytes(&one), @sizeOf(c_int));
-    // RFC 6762's: every mDNS datagram is sent with a TTL of 255 (11)
-    const ttl: u8 = 255;
-    _ = linux.setsockopt(fd, linux.IPPROTO.IP, linux.IP.MULTICAST_TTL, std.mem.asBytes(&ttl), 1);
-    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = 0 };
-    if (linux.errno(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.in))) != .SUCCESS) return error.NoGroupPort;
-    return fd;
-}
-
-/// The address the kernel sends to the mDNS group from, by the route it takes there: the
-/// Ethernet's, by DHCP or link-local, where the supervisor's network has put the route for
-/// IPv4 multicast. None while there is no route.
-fn multicastAddress() ?[4]u8 {
-    const rc = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
-    if (linux.errno(rc) != .SUCCESS) return null;
-    const fd: i32 = @intCast(rc);
-    defer os.sys.close(fd);
-    const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = @bitCast(mdns.group) };
-    if (linux.errno(linux.connect(fd, @ptrCast(&to), @sizeOf(linux.sockaddr.in))) != .SUCCESS) return null;
-    var from: linux.sockaddr.in = undefined;
-    var len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
-    if (linux.errno(linux.getsockname(fd, @ptrCast(&from), &len)) != .SUCCESS) return null;
-    const bytes: [4]u8 = @bitCast(from.addr);
-    return if (from.addr == 0) null else bytes;
-}
-
-/// The group joined on `address`'s interface, and sent to from it; left on the one before.
-fn join(group: i32, before: ?[4]u8, address: ?[4]u8) void {
-    const Membership = extern struct { multiaddr: [4]u8, interface: [4]u8 };
-    if (before) |old| {
-        const leave: Membership = .{ .multiaddr = mdns.group, .interface = old };
-        _ = linux.setsockopt(group, linux.IPPROTO.IP, linux.IP.DROP_MEMBERSHIP, std.mem.asBytes(&leave), @sizeOf(Membership));
-    }
-    const new = address orelse return;
-    const membership: Membership = .{ .multiaddr = mdns.group, .interface = new };
-    if (linux.errno(linux.setsockopt(group, linux.IPPROTO.IP, linux.IP.ADD_MEMBERSHIP, std.mem.asBytes(&membership), @sizeOf(Membership))) != .SUCCESS)
-        log.warn("the mDNS group cannot be joined", .{});
-    _ = linux.setsockopt(group, linux.IPPROTO.IP, linux.IP.MULTICAST_IF, &new, 4);
+fn discoveryDue(self: *const Net) ?u64 {
+    const at = self.discovery.due() orelse return null;
+    return if (self.datagram_pending != 0) self.send_after_ns else @max(at, self.send_after_ns);
 }
 
 /// Discovery's turn: the deck's address looked at on its period, devices past their time
 /// let go, every datagram due sent, the devices published when they changed.
-fn discover(self: *Net, group: i32, now: u64) void {
+pub fn discover(self: *Net, group: *multicast.Socket, now: u64) void {
     if (now >= self.look_ns) {
         self.look_ns = now + config.net.address_every_ms * std.time.ns_per_ms;
-        const address = multicastAddress();
-        if (!std.meta.eql(address, self.joined)) {
-            join(group, self.joined, address);
-            self.joined = address;
-            if (address != null) log.info("announced on the network: its address is new", .{}) else log.info("no route to the mDNS group: not announced", .{});
+        var lookup_failed = false;
+        const selected = multicast.current() catch |err| failed: {
+            log.warn("mDNS interface lookup failed ({t})", .{err});
+            self.discovery_status.state = .interface_failed;
+            lookup_failed = true;
+            break :failed null;
+        };
+        const before = group.joined;
+        group.select(selected) catch |err| {
+            log.warn("mDNS group could not be joined ({t}, {t}); retry on the next interface poll", .{ err, group.failure });
+            self.discovery_status.state = .join_failed;
+            self.discovery_status.last_error = group.failure;
+            self.discovery_status.join_failures +%= 1;
+        };
+        if (!std.meta.eql(before, group.joined)) {
+            // Passing through no address resets candidates and timers even if only
+            // the interface index or carrier transition count changed.
+            self.discovery.addressIs(null, now);
+            self.datagram_pending = 0;
+            self.send_after_ns = 0;
+            if (group.joined) |joined| {
+                self.discovery.addressIs(joined.address, now);
+                self.discovery_status.state = .ready;
+                self.discovery_status.last_error = .SUCCESS;
+                log.info("mDNS interface joined; browsing and announcements restarted", .{});
+            }
         }
-        self.discovery.addressIs(address, now);
+        if (selected == null and !lookup_failed) self.discovery_status.state = .no_interface;
     }
     self.discovery.expire(now);
-    const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = @bitCast(mdns.group) };
-    while (self.discovery.send(now, &self.datagram_out)) |bytes| {
-        _ = linux.sendto(group, bytes.ptr, bytes.len, 0, @ptrCast(&to), @sizeOf(linux.sockaddr.in));
-    }
+    if (group.joined != null and now >= self.send_after_ns) while (true) {
+        if (self.datagram_pending == 0) {
+            const bytes = self.discovery.send(now, &self.datagram_out) orelse break;
+            self.datagram_pending = bytes.len;
+        }
+        const err = group.send(self.datagram_out[0..self.datagram_pending]);
+        if (err != .SUCCESS) {
+            self.discovery_status.state = .send_failed;
+            self.discovery_status.last_error = err;
+            self.discovery_status.send_failures +%= 1;
+            self.send_after_ns = now + config.net.address_every_ms * std.time.ns_per_ms;
+            log.warn("mDNS send failed ({t}); packet retained for retry", .{err});
+            break;
+        }
+        self.datagram_pending = 0;
+        self.send_after_ns = 0;
+        self.discovery_status.state = .ready;
+        self.discovery_status.last_error = .SUCCESS;
+    };
+    self.shared.discovery.publish(&self.discovery_status);
     if (self.discovery.changed) {
         self.discovery.changed = false;
         // a paired peer heard of only now: the pairing is published again with its name
@@ -481,7 +501,9 @@ fn discover(self: *Net, group: i32, now: u64) void {
             list[n].key = self.host.pairs.keyFor(held.uid);
             n += 1;
         };
-        _ = self.shared.peers.publish(list[0..n]);
+        if (self.shared.peers.publish(list[0..n])) {
+            if (self.shared.peer_wake) |wake| os.sys.signal(wake);
+        }
     }
 }
 

@@ -31,6 +31,7 @@ const library = "aaaabbbbccccdddd";
 /// where it is, the right its negative.
 const tone_frames = 2 * 44_100;
 var tone: [44 + tone_frames * 4]u8 = undefined;
+var chosen_tone: [44 + tone_frames * 4]u8 = undefined;
 
 fn sampleOf(i: usize) i16 {
     return @intCast(@as(i32, @intCast(i % 20_000)) - 10_000);
@@ -65,6 +66,8 @@ const Far = struct {
     hold: std.atomic.Value(bool) = .init(false),
     /// Such a read is being held.
     holding: std.atomic.Value(bool) = .init(false),
+    attached: std.atomic.Value(bool) = .init(false),
+    walks: std.atomic.Value(u32) = .init(0),
 
     pub const Node = u8;
     const root: Node = 0;
@@ -73,6 +76,7 @@ const Far = struct {
     const audio: Node = 3;
     const notes: Node = 4;
     const wav: Node = 5;
+    const chosen_wav: Node = 6;
     const notes_text = "not a wave file";
 
     fn isDir(node: Node) bool {
@@ -86,6 +90,7 @@ const Far = struct {
             lib_dir => library,
             audio => "audio",
             notes => "0 notes.txt",
+            chosen_wav => "b chosen.wav",
             else => "a tone.wav",
         };
     }
@@ -94,6 +99,7 @@ const Far = struct {
         return switch (node) {
             notes => notes_text,
             wav => &tone,
+            chosen_wav => &chosen_tone,
             else => "",
         };
     }
@@ -103,7 +109,7 @@ const Far = struct {
             root => &.{lib},
             lib => &.{lib_dir},
             lib_dir => &.{audio},
-            audio => &.{ wav, notes },
+            audio => &.{ chosen_wav, wav, notes },
             else => &.{},
         };
     }
@@ -118,11 +124,13 @@ const Far = struct {
         return .{ .type = 0, .dev = 0, .qid = qid(node), .mode = if (isDir(node)) p.dm.dir | 0o555 else 0o444, .atime = 0, .mtime = 0, .length = bytesOf(node).len, .name = text[0..n.len], .uid = "", .gid = "", .muid = "" };
     }
 
-    pub fn attach(_: *Far, _: []const u8, _: server.Peer, _: server.Token) server.Answer(server.Attached(Node)) {
+    pub fn attach(self: *Far, _: []const u8, _: server.Peer, _: server.Token) server.Answer(server.Attached(Node)) {
+        self.attached.store(true, .release);
         return .{ .done = .{ .node = root, .qid = qid(root) } };
     }
 
-    pub fn walk(_: *Far, _: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, _: server.Token) server.Answer(server.Walked(Node)) {
+    pub fn walk(self: *Far, _: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, _: server.Token) server.Answer(server.Walked(Node)) {
+        _ = self.walks.fetchAdd(1, .release);
         var at = from;
         for (names, 0..) |name, i| {
             const next = for (children(at)) |c| {
@@ -201,12 +209,14 @@ const FarServer = server.Server(Far, .{ .fids = 16, .pending = 1 });
 const FarEnd = struct {
     listener: i32,
     connection: std.atomic.Value(i32) = .init(-1),
+    finished: std.atomic.Value(bool) = .init(false),
     far: Far = .{},
     machine: FarServer = .init(msize),
     in: [msize]u8 = undefined,
     out: [FarServer.outBytes(msize)]u8 = undefined,
 
     fn run(self: *FarEnd) void {
+        defer self.finished.store(true, .release);
         const rc = linux.accept4(self.listener, null, null, linux.SOCK.CLOEXEC);
         if (linux.errno(rc) != .SUCCESS) return;
         const fd: i32 = @intCast(rc);
@@ -246,6 +256,9 @@ const FarEnd = struct {
 
 var far_end: FarEnd = undefined;
 var heard: [4096][2]f32 = undefined;
+// Net's connection and decode storage belongs in placed memory, as in the app.
+var notifying_net: deck.threads.Net = undefined;
+var notifying_shared: deck.threads.Net.Shared = undefined;
 
 /// The loopback up for the case where it is down, as on the emulator's test machine, and
 /// down again after: whether it was brought up here.
@@ -286,8 +299,8 @@ fn awaitLane(shared: *Disk.Shared, l: u8, want: std.meta.Tag(lane.Said)) !lane.S
     return error.TestUnexpectedResult;
 }
 
-fn awaitPeer(shared: *Disk.Shared, want: Disk.Peer.State) !Disk.Peer {
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+fn awaitPeer(shared: *Disk.Shared, want: Disk.Peer.State, within_ns: u64) !Disk.Peer {
+    const until = os.sys.monotonicNs() + within_ns;
     var is: Disk.Peer = undefined;
     while (os.sys.monotonicNs() < until) {
         if (shared.peer.read(&is) != null and is.state == want) return is;
@@ -296,8 +309,25 @@ fn awaitPeer(shared: *Disk.Shared, want: Disk.Peer.State) !Disk.Peer {
     return error.TestUnexpectedResult;
 }
 
-test "a desktop found with a key is reached; LOAD with no stick in takes its library's first file the loader takes, its frames the file's; the far end going leaves the track gone" {
+fn awaitBrowser(shared: *Disk.Shared, after: ?u32) !deck.disk.browser.View {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    var view: deck.disk.browser.View = undefined;
+    while (os.sys.monotonicNs() < until) {
+        if (shared.browser.read(&view) != null and view.state == .ready and (after == null or after.? != view.generation)) return view;
+        far.sleepMs(5);
+    }
+    return error.TestUnexpectedResult;
+}
+
+fn browse(shared: *Disk.Shared, action: deck.disk.browser.Action, generation: u32) !deck.disk.browser.View {
+    try testing.expect(shared.requests.push(&.{ .browse = action }));
+    os.sys.signal(shared.wake);
+    return awaitBrowser(shared, generation);
+}
+
+test "a desktop found with a key is reached; the navigator's chosen file reaches the deck cache; stale and unsupported choices never load another file; the far end going leaves the track gone" {
     makeTone(&tone, 0);
+    makeTone(&chosen_tone, 2_000);
     const brought = try loopbackUp();
     defer if (brought) loopbackDown();
 
@@ -330,25 +360,58 @@ test "a desktop found with a key is reached; LOAD with no stick in takes its lib
     try running.beginWith(.{ .peers = &peers, .ours = ours });
     defer running.end();
     const shared = &running.shared;
-    const reached = try awaitPeer(shared, .present);
+    const reached = try awaitPeer(shared, .present, 15 * std.time.ns_per_s);
     try testing.expectEqualStrings("Studio", reached.name[0..reached.name_len]);
 
-    // LOAD, no stick in: the library's first file is a text file, which is not taken; the
-    // tone after it is
+    // A discovery goodbye/expiry, then a conflicting endpoint claiming the same UID,
+    // must not replace a live authenticated socket. The following browse and LOAD
+    // still use it, even though the newly advertised port cannot be connected to.
+    try testing.expect(peers.publish(&.{}));
+    var conflict = desktop;
+    conflict.port = 0;
+    @memcpy(conflict.name[0..5], "Other");
+    conflict.name_len = 5;
+    try testing.expect(peers.publish(&.{conflict}));
+
+    // Browse the served libraries to their audio, then LOAD the highlighted second
+    // playable file. Its distinct samples prove this did not load the first file.
+    var page = try awaitBrowser(shared, null);
+    try testing.expectEqualStrings(library, page.rows[0].name.slice());
+    page = try browse(shared, .{ .enter = .{ .generation = page.generation, .row = 0 } }, page.generation);
+    try testing.expectEqualStrings("audio", page.rows[0].name.slice());
+    page = try browse(shared, .{ .enter = .{ .generation = page.generation, .row = 0 } }, page.generation);
+    try testing.expectEqual(@as(u8, 3), page.count);
+    try testing.expectEqualStrings("b chosen.wav", page.rows[2].name.slice());
+    const held_peer = try awaitPeer(shared, .present, 15 * std.time.ns_per_s);
+    try testing.expectEqual(@as(u16, port), held_peer.port);
+    try testing.expectEqualStrings("Studio", held_peer.nameText());
+    const choice: deck.disk.browser.Selection = .{ .generation = page.generation, .row = 2 };
     const left = lane.of(.left, 0);
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 3 } }));
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 3, .choice = choice } }));
     os.sys.signal(shared.wake);
     const ready = (try awaitLane(shared, left, .ready)).ready;
     try testing.expectEqual(@as(u32, 3), ready.request);
     try testing.expectEqual(@as(u32, tone_frames), ready.frames);
-    try testing.expectEqualStrings("a tone.wav", ready.name.slice());
+    try testing.expectEqualStrings("b chosen.wav", ready.name.slice());
     const arena = running.arena();
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
     for (heard[0..4096], 0..) |frame, i| {
-        const want: f32 = @as(f32, @floatFromInt(@as(i32, sampleOf(i)) * 256)) * deck.arena.sample.scale;
+        const want: f32 = @as(f32, @floatFromInt(@as(i32, sampleOf(2_000 + i)) * 256)) * deck.arena.sample.scale;
         try testing.expectEqual(want, frame[0]);
         try testing.expectEqual(-want, frame[1]);
     }
+
+    // Selecting an unsupported file fails that file; it does not pick a nearby track.
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 30, .choice = .{ .generation = page.generation, .row = 0 } } }));
+    os.sys.signal(shared.wake);
+    try testing.expectEqual(@as(u32, 30), (try awaitLane(shared, lane.of(.right, 0), .refused)).refused.request);
+
+    // A refresh makes the old row stale. It cannot replace the existing left cache.
+    page = try browse(shared, .refresh, page.generation);
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 31, .choice = choice } }));
+    os.sys.signal(shared.wake);
+    try testing.expectEqual(@as(u32, 31), (try awaitLane(shared, left, .refused)).refused.request);
+    try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
 
     // a load let go of while a read of its is in flight: the read borrows the load window
     // until its result, so a load asked after it begins only when that read has come back.
@@ -379,8 +442,8 @@ test "a desktop found with a key is reached; LOAD with no stick in takes its lib
     const from_stick = (try awaitLane(shared, right, .ready)).ready;
     try testing.expectEqual(@as(u32, 5), from_stick.request);
     try testing.expectEqualStrings("b tone.wav", from_stick.name.slice());
-    for (0..(tone_frames + 4095) / 4096) |page| {
-        const first = page * 4096;
+    for (0..(tone_frames + 4095) / 4096) |pcm_page| {
+        const first = pcm_page * 4096;
         const n = @min(4096, tone_frames - first);
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, from_stick.loaded, @intCast(first), heard[0..n]));
         for (heard[0..n], first..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(5_000 + i)) * 256)) * deck.arena.sample.scale, frame[0]);
@@ -394,6 +457,130 @@ test "a desktop found with a key is reached; LOAD with no stick in takes its lib
 
     // the cable cut: the far end's connection ends; the peer goes, and its track is gone
     _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);
-    _ = try awaitPeer(shared, .none);
+    _ = try awaitPeer(shared, .none, 15 * std.time.ns_per_s);
     _ = try awaitLane(shared, left, .gone);
+}
+
+test "a peer that proves the saved key but names another server UID is closed before browsing" {
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
+    const listener: i32 = @intCast(rc);
+    defer os.sys.close(listener);
+    const one: c_int = 1;
+    _ = linux.setsockopt(listener, linux.SOL.SOCKET, linux.SO.REUSEADDR, std.mem.asBytes(&one), @sizeOf(c_int));
+    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = std.mem.nativeToBig(u32, 0x7F00_0001) };
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.bind(listener, @ptrCast(&address), @sizeOf(linux.sockaddr.in))));
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
+    far_end = .{ .listener = listener };
+    const thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
+    defer {
+        _ = linux.shutdown(listener, linux.SHUT.RDWR);
+        thread.join();
+    }
+    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
+    const wrong: Peer = .{ .uid = .from(0x1111_2222_3333_4444), .kind = .desktop, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64), .key = key };
+    try testing.expect(peers.publish(&.{wrong}));
+    var running: bench.Running = undefined;
+    try running.beginWith(.{ .peers = &peers, .ours = ours });
+    defer running.end();
+    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    while (!far_end.finished.load(.acquire) and os.sys.monotonicNs() < until) {
+        var peer: Disk.Peer = undefined;
+        if (running.shared.peer.read(&peer) != null) try testing.expect(peer.state != .present);
+        try testing.expectEqual(@as(u32, 0), far_end.far.walks.load(.acquire));
+        far.sleepMs(2);
+    }
+    // It reached authenticated attach, then the disk owner refused its identity.
+    try testing.expect(far_end.far.attached.load(.acquire));
+    try testing.expect(far_end.finished.load(.acquire));
+    try testing.expectEqual(@as(u32, 0), far_end.far.walks.load(.acquire));
+    _ = try awaitPeer(&running.shared, .none, 15 * std.time.ns_per_s);
+    var view: deck.disk.browser.View = undefined;
+    if (running.shared.browser.read(&view) != null) try testing.expect(view.state == .offline);
+}
+
+/// Bound but not listening, so the retry case can first observe ECONNREFUSED.
+fn bindPeer() !i32 {
+    const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
+    const fd: i32 = @intCast(rc);
+    errdefer os.sys.close(fd);
+    const one: c_int = 1;
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, std.mem.asBytes(&one), @sizeOf(c_int))));
+    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = std.mem.nativeToBig(u32, 0x7F00_0001) };
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.in))));
+    return fd;
+}
+
+test "idle peer discovery publication wakes the disk without a UI request or loaded track" {
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    const listener = try bindPeer();
+    defer os.sys.close(listener);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
+    far_end = .{ .listener = listener };
+    const thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
+    defer {
+        _ = linux.shutdown(listener, linux.SHUT.RDWR);
+        thread.join();
+    }
+
+    try notifying_shared.init();
+    defer notifying_shared.deinit();
+    notifying_net.init(&notifying_shared, ours, "idle-peer-test");
+    // Discovery input is supplied here; this case needs neither an interface
+    // lookup nor multicast sends. Its publication path is the real Net path.
+    notifying_net.look_ns = std.math.maxInt(u64);
+    var group: deck.net.multicast.Socket = .{ .fd = -1 };
+    var running: bench.Running = undefined;
+    try running.beginWith(.{ .peers = &notifying_shared.peers, .ours = ours });
+    defer running.end();
+    notifying_shared.peer_wake = running.shared.wake;
+    // Let startup's helper/event completions settle before the late discovery.
+    far.sleepMs(200);
+    try testing.expectEqual(@as(i32, -1), far_end.connection.load(.acquire));
+
+    const now = os.sys.monotonicNs();
+    notifying_net.host.pairs.keep(theirs, &key, now);
+    notifying_net.discovery.peers[0] = .{ .uid = theirs, .kind = .desktop, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64) };
+    notifying_net.discovery.changed = true;
+    notifying_net.discover(&group, now);
+    // No test signal, LOAD, browser action, or track keeps Disk turning.
+    _ = try awaitPeer(&running.shared, .present, 3 * std.time.ns_per_s);
+    try testing.expect(far_end.far.attached.load(.acquire));
+}
+
+test "idle peer connection retries its failed first connect without unrelated activity" {
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    const listener = try bindPeer();
+    defer os.sys.close(listener);
+    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
+    const desktop: Peer = .{ .uid = theirs, .kind = .desktop, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64), .key = key };
+    try testing.expect(peers.publish(&.{desktop}));
+    var running: bench.Running = undefined;
+    try running.beginWith(.{ .peers = &peers, .ours = ours });
+    // A successful peer is closed before joining its far end, also on failure.
+    var running_ended = false;
+    defer if (!running_ended) running.end();
+    _ = try awaitPeer(&running.shared, .none, 3 * std.time.ns_per_s);
+
+    // The same endpoint becomes available after the refused attempt. There is
+    // no new discovery publication, request, loaded track, or eventfd signal.
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
+    far_end = .{ .listener = listener };
+    const thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
+    defer {
+        if (!running_ended) {
+            running.end();
+            running_ended = true;
+        }
+        _ = linux.shutdown(listener, linux.SHUT.RDWR);
+        thread.join();
+    }
+    const retry_ns = deck.config.net.reconnect_ms * std.time.ns_per_ms;
+    _ = try awaitPeer(&running.shared, .present, retry_ns + 3 * std.time.ns_per_s);
+    try testing.expect(far_end.far.attached.load(.acquire));
 }

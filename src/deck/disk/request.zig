@@ -4,21 +4,23 @@
 const std = @import("std");
 const board = @import("board");
 const rt = @import("zlktr_core").rt;
+const browser = @import("browser.zig");
 
 pub const Request = union(enum) {
-    /// Load a track into the deck's lane. Until there is a browser, which track is one
-    /// rule: the first file in the drive's root directory, in the order of the names'
-    /// bytes, that the loader takes; with a drive in each socket, USB 1's (the panel's labels: `board.usb`).
+    /// Load a track into the deck's lane. A choice names exactly that displayed peer
+    /// file. Without one, the existing first-loadable-file rule applies, USB 1 first.
     /// `request` is the asker's number for it, and comes back in the lane's state. A lane
     /// that holds a track lets it go first.
-    load: struct { deck: board.Deck, request: u32 },
+    load: struct { deck: board.Deck, request: u32, choice: ?browser.Selection = null },
+    /// Navigate the peer's directories. Row choices name the list that was displayed.
+    browse: browser.Action,
     /// The deck's lane lets its track go: its state is `empty`.
     unload: struct { deck: board.Deck },
 };
 
 comptime {
     // a ring's element is small and fixed
-    std.debug.assert(@sizeOf(Request) <= 16);
+    std.debug.assert(@sizeOf(Request) <= 32);
 }
 
 /// A choice: requests that may wait for the thread. A deck asks one thing at a time, and

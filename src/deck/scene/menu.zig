@@ -14,6 +14,7 @@ const engine = @import("../engine/root.zig");
 const volume = @import("../disk/volume.zig");
 const info = @import("../app/info.zig");
 const net_pairing = @import("../net/pairing.zig");
+const Connection = @import("../net/connection.zig").Connection;
 const jog_display = @import("../links/jog_display.zig");
 const palette = @import("palette.zig");
 const face = @import("face.zig");
@@ -34,6 +35,7 @@ pub const Shown = struct {
     pairing: ?*const net_pairing.Pairing = null,
     /// The jogs' display's mode, as the controller publishes it: DECK's JOG DISPLAY row.
     jog_display: jog_display.Mode = .simple,
+    connection: ?*const Connection = null,
 };
 
 /// The width a row's label has, and its value the rest, right of it.
@@ -44,8 +46,24 @@ const value_w = targets.rowBox(0).w - label_w;
 /// name and the mark on the one shown; every row a label and a value, each at its longest.
 pub const worst = struct {
     const tabs = std.enums.values(targets.Tab).len;
-    pub const commands = 1 + 2 * tabs + 1 + 2 * targets.rows_fit;
-    pub const glyphs = "DECKMIXERSYSTEMINFO".len + targets.rows_fit * ((label_w + value_w) / face.advance);
+    pub const commands = 1 + 2 * tabs + 1 + @max(2 * targets.rows_fit, 2 * targets.rows(.network) + 2);
+    pub const glyphs = "DECKMIXERSYSTEMINFONETWORK".len + @max(infoGlyphs(), targets.rows(.network) * ((label_w + value_w) / face.advance));
+
+    fn infoGlyphs() usize {
+        var most: usize = 0;
+        for (0..targets.scrollMost(.info) + 1) |first| {
+            var count: usize = 0;
+            for (first..@min(first + targets.rows_fit, targets.rows(.info))) |i| {
+                const row: InfoRow = @fromBackingInt(@intCast(i));
+                count += switch (row) {
+                    .versions, .hardware, .network => labelOf(row).len,
+                    else => @min(labelOf(row).len, label_w / face.advance) + value_w / face.advance,
+                };
+            }
+            most = @max(most, count);
+        }
+        return most;
+    }
 };
 
 /// The open menu, written into `list` over the decks' view.
@@ -80,6 +98,25 @@ pub fn build(list: *List, shown: Shown) void {
         if (shown.pairing != null) line(list, 0, "PAIR", "WITH THE DESKTOP", palette.label) else line(list, 0, "PAIR", "NOT SERVING", palette.dim);
         return;
     }
+    if (shown.menu.tab == .network) {
+        for (std.enums.values(targets.NetworkRow)) |row| {
+            const n = @backingInt(row);
+            if (row == .pair or row == .files) list.fill(rect(targets.rowBox(n)), palette.cell, whole);
+            var buf: [value_w / face.advance]u8 = undefined;
+            const said = networkValue(row, shown, &buf);
+            line(list, n, switch (row) {
+                .ethernet => "ETHERNET",
+                .address => "ADDRESS",
+                .pair => "PAIR",
+                .client => "9P CLIENT",
+                .server => "SERVER",
+                .endpoint => "SERVER IP",
+                .port => "PORT",
+                .files => "FILES",
+            }, said.text, said.ink);
+        }
+        return;
+    }
     const first = @min(shown.menu.scroll, targets.scrollMost(shown.menu.tab));
     var n: u16 = 0;
     while (n < targets.rows_fit and first + n < rows) : (n += 1) {
@@ -106,6 +143,26 @@ fn tabName(t: targets.Tab) []const u8 {
         .mixer => "MIXER",
         .system => "SYSTEM",
         .info => "INFO",
+        .network => "NETWORK",
+    };
+}
+
+pub fn networkValue(row: targets.NetworkRow, shown: Shown, buf: []u8) Said {
+    const peer = shown.connection;
+    const connected = if (peer) |p| p.state == .present else false;
+    return switch (row) {
+        .ethernet => value(.ethernet, shown.versions, shown.status, shown.pairing, buf),
+        .address => value(.address, shown.versions, shown.status, shown.pairing, buf),
+        .pair => if (shown.pairing != null) .{ .text = "WITH THE DESKTOP" } else .{ .text = "NOT SERVING", .ink = palette.dim },
+        .client => .{ .text = if (peer) |p| switch (p.state) {
+            .none => "DISCONNECTED",
+            .reaching => "CONNECTING",
+            .present => "CONNECTED",
+        } else "DISCONNECTED", .ink = if (connected) palette.label else palette.dim },
+        .server => if (peer) |p| (if (p.state != .none) .{ .text = if (p.name_len == 0) "UNNAMED" else face.fold(p.nameText(), buf) } else none()) else none(),
+        .endpoint => if (peer) |p| (if (p.state != .none) .{ .text = print(buf, "{d}.{d}.{d}.{d}", .{ p.address[0], p.address[1], p.address[2], p.address[3] }) } else none()) else none(),
+        .port => if (peer) |p| (if (p.state != .none) .{ .text = print(buf, "{d}", .{p.port}) } else none()) else none(),
+        .files => .{ .text = if (connected) "BROWSE SERVER" else "NO SERVER", .ink = if (connected) palette.label else palette.dim },
     };
 }
 
@@ -241,6 +298,27 @@ fn rect(b: targets.Box) Rect {
 }
 
 const testing = std.testing;
+
+test "NETWORK shows the outgoing authenticated connection, clears stale endpoint fields, and fits" {
+    var connection: Connection = .{ .state = .present, .name_len = 6, .port = 564, .address = .{ 192, 0, 2, 1 } };
+    // The address is synthetic, in the documentation range.
+    @memcpy(connection.name[0..6], "STUDIO");
+    const v: info.Versions = .{ .build = .of("TEST"), .changed = false, .kernel = .of("TEST"), .loader = null };
+    const s: info.Status = .{};
+    const shown: Shown = .{ .menu = .{ .tab = .network }, .versions = &v, .status = &s, .connection = &connection, .pairing = &.{} };
+    var buf: [64]u8 = undefined;
+    try testing.expectEqualStrings("CONNECTED", networkValue(.client, shown, &buf).text.?);
+    try testing.expectEqualStrings("STUDIO", networkValue(.server, shown, &buf).text.?);
+    try testing.expectEqualStrings("192.0.2.1", networkValue(.endpoint, shown, &buf).text.?);
+    try testing.expectEqualStrings("564", networkValue(.port, shown, &buf).text.?);
+    var list: List = .empty;
+    build(&list, shown);
+    try testing.expectEqual(@as(u32, 0), list.dropped);
+    connection.state = .none;
+    try testing.expectEqualStrings("--", networkValue(.endpoint, shown, &buf).text.?);
+    try testing.expectEqualStrings("--", networkValue(.server, shown, &buf).text.?);
+    try testing.expectEqualStrings("NO SERVER", networkValue(.files, shown, &buf).text.?);
+}
 const Cmd = draw.Cmd;
 
 const versions: info.Versions = .{ .build = .of("0123456789ab"), .changed = true, .kernel = .of("6.6.0-xz"), .loader = .of("2026.10-xdj-xz-dev ") };
@@ -265,7 +343,7 @@ fn rowTexts(list: *const List, n: u16, out: *[2][draw.text.run_most]u8) [2]?[]co
     return got;
 }
 
-test "open on INFO: its ground, the four tabs with INFO's marked, and its rows from the top: a heading, then each version" {
+test "open on INFO: its ground, the tabs with INFO's marked, and its rows from the top: a heading, then each version" {
     var list: List = .empty;
     build(&list, .{ .menu = .{ .tab = .info }, .versions = &versions, .status = &.{} });
     const got = list.items();
@@ -275,7 +353,7 @@ test "open on INFO: its ground, the four tabs with INFO's marked, and its rows f
     for (got) |c| {
         if (c.op == .fill and c.ink == palette.chosen) {
             marks += 1;
-            try testing.expectEqual(Rect{ .x = 542, .y = 102, .w = 130, .h = 2 }, c.rect);
+            try testing.expectEqual(Rect{ .x = 458, .y = 102, .w = 102, .h = 2 }, c.rect);
         }
     }
     try testing.expectEqual(@as(usize, 1), marks);

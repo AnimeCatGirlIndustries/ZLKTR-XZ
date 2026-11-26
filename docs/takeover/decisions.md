@@ -192,6 +192,15 @@ xzii-services, zlktr-core and xzii for answers that bear on this project.
 | D109 | 2026-11-22 | A supervisor started on a kernel with no io_uring sits on a diagnostic | option chosen: "Sit on diagnostic (Recommended)"; no words of his | AskUserQuestion, an xzii session | confirmed (option) | inventory.md:530 (stream H, "a start refused its ring") |
 | D113 | 2026-11-25 | The program brings the analogue outputs up as soon as its audio is running and silent, with no fixed wait | option chosen: "Program, when ready (Recommended)" ("The program unmutes through the driver as soon as its audio is running and silent, with no fixed wait") | AskUserQuestion, the coordinator | confirmed; settles C1; supersedes the 10 s wait (N12) | `config.zig` `outputs_after_ms` to go; deck/notes/deck-thread-plan.md:538 |
 
+## The 9P browser, 2026-11-25
+
+| | Date | Decision | Words or response | Reached us | Standing | Applied |
+|---|---|---|---|---|---|---|
+| D123 | 2026-11-25 | A NETWORK tab, connected 9P client settings, server files navigated by encoder or touch, and LOAD into the deck cache | "We should see see a network tab, and when connected, the 9p client connection settings. We should carry over the basics of this for the file navigator. If we can display the files on the server, move the highlighted track with the encoder or touch, load moves it into the deck's cache." | direct, ninep-browser session | confirmed | deck/spec/files.md, The file navigator; deck/spec/net.md, NETWORK |
+| D124 | 2026-11-25 | Use the settings UI on main | response selected: Use the settings UI already on main; no additional words | asynchronous question, ninep-browser session | confirmed | scene/menu.zig, scene/targets.zig |
+| D125 | 2026-11-25 | Use discovery and pairing for servers, without manual endpoint entry | response selected: Use discovered and paired servers; no additional words. The question proposed link status, pairing, connected server name/address/port and connection state, with its libraries and folders in FILES | asynchronous question, ninep-browser session | confirmed | deck/spec/net.md, NETWORK |
+| D126 | 2026-11-26 | No tunnel usage | "I don't _ever_ want to see tunnel usage. Why does this keep coming up?" | relayed by desktop, then original user text read in that session's transcript at 05:18:27 UTC | confirmed | zlktr-core docs/spec/discovery.md, Network path; direct LAN runtime and diagnostics |
+
 ## Not his: defaults set by sessions or the coordinator
 
 Each choice below is in the docs or the code as if it were decided. No words of Colin's for it
@@ -230,7 +239,7 @@ works against one of his decisions, the last column says which.
 | N28 | The disk thread connects by itself to the first desktop it has a key for | the Filesystem and cache session | `threads/Disk.zig:394-399`; deck/spec/files.md:270-273 | D93's option: the deck finds desktops "and offers them" |
 | N29 | The peer is read only when no drive is present at all. A stick holding no audio is refused, not passed over to the peer | the Filesystem and cache session | `disk/Loader.zig:921-923`; deck/spec/files.md:283 | peer-plan.md:43, :46 ("when no stick has one") |
 | N30 | Port 564 is bound because the program runs as root; the deck announces the name "DECK" (PQ2 is still "Proposed") | the coordinator, 2026-11-24 | `config.zig:576-577`, `:599-601`; deck/notes/peer-plan.md:72-74, :81 | |
-| N31 | The mDNS codec's test vectors are made by python-zeroconf | the Filesystem and cache session | deck/spec/net.md:20; `net/mdns.zig:4-5`; `tools/mdns_vectors.py` | D9; peer-plan.md:42 ("every record made in the test") |
+| N31 | The mDNS codec's test vectors are made by python-zeroconf | the Filesystem and cache session | deck/spec/net.md; now core's `src/mdns.zig`, `src/testdata/mdns.txt` and `tools/mdns_vectors.py` (MC4) | D9; peer-plan.md:42 ("every record made in the test") |
 | N32 | 2 connections served and 4 keys kept, the oldest given up (PQ4) | the Filesystem and cache session | `config.zig:590`; deck/notes/peer-plan.md:83 | |
 | N33 | The arena (512 MiB) is mapped and not locked, so a deck can fault on it | the deck thread and files sessions | deck/spec/files.md:202-203, :633; `app/lifecycle.zig:125-139` | arena.md:182, cache-plan.md:65 and prototype-plan.md:272 promise a locked arena |
 | N34 | The page-by-page converter was kept and moved to `disk/convert.zig`, though the cache plan said it goes ("run straight through") | the Filesystem and cache session (commit `098817b`) | deck/spec/files.md:364-370; `disk/Loader.zig:759`, `:775` | D82; deck/notes/cache-plan.md:163-165 |
@@ -248,9 +257,11 @@ works against one of his decisions, the last column says which.
 | N46 | A hung deck program resets in about 15 s (the watchdog's period set short); 70.4 s is measured | the coordinator, proposed | inventory.md:508 (decision 15) | still asked |
 | N47 | A TEMPO slider is slower towards the top, as xzii assumed and never confirmed (KQ2) | the controls session | deck/notes/controls-plan.md:189 | |
 | N48 | A touch found down at the jog's first reply (after an open or a lost link) holds the platter at once; PLAY and CUE stay levels | the coordinator, 2026-11-25, from a turntable's behaviour | spec/controls.md, "At the edges" |
-| N49 | With SHIFT held and the jog's top touched together, the knob sets the lift (the top first) | the controls session, 2026-11-25 | spec/controls.md, the knob; `control/settings.zig` |
+| N49 | (void since D122: the jog's top no longer sets the knob) With SHIFT held and the jog's top touched together, the knob sets the lift (the top first) | the controls session, 2026-11-25 | spec/controls.md, the knob; `control/settings.zig` |
 | N50 | The brake panel's layout: BRAKE and START in row 1, LIFT and LOCK in row 2, BEAT in the presets bank's fourth place, the fractions below; the flank block 112 px | the UI session, 2026-11-25 | `scene/overlay.zig` |
 | N51 | The rebuild's tuning values, each to set at the sitting: look-back 2 ms, release 25 ms, rest after 10 ms, hold band 24 counts, hand speed 0.25, braking hand 25% in 20 ms, the correction's 50 ms and 3%/15% bounds, the lift default 100 ms, the knob's dead band 8 | the spec's drafting and the sessions, 2026-11-25 | spec/controls.md, "Choices that are not Colin's"; `config.zig` |
+| N52 | The first file navigator: BROWSE opens or closes it, rotary push or OPEN enters the highlighted folder; touch selects, LOAD loads; UP, PREV, NEXT, REFRESH, CLOSE are visible. It starts at lib, sorts names by bytes, and scans pages of 32 with eight visible rows. MENU opens the last settings tab, INFO first, scroll reset | ninep-browser session, 2026-11-25; behavior stated to Colin while implementing D122, defaults rather than additional answers | deck/spec/files.md, The file navigator; config.browser; scene/targets.zig | beside D122 and N20 |
+| N53 | Multicast recovery uses the existing two-second interface poll for join and send retries; it examines at most 16 IPv4 interface-address rows and refuses a full or ambiguous list. Interface/carrier changes clear discovery candidates, while a live authenticated connection remains | ninep-browser session, 2026-11-25; implementation choices for MC5, stated to Colin. Core relayed development authorization, unconfirmed here against his own words in that thread; no additional product decision is attributed to Colin | deck/spec/net.md; config.net; core docs/spec/discovery.md | D93, D124 |
 
 ## Conflicts for Colin
 

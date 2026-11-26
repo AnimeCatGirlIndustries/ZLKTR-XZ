@@ -439,6 +439,7 @@ test "the deck reads its jog while the controls thread writes the jog's display 
         read: rt.Published(deck.disk.preferences.Preferences) = .{},
         overviews: [Controls.Disk.lane_count]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
         artworks: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
+        browser: rt.Published(deck.disk.browser.View) = .{},
     };
     var disk: Disk = .{};
     const disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
@@ -451,7 +452,7 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     controls.init(&shared, .{
         .{ .commands = &running.shared.commands, .surface = &running.shared.surface, .report = &running.shared.report },
         .{ .commands = &other.commands, .surface = &other.surface, .report = &other.report },
-    }, .{ .requests = &disk.requests, .wake = disk_wake, .lanes = &disk.lanes, .read = &disk.read, .overviews = &disk.overviews, .artworks = &disk.artworks });
+    }, .{ .requests = &disk.requests, .wake = disk_wake, .lanes = &disk.lanes, .read = &disk.read, .overviews = &disk.overviews, .artworks = &disk.artworks, .browser = &disk.browser });
     try controls.start();
     defer controls.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, controls.thread.awaitInPlace(5 * std.time.ns_per_s));
