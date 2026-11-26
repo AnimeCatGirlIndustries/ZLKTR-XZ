@@ -3,7 +3,7 @@
 What is true now, for whoever picks the project up. It says only the present: what was
 decided is in [decisions.md](decisions.md), how the project came to be is in
 [inventory.md](inventory.md) (the 2026-11-22 record, frozen) and the git log. Written by the
-coordinator at each merge that changes any line here; last 2026-11-24, at `main` `caec554`.
+coordinator at each merge that changes any line here; last 2026-11-26, at `main` `5b80cdf`.
 
 ## Read first
 
@@ -28,41 +28,39 @@ Heard on the unit on 2026-11-23 at about 22:45. Since then main carries: WAV, AI
 loads through a 4 MiB load window; embedded artwork; both decks scrolling; the sockets named
 by the panel; settings kept in `deck.conf`; the settings menu with INFO; the jog display;
 the jog modes (one tempo a deck, a tempo lock); the deck's own 9P server, discovery, pairing
-and the peer as a source for LOAD; the supervisor's orderly stop by signal.
+and the peer as a source for LOAD; the supervisor's orderly stop by signal; the jog and controls rebuilt on a jog tracker and one platter state machine (spec/controls.md; CDJ paused); the NETWORK tab and 9P file browser.
 
 ## On the unit
 
+**Offline from 2026-11-26 for a few days** (Colin away). Nothing waits on it: work goes on
+against the emulator, and the list below is for his return.
+
 | | |
 |---|---|
-| Selected (the next boot) | `zlktr-utility-caec554-4948a58b`: main `caec554`, root `4948a58b…`, kernel `bd03c76e` |
-| Running at the last look | `zlktr-utility-0bcbebe-33ed6d76` (main `0bcbebe`, the same kernel): deck started, the stick mounted, the power link clean |
-| The way back | `zlktr-utility-939c14fd1b2e`, the image the goal was heard on |
-| How to restart onto the selected image | `xs unit ssh -- reboot`: the supervisor's orderly stop (the program's fade, its drives let go, the sticks unmounted), then the loader by TFTP; `poweroff` the same then off |
-| The power link | every reply rejected on its check from a frame slipped 6 bits (found 2026-11-24); kernel `bd03c76e` realigns it, its counter `realigned` in `/sys/kernel/debug/mculink/power`; on the unit since, the controller has been in step without needing it |
-
-The coordinator packages, selects and kexecs images itself (`xs`, `XZII_HOLDER=zlktr-xz`);
-an image goes to the unit from a `main` that passed its checks, and the image proven on the
-unit is kept as the way back.
+| Selected and running at the last look | `zlktr-utility-5b80cdf-d089d79a`: main `5b80cdf`, kernel `8088cc78`, booted by TFTP; deck started, 9P serving, stick mounted |
+| The way back | `zlktr-utility-f5cf0fa-33f72e0a` (kernel `bd03c76e`, proven 2026-11-26); `zlktr-utility-939c14fd1b2e`, the image the goal was heard on |
+| Restarting | `xs unit ssh -- reboot`. The loader ARPs this Mac once, with no retry, over a Wi-Fi relay, and sometimes misses: then it boots recovery on NAND B (`xzii.source=nand-b` in /proc/cmdline). Restart again, or `xs load` the image. uboot proposes more ARP tries to Colin |
+| The microcontroller links | a frame cut by a restart left a link slipped (6 or 3 bits); kernel `bd03c76e` realigns, `8088cc78` stops each link after its transfer at a restart, kexec or halt. Read `realigned` in /sys/kernel/debug/mculink/{power,panel} at each boot with how the unit got there, for the linux session |
 
 ## The build and its checks
 
-`kernel.lock` is `bd03c76e` (xz-linux `414352c4`). QEMU in place is `8dee9dd5cebc` (xz-emu
-`ac32aff`). The whole `test-deck` is five starts: 17 test binaries, the boot, the restart by
-the switch, the restart asked by SIGTERM, and the root; it passed on `13a48c3` with this
-kernel. Merges since ran the areas their changes touch (AGENTS.md's tables).
+`kernel.lock` is `8088cc78` (xz-linux `10f4c827`). QEMU in place is `8dee9dd5cebc` (xz-emu
+`ac32aff`). The whole `test-deck` is five starts: 18 test binaries (far-jog-machine is the
+jog's far cases), the boot, the restart by the switch, the restart asked by SIGTERM, and the
+root; it passed on `5b80cdf`. A test that fails once in a whole run and passes alone is a
+broken test or a real race, never a pass.
 
 zlktr-core is read from its working tree beside the main checkout; a change there can break a
-build here (2026-11-24: core's late-request rule failed `files.peer` until `peer-late` was
-merged).
+build here.
 
 ## Held, parked, and not merged
 
 | Branch | State | Why |
 |---|---|---|
-| `deck-platter`, `jog-read-note`, `knob-said`, `jog-at` | held | the jog, knob, overlay and controls work is frozen until Colin has read the docs audit (2026-11-24); `jog-at` is dropped (decks read their jog) |
-| `tdm-trial-t2`, `tdm-trial-t2-silent`, `audio-shape` | parked | TDM parked by Colin, 2026-11-24 (decisions.md); kernel trial key `847ae381` stays unused |
+| `tdm-trial-t2`, `tdm-trial-t2-silent`, `audio-shape` | parked | TDM parked by Colin, 2026-11-24; kernel trial key `847ae381` unused |
+| `deck-platter`, `jog-read-note`, `knob-said`, `jog-at`, `jog-diagnostics` | dropped | superseded by the jog rebuild |
 | `review/firmware-inventory-20261124`, `review/architecture-memory-20261124` | reviews in progress | their sessions hand over what they find |
-| `draw-wave`, `draw-overview`, `draw-join`, `scroll-trial`, `peer-volume` | stale | superseded by work merged since; their owners to confirm and delete |
+| `draw-wave`, `draw-overview`, `draw-join`, `scroll-trial`, `peer-volume` | stale | superseded; their owners to confirm and delete |
 
 ## Sessions
 
@@ -81,17 +79,18 @@ Beside the project: `emu`, `linux` and "Linux kernel audio drivers", `xzii-servi
 
 ## Next at the unit
 
-What a sitting with Colin reads, in order of what it settles:
+What Colin's return settles, in order:
 
-1. JOG MODE (VINYL/CDJ) and TEMPO RESET: do they act? They arrive on the jog links, which pass
-   every check, so a failure is the program's.
-2. The power switch off: the fade, the stick unmounted, the power-off (the power link's fix
-   on the unit).
-3. The links chart during scratches, the knob at rest and at its stops, SHIFT; INFO's power
-   link replies a second; the counts a jog turns; the jog display's frames.
-4. Both decks scrolling; DM3 with an 11-minute file; a few of Colin's own tagged files.
-5. The 9P peer wired (not Wi-Fi), a pulled cable (M4), both decks playing; pairing at the deck
-   and LOAD from Colin's `zlktr serve`.
+1. The jog: light spins on a stopped deck track and stop where the platter stops; a press
+   after a spin lands where the hand is; no warble on a steady drag; a scratch stopped dead
+   stays put; after his spins, pull the trace (`touch /run/deck-trace.ask`, then
+   /run/deck-1.trace and deck-2.trace) and the episode lines.
+2. The knob: brake at both stops; SHIFT + knob the start; JOG MODE (VINYL) + knob the lift
+   (D122), shown on the panel.
+3. The power switch off: the fade, the stick unmounted, the power-off.
+4. The 9P browser against his `zlktr serve`: NETWORK tab, pairing, browse, LOAD; then wired,
+   a pulled cable (M4), both decks playing.
+5. Ten whole jog turns reading 64,800 counts; the link slip counters across restarts.
 
 ## The development machine
 
