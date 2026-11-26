@@ -50,6 +50,9 @@ pub const Shared = struct {
     /// The devices found on the network, while their announcements live: published when
     /// they change.
     peers: rt.PublishedList(net.discovery.Peer, config.net.peers) = .{},
+    /// The disk thread's counter, when it consumes peers. The program wires it
+    /// before Net starts; no request is pushed on the controls-owned disk ring.
+    peer_wake: ?i32 = null,
     discovery: rt.Published(DiscoveryStatus) = .{},
     requests: net.request.Ring = .{},
     /// The counter the thread's ring wakes on.
@@ -498,7 +501,9 @@ pub fn discover(self: *Net, group: *multicast.Socket, now: u64) void {
             list[n].key = self.host.pairs.keyFor(held.uid);
             n += 1;
         };
-        _ = self.shared.peers.publish(list[0..n]);
+        if (self.shared.peers.publish(list[0..n])) {
+            if (self.shared.peer_wake) |wake| os.sys.signal(wake);
+        }
     }
 }
 

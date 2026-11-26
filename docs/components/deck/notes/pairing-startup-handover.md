@@ -77,8 +77,8 @@ It was built from clean `c42909a`, before this documentation update. Its adjacen
 `verification.json` records the source/core pins and checks. The unchanged trial
 wrapper is pinned alongside it with SHA-256
 `185568e33f055535c80a3be3cc8fb7290e27441e1186f9eb4d09e6df7b48a0fc`.
-The corrected candidate's bounded unit run is recorded below. Physical PAIR,
-browsing and 9P LOAD remain open.
+The corrected candidate's unit runs are recorded below. Physical PAIR and CANCEL
+are now verified; the return connection, browsing and 9P LOAD remain open.
 
 Evidence: `<vault>/sittings/20261125-ninep-browser/pairing-startup-*` contains the
 before/after regression logs, failed-start check, final build/test/emulator logs
@@ -112,3 +112,27 @@ Evidence is `<vault>/sittings/20261125-ninep-browser/trial-20261126T0454Z-*`:
 `restoration.log` and `result.json`. The local candidate remains staged for the
 next coordinated window. Wait for the operator's response before starting it;
 the desktop owner retains the existing physical-result question and code prompt.
+
+## Physical PAIR and CANCEL confirmed
+
+A fresh operator response led to another coordinated window, 2026-11-26
+05:14:44–05:29:44 UTC, using the same candidate and wrapper. The unit logged the
+first code and successful pairing, then a second code and cancellation. Desktop
+independently confirmed startup pairing and advertisement. Thus the original
+PAIR startup fix is physically exercised. No outgoing connection or LOAD was
+recorded. Advertisement receipt and matching peer identity on the unit remain
+unverified; opening BROWSE changes UI state only and cannot diagnose a disk wake.
+
+The deadline restored `/usr/bin/deck` with its original hash, verified at
+05:29:51 UTC. All overrides and owned staging/RAM paths were absent; cleanup was
+normal without forced termination. The detached log was captured and removed,
+and the unit lease released. Evidence is the sitting's
+`trial-20261126T0514Z-result.json`, `-restoration.log`, `-dmesg-*.log`,
+`-network-discovery.log` and `-direct-lan.json`. The latter records the effective
+management SSH configuration and route check; no forwarding, proxy, tunnel or
+network-setting change was used.
+
+Source review and fresh-idle regressions identified separate disk notification
+and retry gaps. Their correction and validation are in the
+[idle-peer hand-over](idle-peer-handover.md). Desktop retains the old process's
+evidence; a new unit process needs fresh startup pairing coordinated by its owner.

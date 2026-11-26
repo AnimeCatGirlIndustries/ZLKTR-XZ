@@ -9,6 +9,9 @@ devices that announce one kept (P4). The tree it serves is `device` alone. The s
 menu asks for pairing; the disk thread connects out to a discovered desktop for its files,
 as [files](files.md#the-file-navigator) specifies.
 
+The shared network-path contract is zlktr-core's `docs/spec/discovery.md`, under
+Scope. Runtime and diagnostics follow [D125](../../../takeover/decisions.md#the-9p-browser-2026-11-25).
+
 ## Interfaces
 
 | Piece | Is |
@@ -29,6 +32,7 @@ What another thread reaches is `Net.Shared`, placed once by the program:
 |---|---|---|
 | `pairing` | an `rt.Published(Pairing)`: `code` (the six digits as values 0 to 9 while shown), `until_ns` (when it stops standing, monotonic), `tries`, `ended` (`paired`, `expired`, `refused` for tries spent, `cancelled` at the deck) with `ended_ns`, `paired` (the last client's uid) and `paired_name` (its name as its announcement gave it, filled in when discovery hears it, the pairing published again then) | the thread publishes an initial idle view after successful setup, before saying it is in place, then when it changes; controls and screen read |
 | `peers` | an `rt.PublishedList(Peer, config.net.peers)`: each device found, its uid, kind (`desktop`, `deck`, `other`), name, address, port and when its records run out, and the session key kept for it at a pairing, when one is (published again when a pairing keeps one) | the thread publishes when they change; the disk thread (P5) and the screen read |
+| `peer_wake` | the disk thread's existing event counter, or none when no disk consumer is attached | the program wires it before Net starts; Net signals after a successful peer publication so an idle disk thread notices new eligibility; no request is pushed on the controls-owned disk ring |
 | `discovery` | an `rt.Published(DiscoveryStatus)`: no interface, ready, interface lookup failed, join failed or send failed; join/send failure counters and the last socket error | diagnostic publication, separate from the peer list; no new screen behavior |
 | `requests` | the ring of `Request` | the controls thread alone pushes, then adds to `wake` |
 | `wake` | the counter the thread's ring wakes on | anyone adds |

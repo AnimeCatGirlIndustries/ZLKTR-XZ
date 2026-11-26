@@ -191,6 +191,7 @@ pub fn run() Exit {
     if (net_ready) {
         shared.peers = &net_shared.peers;
         shared.ours = uid;
+        net_shared.peer_wake = shared.wake;
     }
     shared.preferences = &controls_shared.preferences;
     disk.init(&shared, &tracks, region);

@@ -100,9 +100,9 @@ const nodes = disk_io.nodes;
 const nodes_dir = "/dev";
 
 /// The ring's own requests: every other word on it is a file's op (`files.files.mark`).
-const Tag = enum(u64) { events = 1, wake = 2, helper = 3, tick = 4, now = 5, connect = 6 };
+const Tag = enum(u64) { events = 1, wake = 2, helper = 3, tick = 4, now = 5, connect = 6, retry = 7 };
 
-/// What is queued at once: the ops in flight and their givings up, and the four above. A
+/// What is queued at once: the ops in flight and their givings up, and the tags above. A
 /// ring's size is a power of two.
 const ring_entries = 32;
 
@@ -219,8 +219,9 @@ fn run(self: *Disk, thread: *Thread) !void {
     thread.inPlace();
     log.info("started", .{});
 
-    var armed: struct { events: bool = false, wake: bool = false, helper: bool = false, tick: bool = false, now: bool = false } = .{};
+    var armed: struct { events: bool = false, wake: bool = false, helper: bool = false, tick: bool = false, now: bool = false, retry: bool = false } = .{};
     const tick: linux.kernel_timespec = .{ .sec = 0, .nsec = config.disk.tick_ms * std.time.ns_per_ms };
+    var retry_wait: linux.kernel_timespec = undefined;
     const at_once: linux.kernel_timespec = .{ .sec = 0, .nsec = 0 };
     var stop_by: ?u64 = null;
     var write_by: u64 = 0;
@@ -268,6 +269,14 @@ fn run(self: *Disk, thread: *Thread) !void {
             _ = try io.timeout(@backingInt(Tag.tick), &tick, 0, 0);
             armed.tick = true;
         }
+        // A failed connection can leave Disk entirely idle. Its separate timeout
+        // waits until retry, while new work/stop can still arm the ordinary tick.
+        if (!armed.retry and stop_by == null and self.peer_retry_ns != 0) {
+            const wait = self.peer_retry_ns -| os.sys.monotonicNs();
+            retry_wait = .{ .sec = @intCast(wait / std.time.ns_per_s), .nsec = @intCast(wait % std.time.ns_per_s) };
+            _ = try io.timeout(@backingInt(Tag.retry), &retry_wait, 0, 0);
+            armed.retry = true;
+        }
         // with a page that could be made now, the wait is no wait: the ring is looked at
         // and the next turn makes it
         if (!armed.now and self.loader.busy()) {
@@ -297,6 +306,7 @@ fn run(self: *Disk, thread: *Thread) !void {
                     while (self.mounter.answer()) |answer| try self.answered(&all, answer);
                 },
                 .tick => armed.tick = false,
+                .retry => armed.retry = false,
                 .now => armed.now = false,
                 .connect => try self.connected(&all, cqe.res),
             },
@@ -412,15 +422,21 @@ fn reach(self: *Disk, all: *Files) !void {
         return;
     }
     if (self.thread.stopAsked()) return;
+    const now = os.sys.monotonicNs();
+    if (now < self.peer_retry_ns) return;
+    self.peer_retry_ns = 0;
     const list = self.shared.peers orelse return;
-    if (self.shared.ours == null or os.sys.monotonicNs() < self.peer_retry_ns) return;
+    if (self.shared.ours == null) return;
     var found: [config.net.peers]discovery.Peer = undefined;
     const got = list.read(&found) orelse return;
     const desktop = for (found[0..got.len]) |p| {
         if (p.kind == .desktop and p.key != null) break p;
     } else return;
     const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
-    if (linux.errno(rc) != .SUCCESS) return;
+    if (linux.errno(rc) != .SUCCESS) {
+        self.peer_retry_ns = now + config.net.reconnect_ms * std.time.ns_per_ms;
+        return;
+    }
     const fd: i32 = @intCast(rc);
     const one: c_int = 1;
     _ = linux.setsockopt(fd, linux.IPPROTO.TCP, linux.TCP.NODELAY, std.mem.asBytes(&one), @sizeOf(c_int));

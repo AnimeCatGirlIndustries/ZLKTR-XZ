@@ -167,8 +167,9 @@ controls thread's requests, and loads a track into a lane (The loader, below).
 | The kernel's device events | its own socket. A block device added to, changed in or removed from a socket is fed to that socket's `Drive` |
 | Every op in flight on a file | through `Files` (`src/deck/disk/io.zig`: the thread's one `Files`, and who each op is for): the read of a first sector, an op at a time (open the node under `/dev` as a `device`, read 512 bytes, close), and a lane's open and reads |
 | The helper's answers | the counter `Mounter.answered` |
-| Its wake | `Shared.wake`, added to by whoever wants it: a request pushed to `Shared.requests`, and its stop |
+| Its wake | `Shared.wake`, added to by whoever wants it: a request pushed to `Shared.requests`, a successful peer publication by Net, and its stop |
 | A tick of `config.disk.tick_ms` | only while something is owed that no completion brings: a request the helper had no room for, a leaving drive's files, the stop; and while any lane holds or is loading a track, since a deck's playhead is read on it; and while a write of the settings is in hand or waits out its time after a change |
+| A peer retry deadline | after socket creation or connection failure, or a peer's completed close; a separate timeout wakes the thread at that deadline. New work and stopping can still arm the ordinary tick; with no other work it sleeps until the retry, without periodic polling |
 
 | When | The thread |
 |---|---|
@@ -278,8 +279,12 @@ mismatch detaches the peer and follows the normal retry delay; it never changes
 the selected identity or its key. Discovery expiry or withdrawal alone does not
 end an authenticated connection. Its state is published (`Disk.Shared.peer`:
 `none`, `reaching`, `present`, with the desktop's uid, name, address and port). One that could not be
-reached, or went, is tried again after `config.net.reconnect_ms`. At the stop it is let
-go with the drives.
+reached, or went, is tried again after `config.net.reconnect_ms`. Net signals the
+disk thread after publishing eligible-peer changes; the retry deadline itself
+wakes an otherwise idle thread. Neither needs a UI request or a loaded track.
+Once a retry is due its deadline is consumed; if discovery no longer supplies an
+eligible peer, the thread sleeps until another publication or other work. At the
+stop it is let go with the drives, and no retry is scheduled.
 
 ### The file navigator
 
