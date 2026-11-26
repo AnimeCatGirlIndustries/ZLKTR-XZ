@@ -4,19 +4,21 @@ This is the physical verification sequence for `ninep-browser`. The first trial,
 implementation `383b829`, stopped at a PAIR startup failure and restored the
 installed app; its findings and correction are in
 [pairing-startup-handover.md](pairing-startup-handover.md). The replacement candidate
-`c42909a` has passed its required checks. Colin remains available; the desktop owner
-coordinates its command waiting at the code prompt before the unit requests a
-fresh pairing code.
+`c42909a` has passed its required checks. Its subsequent bounded RAM run restored
+normally at the deadline, with no operator PAIR or LOAD action recorded: that flow
+remains unexercised. The desktop owner retains the code prompt and pending result
+question; wait for the operator's response before another window. It coordinates
+the prompt before the unit requests a fresh pairing code.
 The [browser hand-over](ninep-browser-handover.md) and
 [multicast hand-over](multicast-handover.md) hold the implementation and existing
 test evidence. This checklist changes no product specification or decision.
 
 ## Read-only checkpoint
 
-The first trial restored `/usr/bin/deck` under `/sbin/supervisor` with its
+The corrected trial restored `/usr/bin/deck` under `/sbin/supervisor` with its
 pre-trial hash; all overrides, staging and trial paths were absent, and the unit
 lease was released. Evidence:
-`<vault>/sittings/20261125-ninep-browser/trial-20261126T0419Z-restoration.log`.
+`<vault>/sittings/20261125-ninep-browser/trial-20261126T0454Z-restoration.log`.
 Refresh this baseline before another activation, including memory and `/tmp`
 capacity. The earlier preflight had sufficient memory and 32 MiB in `/tmp`.
 The unit lacks `cut`; read uptime with shell builtins.
@@ -35,8 +37,10 @@ This is host multicast evidence, not unit reception.
 The agent-context probe in `194947-policy/result.json` reported
 `localNetworkDenied`; the earlier terminal check in `terminal.nY9H72` failed
 with `HostUnreachable`, both under that native-recheck directory. The reason the
-latest terminal check succeeds is not established. Colin has said he remains
-available for the follow-up trial; the desktop owner owns the server and prompts.
+latest terminal check succeeds is not established. Colin said he remained
+available for the follow-up trial, but no physical result arrived during its
+window. The desktop owner owns the server and prompts; the next activation waits
+for the pending operator response.
 Unit reception and reciprocal connection remain the coordinated startup below,
 with one code entry and no extra restart that would lose its in-memory key.
 

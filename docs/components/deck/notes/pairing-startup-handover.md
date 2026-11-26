@@ -77,8 +77,8 @@ It was built from clean `c42909a`, before this documentation update. Its adjacen
 `verification.json` records the source/core pins and checks. The unchanged trial
 wrapper is pinned alongside it with SHA-256
 `185568e33f055535c80a3be3cc8fb7290e27441e1186f9eb4d09e6df7b48a0fc`.
-The corrected candidate has not yet run on the unit. Physical PAIR, browsing and
-9P LOAD remain open until the coordinated follow-up trial.
+The corrected candidate's bounded unit run is recorded below. Physical PAIR,
+browsing and 9P LOAD remain open.
 
 Evidence: `<vault>/sittings/20261125-ninep-browser/pairing-startup-*` contains the
 before/after regression logs, failed-start check, final build/test/emulator logs
@@ -88,3 +88,27 @@ Specification changes: `spec/net.md`, Interfaces/Shared pairing publication and
 NETWORK readiness. Decisions are unchanged. The [physical checklist](ninep-unit-checklist.md)
 still supplies the subsequent operator sequence; after CANCEL, wait for its
 result overlay to leave before asking PAIR again.
+
+## Corrected candidate's bounded unit run
+
+The desktop owner reconfirmed its existing code prompt and Colin's availability.
+XZ acquired a fresh 20-minute unit lease, refreshed the installed baseline and
+verified both upload hashes. At 2026-11-26 04:54:44 UTC the unchanged wrapper
+started the corrected candidate with a 900-second deadline. The running RAM path
+and candidate hash were verified. The network thread joined multicast normally;
+the process remained running through the window with no recorded warnings or
+failures.
+
+No operator result, PAIR request, code, reciprocal connection or LOAD was recorded
+in this window; the desktop stayed at its code prompt. The corrected physical
+flow was **unexercised**, not another PAIR failure. The deadline was not extended.
+At 05:09:47 UTC the installed `/usr/bin/deck` was verified with its original hash;
+path/hold/argument overrides, owned staging and RAM directories were absent.
+The wrapper completed normally without forced termination. The final log was
+captured, the detached log removed and the unit lease released.
+
+Evidence is `<vault>/sittings/20261125-ninep-browser/trial-20261126T0454Z-*`:
+`preflight.log`, `launch.log`, `activation.log`, the `dmesg-*.log` observations,
+`restoration.log` and `result.json`. The local candidate remains staged for the
+next coordinated window. Wait for the operator's response before starting it;
+the desktop owner retains the existing physical-result question and code prompt.
