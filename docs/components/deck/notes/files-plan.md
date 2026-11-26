@@ -6,6 +6,18 @@ needs. A proposal: nothing in it is built, and nothing in it is decided unless i
 decided it. The arena itself is [the cache plan](cache-plan.md)'s; what is built is
 specified under `docs/components/deck/spec/`, written with the code.
 
+**Where it stands, 2026-11-26.** Most of it is built and specified in
+[files.md](../spec/files.md) (and the network's half in [net.md](../spec/net.md)): the file
+interface (`files/`), the drive's life and its helper, the disk thread, the loader
+with WAV, AIFF, FLAC and MP3 (whole tracks into the arena, through a window), the runner's
+stick, `measure load`, the peer as a volume on the same ring (the [peer plan](peer-plan.md),
+done by D127), a file written whole and read back with its repair (the settings kept on a
+drive, OQ3, and written at the stop), the picture embedded in a file (the jog display's
+JD6), and a peer's file navigator (built since on this interface, `disk/browser.zig`). Not
+built as designed: T6's streaming reader (Colin: "Whole track in cache for now"), and a
+stick's listing beyond its root. The rows below say which. The text after this paragraph
+is the plan as written, kept as the record of why; the specs say what is true now.
+
 Colin, 2026-11-22: "we need to look at usb, and the disk/filesystem thread. this will also
 include a 9p connection to desktop and other devices. We need to design a common abstraction
 for interfacing with file and not block. Real time performance is not critical, it's can we
@@ -563,7 +575,7 @@ bits) and the number of the request it answers. The report is one
 | Y3 | The first loads by a directory's entry, as a stand-in until the library's form is decided | Q2 is open and his | yes, said to be a stand-in; replaced behind `Path`. **Answered, Colin, 2026-11-22: yes, as a stand-in** |
 | Y4 | When the measuring program may run on the unit | every `V`; it needs xzii-services to deliver it and the unit's lease | as soon as T3 is merged: the numbers decide the rest. **Answered, Colin, 2026-11-22: yes, once merged**, through xzii-services |
 | Y5 | The load path: where a file at another rate or in another format becomes the arena's frames | the arena converted a page at a time from the file's frames read for it | **Answered, Colin, 2026-11-23** (through the arena's session): "the convertor using the area I don't love. We are going to need a buffer and cache for this. It's going to need to handle a number of formats which ultimately end up 44100 24bit, but the intermediary buffer can be an mp3, wav, etc." One load at a time; "I would rather a window if that's feasible. We can then expand total memory. I have a feeling our numbers will tell use we can largely stream"; "Whole track in cache for now"; formats "All four now, vendored C MP3" (WAV, AIFF, FLAC, MP3). So: a window of the file's bytes read ahead of a stage on the disk thread that makes the arena's pages from the track's start, the arena taking only its own rate's frames (built: S1) |
-| Y6 | The peer: how it is found, how it is paired, what LOAD means for it, and core's K1 | `files/peer.zig` (the session's glue) is built on a branch and waits for these | **Answered, Colin, 2026-11-23** (through the coordinator): found by discovery on the network, the deck finding desktops on the local network itself and offering them; paired by a code the deck shows and the person types on the desktop, the resume key kept in memory only, so a power cycle pairs again; LOAD before a browser takes the first loadable file of the peer's root, like the stick; unsealed sessions allowed for now, without restriction, until the seal exists |
+| Y6 | The peer: how it is found, how it is paired, what LOAD means for it, and core's K1 | `files/peer.zig` (the session's glue), merged with its caller, the peer plan's P5; the peer is done (D127) | **Answered, Colin, 2026-11-23** (through the coordinator): found by discovery on the network, the deck finding desktops on the local network itself and offering them; paired by a code the deck shows and the person types on the desktop, the resume key kept in memory only, so a power cycle pairs again; LOAD before a browser takes the first loadable file of the peer's root, like the stick; unsealed sessions allowed for now, without restriction, until the seal exists |
 
 ## Steps
 
@@ -580,9 +592,9 @@ Each is a branch handed to the coordinator with what ran.
 | T6 | `reader/`: what a track reserves, the order, the reader, against the arena. **Not built as designed**: the loader of T7 reserves the whole track and makes it from its start, through the load window (Y5), which is what one WAV loaded and played needs; the windows at a track's points and the write rule wait for a track that has points | pure tests | the arena's pool (built, on `arena-pool`) and the walk of its B2 |
 | T7 | A lane's life and the thread: a WAV on a stick into the arena. **Built** (`src/deck/disk/Loader.zig`, in the disk thread; the program maps the arena; the helper's `first`; the overview and the detail rows made in the same pass; since Y5, the file read through the load window and the track made whole from its start, one load at a time; a failed read asked again; every op's deadline enforced; played by a deck's thread on the emulator, `tests/machine/drive/play_test.zig`): what is built, and how it differs from A lane's life above, is in the spec (`docs/components/deck/spec/files.md`, The loader) | the machine test with no engine | T4, T5, T6; the arena's `sample` (B3) |
 | T8 | FLAC; a file at another rate. **A WAV at 48,000 Hz is loaded and converted** (the load's machine case); **FLAC and MP3 are built** (`src/deck/codec/flac.zig`; `src/deck/codec/mp3.zig` over the vendored minimp3; each decoded through the load window, the reference encoders' output checked by `codec-encoded`) | pure tests; the machine test with each | T7; the arena's B4 |
-| T9 | A peer: `files/peer`, the session's life, the runner as the server | pure tests; a machine test | T7; core's client machine; Y1 |
-| T10 | A file written whole and its repair | pure tests; the pull at each call (V6) | its first caller |
-| T11 | The listing's page; the waveform table as pages are published. **The waveform's overview and the detail rows around the playhead are built** (`src/deck/waveform/`, the shapes agreed with the screen's session); the listing is not | pure and machine tests | Q2; T7 |
+| T9 | A peer: `files/peer`, the session's life, the runner as the server. **Built**, as the [peer plan](peer-plan.md)'s P5 (a peer volume in `Files`, the disk thread connecting, LOAD from a peer; a late request flushed, core's C8), shown on the unit and done by D127 | pure tests; a machine test | T7; core's client machine; Y1 |
+| T10 | A file written whole and its repair. **Built** (`src/deck/disk/whole.zig`: `Write` by core's rule, `Read` with the repair first), its caller the settings kept on a drive (`disk/preferences.zig`, OQ3): written 5 s after a change and at the stop, read back at a drive's coming. The pull at each call is shown by pure tests and a staged file left by a pull is repaired on the emulator; V6 on the unit is not read | pure tests; the pull at each call (V6) | its first caller |
+| T11 | The listing's page; the waveform table as pages are published. **The waveform's overview and the detail rows around the playhead are built** (`src/deck/waveform/`, the shapes agreed with the screen's session). A peer's listing is built as the file navigator (`disk/browser.zig`, [files.md](../spec/files.md#the-file-navigator)); a stick's is not | pure and machine tests | Q2; T7 |
 
 T1, T2 and T3 need nothing but the coordinator's word; T5 can run beside them. T6 waits on
 the arena.
