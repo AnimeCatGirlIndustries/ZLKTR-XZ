@@ -21,16 +21,21 @@ corrected capture completed using shell builtins for the same reading.
 
 The desktop owner reports the old main-tree server still running without
 advertisement or startup pairing. The intended executable is the versioned one
-in the multicast hand-over. A new native probe still reported
-`localNetworkDenied` in the desktop agent's terminal context; this session read
-`<vault>/runs/zlktr-desktop/20261125-native-recheck/194947-policy/result.json`.
-The owner reports the existing server belongs to a different terminal context
-and has prepared a check there. Native LAN access needs a successful check in
-the actual launch context; an agent-context denial alone does not establish
-that result. Leave server
-replacement with its owner. Actual advertisement and reciprocal connection are
-observed after the coordinated startup below, avoiding a second server restart
-that would lose its in-memory key.
+in the multicast hand-over. Its native check now passes in Colin's terminal:
+`<vault>/runs/zlktr-desktop/20261125-native-recheck/terminal.oxQXeh/result.json`
+records two announcements, a PTR query reply, agreement between advertised and
+9P identity, a complete TTL-zero goodbye and idle TCP shutdown. This session
+inspected that result, confirmed all four packet captures exist, and checked the
+announced log for the earlier error markers; the owner ran and decoded the check.
+This is host multicast evidence, not unit reception.
+
+The agent-context probe in `194947-policy/result.json` reported
+`localNetworkDenied`; the earlier terminal check in `terminal.nY9H72` failed
+with `HostUnreachable`, both under that native-recheck directory. The reason the
+latest terminal check succeeds is not established. Operator readiness is still
+pending with the desktop owner, who also owns the server inspection/restart.
+Unit reception and reciprocal connection remain the coordinated startup below,
+with one code entry and no extra restart that would lose its in-memory key.
 
 The owner inspected 71 top-level WAV files in the served library, including two
 short stereo, 16-bit, 44.1 kHz candidates of about 12 and 18 seconds. Choose these

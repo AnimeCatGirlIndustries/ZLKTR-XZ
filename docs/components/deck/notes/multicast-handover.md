@@ -85,10 +85,8 @@ inspected those artifacts too. These are the desktop owner's executed checks,
 not repeats here. XZ's full build/suite/emulator evidence above remains on core
 `895459b`; the newer core revision has the peer-contract check, not a new full
 XZ validation in this session.
-Its native TCP probe explicitly reports `localNetworkDenied`; its latest raw
-multicast send remains `HostUnreachable` and must be rechecked after permission
-is enabled. The owner asked Colin about the responsible application's Local
-Network setting. Live discovery-to-pair-to-browse-to-LOAD remains unverified.
+Live discovery-to-pair-to-browse-to-LOAD remains unverified. The current native
+desktop checkpoint is recorded with the physical checklist below.
 
 This slice performs no unit trial, changes no running desktop server and publishes
 no boot image. Emulator loopback results do not prove the external switch path.
