@@ -5,12 +5,13 @@ implementation `383b829`, stopped at a PAIR startup failure and restored the
 installed app; its findings and correction are in
 [pairing-startup-handover.md](pairing-startup-handover.md). The replacement candidate
 `c42909a` passed its required checks and subsequently proved physical PAIR and
-CANCEL. The return connection and LOAD remain unverified; the installed app is
-restored. The [idle-peer correction](idle-peer-handover.md) addresses the missing
-disk notification and retry scheduling found during that window; source
-`9d0bf27` has passed the full required checks. Desktop retains the old server's
-evidence and prepares a fresh startup code prompt before confirming readiness
-for the next unit activation.
+CANCEL. The [idle-peer correction](idle-peer-handover.md) addresses the missing
+disk notification and retry scheduling found during that window. Source
+`9d0bf27` passed the full required checks and the subsequent physical browser,
+selection, reciprocal-connection and selected-file cache/audio checks. The exact
+observations, limits and completed restoration are recorded once in its
+[physical follow-up](idle-peer-handover.md#physical-follow-up). The installed app
+is restored; no further trial is active.
 The [browser hand-over](ninep-browser-handover.md) and
 [multicast hand-over](multicast-handover.md) hold the implementation and existing
 test evidence. This checklist changes no product specification or decision.
@@ -20,14 +21,14 @@ test evidence. This checklist changes no product specification or decision.
 The corrected trial restored `/usr/bin/deck` under `/sbin/supervisor` with its
 pre-trial hash; all overrides, staging and trial paths were absent, and the unit
 lease was released. Evidence:
-`<vault>/sittings/20261125-ninep-browser/trial-20261126T0514Z-restoration.log`.
+`<vault>/sittings/20261125-ninep-browser/trial-20261126T0553Z-restoration.log`.
 Refresh this baseline before another activation, including memory and `/tmp`
 capacity. The earlier preflight had sufficient memory and 32 MiB in `/tmp`.
 The unit lacks `cut`; read uptime with shell builtins.
 
-The desktop owner has the pinned server running after successful pairing in the
-last window; its runtime is `2d1e8fe`. Its old in-memory key cannot authenticate a
-fresh unit process, so the owner will coordinate a new startup pairing. The intended
+The desktop owner retains the pinned server and evidence from the last window;
+its runtime is `2d1e8fe`. Its old in-memory key cannot authenticate a fresh unit
+process, so another trial requires coordinated startup pairing. The intended
 executable is the versioned one in the multicast hand-over. Its native check
 passes in Colin's terminal:
 `<vault>/runs/zlktr-desktop/20261125-native-recheck/terminal.oxQXeh/result.json`
@@ -35,17 +36,16 @@ records two announcements, a PTR query reply, agreement between advertised and
 9P identity, a complete TTL-zero goodbye and idle TCP shutdown. This session
 inspected that result, confirmed all four packet captures exist, and checked the
 announced log for the earlier error markers; the owner ran and decoded the check.
-This is host multicast evidence, not unit reception.
+This check is host multicast evidence; the separate physical result is linked above.
 
 The agent-context probe in `194947-policy/result.json` reported
 `localNetworkDenied`; the earlier terminal check in `terminal.nY9H72` failed
 with `HostUnreachable`, both under that native-recheck directory. The reason the
-latest terminal check succeeds is not established. Physical PAIR and CANCEL now
-have evidence; return discovery/connection does not. The desktop owner owns the
-server and prompts; the next activation waits for the validated follow-up and
-coordinated operator response.
-Unit reception and reciprocal connection remain the coordinated startup below,
-with one code entry and no extra restart that would lose its in-memory key.
+latest terminal check succeeds is not established. Physical PAIR, CANCEL and
+return discovery/connection now have their separate unit evidence. The desktop
+owner owns the server and prompts; any next activation follows the coordinated
+startup below, with one code entry and no extra restart that would lose its
+in-memory key.
 
 The owner inspected 71 top-level WAV files in the served library, including two
 short stereo, 16-bit, 44.1 kHz candidates of about 12 and 18 seconds. Choose these

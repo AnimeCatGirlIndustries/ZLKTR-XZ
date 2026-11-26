@@ -1,10 +1,10 @@
 # Idle peer connection, 2026-11-26
 
 Physical PAIR and CANCEL succeeded with `c42909a`; the outgoing connection did
-not start during the bounded window. The unit is restored. Evidence and the
+not start during that bounded window. Evidence and the
 limits of that observation are in the [startup hand-over](pairing-startup-handover.md#physical-pair-and-cancel-confirmed).
-Actual advertisement receipt/identity association remains unverified; the code
-findings below are independent of that physical-path question.
+The follow-up below proves automatic reciprocal connection and selected-file
+cache completion on the unit with the correction described here.
 
 Net published new peers and pairing eligibility without waking Disk. Disk checked
 that publication only on a turn, and a completely idle thread had nothing to wake
@@ -62,18 +62,71 @@ The stripped ReleaseSafe executable is pinned locally at
 It was built from clean source before the documentation-only validation update.
 The unchanged reviewed wrapper is beside it, SHA-256
 `185568e33f055535c80a3be3cc8fb7290e27441e1186f9eb4d09e6df7b48a0fc`.
-`verification.json` pins the candidate and checks. It has not been uploaded to the
-unit. The desktop owner first prepares a fresh startup code prompt, then confirms
-readiness for the next bounded RAM activation and one-action operator guidance.
+`verification.json` pins the candidate and checks. The desktop owner prepared a
+fresh startup code prompt before the bounded RAM activation below and owns the
+operator guidance.
 
 Evidence: `<vault>/sittings/20261125-ninep-browser/idle-peer-before.log` records
 the deliberate failure; `idle-peer-focused.log` the final focused pass;
 `idle-peer-fmt.log`, `idle-peer-build.log`, `idle-peer-test.log` and
 `idle-peer-test-deck.log` the full checks; `idle-peer-verification.json` the pins.
-Automatic connection and selected-file LOAD on the physical unit remain open.
+The physical follow-up is recorded below.
 
 Specification changes: `spec/net.md`, Purpose and Interfaces/`peer_wake`;
 `spec/files.md`, disk wait sources and peer retry behavior. Decision D125 records
 Colin's original no-tunnel words, found in the desktop transcript after its relay.
 Runtime and diagnostics follow core's shared direct-LAN profile; no tunnel or
 network reconfiguration is introduced.
+
+## Physical follow-up
+
+On 2026-11-26 the same pinned executable started under the reviewed 15-minute
+RAM wrapper at 05:53:48 UTC, with a 06:08:48 UTC restoration deadline and a fresh
+20-minute unit lease. The desktop retained its tested `2d1e8fe` executable. Fresh
+pairing succeeded, followed automatically by an authenticated outgoing 9P
+connection 96.287 ms later, while the unit was otherwise idle. The desktop owner
+independently observed exactly one accepted return connection. This establishes
+the complete-bundle discovery, retained-key association and reciprocal connection
+path over the direct LAN for this sitting.
+
+The first two loaded files have distinct `lib/` paths, on lanes 0 and 1. Both
+reached the explicit whole-track-resident milestone, beyond initial readiness.
+Colin's original desktop-thread reply at
+05:56:10 UTC says "Yes, the selected track plays"; this session checked the
+original transcript after the relay. At 06:05:09 UTC he also confirmed loading
+another deck while one was playing without issue. That establishes concurrent
+loading and continued first-deck playback, without separately confirming audible
+playback on the second deck. His 06:05:53 UTC answer confirms that encoder rotation
+and touching another file row both select correctly; the original answer was
+checked against the question. At 06:06:46 UTC he confirmed reaching all three
+pages with NEXT twice and returning with PREV twice. This verifies navigation;
+individual page-boundary entries were not compared with the library inventory.
+
+The complete window records eight library loads across five distinct files on
+both lanes; every load reached full residency. The desktop owner's independent
+check matched all eight decoded frame counts and sample rates to the served WAV
+headers. Replacements occurred after the preceding load was
+resident and therefore do not prove cancellation of an in-flight request. No
+warning, error or panic marker was recorded during the window. The controller
+deadline ended the trial normally. By 06:09:10 UTC the running installed
+`/usr/bin/deck` and installed file matched their pre-trial hash; all three runtime
+overrides, the owned staging directory and RAM trial directory were absent.
+Cleanup used no forced kill. The detached wrapper log was collected and removed,
+and the unit lease was released at 06:09:45 UTC and independently checked free.
+The installed executable and selected boot image were not changed.
+
+Physical in-flight replacement, cached playback during link loss and reconnection
+remain unverified. This sitting does not close the shared record-cache, responder
+scheduling or XZ ingress-metadata work in the [multicast hand-over](multicast-handover.md).
+
+Evidence is under `<vault>/sittings/20261125-ninep-browser/` with prefix
+`trial-20261126T0553Z-`: `preflight.log`, `launch.log` and `activation.log` pin the
+baseline and running executable; `dmesg-*.log` hold private runtime records;
+`load-summary.json` and `operator-summary.json` record checked milestones without
+identities or filenames; `result.json` records the final trial outcome;
+`restoration.log`, `lease-release.log` and `lease-status.log` verify cleanup.
+The desktop's independent file check is
+`<vault>/runs/zlktr-desktop/20261125-unit-pairing/all-load-check.json`;
+its final physical hand-over is documentation commit `48ee512`.
+No specification, decision, source code or runtime binary changed for this
+physical follow-up.

@@ -4,9 +4,10 @@ Branch `ninep-browser`, implementation commit `fb149bd`, cut from `main` at
 `128f7aa`. The settings UI was already merged there; Colin chose that UI.
 
 The subsequent shared-codec adoption, multicast recovery and peer-identity fixes
-are handed over separately in [multicast-handover.md](multicast-handover.md),
-including the current desktop blocker. The verification below is the browser's
-original `fb149bd` evidence.
+are handed over separately in [multicast-handover.md](multicast-handover.md).
+The latest validation and physical result are in the
+[idle-peer hand-over](idle-peer-handover.md#physical-follow-up). The verification
+below is the browser's original `fb149bd` evidence.
 
 MENU opens settings, with NETWORK's link, pairing and outgoing 9P connection
 details. BROWSE opens the server's libraries and folders; the rotary selector or
@@ -89,14 +90,15 @@ running again, the override and temporary files removed, and the unit lease
 released. No boot image was published or selected.
 
 Colin was asked to check MENU, NETWORK and BROWSE during that trial; no screen
-feedback arrived before it ended. Physical UI behavior is therefore unconfirmed.
+feedback arrived before it ended. That trial did not confirm physical UI behavior.
 Trial and discovery logs are in the vault's
 `sittings/20261125-ninep-browser/`, beside the mapping capture.
 
-The existing desktop process has not been replaced. The last live discovery
-browse found the deck's advertisement only. No desktop files were changed by
-this session. A live selected-file LOAD from this navigator is still unproven; the corresponding path
-passed against the emulator test's 9P peer. Earlier physical `peer-read` measurements
+At that checkpoint the existing desktop process had not been replaced, and the
+last live discovery browse found the deck's advertisement only. No desktop files
+were changed by this session. Selected-file LOAD had passed against the emulator
+test's 9P peer; its subsequent physical result is linked above.
+Earlier physical `peer-read` measurements
 against Colin's desktop server are recorded in
 [files-plan.md](files-plan.md#the-peers-readings-over-wi-fi-2026-11-24). They establish
 direct peer reads and pairing over Wi-Fi, not this discovery-to-browser interaction.

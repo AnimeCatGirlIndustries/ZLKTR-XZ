@@ -78,7 +78,8 @@ It was built from clean `c42909a`, before this documentation update. Its adjacen
 wrapper is pinned alongside it with SHA-256
 `185568e33f055535c80a3be3cc8fb7290e27441e1186f9eb4d09e6df7b48a0fc`.
 The corrected candidate's unit runs are recorded below. Physical PAIR and CANCEL
-are now verified; the return connection, browsing and 9P LOAD remain open.
+are verified here; the subsequent return connection and selected-file LOAD are
+recorded in the [idle-peer follow-up](idle-peer-handover.md#physical-follow-up).
 
 Evidence: `<vault>/sittings/20261125-ninep-browser/pairing-startup-*` contains the
 before/after regression logs, failed-start check, final build/test/emulator logs

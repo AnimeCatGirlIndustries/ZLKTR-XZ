@@ -83,17 +83,16 @@ also passed 1/1: `<vault>/runs/zlktr-desktop/20261125-discovery-lifecycle/peer-3
 and `.json` record exit 0, matching commit hashes and stable inputs. This session
 inspected those artifacts too. These are the desktop owner's executed checks,
 not repeats here. XZ's full build/suite/emulator evidence above remains on core
-`895459b`; the newer core revision has the peer-contract check, not a new full
-XZ validation in this session.
-Live discovery-to-pair-to-browse-to-LOAD remains unverified. The current native
-desktop checkpoint is recorded with the physical checklist below.
+`895459b` for this slice. The later full XZ validation and physical
+discovery-to-LOAD result are in the
+[idle-peer hand-over](idle-peer-handover.md#physical-follow-up).
 
 This slice performs no unit trial, changes no running desktop server and publishes
 no boot image. Emulator loopback results do not prove the external switch path.
 
-The next physical sequence, read-only unit checkpoint and bounded RAM restoration
-plan are in [ninep-unit-checklist.md](ninep-unit-checklist.md). Its checks are pending;
-preparing the checklist did not activate another trial.
+The physical sequence, current checkpoint and bounded RAM restoration plan are
+in [ninep-unit-checklist.md](ninep-unit-checklist.md). Preparing that checklist
+did not itself activate a trial.
 
 ## Specification and decisions
 
