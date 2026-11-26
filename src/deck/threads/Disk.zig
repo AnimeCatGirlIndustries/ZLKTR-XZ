@@ -100,7 +100,7 @@ const nodes = disk_io.nodes;
 const nodes_dir = "/dev";
 
 /// The ring's own requests: every other word on it is a file's op (`files.files.mark`).
-const Tag = enum(u64) { events = 1, wake = 2, helper = 3, tick = 4, now = 5, connect = 6, retry = 7 };
+const Tag = enum(u64) { events = 1, wake = 2, helper = 3, tick = 4, now = 5, connect = 6, retry = 7, give_up = 8 };
 
 /// What is queued at once: the ops in flight and their givings up, and the tags above. A
 /// ring's size is a power of two.
@@ -164,6 +164,10 @@ peer_key: [64]u8 = undefined,
 peer_address: linux.sockaddr.in = undefined,
 peer_retry_ns: u64 = 0,
 peer_attached: bool = false,
+/// While the peer is being reached: when its connect and opening are given up, and
+/// whether they have been.
+peer_by_ns: u64 = 0,
+peer_given_up: bool = false,
 browser: navigator.Browser = .{},
 browser_said: struct { generation: u32 = 0, state: @FieldType(navigator.View, "state") = .offline } = .{},
 
@@ -309,6 +313,8 @@ fn run(self: *Disk, thread: *Thread) !void {
                 .retry => armed.retry = false,
                 .now => armed.now = false,
                 .connect => try self.connected(&all, cqe.res),
+                // the giving up of a connect: the connect's own completion says what came of it
+                .give_up => {},
             },
         };
         // a peer's results and news, which its socket's completions brought
@@ -413,6 +419,18 @@ fn keep(self: *Disk, all: *Files) !void {
 /// flight. Not while the thread stops.
 fn reach(self: *Disk, all: *Files) !void {
     if (self.peer_fd) |fd| {
+        // being reached: the connect and the opening are given up at their deadline, and
+        // at once when the thread stops. The connect's completion, or the session's end,
+        // then says the peer is not reached, as any failure does.
+        if (self.peer_is.state == .reaching and !self.peer_given_up and (self.thread.stopAsked() or os.sys.monotonicNs() >= self.peer_by_ns)) {
+            self.peer_given_up = true;
+            if (!self.thread.stopAsked()) log.warn("the desktop {s} did not open a session within {d} ms: given up", .{ self.peer_is.name[0..self.peer_is.name_len], config.net.open_within_ms });
+            if (self.peer_attached) {
+                _ = try all.detach(disk_io.peer);
+            } else {
+                _ = try all.io.cancel(@backingInt(Tag.give_up), @backingInt(Tag.connect), 0);
+            }
+        }
         if (!self.peer_attached and self.peer_is.state != .reaching and all.quiet(disk_io.peer)) {
             os.sys.close(fd);
             self.peer_fd = null;
@@ -444,6 +462,8 @@ fn reach(self: *Disk, all: *Files) !void {
     self.peer_address = .{ .port = std.mem.nativeToBig(u16, desktop.port), .addr = @bitCast(desktop.address) };
     _ = try all.io.connect(@backingInt(Tag.connect), fd, @ptrCast(&self.peer_address), @sizeOf(linux.sockaddr.in));
     self.peer_fd = fd;
+    self.peer_by_ns = now + config.net.open_within_ms * std.time.ns_per_ms;
+    self.peer_given_up = false;
     var is: Peer = .{ .state = .reaching, .uid = desktop.uid, .name_len = desktop.name_len, .address = desktop.address, .port = desktop.port };
     @memcpy(is.name[0..desktop.name_len], desktop.nameText());
     self.setPeer(is);
@@ -528,6 +548,8 @@ fn kept(self: *Disk, ended: ?preferences.Ended) void {
 /// Whether anything is owed that no completion will bring.
 fn owes(self: *const Disk) bool {
     if (self.browser.waiting()) return true;
+    // a peer being reached has a deadline no completion marks
+    if (self.peer_is.state == .reaching) return true;
     for (std.enums.values(Socket)) |socket| {
         const s = @backingInt(socket);
         if (self.owed[s] != null or self.closing[s]) return true;

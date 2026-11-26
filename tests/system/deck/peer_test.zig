@@ -345,7 +345,7 @@ test "a far end that answers neither a read nor its flush: the read fails late, 
             },
             .told => |news| {
                 try testing.expect(news == .ended);
-                try testing.expectEqual(deck.files.peer.Ended{ .session = .late }, news.ended.why);
+                try testing.expectEqual(ninep.link.Ended{ .session = .late }, news.ended.why);
                 ended = true;
             },
         };
@@ -360,4 +360,41 @@ test "a far end that answers neither a read nor its flush: the read fails late, 
     try testing.expect(late and ended);
     // a file of the volume that left is still let go
     try testing.expectEqual(Files.Submit{ .refused = .gone }, try bench.all.submit(.{ .close = file.file }, 0, never));
+}
+
+test "a session that ends with a flush still awaited takes the flush with it: the next session on the same files is not ended at the old flush's deadline" {
+    var bench: Bench = undefined;
+    // the opening's seven messages and the file's three, then silence
+    try bench.beginFar(.{ .fd = -1, .deaf_after = 10 });
+    _ = try bench.told();
+    const file = (try bench.do(.{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } })).opened;
+    const soon = os.sys.monotonicNs() + 50 * std.time.ns_per_ms;
+    try testing.expectEqual(Files.Submit.flying, try bench.all.submit(.{ .read = .{ .file = file.file, .offset = 0, .into = read_back[0..1024] } }, 9, soon));
+    // the read fails late: its flush is now awaited, with a deadline of its own
+    os.sys.sleepNs(60 * std.time.ns_per_ms);
+    try bench.all.overdue(os.sys.monotonicNs());
+    try testing.expectEqual(Done{ .failed = .late }, bench.all.take().?.done.done);
+    // the session is let go before that deadline, and its file with it
+    _ = try bench.all.detach(volume);
+    try testing.expect(bench.all.take().?.told == .ended);
+    try testing.expectEqual(Files.Submit{ .refused = .gone }, try bench.all.submit(.{ .close = file.file }, 0, never));
+    while (!bench.all.quiet(volume)) _ = try bench.turn();
+    try bench.all.pump();
+    os.sys.close(bench.ours_fd);
+    bench.thread.join();
+
+    // another session on the same files, to a far end that says nothing yet
+    var pair: [2]i32 = undefined;
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair)));
+    far_end = .{ .fd = pair[1], .deaf_after = 0 };
+    bench.thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
+    bench.ours_fd = pair[0];
+    bench.all.attachPeer(volume, &link, pair[0], ours, .{ .session = &key }, @splat(0), msize);
+    defer bench.end();
+    try bench.all.pump();
+    // past the old flush's deadline nothing is asked late of the new session: it is still opening
+    os.sys.sleepNs(flush_within_ns + 50 * std.time.ns_per_ms);
+    try bench.all.overdue(os.sys.monotonicNs());
+    try testing.expectEqual(@as(?Files.Taken, null), bench.all.take());
+    try testing.expectEqual(@as(?u64, null), bench.all.soonest());
 }

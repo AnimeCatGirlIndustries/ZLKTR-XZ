@@ -3,11 +3,11 @@
 //! socket's accept, each connection's receive and send, its wake, and a tick while a
 //! pairing code is shown.
 //!
-//! Each connection is one of zlktr-core's server machines over the deck's tree
-//! (`net/tree.zig`), which every connection shares: a message is taken whole, answered,
-//! and its reply sent before the next is taken. A code is shown when the controls thread
-//! asks (`net/request.zig`), never because of anything on the network, and what the screen
-//! draws of it is published (`Shared.pairing`).
+//! Each connection is one of zlktr-core's server links over the deck's tree
+//! (`net/tree.zig`), which every connection shares: the link gathers the bytes received
+//! into messages, hands each to the machine, and holds each reply until it is sent. A code
+//! is shown when the controls thread asks (`net/request.zig`), never because of anything on
+//! the network, and what the screen draws of it is published (`Shared.pairing`).
 //!
 //! Nothing here waits on a drive or on another thread: every answer is the tree's, at once.
 //! The thread is not one the program ends for: a deck that cannot serve still plays.
@@ -22,7 +22,7 @@ const net = @import("../net/root.zig");
 const linux = std.os.linux;
 const log = std.log.scoped(.net);
 const tree = net.tree;
-const Server = tree.Server;
+const Link = tree.Link;
 const msize = config.net.msize;
 const mdns = @import("zlktr_core").mdns;
 const multicast = net.multicast;
@@ -85,17 +85,11 @@ comptime {
     std.debug.assert(ring_entries >= 4 + 2 * config.net.connections);
 }
 
-/// One client's connection.
+/// One client's connection: its socket, core's link over the tree, and what of the socket
+/// is in flight on the ring.
 const Connection = struct {
     fd: ?i32 = null,
-    machine: Server = .init(msize),
-    /// What has arrived: `in[0..have]`, whole messages and the start of the next.
-    in: [msize]u8 = undefined,
-    have: usize = 0,
-    /// The reply being sent: `reply[sent..]`.
-    out: [Server.outBytes(msize)]u8 = undefined,
-    reply: []const u8 = &.{},
-    sent: usize = 0,
+    link: Link = undefined,
     receiving: bool = false,
     sending: bool = false,
     /// The connection is over: closed once nothing of it is in flight.
@@ -333,11 +327,22 @@ fn accepted(self: *Net, res: i32) void {
     };
     const one: c_int = 1;
     _ = linux.setsockopt(res, linux.IPPROTO.TCP, linux.TCP.NODELAY, std.mem.asBytes(&one), @sizeOf(c_int));
-    c.* = .{ .fd = res };
+    reset(c);
+    c.fd = res;
+    c.link.init();
 }
 
-/// Hand over what a connection waits for: its reply's send, the next receive, or, once it
-/// is over, the shutdown that ends what it has in flight.
+/// A connection's own fields cleared, its link's buffers left where they are.
+fn reset(c: *Connection) void {
+    c.fd = null;
+    c.receiving = false;
+    c.sending = false;
+    c.closing = false;
+    c.shut = false;
+}
+
+/// Hand over what a connection waits for: the bytes its link has to send, and a receive
+/// into its link's space; or, once it is over, the shutdown that ends what it has in flight.
 fn arm(io: *linux.IoUring, c: *Connection, index: usize) !void {
     const fd = c.fd orelse return;
     if (c.closing) {
@@ -347,16 +352,16 @@ fn arm(io: *linux.IoUring, c: *Connection, index: usize) !void {
         }
         return;
     }
-    if (c.sent < c.reply.len) {
-        if (!c.sending) {
-            _ = try io.send(tagOf(index, .send), fd, c.reply[c.sent..], linux.MSG.NOSIGNAL);
-            c.sending = true;
+    if (!c.sending) if (c.link.pending()) |bytes| {
+        _ = try io.send(tagOf(index, .send), fd, bytes, linux.MSG.NOSIGNAL);
+        c.sending = true;
+    };
+    if (!c.receiving) {
+        const space = c.link.space();
+        if (space.len != 0) {
+            _ = try io.recv(tagOf(index, .receive), fd, .{ .buffer = space }, 0);
+            c.receiving = true;
         }
-        return;
-    }
-    if (!c.receiving and c.have < c.in.len) {
-        _ = try io.recv(tagOf(index, .receive), fd, .{ .buffer = c.in[c.have..] }, 0);
-        c.receiving = true;
     }
 }
 
@@ -367,7 +372,7 @@ fn completed(self: *Net, c: *Connection, op: Op, res: i32) void {
             if (res <= 0) {
                 c.closing = true;
             } else {
-                c.have += @intCast(res);
+                c.link.arrived(@intCast(res));
             }
         },
         .send => {
@@ -375,41 +380,34 @@ fn completed(self: *Net, c: *Connection, op: Op, res: i32) void {
             if (res < 0) {
                 c.closing = true;
             } else {
-                c.sent += @intCast(res);
+                c.link.sent(@intCast(res));
             }
         },
     }
     if (!c.closing) self.pump(c);
     if (c.closing and !c.receiving and !c.sending) {
-        c.machine.reset(&self.host);
+        c.link.closed(&self.host);
         os.sys.close(c.fd.?);
-        c.* = .{};
+        reset(c);
     }
 }
 
-/// The next whole message answered, when the last reply is sent.
+/// Every whole message that has arrived is answered, each with the time and random bytes
+/// fresh for it.
 fn pump(self: *Net, c: *Connection) void {
-    if (c.sent < c.reply.len) return;
-    c.reply = &.{};
-    c.sent = 0;
-    if (c.have < 4) return;
-    const size = std.mem.readInt(u32, c.in[0..4], .little);
-    if (size < 7 or size > msize) {
-        c.closing = true;
-        return;
-    }
-    if (c.have < size) return;
-    self.host.now_ns = os.sys.monotonicNs();
-    fill(&self.host.random);
-    self.host.connections_free = self.freeCount();
-    const outcome = c.machine.answer(&self.host, c.in[0..size], &c.out);
-    std.mem.copyForwards(u8, c.in[0 .. c.have - size], c.in[size..c.have]);
-    c.have -= size;
-    switch (outcome) {
-        .reply => |bytes| c.reply = bytes,
-        // the tree answers at once; a machine that would wait, or a message that is not
-        // 9P, ends the connection
-        .pending, .drop => c.closing = true,
+    while (true) {
+        self.host.now_ns = os.sys.monotonicNs();
+        fill(&self.host.random);
+        self.host.connections_free = self.freeCount();
+        switch (c.link.step(&self.host)) {
+            .answered => {},
+            .idle => return,
+            // a message that is not 9P ends the connection
+            .drop => {
+                c.closing = true;
+                return;
+            },
+        }
     }
 }
 

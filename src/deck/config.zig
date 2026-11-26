@@ -687,6 +687,12 @@ pub const net = struct {
     /// A choice: how long after a peer could not be reached, or went, it is tried again.
     pub const reconnect_ms = 5000;
 
+    /// A choice: how long a peer's connect and its session's opening may take together
+    /// before the peer is given up and tried again later. On the unit over Wi-Fi the two
+    /// took 14 ms and 65 ms (zlktr-core's docs/ninep-plan.md, Readings); without it a peer
+    /// that takes the connection and says nothing is being reached for ever.
+    pub const open_within_ms = 5000;
+
     /// A choice: how long the stop waits for what is in flight on its sockets to end, once
     /// each is shut down. A shutdown ends a queued accept or receive at once.
     pub const stop_within_ms = 500;

@@ -14,9 +14,14 @@
 //! Its ring is its thread's: every call here is made on that thread.
 const std = @import("std");
 const os = @import("os");
+const core = @import("zlktr_core");
 const op = @import("op.zig");
 const flights = @import("Flights.zig");
-const peer = @import("peer.zig");
+
+const ninep_link = core.ninep.link;
+const client = core.ninep.client;
+const opening = core.ninep.opening;
+const Uid = core.ids.Uid;
 
 const linux = std.os.linux;
 
@@ -101,13 +106,13 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             /// Its close is in flight: no more is asked of it.
             closing: struct { volume: op.Volume, fd: i32 },
             /// A peer's file, as its session names it.
-            remote: struct { volume: op.Volume, file: peer.File },
+            remote: struct { volume: op.Volume, file: client.File },
         };
 
-        /// A peer's session: core's opening and client machine over a socket
-        /// (`peer.zig`), with what of its socket is in flight. The caller's, placed once and
+        /// A peer's session: core's link (its opening, then its client machine, over a
+        /// socket's bytes), with what of its socket is in flight. The caller's, placed once and
         /// not moved while its volume is attached.
-        pub const Session = if (shape.peer) |ps| peer.Peer(.{ .files = ps.files, .requests = ps.requests }, ps.msize) else void;
+        pub const Session = if (shape.peer) |ps| ninep_link.Client(.{ .files = ps.files, .requests = ps.requests }, ps.msize) else void;
         pub const Link = struct {
             session: Session = if (shape.peer != null) .{} else {},
             fd: i32 = -1,
@@ -122,11 +127,11 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         /// What the thread is told of a peer, beside each op's result.
         pub const Told = union(enum) {
             /// The session is open, its files may be asked for.
-            opened: struct { volume: op.Volume, server: peer.Uid },
+            opened: struct { volume: op.Volume, server: Uid },
             /// The session ended, and the volume with it: every op on it has failed `gone`,
             /// and its socket is the caller's to close once nothing of it is in flight
             /// (`quiet`).
-            ended: struct { volume: op.Volume, why: peer.Ended },
+            ended: struct { volume: op.Volume, why: ninep_link.Ended },
         };
 
         /// What the thread takes after a completion (`take`): an op's result or a peer's news.
@@ -140,7 +145,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         tokens: [requests_most]?struct { id: flights.Id, generation: u16 } = @splat(null),
         /// Requests given up for their deadlines, whose flush is awaited: asked late once more
         /// past `deadline_ns`, which ends the session if the flush has not been answered.
-        flushing: [requests_most]?struct { token: peer.Token, deadline_ns: u64 } = @splat(null),
+        flushing: [requests_most]?struct { token: client.Token, deadline_ns: u64 } = @splat(null),
         waiting: [shape.flights + 4]Taken = undefined,
         waiting_from: usize = 0,
         waiting_count: usize = 0,
@@ -199,7 +204,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         /// as the volume is attached. The opening begins: `ours` is this device, `proof` what
         /// shows the far one it may attach, `random` 32 fresh bytes, `asked` the message size.
         /// The volume takes ops once `opened` is told.
-        pub fn attachPeer(self: *Self, volume: op.Volume, link: *Link, fd: i32, ours: peer.Uid, proof: peer.Proof, random: peer.Random, asked: u32) void {
+        pub fn attachPeer(self: *Self, volume: op.Volume, link: *Link, fd: i32, ours: Uid, proof: opening.Proof, random: [32]u8, asked: u32) void {
             std.debug.assert(self.root[volume.index()] == .absent and shape.peer != null);
             link.* = .{ .fd = fd, .volume = volume };
             link.session.begin(ours, "", proof, random, asked);
@@ -290,7 +295,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         }
 
         /// The session ended: every op of its volume fails `gone`, and the volume is absent.
-        fn peerEnded(self: *Self, link: *Link, reason: peer.Ended) void {
+        fn peerEnded(self: *Self, link: *Link, reason: ninep_link.Ended) void {
             const volume = link.volume;
             self.root[volume.index()] = .absent;
             while (self.flying.leaving(volume)) |id| {
@@ -303,13 +308,16 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                 self.put(.{ .done = .{ .who = who, .done = .{ .failed = .gone } } });
             }
             self.tokens = @splat(null);
+            // its flushes are of this session: one left to come due would be asked late of
+            // the next session, whose tokens begin again, and end it
+            self.flushing = @splat(null);
             // what it has in flight on its socket ends at once
             if (link.sending or link.receiving) _ = linux.shutdown(link.fd, linux.SHUT.RDWR);
             self.put(.{ .told = .{ .ended = .{ .volume = volume, .why = reason } } });
         }
 
         /// A request's result: its op's.
-        fn peerDone(self: *Self, token: peer.Token, done: peer.Done) void {
+        fn peerDone(self: *Self, token: client.Token, done: client.Done) void {
             const held = self.tokens[token.slot] orelse return;
             if (held.generation != token.generation) return;
             self.tokens[token.slot] = null;
@@ -351,7 +359,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         }
 
         /// A peer's answer that is not the result asked for, as a fault.
-        fn refusal(done: peer.Done) op.Fault {
+        fn refusal(done: client.Done) op.Fault {
             return switch (done) {
                 .refused => |said| if (said) |r| switch (r) {
                     .no_such_file => .not_found,
@@ -363,15 +371,16 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             };
         }
 
-        /// A peer's op past its deadline: its session ends (core's rule: no flush is tracked),
-        /// and every op on it with it. False for an op that is not a peer's.
+        /// A peer's op past its deadline: it fails `late`, its request is flushed and the
+        /// session goes on; the flush is given its own deadline (`flushesOverdue`). False for
+        /// an op that is not a peer's.
         fn lateOnPeer(self: *Self, id: flights.Id, now_ns: u64) bool {
             const flight = self.flying.get(id) orelse return false;
             const link = switch (self.root[flight.volume.index()]) {
                 .peer => |l| l,
                 else => return false,
             };
-            const token: peer.Token = for (self.tokens, 0..) |t, slot| {
+            const token: client.Token = for (self.tokens, 0..) |t, slot| {
                 if (t) |held| if (held.id.slot == id.slot and held.id.generation == id.generation) break .{ .slot = @intCast(slot), .generation = held.generation };
             } else {
                 // an op the session never took has no request to flush: the session ends
@@ -412,7 +421,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         }
 
         /// A file opened on a peer, as its session names it, or null.
-        fn remoteOf(self: *const Self, f: op.File) ?struct { volume: op.Volume, file: peer.File } {
+        fn remoteOf(self: *const Self, f: op.File) ?struct { volume: op.Volume, file: client.File } {
             if (f.slot >= shape.open) return null;
             const entry = &self.file[f.slot];
             if (entry.generation != f.generation) return null;
@@ -424,7 +433,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
 
         /// An op asked of a peer, or null when the op is not of one.
         fn submitPeer(self: *Self, asked: op.Op, who: Who, deadline_ns: u64) ?Submit {
-            const volume: op.Volume, const request: ?peer.Request = switch (asked) {
+            const volume: op.Volume, const request: ?client.Request = switch (asked) {
                 .open => |o| open: {
                     if (self.root[o.volume.index()] != .peer) return null;
                     if (!op.wellFormed(o.path)) return .{ .refused = .refused };

@@ -165,8 +165,15 @@ comptime {
 
 const testing = std.testing;
 
-/// One connection's machine over the host, as the thread has it.
-pub const Server = server.Server(Host, .{ .fids = config.net.fids, .pending = 1 });
+/// What one connection holds: its fids, and one request at a time (every answer is the
+/// tree's, at once).
+const capacity: server.Capacity = .{ .fids = config.net.fids, .pending = 1 };
+
+/// One connection over the host, as the thread has it: core's link, the machine in it.
+pub const Link = ninep.link.Server(Host, capacity, config.net.msize);
+
+/// The machine alone, as these tests speak to it.
+const Server = server.Server(Host, capacity);
 
 /// A client made of core's codec and pairing, talking to one connection's machine.
 const Rig = struct {
