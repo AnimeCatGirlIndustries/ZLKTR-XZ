@@ -200,6 +200,7 @@ xzii-services, zlktr-core and xzii for answers that bear on this project.
 | D124 | 2026-11-25 | Use the settings UI on main | response selected: Use the settings UI already on main; no additional words | asynchronous question, ninep-browser session | confirmed | scene/menu.zig, scene/targets.zig |
 | D125 | 2026-11-25 | Use discovery and pairing for servers, without manual endpoint entry | response selected: Use discovered and paired servers; no additional words. The question proposed link status, pairing, connected server name/address/port and connection state, with its libraries and folders in FILES | asynchronous question, ninep-browser session | confirmed | deck/spec/net.md, NETWORK |
 | D126 | 2026-11-26 | No tunnel usage | "I don't _ever_ want to see tunnel usage. Why does this keep coming up?" | relayed by desktop, then original user text read in that session's transcript at 05:18:27 UTC | confirmed | zlktr-core docs/spec/discovery.md, Network path; direct LAN runtime and diagnostics |
+| D127 | 2026-11-26 | The 9P work is done: shown on the unit, it pairs, displays pages of files correctly, loads songs and plays; it is treated as done, with no further 9P sitting checks owed | "Ok, the 9p stuff has been tested on the unit. It pairs, displays pages of files correctly, loads songs and plays. You need to treat it like it's done" | direct, the coordinator | confirmed | state.md; files-plan V7's remaining readings closed |
 
 ## Not his: defaults set by sessions or the coordinator
 
