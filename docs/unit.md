@@ -83,5 +83,6 @@ a claim about the jog is checked; the emulator's far cases are not.
 
 ### The desktop
 
-The peer is `zlktr serve` from `../zlktr-desktop`, started by the owner on his machine. No
-tunnel to it is ever made: ask him to start it.
+The peer is `zlktr serve` from `../zlktr-desktop`, started by the owner on his machine,
+listening on the network. No tunnel to it is ever made: ask him to start it. A reading taken
+against it says whether the path was Wi-Fi or wired.
