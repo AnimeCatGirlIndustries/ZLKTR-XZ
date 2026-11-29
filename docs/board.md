@@ -78,7 +78,7 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | A track over about 17 minutes is refused | open | — |
 | `too_long` and `out_of_memory` end the search instead of trying the next file | open (`disk/Loader.zig`) | — |
 | Cover art is dropped when the picture straddles a read, or when the last page is made first | open (`codec/picture.zig`, `disk/Loader.zig`) | — |
-| A listing read refused for want of room is never asked again: the load hangs | open (`disk/Loader.zig`) | — |
+| A listing read refused for want of room is never asked again: the load hangs | fixed: asked again at the loader's next turn (`disk/Loader.zig`, `advance`). No test fills the table at that moment | 9p and network code audit |
 | A stick prepared on macOS (`._name` files first) can refuse LOAD | open | — |
 | The decoder tests reimplement the loader's decode loop; the only MP3 through the loader is silence | open (`tests/encoded/`) | — |
 | MPEG-2, MPEG-2.5 and 32 kHz MP3 are refused by the rate check | open | — |
@@ -92,8 +92,8 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | Item | State | Who |
 |---|---|---|
 | The desktop pairs by the deck's code; the deck finds it, resumes, browses and loads a file | shown on the unit once | |
-| A peer that accepts and says nothing leaves the deck connecting for good; a late flush can end the next session | fixed only on `net-async`, below | remediation |
-| `net-async`: core's branch `worktree-bridge-cse_01EgJTEHF7cawrcJtEwrUt3y` (6 commits), then `net-async` here (3) and in the desktop (2). None builds without core's | not landed; never run deck against desktop | remediation, with core's and the desktop's sessions |
+| A peer that accepts and says nothing leaves the deck connecting for good; a late flush can end the next session | fixed: the connect and the opening share `config.net.open_within_ms` (`threads/Disk.zig`), and a session's end clears its flushes (`files/Files.zig`, with a system test). No test gives a peer that says nothing, so the deadline itself is not run | 9p and network code audit |
+| `net-async`: the deck's and the desktop's connections on zlktr-core's link; one `list` op for a drive and a peer; a load let go gives its op up at once | landed here and in core (`c934a13`); the desktop's `net-async` (`1c79b15`) is with its session to merge. **Open until a deck has run against the new `zlktr serve`**, on the emulator and then the unit: never run | 9p and network code audit |
 | Everything after attach is in the clear. The seal's record layer | not built; not blocked | — |
 | Server slots are taken before authentication with no deadline; mDNS sources are not checked | open (`threads/Net.zig`, `net/discovery.zig`) | — |
 | Keys are kept in memory only: any restart of either end means pairing again | by design so far | — |
@@ -161,7 +161,6 @@ beat grid; hot cues; release and recovery images.
 
 | Branch | State |
 |---|---|
-| `net-async` | above |
 | `audio-shape`, `tdm-trial-t2`, `tdm-trial-t2-silent` | TDM trial, parked; never for `main` as they are |
 | `review/firmware-inventory-20261124` (14 commits), `review/architecture-memory-20261124` | reviews' notes; their findings are on this board or in the specs. To archive |
 | `peer-volume` | the `peer-read` probe used for the unit's first peer readings. To archive |
