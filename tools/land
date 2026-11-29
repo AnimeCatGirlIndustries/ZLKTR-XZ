@@ -1,0 +1,58 @@
+#!/bin/bash
+# Land this worktree's branch on main: rebase it onto main, run the checks the change needs,
+# and fast-forward main when they pass. One landing at a time.
+#
+#   tools/land [--area AREA]...
+#
+# Each --area runs that area's machine tests on the emulator (AGENTS.md says which a change
+# needs; XZII_HOLDER must name the session). A change to documents alone runs no check.
+set -euo pipefail
+
+areas=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --area) areas+=("$2"); shift 2 ;;
+        *) echo "land: unknown argument $1" >&2; exit 64 ;;
+    esac
+done
+
+branch=$(git rev-parse --abbrev-ref HEAD)
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+main_checkout=$(dirname "$common")
+[ "$branch" != main ] || { echo "land: this is main; land a branch from its own worktree" >&2; exit 64; }
+[ -z "$(git status --porcelain)" ] || { echo "land: uncommitted changes here; commit them first" >&2; exit 65; }
+[ -z "$(git -C "$main_checkout" status --porcelain)" ] || { echo "land: the main checkout ($main_checkout) has uncommitted changes" >&2; exit 65; }
+[ "$(git -C "$main_checkout" rev-parse --abbrev-ref HEAD)" = main ] || { echo "land: the main checkout is not on main" >&2; exit 65; }
+
+# one landing at a time: the lock is a directory, with the holder's pid inside
+lock="$common/land.lock"
+while ! mkdir "$lock" 2>/dev/null; do
+    holder=$(cat "$lock/pid" 2>/dev/null || echo)
+    if [ -n "$holder" ] && ! ps -p "$holder" >/dev/null 2>&1; then
+        echo "land: the lock's holder ($holder) is gone; taking it" >&2
+        rm -rf "$lock"
+        continue
+    fi
+    echo "land: waiting for another landing (pid ${holder:-unknown})" >&2
+    sleep 5
+done
+echo $$ > "$lock/pid"
+trap 'rm -rf "$lock"' EXIT
+
+git rebase main || { git rebase --abort; echo "land: $branch does not rebase onto main; rebase it by hand" >&2; exit 66; }
+
+changed=$(git diff --name-only main...HEAD)
+if /usr/bin/grep -qvE '(^docs/|\.md$)' <<< "$changed"; then
+    zig build fmt
+    zig build
+    zig build test
+    if [ ${#areas[@]} -gt 0 ]; then
+        : "${XZII_HOLDER:?land: set XZII_HOLDER to your session for the emulator}"
+        zig build test-deck "${areas[@]/#/-Dtest-area=}"
+    fi
+else
+    echo "land: documents only; no check run"
+fi
+
+git -C "$main_checkout" merge --ff-only "$branch"
+echo "land: main is $(git rev-parse --short main), from $branch"

@@ -1,0 +1,145 @@
+# The board
+
+Every open feature, defect and branch, who has it, and its state. The only status document.
+A row is changed in the commit that changes its state and removed when it is closed
+([AGENTS.md](../AGENTS.md), "The board"). "—" is nobody: take it by writing your session's
+name.
+
+States: **asked** (not specified), **specified**, **built** (in `main`, not shown working),
+**shown** (seen working at the level of the request; then the row goes).
+
+## Checks
+
+| | |
+|---|---|
+| `fmt`, `build`, `test` on `main` | pass |
+| Whole `test-deck` on `main` | last passed on `5b80cdf`; not run since |
+| On the unit | `zlktr-utility-5b80cdf-d089d79a` (kernel `8088cc78`); the way back `zlktr-utility-f5cf0fa-33f72e0a` |
+
+## Waiting on the owner
+
+| Question | Holds back |
+|---|---|
+| Ten minutes at the unit with the trace on: scratches, fast moves, spins and let-gos, on a playing and a stopped deck | every jog threshold; the hold band |
+| With a preset chosen, does the knob take the time over from its first turn (the value jumps to the knob's place), or keep the catch-up? | the preset row below |
+| A deck program that keeps failing: retried for ever at a capped interval, with the failure on the screen? | the supervisor's give-up row |
+| The handshake and keying rethink | the seal's key derivation only |
+
+## The jog
+
+| Item | State | Who |
+|---|---|---|
+| The record follows the platter exactly and keeps its place | built; never tried on the unit since the rebuild. On the unit's real replies a slow turn tracks within 3 to 7 counts and ends on its count | — |
+| Real replies for a scratch, a fast move, a spin, a coast | none exist; needs the sitting above | — |
+| Lifting the hand off a playing deck returned to the tempo, stopped again for 65 to 75 ms, then returned | fixed in `engine/platter.zig`: only a platter above a hand's speed is caught by its braking. Shown on the unit's three real let-gos by replay; not yet at the unit | remediation |
+| Under a resting touch the first 24 counts of a slow move are silent, then caught up at 3% (`hold_band`) | open; with no band the worst lag is 7 counts but a resting hand is heard. Tune against a trace | — |
+| The thresholds are first guesses: `look_back_ms`, `release_ms`, `rest_after_ms`, `hand_speed_ppm`, `grab_*`, `correction_*`, `hold_band`, `counts_a_turn` | open; set from a trace | — |
+| The replay (`tools/jog-replay/`) reads the sitting's log only | make it a build step that also reads `/run/deck-N.trace` | — |
+| CDJ mode | not built | — |
+| CUE | not built; ignored | — |
+
+## Controls
+
+| Item | State | Who |
+|---|---|---|
+| With a preset chosen, turning the brake knob updates that time | built otherwise: nothing moves until the knob reaches the preset's value (`control/settings.zig` `choose`). Waits on the owner | — |
+| The lift is settable only in steps of about 45 ms (it shares the 0 to 5 s line) | open | — |
+| Which stop of the knob reads 0, its real lowest and highest readings | unrecorded; a logging run on the unit | — |
+| After lost replies a caught knob's level counts as a hand's change and stops a drive's settings being applied | open (`control/settings.zig` `turned`) | — |
+| A deck event that finds its ring full is dropped, not retried: a ready track or a TEMPO RESET can be lost | open (`threads/Controls.zig`) | — |
+| At a stop with the power controller's node closed, the outputs stay up | open | — |
+| Touches are sent raw; a held finger spreads over tens of pixels and rows are 40 px | open | — |
+| BEAT and the beat fractions | drawn, no effect: no beat grid | — |
+| No machine test presses SHIFT, JOG MODE or TEMPO RESET, or follows a knob value to a deck | open | — |
+
+## Screen
+
+| Item | State | Who |
+|---|---|---|
+| A loading or refused track shows an empty deck with no word | open (`scene/decks.zig` `of`) | — |
+| Fonts: the face is a 5x7 stand-in; characters outside A-Z, 0-9 and `. + - % /` draw as boxes | open | — |
+| The overlay's layout, greys, pop time, blink and the three presets' values | built; never shown to the owner | — |
+| MIXER tab | empty | — |
+| INFO: values over 32 characters are cut; a torn read shows a wrong value for a second | open (`scene/menu.zig`, `app/lifecycle.zig` `gather`) | — |
+| No test runs a touch through the controls and draw threads to a picture | open | — |
+| Unverified on the unit: the overlay on the knob, INFO's values, the pairing box, the blink | open | — |
+
+## Files and loading
+
+| Item | State | Who |
+|---|---|---|
+| A LOAD that is refused drops the track that was playing: the lane is unloaded before the new file is known to load | open (`disk/Loader.zig` `request`) | remediation |
+| A LOAD on a stale browser row blanks that deck's screen while it plays | open (`threads/Disk.zig` `dispatchRequest`) | remediation |
+| LOAD from a stick takes the first loadable file of its root: a stand-in. A USB file browser | not built | — |
+| A track over about 17 minutes is refused | open | — |
+| `too_long` and `out_of_memory` end the search instead of trying the next file | open (`disk/Loader.zig`) | — |
+| Cover art is dropped when the picture straddles a read, or when the last page is made first | open (`codec/picture.zig`, `disk/Loader.zig`) | — |
+| A listing read refused for want of room is never asked again: the load hangs | open (`disk/Loader.zig`) | — |
+| A stick prepared on macOS (`._name` files first) can refuse LOAD | open | — |
+| The decoder tests reimplement the loader's decode loop; the only MP3 through the loader is silence | open (`tests/encoded/`) | — |
+| MPEG-2, MPEG-2.5 and 32 kHz MP3 are refused by the rate check | open | — |
+| Waveforms are peak only; one stem | not built further | — |
+
+## Network and the peer
+
+| Item | State | Who |
+|---|---|---|
+| The desktop pairs by the deck's code; the deck finds it, resumes, browses and loads a file | shown on the unit once | |
+| A peer that accepts and says nothing leaves the deck connecting for good; a late flush can end the next session | fixed only on `net-async`, below | remediation |
+| `net-async`: core's branch `worktree-bridge-cse_01EgJTEHF7cawrcJtEwrUt3y` (6 commits), then `net-async` here (3) and in the desktop (2). None builds without core's | not landed; never run deck against desktop | remediation, with core's and the desktop's sessions |
+| Everything after attach is in the clear. The seal's record layer | not built; not blocked | — |
+| Server slots are taken before authentication with no deadline; mDNS sources are not checked | open (`threads/Net.zig`, `net/discovery.zig`) | — |
+| Keys are kept in memory only: any restart of either end means pairing again | by design so far | — |
+| Several peers, deck to deck, the tree beyond `device` | not built | — |
+| No test runs the net and disk threads together, or meets the real desktop server | open | — |
+| The core library is not pinned: a build takes whatever is checked out beside it, and a binary cannot name its core | open (`zbuild/core.zig`) | — |
+
+## Supervisor
+
+| Item | State | Who |
+|---|---|---|
+| A deck program that fails five times in a minute is given up for good, with one log line; a service likewise | open (`supervisor/services.zig`). Waits on the owner | — |
+| A hung deck is never killed: the hardware watchdog resets the machine after about 70 s | open | — |
+| A stop: one unforced unmount; services not waited for; `reboot(2)` returning leaves the machine up and fed | open (`supervisor/turn.zig`) | — |
+| A stop once hung in the controls thread on the emulator | seen once, not reproduced | — |
+| No machine test runs KILL at the deadline, power-off by SIGUSR2, the give-up, or a stalled beat | open | — |
+| Release and recovery plans exist as data; no image or test boots them. Recovery tools | not built | — |
+
+## Code only tests reach
+
+Each is deleted with the tests that exist only for it, or given its caller.
+
+| Code | Who |
+|---|---|
+| The sinc engine's held loop, mutes, stem levels, more than one stem (`sinc/position.zig`, `sinc/reach.zig`, `engine/block.zig`); `measure/block.zig` times that loop path, not the program's | — |
+| The arena's spare class and eviction: `giveUp`, `demote`, `classOf`, `freePages`, `residentFrom`, `setPlayhead`'s effect (`arena/arena.zig`) | — |
+| The jog display's cue, loop and BPM path (`links/jog_display.zig`) | — |
+| `Link.Use.read` and `outputsAsked` (`links/Link.zig`); `State.unruled`; `Settings.beat`; seven `Said` counters nobody reads | — |
+| `Request.unload`, `volume.Event.eject`, `browser.Action.root`, `Op.volume`, `Peer.forget`; the `Shape.peer = null` branch of `files/Files.zig` | — |
+| `List.line`, `Op.wave_down`, the unused `Limits` fields (`src/draw/`) | — |
+| The args file `/run/deck.args`; unreachable back-off branches; `Thread.start`'s `setup` parameter | — |
+| `os.sched.lockRange`; `board.usb.hubPort`, `hub`, `high_speed`; `board.links.Pacing` | — |
+| `src/deck/links/NOT-MOVED.md`: what is live goes to a links spec, which does not exist; the file goes | — |
+
+## Process and build
+
+| Item | State | Who |
+|---|---|---|
+| Pure tests run for the 32-bit target in a container, so no pure change needs the emulator | not built; `zig build` compiles them for the deck meanwhile | — |
+| The whole `test-deck` once a day on `main` | not scheduled | — |
+| The emulator's session asks that starts go through `boot`, so `direct` can go | open | — |
+| The kernel's session asks: the mute byte pinned at a sitting; names still saying `xzii` | open | — |
+
+## Not built
+
+Timing thread, MIDI clock and Link; the library database; the mixer thread; loops and the
+beat grid; hot cues; release and recovery images.
+
+## Branches
+
+| Branch | State |
+|---|---|
+| `net-async` | above |
+| `audio-shape`, `tdm-trial-t2`, `tdm-trial-t2-silent` | TDM trial, parked; never for `main` as they are |
+| `review/firmware-inventory-20261124` (14 commits), `review/architecture-memory-20261124` | reviews' notes; their findings are on this board or in the specs. To archive |
+| `peer-volume` | the `peer-read` probe used for the unit's first peer readings. To archive |
