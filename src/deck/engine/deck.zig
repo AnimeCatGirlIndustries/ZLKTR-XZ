@@ -1520,6 +1520,51 @@ test "a press during a spin takes the platter's speed at once: across one block,
     try testing.expect(@abs(was - anchor) <= 2 * platter.count_frames);
 }
 
+test "a hand lifted off a playing deck leaves the platter drifting under a hand's speed and slowing: no catch, the deck returns to the tempo and never stops again" {
+    var a: Small = undefined;
+    var deck = play(surfaced(longTrack(&a), .{ .lift_ms = 100 })).deck;
+    var h = handAt(&deck, 0);
+    var wake: u64 = 3 * ms;
+    for (0..4) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    // a hand rests on the top, the platter creeping back under it at 0.07 of the record's speed
+    h.press(&deck, wake, true);
+    var t = wake;
+    for (0..6) |_| {
+        t += 4 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+        h.reply(&deck, t, -1, periodFor(70));
+    }
+    // the hand lifts; the platter drifts on, a count every 5 ms, losing a third of its speed
+    // within 20 ms, as the unit's left jog did (the 2026-11-23 sitting's log, 1388.4 s)
+    h.press(&deck, t, false);
+    try testing.expect(deck.platter == .spin);
+    const drift = [_]u32{ 73, 60, 44, 42, 36 };
+    for (drift) |thousandths| {
+        t += 5 * ms;
+        while (wake < t) : (wake += block_ns) {
+            _ = h.block_(&a, &deck, wake);
+            try testing.expect(deck.platter != .held);
+        }
+        h.reply(&deck, t, -1, periodFor(thousandths));
+        try testing.expect(deck.platter != .held);
+    }
+    // and on to the tempo: the step only rises, and the deck is free at the tempo's step
+    var was: Step = deck.track.loaded.step;
+    for (0..80) |_| {
+        const r = h.block_(&a, &deck, wake);
+        wake += block_ns;
+        try testing.expect(deck.platter != .held);
+        try testing.expect(r.step >= was);
+        was = r.step;
+    }
+    try testing.expect(deck.platter == .free);
+    try testing.expectEqual(@as(Step, unit), was);
+    try testing.expectEqual(@as(?platter.Noted, null), h.noted);
+}
+
 test "a hand braking a coasting spin at 3 is a hold by motion from where the braking began; the correction stays within 15% of the platter's speed, and 3% of the record's once still" {
     var a: Small = undefined;
     var deck = play(surfaced(longTrack(&a), .{ .lift_ms = 1000 })).deck;

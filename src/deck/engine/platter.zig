@@ -251,8 +251,9 @@ pub fn turned(state: State, jog_: *const Tracker, seen: Seen, moved: i32, ns: u6
             const now = jog_.speed;
             const was = spin.ref;
             // a hand braking the coasting platter: much of its speed lost within the window,
-            // or turned round
-            if (was.speed != 0 and ns -| was.ns <= jog.grab_window_ms * ns_per_ms) {
+            // or turned round. Only a platter that was turning faster than a hand's speed is a
+            // spin to catch: the drift a lifting hand leaves is slower, and dies by itself
+            if (@abs(was.speed) > hand_speed and ns -| was.ns <= jog.grab_window_ms * ns_per_ms) {
                 const kept = @divTrunc(@as(i128, @abs(was.speed)) * (1_000_000 - jog.grab_drop_ppm), 1_000_000);
                 const turned_round = (now > 0) != (was.speed > 0) and now != 0;
                 if (turned_round or @abs(now) < kept)
