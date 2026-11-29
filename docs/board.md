@@ -13,8 +13,9 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | | |
 |---|---|
 | `fmt`, `build`, `test` on `main` | pass |
-| Whole `test-deck` on `main` | last passed on `5b80cdf`; not run since |
-| On the unit | `zlktr-utility-5b80cdf-d089d79a` (kernel `8088cc78`); the way back `zlktr-utility-f5cf0fa-33f72e0a` |
+| Whole `test-deck` on `main` | last passed on `3b6fa94` (all five starts); since then the areas `deck` and `drive` on the 9P change |
+| On the unit | `zlktr-utility-5b80cdf-d089d79a` (kernel `8088cc78`), older than everything on this board marked fixed; the way back `zlktr-utility-f5cf0fa-33f72e0a` |
+| `zlktr-core` | `c934a13`, taken from the checkout beside this one; not pinned |
 
 ## Waiting on the owner
 
@@ -147,6 +148,9 @@ Each is deleted with the tests that exist only for it, or given its caller.
 
 | Item | State | Who |
 |---|---|---|
+| `tools/land` is refused by other sessions' permission settings (it moves `main`), so a session cannot land its own work yet | open; the owner allows it, or landings go through the session that holds `main` | — |
+| `files.md` and `net.md` describe the peer's connection and the listing as they were before the 9P change landed | open | 9p and network code audit |
+| A new image on the unit from `main` | not built since `5b80cdf` | remediation |
 | Pure tests run for the 32-bit target in a container, so no pure change needs the emulator | not built; `zig build` compiles them for the deck meanwhile | — |
 | The whole `test-deck` once a day on `main` | not scheduled | — |
 | The emulator's session asks that starts go through `boot`, so `direct` can go | open | — |
