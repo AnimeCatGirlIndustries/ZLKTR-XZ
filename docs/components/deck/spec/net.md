@@ -21,14 +21,13 @@ tree.
 | `src/deck/threads/Net.zig` | the thread `deck-net` and `Net.Shared`: the listening socket, the connections, the mDNS socket, one ring |
 | `src/deck/net/identity.zig` | the deck's uid from the supervisor's identity record, by core's `ids.controllerUid` |
 | `src/deck/net/pairing.zig` | `Pairs`: the code shown, the session keys kept; `Pairing`: what the screen draws |
-| `src/deck/net/tree.zig` | `Host`, the tree core's server machine serves; `Server`, one connection's machine over it |
+| `src/deck/net/tree.zig` | `Host`, the tree core's server machine serves; `Link`, one connection over it: zlktr-core's server link (`ninep.link.Server`), the machine in it |
 | `src/deck/net/request.zig` | `Request` (`pair`, `cancel`) and its ring of 4 |
 | `src/deck/net/discovery.zig` | `Discovery`: the deck's records, what is due to be sent, the peers kept from what is heard. Pure |
 | `src/deck/net/multicast.zig` | the interface multicast leaves from, the mDNS socket and its group membership |
 | `src/deck/net/connection.zig` | `Connection`: the outgoing connection as the disk thread publishes it |
 | `src/deck/threads/Disk.zig` (`reach`, `connected`, `told`, `browse`) | the client: the connect, the resume, the uid check, the navigator's ops |
-| `src/deck/files/peer.zig` | one outgoing session: core's opening, then its client machine, over bytes the caller sends and receives |
-| `src/deck/files/Files.zig` (`attachPeer`, `pump`, `lateOnPeer`, `peerEnded`) | the peer as a volume: its socket on the disk thread's ring, an op's deadline, the session's end |
+| `src/deck/files/Files.zig` (`attachPeer`, `pump`, `lateOnPeer`, `abandon`, `peerEnded`) | the peer as a volume: one outgoing session, zlktr-core's client link (`ninep.link.Client`: its opening, then its client machine, over bytes the thread sends and receives), its socket on the disk thread's ring, an op's deadline, the session's end |
 | `src/deck/disk/browser.zig` | the file navigator: one directory read to its end, one sorted page kept |
 | `src/deck/disk/Loader.zig` (`listed`, `loadPath`) | LOAD from a peer |
 | `src/deck/app/lifecycle.zig` | reads the identity record, starts and stops the thread, wires the threads together |
@@ -53,11 +52,12 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 | `net.browse_every_s` | 60 | the gap between questions for the service, after the first two |
 | `net.peers` | 8 | devices kept from their announcements |
 | `net.reconnect_ms` | 5,000 | the wait before the client tries a desktop again |
+| `net.open_within_ms` | 5,000 | what the client's connect and its session's opening may take together |
 | `net.stop_within_ms` | 500 | what the server's stop allows for work in flight (see Open) |
 | `net.stack_bytes` | 262,144 | the thread's stack |
 | `files.peer_files`, `files.peer_in_flight` | 4, 4 | files open and requests in flight on the outgoing session |
 | `load.read_within_ms` | 10,000 | the deadline of a navigator's op, and of the flush of a request given up |
-| `load.listing_bytes` | 16,384 | the navigator's read buffer; all that plain LOAD reads of a directory |
+| `load.listing_bytes` | 16,384 | the buffer a directory is listed into, as many times as its entries take: the navigator's and plain LOAD's |
 | `browser.entries`, `browser.path_bytes` | 32, 4,096 | rows a page, and the longest path under `lib` |
 | core `ninep.pairing.code_digits`, `code_life_ns`, `code_tries` | 6, 60 s, 3 | the code |
 | core `mdns.group`, `mdns.port`, `mdns.datagram_bytes` | 224.0.0.251, 5353, 9,000 | the mDNS group and the datagram buffers |
@@ -65,7 +65,7 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 ## The thread
 
 `deck-net` runs on `board.cores.program` in the default class. It waits in one ring and
-nowhere else: the accept, each connection's receive or send, its wake counter, the mDNS
+nowhere else: the accept, each connection's receive and its send, its wake counter, the mDNS
 receive, and one timer.
 
 | When | What happens |
@@ -75,16 +75,17 @@ receive, and one timer.
 | The start fails | a port or a socket that cannot be had ends the thread; nothing is published, so the screen says PAIR NOT SERVING and the controls ask nothing. The program plays on |
 | The program stops | after the draw thread, before the disk thread: one goodbye is sent, every socket is shut down, and what is in flight is waited for |
 
-Nothing of the thread ends the program. It allocates nothing: two connections of a
-receive buffer (`net.msize`) and a reply buffer each, about 256 KiB together, and two
+Nothing of the thread ends the program. It allocates nothing: two connections of core's
+link each (what has arrived, one request and its reply, `net.msize` each), about 384 KiB
+together, and two
 datagram buffers of 9,000 bytes, all in the thread's value, which the program places.
 
 ## The 9P server
 
 | Part | Behaviour |
 |---|---|
-| Connections | accepted while fewer than `net.connections` are held; a third waits in the backlog. Each is one of core's `Server` machines (`net.fids` fids, one pending slot, never used: the tree answers at once). `TCP_NODELAY` is set |
-| A message | taken whole. Its size word under 7 or over `net.msize` ends the connection. The host is given the time, 48 fresh random bytes and the count of free connections, the machine answers, and the reply is sent before the next message is taken |
+| Connections | accepted while fewer than `net.connections` are held; a third waits in the backlog. Each is one of core's server links over the tree (`net.fids` fids, one request held at a time, and none ever is: the tree answers at once). `TCP_NODELAY` is set |
+| A message | the link gathers the bytes received into whole messages and hands the machine one at a time. A size word under 7 or over `net.msize` ends the connection. Before each, the host is given the time, 48 fresh random bytes and the count of free connections; the machine answers, and the link holds the reply until it is sent. The next message is taken when the reply's buffer is free |
 | The version | `9P2000`; the size agreed is the lesser of the client's and `net.msize`. Anything before it is refused `unsupported_version` |
 | The connection's end | the client's close, a failed receive or send, bytes that are no 9P message, a reply sent by the client: the machine is reset and the socket closed |
 
@@ -158,9 +159,10 @@ has paired to it, with the key that pairing left in `Pairs`.
 |---|---|
 | It has no peer, and the list of peers holds a device of kind `desktop` with a key | connects a TCP socket to the first such, on its own ring, and publishes the connection `reaching` |
 | The connect fails | closes the socket, publishes `none`, and tries again after `net.reconnect_ms` |
+| The connection is still `reaching` after `net.open_within_ms`, or the thread stops | the connect is cancelled, or the session being opened is let go; the peer is `none` and tried again after `net.reconnect_ms` |
 | The socket is connected | begins core's opening with the key as its proof (`Proof.session`), asking `net.msize`, attaching to the device's tree (the empty `aname`) |
 | The session is opened | compares the uid the far end proved with the uid of the peer it chose. Another uid: the session is closed before any file is walked. The same: the connection is `present`, and the navigator and the loader may read |
-| The session ends | every op on it fails `gone`, the connection is `none`; once nothing is in flight the socket is closed and a new connect waits `net.reconnect_ms` |
+| The session ends | every op on it fails `gone`, the flushes it awaited are forgotten, the connection is `none`; once nothing is in flight the socket is closed and a new connect waits `net.reconnect_ms` |
 | A peer is withdrawn or announced at another address | nothing: a session that is open stays. The list is read only when there is no peer |
 | The program stops | the session is ended and its socket closed with the drives |
 
@@ -169,12 +171,13 @@ are opened, read and closed, never written.
 
 | Reader | Reads |
 |---|---|
-| The file navigator (`disk/browser.zig`) | directories from `lib` down, never above it. One directory is read to its end, `load.listing_bytes` a message; a sorted page of `browser.entries` rows is kept, and NEXT and PREVIOUS read the directory again from the page's last or first name. A row is named by the page's generation, so a stale row names nothing |
+| The file navigator (`disk/browser.zig`) | directories from `lib` down, never above it. One directory is listed to its end (`files.Op.list`), `load.listing_bytes` at a time; a sorted page of `browser.entries` rows is kept, and NEXT and PREVIOUS read the directory again from the page's last or first name. A row is named by the page's generation, so a stale row names nothing |
 | LOAD with a row chosen | that file, by its full path under `lib`. A failure never falls through to another file |
-| LOAD with no navigator open | a stick first (USB 1, then USB 2). With none present: the first directory of the peer's `lib/` by name, then the first file of `lib/<library>/audio/` after the one last tried, from one read of `load.listing_bytes` |
+| LOAD with no navigator open | a stick first (USB 1, then USB 2). With none present: the first directory of the peer's `lib/` by name, then the first file of `lib/<library>/audio/` after the one last tried, each directory listed to its end |
 
-An op has a deadline (`load.read_within_ms` for the navigator's). Past it the request is
-flushed, the op fails `late` and the session goes on; a flush unanswered for
+An op has a deadline (`load.read_within_ms` for the navigator's). Past it, or when its
+asker wants it no more (a load let go with an op in flight: `Files.abandon`), the request
+is flushed, the op fails `late` at once and the session goes on; a flush unanswered for
 `load.read_within_ms` more ends the session.
 
 ## What the controls ask
@@ -228,11 +231,10 @@ draw and controls threads read them.
 | Pure | `src/deck/net/pairing.zig` | a code's digits, minute and tries; `expired`, `refused`, `cancelled`; a key kept by uid, replaced by the same client, a full table giving one up |
 | Pure | `src/deck/net/tree.zig` | over core's machine with a client of core's codec: pairing by the code and attaching; `device` as core's record; the root's listing; a name not held, a write and an unpaired attach refused |
 | Pure | `src/deck/net/discovery.zig` | the announcements and questions at a join; a question answered; a peer kept until its records run out; the deck's own announcement ignored; a goodbye; the peers let go at a rejoin; foreign classes and authority records ignored, additional records used; an oversized or malformed TXT |
-| Pure | `src/deck/files/peer.zig` | a session opened over a socket giving a few bytes at a time, a file read whole; a refusal, a wrong code, the socket's end; a late request flushed, a second late ending the session |
 | Pure | `src/deck/disk/browser.zig` | a directory read to its end and sorted; paging both ways; a stale result closed; a malformed page; an overlong path |
 | System | `tests/system/deck/net_test.zig` | the thread started as the program starts it, on the loopback: the first code asked and cancelled; a failed start leaving PAIR inactive; core's opening pairing by the code, reading `device`, resuming with the key, a key never given refused; the announcement heard on the group, a question answered, a desktop's answer published; a membership refused, left and rejoined; a failed join and a failed send retried without spinning |
-| System | `tests/system/deck/peer_test.zig` | a peer's file through `Files` on a ring; refusals; the far end going; a late read flushed; a flush unanswered ending the session |
-| Machine (`drive`) | `tests/machine/drive/peer_test.zig` | the disk thread with core's server machine in the test: a desktop with a key reached, the navigator's chosen file loaded, stale and unsupported choices loading nothing; a far end proving another uid closed before browsing; a peer publication waking an idle disk thread; a failed first connect retried |
+| System | `tests/system/deck/peer_test.zig` | a peer's file through `Files` on a ring; refusals; the far end going; a late read flushed; a flush unanswered ending the session; a session's flushes gone with it, so the next session is not ended by them; an op abandoned failing late at once with the session kept |
+| Machine (`drive`) | `tests/machine/drive/peer_test.zig` | the disk thread with core's server machine in the test: a desktop with a key reached, the navigator's chosen file loaded, stale and unsupported choices loading nothing; a load let go while the far end holds its read, the next load beginning at once; a far end proving another uid closed before browsing; a peer publication waking an idle disk thread; a failed first connect retried |
 
 The system tests run in the container (`zig build test`) and in the 32-bit build on the
 emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
@@ -242,8 +244,7 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | | |
 |---|---|
 | No seal | Nothing after the attach is encrypted or authenticated. Core's sealed record is not built; only its key derivation waits on a keying decision, and the record layer can be built before it |
-| The connect and the opening have no deadline | A connect ends only when the kernel gives up. A far end that accepts and then says nothing leaves the connection `reaching` for good: no other desktop is tried |
-| A flush can outlive its session | `Files.peerEnded` clears the session's tokens and leaves `flushing`; at its deadline the stale entry is asked late of whatever session is attached then, which ends an opening in progress |
+| The opening's deadline is not run by a test | No test gives a far end that takes the connection and says nothing; `net.open_within_ms` is a first value, read on no link |
 | Server places are taken before any proof and have no deadline | Two connections that send nothing hold both places: no desktop can pair or resume until they close |
 | mDNS's source is not checked | Neither the sender's address, the interface a datagram arrived on, nor its IP TTL is looked at: any host that can reach port 5353 can replace a paired peer's address and port or withdraw it. The next connect then goes to the address given |
 | The stop's bound is not a bound | `net.stop_within_ms` is compared only between completions; the wait itself has no timer, so work in flight that never completes holds the stop |
@@ -260,5 +261,4 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | `multicast.current` reads a result it has not checked | `multicast.zig:61` takes `read.whole` of the carrier-change file whatever the read gave: a file that cannot be read panics the program, whose builds keep the safety checks |
 | The mDNS profile is partial | One whole datagram of four records is needed: no assembly across datagrams, no per-record expiry (TXT's and A's TTLs are unused), no cache-flush or goodbye grace, no known-answer or duplicate suppression, no truncation handling. The deck's names are not probed or defended |
 | A Tauth costs the server a scalar multiplication | Before any proof, on the network thread: about 10 ms on the unit |
-| Plain LOAD sees one message of a directory | The first `load.listing_bytes` of `lib/` and of `audio/` |
 | Not shown on the unit | A load replaced while in flight, a cached track playing through a lost link, and the reconnect after one |

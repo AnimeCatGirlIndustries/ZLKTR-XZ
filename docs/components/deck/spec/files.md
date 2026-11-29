@@ -12,15 +12,15 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | `src/deck/files/op.zig` | the vocabulary: `Op`, `Done`, `Fault`, `Volume`, `File`, a path's rule |
 | `src/deck/files/Flights.zig` | the table of ops in flight: who asked, which volume, its deadline |
 | `src/deck/files/Files.zig` | the ring side: an op as the kernel's requests or a peer's, a completion as a `Done` |
-| `src/deck/files/peer.zig` | one 9P session's glue: zlktr-core's opening, then its client machine |
+| `src/deck/files/dir.zig` | a drive's directory listed: the call the helper makes |
 | `src/deck/threads/Disk.zig` | the disk thread: its ring, the drives, the peer's connection, `Shared` |
 | `src/deck/disk/io.zig` | the thread's one `Files`, who asks an op (`Who`), which volume is which |
 | `src/deck/disk/drive.zig`, `volume.zig` | what a first sector holds; a drive's life in a socket, pure |
-| `src/deck/disk/Mounter.zig` | the helper thread: mount, unmount, sweep, a root's next name |
+| `src/deck/disk/Mounter.zig` | the helper thread: mount, unmount, sweep, a drive's directory listed |
 | `src/deck/disk/request.zig`, `lane.zig` | what the thread is asked; what it publishes of a lane |
 | `src/deck/disk/Loader.zig` | a lane's load, from the request to a track a deck can play |
 | `src/deck/disk/convert.zig` | which of a file's frames a page needs, and the page made from them |
-| `src/deck/disk/browser.zig` | the peer's file navigator |
+| `src/deck/disk/browser.zig` | the file navigator |
 | `src/deck/disk/whole.zig`, `preferences.zig` | a file written whole and read back; the settings kept in `deck.conf` |
 | `src/deck/codec/` | the containers: `wav`, `aiff`, `flac`, `mp3`, their frames (`pcm`), an embedded picture (`picture`) |
 | `src/deck/waveform/` | a track's overview and its detail rows |
@@ -44,7 +44,8 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | Op | Asks | Done |
 |---|---|---|
 | `open { volume, path, access }` | a file held open. `read`: a regular file. `write_new`: made, or emptied. `directory`. `device`: a block device's node | `opened { file, bytes, version }`: its length, and a number that changes when its contents do |
-| `read { file, offset, into }` | bytes from an offset | `read: n`, fewer than asked only at the file's end |
+| `read { file, offset, into }` | bytes from an offset. Of a directory: `not_a_file` | `read: n`, fewer than asked only at the file's end |
+| `list { file, into }` | a directory's entries from where its last list ended, a directory opened anew from its first: whole entries, as many as fit, in zlktr-core's listing form (`core.listing`), the same from a drive and from a peer, in no order. `into` holds at least one entry of the longest name (`op.list_least`). Of a file: `not_a_file` | `listed: n` bytes of entries; none at the directory's end |
 | `write { file, offset, bytes }` | the bytes at an offset | `wrote`: every byte |
 | `sync file` | a file's bytes, or a directory's names, on the volume | `ok` |
 | `close file` | the file let go, whatever the result | `ok` |
@@ -77,10 +78,12 @@ disk thread's shape: `config.files.in_flight` (8) ops in flight, 4 volumes,
 | `submit(op, who, deadline_ns)` | `flying`; or `full` (the flights' table, the volume's count, the files' table, a peer not yet open: nothing is kept, the asker asks again); or `refused` with a fault |
 | `completed(cqe)` | `other` (the thread's own request), `nothing`, or `done { who, done }` |
 | `overdue(now_ns)` | gives up every op past its deadline |
+| `abandon(who, now_ns)` | gives up every op of an asker now, as one past its deadline: its result still comes, `late` unless it had finished |
+| `listOwed()`, `listUnasked(id)`, `listed(id, result)` | a drive's list to hand to the helper, taken as handed; handed back when the helper has no room; the helper's answer, whose result waits in `take` |
 | `soonest()` | the soonest deadline in flight |
 | `quiet(volume)` | no op of it in flight, no file of it open, nothing in flight on its socket |
 | `pump()` | each turn: a peer's bytes to send and its receive, queued on the ring |
-| `take()` | until null: a peer's results and its news (`opened { volume, server }`, `ended { volume, why }`) |
+| `take()` | until null: the results no completion of the ring's own brought (a peer's, a drive's list, an op ended before it was begun) and a peer's news (`opened { volume, server }`, `ended { volume, why }`) |
 
 A ring request of a file's op carries `mark` (0xF1) in the top byte of its word, then which
 of the op's requests it is and the flight's id; the thread's own requests carry another.
@@ -92,28 +95,32 @@ of the op's requests it is and the flight's id; the thread's own requests carry 
 | `open` | `OPENAT2` beneath the volume's root (`os.uring.openBeneath`: `RESOLVE_BENEATH`, no link followed, no other mount, `O_LARGEFILE`), then `STATX` of the descriptor. A file that is not the type asked is closed, and the op fails when the close is back |
 | `read`, `write` | one request, and another for the rest when it comes back short. A read that gives nothing is the file's end |
 | `sync`, `close`, `rename`, `remove` | `FSYNC`, `CLOSE`, `RENAMEAT`, `UNLINKAT` |
+| `list` | none: the kernel gives a ring no request for a directory's entries. The thread hands it to its helper, which reads the directory's records (`getdents64`) and asks each name's facts without following a link (`files/dir.zig`). A file and a directory are entries; a link, a device, a name longer than a path may hold and a name 9P's text cannot carry are passed over. The directory's place is left after the last entry written |
 
 | Rule | |
 |---|---|
 | One result an op | however many requests it took |
 | A volume's count | `config.files.drive_in_flight` (1) for a stick; 2 for `/dev` |
 | A file being closed | an op on it is refused `gone`; its slot is free when the close is back, whatever it said |
-| An op given up | a cancel is queued; its result still comes, `late` unless the kernel had finished it, and its buffer is the kernel's until then |
+| An op given up | a cancel is queued; its result still comes, `late` unless the kernel had finished it, and its buffer is the kernel's until then. A list is the helper's and no cancel reaches it: one not yet handed over ends at once, one the helper has ends when it answers |
+| A directory with a list in flight | its close is answered `full`: it is closed once the list has ended |
 | A stale id | a completion for an op since answered reaches nothing |
 | A ring that fails | the error `submit`, `completed`, `overdue` or `detach` returns: the thread ends on it |
 
 ### An op on a peer
 
-`files/peer.zig` holds one session over the socket: the bytes to send (`pending`, `sent`),
-the bytes received (`space`, `arrived`), and what happened (`next`).
+zlktr-core's client link (`ninep.link.Client`) holds one session over the socket: its
+opening, then its client machine; the bytes to send (`pending`, `sent`), the bytes received
+(`space`, `arrived`), and what happened (`next`).
 
 | Case | |
 |---|---|
 | `open` (`read`, `directory`), `read`, `close` | the client's requests. A file that is not the type asked is closed and fails `not_a_file` |
+| `list` | the directory's read, from where the last ended: a read of a directory is its entries, whole |
 | Any write, sync, rename, removal, `write_new`, `device` | refused `read_only` |
 | The far end refuses | `no_such_file` is `not_found`, `not_a_directory` is `not_a_file`, `read_only` is `read_only`, any other `refused` |
-| An op past its deadline | fails `late`; its request is flushed and the session goes on. A flush not answered within `config.load.read_within_ms` ends the session |
-| The session ends | every op of the volume fails `gone`, the volume is absent, `ended` is told; the socket is the caller's to close once `quiet` |
+| An op past its deadline, or abandoned | fails `late` at once; its request is flushed and the session goes on. A flush not answered within `config.load.read_within_ms` ends the session |
+| The session ends | every op of the volume fails `gone`, the volume is absent, the flushes it awaited are forgotten, `ended` is told; the socket is the caller's to close once `quiet` |
 
 ## The disk thread
 
@@ -127,14 +134,14 @@ cannot start or ends by itself the program ends with status 7. It is the arena's
 | The kernel's device events | a block device added to, changed in or removed from a socket (`board.usb.socketOf`) |
 | `Shared.wake` | a request pushed, a peer found by the network thread, the stop |
 | `Mounter.answered` | the helper's answers |
-| A tick of `config.disk.tick_ms` (20) | armed only while something is owed that no completion brings: the stop, a helper request with no room, a check's next op, a leaving drive's files, an op in flight, a lane that holds or loads a track, a settings job or its wait, the navigator reading |
+| A tick of `config.disk.tick_ms` (20) | armed only while something is owed that no completion brings: the stop, a helper request or a list with no room, a check's next op, a leaving drive's files, an op in flight, a lane that holds or loads a track, a settings job or its wait, the navigator reading, a peer being reached |
 | A zero timeout | while the loader has a page or a row it could make now (`Loader.busy`) |
 | The peer's retry deadline, its connect | the connection below |
 
 | When | The thread |
 |---|---|
 | It starts | opens the events' socket; attaches `/dev` as a volume; starts the helper and asks it to sweep; has the kernel say again that each block device was added (`os.uevent.replay`), so a stick already in is met as one plugged later |
-| Each turn | gives up overdue ops; reads each deck's playhead from its `engine.Report` (one attempt); turns the loader; moves each socket's check on; tells a leaving drive `quiet` once `Files.quiet` and its root is closed; asks the helper what is owed; then the settings, the peer, the navigator, `Files.pump` |
+| Each turn | gives up overdue ops; reads each deck's playhead from its `engine.Report` (one attempt); turns the loader; moves each socket's check on; tells a leaving drive `quiet` once `Files.quiet` and its root is closed; asks the helper what is owed; then the settings, the peer, the navigator, each drive's list owed to the helper, `Files.pump`, and what `Files.take` holds |
 | A drive says `check` | opens the device under `/dev` as a `device`, reads 512 bytes, closes, each op within 10 s (`check_within_ns`), and answers what the sector holds |
 | A drive says `mount`, `unmount` | asks the helper and feeds its answer back |
 | A drive says `attach`, `detach` | attaches its root to `Files`; or tells the loader the drive left, then detaches it |
@@ -168,7 +175,7 @@ One asker, through a ring of 4 each way; `ask` returns false when there is no ro
 | `sweep` | unmounts whatever `/proc/mounts` lists under `board.usb.sticks_dir` (`/run/stick/`) | `swept { unmounted, refused }` |
 | `mount { socket, name }` | makes `/run/stick/1` (USB 1) or `/run/stick/2`, mounts `/dev/<name>` there as `exfat` with `nosuid`, `nodev`, `noexec`, `noatime`, opens its root | `mounted { socket, root }`: the root's descriptor, or none |
 | `unmount socket` | unmounts it, again every `config.disk.unmount_again_ms` (5) while the kernel says busy, for `config.disk.unmount_within_ms` (1,000) at most: the kernel lets go of a file closed through a ring a moment after the close completes. Nothing mounted there is the same end | `unmounted { socket, made }` |
-| `first socket` | reads every entry of the root directory and keeps the regular file whose name is least by its bytes among those after `Names.after` (empty: the first of all) | `found { socket, len }`, the name in `Names.found`; 0 for none |
+| `list { id, fd, into }` | the next entries of the directory `fd` into the op's own buffer (`files/dir.zig`) | `listed { id, result }`: the bytes of entries written, or the kernel's error |
 
 ## A drive's life in a socket
 
@@ -219,7 +226,7 @@ only a deck's stem 0.
 
 | LOAD is pressed with | Source | File |
 |---|---|---|
-| the navigator closed | USB 1 if its drive is `present`, else USB 2, else the peer if present, else `refused` `no_stick`. Chosen when the lane's turn for the load region comes | **a stick: the first loadable file of the root directory, by the byte order of the names**; directories are skipped and never entered. **The peer: the first loadable file of the first library**: the least directory name of `lib/` (16 bytes at most), then the least name of `lib/<library>/audio/` |
+| the navigator closed | USB 1 if its drive is `present`, else USB 2, else the peer if present, else `refused` `no_stick`. Chosen when the lane's turn for the load region comes | **a stick: the first loadable file of the root directory, by the byte order of the names**; directories are skipped and never entered. **The peer: the first loadable file of the first library**: the least directory name of `lib/` (16 bytes at most), then the least name of `lib/<library>/audio/`. Either way the directory is opened and listed to its end (`list`), every entry looked at |
 | the navigator open on a file | the peer, whatever is in the sockets | exactly that file. Unloadable: `refused` with why, and no other is tried. A row of an older page, or a directory: `refused` `unknown_item` |
 
 | Rule | |
@@ -239,7 +246,7 @@ turn, first asked first. The region's pages are given back to the kernel
 |---|---|---|
 | `empty` | `empty`, or the last `refused` | a load is asked |
 | `waiting` | `loading` | the region is free and its turn comes: its source is chosen |
-| `finding` | `loading` | the next name is found: the helper's `first` on a stick, a directory read on the peer |
+| `finding` | `loading` | the next name is found: the directory is opened and listed to its end, a buffer of `config.load.listing_bytes` (16 KiB) at a time, and the least name after the one last tried is kept. A list that found no room is asked again at the next turn |
 | `opening` | `loading` | the file is open. Not opened (`open_failed`) or of no bytes (`empty`): the next name |
 | `reading` | `loading` | the header's parser, run over what has arrived each time more has, gives the file's facts and the lane is committed; or a refusal by name: the next name |
 | `filling` | `loading` | its first `config.load.ready_pages` (22, two seconds) pages are made, or all there are |
@@ -263,7 +270,7 @@ turn, first asked first. The region's pages are given back to the kernel
 | It leaves once the track is whole | `gone` |
 | A FLAC frame does not decode, or is not where the last ended; the window is full of bytes that make no page | `gone` |
 | It is unloaded, or another load is asked | its epoch moves, its load ends, it leaves the queue, its pages are freed (`arena.release`), its overview and rows are cleared; `empty` |
-| Its load ends with an op in flight | the region, the listing and the path stay the op's until its result; a file that result opened is closed; then the next load begins |
+| Its load ends with an op in flight | the op is abandoned at the loader's next turn (`Files.abandon`). The region, the listing and the path stay the op's until its result, which a peer gives at once and a drive when the kernel or the helper lets go; a file that result opened is closed; then the next load begins |
 
 ### Formats and conversion
 
@@ -316,11 +323,12 @@ reached or went, its socket is closed once quiet and it is tried again after
 
 ### The navigator
 
-`disk/browser.zig`, for the peer only. It starts at `lib`; `up` stops there.
+`disk/browser.zig`. It opens the peer and starts at `lib`; `up` stops there. Its ops are a
+volume's as any other's, so nothing in it but that choice is the peer's.
 
 | | |
 |---|---|
-| A page | the directory is read from its start, a message at a time into a buffer of `config.load.listing_bytes`, to a read of nothing. A sorted page of `config.browser.entries` (32) names after (or, going back, before) the boundary name is kept, so pages hold whatever order the server lists in |
+| A page | the directory is opened and listed (`list`) from its start, a buffer of `config.load.listing_bytes` at a time, to a list of nothing. A sorted page of `config.browser.entries` (32) names after (or, going back, before) the boundary name is kept, so pages hold whatever order the volume lists in |
 | `View` | `generation`, `state` (`offline`, `reading`, `ready`, `failed`), `path`, `up`, `before`, `after`, `count`, rows of `{ name, directory, bytes }`, `fault`. Names shown are cut to 64 bytes |
 | A generation | moves at every navigation and every change of connection. `enter` and a LOAD's choice name the generation they saw; one of another generation selects nothing |
 | A choice | resolved on the disk thread to the full path, at most `config.browser.path_bytes` (4,096), and copied into the loader with the connection's epoch: after a reconnect it is `refused` `no_stick` |
@@ -390,8 +398,8 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | Part | Tests |
 |---|---|
 | Paths, ops, flights, the kernel's errors | `files/op.zig`, `files/Flights.zig`, `files/Files.zig` |
-| The ring against real files: open, read, write whole, refusals, counts, a deadline, a volume leaving | `tests/system/deck/files_test.zig` |
-| A peer's session, in memory and through the ring: opened, read, refused, ended, late and flushed | `files/peer.zig`, `tests/system/deck/peer_test.zig` |
+| The ring against real files: open, read, write whole, refusals, counts, a deadline, a volume leaving; a directory listed a buffer at a time to its end, a list ended by its drive leaving, a directory not closed under a list | `tests/system/deck/files_test.zig` |
+| A peer's session through the ring: opened, read, refused, ended, late and flushed, an op abandoned, a session's flushes gone with it | `tests/system/deck/peer_test.zig`; the session itself is zlktr-core's, tested there |
 | A first sector; a drive's life | `disk/drive.zig`, `disk/volume.zig` |
 | The helper: mount, unmount held and made, sweep | `tests/machine/drive/mounter_test.zig` |
 | The thread: a stick plugged, pulled, already in, two sticks; `deck.conf` written after the wait and at the stop, and a pull's leavings repaired | `tests/machine/drive/disk_test.zig` |
@@ -400,7 +408,7 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | A lane's name, `lane.of`, the request ring, the volumes | `disk/lane.zig`, `disk/request.zig`, `disk/io.zig` |
 | The load: first file by name, a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads, a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |
 | A track loaded and heard through a deck's thread | `tests/machine/drive/play_test.zig` |
-| The peer: reached, a chosen file loaded, stale and unloadable choices, a wrong server, retries | `tests/machine/drive/peer_test.zig` |
+| The peer: reached, a chosen file loaded, stale and unloadable choices, a load let go giving up its read so the next begins at once, a wrong server, retries | `tests/machine/drive/peer_test.zig` |
 | The navigator's pages, staleness, borrowed paths | `disk/browser.zig` |
 | What a page needs and how it is made | `disk/convert.zig` |
 | Each container's header and what it refuses; a picture found | `codec/*.zig` |
@@ -417,10 +425,8 @@ Defects:
 - A lane that holds the load region with every byte read, its pages still being made, goes on saying `ready` after its drive leaves and never says `gone` (`Loader.left`).
 - The picture find is dropped when the JPEG's bytes have not all arrived at the moment its tag is found (`picture.Find.step`), and when the last page is made before the file's tail arrives (`Loader.endLoad`).
 - A picture in an AIFF-C `sowt` file is not found: the chunks are walked in the samples' byte order (`picture.Find.of`).
-- A peer listing's read that finds the flights' table full is never asked again (`Loader.done`, `list_open`): the load stays `loading`.
 - MPEG-2, MPEG-2.5 and 32,000 Hz MP3 files are refused `unsupported_rate`, though the decoder parses them.
 - A stick prepared on macOS holds `._name` files that sort first; each is a try, so 16 of them before the first track refuse LOAD (`config.load.candidates`).
-- The peer: its connect and its opening have no deadline, and a connect in flight holds the stop to `config.disk.stop_within_ms`; a flush awaited (`Files.flushing`) outlives its session.
 - A first sector's read in flight when the thread stops leaves its descriptor open to the program's end.
 - The drive the settings are kept on is the first with a file to be looked at: with both sticks in at the start that is whichever mounts first, and a drive that comes later is not looked at.
 
@@ -428,11 +434,13 @@ Unbuilt, or a stand-in:
 
 - A track over the lane's share, about 17 minutes, is refused: a track is reserved and made whole. A jump far into a track still loading is silence until its pages are made.
 - LOAD from a stick is the first loadable file of the root: there is no USB browser.
-- The peer's default rule reads only the first `config.load.listing_bytes` (16 KiB) of each directory and only the first library; one peer at a time, a desktop.
+- The peer's default rule takes only the first library; one peer at a time, a desktop.
+- The navigator opens the peer alone: nothing chooses a drive for it, though a drive lists as a peer does.
+- The navigator lists a whole directory for every page, and shows nothing until its end; the loader keeps one op in flight, so a read of `config.load.read_bytes` is several messages one after another.
 - Waveform bands are 0; one stem (`config.deck.stems`).
 - An MP3 with no Xing or Info tag, and a header with more than the window before its audio, are refused `incomplete`.
 - The rates taken (`config.arena.file_rates`) are recorded in `config.zig` as a proposal.
-- No sender in the deck program: `Request.unload` (the measuring program and the tests send it), `volume.Event.eject`, `browser.Action.root`. No caller: `Op.volume()`, `Peer.forget`.
+- No sender in the deck program: `Request.unload` (the measuring program and the tests send it), `volume.Event.eject`, `browser.Action.root`. No caller: `Op.volume()`.
 - `tests/encoded/` runs its own decode loop, not the loader's. Through the loader an MP3 is decoded only as silent frames and a FLAC only as the test's own verbatim frames.
-- Not run by a test: a pull at each step of the settings' write; a read in flight when a stick is pulled; a helper's answer for a load since let go (`Loader.found`).
+- Not run by a test: a pull at each step of the settings' write; a read in flight when a stick is pulled; a peer that takes the connection and says nothing, given up at `config.net.open_within_ms`; a list asked again after it found no room.
 - Not known: whether a cancel brings back a read a stick holds up before the stick answers.

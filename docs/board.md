@@ -94,7 +94,7 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 |---|---|---|
 | The desktop pairs by the deck's code; the deck finds it, resumes, browses and loads a file | shown on the unit once | |
 | A peer that accepts and says nothing leaves the deck connecting for good; a late flush can end the next session | fixed: the connect and the opening share `config.net.open_within_ms` (`threads/Disk.zig`), and a session's end clears its flushes (`files/Files.zig`, with a system test). No test gives a peer that says nothing, so the deadline itself is not run | 9p and network code audit |
-| `net-async`: the deck's and the desktop's connections on zlktr-core's link; one `list` op for a drive and a peer; a load let go gives its op up at once | landed here and in core (`c934a13`); the desktop's `net-async` (`1c79b15`) is with its session to merge. **Open until a deck has run against the new `zlktr serve`**, on the emulator and then the unit: never run | 9p and network code audit |
+| `net-async`: the deck's and the desktop's connections on zlktr-core's link; one `list` op for a drive and a peer; a load let go gives its op up at once | landed here and in core (`c934a13`); the desktop's `net-async` (`1c79b15`) is with its session to merge. **Open until a deck has run against the new `zlktr serve` on the unit**: never run. The emulator cannot show it: it lets nothing in to the deck's port, so no desktop pairs to a deck there | 9p and network code audit |
 | Everything after attach is in the clear. The seal's record layer | not built; not blocked | — |
 | Server slots are taken before authentication with no deadline; mDNS sources are not checked | open (`threads/Net.zig`, `net/discovery.zig`) | — |
 | Keys are kept in memory only: any restart of either end means pairing again | by design so far | — |
@@ -149,7 +149,6 @@ Each is deleted with the tests that exist only for it, or given its caller.
 | Item | State | Who |
 |---|---|---|
 | `tools/land` is refused by other sessions' permission settings (it moves `main`), so a session cannot land its own work yet | open; the owner allows it, or landings go through the session that holds `main` | — |
-| `files.md` and `net.md` describe the peer's connection and the listing as they were before the 9P change landed | open | 9p and network code audit |
 | A new image on the unit from `main` | not built since `5b80cdf` | remediation |
 | Pure tests run for the 32-bit target in a container, so no pure change needs the emulator | not built; `zig build` compiles them for the deck meanwhile | — |
 | The whole `test-deck` once a day on `main` | not scheduled | — |
