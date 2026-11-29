@@ -37,6 +37,8 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | The replay (`tools/jog-replay/`) reads the sitting's log only | make it a build step that also reads `/run/deck-N.trace` | — |
 | CDJ mode | not built | — |
 | CUE | not built; ignored | — |
+| After the jog's link stops answering and returns, the count restarts from the raw 16-bit value while a hold keeps its old anchor: the track's place can jump | open (`jog/tracker.zig` `feed`, `engine/platter.zig`) | — |
+| A load during a touched spin judges the platter's stillness at time 0; a nudge keeps the old track's place across a load | open (`engine/platter.zig` `loaded`) | — |
 
 ## Controls
 
@@ -63,6 +65,8 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | INFO: values over 32 characters are cut; a torn read shows a wrong value for a second | open (`scene/menu.zig`, `app/lifecycle.zig` `gather`) | — |
 | No test runs a touch through the controls and draw threads to a picture | open | — |
 | Unverified on the unit: the overlay on the knob, INFO's values, the pairing box, the blink | open | — |
+| The jog display's playhead is the next block's place, not where the deck is heard | open (`control/jog_view.zig`) | — |
+| The jog display: fields named against an older reading, unnamed literals, the second record copied whole; whether the unit's jog draws our frames is unknown | open ([jog-display.md](components/deck/spec/jog-display.md), Open) | — |
 
 ## Files and loading
 
@@ -79,6 +83,9 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | The decoder tests reimplement the loader's decode loop; the only MP3 through the loader is silence | open (`tests/encoded/`) | — |
 | MPEG-2, MPEG-2.5 and 32 kHz MP3 are refused by the rate check | open | — |
 | Waveforms are peak only; one stem | not built further | — |
+| A picture in an AIFF-C `sowt` file is never found (chunk sizes read in the samples' byte order) | open (`codec/picture.zig`) | — |
+| A stop during a peer connect runs the full stop time and logs that the drives were not let go | open (`threads/Disk.zig`) | — |
+| `tests/machine/drive/peer_test.zig` asserts the stale-row `refused` over a loaded lane | goes with the stale-row fix | remediation |
 
 ## Network and the peer
 
@@ -93,6 +100,8 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | Several peers, deck to deck, the tree beyond `device` | not built | — |
 | No test runs the net and disk threads together, or meets the real desktop server | open | — |
 | The core library is not pinned: a build takes whatever is checked out beside it, and a binary cannot name its core | open (`zbuild/core.zig`) | — |
+| The network thread ending by itself is not noticed by the beat and never restarted; PAIR still looks live | open (`app/lifecycle.zig`) | — |
+| The program panics if an interface's carrier file cannot be read | open (`net/multicast.zig`) | — |
 
 ## Supervisor
 
@@ -104,6 +113,18 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | A stop once hung in the controls thread on the emulator | seen once, not reproduced | — |
 | No machine test runs KILL at the deadline, power-off by SIGUSR2, the give-up, or a stalled beat | open | — |
 | Release and recovery plans exist as data; no image or test boots them. Recovery tools | not built | — |
+| The heartbeat's age is judged by the wall clock: a clock set back hides a hung deck | open (`supervisor/turn.zig` `lastBeat`) | — |
+| A child is moved into its cgroup after it has started | open (`supervisor/turn.zig`) | — |
+
+## The deck thread
+
+| Item | State | Who |
+|---|---|---|
+| The ring wait's count is discarded: a wait that returns nothing is taken for a wake | open (`threads/deck.zig`) | — |
+| A log line and an `open()` can happen in a turn when the jog's node goes; `links/Reader.zig` loops without a count on malformed records | open | — |
+| `ended` is counted every block while a hand turns a held platter forwards at the track's end; clips are counted twice on a block made again | open (`engine/deck.zig`, `threads/deck.zig`) | — |
+| Counts `held`, `missing`, `jog_lost`, `trace_dropped` are never said in the log; the report's `tempo_locked`, `slider_caught`, `platter`, `touch` have no reader: nothing shows the lock | open | — |
+| The turn's cost on the unit was read before the turn read its jog, ran the platter and pushed a trace | measure again | — |
 
 ## Code only tests reach
 
@@ -120,6 +141,7 @@ Each is deleted with the tests that exist only for it, or given its caller.
 | The args file `/run/deck.args`; unreachable back-off branches; `Thread.start`'s `setup` parameter | — |
 | `os.sched.lockRange`; `board.usb.hubPort`, `hub`, `high_speed`; `board.links.Pacing` | — |
 | `src/deck/links/NOT-MOVED.md`: what is live goes to a links spec, which does not exist; the file goes | — |
+| Source comments: about 200 lines carry a date, a name or a decision id, and about 60 point at documents that are gone | — |
 
 ## Process and build
 

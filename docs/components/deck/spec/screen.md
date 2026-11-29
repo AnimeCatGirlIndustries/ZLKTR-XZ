@@ -1,0 +1,592 @@
+# The screen
+
+What the deck program draws on the unit's panel, and how a touch or a key reaches it. The
+screen is a list of draw commands built from published values (`src/deck/scene/`), drawn by
+the target's display (`src/deck/display/xdj_xz/`) on the draw thread
+(`src/deck/threads/Draw.zig`). The drawing library (`src/draw/`) is a module of its own and
+knows neither.
+
+What the controls mean beyond the screen (the knob, SHIFT, JOG MODE, LOAD) is in
+[controls.md](controls.md); the file listing's reads are in [files.md](files.md); pairing
+is in [net.md](net.md).
+
+## Where things are
+
+| Path | Holds |
+|---|---|
+| `src/draw/cmd.zig` | a draw command: its operation, ink, cover, rectangle, argument |
+| `src/draw/list.zig` | a frame's commands and placed glyphs, in a store of fixed size |
+| `src/draw/text.zig` | a run of UTF-8 as placed glyphs; a face and its page |
+| `src/draw/wave.zig` | which track rows a pixel row shows, and a row's look |
+| `src/draw/display.zig` | what a display type must state and offer |
+| `src/draw/pace.zig` | when the next frame is drawn |
+| `src/deck/scene/palette.zig` | the inks and their colours |
+| `src/deck/scene/face.zig` | the face, its page, `fold` |
+| `src/deck/scene/screen.zig` | the frame's list type, its order, the blink |
+| `src/deck/scene/decks.zig` | the ground, side columns, bands, strips, lanes |
+| `src/deck/scene/overlay.zig` | each deck's flank block and brake/start/lift panel |
+| `src/deck/scene/menu.zig` | the settings menu and what each row says |
+| `src/deck/scene/browser.zig` | the file browser |
+| `src/deck/scene/pairing.zig` | the pairing code's box |
+| `src/deck/scene/targets.zig` | every touch target's place, the overlay's times; read by the scene and by the controller |
+| `src/deck/display/xdj_xz/` | the unit's display: `Display.zig`, `Painter.zig`, `kms/Card.zig`, `etnaviv/Gpu.zig`, `vivante/Stream.zig`, `drm.zig` |
+| `src/deck/threads/Draw.zig` | the draw thread |
+| `src/deck/app/info.zig` | INFO's versions and status, and the reads behind them |
+| `src/deck/app/lifecycle.zig` | `gather`: INFO's status made at each beat |
+| `src/deck/control/step.zig` | what a touch or a key does to the menu, the browser, the overlay |
+| `src/deck/control/settings.zig` | a deck's brake, start and lift, the knob's catch, the lock |
+| `src/deck/disk/browser.zig` | the listing the browser shows, read by the disk thread |
+| `src/deck/config.zig` | `panel`, `screen`, `display`, `control`, `browser`: the numbers below |
+
+## The drawing library
+
+It imports nothing of the program, makes no system call, and takes no memory after its
+values exist.
+
+### Commands
+
+A command (`Cmd`) is 16 bytes: `op`, `ink`, `cover`, `source`, `rect` (x, y signed 16 bit;
+w, h unsigned 16 bit), `arg` (32 bit). An ink is an index into the palette the display was
+given. A cover is how much of the ink is laid over what is there, of 255.
+
+| `Op` | Number | Draws | `source`, `arg` |
+|---|---:|---|---|
+| `fill` | 0 | every pixel of the rectangle in the ink at the cover | 0, 0 |
+| `glyphs` | 1 | a run of placed glyphs; a glyph's own coverage under the command's cover | 0; first glyph in the low half, count in the high |
+| `wave_whole` | 2 | a whole track's waveform down the rectangle, its start at the top | which waveform; 0 |
+| `wave_up` | 3 | detail rows scrolling, one a pixel row, later rows above | which waveform; the place at the top edge, signed, in 256ths of a row |
+| `wave_down` | 4 | the same with later rows below | as `wave_up` |
+
+An operation's number is retired, never reused.
+
+### The list
+
+`List(.{ .commands, .glyphs })` holds a frame in its own fixed store.
+
+| Call | Adds | Not kept when |
+|---|---|---|
+| `fill(rect, ink, cover)` | one `fill` | no width, no height or no cover |
+| `text(face, x, y, bytes, most, ink, cover)` | one `glyphs` and its placed glyphs | nothing to draw, or no cover |
+| `wave(rect, source, ink, cover)` | one `wave_whole` | no width, no height or no cover |
+| `scroll(rect, source, place, way, ink, cover)` | one `wave_up` or `wave_down` | the same |
+| `line(x, w, top, ink, cover)` | one or two one-row fills that share the cover between two rows | the row is off a 16-bit picture |
+| `reset()` | starts a new frame | |
+
+A command that does not fit, or a run whose glyphs do not all fit, is dropped whole and
+counted in `dropped`. Adding never fails or waits.
+
+### Text
+
+| Rule | Value |
+|---|---|
+| A face | 256 glyphs by code point (U+0000 to U+00FF), `ascent`, `descent`, and `box`, the glyph for what it lacks |
+| A glyph | its rectangle in the face's page, `left`, `top`, `advance`; `advance` 0 means the face has none |
+| Bytes that are not UTF-8 | one box each; reading goes on at the next byte |
+| A code point the face lacks, or above U+00FF | the box |
+| A control (below U+0020, U+007F to U+009F) | nothing, no width |
+| A line break | ends the run |
+| A run too wide for `most` | cut at a glyph's edge |
+| The most glyphs in a run | 64 (`text.run_most`); at most 256 bytes are read |
+
+### Waveforms
+
+| Thing | Rule |
+|---|---|
+| A whole track (`Whole`) | columns from the track's start and how many are made; pixel row `k` of `h` shows columns `k*n/h` up to `(k+1)*n/h`, at least one |
+| A window (`Window`) | detail rows from row `first`, a made bit a row, and `key`, which names the load |
+| A detail row | a hundredth of a second |
+| A scrolling pixel row | shows the track row its middle lies in |
+| A read row | a bar about the strip's middle, `peak * (w/2) / 255` pixels each way rounded up; cover 160 (`read_cover`) plus up to 95 (`high_adds`) by the high band |
+| A row not read yet | the whole width at cover 48 (`unread_cover`) |
+| Before the track's start, or no waveform | nothing |
+| A whole-track row with any column unmade | not read |
+
+The low and mid bands of a column are not drawn.
+
+### The display's contract
+
+A display is a type, checked when the program is built (`display.check`): it states
+`limits` (`Limits`) and has `open`, `close`, `show`, `draw` and `shown`.
+
+| Call | Does |
+|---|---|
+| `open(face, page, palette)` | takes everything it will ever hold; shows nothing |
+| `show(list, waves)` | draws the first frame, waits for it, sets the panel's mode on it |
+| `draw(list, waves)` | draws a frame and asks for it to be shown; never waits; `.busy` when the frame before is not shown yet |
+| `shown()` | when the card is readable: the time a frame reached the panel and the panel's refresh count then |
+
+### Pacing
+
+`pace.turn(state, event, limit)` decides the draw thread's next step.
+
+| Event | Result |
+|---|---|
+| `shown` | `draw`: the next frame is drawn now |
+| `period` (a watch ended with nothing shown) | `wait`; counted in `late`; `lost` once `limit` in a row have passed |
+
+## The unit's display
+
+| Part | Does |
+|---|---|
+| `drm.zig` | finds a card by its driver's name; hands a buffer from one card to the other |
+| `kms/Card.zig` | the panel's card (`config.display.driver` `"imx-drm"`): the mode, three scan-out buffers, the mode set, a flip and its event |
+| `etnaviv/Gpu.zig` | the graphics cores' card (`config.display.gpu_driver` `"etnaviv"`): buffers, a stream submitted for a fence |
+| `vivante/Stream.zig` | the 3D core's command stream: a draw, a run in another colour, the resolve |
+| `Painter.zig` | a list as quads over one texture, one draw for each run of commands in one ink at one cover |
+| `Display.zig` | the whole, meeting the contract |
+
+The panel is 800 by 480 (`config.panel.width`, `config.panel.height`). A card is found
+among `/dev/dri/card0` to `card7` (`config.display.max_cards` 8).
+
+| `Display.limits` | Value | Source |
+|---|---:|---|
+| `width`, `height` | 800, 480 | `config.panel` |
+| `commands` | 256 | `Painter.max_commands` |
+| `glyphs` | 1280 | `Painter.max_glyphs` |
+| `inks` | 16 | `Display.inks_most` |
+| `page_width`, `page_height` | 256, 64 | `Painter.page_w`, `page_h` |
+| `wave_width`, `wave_height` | 256, 512 | `Painter.wave_w`, `wave_h` |
+| `wave_sources` | 4 | `Painter.wave_sources` |
+
+A list larger than `commands` or `glyphs` fails the build (`Display.submit`).
+
+A frame's path:
+
+| Step | Where |
+|---|---|
+| The list is painted: waveform rows written into the atlas, a quad a fill, a glyph or a waveform | `Painter.paint` |
+| The drawn target is resolved into the next scan-out buffer; the stream is submitted and gives a fence | `Display.submit`, `Gpu.submit` |
+| A non-blocking commit asks for the buffer at the first refresh after the fence signals | `Card.flip` |
+| The flip's event gives the time and the refresh count; refreshes skipped between two flips are counted in `repeated` | `Card.events` |
+
+The atlas is one texture, 1296 by 512, two bytes a texel: a white block 16 wide that fills
+sample, the face's page, then a slot 256 wide for each of the four waveform sources. A
+whole-track slot is written every frame. A scrolling slot is a ring of track rows: a frame
+writes only rows that came into sight or changed, and the slot is forgotten when its
+window's `key` or its width changes. The three scan-out buffers are drawn into in turn, so
+the one the panel showed last is left alone a frame more.
+
+The first frame may take 1000 ms (`first_frame_ms` in `Display.zig`) before
+`FirstFrameNotDrawn`.
+
+## The draw thread
+
+`deck-draw`, on `board.cores.program`, in the default scheduling class, with a stack of
+`config.display.stack_bytes` (64 KiB). It is the only thread that has the display.
+
+| Step | Detail |
+|---|---|
+| Start | opens the display, builds and shows the first frame, publishes, then says it is in place |
+| Each turn | draws a frame if the last was shown; waits on its ring for the card to be readable or the watch to end; then looks whether it was asked to stop |
+| The watch | the panel's period times `config.display.watch_frames` (2); one that ends with no frame shown is a late period |
+| Lost | `config.display.late_limit` (64) late periods in a row end the thread with `NothingShown` |
+| Its end | a display that cannot be opened, or is lost, ends the thread; the main thread then ends the program with its display status |
+
+What a frame is made from, each read once a frame with one attempt:
+
+| Value | Published by | Read | A read that meets a write |
+|---|---|---|---|
+| each deck's `engine.Report` | the deck's thread | every frame | last whole copy stands; `missed` counted |
+| each deck's lane, `lane.Said` (stem 0) | the disk thread | every frame | the same |
+| each lane's `waveform.Overview` | the disk thread | when its generation has moved, into the other of two copies | the copy in use stands; `missed` counted |
+| each lane's `waveform.Detail` | the disk thread | the same | the same |
+| `Controls.Said`: each deck's `Settings` and `knob`, `menu`, `browser`, `jog_display` | the controls thread | every frame | last stands; `missed` counted |
+| `info.Status` | the main thread, each beat (`config.heartbeat.period_ms` 1000) | every frame while the menu is open | last stands; `missed` counted |
+| the peer's `Connection` | the disk thread | every frame while the menu is open | last stands |
+| the listing, `disk.browser.View` | the disk thread | while the browser is open and its generation has moved | last stands |
+| `net.pairing.Pairing` | the deck-net thread | every frame, when the deck serves | last stands; `missed` counted |
+| `info.Versions` | read once by the main thread before the draw thread starts | never again | |
+
+The frame's time is `lit_ns`: when the playhead's row (y 360) of the frame drawn next is
+lit, from the last flip's time, the panel's period and its blanking (`Display.litNs`);
+before any frame was shown, the clock now. Each deck is drawn where it is heard at that
+time (`decks.heardFrame`), not at its next block.
+
+The thread publishes `Draw.Said`: `frames`, `busy`, `repeated`, `late`, `dropped`,
+`missed`, the longest `times` of a frame's parts, and `refresh_us`.
+
+## The frame
+
+`scene.screen.build` writes the list from nothing, each part over the last:
+
+| Order | Part | Drawn when |
+|---:|---|---|
+| 1 | the decks' view (`decks.build`) | always |
+| 2 | the file browser (`browser.build`) | the browser is open |
+| 2 | the settings menu (`menu.build`) | the menu is open and the browser is not |
+| 3 | the pairing box (`pairing.build`) | a code stands, or one ended less than `config.screen.pairing_said_ms` (3000) ago |
+| 4 | each deck's flank block, and its panel while it is out (`overlay.build`) | the block always |
+
+The list's size is worked when the program is built from each part's `worst` (the decks,
+the larger of the menu and the browser, the pairing box, both overlays).
+
+| Ink | Number | Colour | For |
+|---|---:|---|---|
+| `background` | 0 | `#101010` | the ground; the dark over a locked overlay |
+| `column` | 1 | `#202020` | the side columns, the bands |
+| `label` | 2 | `#E0E0E0` | text, the pairing code's figures |
+| `overview` | 3 | `#909090` | the whole-track strip |
+| `position` | 4 | `#FFB300` | the playhead's mark on the strip |
+| `playhead` | 5 | `#FFFFFF` | the playhead's line |
+| `lane` | 6 | `#43A047` | the scrolling lane |
+| `panel` | 7 | `#2C2C2C` | the ground of the overlay, the menu, the browser, the pairing box |
+| `cell` | 8 | `#3C3C3C` | a cell, a tab, a button, a row that takes a touch |
+| `dim` | 9 | `#686868` | text of what cannot be chosen or could not be had |
+| `chosen` | 10 | `#FFB300` | the mark on what is chosen; INFO's headings |
+
+## The face
+
+`scene/face.zig`. Every glyph moves the pen 12 pixels; a line is 16 tall.
+
+| Has a drawing | Drawn as |
+|---|---|
+| space | a cell of nothing |
+| `0` to `9`, `A` to `Z` | five by seven, each dot two pixels square, in a cell 12 by 16 with a pixel's margin |
+| `a` to `z` | its capital |
+| `.` `+` `-` `%` `/` | the same way |
+| anything else | the box, an outline |
+
+A name is drawn two ways:
+
+| Where | How | A character the face lacks |
+|---|---|---|
+| A deck's band | the bytes as they are (`list.text`) | one box a character |
+| The browser's rows and path, the peer's name in INFO, NETWORK and the pairing box | through `face.fold` | one `-` a byte |
+
+## The views
+
+### The ground, the side columns and the bands
+
+| Part | Place | Ink | Numbers |
+|---|---|---|---|
+| The ground | x 0, y 0, 800 by 480 | `background` | `config.panel` |
+| The left column | x 0, 120 wide, full height | `column` | `config.screen.flank_width` 120 |
+| The right column | x 680, 120 wide, full height | `column` | the same |
+| A deck's half | 280 wide: the left from x 120, the right from x 400 | | (800 - 2 * 120) / 2 |
+| A deck's band | the top of its half, 56 tall | `column` | `config.screen.header_height` 56 |
+
+A deck that holds a track (its report names a load and its lane says `ready` or `gone` for
+the same load) has, in its band:
+
+| Line | y | Text | Driven by |
+|---:|---:|---|---|
+| 1 | 2 | the track's name, from x + 2, cut to 276 pixels (23 characters) | the lane's `Track.name` |
+| 2 | 20 | `PLAY` or `PAUSE`, at the left | the report's `transport` |
+| 2 | 20 | the tempo, ending 2 pixels from the band's right edge: signed percent to two places, `+0.00%` at none, held to 99.99 | the report's `tempo`, parts a million |
+| 3 | 38 | nothing | |
+
+Any other deck shows its band alone: no text, strip, lane or line.
+
+### The overview strip and the scrolling lane
+
+Drawn for a deck that holds a track.
+
+| Part | Left deck | Right deck | Command | Drawn when |
+|---|---|---|---|---|
+| The strip | x 120, y 56, 20 by 424 | x 660, y 56, 20 by 424 | `wave_whole`, source the deck's number, ink `overview` | the overview read is of the deck's load |
+| The playhead's mark | the strip's width, 2 tall | the same | `fill`, ink `position` | the track has a length |
+| The lane | x 142, y 56, 256 by 424 | x 402, y 56, 256 by 424 | `wave_up`, source 2 + the deck's number, ink `lane` | the detail rows read are of the deck's load |
+| The playhead's line | the lane's width at y 360, 1 tall | the same | `fill`, ink `playhead` | always |
+
+| Number | Entry | Value |
+|---|---|---:|
+| The strip's width | `config.screen.overview_width` | 20 |
+| The mark's height | `config.screen.marker_height` | 2 |
+| The space each side of the lane | `config.screen.lane_margin` | 2 |
+| The line's row under the band | `config.screen.playhead_row` | 304 |
+| The detail window's rows | `config.waveform.detail_rows` | 1024 |
+| Frames in a detail row | `config.arena.rate` / 100 | 441 |
+
+The mark is `min(at, frames) * (424 - 2) / frames` rows down the strip. The lane puts the
+playhead's row on the line, time running up: 304 rows (3.04 s) to come above it, 119 rows
+below. The place is `frame * 256 / 441` in 256ths of a row (`decks.placeOf`).
+
+### The flank block
+
+One a deck, in its side column, drawn in every frame (`targets.opener`, `overlay.block`).
+
+| | Left | Right |
+|---|---|---|
+| Place | x 8, y 60, 104 by 112 | x 688, y 60, 104 by 112 |
+
+It is a `cell` with six lines of text: `BRAKE`, its time, `START`, its time, `LIFT`, its
+time, as in force. A time is seconds to two places (`0.70 S`) or `INSTANT` at 0
+(`overlay.valueText`). While the deck's settings are locked the `background` ink is laid
+over it at `config.screen.overlay_dark` (176). A touch anywhere on it shows the deck's
+panel or keeps it up, locked or not.
+
+### The brake, start and lift panel
+
+One a deck, against its outer edge under its band (`targets.panel`, `overlay.panel`).
+
+| Number | Entry | Value |
+|---|---|---:|
+| Top | `config.screen.overlay_top` | 60 |
+| Width | `config.screen.overlay_width` | 264 |
+| A row's height | `config.screen.overlay_row` | 40 |
+| Space round and between cells | `config.screen.overlay_pad` | 8 |
+| Stays after the last adjustment | `config.control.overlay_hide_ms` | 1500 |
+| A pop, out or in | `config.control.overlay_pop_ms` | 150 |
+| The dark's cover | `config.screen.overlay_dark` | 176 |
+
+The panel is 264 by 296: the left deck's at x 120, the right's at x 416. Six rows of two
+cells, each 120 by 40:
+
+| Row | Left cell | Right cell |
+|---:|---|---|
+| 0 | `BRAKE` and its time | `START` and its time |
+| 1 | `LIFT` and its time | `LOCK` |
+| 2 | `IMMEDIATE` | `TURNTABLE` |
+| 3 | `POWER OFF` / `SLOW ON` | `BEAT` (dim) |
+| 4 | `1/8` (dim) | `1/4` (dim) |
+| 5 | `1/2` (dim) | `1` (dim) |
+
+| Thing | Rule |
+|---|---|
+| An adjustment | a turn of VINYL SPEED ADJUST past `config.control.knob_dead_band` (8 readings), a touch on the flank block, or a touch on the panel while it is whole |
+| Growing | from the deck's outer edge over a pop, width `1 - (1 - f)^2` of the whole; the box alone, no text, until whole |
+| Hiding | shrinks the same way from 1500 ms after the last adjustment |
+| Whole | only then are its cells drawn and its targets live |
+| Which time the knob sets | LIFT while JOG MODE is held or within `config.control.shift_cool_down_ms` (500) of its release; else START while SHIFT is held or cooling the same way; else BRAKE |
+| The knob's mark | a bar 2 tall in `chosen` along the foot of the cell the knob sets |
+| The knob's place, blinking | while the knob has not caught the value it sets and has been read, that cell's value line shows the knob's own place on the blink, and nothing when the blink is off; once caught, the value, steady |
+| A preset's mark | the same bar on the preset whose brake and start are the ones in force |
+| The lock's mark | the same bar on `LOCK` while locked |
+| Locked | `background` at cover 176 over the whole panel but the `LOCK` cell, in four fills; the box is dark while it pops too |
+
+| Preset | Entry | Brake, start (ms) |
+|---|---|---|
+| `IMMEDIATE` | `config.control.brake_presets.immediate` | 0, 0 |
+| `TURNTABLE` | `config.control.brake_presets.turntable` | 700, 700 |
+| `POWER OFF` / `SLOW ON` | `config.control.brake_presets.power` | 4000, 2000 |
+
+Touch targets (`targets.hit`), live while the panel is whole, acted on when the finger goes
+down:
+
+| Target | Does |
+|---|---|
+| `LOCK` | toggles the lock; unlocked, the knob must catch its value again |
+| `IMMEDIATE`, `TURNTABLE`, `POWER OFF` | sets brake and start together and publishes the deck's surface; the knob must catch the new value before it sets anything; refused while locked |
+| `BEAT`, `1/8`, `1/4`, `1/2`, `1` | nothing |
+| `BRAKE`, `START`, `LIFT`, the space between cells | nothing but keeping the panel up |
+
+A change by the lock, a preset or a knob's turn that set a value is kept on a drive
+([files.md](files.md)).
+
+### The settings menu
+
+Between the side columns under the bands: x 120, y 56, 560 by 424 (`targets.menu`), ink
+`panel`.
+
+| Number | Entry | Value |
+|---|---|---:|
+| A tab's height | `config.screen.menu_tab` | 40 |
+| A row's height | `config.screen.menu_row` | 24 |
+| Space round its parts | `config.screen.menu_pad` | 8 |
+
+| Part | Place |
+|---|---|
+| The tabs | five cells 102 by 40 at y 64: `DECK` x 128, `MIXER` x 238, `SYSTEM` x 348, `INFO` x 458, `NETWORK` x 568; a bar 2 tall in `chosen` along the foot of the one shown |
+| The rows | fifteen at once (`targets.rows_fit`), from y 112, x 128, 544 wide; a label 156 wide (13 characters), a value 388 wide (32 characters) |
+
+| Control | Does |
+|---|---|
+| MENU pressed, menu closed | opens it on the tab last shown (INFO at the start) |
+| MENU pressed, menu open | closes it |
+| MENU pressed, browser open | closes the browser and opens the menu on the tab last shown |
+| A touch on a tab | shows that tab from its top |
+| The browse knob turned | scrolls the tab by the knob's steps, held to `targets.scrollMost`: only INFO scrolls, by 5 rows |
+| A touch on a row | see each tab |
+
+A key found already down at a link's first reply is not a press.
+
+| Tab | Row | Label | Value | A touch |
+|---|---:|---|---|---|
+| DECK | 0 | `JOG DISPLAY` (a cell) | `INFO`, `SIMPLE` or `ARTWORK` | steps to the next of the three, kept on a drive ([jog-display.md](jog-display.md)) |
+| MIXER | | `NOTHING HERE YET`, dim | | |
+| SYSTEM | 0 | `PAIR` (a cell) | `WITH THE DESKTOP`; `NOT SERVING` dim when no pairing was read | asks the deck-net thread for a code, when one was read |
+| NETWORK | 0 | `ETHERNET` | as INFO's | |
+| NETWORK | 1 | `ADDRESS` | as INFO's | |
+| NETWORK | 2 | `PAIR` (a cell) | as SYSTEM's | as SYSTEM's |
+| NETWORK | 3 | `9P CLIENT` | `DISCONNECTED`, `CONNECTING`, `CONNECTED` | |
+| NETWORK | 4 | `SERVER` | the server's name folded, `UNNAMED`, or `--` | |
+| NETWORK | 5 | `SERVER IP` | its address, or `--` | |
+| NETWORK | 6 | `PORT` | its port, or `--` | |
+| NETWORK | 7 | `FILES` (a cell) | `BROWSE SERVER`; `NO SERVER` dim | opens the file browser |
+
+INFO's twenty rows (`targets.InfoRow`, `menu.value`). A heading is its label in `chosen`.
+A value that could not be had is dim.
+
+| Row | Label | Value | From |
+|---:|---|---|---|
+| 0 | `VERSIONS` | heading | |
+| 1 | `BUILD` | the commit, then ` CHANGED` for a build from changed files | the build |
+| 2 | `KERNEL` | the release, or `--` | `uname` |
+| 3 | `BOOT LOADER` | the version, then our build of it when the tree names one; `--` | `/proc/device-tree/chosen/u-boot,version`, `.../xzii,u-boot-build` |
+| 4 | `HARDWARE` | heading | |
+| 5 to 7 | `LINK POWER`, `LINK PANEL`, `LINK MIXER` | `N/S`, or `SILENT` | the controls thread's count of replies, over a beat |
+| 8, 9 | `LINK JOG L`, `LINK JOG R` | `N/S`, then `REOPENED N` and `GAPS N` when not 0; `SILENT` | the deck's own counts |
+| 10 | `SOUND` | each deck's phase (`RUNNING`, `SUSPENDED`, `TRYING`, `FADING`, `DONE`, `FAILED`, `--`), then `UNDERRUNS N`, both decks' summed | the decks' reports and counts |
+| 11 | `DISPLAY` | `60.0 HZ REPEATED N`, or `--` | `Draw.Said` |
+| 12 | `TOUCH` | `FOUND`, or `NOT FOUND` | `Controls.Said.touch` |
+| 13, 14 | `USB 1`, `USB 2` | `EMPTY`, or `CHECKING`, `REFUSED` (with `NOT EXFAT`, `UNREADABLE` or `NOT MOUNTED`), `MOUNTING`, `PRESENT`, `LEAVING`, `EJECTED`, `STUCK` and the volume's name | the disk thread's `volume.State` |
+| 15 | `TEMPERATURE` | `48.3 C`, or `--` | `/sys/class/thermal/thermal_zone0/temp` |
+| 16 | `NETWORK` | heading | |
+| 17 | `ETHERNET` | the interface, then `UP N MB/S`, `UP`, `DOWN` or `NOT READY`; `NOT FOUND` | `/sys/class/net/<name>/operstate`, `speed` |
+| 18 | `ADDRESS` | the IPv4 address, `NONE`, or `--` | the interface |
+| 19 | `PEER` | the last desktop paired, folded; `UNNAMED`; `NONE`; `NOT SERVING` | `net.pairing.Pairing` |
+
+The status is made whole by the main thread at each beat (`lifecycle.gather`). A rate is
+the count's move since the last beat, as a second's worth (`info.perSecond`).
+
+### The file browser
+
+In the menu's place (`scene/browser.zig`). It lists the paired desktop's files from the
+folder `lib` down, a page of `config.browser.entries` (32) names sorted by their bytes
+(`disk/browser.zig`).
+
+| Part | Place |
+|---|---|
+| The toolbar | six cells 84 by 40 at y 64: `UP` x 128, `OPEN` x 220, `PREV` x 312, `NEXT` x 404, `REFRESH` x 496, `CLOSE` x 588; a label is dim when its button does nothing now |
+| The path | one dim line at y 112, the path folded, cut to 544 pixels |
+| The rows | eight at once (`targets.browser_rows_fit`), each 544 by 40 (`config.screen.overlay_row`) from y 136 |
+| A row | a `cell`; the name folded, 38 characters at most; `DIR` or `FILE`, dim, at its right |
+| The row chosen | a bar 4 wide in `chosen` at its left, its name in `chosen` |
+
+A message takes the first row's place, dim, and no rows are drawn:
+
+| Message | When |
+|---|---|
+| `READING FILES` | a request is on its way, or the page is being read |
+| `NO CONNECTED SERVER` | no peer is present |
+| `CANNOT READ - REFRESH TO RETRY` | the read failed |
+| `EMPTY FOLDER` | the page is ready and holds nothing |
+
+| Control | Does |
+|---|---|
+| BROWSE pressed | closes the menu; opens the browser, or closes it if open |
+| The browse knob turned | moves the choice by its steps, held to the page; the rows scroll to keep it in sight |
+| The browse knob pushed, or `OPEN` | enters the chosen folder |
+| A touch on a row | chooses it |
+| `UP` | the folder above, when not at `lib` |
+| `PREV`, `NEXT` | the page before or after, when there is one |
+| `REFRESH` | reads the folder again, when a peer is present |
+| `CLOSE` | closes the browser |
+| LOAD, with the browser open | loads the chosen file into that deck; nothing for a folder |
+| MENU | back to the menu |
+
+A choice belongs to one generation of the page: a page of another generation shows no row
+chosen, and a control acts on nothing until the controller has that page. While a request
+waits (`pending`), of the toolbar, the rows, the knob and LOAD only `CLOSE` acts; MENU and
+BROWSE still do.
+
+### The pairing box
+
+Centred under the bands across both decks: x 160, y 156, 480 by 224 (`targets.pairing`),
+ink `panel`.
+
+| Number | Entry | Value |
+|---|---|---:|
+| Width, height | `config.screen.pairing_width`, `pairing_height` | 480, 224 |
+| CANCEL's width | `config.screen.pairing_cancel_width` | 160 |
+| How long it says why a code ended | `config.screen.pairing_said_ms` | 3000 |
+
+| While | Shows |
+|---|---|
+| A code stands | `TYPE THIS CODE ON THE DESKTOP` at y 168; the six digits as seven-segment figures, each 40 by 64 with strokes 8 wide, 16 apart, from x 240, y 196; `N S LEFT  N TRIES LEFT` at y 276 (whole seconds rounded up, held to 999; tries held to 9); `CANCEL`, a cell 160 by 40 at x 320, y 332 |
+| A code ended less than 3000 ms ago | `PAIRED`, `TIMED OUT`, `TOO MANY TRIES` or `CANCELLED` across its middle; under `PAIRED` the desktop's name folded, when known |
+| Otherwise | nothing |
+
+While the box is up a touch that goes down on it never reaches the menu or the browser
+beneath. On `CANCEL`, while a code stands, it asks the deck-net thread to cancel.
+
+### The blink
+
+One blink for the whole screen (`screen.Frame.blinkOn`): on for
+`config.screen.blink_frames` (15) of the panel's refreshes and off for as many. The
+refresh a frame falls on is the display's last count plus the periods from then to the
+frame's lit time, to the nearest (`screen.refreshOf`). The knob's place on the overlay is
+the one thing that blinks.
+
+## A touch, in order
+
+The controls thread reads the touch screen's device, turns each report into a pixel of the
+panel (`links/touch.zig`, `config.touch`) and gives it to `step`. One touch is tried
+against these in turn; the first that takes it ends it.
+
+| Order | Target | Takes |
+|---:|---|---|
+| 1 | each deck's flank block | any report on it |
+| 2 | each deck's panel, while whole | any report on it; a target's action when the finger goes down |
+| 3 | the pairing box, while up | a finger going down on it |
+| 4 | the file browser, while open | a finger going down |
+| 5 | the settings menu, while open | a finger going down |
+
+## Tests
+
+| What | Where | Kind |
+|---|---|---|
+| Commands, the list, text, waveform arithmetic, the contract, pacing | beside each file of `src/draw/` | pure |
+| The decks' view, the tempo's text, where a deck is heard | `src/deck/scene/decks.zig` | pure |
+| The overlay's cells, marks, blink, dark, pop | `src/deck/scene/overlay.zig` | pure |
+| Every target's place, hit-testing, the overlay's times | `src/deck/scene/targets.zig` | pure |
+| The menu's tabs, rows and values | `src/deck/scene/menu.zig` | pure |
+| The browser's largest frame, a stale page | `src/deck/scene/browser.zig` | pure |
+| The pairing box | `src/deck/scene/pairing.zig` | pure |
+| The face, `fold` | `src/deck/scene/face.zig` | pure |
+| The blink, the refresh count, the largest frame fits | `src/deck/scene/screen.zig` | pure |
+| INFO's values from their bytes | `src/deck/app/info.zig` | pure |
+| Touches and keys to the menu, browser, overlay | `src/deck/control/step.zig`, `settings.zig` | pure |
+| The listing: paging, sorting, stale choices | `src/deck/disk/browser.zig` | pure |
+| The painter's quads, runs and ring; the stream; the card's commit and turn of buffers | beside each file of `src/deck/display/xdj_xz/` | pure |
+| The card found, its mode set | `tests/machine/display/card_test.zig` | machine |
+| A stream submitted, flipped, shown | `tests/machine/display/frame_test.zig` | machine |
+| The display whole with the scene's frame | `tests/machine/display/display_test.zig` | machine |
+| The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
+| The draw thread: the picture follows what is published (decks, overlay, menu, browser, pairing box) | `tests/machine/display/thread_test.zig` | machine |
+| INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
+| MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |
+| The browser's and pairing's requests reach their rings | `tests/system/deck/controls_test.zig` | system |
+
+The areas are `deck` (the pure suites and `src/draw/`), `display`, and `far`.
+
+## To change it
+
+| To | Change |
+|---|---|
+| Move or size a part | its entry in `config.screen`, or its place in `targets.zig` when a touch reads it |
+| Add a touch target | its box and hit-test in `targets.zig`, its drawing in the scene, its action in `step.zig` |
+| Add a view | a file in `src/deck/scene/` with `build` and `worst`; its place in `screen.build` and in `screen.List`'s sums |
+| Add a row to a tab | the tab's enum in `targets.zig`, its label and value in `menu.zig` |
+| Add an INFO value | a field of `info.Status`, its read in `lifecycle.gather`, its row |
+| Add an ink | `palette.zig`: the number and its colour, in step |
+| Add a character | its drawing in `face.zig` `drawn`, its case in `drawing` |
+| Add a draw operation | `cmd.Op` with a new number, a call in `list.zig`, its case in `Painter.paint` |
+| Give the draw thread a new value | a field handed to `Draw.init`, read once in `Draw.frame` |
+
+The scene never names a colour or a device, and reads nothing but what `build` is given:
+the same inputs are the same list. A frame larger than the list, or a list larger than
+the display's limits, fails the build.
+
+## Open
+
+- This file is the first specification of the screen: the owner has read none of the behaviour here as a spec.
+- The face is a 5 by 7 stand-in. A character outside `A` to `Z`, `0` to `9`, space and `. + - % /` in a track's name draws as a box on the band, and as `-` in the browser, so one name reads two ways.
+- A deck whose lane says `loading` or `refused` is drawn as an empty deck: no message, no reason for a refusal (`scene/decks.zig`, `of`).
+- `BEAT` and the four beat fractions are drawn dim, hit-tested and discarded; `Settings.beat` is never set.
+- The MIXER tab has no rows.
+- The band's third line is unused.
+- A waveform is one ink: a bar as wide as the peak, brighter with the high band. The low and mid bands are not drawn.
+- An INFO value over 32 characters is cut.
+- `lifecycle.gather` makes each beat's status from nothing with one read attempt a source and keeps no last good copy: a read that meets a write shows `SILENT`, `--`, `NOT FOUND` or `EMPTY` for a beat, and a link's next rate is doubled because its last count was not moved on.
+- `ETHERNET` and `ADDRESS` are shown in both INFO and NETWORK.
+- The browser's path line keeps the path's first 64 bytes and draws 45 characters of them: a deep folder's own name is cut off.
+- The pairing box says `1 TRIES LEFT`.
+- The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values were chosen in the implementation; the owner has not seen or set them.
+- After a preset is touched the knob sets nothing until it reaches the preset's value: whether that is wanted is open with the owner.
+- Nothing draws with `List.line`, `Op.wave_down` or `Way.down`; `Limits.width`, `height`, `inks`, `page_width`, `page_height`, `wave_width` and `wave_height` are stated and read by nothing.
+- The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
+- No test takes a touch through the controls thread and the draw thread to a picture: the far cases stop at `Controls.Said`, and the draw thread's case publishes `Controls.Said` itself.
+- On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
+- MENU, BROWSE, the browse knob's push and its rotation are candidate fields of the control map (`links/control_map.zig`), each from a few presses or clicks in one capture.
+- Layout numbers that are not in `config.zig`: the pairing box's figures and text rows (`scene/pairing.zig`), the flank block's text offsets (`scene/overlay.zig`), the menu's label width (`scene/menu.zig`), the first frame's 1000 ms (`display/xdj_xz/Display.zig`).

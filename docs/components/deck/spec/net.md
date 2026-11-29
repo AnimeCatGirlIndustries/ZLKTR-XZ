@@ -1,142 +1,264 @@
 # deck: the network
 
-## Purpose
+The deck is three things on the network, all over IPv4 on the Ethernet interface the
+supervisor brings up:
 
-The deck's own 9P server, so that a desktop can pair with the deck by a code the deck shows
-and come back by the key the pairing gave ([the plan](../notes/peer-plan.md), steps P1 and
-P2), and its discovery on the network: the deck announced as a `_zlktr._tcp` service and the
-devices that announce one kept (P4). The tree it serves is `device` alone. The settings
-menu asks for pairing; the disk thread connects out to a discovered desktop for its files,
-as [files](files.md#the-file-navigator) specifies.
-
-The shared network-path contract is zlktr-core's `docs/spec/discovery.md`, under
-Scope. Runtime and diagnostics follow [D126](../../../takeover/decisions.md#the-9p-browser-2026-11-25).
-
-## Interfaces
-
-| Piece | Is |
-|---|---|
-| `src/deck/net/identity.zig` | the deck's uid from the supervisor's identity record (`config.net.identity_record`: a `mac` and a `serial` line, or `missing <why>`), by zlktr-core's `ids.controllerUid`. No uid for a record that is not that form |
-| `src/deck/net/pairing.zig` | `Pairs`: the code shown (core's `pairing.Shown`), the session keys kept by the client's uid (`config.net.keys`, the oldest given up), and `Pairing`, what the screen draws |
-| `src/deck/net/tree.zig` | `Host`, the tree core's server machine serves, and `Server`, one connection's machine over it |
-| `src/deck/net/request.zig` | `Request` (`pair`, `cancel`) and its ring |
-| `src/deck/net/connection.zig` | The outgoing connection's state, server name, address and port, published by the disk thread; no session key is exposed |
-| `zlktr-core`'s `mdns` | The shared owned DNS codec, class/section/flags/TXT validation, bounded compression, writer, independent vectors and generator. Its contract is core's `docs/spec/mdns.md`; the deck has no codec copy |
-| `src/deck/net/discovery.zig` | `Discovery`: the deck's instance (`<name>-<uid>._zlktr._tcp.local`) and host (`deck-<uid>.local`), what is due to be sent, and the devices kept, from what is heard |
-| `src/deck/net/multicast.zig` | The route's IPv4 source, interface index and carrier transition count; the nonblocking multicast socket and its confirmed membership |
-| `src/deck/threads/Net.zig` | `deck-net`, the thread, and `Net.Shared` |
-
-What another thread reaches is `Net.Shared`, placed once by the program:
-
-| Field | Is | Whose |
+| Role | Thread | Does |
 |---|---|---|
-| `pairing` | an `rt.Published(Pairing)`: `code` (the six digits as values 0 to 9 while shown), `until_ns` (when it stops standing, monotonic), `tries`, `ended` (`paired`, `expired`, `refused` for tries spent, `cancelled` at the deck) with `ended_ns`, `paired` (the last client's uid) and `paired_name` (its name as its announcement gave it, filled in when discovery hears it, the pairing published again then) | the thread publishes an initial idle view after successful setup, before saying it is in place, then when it changes; controls and screen read |
-| `peers` | an `rt.PublishedList(Peer, config.net.peers)`: each device found, its uid, kind (`desktop`, `deck`, `other`), name, address, port and when its records run out, and the session key kept for it at a pairing, when one is (published again when a pairing keeps one) | the thread publishes when they change; the disk thread (P5) and the screen read |
-| `peer_wake` | the disk thread's existing event counter, or none when no disk consumer is attached | the program wires it before Net starts; Net signals after a successful peer publication so an idle disk thread notices new eligibility; no request is pushed on the controls-owned disk ring |
-| `discovery` | an `rt.Published(DiscoveryStatus)`: no interface, ready, interface lookup failed, join failed or send failed; join/send failure counters and the last socket error | diagnostic publication, separate from the peer list; no new screen behavior |
-| `requests` | the ring of `Request` | the controls thread alone pushes, then adds to `wake` |
-| `wake` | the counter the thread's ring wakes on | anyone adds |
+| 9P server | `deck-net` | serves the deck's own tree (`/` and `device`) on TCP port 564 to a desktop that pairs by the code the deck shows, or comes back with the key that pairing gave |
+| mDNS responder and browser | `deck-net` | announces the deck as a `_zlktr._tcp` service and keeps the devices that announce one |
+| 9P client | `deck-disk` | connects to the first desktop found that has paired to the deck, resumes with the kept key, and reads its files for the file navigator and LOAD |
 
-## Behaviour
+The 9P codec, the pairing (CPace), the server and client machines and the mDNS codec are
+zlktr-core's (`ninep`, `mdns`; its `docs/spec/ninep.md`, `mdns.md`, `discovery.md`,
+`tree.md`). The deck has no copy of any of them: it owns the sockets, the threads and the
+tree.
 
-| When | The thread |
+## Where it is
+
+| File | Holds |
 |---|---|
-| The program starts | after the disk thread: the identity record read and the uid made; with none, said in the log and not started. Started, it binds `config.net.port` (564) on every address and listens. A thread that cannot be had is said and the program plays on: nothing of it ends the program |
-| A client connects | accepted while fewer than `config.net.connections` are held; each its own core `Server` (`config.net.fids` fids, one pending slot, which the tree never uses: every answer is given at once) |
-| A message arrives | taken whole (its size word first: under 7 or over `config.net.msize` ends the connection), answered with the time, 48 fresh random bytes and the connections still free handed to the host, and its reply sent before the next message is taken |
-| It is asked `pair` | a code from 8 random bytes, shown for core's minute with core's three tries, and published |
-| It is asked `cancel` | the code shown ends at once, `cancelled` published; a client that answers it then is refused, as with no code shown (Colin, 2026-11-24: CANCEL on the code's box) |
-| A code is shown | looked at every `config.net.tick_ms`: its minute out is `expired`, its tries spent `refused`, a try spent its count |
-| A pairing is accepted | core's machine hands over the key: kept for the client, the code gone, `paired` published with the client's uid |
-| A client resumes | core's machine checks the response against the key kept for the client's uid; one never given is refused `not_paired` |
-| The connection ends | at the client's close, a receive or send that fails, or a message that is not 9P: the machine reset, the socket closed |
-| Its interface is looked at (every `config.net.address_every_ms`, and at its start) | the multicast route's source is matched to one up, running interface; its index and carrier transition count identify a rejoin even with the same address. The old group is left. Only a successful join is remembered; failure is logged and retried at the next poll. No usable interface: nothing announced |
-| Its interface is lost or changes | old candidates and pending datagrams are discarded; pairing keys and live authenticated 9P connections remain. A full or ambiguous interface-address list is refused, not guessed from |
-| Its interface joins | it announces itself twice, a second apart (RFC 6762, 8.3): PTR, SRV (port 564), TXT (`uid`, `kind=deck`, `name`) and A; and restarts asking for the service at once, a second later, then every `config.net.browse_every_s` |
-| A multicast send fails | the packet and error are retained; retry waits `config.net.address_every_ms`, without consuming the pending packet or spinning. An interface change discards it and starts fresh announcements |
-| A question is heard for its service, instance or host | it answers at once with the same records |
-| An answer is heard | core decodes it into placed storage; a malformed message contributes no records. Only IN records in answer/additional sections are considered, by decoded data tag (oversized TXT is not usable text). A device still needs PTR, SRV, TXT and A together; its expiry is the lesser PTR/SRV TTL, with TXT/A expiry pending MC2. Its own announcement is ignored; the current complete goodbye removes the peer immediately |
-| It is asked to stop | one best-effort, nonblocking TTL-zero goodbye is sent before the multicast socket is shut down; failure is logged and never delays stopping. Each socket is then shut down and its in-flight work waited for, at most `config.net.stop_within_ms`, before the ring and sockets close |
+| `src/deck/threads/Net.zig` | the thread `deck-net` and `Net.Shared`: the listening socket, the connections, the mDNS socket, one ring |
+| `src/deck/net/identity.zig` | the deck's uid from the supervisor's identity record, by core's `ids.controllerUid` |
+| `src/deck/net/pairing.zig` | `Pairs`: the code shown, the session keys kept; `Pairing`: what the screen draws |
+| `src/deck/net/tree.zig` | `Host`, the tree core's server machine serves; `Server`, one connection's machine over it |
+| `src/deck/net/request.zig` | `Request` (`pair`, `cancel`) and its ring of 4 |
+| `src/deck/net/discovery.zig` | `Discovery`: the deck's records, what is due to be sent, the peers kept from what is heard. Pure |
+| `src/deck/net/multicast.zig` | the interface multicast leaves from, the mDNS socket and its group membership |
+| `src/deck/net/connection.zig` | `Connection`: the outgoing connection as the disk thread publishes it |
+| `src/deck/threads/Disk.zig` (`reach`, `connected`, `told`, `browse`) | the client: the connect, the resume, the uid check, the navigator's ops |
+| `src/deck/files/peer.zig` | one outgoing session: core's opening, then its client machine, over bytes the caller sends and receives |
+| `src/deck/files/Files.zig` (`attachPeer`, `pump`, `lateOnPeer`, `peerEnded`) | the peer as a volume: its socket on the disk thread's ring, an op's deadline, the session's end |
+| `src/deck/disk/browser.zig` | the file navigator: one directory read to its end, one sorted page kept |
+| `src/deck/disk/Loader.zig` (`listed`, `loadPath`) | LOAD from a peer |
+| `src/deck/app/lifecycle.zig` | reads the identity record, starts and stops the thread, wires the threads together |
+
+## The numbers
+
+All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
+
+| Entry | Value | Is |
+|---|---|---|
+| `net.port` | 564 | the TCP port served, on every address |
+| `net.identity_record` | `/run/deck.identity` | the supervisor's record the uid is made from |
+| `net.connections` | 2 | connections served at once |
+| `net.backlog` | 4 | connections waiting to be accepted |
+| `net.fids` | 16 | fids one connection may hold, the auth fid among them |
+| `net.msize` | 65,536 | the message size the deck offers as a server and asks as a client; core takes no less than 32,768 (`ninep.msize_min`) |
+| `net.keys` | 4 | session keys kept, by the client's uid |
+| `net.name` | `DECK` | the name in `device` and in the announcement |
+| `net.tick_ms` | 100 | how often a code shown is looked at |
+| `net.address_every_ms` | 2,000 | how often the multicast interface is looked at; also the wait before a failed mDNS send is tried again |
+| `net.interfaces_most` | 16 | IPv4 address rows read to find the interface |
+| `net.browse_every_s` | 60 | the gap between questions for the service, after the first two |
+| `net.peers` | 8 | devices kept from their announcements |
+| `net.reconnect_ms` | 5,000 | the wait before the client tries a desktop again |
+| `net.stop_within_ms` | 500 | what the server's stop allows for work in flight (see Open) |
+| `net.stack_bytes` | 262,144 | the thread's stack |
+| `files.peer_files`, `files.peer_in_flight` | 4, 4 | files open and requests in flight on the outgoing session |
+| `load.read_within_ms` | 10,000 | the deadline of a navigator's op, and of the flush of a request given up |
+| `load.listing_bytes` | 16,384 | the navigator's read buffer; all that plain LOAD reads of a directory |
+| `browser.entries`, `browser.path_bytes` | 32, 4,096 | rows a page, and the longest path under `lib` |
+| core `ninep.pairing.code_digits`, `code_life_ns`, `code_tries` | 6, 60 s, 3 | the code |
+| core `mdns.group`, `mdns.port`, `mdns.datagram_bytes` | 224.0.0.251, 5353, 9,000 | the mDNS group and the datagram buffers |
+
+## The thread
+
+`deck-net` runs on `board.cores.program` in the default class. It waits in one ring and
+nowhere else: the accept, each connection's receive or send, its wake counter, the mDNS
+receive, and one timer.
+
+| When | What happens |
+|---|---|
+| The program starts | `lifecycle.run` reads `net.identity_record` and makes the uid. With no uid (the record unreadable, `missing <why>`, or not `mac` and `serial` lines) the thread is not started and nothing is served, announced or connected to: `the unit has no uid (...): the deck serves nothing` |
+| The thread starts | after the disk thread, before the decks. It binds `net.port`, opens the mDNS socket, publishes an idle `Pairing`, and only then says it is in place: `serving 9P on port 564`. The program waits 5 s for that |
+| The start fails | a port or a socket that cannot be had ends the thread; nothing is published, so the screen says PAIR NOT SERVING and the controls ask nothing. The program plays on |
+| The program stops | after the draw thread, before the disk thread: one goodbye is sent, every socket is shut down, and what is in flight is waited for |
+
+Nothing of the thread ends the program. It allocates nothing: two connections of a
+receive buffer (`net.msize`) and a reply buffer each, about 256 KiB together, and two
+datagram buffers of 9,000 bytes, all in the thread's value, which the program places.
+
+## The 9P server
+
+| Part | Behaviour |
+|---|---|
+| Connections | accepted while fewer than `net.connections` are held; a third waits in the backlog. Each is one of core's `Server` machines (`net.fids` fids, one pending slot, never used: the tree answers at once). `TCP_NODELAY` is set |
+| A message | taken whole. Its size word under 7 or over `net.msize` ends the connection. The host is given the time, 48 fresh random bytes and the count of free connections, the machine answers, and the reply is sent before the next message is taken |
+| The version | `9P2000`; the size agreed is the lesser of the client's and `net.msize`. Anything before it is refused `unsupported_version` |
+| The connection's end | the client's close, a failed receive or send, bytes that are no 9P message, a reply sent by the client: the machine is reset and the socket closed |
+
+The tree:
 
 | Node | Is |
 |---|---|
-| `/` | a directory holding `device`; a read gives `device`'s stat entry whole |
-| `device` | core's `Device` record of the deck: its uid, kind, `config.net.name`, the build's commit, the connections still free; versions, rows and write-ahead 0, since the tree is `device` alone and the deck reads no library |
+| `/` | a directory, mode 0555, holding `device`; a read gives `device`'s stat entry, whole or not at all |
+| `device` | a file, mode 0444: core's `Device` record of the deck: its uid, kind `xdj_xz`, `net.name`, the build's commit, the connections still free; the tree's and schema's versions, the row counts and the write-ahead all 0 |
 
-An attach names the device's tree (empty); a library's uid is refused `no_such_library`.
-Every write, create, remove and wstat is refused `read_only`.
+Who may attach. A client names itself by its uid (16 hexadecimal digits as the `uname` of
+`Tauth`), proves itself on the auth fid, and attaches with that fid:
 
-## Limits and budgets
+| Proof | Accepted when |
+|---|---|
+| By code | a code is shown at the deck, the response checks against it, its minute is not out and a try is left. The deck keeps the session key the exchange made, by the client's uid, and the code is gone |
+| By session (resume) | the deck holds a key for that uid and the response checks against it. No code is needed and none is shown |
 
-A connection holds a receive buffer of `config.net.msize` and a reply buffer of the
-machine's `outBytes(msize)`: about 128 KiB, so two are about 256 KiB, in the thread's value,
-placed by the program. Nothing is allocated. A datagram in and one out are 9000 bytes each.
-The eight-question/sixteen-record decode table is placed inside `Discovery`, not returned
-by value on the network thread's stack. Core measures that table at 10,696 bytes on ARMv7;
-its codec size/frame evidence is in core's `docs/plan.md`. The stack remains 256 KiB
-(`config.net.stack_bytes`); this change does not lower its established budget. Interface
-lookup holds at most `config.net.interfaces_most` kernel address rows, refusing a full list.
+What is refused:
 
-## How it is checked
+| Asked | Answer |
+|---|---|
+| An attach with no auth fid, or one whose proof was not accepted | `not_paired` |
+| A response by code with none shown, a wrong code (a try is spent), or a code spent | `not_paired` |
+| A resume under a uid the deck holds no key for, or that does not check | `not_paired` |
+| A `uname` that is the deck's own uid | `not_paired` |
+| A `uname` that is no uid | `malformed` |
+| A second `Tauth` on one connection | `busy` |
+| An attach that names a library (`aname` not empty) | `no_such_library` |
+| A walk to a name `/` does not hold; a walk from `device` | `no_such_file`; `not_a_directory` |
+| An open for anything but reading; a create, write, remove or wstat | `read_only` |
 
-Pure, beside the code. Core owns the codec's independent-vector and malformed-input
-tests. `discovery.zig` checks startup announcements/questions, responses, candidate expiry,
-own-announcement rejection, complete goodbye, candidate invalidation and browse restart on
-rejoin. Synthetic packets check that foreign classes and authority records are ignored,
-additional records are accepted, unrelated oversized TXT does not hide a service, and a
-malformed final TXT cannot partially populate discovery. `identity.zig`: a record's address and serial give core's uid; a
-record saying what is missing, or not the form, gives none. `pairing.zig`: a code asked for
-is its digits for its minute with its tries; its minute out is `expired`; tries spent are
-said, and the last is `refused`; an accepted key is kept by uid and the code gone,
-`paired`; the same client's key replaced, a full table's oldest given up. `tree.zig`, over
-core's machine with a client of core's codec and pairing: a client pairs by the code shown
-and attaches, the key is kept and the code gone; `device` decodes as core's record of the
-deck; the root lists `device`; a name not held is refused, a write refused; with no code
-shown an attach without a pairing is refused.
+## Pairing
 
-System, `tests/system/deck/net_test.zig`, the thread started as the program starts it with
-a uid of the test's, on the loopback (brought up first where it is down, as on the
-emulator's test machine): a code asked through the ring is published; core's opening pairs
-with it typed; `paired` is published with the client's uid; `device` reads as the deck's
-record; a second connection resumes with the key alone; a key never given is refused. In
-the deck's 32-bit build on the emulator as well. And discovery: where there is no route to the mDNS group (the emulator's test machine), one is asked over the loopback with the loopback's address as its source, as `ip route add 224.0.0.0/4 dev lo src 127.0.0.1` does, and taken away after; the deck's announcement is heard on the group, its kind `deck`, its port 564 and its address the one multicast leaves from; a desktop's answer, written in the test, is published as a device with its uid, kind, name, port and address; a question for the service is answered. And a code asked and then ended through the ring is published `cancelled`, and core's opening with it typed then fails; the thread started three times in one binary binds 564 each time.
+A code is shown only because a person at the deck asked, never because of anything on
+the network.
 
-The system cases also check real kernel membership rejection and rejoin, bounded join/send
-retry with retained packet bytes, and an observed four-record TTL-zero goodbye at stop.
-The drive machine cases prove that a different authenticated server UID closes before any
-file walk, while discovery withdrawal or an endpoint claiming the same UID leaves the
-existing authenticated browse/LOAD connection intact.
+| When | The thread |
+|---|---|
+| It is asked `pair` | makes a code from 8 random bytes in place of any shown: six digits, standing for 60 s with 3 tries |
+| It is asked `cancel` | ends the code shown at once, `cancelled`; a client that answers it then is refused as with none shown |
+| A code is shown | looks every `net.tick_ms`: its minute out is `expired`, its tries spent `refused`, a try spent a new count |
+| A pairing is accepted | the key (64 bytes) is kept in `Pairs.keys`, replacing that client's own if it has one; `paired` with the client's uid; the peers are published again, now with the key |
 
-## NETWORK
+Keys are in the thread's memory only and are gone when the program ends.
 
-[D123–D125](../../../takeover/decisions.md#the-9p-browser-2026-11-25) are the
-requirements. MENU opens the existing settings panel; NETWORK is its fifth tab,
-following INFO so existing tab numbers keep their meaning. It shows Ethernet link
-status and the local address, PAIR, the outgoing 9P connection state, server name,
-server address and port, and FILES. The endpoint comes from discovery; it is read
-only on this screen. Disconnected endpoint fields say "--".
+## Discovery
 
-PAIR uses the same network request as SYSTEM's existing PAIR row. The displayed
-code and CANCEL keep their existing presentation; CANCEL goes to the network
-thread. Until the network thread publishes its initial view, including when it
-has no identity or startup fails, PAIR is inactive and says NOT SERVING. Both
-controls and drawing require a successfully read view; a publication pointer
-alone is not readiness. Touches
-go to a whole brake overlay first, then the pairing dialog, then the menu beneath.
+| Part | Behaviour |
+|---|---|
+| The socket | UDP on 0.0.0.0:5353, non-blocking, address and port shared, multicast TTL 255 |
+| The interface | looked at when the thread starts and every `net.address_every_ms`: the source address the kernel's route to the group gives, matched to exactly one IPv4 interface that is up and running. Its address, its index and its carrier-change count (`/sys/class/net/<name>/carrier_changes`) are what is joined; a change of any is a rejoin. No route, or the interface down: none. A full list of `net.interfaces_most` rows, or two rows with the address, is an error. With none or an error the group is left |
+| A join | the old group is left, the sending interface set and the membership added. Only a join the kernel accepted is remembered; a failed one is logged, counted and tried again at the next look |
+| A rejoin, or the interface lost | the peers kept are let go and published, the datagram pending is dropped, the timers start again. Keys and 9P connections are untouched |
+| What is announced | one datagram of four records: PTR `_zlktr._tcp.local` to the instance `DECK-<uid>._zlktr._tcp.local` (TTL 4,500 s); SRV to port 564 at the host `deck-<uid>.local` (120 s); TXT `uid=<16 hex digits>`, `kind=deck`, `name=DECK` (4,500 s); A, the host's address (120 s). The last three carry the cache-flush bit. Sent twice, a second apart, at each join |
+| What is asked | a PTR question for the service: at each join, a second later, then every `net.browse_every_s` |
+| A question heard | for the service (PTR), the instance (SRV, TXT) or the host (A), or ANY of one: answered at once with the announcement, to the group |
+| An answer heard | decoded by core into storage in `Discovery`; a malformed datagram gives nothing. Records of class IN in the answer and additional sections are used |
+| What makes a peer known | one datagram holding a PTR for the service, and for the instance it names an SRV, a TXT with a `uid`, and an A record for the SRV's target. The peer is its uid, kind (`desktop`, `deck`, else `other`), name (cut to 32 bytes), address, port, and an expiry of the lesser of the PTR's and the SRV's TTL. The deck's own uid is ignored |
+| A goodbye | the PTR with TTL 0, with the instance's SRV and TXT in the same datagram: the peer is let go at once |
+| The table | `net.peers` entries. A uid heard again replaces its entry; full, the entry that runs out soonest gives way. Entries past their expiry are let go each turn |
+| A send that fails | the datagram is kept and tried again after `net.address_every_ms` |
+| The stop | one goodbye, the four records with TTL 0, in one non-blocking send; a failure is logged and not waited on |
 
-FILES opens the [file navigator](files.md#the-file-navigator). The disk thread
-continues its existing rule of connecting to the first discovered desktop for
-which it holds a key. This screen does not choose among multiple paired desktops
-or add a manual endpoint editor.
+## The deck as a client
 
-## Gaps
+The deck never pairs outward: it holds no code to type. It reaches only a desktop that
+has paired to it, with the key that pairing left in `Pairs`.
 
-| Gap |
-|---|
-| The emulator's machine has no identity record, so the program serves nothing there; the system test starts the thread with its own uid |
-| A connection held by a client that never sends holds its place until the client goes: no deadline |
-| The pairing's arithmetic on the unit's processor: about 10 ms, once a session (core's M3, read 2026-11-24 over Wi-Fi: the files plan's V7); on the emulator the whole system test takes a few seconds |
-| Nothing is sealed: unsealed sessions are allowed for now (Colin, 2026-11-23) |
-| The deck does not probe or defend its names before it announces them (RFC 6762, 8.1): they hold its uid |
-| Per-record expiry, split-packet assembly, cache-flush/grace, complete responder scheduling and receive interface/source/truncation validation remain the shared multicast work plan's MC2–MC5. This slice keeps the complete four-record packet requirement |
-| Deck to deck on the emulator's wire (two machines on `--wire`) is not run: the runner starts one machine; the system test is on one machine's loopback |
+| When | The disk thread |
+|---|---|
+| It has no peer, and the list of peers holds a device of kind `desktop` with a key | connects a TCP socket to the first such, on its own ring, and publishes the connection `reaching` |
+| The connect fails | closes the socket, publishes `none`, and tries again after `net.reconnect_ms` |
+| The socket is connected | begins core's opening with the key as its proof (`Proof.session`), asking `net.msize`, attaching to the device's tree (the empty `aname`) |
+| The session is opened | compares the uid the far end proved with the uid of the peer it chose. Another uid: the session is closed before any file is walked. The same: the connection is `present`, and the navigator and the loader may read |
+| The session ends | every op on it fails `gone`, the connection is `none`; once nothing is in flight the socket is closed and a new connect waits `net.reconnect_ms` |
+| A peer is withdrawn or announced at another address | nothing: a session that is open stays. The list is read only when there is no peer |
+| The program stops | the session is ended and its socket closed with the drives |
+
+What is read. The session is a volume beside the sticks' (`disk/io.zig`, `peer`): files
+are opened, read and closed, never written.
+
+| Reader | Reads |
+|---|---|
+| The file navigator (`disk/browser.zig`) | directories from `lib` down, never above it. One directory is read to its end, `load.listing_bytes` a message; a sorted page of `browser.entries` rows is kept, and NEXT and PREVIOUS read the directory again from the page's last or first name. A row is named by the page's generation, so a stale row names nothing |
+| LOAD with a row chosen | that file, by its full path under `lib`. A failure never falls through to another file |
+| LOAD with no navigator open | a stick first (USB 1, then USB 2). With none present: the first directory of the peer's `lib/` by name, then the first file of `lib/<library>/audio/` after the one last tried, from one read of `load.listing_bytes` |
+
+An op has a deadline (`load.read_within_ms` for the navigator's). Past it the request is
+flushed, the op fails `late` and the session goes on; a flush unanswered for
+`load.read_within_ms` more ends the session.
+
+## What the controls ask
+
+The controls thread is the only sender of requests to either thread
+(`src/deck/control/step.zig`; the link fields are in `src/deck/links/control_map.zig`).
+What the screen draws of the navigator is [files](files.md)'s; NETWORK's rows (the link,
+the address, PAIR, the outgoing connection's state, name, address and port, FILES) are
+the scene's (`src/deck/scene/menu.zig`, `targets.zig`).
+
+| Control | Asks |
+|---|---|
+| The PAIR row of MENU's SYSTEM and NETWORK tabs (touch) | `pair` of the network thread, once it has published a `Pairing` |
+| CANCEL on the code's box (touch) | `cancel` of the network thread |
+| BROWSE, or NETWORK's FILES row | nothing: opens or closes the navigator over the page the disk thread last published |
+| The rotary selector turned; a row touched | nothing: moves the selection within the page |
+| The rotary selector pushed; OPEN | `browse.enter` with the selected row, when it is a directory |
+| UP, PREV, NEXT, REFRESH (touch) | `browse.up`, `.previous`, `.next`, `.refresh` of the disk thread; one at a time, the next taken when a new page is published |
+| LOAD 1, LOAD 2 | `load` for that deck, with the selected row as its choice when the navigator is open and the row is a file |
+
+## What crosses threads
+
+`Net.Shared`, placed once by the program:
+
+| Field | Is | Written by, read by |
+|---|---|---|
+| `pairing` | `rt.Published(Pairing)`: `code` (six digits, while shown), `until_ns`, `tries`, `ended` (`paired`, `expired`, `refused`, `cancelled`) with `ended_ns`, `paired` (the last client's uid) and `paired_name` (from its announcement, once heard) | the network thread, when it changes; the controls and draw threads |
+| `peers` | `rt.PublishedList(Peer, net.peers)`: each device kept, with the session key held for its uid when one is | the network thread, when it changes; the disk thread |
+| `peer_wake` | the disk thread's wake counter | signalled by the network thread after `peers` changes |
+| `requests`, `wake` | the ring of `Request` and the counter the thread wakes on | the controls thread pushes, then signals |
+| `discovery` | `rt.Published(DiscoveryStatus)`: `no_interface`, `ready`, `interface_failed`, `join_failed`, `send_failed`; failure counts; the last error | the network thread, every turn; nobody reads it |
+
+`Disk.Shared`: `peer` is an `rt.Published(Connection)` (`none`, `reaching`, `present`; the
+far end's uid, name, address and port; no key), and `browser` the navigator's page; the
+draw and controls threads read them.
+
+## What is protected on the wire
+
+| Traffic | Protection |
+|---|---|
+| The pairing exchange | authenticated: both ends prove they know the code, and a guess spends one of 3 tries in 60 s |
+| A resume | authenticated both ways by the session key. The client also refuses a far end that proves another uid than the one it chose |
+| Every 9P message after the attach | none. It crosses in the clear and unauthenticated: anyone on the path can read it, change it, or take the connection over |
+| mDNS | none. An announcement is believed for the address and port it gives; it cannot stand in for a paired peer, since the resume fails without the key |
+
+## Tests
+
+| Kind | File | Checks |
+|---|---|---|
+| Pure | `src/deck/net/identity.zig` | a record's address and serial give core's uid; a record that says what is missing, or is not the form, gives none |
+| Pure | `src/deck/net/pairing.zig` | a code's digits, minute and tries; `expired`, `refused`, `cancelled`; a key kept by uid, replaced by the same client, a full table giving one up |
+| Pure | `src/deck/net/tree.zig` | over core's machine with a client of core's codec: pairing by the code and attaching; `device` as core's record; the root's listing; a name not held, a write and an unpaired attach refused |
+| Pure | `src/deck/net/discovery.zig` | the announcements and questions at a join; a question answered; a peer kept until its records run out; the deck's own announcement ignored; a goodbye; the peers let go at a rejoin; foreign classes and authority records ignored, additional records used; an oversized or malformed TXT |
+| Pure | `src/deck/files/peer.zig` | a session opened over a socket giving a few bytes at a time, a file read whole; a refusal, a wrong code, the socket's end; a late request flushed, a second late ending the session |
+| Pure | `src/deck/disk/browser.zig` | a directory read to its end and sorted; paging both ways; a stale result closed; a malformed page; an overlong path |
+| System | `tests/system/deck/net_test.zig` | the thread started as the program starts it, on the loopback: the first code asked and cancelled; a failed start leaving PAIR inactive; core's opening pairing by the code, reading `device`, resuming with the key, a key never given refused; the announcement heard on the group, a question answered, a desktop's answer published; a membership refused, left and rejoined; a failed join and a failed send retried without spinning |
+| System | `tests/system/deck/peer_test.zig` | a peer's file through `Files` on a ring; refusals; the far end going; a late read flushed; a flush unanswered ending the session |
+| Machine (`drive`) | `tests/machine/drive/peer_test.zig` | the disk thread with core's server machine in the test: a desktop with a key reached, the navigator's chosen file loaded, stale and unsupported choices loading nothing; a far end proving another uid closed before browsing; a peer publication waking an idle disk thread; a failed first connect retried |
+
+The system tests run in the container (`zig build test`) and in the 32-bit build on the
+emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
+
+## Open
+
+| | |
+|---|---|
+| No seal | Nothing after the attach is encrypted or authenticated. Core's sealed record is not built; only its key derivation waits on a keying decision, and the record layer can be built before it |
+| The connect and the opening have no deadline | A connect ends only when the kernel gives up. A far end that accepts and then says nothing leaves the connection `reaching` for good: no other desktop is tried |
+| A flush can outlive its session | `Files.peerEnded` clears the session's tokens and leaves `flushing`; at its deadline the stale entry is asked late of whatever session is attached then, which ends an opening in progress |
+| Server places are taken before any proof and have no deadline | Two connections that send nothing hold both places: no desktop can pair or resume until they close |
+| mDNS's source is not checked | Neither the sender's address, the interface a datagram arrived on, nor its IP TTL is looked at: any host that can reach port 5353 can replace a paired peer's address and port or withdraw it. The next connect then goes to the address given |
+| The stop's bound is not a bound | `net.stop_within_ms` is compared only between completions; the wait itself has no timer, so work in flight that never completes holds the stop |
+| `Pairs.keep` gives up a place, not the oldest key | A full table is replaced in turn by position, and a client that pairs again keeps its place: the key given up can be the newest |
+| Every unit is named `DECK` | `net.name`; there is no way to set one |
+| Keys do not survive a restart | Of the deck program, or of the desktop: the code is typed again |
+| One peer | The first desktop in the list with a key; nothing chooses among several, and no endpoint is entered by hand |
+| No deck to deck | A deck is kept as a peer of kind `deck` and never connected to: nothing pairs outward |
+| The tree is `device` alone | `state`, `events`, `ctl` and `lib/` of core's tree are not served |
+| The emulator's machine has no identity | Its record says `missing`, so the program serves nothing there; the tests start the thread with a uid of their own |
+| No test runs both threads | The network thread and the disk thread are never started together, and nothing meets the real desktop server; one machine case calls `Net.discover` on a thread that is not started |
+| `Net.Shared.discovery` has no reader | It is published every turn; `Net.discover` is public only for tests |
+| The network thread is not watched | One that ends by itself is logged and not started again; the last `Pairing` stays published, so PAIR still looks live and its requests go nowhere |
+| `multicast.current` reads a result it has not checked | `multicast.zig:61` takes `read.whole` of the carrier-change file whatever the read gave: a file that cannot be read panics the program, whose builds keep the safety checks |
+| The mDNS profile is partial | One whole datagram of four records is needed: no assembly across datagrams, no per-record expiry (TXT's and A's TTLs are unused), no cache-flush or goodbye grace, no known-answer or duplicate suppression, no truncation handling. The deck's names are not probed or defended |
+| A Tauth costs the server a scalar multiplication | Before any proof, on the network thread: about 10 ms on the unit |
+| Plain LOAD sees one message of a directory | The first `load.listing_bytes` of `lib/` and of `audio/` |
+| Not shown on the unit | A load replaced while in flight, a cached track playing through a lost link, and the reconnect after one |

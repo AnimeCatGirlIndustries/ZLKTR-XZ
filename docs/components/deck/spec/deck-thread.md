@@ -1,136 +1,126 @@
 # deck: a deck's thread
 
-## Purpose
+The one thread that makes a deck's sound: `deck-1` and `deck-2`. It holds the deck's
+state, its jog's tracker, its phase and its device, and no other thread touches them. It
+decides nothing: it calls [a deck's state](deck.md), [its block](engine.md),
+[its device](audio.md) and the phase below, all tested without it. It allocates nothing,
+takes no lock and has one wait.
 
-The one thread that makes a deck's sound. This file specifies what is built, under
-`src/deck/threads/`: the thread's turn (`deck.zig`) and what it is at with its device
-(`deck_phase.zig`); and its place in the program's start and stop (`app/lifecycle.zig`),
-[below](#in-the-program). Its machine tests also start it alone, as the program does.
-
-What it joins is specified elsewhere: [a deck's state](deck.md), [its block](engine.md),
-[its device](audio.md), [the arena](arena.md).
+| File | Holds |
+|---|---|
+| `src/deck/threads/deck.zig` | `Shared`, `Of(A)`: the thread's start and its turn; `Jog`: its jog's node read |
+| `src/deck/threads/deck_phase.zig` | the phase: `State`, `waits`, `turn`, `after`. Pure |
+| `src/deck/engine/report.zig` | `Report`, `Counts`, `Episode`, `Watch`, `Trace`: what a deck says and counts. Pure |
+| `src/deck/app/lifecycle.zig` | the program's start, beat and stop; the log lines of the counts and episodes |
+| `src/deck/app/trace.zig` | the decks' traces kept and written by the main thread |
+| `src/measure/turn.zig` | the turn's cost read on the unit |
 
 ## Interfaces
 
 | | Is |
 |---|---|
-| `deck.Shared` | what every other thread reaches of a deck, placed once and never moved: its command ring (one producer), its published report, its published counts, and the controls' published surface it reads |
-| `deck.Of(A)` | a deck's thread over an arena of type `A`: `init(which, shared, arena)`, `start()`, `stop()` |
+| `deck.Of(A)` | a deck's thread over an arena of type `A`: `init(which, shared, arena)`, `start()`, `stop()` (asks, and waits for it) |
 | `deck.name(which)` | `deck-1`, `deck-2`: the thread's name in the kernel |
-| `deck_phase.State`, `turn`, `after`, `waits` | the phase, [below](#the-phase) |
+| Its place | the audio core (`board.cores.audio`, 3), SCHED_FIFO `board.fifo.deck_thread` (80), a stack of `config.audio.stack_bytes` (256 KiB) with every page written before the thread takes its class (`app/Thread.zig`) |
+| Its start | the device opened and prepared, the ring made, the jog's node tried, then it says it is in place. A device or a ring it cannot have is logged and ends it as failed |
+| `deck.Shared` | what every other thread reaches of a deck, placed once and never moved: the six below |
+| `Shared.commands` | a ring of `config.deck.command_ring` (64) `engine.Command`s (`load`, `unload`, `tempo_reset`), pushed by the controls thread |
+| `Shared.surface` | the controls' levels, published by the controls thread: SHIFT, the brake, start and lift times, the slider |
+| `Shared.report` | `engine.Report`, 72 bytes, published every turn; read by the controls, draw, disk and main threads. Its fields: [deck.md](deck.md#what-a-deck-says) |
+| `Shared.counts` | `engine.report.Counts`, published; read by the main thread |
+| `Shared.episodes`, `Shared.trace` | rings of 16 `Episode`s and 2,048 `Trace` lines, popped by the main thread |
 
-It runs on the audio core at the deck threads' priority (`board.cores.audio`,
-`board.fifo.deck_thread`), in the frame every thread is started in (`app/Thread.zig`). It
-is in place when its device is prepared and its ring made.
-
-## Behaviour
-
-### A turn
+## A turn
 
 | | Step | Bound | Calls the kernel |
 |---|---|---|---|
-| 1 | The one wait, in the thread's ring: the device ready for a block; or, with the stream suspended, `config.audio.retry_ms` | [below](#the-waits-bound) | one |
-| 2 | The clock; whether a stop is asked; the turn the phase names | | one clock read |
-| 3 | What the deck learns, each applied (`engine.deck.next`), its cut and what its platter did counted: its own jog's records read, never waiting, each into its tracker (`jog/tracker.zig`) and its edges applied; the controls' surface read once, applied when it changed; commands taken from the ring | `config.deck.jog.records_a_turn`, 16, then one surface, then `config.deck.commands_a_turn`, 16; the rest wait a block | one read a record, and while the jog's node is not open, one open a `config.deck.jog.reopen_ms` |
-| 4 | The deck's block made (`engine.deck.render`), its step from the platter's state and the tracker at the turn's wake less `config.deck.jog.look_back_ms`, and turned into the device's words at the phase's level (`words.make`), clips counted | the block's own | |
-| 5 | The write. After an underrun: one prepare, and the same block written once more | one write, or two and a prepare | one to three |
-| 6 | The device's status: its stream, its last period's end | | one |
-| 7 | The report published; the counts, when one has moved | one copy of 72 bytes | |
-| 8 | The clock: the turn's cost counted when over `config.audio.turn_budget_us`, and the longest kept | | one clock read |
+| 1 | The one wait, in the thread's ring: the device ready for a block; or, with the stream suspended, `config.audio.retry_ms` (20) | [the phase](#the-phase) | one |
+| 2 | The clock; whether a stop is asked; the turn the phase names (`deck_phase.turn`) | | one clock read |
+| 3 | What the deck learns, each applied by `engine.deck.next`, its cut and what its platter did counted: its jog's records; the controls' surface, read once and applied when it has changed; commands popped from the ring. Then the platter's episode, when what was learnt ended one | `config.deck.jog.records_a_turn` (16) records, one surface, `config.deck.commands_a_turn` (16) commands; the rest wait a block | one read a record and one that finds none |
+| 4 | By the phase: the deck's block made (`engine.deck.render`, the platter read `config.deck.jog.look_back_ms` (2) before the turn's wake, or at a reply that showed it stopped) and made the device's words at the phase's level (`words.make`), clips counted; or a block of silence; or nothing | the block's own | |
+| 5 | The write, or the prepare. After an underrun: one prepare, and the same block written once more | one write, or two and a prepare | one to three |
+| 6 | The device's status: its stream and last period's end; the phase after what the device said (`deck_phase.after`) | | one |
+| 7 | The report published | one copy of 72 bytes | |
+| 8 | The clock: the turn's time added to the counts, counted when over `config.audio.turn_budget_us` (1,000), the longest kept; the counts published when they differ from the last published | | one clock read |
 
-The jog's node is the deck's own (D44, D55): opened for reading at the thread's start, the
-node's one reader, while the controls thread writes the jog's display to it write-only. When
-it is not there, or goes, it is tried again every `config.deck.jog.reopen_ms`, and meanwhile
-the platter is as a link not answering: the deck plays on under its motor. Its replies read,
-its gaps, its losses and its opens are counted.
-
-An empty deck and a stopped one make their block of silence by the same turn. The deck
-moves only by a block the device took: a block refused (no room, a stream suspended) is
-made again from the same place.
-
-### The phase
-
-One union, `deck_phase.State`, whose tag is the report's `phase`; `turn(state, stop asked)`
-names what a turn does and `after(state, what the device said, an edge seen)` gives the
-next. Both pure.
-
-| Phase | The turn | Leaves by |
-|---|---|---|
-| `running` | the deck's block, at a level of 1 | the device says the stream is suspended: `suspended`. A stop asked: `fading`. What it cannot go on from: `failed` |
-| `suspended` | after the wait, the device prepared; nothing written, the deck held | prepared: `trying`. A stop asked: `done` |
-| `trying` | silence written, the deck held | a period of the new stream has ended: `running`. Suspended again: `suspended`. A stop asked: `done` |
-| `fading` | the deck's block at a level that falls in a straight line over `config.audio.fade_blocks` blocks, then `config.audio.periods` blocks of silence | the last written: `done`. Suspended: `done` |
-| `done`, `failed` | the thread returns: as asked, or as failed | |
-
-A stream is suspended by the card's driver when no period ended for eight of them: a link
-whose clock is away, and, on the emulator's machine, a machine that stood still as long
-with the clock running. The thread cannot tell them apart and need not: it prepares after
-`config.audio.retry_ms`, 20 ms, and plays on when a period ends; while a clock is truly
-away it is suspended again and again, about every forty milliseconds, the deck's place
-held throughout.
-
-The blocks of silence after a fade are there because of
-[what lies beside a stream's edge](audio.md#what-lies-beside-a-streams-edge): what the card
-plays once the stream is written no more is its buffer, which is then silence.
-
-### The wait's bound
-
-| Phase | Waits on | Woken within |
-|---|---|---|
-| `running`, `trying`, `fading` | the device, in the ring | a period, 2.9 ms; or, the link's clock gone, the driver's 8 to 12 periods. No timer of the thread's own |
-| `suspended` | a timer in the ring | `config.audio.retry_ms` |
-
-So a stop is taken within the driver's 35 ms in any phase. A driver that neither wakes the
-thread nor suspends the stream is the kernel's fault, and the program's beat is to be tied
-to the decks' reports so that it is the watchdog's (the plan, the start and stop).
-
-### What it counts
-
-`engine.report.Counts`, published when one has moved: each cut by its kind, blocks moved
-onto a whole frame, held steps, blocks and frames not resident, clipped samples,
-underruns, suspensions, blocks with no room, turns over budget, the longest turn, and the
-turns made with their time all told (a mean). The counts move every turn; the program's line
-for a deck, with every count by name, is said at the beat when a cut, a count of trouble or
-the longest turn has moved: so a cut is in the log to the second it was made in (Colin,
-2026-11-23: cuts stay exact, "count them and log where they happen").
-
-### In the program
-
-`lifecycle.run` starts both decks' threads after the disk thread and before the controls
-thread, each waited for until its device is prepared, and before any thread exists it
-locks the memory the process has: its code, its data and what the threads share, a deck's
-`Shared` among them. The arena is mapped after the lock and is not locked: its pages are
-had as the disk thread fills them, and a deck reads only what was filled. A thread with a
-deadline has every page of its stack written by the frame before it is put in its class
-(`app/Thread.zig`); the kernel is built without swap (`CONFIG_SWAP` unset), so an
-anonymous page once present stays: a thread's stack is never paged out, locked or not.
-
-The disk thread is told where each deck publishes its report, and reads its playhead
-there. The controls thread is handed each deck's ring and report.
-
-The program beats to the supervisor while both decks go on: at each beat each deck's
-report must have moved since the last, or there is no beat, and a deck's thread that has
-ended by itself ends the program with status 4 (audio). What a deck has counted is said
-in the log by the program's own thread, when a count moves.
-
-The stop: both decks asked to stop, so that they fade together; the controls thread,
-which waits for both to say `done` and takes the outputs down; the decks waited for; the
-disk thread last.
-
-## Limits and budgets
-
-| Rule | How it is met |
+| Rule | |
 |---|---|
-| A constant bound | every step of a turn is a count: the table above |
-| No allocation | none: its memory is its stack and what was placed for it before it started |
-| One wait | the ring's; the device never waits, and nothing is locked |
-| No log in a turn | what it has to say is its report and counts; it logs when it cannot start and when it ends as failed |
-| Nothing shared but `Shared` | the deck's state, the phase and the device are the thread's alone |
+| The deck moves only by a block the device took | then the deck is the block's, the block is counted and traced, and its step and starved stems go into the report |
+| A block refused (no room, a stream suspended) | is made again next turn from the same place; what step 3 learnt stays applied, and the report's step is 0 |
+| An empty deck, a stopped one | make their block of silence by the same turn |
+| A jog's reply | traced, fed to the tracker (`jog/tracker.zig`), counted, a gap in its number counted; its edges go to `engine.deck.next`. A frame of another length is passed over |
+| The jog's link not answering, or its node gone | counted in `jog_lost`; the tracker's speed 0 and its touch let go, applied to the deck, which plays on under its motor |
+| The jog's node | the deck's own (`jog_l`, `jog_r`), opened read-only and never waiting, the thread its one reader. Gone, or not there at the start, it is tried again every `config.deck.jog.reopen_ms` (1,000), each open counted |
 
-What a turn costs on the unit, read by the measuring program (`measure 20000`, src/measure/
-turn.zig) on 2026-11-23: both decks' threads on the card at two periods of 128 frames, the
-deck program held, a tone played, 20,000 turns a reading (58 s), image
-zlktr-utility-7bc21632125d, by xzii-services:
+## The phase
+
+One union, `deck_phase.State`, whose tag is the report's `phase`. `waits(state)` names
+the wait, `turn(state, stop asked)` what a turn does, `after(state, what the device said,
+an edge seen)` the next state.
+
+| Phase | Waits on | The turn | Leaves by |
+|---|---|---|---|
+| `running` | the device, polled in the ring: a period (2.9 ms), or, the link's clock gone, the driver's 8 to 12 periods (23 to 35 ms) | the deck's block, at a level of 1 | the stream suspended: `suspended`. A stop asked: `fading`. An underrun that could not be prepared over, or any other error: `failed` |
+| `suspended` | a timer in the ring, `retry_ms` | the device prepared; nothing written, the deck held | prepared: `trying`. Still suspended: `suspended`. A stop asked: `done` |
+| `trying` | the device | silence written, the deck held | a period of the new stream has ended: `running`. Suspended again: `suspended`. A stop asked: `done` |
+| `fading` | the device | `config.audio.fade_blocks` (35) blocks of the deck at a level falling in a line from 1 to 0, then `config.audio.periods` (2) blocks of silence, which is what the card plays once it is written no more ([audio.md](audio.md#what-lies-beside-a-streams-edge)) | the last written: `done`. Suspended: `done` |
+| `done`, `failed` | nothing | the last report published; the thread returns as asked, or as failed | |
+
+A block the device had no room for leaves the phase as it was. A suspended stream is a
+link whose clock is away or, on the emulator, a machine that stood still: the thread does
+not tell them apart, and while a clock stays away the stream is prepared and suspended
+again and again, the deck's place held. A stop is taken within 35 ms in any phase, if
+the driver wakes the thread or suspends the stream.
+
+## What it says
+
+`engine.report.Counts`: each from the thread's start, wrapping. At its beat the main
+thread says one line a deck, `deck-N: cuts: ...`, when a count marked "brings the line"
+has changed since the line was last said.
+
+| Count | Counted | In the log line |
+|---|---|---|
+| `starts`, `stops`, `replaced`, `jumps` | a cut, by its kind: a start or a stop with no time to come or go in, a track taken from under a playing deck, a scrub's jump | said; brings the line |
+| `ended`, `moved` | a block `render` said ended the track; a block that put the position on a whole frame | said; brings the line |
+| `held` | a block whose step was held to the greatest | not said |
+| `starved`, `missing` | blocks with frames not resident; those frames | `starved` said, and brings the line; `missing` not said |
+| `clipped` | samples held to full scale in `words.make` | said; brings the line |
+| `underruns`, `suspensions`, `no_room` | what the device said to a write | said; brings the line |
+| `over_budget`, `turn_us_most` | turns over the budget; the longest turn | said; brings the line |
+| `turns`, `turn_us_total` | every turn, and its time | said as their mean |
+| `jog_replies`, `jog_gaps`, `jog_opens` | replies read, gaps in their numbers, opens of the node | not said; the screen's INFO shows replies a second, gaps and opens |
+| `jog_lost` | the jog's link not answering, or its node gone | not said |
+| `jog_past_newest` | blocks whose time on the platter fell past the newest reply while it moved | said |
+| `holds_by_motion`, `holds_unconfirmed`, `letgos_taken_back`, `given_up` | what the platter's state machine noted; frames of a held platter's place given up | said; brings the line |
+| `episodes_dropped`, `trace_dropped` | an episode, or a trace line, that found its ring full | `episodes_dropped` said, and brings the line; `trace_dropped` not said |
+
+| | |
+|---|---|
+| An episode | `report.Watch`, held by the thread, is shown the platter's state after step 3 and after each block the device took. When the platter leaves Held or Spin the `Episode` gathered is pushed to `Shared.episodes`; the main thread logs one line each at its beat, `deck-N: platter held 420 ms, begun by the switch to spin: ...` |
+| `Episode` | `left`, `to`: the state it was and went to. `by`: how a hold began, `touch` or `motion`. `ms`. `peak_speed`, `peak_step`, `left_at`: the platter's greatest speed, the greatest step heard and the platter's speed when it left, in thousandths of the record's speed. `at_greatest`, `past_newest`, `stilled`: blocks held at the greatest step, past the newest reply, silenced by the still threshold. `given_up`: frames |
+| The trace | the thread pushes a line to `Shared.trace` for every jog reply read and every block the device took. At its beat the main thread drains each ring into that deck's history, the last 8,192 lines (`app/trace.zig`) |
+| The trace asked for | when `/run/deck-trace.ask` is there at a beat, each history is written to `/run/deck-1.trace` and `/run/deck-2.trace`, the lines written are logged, and the ask is removed: its going says the traces are written |
+| `r NS COUNT PERIOD DOWN TOUCH PLAY` | a reply: its time; its count; its period in ticks of 1.92 us, 0 for none; three bits |
+| `b WAKE STATE PAST PLACE SPEED AT STEP CORRECTION` | a block: the turn's wake; the platter's state by name; whether its time fell past the newest reply; the tracker's place in counts in 2^-16; its speed; where the deck was after the block in 2^-32 of a frame; the step the block ended at; a held platter's correction. Speeds and steps in 2^-32 of the record's speed |
+
+## In the program
+
+`lifecycle.run`, on the main thread.
+
+| | |
+|---|---|
+| Before any thread | the memory the process has is locked: its code, its data and what the threads share, each deck's `Shared` among them. The arena is mapped after the lock and is not locked: a deck reads only pages the disk thread has filled |
+| The start's order | the disk thread, told where each deck publishes its report; the network thread; both decks' threads, started and then each waited for up to 5 s to be in place; the controls thread, handed each deck's ring, surface and report; the draw thread |
+| A deck's thread not started, not in place, or ended by itself | the program ends with status 4 (`Exit.audio`) |
+| The beat, every `config.heartbeat.period_ms` (1,000) | each deck's counts and episodes said, INFO's status gathered, the traces drained and written when asked. The beat is given to the supervisor only if each deck's report has been published since the last beat, or it is the first; else a warning is logged. The supervisor stops kicking the watchdog when the beat is 10 s old (`src/supervisor/plan.zig`, `heartbeat_limit_s`) |
+| The stop's order | both decks asked to stop, so that they fade together; the controls thread stopped, which waits up to `config.control.stop_within_ms` (500) for both to say `done` and takes the outputs down; the decks waited for; the draw thread; the network thread; the disk thread |
+
+## What a turn costs on the unit
+
+Read by `measure BLOCKS` (`src/measure/turn.zig`): both decks' threads on the card at two
+periods of 128 frames, the deck program stopped, a 1 kHz tone, 20,000 turns a reading.
+The turn measured took commands and made its block; it did not yet read the jog's node or
+the surface, run the platter's state machine, or push a trace.
 
 | The deck at | Mean turn, deck 1 / deck 2 | Longest turn | Over 1,000 us | Underruns, suspensions |
 |---|---|---|---|---|
@@ -139,47 +129,32 @@ zlktr-utility-7bc21632125d, by xzii-services:
 | -8% | 210 / 211 us | 297 / 264 us | 0 | 0 |
 | twice its speed (the tempo's limit) | 319 / 320 us | 396 / 451 us | 0 | 0 |
 
-So both decks' turns at the tempo's limit take about 640 us of a period's 2,902 us on their
-one core, 850 us at the worst seen, and the budget of 1,000 us a turn was never met. The
-wheel's faster steps (to 8) and stems are not in these readings. Started by the program
-itself on the unit, both decks writing silence, the means were 47 and 63 us. On the
-emulator a cost means nothing.
-
 ## How it is checked
 
-| Kind | Checks |
+| Kind | Where | Checks |
+|---|---|---|
+| Pure, in the `deck` binary | `threads/deck_phase.zig` | running; a suspension through its wait, its prepare and its silence to running; the fade's blocks each quieter, then the buffer's silence, then done; a stop asked of a deck not heard; a suspension under a fade; what ends the thread as failed |
+| | `engine/report.zig`, `app/trace.zig`, `threads/deck.zig` | the report's size and fields for an empty and a playing deck; the counts by kind; a watched hold and its spin, each said when it ends; a trace line as text; the history keeps the last lines; the threads' names |
+| Machine, `deck-machine`, the runner at the far end of the links | `tests/machine/deck/thread_test.zig`, on an arena of 432 pages filled by the test | an empty deck's thread writes its link silence and stopped is done; a 1 kHz tone loaded and played is heard at 1 kHz, at 1,080 Hz with the tempo 8% up and 920 Hz with it 8% down, each to within half a hertz; PLAY again is silence with the playhead where it was, and PLAY once more goes on; cuts counted by kind, nothing starved or clipped; a link whose clock is held is a deck that says suspended and holds its place, and plays on when the clock is back; both decks' threads at once, each on its own link |
+| | `tests/machine/deck/lifecycle_test.zig` | the program beats and stops with status 0; it locks its memory and not the arena; asked by `/run/deck-trace.ask`, it writes both traces, with blocks in them, and removes the ask |
+| Machine, `measure-machine` | `tests/machine/measure/root.zig` | the measuring program runs whole on the deck's build |
+
+A machine case waits for what the deck says of itself, never for a time, and judges a
+take over a run of blocks the deck's own counts say no stall fell in. Its track is longer
+than the case plays it for, since a track that runs out rings
+([sinc.md](sinc.md#the-ends-of-a-track)); one that runs out fails the case by name.
+
+## Open
+
+| | |
 |---|---|
-| Pure, in the `deck` binary | the phase: running, a block lost for want of room, a suspension through its wait, its prepare and its silence to running, the fade's blocks each beginning where the last ended and ending at nothing, then the buffer's silence, then done; a stop asked of a deck not heard; what ends the thread as failed |
-| Machine, `deck-machine`, the runner at the far end of the links, an arena of a few pages filled by the test | an empty deck's thread writes its link silence, says where its device is, and stopped is done; a track of a 1 kHz tone loaded and played is heard at 1 kHz at its level, at 1,080 Hz with the tempo 8% up and 920 Hz with it 8% down, each to within half a hertz; PLAY again is silence with the playhead where it was, and PLAY once more goes on from there; each cut counted by its kind and nothing starved or clipped; a link whose clock is held is a deck that says suspended and holds its place, and plays on when the clock is back; both decks' threads at once, one silent and one playing, each on its own link |
-
-A machine case waits for what the deck says of itself, never for a time, and judges a take
-over a run of blocks the deck's own counts say no stall fell in.
-
-What a take near a track's end holds. At a step of exactly one frame from a whole frame the
-block is the track's frames, and its last frame is followed by silence. At any other step
-the sinc engine filters across that cut, reading silence past the end, and the blocks
-around it ring: a 1 kHz tone at half of full scale cut off at +8% peaked 11% over its
-level in its last blocks (seen on the emulator, 2026-11-23). It is the kernel's answer to a
-cut with no band limit, not a fault, and a real track ends in silence. So a case's track
-is longer than the case plays it for (forty seconds), and a track that runs out fails the
-case by name rather than being judged as the tone.
-
-## Decisions
-
-| Decision | Because |
-|---|---|
-| The thread decides nothing | every decision is a pure function tested without a device: `engine.deck`, `deck_phase`, `words` |
-| The deck moves only by a block the device took | a suspended stream holds the deck's place with no rule of its own, and a block lost for want of room is not skipped |
-| One prepare and one more write after an underrun, in the turn | the stream is back a block later; more than that would be a loop in a turn |
-| A short wait before a suspended stream is prepared, not xzii's second | on the emulator a suspension is usually a stall that is already over; on the unit a clock that is away is found away again at the cost of a prepare and two blocks every forty milliseconds |
-| A stop is the thread's frame's word, read once a turn | the command ring has one producer, the thread that sends a deck its controls |
-| The arena's type is a parameter | the thread's tests fill an arena of a few pages; the program's decks read the deck's |
-
-## Gaps
-
-| Gap | |
-|---|---|
-| A hung deck is seen by the beat a period late at the most, and the watchdog does the rest; how long that is on the unit is the inventory's decision 15 | |
-| A turn's cost at the wheel's faster steps and with stems, on the unit | with the wheel; with stems |
-| Two periods held for ten minutes with the whole program running (the draw thread, the controls, a stick read) and both decks playing: the readings above held them for four minutes a deck with the program held | the plan's DM3, which waits for LOAD and PLAY in a root |
-| Not heard on the unit | |
+| A log line and an `open` inside a turn | when the jog's node goes, step 3 logs a warning; while it is not open, step 3 opens it every `reopen_ms` |
+| No bound on malformed records | `links/Reader.zig`'s `next` reads on past records that are malformed or of an unknown kind, with no count of its own and none against `records_a_turn` |
+| The counts are published every turn | `turns` moves every turn, so the counts always differ from the last published |
+| Counts never said | `held`, `missing`, `jog_lost` and `trace_dropped` are in no log line; `jog_past_newest` is said but does not bring the line; `Made.still` is in no count, only an episode's `stilled` |
+| A wake with no completion | the ring's wait can return with none (a signal after the request was taken); the thread takes it for a wake and makes its turn with the device not known ready |
+| Clips of a refused block | `clipped` is counted before the write, so a block refused and made again counts its clips twice |
+| The turn's cost | the readings above are of an earlier turn; today's, with the jog read and the trace, is not measured. Nor is a turn at the wheel's faster steps (to 8) or with stems |
+| `src/measure/turn.zig` at twice the tempo | the track holds the reading's turns at twice the speed and eight pages more, counted from when both decks play; a deck whose PLAY was pressed more than a third of a second before the other's runs off its track, and the reading is still reported, its mean taken over a stopped deck's turns too, with the track's end counted in its line |
+| Two periods with the whole program | not shown on the unit with the draw thread, the controls and a drive read running and both decks playing |
+| No musical time | `src/deck/timing/` holds only `report.zig`: there is no timing thread, no MIDI clock and no Link |
