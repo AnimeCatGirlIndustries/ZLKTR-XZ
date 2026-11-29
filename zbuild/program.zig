@@ -200,35 +200,3 @@ pub fn supervisorModule(b: *std.Build, os_module: *std.Build.Module, board_modul
 pub fn supervisor(b: *std.Build, module: *std.Build.Module) *std.Build.Step.Compile {
     return b.addExecutable(.{ .name = "supervisor", .root_module = module });
 }
-
-/// A system tool: one root file and no library of ours. On the deck it is small, stripped
-/// and single-threaded, and lives in the root image's `/sbin`.
-pub const Tool = struct {
-    /// The installed program's name, which the root image's script installs by.
-    name: []const u8,
-    /// Its root source file.
-    source: []const u8,
-};
-
-pub const tools = [_]Tool{
-    // the recovery image's two tools
-    .{ .name = "recovery-reboot", .source = "src/recovery/reboot.zig" },
-    .{ .name = "mtd-block-write", .source = "src/recovery/mtd.zig" },
-};
-
-/// How a recovery tool is built for the deck: smallest, symbols stripped, one thread.
-pub const tool_deck_optimize: std.builtin.OptimizeMode = .ReleaseSmall;
-
-pub fn tool(b: *std.Build, t: Tool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, for_deck: bool) *std.Build.Step.Compile {
-    return b.addExecutable(.{ .name = t.name, .root_module = toolModule(b, t.source, target, optimize, for_deck) });
-}
-
-fn toolModule(b: *std.Build, source: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, for_deck: bool) *std.Build.Module {
-    return b.createModule(.{
-        .root_source_file = b.path(source),
-        .target = target,
-        .optimize = optimize,
-        .strip = if (for_deck) true else null,
-        .single_threaded = if (for_deck) true else null,
-    });
-}

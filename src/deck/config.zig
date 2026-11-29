@@ -141,11 +141,6 @@ pub const touch = struct {
     /// with the plates already apart, not a press (links/touch.zig says how that is known,
     /// and that the unit has not shown it).
     pub const pressure_max: u16 = 3300;
-
-    /// A choice: the points of a touch averaged into one. A finger held still spreads over
-    /// tens of pixels and the driver neither filters nor averages. A first value, to
-    /// measure (xzii deck/config.zig:215-217, `ui.touch_smoothing`).
-    pub const smoothing = 4;
 };
 
 /// A deck's audio: what one deck plays at once.

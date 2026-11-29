@@ -1,9 +1,7 @@
 //! The touch controller's reports, as the kernel's tsc2007 driver gives them through its
 //! input device: one event at a time, a report ending at each SYN_REPORT. The input layer
 //! leaves out a value equal to the last one sent for its code, so the last X, Y and pressure
-//! are kept here. A report is put on the panel's pixels by the measured line, and the
-//! points of a touch are averaged over a few reports, since a finger held still spreads
-//! over tens of pixels.
+//! are kept here. A report is put on the panel's pixels by the measured line.
 //!
 //! Pure: no I/O, no allocation. The numbers are the deck's (../config.zig).
 const std = @import("std");
@@ -98,32 +96,6 @@ pub fn calibrate(x: u16, y: u16) Point {
     };
 }
 
-/// The mean of a touch's last `config.touch.smoothing` points; starts afresh at each touch.
-pub const Smoother = struct {
-    points: [config.touch.smoothing]Point = undefined,
-    len: usize = 0,
-    next: usize = 0,
-
-    pub fn add(self: *Smoother, p: Point) Point {
-        self.points[self.next] = p;
-        self.next = (self.next + 1) % self.points.len;
-        self.len = @min(self.len + 1, self.points.len);
-        var sx: i64 = 0;
-        var sy: i64 = 0;
-        for (self.points[0..self.len]) |q| {
-            sx += q.x;
-            sy += q.y;
-        }
-        const n: i64 = @intCast(self.len);
-        return .{ .x = @intCast(@divTrunc(sx, n)), .y = @intCast(@divTrunc(sy, n)) };
-    }
-
-    pub fn reset(self: *Smoother) void {
-        self.len = 0;
-        self.next = 0;
-    }
-};
-
 const testing = std.testing;
 
 fn ev(t: u16, c: u16, v: i32) Event {
@@ -203,16 +175,6 @@ test "the line's two axes: raw X high at the left and falling to the right, raw 
 test "a reading past the panel's edge is held to the edge" {
     try testing.expectEqual(Point{ .x = 799, .y = 0 }, calibrate(0, 0));
     try testing.expectEqual(Point{ .x = 0, .y = 479 }, calibrate(4095, 4095));
-}
-
-test "the smoother averages a touch's last points and starts afresh" {
-    var s: Smoother = .{};
-    try testing.expectEqual(Point{ .x = 100, .y = 200 }, s.add(.{ .x = 100, .y = 200 }));
-    try testing.expectEqual(Point{ .x = 110, .y = 210 }, s.add(.{ .x = 120, .y = 220 }));
-    for (0..config.touch.smoothing) |_| _ = s.add(.{ .x = 400, .y = 300 });
-    try testing.expectEqual(Point{ .x = 400, .y = 300 }, s.add(.{ .x = 400, .y = 300 }));
-    s.reset();
-    try testing.expectEqual(Point{ .x = 10, .y = 20 }, s.add(.{ .x = 10, .y = 20 }));
 }
 
 test "an input event is the kernel's size on the host and on the deck" {

@@ -1,27 +1,29 @@
 //! The deck program: one process that owns the display, the control surface's links and the
-//! audio engine. This file is the map: one line a subsystem, nothing else. Subsystems move in
-//! from xzii one reviewed piece at a time.
+//! audio engine. This file is the map: one line a directory, nothing else.
 //!
 //!   core        zlktr-core, the data and state every zlktr program shares
 //!   config      the deck program's own numbers
-//!   Thread      the frame every real-time thread is started in
+//!   Thread      the frame every thread is started in
 //!   lifecycle   the program from its start to its end: the beat, and the stop when told
+//!   info        what the INFO tab shows: the versions and the machine's status
 //!   trace       the decks' traces, kept by the main thread and written into /run when asked
-//!   timing     musical time: the clocks there are, and what follows them
+//!   timing      a deck's device clock, as its thread reports it
 //!   links       the links to the control surface's microcontrollers, and what comes in over them
 //!   jog         the jog wheel, read on the deck's own thread: its reply, and the tracker of the platter
 //!   dsp         signal processing with no deck in it: windows, and the windowed-sinc kernel
 //!   sinc        the windowed-sinc engine: a track's frames resampled to a block at the deck's speed
 //!   arena       the deck's cache of audio: a pool of pages the disk thread fills and the decks read
-//!   control     what a control means: a slider's reading as a tempo
-//!   files       files on a drive or another device: what is asked of one, and the ring that asks, never waiting
-//!   engine      what a deck plays: the block made from a set's stems in the arena, through the sinc engine
-//!   scene       the screen as data: a list of draw commands made from what the decks report
-//!   display     what draws on a target's panel; the XDJ-XZ's so far is its card and the panel's mode
-//!   disk        drives and what is loaded from them: a drive's life in a socket, the helper thread that mounts one
-//!   net         the deck on the network: its own 9P server, pairing, its uid
-//!   threads     the program's threads' bodies; so far the disk thread
-//!   audio       the deck's audio out: the kernel's PCM interface as data, and a block as the device's words
+//!   control     what the controls mean: the controls thread's state and its one step
+//!   files       files on a drive or a peer: what is asked of one, and the ring that asks, never waiting
+//!   engine      a deck's state, the platter's state machine, and the block made from them
+//!   codec       the file formats: WAV, AIFF, FLAC, MP3, and the picture in a file
+//!   waveform    a track's overview and detail, made as it loads
+//!   scene       the screen as data: a list of draw commands made from what the threads publish
+//!   display     what draws on the panel: the card, the GPU's command stream, the painter
+//!   disk        drives and what is loaded from them: the loader, the mounter, the settings kept
+//!   net         the deck on the network: its 9P server, discovery, pairing
+//!   threads     the threads' bodies: deck, controls, draw, disk, net
+//!   audio       the deck's audio out: the kernel's PCM interface, and a block as the device's words
 pub const core = @import("zlktr_core");
 pub const config = @import("config.zig");
 pub const Thread = @import("app/Thread.zig");

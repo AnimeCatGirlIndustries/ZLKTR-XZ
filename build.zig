@@ -1,5 +1,5 @@
-//! Every program for the XDJ-XZ: the deck program, the supervisor and the recovery tools,
-//! each under src/<program>/. Targets and steps only; how each program is put together is
+//! Every program for the XDJ-XZ: the deck program and the supervisor, each under
+//! src/<program>/. Targets and steps only; how each program is put together is
 //! zbuild/program.zig, the machines are zbuild/target.zig, zlktr-core is found by
 //! zbuild/core.zig, and the tests are the catalog in zbuild/tests.zig.
 //!
@@ -10,7 +10,7 @@
 //!   zig build fmt             zig fmt --check over the sources
 //!   zig build run -- ARGS     the deck program on this machine (Linux)
 //!   zig build deck            the deck program's two builds, installed
-//!   zig build tools           the supervisor and the recovery tools, installed
+//!   zig build tools           the supervisor, installed
 //!   zig build probes          the probes, built for the deck, installed: run by hand on the
 //!                             unit, never put in a root image
 //!   zig build measure         the measuring program, for the deck, installed: run by hand
@@ -126,8 +126,8 @@ pub fn build(b: *std.Build) void {
         .dest_dir = .{ .override = .{ .custom = "measure" } },
     }).step);
 
-    // ---- the supervisor and the recovery tools
-    const install_tools = b.step("tools", "Install the supervisor and the recovery tools");
+    // ---- the supervisor
+    const install_tools = b.step("tools", "Install the supervisor");
     const host_supervisor = program.supervisorModule(b, host_os, host_board, false);
     const deck_supervisor = program.supervisorModule(b, deck_os, deck_board, false);
     const deck_supervisor_installed = program.supervisor(b, program.supervisorModule(b, deck_os, deck_board, true));
@@ -135,14 +135,6 @@ pub fn build(b: *std.Build) void {
     install_tools.dependOn(&b.addInstallArtifact(deck_supervisor_installed, .{
         .dest_dir = .{ .override = .{ .custom = "sbin" } },
     }).step);
-    for (program.tools) |t| {
-        const on_deck = program.tool(b, t, deck, program.tool_deck_optimize, true);
-        check.dependOn(&program.tool(b, t, host, host_optimize, false).step);
-        check.dependOn(&on_deck.step);
-        install_tools.dependOn(&b.addInstallArtifact(on_deck, .{
-            .dest_dir = .{ .override = .{ .custom = "sbin" } },
-        }).step);
-    }
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
     const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .draw = host_draw, .deck = host_library, .supervisor = host_supervisor, .far = program.far(b, host_os, host_board), .links_chart = host_chart }, filters, .host);

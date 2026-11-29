@@ -28,9 +28,6 @@ pub const fifo = struct {
     pub const audio_interrupt: i32 = 85;
     /// A deck thread (xzii deck/config.zig:347, `audio.thread_priority`).
     pub const deck_thread: i32 = 80;
-    /// The timing thread: below the deck threads, above everything else on its core (xzii
-    /// deck/config.zig:432, `timing.thread_priority`).
-    pub const timing_thread: i32 = 70;
     /// What the kernel gives an interrupt's thread that nobody has moved (xzii
     /// deck/config.zig:67).
     pub const kernel_interrupt_threads: i32 = 50;
@@ -38,8 +35,7 @@ pub const fifo = struct {
 
 comptime {
     std.debug.assert(fifo.audio_interrupt > fifo.deck_thread);
-    std.debug.assert(fifo.deck_thread > fifo.timing_thread);
-    std.debug.assert(fifo.timing_thread > fifo.kernel_interrupt_threads);
+    std.debug.assert(fifo.deck_thread > fifo.kernel_interrupt_threads);
 }
 
 /// The decks: the surface has two, each with a jog, a TEMPO slider and a stream of its own.
