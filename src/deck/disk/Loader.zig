@@ -148,6 +148,8 @@ const Load = struct {
     /// who asked it, as `files` knows it.
     flying: bool = false,
     who: io.Who = .closed,
+    /// Let go of with its op in flight: the op is to be given up (`Files.abandon`).
+    abandon: bool = false,
     /// Let go of: its lane is no longer its. It holds the region, the listing and their
     /// files until the op in flight comes back, as the op borrows them (files/op.zig).
     over: bool = false,
@@ -361,10 +363,10 @@ fn endLoad(self: *Loader) void {
     if (load.making) |m| _ = self.arena.abandon(m.ticket);
     load.making = null;
     if (!load.flying) return self.finish();
-    // its op in flight is wanted no more: given up now, so that the region is the next
-    // load's when the op's result comes, and not at a read's deadline. If it cannot be
-    // asked, the op runs to its result or its deadline as it would have
-    self.all.abandon(load.who, os.sys.monotonicNs()) catch {};
+    // its op in flight is wanted no more: given up at the loader's next turn (`advance`),
+    // so that the region is the next load's when the op's result comes, and not at a
+    // read's deadline
+    load.abandon = true;
 }
 
 /// The load over and nothing of it in flight: its files let go, the region's pages given
@@ -1028,21 +1030,34 @@ pub fn turn(self: *Loader) !void {
 /// The load that holds the region moved on: asked of its drive, and its pages made.
 fn advance(self: *Loader, until: u64) !void {
     const load = if (self.active) |*a| a else return;
-    // let go of, and waiting for its op's result: nothing more is asked of it
-    if (load.over) return;
+    // let go of, and waiting for its op's result: nothing more is asked of it, and the op
+    // is given up, once
+    if (load.over) {
+        if (load.abandon) {
+            load.abandon = false;
+            try self.all.abandon(load.who, os.sys.monotonicNs());
+        }
+        return;
+    }
     const l = load.lane;
     const lane = &self.lane[l];
     switch (lane.state) {
         // the directory the next file is found in is listed through `files`, a drive's as a
         // peer's: a drive's root; a peer's libraries first, then its library's audio
-        .finding => if (!load.flying and load.listing == null) {
-            // the path is kept in the loader's value: a request borrows it until its result
-            const path: files.Path = switch (lane.source) {
-                .drive => files.op.root,
-                .peer => if (lane.library_len == 0) "lib" else std.fmt.bufPrintSentinel(&self.listing_path, "lib/{s}/audio", .{lane.library[0..lane.library_len]}, 0) catch unreachable,
-            };
-            self.best_len = 0;
-            try self.ask(l, .list_open, .{ .open = .{ .volume = lane.source.volume(), .path = path, .access = .directory } });
+        .finding => if (!load.flying) {
+            if (load.listing) |file| {
+                // its directory is open and no list of it is in flight: the last one asked
+                // found no room (`ask`, on `.full`), and is asked again
+                try self.ask(l, .list_read, .{ .list = .{ .file = file, .into = &self.listing } });
+            } else {
+                // the path is kept in the loader's value: a request borrows it until its result
+                const path: files.Path = switch (lane.source) {
+                    .drive => files.op.root,
+                    .peer => if (lane.library_len == 0) "lib" else std.fmt.bufPrintSentinel(&self.listing_path, "lib/{s}/audio", .{lane.library[0..lane.library_len]}, 0) catch unreachable,
+                };
+                self.best_len = 0;
+                try self.ask(l, .list_open, .{ .open = .{ .volume = lane.source.volume(), .path = path, .access = .directory } });
+            }
         },
         .opening => if (!load.flying) {
             try self.ask(l, .open, .{ .open = .{ .volume = lane.source.volume(), .path = lane.path[0..lane.path_len :0], .access = .read } });
