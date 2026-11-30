@@ -429,84 +429,94 @@ by a charting run with each key pressed.
 
 ## Standby and wake (Proposed)
 
-Not built. Written for the owner to read before anything of it is built; nothing below is
-what the code does.
+Not built. The shape is the owner's, relayed by the kernel's session and not yet seen in his
+own words: standby is the program's, the system keeps running, and there is no suspend to
+RAM or to disk. Everything else here is for him to read before it is built.
 
-### What standby can be on this unit
+### What standby is
 
-The kernel's session's reading of its tree, its built configurations and the unit:
-
-| Fact | Consequence |
+| Off | On |
 |---|---|
-| The power controller is a separate microcontroller on the standby rail. It keeps running while the main supply is off, and it is what takes the main supply at a power-off | a power-off already leaves the unit as the stock software's standby does |
-| The stock software's standby sends the power controller the same last frame as our power-off: the main supply goes, and waking is a cold start through the loader. Our kernel sends that frame at the supervisor's power-off | the stock unit's "standby" is our power-off ([supervisor](../../supervisor/spec/README.md), "How a run ends") |
-| The driver knows three frames for the power controller: running (outputs open), wound down (outputs muted), and last (the supply goes). No low-power state short of the last is known | a standby that keeps the program running has only the outputs' mute from the power controller |
-| `/sys/power/state` offers `freeze standby mem` in the utility kernel, none ever tried on this board; the release kernel has no system sleep. No device is a wake source; the power controller has no interrupt line the tree uses, and its link is polled, so it cannot wake a suspended SoC; there is no RTC driver | suspend to RAM is a kernel project of its own: the link driver has no suspend or resume, and nothing could wake the machine |
-| On the running machine: the backlight (`/sys/class/backlight/backlight/brightness`, 0 is off), the panel's scan-out (a KMS disable of the CRTC switches the LDB and the IPU off), the outputs call, the panel's LEDs as `/sys/class/leds/xz:*`, each USB port's power, the Ethernet interface. The CPU's frequency cannot be lowered: only the `performance` governor is built | a standby with the SoC running is made of these, and needs nothing new from the kernel but the standby key's reading |
+| every light of the surface but one, the screen, the jogs' displays, the mixer's lights and meters | the standby light, which is shared with REC and shows differently in standby |
+| the sound: the outputs muted | the machine: the program, its threads, the network, the drives |
+| perhaps: the processor's clock lowered | the supervisor and its watchdog, untouched |
 
-So there are three shapes. This spec proposes the first, and says what the other two are.
+What the stock unit does where it is known: its own "standby" takes the main supply, as our
+power-off does (the kernel's session's reading). So the stock unit has no running standby
+to copy, and this one is ours. The standby light's behaviour in stock standby is the kernel's
+session's to say (below).
 
-| Shape | Is | In | Out | Needs |
-|---|---|---|---|---|
-| **A: the program's standby** | the SoC and the program run; sound, screen and lights off | the standby key, or an idle time (below) | the standby key, or any control (below) | the key's bytes charted; the rest is ours |
-| B: the power-off | the stock unit's standby: the main supply goes | the power switch off, as today; or the standby key | a cold start: the switch, or the standby key if the power controller restarts the supply on it (not known) | nothing for the switch: it is built. The key's way in needs its bytes; its way out is the power controller's |
-| C: suspend to RAM | the SoC sleeps with memory held | as A | a wake source the power controller can reach: none known | the kernel's session: suspend in the release kernel, the link driver's suspend and resume, the sound card, the display and USB through it, a wake line. Days, and the unit to try it on |
-
-### Shape A: what the deck does
+### Going in
 
 The controls thread owns it: the standby key is on the power controller's link, and the
-outputs are already the controls'. `State` gains `power`: `on`, or `standby` since a time.
+outputs are already the controls'. `State` gains `power`: `on`, or `standby` since a time. In
+this order:
 
-Going in, in this order:
-
-| | What | How |
-|---|---|---|
-| 1 | Refused while a deck plays | a deck whose transport is `playing` keeps the unit on: the key does nothing, and the idle time does not run. (A choice: the owner may want the key to stop the decks instead) |
-| 2 | The outputs down | the outputs call, as at a stop. The decks' streams go on writing silence: no device is closed, so nothing is opened again on the way out |
-| 3 | `deck.conf` written | what a hand changed is published to the disk thread with its wake at once, as at a stop, not after `preferences.write_after_ms` |
-| 4 | The screen dark | the drawing thread stops presenting and the backlight goes to 0. Its state is kept: the menu, the overlay, the browser stand as they were |
-| 5 | The lights off | the panel's LEDs (`xz:*`) off; the jogs' displays sent a dark frame, if one is found; the deck's and the pads' LEDs are the power controller's and the panel controller's frames, which we cannot address yet |
-| 6 | Nothing else | the drives stay mounted (a stick pulled in standby is the disk thread's, as at any time); the network stays up and a paired desktop can still browse; the decks keep their tracks and places; the supervisor and its watchdog are untouched: the program still beats |
+| | What | How | Known? |
+|---|---|---|---|
+| 1 | Refused while a deck plays, or the decks stopped first | the owner's to answer (the board) | |
+| 2 | The outputs muted | the outputs call down, as at a stop. The analogue mute is the power controller's and covers the mixer's channels too. The decks' streams go on writing silence: no device is closed, so nothing is opened again on the way out | built: the call is proven on the unit |
+| 3 | `deck.conf` written | what a hand changed published to the disk thread with its wake at once, as at a stop, not after `preferences.write_after_ms`. It goes to the stick; nothing of the unit's flash is written | built: the path is the stop's |
+| 4 | The screen dark | the drawing thread draws a frame of the ground alone and then nothing while nothing changes (screen.md, "Standby"), and the backlight goes to 0 (`/sys/class/backlight/backlight/brightness`) | the backlight is proven on the unit; going straight to 0 and back avoids its known dimming fault |
+| 5 | The key lights off | the twelve `xz:*` LEDs (`quantize`, `usb1`, `usb2`, `midi`, `rekordbox`, `browse`, `taglist`, `info`, `menu`, `enc-illumi`, `load1`, `load2`) to 0 through the kernel's LED class. The program writes none of them today | QUANTIZE's polarity seen; the other eleven are the schematic's |
+| 6 | The jogs' lights off | each jog's frame, byte 6 bits 0 to 2 (PLAY, CUE, the ring) clear, bit 3 kept as stock keeps it | a candidate, never seen by eye |
+| 7 | The jogs' displays dark | one of the jog frame's fields the stock software names: header byte 0 bit 7 (a standby request, acknowledged in the jog's reply byte 0 bit 7), byte 0 bit 2 (a screen-saver flag), byte 7 bit 7 (the backlight), byte 5's high nibble (the brightness). Stopping the writes is not dark: the driver repeats the last frame. Byte 0 bit 6 is never set: its rising edge resets the jog's link | none exercised |
+| 8 | The deck's and pads' lights off, the standby light kept | the power controller's frame, two 52-byte deck blocks, none of whose lights is charted. Our program writes the power controller nothing: the driver sends its recorded frames by the outputs call. Writing them needs the kernel's session (`mculink.standby`) | not charted; a seam not yet built |
+| 9 | The mixer dark | the mixer's frame, byte 0 bit 7, which the stock software names a standby request. Whether it darkens the meters and lights, and whether it changes the sound, is not known. Its settings bytes (4, 6, 7) are kept as they are | none exercised |
+| 10 | The clock lowered, perhaps | only the `performance` governor is built: the kernel's session's to offer | not built |
 
 While in standby every control is read and none acts: the TEMPO sliders, the knobs and the
-touch screen change nothing, so what a hand moved in the dark is not applied on the way out.
-The knobs come back uncaught, as after any change under them.
+touch screen change nothing, so what a hand moved in the dark is not applied on the way out,
+and the knobs come back uncaught. The drives stay mounted, the network stays up (a paired
+desktop can still browse), the decks keep their tracks and places, and the program still
+beats.
 
-Coming out:
+### Coming out
 
 | | What |
 |---|---|
-| 1 | The press that wakes does nothing else: it is swallowed |
-| 2 | The backlight up and the drawing thread presenting, its first frame the state as it stands |
-| 3 | The lights as they were |
-| 4 | The outputs up at the next tick every deck is `running` and silent. The rule's time since the kernel's start has passed by then, but whether bringing the outputs up late in a run gives the transient heard in the first seconds is not known |
+| 1 | What wakes it is the owner's to answer: the standby key alone, or any key. The press that wakes does nothing else |
+| 2 | The clock as it was |
+| 3 | The backlight up and the drawing thread presenting, its first frame the state as it stands |
+| 4 | The lights as the state says they are: the key lights, the jogs' frames, the power controller's and the mixer's frames back to running |
+| 5 | The outputs up at the next tick every deck is `running` and silent. Whether bringing them up late in a run gives the transient heard in the first seconds is not known |
 
-### What the owner sees and presses (Proposed, for the owner to read)
+### What the owner sees and presses (for the owner to read)
 
 | He | Sees and hears |
 |---|---|
-| presses the standby key, both decks stopped | the sound goes, the screen goes dark, the panel's lights go out. The standby key's own light, if it has one we can drive, lit |
-| presses it with a deck playing | nothing: the deck plays on |
-| presses the standby key, or any key, in standby | the screen back as he left it, the lights back, the sound back a tick later. The press does nothing else |
-| turns the power switch off | the power-off, as today: stock's standby (shape B) |
-| leaves the unit with both decks stopped and nothing touched for the idle time | standby, as by the key. The idle time is off until he sets one (a menu setting kept in `deck.conf`, a choice) |
+| presses the standby key | the sound goes, the screen, the jogs' displays and every light go dark but the standby light, which shows standby |
+| presses it with a deck playing | the owner's answer: nothing, or the deck stopped and standby |
+| presses the standby key, or any key (his answer), in standby | the screen back as he left it, the lights back, the sound back a tick later. The press does nothing else |
+| leaves the unit with nothing touched for the idle time | standby, if he sets one: the screen first shows `STANDBY IN N S` with `CANCEL` (screen.md). Its default, and whether it is the machine's setting or a DJ's, are his |
+| turns the power switch off | the power-off, as today |
+
+### What it needs from others
+
+| From | What |
+|---|---|
+| The kernel's session (`mculink.standby`) | a way for the program to write the power controller's two deck blocks (every light dark but the standby light) without the outputs call replacing the frame, and back; what the standby light does in stock standby; the standby key's bit in the power controller's reply; whether a lowered clock can be offered in the release kernel, and what changing it costs under the audio threads |
+| The links line (`links.md`, "Proposed: the lights and the mixer's settings") | the deck blocks' lights charted; the jog's dark field and the mixer's standby bit tried; the twelve key lights' polarity seen |
+| The screen line (`screen.md`, "Standby") | the ground frame and no drawing while in standby; the countdown box if an idle time is set |
 
 ### What needs a reading on the unit
 
-- The standby key's bytes: the power controller's reply bytes 24 and 25 are keys, and which bit is the standby key is not shown. A logging run with the key pressed.
-- Whether the standby key has a light we can drive, and by what: it is the power controller's, by its frames, which the kernel's driver writes.
-- Whether the power controller restarts the main supply when the standby key is pressed after a power-off with the switch on (shape B's way out).
-- Whether the outputs brought up again in a long run give the transient heard in the first seconds.
-- A dark frame for each jog's display (`jog-display.md`).
-- The backlight's known fault: a step while lit can leave it dimmer until switched fully off and on. Standby goes to 0 and back, which the kernel's session says is the clean way.
-- What standby saves: the unit's draw on, in shape A, and in shape B, measured at the wall.
+- The standby key's bit in the power controller's reply (bytes 24 and 25 carry keys).
+- The standby light: which bits of the power controller's frame, and what it shows in standby against REC.
+- Each `xz:*` LED written 1 then 0, and what lights.
+- A jog's frame byte 6 bits 0 to 3, each against what lights.
+- Each of the jog display's four candidate fields alone: what the jog shows, whether it wakes cleanly, whether the reply's acknowledgement moves.
+- The mixer's standby bit with a track playing and the outputs up: the meters and lights watched, the output listened to.
+- Whether the outputs brought up again in a long run give the transient.
+- The unit's draw on and in standby, at the wall.
 
 ### Where it is checked (when built)
 
 Pure, beside `control/`: the standby's rules in the step (in, refused, out, the swallowed
 press, the idle time). On the emulator, area `far`: the key at the power controller's far end
-taking the outputs down and up. The emulator has no panel light and no real backlight, so
-the screen and the lights are the unit's to show.
+taking the outputs down and up, and the frames the program writes to each link's far end in
+standby. The emulator has no lights, no backlight and no real mixer: what is dark is the
+unit's to show.
 
 ## How it is checked
 
@@ -602,7 +612,7 @@ Unbuilt, or a stand-in:
   [deck.md](deck.md), "Open".
 - Why the outputs give a transient when brought up in the kernel's first seconds is not known; `control.outputs_after_ms` is a time standing in for the cause, set from what was heard on the unit (a transient at 0.7, 1.3 and 2.7 s, a mild click at 4.9 s, clean at about 10 s).
 - CUE is decoded and ignored. The loop keys are not charted. What the controls do with both is proposed above ("CUE and the loop keys").
-- Standby and wake are not built: proposed above, for the owner to read.
+- Standby and wake are not built: the shape is settled (the program's, the system running), the rest proposed above for the owner to read.
 - CDJ mode does not exist.
 - BEAT and the beat fractions have no effect: no deck has a beat grid.
 - A preset chosen uncatches the knob, so a turn changes nothing until the knob reaches the preset's value. Asked for instead: a turn updates the time. Awaiting the owner's answer.

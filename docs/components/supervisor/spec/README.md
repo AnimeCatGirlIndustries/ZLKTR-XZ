@@ -243,19 +243,19 @@ with no way to take it is.
 
 ## Standby (Proposed)
 
-Not built; for the owner to read before it is built. The deck program's half, and the three
-shapes standby can take on this unit, are in [controls.md](../../deck/spec/controls.md),
-"Standby and wake (Proposed)".
+Not built. The owner's choice, relayed by the kernel's session and not yet seen in his own
+words: standby is the program's, with the system running, and no suspend to RAM or to disk.
+The deck program's half is [controls.md](../../deck/spec/controls.md), "Standby and wake
+(Proposed)".
 
-| Shape | The supervisor's part |
-|---|---|
-| A: the program's standby, the SoC running | none. The program goes on beating and the watchdog is kicked as at any time. The services run: the deck keeps its address and a paired desktop can still reach it |
-| B: the power-off | built: it is "How a run ends". The stock unit's standby is the same last frame to the power controller, so a power-off is the stock unit's standby. If the standby key is to power off as the switch does, the supervisor takes it as a fourth way to ask the power-off: from the program, which reads the key, by `SIGUSR2` to PID 1 as busybox's `poweroff` does, so nothing new is opened. Whether the key then wakes the unit with the switch on is the power controller's, not known |
-| C: suspend to RAM | the end of a run grows a third outcome, a suspend: the program told first (as at a stop, but kept running), `sync`, the watchdog left to its driver (it stops counting in the SoC's low-power modes), `/sys/power/state` written, and on resume the program told it is back. Not proposed: nothing can wake the machine as wired today |
+The supervisor's part is none: the program goes on beating and the watchdog is kicked as at
+any time; the services run, so the deck keeps its address and a paired desktop can still
+reach it. The power switch off is still the power-off of "How a run ends", which is what the
+stock unit calls standby.
 
-Open for shape B: whether a power-off asked by the standby key with the power switch still
-on is a restart (as `poweroff` with the switch on is today) or a power-off held until the key
-is pressed again; that is the power controller's, and a reading on the unit.
+If a lowered processor clock is offered for standby, the supervisor's start still writes
+`performance` to `cpufreq/policy0/scaling_governor`; the program changes the clock on the way
+in and back on the way out, through whatever the kernel's session offers.
 
 ## The root on the unit's flash (Proposed)
 
@@ -322,11 +322,10 @@ read into 4,096 bytes ("Open"): with the new mounts its list is about a kilobyte
 
 ### How standby meets it
 
-| Shape ([controls.md](../../deck/spec/controls.md), "Standby and wake (Proposed)") | With the root on flash |
+| ([controls.md](../../deck/spec/controls.md), "Standby and wake (Proposed)") | With the root on flash |
 |---|---|
-| A: the program's standby | the volumes stay mounted. Going in, the program asks for `deck.conf` to be written to the stick at once, as at a stop; nothing of the unit's flash is written |
-| B: the power-off | the stop above: the volumes unmounted or read-only before the last frame |
-| C: suspend to RAM | `sync` before; the NAND controller and UBIFS across a suspend are the kernel's to try |
+| The program's standby | the volumes stay mounted. Going in, the program asks for `deck.conf` to be written to the stick at once, as at a stop; nothing of the unit's flash is written |
+| The power-off (the switch) | the stop above: the volumes unmounted or read-only before the last frame |
 
 ### The `config` volume: the system's configuration
 

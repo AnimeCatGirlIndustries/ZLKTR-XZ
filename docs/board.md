@@ -126,7 +126,7 @@ the container's code, the deck's reader) until the owner has read them.
 
 | Item | State | Who |
 |---|---|---|
-| Standby and wake | specified (Proposed: [controls.md](components/deck/spec/controls.md), [supervisor](components/supervisor/spec/README.md)); waits on the owner's choices and the standby key's bytes | Prototype refactoring and architecture plan |
+| Standby and wake | specified (Proposed, rewritten to the owner's shape, relayed: [controls.md](components/deck/spec/controls.md)); waits on the owner's three answers, the kernel's `mculink.standby` (the power controller's lights, the standby light, the key's bit, a lower clock) and the links line's readings (the deck blocks' lights, the jog's dark field, the mixer's standby bit) | Prototype refactoring and architecture plan |
 | CUE and the loop keys: the controls' half | specified (Proposed, agreed with the cues and loops line); the loop keys are not charted | Prototype refactoring and architecture plan |
 | With a preset chosen, turning the brake knob updates that time | built otherwise: nothing moves until the knob reaches the preset's value (`control/settings.zig` `choose`). Waits on the owner | Prototype refactoring and architecture plan |
 | The lift is settable only in steps of about 45 ms (it shares the 0 to 5 s line) | open | Prototype refactoring and architecture plan |
