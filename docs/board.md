@@ -144,7 +144,7 @@ the container's code, the deck's reader) until the owner has read them.
 |---|---|---|
 | Map the lights, with patterns like play/pause and cue (the owner's request) | proposed ([links.md](components/deck/spec/links.md), "Proposed: the lights and the mixer's settings"): the routes, PLAY and CUE in a jog's byte 6 and their patterns as candidates; the power controller's light blocks, the mixer section's lights and the USB access lights not charted; a sitting needed, its steps listed | Jog wheel interface development |
 | Adjust the mixer's settings (the owner's request) | proposed (links.md, "The mixer's settings"): seven validated, the rest read from the stock software; the program writes the recorded frame and sets none | Jog wheel interface development |
-| Lights on the power controller need the program to write its frame, which the outputs call replaces | open; the kernel's session not yet asked | Jog wheel interface development |
+| Lights on the power controller need the program to write its frame, which the outputs call replaces | asked of the kernel's session as `mculink.standby`, by the controls line for standby ([controls.md](components/deck/spec/controls.md), "Standby and wake (Proposed)"); the blocks still uncharted | Jog wheel interface development |
 | The panel's reply is not charted | open | — |
 
 ## Screen
