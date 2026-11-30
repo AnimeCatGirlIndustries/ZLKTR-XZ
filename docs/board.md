@@ -64,11 +64,12 @@ Two tracks run side by side.
 the library's database: the SQLite module, the schema in code, open and migrate, writer and
 reader. A module of its own in core, built by core's session (its requirements are core's
 `docs/spec/schema.md`). Begun: the SQLite build, a library's create and open, the version
-check, the write batch's shape, and a schema in code with an assets table
-(`container.md`: one database file under `.zlktr`, assets a table naming files).
-**The schema and the container are sessions' proposals: the owner has drawn up no
-specifics.** Nothing further is built on them (statements, the batch, the container's
-code, the deck's reader) until he has read them.
+check, the write batch's shape, and a schema in code. The library's shape is settled: one
+database file a library, assets a table that points to files, a container format for the
+analysis files and the beat grid, all under `.zlktr`. **The tables, the columns and the
+container's layout are sessions' proposals** (core's `schema.md`, `tables.md`,
+`container.md`, marked so there). Nothing further is built on them (statements, the batch,
+the container's code, the deck's reader) until the owner has read them.
 
 **Moved from the deck**, in core's order:
 
@@ -104,7 +105,7 @@ code, the deck's reader) until he has read them.
 | LOAD with the navigator closed: open the navigator on the last source and load nothing (proposed), in place of the first loadable file? ([library.md](components/deck/spec/library.md)) | the USB browser's LOAD; deleting the first-file rule |
 | Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
 | Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
-| The library's schema and its container, as proposed in core (`../zlktr-core/docs/spec/schema.md`, `container.md`: one database file under `.zlktr`, assets a table naming files): to be read and settled by the owner | everything built on the library: core's statements and batch, the deck's reader, the desktop's scanner |
+| The library's tables and columns and the container's layout, as proposed in core (`../zlktr-core/docs/spec/schema.md`, `tables.md`, `container.md`): to be read and settled by the owner. The shape (one file a library, assets a table, a container under `.zlktr`) is settled | everything built on the library: core's statements and batch, the deck's reader, the desktop's scanner |
 
 ## The jog
 
