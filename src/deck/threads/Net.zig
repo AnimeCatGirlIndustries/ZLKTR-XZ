@@ -26,7 +26,7 @@ const Link = tree.Link;
 const msize = config.net.msize;
 const mdns = @import("zlktr_core").mdns;
 const multicast = net.multicast;
-const Discovery = net.discovery.Discovery(config.net.peers);
+const Discovery = @import("zlktr_core").discovery.Discovery(.{ .peers = config.net.peers, .browse_every_s = config.net.browse_every_s });
 
 const Net = @This();
 
@@ -49,7 +49,7 @@ pub const Shared = struct {
     /// What the thread is asked: the controls thread pushes, then adds to `wake`.
     /// The devices found on the network, while their announcements live: published when
     /// they change.
-    peers: rt.PublishedList(net.discovery.Peer, config.net.peers) = .{},
+    peers: rt.PublishedList(net.Found, config.net.peers) = .{},
     /// The disk thread's counter, when it consumes peers. The program wires it
     /// before Net starts; no request is pushed on the controls-owned disk ring.
     peer_wake: ?i32 = null,
@@ -83,6 +83,8 @@ const ring_entries = 16;
 comptime {
     std.debug.assert(std.math.isPowerOfTwo(ring_entries));
     std.debug.assert(ring_entries >= 4 + 2 * config.net.connections);
+    // what `init` gives discovery is a name and a port it takes
+    std.debug.assert(@import("zlktr_core").discovery.nameOk(config.net.name) and config.net.port != 0);
 }
 
 /// One client's connection: its socket, core's link over the tree, and what of the socket
@@ -108,6 +110,9 @@ discovery: Discovery,
 /// When the multicast interface is next looked at, including a failed join's retry.
 look_ns: u64 = 0,
 discovery_status: DiscoveryStatus = .{},
+/// The devices are to be published again though discovery heard nothing new: a key was
+/// kept for one of them.
+republish: bool = false,
 /// A failed nonblocking send retains this packet until its bounded retry or a link change.
 datagram_pending: usize = 0,
 send_after_ns: u64 = 0,
@@ -122,7 +127,7 @@ wait_for: linux.kernel_timespec = .{ .sec = 0, .nsec = 0 },
 /// Make the thread's value, in place: `uid` is the deck's (`net/identity.zig`), `program`
 /// the build `device` names. Nothing runs until `start`.
 pub fn init(self: *Net, shared: *Shared, uid: tree.Uid, program: []const u8) void {
-    self.* = .{ .shared = shared, .host = .init(uid, program), .port = config.net.port, .discovery = .init(uid, config.net.port, config.net.name) };
+    self.* = .{ .shared = shared, .host = .init(uid, program), .port = config.net.port, .discovery = Discovery.init(.{ .uid = uid, .kind = .deck, .name = config.net.name, .host_prefix = "deck", .port = config.net.port }) catch unreachable }; // config's name and port, checked below
 }
 
 pub fn start(self: *Net) std.Thread.SpawnError!void {
@@ -168,7 +173,7 @@ fn run(self: *Net, thread: *Thread) !void {
             self.pairing = view;
             self.shared.pairing.publish(&view);
             // a key kept: the devices are published again with it
-            if (view.ended == .paired and view.code == null) self.discovery.changed = true;
+            if (view.ended == .paired and view.code == null) self.republish = true;
             if (view.ended) |why| if (view.code == null) log.info("the pairing code is gone: {t}", .{why});
         }
         self.discover(&group, now);
@@ -241,7 +246,7 @@ fn run(self: *Net, thread: *Thread) !void {
     // Withdrawal must precede shutting down the datagram socket. It is best effort,
     // bounded to one nonblocking send: stopping never waits for the network.
     if (group.joined != null) {
-        if (self.discovery.announcement(&self.datagram_out, 0, 0)) |bytes| {
+        if (self.discovery.announcement(&self.datagram_out, true)) |bytes| {
             const err = group.send(bytes);
             if (err != .SUCCESS) log.warn("mDNS goodbye could not be sent ({t})", .{err});
         } else |_| {}
@@ -421,9 +426,12 @@ fn fill(bytes: []u8) void {
     }
 }
 
+/// When discovery is next turned to: for a datagram, no sooner than a failed send's retry;
+/// for a device whose records run out, then.
 fn discoveryDue(self: *const Net) ?u64 {
-    const at = self.discovery.due() orelse return null;
-    return if (self.datagram_pending != 0) self.send_after_ns else @max(at, self.send_after_ns);
+    const next = self.discovery.due() orelse return null;
+    if (next.what == .expiry) return if (self.datagram_pending != 0) @min(next.at_ns, self.send_after_ns) else next.at_ns;
+    return if (self.datagram_pending != 0) self.send_after_ns else @max(next.at_ns, self.send_after_ns);
 }
 
 /// Discovery's turn: the deck's address looked at on its period, devices past their time
@@ -448,11 +456,11 @@ pub fn discover(self: *Net, group: *multicast.Socket, now: u64) void {
         if (!std.meta.eql(before, group.joined)) {
             // Passing through no address resets candidates and timers even if only
             // the interface index or carrier transition count changed.
-            self.discovery.addressIs(null, now);
+            self.discovery.addressesAre(.{}, now);
             self.datagram_pending = 0;
             self.send_after_ns = 0;
             if (group.joined) |joined| {
-                self.discovery.addressIs(joined.address, now);
+                self.discovery.addressesAre(.{ .v4 = joined.address }, now);
                 self.discovery_status.state = .ready;
                 self.discovery_status.last_error = .SUCCESS;
                 log.info("mDNS interface joined; browsing and announcements restarted", .{});
@@ -481,8 +489,9 @@ pub fn discover(self: *Net, group: *multicast.Socket, now: u64) void {
         self.discovery_status.last_error = .SUCCESS;
     };
     self.shared.discovery.publish(&self.discovery_status);
-    if (self.discovery.changed) {
-        self.discovery.changed = false;
+    const heard = self.discovery.changed();
+    if (heard or self.republish) {
+        self.republish = false;
         // a paired peer heard of only now: the pairing is published again with its name
         if (self.pairing.paired != null and self.pairing.paired_name_len == 0) {
             var view = self.pairing;
@@ -492,11 +501,10 @@ pub fn discover(self: *Net, group: *multicast.Socket, now: u64) void {
                 self.shared.pairing.publish(&view);
             }
         }
-        var list: [config.net.peers]net.discovery.Peer = undefined;
+        var list: [config.net.peers]net.Found = undefined;
         var n: usize = 0;
-        for (self.discovery.peers) |p| if (p) |held| {
-            list[n] = held;
-            list[n].key = self.host.pairs.keyFor(held.uid);
+        for (self.discovery.table()) |p| if (p) |held| {
+            list[n] = .{ .peer = held, .key = self.host.pairs.keyFor(held.uid) };
             n += 1;
         };
         if (self.shared.peers.publish(list[0..n])) {

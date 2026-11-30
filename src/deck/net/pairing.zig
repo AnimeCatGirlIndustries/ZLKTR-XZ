@@ -19,7 +19,7 @@ pub const Uid = core.ids.Uid;
 pub const Key = ninep.pairing.Key;
 
 /// The longest name of a peer kept: discovery's.
-const name_most = @import("discovery.zig").name_most;
+const name_most = core.discovery.name_most;
 
 /// What the screen draws, published when it changes (agreed with the screen's session,
 /// 2026-11-24).

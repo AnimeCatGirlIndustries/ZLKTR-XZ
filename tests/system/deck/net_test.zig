@@ -285,7 +285,7 @@ test "a desktop pairs by the code the deck shows, reads the deck's device record
 }
 
 const mdns = core.mdns;
-const Peer = deck.net.discovery.Peer;
+const Peer = core.discovery.Peer;
 
 /// IPv4 multicast routed over the loopback, its source the loopback's address, as the route
 /// for it over the Ethernet is on the unit: asked of the kernel only where there is no route
@@ -404,9 +404,9 @@ fn awaitAnnouncementWithTtl(fd: i32, ttl: u32) !mdns.Message(.{ .questions = 4, 
 
 fn awaitPeer(uid: core.ids.Uid) !Peer {
     const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-    var list: [deck.config.net.peers]Peer = undefined;
+    var list: [deck.config.net.peers]deck.net.Found = undefined;
     while (os.sys.monotonicNs() < until) {
-        if (shared.peers.read(&list)) |got| for (list[0..got.len]) |held| if (held.uid == uid) return held;
+        if (shared.peers.read(&list)) |got| for (list[0..got.len]) |held| if (held.peer.uid == uid) return held.peer;
         os.sys.sleepNs(5 * std.time.ns_per_ms);
     }
     return error.TestUnexpectedResult;
@@ -456,10 +456,11 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
     try w.record(&.{ .name = host, .type = .a, .flush = true, .ttl = 120, .data = .{ .a = .{ 192, 0, 2, 20 } } });
     try toGroup(desktop, w.finish());
     const found = try awaitPeer(.from(0xFEDC_BA98_7654_3210));
-    try testing.expectEqual(Peer.Kind.desktop, found.kind);
+    try testing.expectEqual(core.discovery.Kind.desktop, found.kind);
     try testing.expectEqualStrings("Studio", found.nameText());
     try testing.expectEqual(@as(u16, 5640), found.port);
-    try testing.expectEqual([4]u8{ 192, 0, 2, 20 }, found.address);
+    try testing.expectEqual(@as(?[4]u8, .{ 192, 0, 2, 20 }), found.address4);
+    try testing.expectEqual(@as(?[16]u8, null), found.address6);
 
     // that desktop pairs: what the screen draws names it, as it announced itself
     try testing.expect(shared.requests.push(&.pair));

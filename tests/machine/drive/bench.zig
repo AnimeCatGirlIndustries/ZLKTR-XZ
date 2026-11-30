@@ -141,8 +141,8 @@ pub const Running = struct {
     pub const With = struct {
         decks: ?*[board.decks]deck.threads.deck.Shared = null,
         held: ?*deck.core.rt.Published(deck.disk.preferences.Preferences) = null,
-        peers: ?*deck.core.rt.PublishedList(deck.net.discovery.Peer, deck.config.net.peers) = null,
-        ours: ?deck.net.discovery.Uid = null,
+        peers: ?*deck.core.rt.PublishedList(deck.net.Found, deck.config.net.peers) = null,
+        ours: ?deck.net.tree.Uid = null,
     };
 
     pub fn beginWith(self: *Running, with: With) !void {

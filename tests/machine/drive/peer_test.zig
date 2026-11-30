@@ -18,7 +18,8 @@ const server = ninep.server;
 const Disk = deck.threads.Disk;
 const lane = deck.disk.lane;
 const Arena = deck.arena.Deck;
-const Peer = deck.net.discovery.Peer;
+const Peer = deck.net.Found;
+const mdns = core.mdns;
 
 const msize = deck.config.net.msize;
 const port = 5641;
@@ -351,9 +352,9 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
 
     // the desktop as the network thread publishes it: found, with the key a pairing gave
     var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
-    var desktop: Peer = .{ .uid = theirs, .kind = .desktop, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64), .key = key };
-    @memcpy(desktop.name[0..6], "Studio");
-    desktop.name_len = 6;
+    var desktop: Peer = .{ .peer = .{ .uid = theirs, .kind = .desktop, .address4 = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64) }, .key = key };
+    @memcpy(desktop.peer.name[0..6], "Studio");
+    desktop.peer.name_len = 6;
     try testing.expect(peers.publish(&.{desktop}));
 
     var running: bench.Running = undefined;
@@ -368,9 +369,9 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     // still use it, even though the newly advertised port cannot be connected to.
     try testing.expect(peers.publish(&.{}));
     var conflict = desktop;
-    conflict.port = 0;
-    @memcpy(conflict.name[0..5], "Other");
-    conflict.name_len = 5;
+    conflict.peer.port = 0;
+    @memcpy(conflict.peer.name[0..5], "Other");
+    conflict.peer.name_len = 5;
     try testing.expect(peers.publish(&.{conflict}));
 
     // Browse the served libraries to their audio, then LOAD the highlighted second
@@ -483,7 +484,7 @@ test "a peer that proves the saved key but names another server UID is closed be
         thread.join();
     }
     var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
-    const wrong: Peer = .{ .uid = .from(0x1111_2222_3333_4444), .kind = .desktop, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64), .key = key };
+    const wrong: Peer = .{ .peer = .{ .uid = .from(0x1111_2222_3333_4444), .kind = .desktop, .address4 = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64) }, .key = key };
     try testing.expect(peers.publish(&.{wrong}));
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &peers, .ours = ours });
@@ -517,6 +518,22 @@ fn bindPeer() !i32 {
     return fd;
 }
 
+/// The far end's records as a desktop announces them: `theirs`, at the loopback's address
+/// and the far end's port.
+fn desktopAnnounces(out: []u8) ![]const u8 {
+    const service: mdns.Name = try .of(&.{ "_zlktr", "_tcp", "local" });
+    const instance: mdns.Name = try .of(&.{ "Studio", "_zlktr", "_tcp", "local" });
+    const host: mdns.Name = try .of(&.{ "studio", "local" });
+    var uid_pair: [20]u8 = undefined;
+    const uid_text = try std.fmt.bufPrint(&uid_pair, "uid={x:0>16}", .{theirs.value()});
+    var w: mdns.Writer(16) = try .init(out, 0, mdns.response_flags);
+    try w.record(&.{ .name = service, .type = .ptr, .ttl = 4500, .data = .{ .ptr = instance } });
+    try w.record(&.{ .name = instance, .type = .srv, .flush = true, .ttl = 120, .data = .{ .srv = .{ .port = port, .target = host } } });
+    try w.record(&.{ .name = instance, .type = .txt, .flush = true, .ttl = 4500, .data = .{ .txt = try .of(&.{ uid_text, "kind=desktop", "name=Studio" }) } });
+    try w.record(&.{ .name = host, .type = .a, .flush = true, .ttl = 120, .data = .{ .a = .{ 127, 0, 0, 1 } } });
+    return w.finish();
+}
+
 test "idle peer discovery publication wakes the disk without a UI request or loaded track" {
     const brought = try loopbackUp();
     defer if (brought) loopbackDown();
@@ -547,8 +564,9 @@ test "idle peer discovery publication wakes the disk without a UI request or loa
 
     const now = os.sys.monotonicNs();
     notifying_net.host.pairs.keep(theirs, &key, now);
-    notifying_net.discovery.peers[0] = .{ .uid = theirs, .kind = .desktop, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64) };
-    notifying_net.discovery.changed = true;
+    // the desktop's announcement, as discovery hears one from the group
+    var announced: [512]u8 = undefined;
+    notifying_net.discovery.heard(try desktopAnnounces(&announced), now);
     notifying_net.discover(&group, now);
     // No test signal, LOAD, browser action, or track keeps Disk turning.
     _ = try awaitPeer(&running.shared, .present, 3 * std.time.ns_per_s);
@@ -561,7 +579,7 @@ test "idle peer connection retries its failed first connect without unrelated ac
     const listener = try bindPeer();
     defer os.sys.close(listener);
     var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
-    const desktop: Peer = .{ .uid = theirs, .kind = .desktop, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64), .key = key };
+    const desktop: Peer = .{ .peer = .{ .uid = theirs, .kind = .desktop, .address4 = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64) }, .key = key };
     try testing.expect(peers.publish(&.{desktop}));
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &peers, .ours = ours });

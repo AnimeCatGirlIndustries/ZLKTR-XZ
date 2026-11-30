@@ -32,7 +32,7 @@ const disk_io = @import("../disk/io.zig");
 const Loader = @import("../disk/Loader.zig");
 const Mounter = @import("../disk/Mounter.zig");
 const preferences = @import("../disk/preferences.zig");
-const discovery = @import("../net/discovery.zig");
+const Found = @import("../net/found.zig").Found;
 const navigator = @import("../disk/browser.zig");
 
 const linux = std.os.linux;
@@ -72,8 +72,8 @@ pub const Shared = struct {
     /// The devices the network thread found, each with the key kept for it, and this
     /// deck's uid: the disk thread connects to the first desktop it holds a key for. Set by
     /// the program before the thread starts, when the deck serves.
-    peers: ?*rt.PublishedList(discovery.Peer, config.net.peers) = null,
-    ours: ?discovery.Uid = null,
+    peers: ?*rt.PublishedList(Found, config.net.peers) = null,
+    ours: ?@import("zlktr_core").ids.Uid = null,
     /// The peer the thread reads from, as it last knew it: read by any thread.
     peer: rt.Published(Peer) = .{},
     /// The navigator's page, published only when it changes.
@@ -461,11 +461,15 @@ fn reach(self: *Disk, all: *Files) !void {
     self.peer_retry_ns = 0;
     const list = self.shared.peers orelse return;
     if (self.shared.ours == null) return;
-    var found: [config.net.peers]discovery.Peer = undefined;
+    var found: [config.net.peers]Found = undefined;
     const got = list.read(&found) orelse return;
-    const desktop = for (found[0..got.len]) |p| {
-        if (p.kind == .desktop and p.key != null) break p;
+    // a paired desktop with an IPv4 address: the deck connects over IPv4 alone today
+    // (docs/components/deck/spec/net.md, Proposed: IPv6)
+    const chosen = for (found[0..got.len]) |f| {
+        if (f.peer.kind == .desktop and f.key != null and f.peer.address4 != null) break f;
     } else return;
+    const desktop = chosen.peer;
+    const address = desktop.address4.?;
     const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
     if (linux.errno(rc) != .SUCCESS) {
         self.peer_retry_ns = now + config.net.reconnect_ms * std.time.ns_per_ms;
@@ -474,13 +478,13 @@ fn reach(self: *Disk, all: *Files) !void {
     const fd: i32 = @intCast(rc);
     const one: c_int = 1;
     _ = linux.setsockopt(fd, linux.IPPROTO.TCP, linux.TCP.NODELAY, std.mem.asBytes(&one), @sizeOf(c_int));
-    self.peer_key = desktop.key.?;
-    self.peer_address = .{ .port = std.mem.nativeToBig(u16, desktop.port), .addr = @bitCast(desktop.address) };
+    self.peer_key = chosen.key.?;
+    self.peer_address = .{ .port = std.mem.nativeToBig(u16, desktop.port), .addr = @bitCast(address) };
     _ = try all.io.connect(@backingInt(Tag.connect), fd, @ptrCast(&self.peer_address), @sizeOf(linux.sockaddr.in));
     self.peer_fd = fd;
     self.peer_by_ns = now + config.net.open_within_ms * std.time.ns_per_ms;
     self.peer_given_up = false;
-    var is: Peer = .{ .state = .reaching, .uid = desktop.uid, .name_len = desktop.name_len, .address = desktop.address, .port = desktop.port };
+    var is: Peer = .{ .state = .reaching, .uid = desktop.uid, .name_len = desktop.name_len, .address = address, .port = desktop.port };
     @memcpy(is.name[0..desktop.name_len], desktop.nameText());
     self.setPeer(is);
     log.info("connecting to the desktop {s}", .{desktop.nameText()});
