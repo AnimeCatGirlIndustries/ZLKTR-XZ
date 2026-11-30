@@ -35,8 +35,8 @@ out of the deck program (below, "What moves to core").
 | Network | 9p and network code audit | `net/`, `threads/Net.zig`, the peer side of `files/`; [net.md](components/deck/spec/net.md) | the unit against the desktop's new server; the Network rows; what of the deck's 9P and discovery is still here and belongs in core |
 
 Sessions with no line are archived: `zlktr-xz` (the former coordinator), `Architecture
-memory review issues`, `9p protocol development plan`, `Data streaming with 9p controller
-sync`. Their work is merged and their findings are rows here.
+memory review issues`, `Data streaming with 9p controller sync`. `9p protocol development
+plan` is not: it holds the handshake, keying and the seal, in zlktr-core. Their work is merged and their findings are rows here.
 
 ## What moves to core
 
@@ -96,7 +96,6 @@ check, the write batch's shape, the schema in code with the assets table as core
 | A deck program that keeps failing: retried for ever at a capped interval, with the failure on the screen? | the supervisor's give-up row |
 | Standby ([controls.md](components/deck/spec/controls.md), "Standby and wake (Proposed)"): the program's standby (shape A) first? Refused while a deck plays, or the decks stopped? Woken by any key, or the standby key alone? An idle time, and its default? | building standby |
 | Stems: the engine's mutes, stem levels and more than one stem have no caller. Delete them now and bring stems back as a loop over them when they are built (proposed in [engine.md](components/deck/spec/engine.md)), or keep them for stems? Nothing of them is deleted until this is answered | that part of the engine's dead code |
-| The handshake and keying rethink | the seal's key derivation only |
 | LOAD with the navigator closed: open the navigator on the last source and load nothing (proposed), in place of the first loadable file? ([library.md](components/deck/spec/library.md)) | the USB browser's LOAD; deleting the first-file rule |
 | Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
 | Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
@@ -187,7 +186,7 @@ check, the write batch's shape, the schema in code with the assets table as core
 | The desktop pairs by the deck's code; the deck finds it, resumes, browses and loads a file | shown on the unit once, before the 9P change; not since | 9p and network code audit |
 | A peer that accepts and says nothing leaves the deck connecting for good; a late flush can end the next session | fixed: the connect and the opening share `config.net.open_within_ms` (`threads/Disk.zig`), and a session's end clears its flushes (`files/Files.zig`, with a system test). No test gives a peer that says nothing, so the deadline itself is not run | 9p and network code audit |
 | The 9P rework (`net-async`): the deck's and the desktop's connections on zlktr-core's link; one `list` op for a drive and a peer; a load let go gives its op up at once | on all three mains (core `c934a13`, the desktop `1c79b15`, here). Never run deck against desktop: **open until the unit has run against the desktop's `zlktr serve`**; the emulator cannot show it (it forwards only SSH inward) | 9p and network code audit |
-| Everything after attach is in the clear. The seal's record layer | not built; not blocked | 9p and network code audit |
+| Everything after attach is in the clear | planned in core (`../zlktr-core/docs/ninep-plan.md`, "The handshake and keying"): pairing gains new record kinds, a resume gets a fresh exchange, and every connection is sealed from attach on, with no unsealed mode. A deck built before cannot open a session with a desktop built after: they move together | `9p protocol development plan` in core; the deck's side, 9p and network code audit |
 | Server slots are taken before authentication with no deadline; mDNS sources are not checked | open (`threads/Net.zig`, `net/discovery.zig`) | 9p and network code audit |
 | Keys are kept in memory only: any restart of either end means pairing again | by design so far | 9p and network code audit |
 | Several peers, deck to deck, the tree beyond `device` | not built | 9p and network code audit |
