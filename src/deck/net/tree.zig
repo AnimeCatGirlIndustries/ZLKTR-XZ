@@ -154,8 +154,11 @@ pub const Host = struct {
         return self.pairs.forServer(self.uid, client, .from(self.now_ns), self.random);
     }
 
-    pub fn keepSession(self: *Host, client: Uid, key: *const paired.Key) void {
-        self.pairs.keep(client, key, .from(self.now_ns));
+    /// What a response by the code came to, applied to the code itself: a try taken, or
+    /// the code spent and its key kept. One thread serves every connection, so nothing
+    /// else guards it.
+    pub fn judged(self: *Host, j: server.Judged) bool {
+        return self.pairs.judged(j);
     }
 };
 

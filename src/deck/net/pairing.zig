@@ -63,7 +63,7 @@ test "the screen's pairing is core's view, its times as the frame's clock has th
     try testing.expectEqual(core.constants.ninep.pairing.code_tries, shown.tries);
     try testing.expectEqualStrings("", shown.pairedName());
     const key: Key = @splat(7);
-    p.keep(.from(0xA), &key, .from(15 * std.time.ns_per_s));
+    try testing.expect(p.judged(.{ .client = .from(0xA), .against = p.shown.?, .now = .from(15 * std.time.ns_per_s), .session = &key }));
     const gone: Pairing = .of(p.take().?);
     try testing.expectEqual(Pairing.Ended.paired, gone.ended.?);
     try testing.expectEqual(15 * std.time.ns_per_s, gone.ended_ns);

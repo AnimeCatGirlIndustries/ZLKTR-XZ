@@ -201,7 +201,9 @@ const Far = struct {
         return .{ .server = theirs, .shown = null, .session = key, .now = .from(1), .random = @splat(0x5A) };
     }
 
-    pub fn keepSession(_: *Far, _: core.ids.Uid, _: *const ninep.pairing.Key) void {}
+    pub fn judged(_: *Far, _: server.Judged) bool {
+        return false; // no code is shown here: the deck resumes with its key
+    }
 };
 
 /// The far end's side of the connection: zlktr-core's server link over its tree, holding as
@@ -563,7 +565,7 @@ test "idle peer discovery publication wakes the disk without a UI request or loa
     try testing.expectEqual(@as(i32, -1), far_end.connection.load(.acquire));
 
     const now = os.sys.monotonicNs();
-    notifying_net.host.pairs.keep(theirs, &key, .from(now));
+    notifying_net.host.pairs.keep(theirs, &key);
     // the desktop's announcement, as discovery hears one from the group
     var announced: [512]u8 = undefined;
     notifying_net.discovery.heard(try desktopAnnounces(&announced), now);

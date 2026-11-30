@@ -129,6 +129,7 @@ the network.
 | It is asked `pair` | makes a code from 8 random bytes in place of any shown: six digits, standing for 60 s with 3 tries |
 | It is asked `cancel` | ends the code shown at once, `cancelled`; a client that answers it then is refused as with none shown |
 | A code is shown | looks every `net.tick_ms`: its minute out is `expired`, its tries spent `refused`, a try spent a new count |
+| A client answers by the code | core's server machine judges the response against a copy of the code, the one its offer was made on, and the thread's host applies what that came to (`Pairs.judged`): a wrong one costs the code a try, a right one is accepted. A code cancelled, replaced, spent or past its minute since the offer pairs nothing, however right the response |
 | A pairing is accepted | the key (64 bytes) is kept in `Pairs`, replacing that client's own if it has one, or with every place held the key kept longest ago; `paired` with the client's uid; the peers are published again, now with the key |
 
 Keys are in the thread's memory only and are gone when the program ends.
@@ -305,8 +306,8 @@ nobody types either.
 
 It listens on both families, a socket each; announces its AAAA records and answers on
 `ff02::fb`; keeps a deck's IPv6 address and connects in the same order as the deck; takes
-an IPv6 address with its scope where it takes an address by hand. Its discovery becomes
-core's in a change of its own, which deletes the records it builds by hand.
+an IPv6 address with its scope where it takes an address by hand. Its discovery is core's
+since its `a080274`, over IPv4 alone so far.
 
 ### What it needs of the kernel and the image
 
@@ -332,9 +333,9 @@ touches a socket, a ring, a thread or the unit's files stays.
 
 | File | To core | Why |
 |---|---|---|
-| discovery | **moved**: core's `discovery` (`c300b00`), the deck's `net/discovery.zig` deleted | It is given the time, the addresses and each datagram, and gives datagrams back. What was the deck's in it is now what `Net.init` gives it: the kind announced (`deck`), the host label's prefix (`deck`), the name (`net.name`), the port, and the table's size and the browse period (`net.peers`, `net.browse_every_s`). The desktop still builds the same records by hand (its `Advertisement.zig`) and never browses, which is why a desktop is given a deck's address by hand, until it takes core's in its own change. The session key is not discovery's: the network thread adds it where it publishes (`net/found.zig`) |
-| `Pairs` of `net/pairing.zig` | **moved**: core's `ninep.pairs`, the deck's own deleted | A code shown, its minute and tries, the keys kept by uid, what core's server machine is given for a client: no socket and no clock of its own. The desktop kept the same table twice (its server and its fake deck) and takes core's in a branch of its own. The capacity is `net.keys`. `Pairing`, what the screen draws, stays here: core's view with times as a frame's clock has them and `paired_name`, which the thread fills from discovery |
-| `net/tree.zig` | the root and `device` as a piece of a host: their qids, stats, the root's listing, `device` read as core's `Device` record | It is the first part of the tree every device serves (core's tree), and its only inputs are the record's fields. The deck serves `device` as core's `Device` record, which is what core's tree says it is; the desktop serves lines of text under the same name, written by hand. A shared piece leaves one form. The time, the random bytes and the count of free connections stay the thread's to set |
+| discovery | **moved**: core's `discovery` (`c300b00`), the deck's `net/discovery.zig` deleted | It is given the time, the addresses and each datagram, and gives datagrams back. What was the deck's in it is now what `Net.init` gives it: the kind announced (`deck`), the host label's prefix (`deck`), the name (`net.name`), the port, and the table's size and the browse period (`net.peers`, `net.browse_every_s`). The desktop runs the same machine since its `a080274` (its `Advertisement.zig` deleted), so it hears decks as a deck hears it. The session key is not discovery's: the network thread adds it where it publishes (`net/found.zig`) |
+| `Pairs` of `net/pairing.zig` | **moved**: core's `ninep.pairs`, the deck's own deleted | A code shown, its minute and tries, the keys kept by uid, what core's server machine is given for a client: no socket and no clock of its own. The desktop kept the same table twice (its server and its fake deck) and uses core's since its `7fbdabf`. The capacity is `net.keys`. `Pairing`, what the screen draws, stays here: core's view with times as a frame's clock has them and `paired_name`, which the thread fills from discovery |
+| `net/tree.zig` | the root and `device` as a piece of a host: their qids, stats, the root's listing, `device` read as core's `Device` record | It is the first part of the tree every device serves (core's tree), and its only inputs are the record's fields. The deck serves `device` as core's `Device` record, which is what core's tree says it is, and so does the desktop since its `4a89359`: each still lays out the root and the file by hand, which a shared piece ends. The time, the random bytes and the count of free connections stay the thread's to set |
 | `files/Files.zig`, the peer half (`submitPeer`, `peerDone`, `lateOnPeer`, `flushesOverdue`, `peerEnded`, `refusal`) | with the op vocabulary, as a session seen as a volume | An op becomes a client's request and a result an op's `Done`; a refusal becomes a fault; a list goes on from where the last ended; a flush has a deadline. None of it waits or sends. It cannot move before `files/op.zig` does, which is the disk and library line's to move; `attachPeer`, `pump` and `linkCompleted` are the ring and stay |
 | `threads/Disk.zig`, the reach (`reach`, `connected`, `told`, and the peer's nine fields) | later, once it is one value here | Which peer is tried, the connect's and the opening's deadline, the uid check, the wait before another try: a state machine given times and events. Today it is fields of the thread, so it is made a value here first; the desktop, which connects once and never again, wants it then |
 | `net/identity.zig` | no | It reads the supervisor's record, a form of this unit's; the rule for a controller's uid is core's already (`ids.controllerUid`) |
@@ -380,7 +381,6 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | The tree is `device` alone | `state`, `events`, `ctl` and `lib/` of core's tree are not served |
 | A unit with an address and no serial has no uid | The supervisor's record says `missing no-serial` for it, though the uid needs the address alone: the record's to change |
 | The emulator's machine has no identity | Its record says `missing`, so the program serves nothing there; the tests start the thread with a uid of their own |
-| `device` is two things | The deck serves core's `Device` record, as core's tree has it; the desktop serves lines of text under the same name. A reader of the record cannot read the desktop's |
 | No test runs both threads | The network thread and the disk thread are never started together, and nothing meets the real desktop server; one machine case calls `Net.discover` on a thread that is not started |
 | `Net.Shared.discovery` has no reader | It is published every turn; `Net.discover` is public only for tests |
 | The network thread is not watched | One that ends by itself is logged and not started again; the last `Pairing` stays published, so PAIR still looks live and its requests go nowhere |

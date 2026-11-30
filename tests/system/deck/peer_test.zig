@@ -98,7 +98,9 @@ const Far = struct {
         return .{ .server = theirs, .shown = null, .session = key, .now = .from(1), .random = @splat(0x5A) };
     }
 
-    pub fn keepSession(_: *Far, _: core.ids.Uid, _: *const ninep.pairing.Key) void {}
+    pub fn judged(_: *Far, _: server.Judged) bool {
+        return false; // no code is shown here: the deck resumes with its key
+    }
 };
 
 /// The far end's side of the connection: zlktr-core's server link over its tree, holding as
