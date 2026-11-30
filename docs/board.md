@@ -100,7 +100,6 @@ check, the write batch's shape. The schema in code waits on the container questi
 | Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
 | Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
 | One file a library, or `library.db` with `assets.db` (core's O10) | the schema in code; where waveforms and artwork live |
-| The library's container: one file, or `library.db` with `assets.db` beside it | where waveforms live and how a library is opened: the schema in code, in core |
 
 ## The jog
 
