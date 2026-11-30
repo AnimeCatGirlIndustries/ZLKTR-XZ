@@ -292,7 +292,9 @@ on a playing deck it returns to the cue point and stops, whatever the platter is
 platter's own rate, as a hold moves the track: a turn is `turn_frames` (1.8 s at 33⅓), one
 count 12.25 frames, the end rounded to a whole frame. A loop under adjustment goes on
 looping, so its new length is heard at once. The end stays within the track, and the start
-before the end by the shortest loop the engine walks, which is the engine line's to give.
+at least one frame before the end: the engine walks a loop of any length from one frame
+([engine.md](engine.md#proposed-cues-and-loops)). A longer least loop, if one is wanted by
+ear, is a number in `config.deck` beside this rate.
 
 **Who builds which**: this line builds the deck's half (`next`, `render`, `Cut`, `Counts`,
 `Report` and their cases), since `render` is also to split into the step and the making
