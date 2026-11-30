@@ -1,7 +1,7 @@
 //! A track loaded from another device: the disk thread handed a desktop the network thread
 //! found, with the key a pairing gave, connects to it on the loopback, resumes, and LOAD
 //! with no stick in takes the desktop's first loadable file (Colin, 2026-11-23). The far
-//! end is zlktr-core's server machine on a thread of the test's, serving a library whose
+//! end is zlktr-core's server link on a thread of the test's, serving a library whose
 //! files the test makes, as a desktop's `zlktr serve` serves `lib/<library>/audio/`.
 const std = @import("std");
 const os = @import("os");
@@ -203,7 +203,9 @@ const Far = struct {
     pub fn keepSession(_: *Far, _: core.ids.Uid, _: *const ninep.pairing.Key) void {}
 };
 
-const FarServer = server.Server(Far, .{ .fids = 16, .pending = 1 });
+/// The far end's side of the connection: zlktr-core's server link over its tree, holding as
+/// many requests as the deck keeps outstanding.
+const FarLink = ninep.link.Server(Far, .{ .fids = 16, .pending = deck.config.files.peer_in_flight }, msize);
 
 /// The far end: one connection accepted on the loopback and answered until it ends.
 const FarEnd = struct {
@@ -211,9 +213,7 @@ const FarEnd = struct {
     connection: std.atomic.Value(i32) = .init(-1),
     finished: std.atomic.Value(bool) = .init(false),
     far: Far = .{},
-    machine: FarServer = .init(msize),
-    in: [msize]u8 = undefined,
-    out: [FarServer.outBytes(msize)]u8 = undefined,
+    link: FarLink = undefined,
 
     fn run(self: *FarEnd) void {
         defer self.finished.store(true, .release);
@@ -222,25 +222,25 @@ const FarEnd = struct {
         const fd: i32 = @intCast(rc);
         self.connection.store(fd, .release);
         defer os.sys.close(fd);
+        self.link.init();
         while (true) {
-            if (!readAll(fd, self.in[0..4])) return;
-            const size = std.mem.readInt(u32, self.in[0..4], .little);
-            if (size < 7 or size > msize or !readAll(fd, self.in[4..size])) return;
-            switch (self.machine.answer(&self.far, self.in[0..size], &self.out)) {
-                .reply => |bytes| if (!writeAll(fd, bytes)) return,
-                .pending, .drop => return,
+            // every whole message that has arrived, and each reply as it is ready
+            while (true) {
+                switch (self.link.step(&self.far)) {
+                    .answered => continue,
+                    .drop => return,
+                    .idle => {},
+                }
+                const bytes = self.link.pending() orelse break;
+                if (!writeAll(fd, bytes)) return;
+                self.link.sent(bytes.len);
             }
+            const space = self.link.space();
+            if (space.len == 0) return;
+            const got = linux.read(fd, space.ptr, space.len);
+            if (linux.errno(got) != .SUCCESS or got == 0) return;
+            self.link.arrived(got);
         }
-    }
-
-    fn readAll(fd: i32, into: []u8) bool {
-        var at: usize = 0;
-        while (at < into.len) {
-            const rc = linux.read(fd, into[at..].ptr, into.len - at);
-            if (linux.errno(rc) != .SUCCESS or rc == 0) return false;
-            at += rc;
-        }
-        return true;
     }
 
     fn writeAll(fd: i32, bytes: []const u8) bool {

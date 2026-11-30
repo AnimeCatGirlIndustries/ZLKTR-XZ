@@ -101,48 +101,55 @@ const Far = struct {
     pub fn keepSession(_: *Far, _: core.ids.Uid, _: *const ninep.pairing.Key) void {}
 };
 
-const FarServer = server.Server(Far, .{ .fids = 8, .pending = 1 });
+/// The far end's side of the connection: zlktr-core's server link over its tree, holding as
+/// many requests as the deck keeps outstanding.
+const FarLink = ninep.link.Server(Far, .{ .fids = 8, .pending = 4 }, msize);
 
 /// The far end: messages answered on `fd` until it ends, or until `stop_after` messages when
 /// one is given, and then its end closed.
 const FarEnd = struct {
     fd: i32,
     stop_after: ?usize = null,
-    /// After this many messages, every message is read and none answered: a far end that
-    /// has stopped answering, its socket still open.
+    /// After this many messages, everything sent is read and nothing is answered: a far end
+    /// that has stopped answering, its socket still open.
     deaf_after: ?usize = null,
     far: Far = .{},
-    machine: FarServer = .init(msize),
-    in: [msize]u8 = undefined,
-    out: [FarServer.outBytes(msize)]u8 = undefined,
+    link: FarLink = undefined,
+    unheard: [4096]u8 = undefined,
 
     fn run(self: *FarEnd) void {
+        self.link.init();
         var answered: usize = 0;
         defer os.sys.close(self.fd);
         while (true) {
-            if (self.stop_after) |n| if (answered >= n) return;
-            if (!readAll(self.fd, self.in[0..4])) return;
-            const size = std.mem.readInt(u32, self.in[0..4], .little);
-            if (size < 7 or size > msize or !readAll(self.fd, self.in[4..size])) return;
-            if (self.deaf_after) |n| if (answered >= n) continue;
-            switch (self.machine.answer(&self.far, self.in[0..size], &self.out)) {
-                .reply => |bytes| if (!writeAll(self.fd, bytes)) return,
-                // held: its flush is answered when it comes
-                .pending => {},
-                .drop => return,
+            // every whole message that has arrived, and each reply as it is ready
+            while (true) {
+                // at its last message no more is answered; what it answered is still sent
+                const stopped = if (self.stop_after) |n| answered >= n else false;
+                const deaf = if (self.deaf_after) |n| answered >= n else false;
+                if (!stopped and !deaf) switch (self.link.step(&self.far)) {
+                    .answered => {
+                        answered += 1;
+                        continue;
+                    },
+                    .drop => return,
+                    .idle => {},
+                };
+                if (self.link.pending()) |bytes| {
+                    if (!writeAll(self.fd, bytes)) return;
+                    self.link.sent(bytes.len);
+                    continue;
+                }
+                if (stopped) return;
+                break;
             }
-            answered += 1;
+            const deaf = if (self.deaf_after) |n| answered >= n else false;
+            const space: []u8 = if (deaf) &self.unheard else self.link.space();
+            if (space.len == 0) return;
+            const rc = linux.read(self.fd, space.ptr, space.len);
+            if (linux.errno(rc) != .SUCCESS or rc == 0) return;
+            if (!deaf) self.link.arrived(rc);
         }
-    }
-
-    fn readAll(fd: i32, into: []u8) bool {
-        var at: usize = 0;
-        while (at < into.len) {
-            const rc = linux.read(fd, into[at..].ptr, into.len - at);
-            if (linux.errno(rc) != .SUCCESS or rc == 0) return false;
-            at += rc;
-        }
-        return true;
     }
 
     fn writeAll(fd: i32, bytes: []const u8) bool {

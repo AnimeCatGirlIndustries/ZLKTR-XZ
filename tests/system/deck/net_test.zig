@@ -69,53 +69,57 @@ fn sendAll(fd: i32, bytes: []const u8) !void {
     }
 }
 
-fn readAll(fd: i32, into: []u8) !void {
-    var at: usize = 0;
-    while (at < into.len) {
-        const rc = linux.read(fd, into[at..].ptr, into.len - at);
-        if (linux.errno(rc) != .SUCCESS or rc == 0) return error.ConnectionEnded;
-        at += rc;
-    }
-}
+/// A desktop's end of a connection, as a desktop makes it: zlktr-core's client link over
+/// the socket, so what crosses is whatever core's two links speak to each other.
+const Desk = ninep.link.Client(.{ .files = 2, .requests = 2 }, msize);
+var desk: Desk = .{};
+var desk_fd: i32 = -1;
 
-/// One whole message, waited for.
-fn receive(fd: i32) ![]const u8 {
-    try readAll(fd, buffer[0..4]);
-    const size = std.mem.readInt(u32, buffer[0..4], .little);
-    if (size < 7 or size > msize) return error.TestUnexpectedResult;
-    try readAll(fd, buffer[4..size]);
-    return buffer[0..size];
-}
+const Opened = union(enum) { session: ninep.opening.Session, failed: ninep.link.Ended };
 
-/// The opening driven to its end over the socket.
-fn open(fd: i32, opening: *ninep.opening.Opening) !ninep.opening.Opened {
-    var out: [256]u8 = undefined;
+/// Bytes sent and received until the link has something to say.
+fn next() Desk.Event {
     while (true) {
-        switch (opening.send(&out)) {
-            .message => |m| {
-                try sendAll(fd, m.head);
-                try sendAll(fd, m.body);
-            },
-            .ended => return error.TestUnexpectedResult,
-            .idle => {},
-        }
-        const message = receive(fd) catch |e| switch (e) {
+        while (desk.pending()) |bytes| {
             // a server that refuses may end the connection
-            error.ConnectionEnded => return .{ .failed = .{ .ended = .closed } },
-            else => return e,
-        };
-        switch (opening.receive(message)) {
-            .more => {},
-            else => |done| return done,
+            sendAll(desk_fd, bytes) catch {
+                desk.closed();
+                break;
+            };
+            desk.sent(bytes.len);
         }
+        const event = desk.next();
+        if (event != .none) return event;
+        if (desk.pending() != null) continue;
+        const space = desk.space();
+        const rc = linux.read(desk_fd, space.ptr, space.len);
+        if (linux.errno(rc) != .SUCCESS or rc == 0) {
+            desk.closed();
+            continue;
+        }
+        desk.arrived(rc);
     }
 }
 
-/// A request on a session, and its reply.
-fn ask(fd: i32, message: p.Message) !p.Message {
-    var out: [256]u8 = undefined;
-    try sendAll(fd, try ninep.codec.encode(&out, msize, 1, message));
-    return (try ninep.codec.decode(try receive(fd), msize)).message;
+/// A session opened over the socket as `ours`, or why none was.
+fn open(fd: i32, ours: core.ids.Uid, proof: ninep.opening.Proof, random: ninep.pairing.Random) Opened {
+    desk_fd = fd;
+    desk.begin(ours, "", proof, random, msize);
+    while (true) switch (next()) {
+        .opened => |session| return .{ .session = session },
+        .ended => |why| return .{ .failed = why },
+        .none, .done => {},
+    };
+}
+
+/// A request on the session last opened, and its result.
+fn ask(request: ninep.client.Request) !ninep.client.Done {
+    const token = desk.submit(request).token;
+    while (true) switch (next()) {
+        .done => |d| if (d.token.slot == token.slot and d.token.generation == token.generation) return d.done,
+        .ended => return error.ConnectionEnded,
+        .opened, .none => {},
+    };
 }
 
 /// What the screen would draw, once the thread has published something matching `want`.
@@ -252,18 +256,17 @@ test "a desktop pairs by the code the deck shows, reads the deck's device record
 
     // typed on the desktop
     const fd = try connect();
-    var opening: ninep.opening.Opening = .init(desktop_uid, msize, "", .{ .code = &typed }, @splat(0x42));
-    const session = (try open(fd, &opening)).session;
+    const session = open(fd, desktop_uid, .{ .code = &typed }, @splat(0x42)).session;
     try testing.expectEqual(deck_uid, session.server);
     const paired = try awaitPairing(&pairedNow);
     try testing.expectEqual(desktop_uid, paired.paired.?);
     try testing.expectEqual(@as(?[6]u8, null), paired.code);
 
     // the device record
-    _ = try ask(fd, .{ .twalk = try .init(ninep.client.root_fid, 2, &.{"device"}) });
-    _ = try ask(fd, .{ .topen = .{ .fid = 2, .mode = p.open_mode.read } });
-    const read = try ask(fd, .{ .tread = .{ .fid = 2, .offset = 0, .count = 1024 } });
-    const device = (try core.model.device.Device.decode(read.rread.data)).device;
+    const opened = (try ask(.{ .open = .{ .path = "device", .access = .read } })).opened;
+    var record: [1024]u8 = undefined;
+    const read = (try ask(.{ .read = .{ .file = opened.file, .offset = 0, .into = &record } })).read;
+    const device = (try core.model.device.Device.decode(record[0..read])).device;
     try testing.expectEqual(deck_uid, device.uid);
     try testing.expectEqualStrings(deck.config.net.name, device.name);
     try testing.expectEqualStrings("test-build", device.program);
@@ -272,15 +275,13 @@ test "a desktop pairs by the code the deck shows, reads the deck's device record
     // back, by the key alone: no code is shown now
     const again = try connect();
     defer os.sys.close(again);
-    var resuming: ninep.opening.Opening = .init(desktop_uid, msize, "", .{ .session = &session.key }, @splat(0x24));
-    try testing.expectEqual(deck_uid, (try open(again, &resuming)).session.server);
+    try testing.expectEqual(deck_uid, open(again, desktop_uid, .{ .session = &session.key }, @splat(0x24)).session.server);
 
     // a key the deck never gave
     const other = try connect();
     defer os.sys.close(other);
     const never: ninep.pairing.Key = @splat(0x99);
-    var guessing: ninep.opening.Opening = .init(desktop_uid, msize, "", .{ .session = &never }, @splat(0x25));
-    try testing.expect((try open(other, &guessing)) == .failed);
+    try testing.expect(open(other, desktop_uid, .{ .session = &never }, @splat(0x25)) == .failed);
 }
 
 const mdns = core.mdns;
@@ -468,8 +469,7 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
     for (&typed, shown.code.?) |*t, d| t.* = '0' + d;
     const fd = try connect();
     defer os.sys.close(fd);
-    var opening: ninep.opening.Opening = .init(.from(0xFEDC_BA98_7654_3210), msize, "", .{ .code = &typed }, @splat(0x42));
-    _ = (try open(fd, &opening)).session;
+    _ = open(fd, .from(0xFEDC_BA98_7654_3210), .{ .code = &typed }, @splat(0x42)).session;
     const paired = try awaitPairing(&pairedNow);
     try testing.expectEqual(@as(?core.ids.Uid, .from(0xFEDC_BA98_7654_3210)), paired.paired);
     try testing.expectEqualStrings("Studio", paired.pairedName());
@@ -592,6 +592,5 @@ test "a code ended at the deck is said cancelled, and a desktop that types it th
 
     const fd = try connect();
     defer os.sys.close(fd);
-    var opening: ninep.opening.Opening = .init(desktop_uid, msize, "", .{ .code = &typed }, @splat(0x42));
-    try testing.expect((try open(fd, &opening)) == .failed);
+    try testing.expect(open(fd, desktop_uid, .{ .code = &typed }, @splat(0x42)) == .failed);
 }
