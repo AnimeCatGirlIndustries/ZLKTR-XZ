@@ -3,7 +3,8 @@
 //! and the deck program, then runs the loop that gates the watchdog on the program's
 //! heartbeat and restarts what exits, until an end is asked: the power switch off or SIGUSR2
 //! a power-off, SIGTERM a restart (docs/components/supervisor/spec/README.md). Then the
-//! program is told to stop, awaited, the sticks unmounted, and the kernel asked for the end.
+//! program is told to stop, awaited, the sticks and the NAND's volumes unmounted, and the kernel asked
+//! for the end.
 //!
 //! What it does is a plan's list of steps, chosen by the kernel's command line and carried
 //! out here by one switch; what the loop decides is the loop's machine, carried out here a
@@ -59,7 +60,7 @@ pub fn main() void {
     var device: ?i32 = null;
     var waking: wakes = undefined;
     for (duties.steps) |step| switch (step) {
-        .mount => |m| _ = start.mount(m),
+        .mount, .volume => |m| _ = start.mount(m),
         .watchdog => {
             device = os.watchdog.open();
             if (device) |fd| os.watchdog.kick(fd);
@@ -107,7 +108,7 @@ pub fn main() void {
         turn.carryOut(&last);
         if (end.signal) |sig| turn.signal(end.pids[0..end.n_pids], sig);
         switch (end.action) {
-            .finish => |then| turn.finish(then, duties.sticks_dir),
+            .finish => |then| turn.finish(then, duties.sticks_dir, duties.volumes),
             .none, .tell, .end, .to_power_off => {},
         }
         waking.wait(end.sleep_until);

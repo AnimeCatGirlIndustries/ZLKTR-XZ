@@ -55,6 +55,24 @@ pub fn unmount(target: [*:0]const u8) linux.E {
     return linux.errno(linux.umount2(target, 0));
 }
 
+/// Make the file system mounted on `target` read-only where it stands, though something on
+/// it is held open: what was written to it is on its device when this returns. The kernel's
+/// error: SUCCESS when it is read-only.
+pub fn remountReadOnly(target: [*:0]const u8) linux.E {
+    return linux.errno(linux.mount("", target, "", linux.MS.REMOUNT | linux.MS.RDONLY, 0));
+}
+
+/// Whether a file system is mounted on exactly `target`, by the kernel's list of mounts.
+pub fn mounted(mounts: []const u8, target: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, mounts, '\n');
+    while (lines.next()) |line| {
+        var words = std.mem.splitScalar(u8, line, ' ');
+        _ = words.next() orelse continue;
+        if (std.mem.eql(u8, words.next() orelse continue, target)) return true;
+    }
+    return false;
+}
+
 /// The places file systems are mounted under a directory, from the kernel's list of mounts
 /// (the text of /proc/mounts, whose second field is where): `dir` ends with its `/`, so a
 /// place that only begins with the same letters is not under it.
@@ -93,4 +111,17 @@ test "what is mounted under a directory is found in the kernel's list, and nothi
     try testing.expectEqual(@as(?[]const u8, null), found.next());
     var none = under(mounts, "/mnt/");
     try testing.expectEqual(@as(?[]const u8, null), none.next());
+}
+
+test "a mount is found on exactly its place, and not on one that only begins like it" {
+    const mounts =
+        \\proc /proc proc rw,relatime 0 0
+        \\ubi0:config /var/lib/config ubifs rw,nosuid,nodev,noexec 0 0
+        \\tmpfs /var/lib/configs tmpfs rw 0 0
+        \\
+    ;
+    try testing.expect(mounted(mounts, "/var/lib/config"));
+    try testing.expect(!mounted(mounts, "/var/lib/data"));
+    try testing.expect(!mounted(mounts, "/var/lib"));
+    try testing.expect(mounted(mounts, "/var/lib/configs"));
 }

@@ -97,6 +97,10 @@ pub const Step = union(enum) {
     mount: Mount,
     /// Open the hardware watchdog, which arms it, and kick it.
     watchdog,
+    /// A writable volume of the NAND mounted, after the watchdog (a mount that replays a
+    /// journal takes a while) and after the kernel's log is open (a volume that is not
+    /// there, on a unit not laid out, is said there). Its failure stops nothing.
+    volume: Mount,
     /// Say what the kernel's command line lacks of the isolation this core's threads rely on.
     check_isolation: u8,
     write: Write,
@@ -137,6 +141,9 @@ pub const Plan = struct {
     switch_level: [:0]const u8 = "/sys/class/misc/mcu-power/switch",
     /// What is unmounted before the power-off: everything mounted under it.
     sticks_dir: []const u8 = board.usb.sticks_dir,
+    /// The NAND's writable volumes, unmounted at the stop after the sticks, in this order;
+    /// one still held is made read-only. None in a plan with no program.
+    volumes: []const [:0]const u8 = &.{},
 };
 
 /// Mounted before anything else, and before the plan is chosen: the plan's words are read
@@ -147,7 +154,7 @@ pub const proc: Mount = .{ .source = "proc", .target = "/proc", .fstype = "proc"
 pub fn of(kind: Kind, emulator: bool) Plan {
     return switch (kind) {
         inline else => |k| switch (emulator) {
-            inline else => |e| .{ .steps = comptime steps(k, e) },
+            inline else => |e| .{ .steps = comptime steps(k, e), .volumes = if (k == .recovery) &.{} else &volume_targets },
         },
     };
 }
@@ -174,6 +181,19 @@ const system = [_]Mount{
     .{ .source = "tmpfs", .target = "/tmp", .fstype = "tmpfs", .data = "size=32m" },
     .{ .source = "cgroup2", .target = "/sys/fs/cgroup", .fstype = "cgroup2" },
 };
+/// Logs, in RAM, never written to the flash: the plans that have a program.
+const logs: Mount = .{ .source = "tmpfs", .target = "/var/log", .fstype = "tmpfs", .flags = .{ .nosuid = true, .nodev = true }, .data = "size=8m,mode=0755" };
+/// The NAND's writable volumes in the `ubi` partition the kernel attaches: the system's
+/// configuration, and what the program keeps. The plans that have a program mount them, the
+/// release on its flash root and the utility on its RAM root alike, since the program writes
+/// the NAND in its use and development is to exercise that. On a unit not laid out there is
+/// no such volume, and the mount is refused and said.
+const volumes = [_]Mount{
+    .{ .source = "ubi0:config", .target = "/var/lib/config", .fstype = "ubifs", .flags = .{ .nosuid = true, .nodev = true, .noexec = true } },
+    .{ .source = "ubi0:data", .target = "/var/lib/data", .fstype = "ubifs", .flags = .{ .nosuid = true, .nodev = true, .noexec = true } },
+};
+/// The order they are let go of at the stop: the reverse of their mounting.
+const volume_targets = [_][:0]const u8{ volumes[1].target, volumes[0].target };
 /// The program's scratch space: the plans that have a program.
 const cache: Mount = .{ .source = "tmpfs", .target = "/mnt/cache", .fstype = "tmpfs", .data = "size=64m,mode=0755" };
 /// The pseudo-terminals an SSH login is given: the plans that have the SSH server. The
@@ -258,9 +278,9 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
         const has_tools = kind != .release;
         var list: []const Step = &.{};
 
-        // the pseudo file systems (devtmpfs gives /dev); nothing from the NAND
+        // the pseudo file systems (devtmpfs gives /dev) and the RAM's; nothing from the NAND
         for (system) |m| list = list ++ [_]Step{.{ .mount = m }};
-        if (has_program) list = list ++ [_]Step{.{ .mount = cache }};
+        if (has_program) list = list ++ [_]Step{ .{ .mount = cache }, .{ .mount = logs } };
         if (has_tools) list = list ++ [_]Step{ .{ .mount = terminals }, .{ .mount = debugfs } };
         // armed as soon as /dev exists: a loader that started the watchdog resets the machine
         // if nothing kicks it within its period, and the rest of the start can take seconds
@@ -271,6 +291,9 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
         for (sysctls) |w| list = list ++ [_]Step{.{ .write = w }};
         // with the kernel's limit on user lines off (the last sysctl), every line from here
         list = list ++ [_]Step{.open_log};
+        if (has_program) for (volumes) |v| {
+            list = list ++ [_]Step{.{ .volume = v }};
+        };
         list = list ++ [_]Step{.{ .write = .{ .path = cgroup_root ++ "/cgroup.subtree_control", .value = "+cpu +cpuset +memory +io +pids" } }};
         for (groups) |g| {
             const dir = cgroup_root ++ "/" ++ g.name;
@@ -527,16 +550,53 @@ test "the cgroup tree: its controllers first, then four cores split and one giga
     try testing.expect(writes(plan, "/sys/fs/cgroup/system/memory.max", "96M"));
 }
 
-test "no plan mounts anything kept on the NAND" {
+test "the plans with a program mount the NAND's config and data volumes after the kernel's log, and let go of data then config at the stop; recovery mounts nothing of the NAND; no plan mounts the root's volume" {
     for (kinds) |kind| for (either) |emulator| {
-        for (of(kind, emulator).steps) |step| switch (step) {
+        const plan = of(kind, emulator);
+        // nothing of the NAND among the mounts made before the watchdog
+        for (plan.steps) |step| switch (step) {
             .mount => |m| {
                 try testing.expect(!std.mem.startsWith(u8, m.source, "ubi"));
-                try testing.expect(!std.mem.eql(u8, m.fstype, "ubifs") and !std.mem.eql(u8, m.fstype, "jffs2"));
+                try testing.expect(!std.mem.eql(u8, m.fstype, "ubifs"));
+            },
+            .volume => |v| {
+                try testing.expect(!std.mem.eql(u8, v.source, "ubi0:system"));
+                try testing.expect(!v.flags.read_only and v.flags.nosuid and v.flags.nodev and v.flags.noexec);
             },
             else => {},
         };
+        if (kind == .recovery) {
+            try testing.expectEqual(@as(?usize, null), first(plan, .volume));
+            try testing.expectEqual(@as(usize, 0), plan.volumes.len);
+            continue;
+        }
+        const at = first(plan, .volume).?;
+        try testing.expect(first(plan, .open_log).? < at and first(plan, .watchdog).? < at);
+        try testing.expectEqual(at + 1, last(plan, .volume).?);
+        try testing.expectEqualStrings("ubi0:config", plan.steps[at].volume.source);
+        try testing.expectEqualStrings("/var/lib/config", plan.steps[at].volume.target);
+        try testing.expectEqualStrings("ubi0:data", plan.steps[at + 1].volume.source);
+        try testing.expectEqualStrings("/var/lib/data", plan.steps[at + 1].volume.target);
+        // before anything is started that could write there
+        try testing.expect(last(plan, .volume).? < first(plan, .service).?);
+        try testing.expectEqual(@as(usize, 2), plan.volumes.len);
+        try testing.expectEqualStrings("/var/lib/data", plan.volumes[0]);
+        try testing.expectEqualStrings("/var/lib/config", plan.volumes[1]);
     };
+}
+
+test "the plans with a program keep their logs in RAM" {
+    for ([_]Kind{ .release, .utility }) |kind| {
+        var found = false;
+        for (of(kind, false).steps) |step| switch (step) {
+            .mount => |m| if (std.mem.eql(u8, m.target, "/var/log")) {
+                try testing.expectEqualStrings("tmpfs", m.fstype);
+                found = true;
+            },
+            else => {},
+        };
+        try testing.expect(found);
+    }
 }
 
 test "the numbers the loop runs by are every plan's" {
@@ -550,13 +610,15 @@ test "the numbers the loop runs by are every plan's" {
     }
 }
 
-test "/run takes no device and no program with its owner's rights; the sizes are the plan's" {
+test "/run and /var/log take no device and no program with its owner's rights; the sizes are the plan's" {
     for (kinds) |kind| for (either) |emulator| {
         for (of(kind, emulator).steps) |step| switch (step) {
             .mount => |m| {
                 const is_run = std.mem.eql(u8, m.target, "/run");
-                try testing.expectEqual(os.mount.Flags{ .nosuid = is_run, .nodev = is_run }, m.flags);
+                const guarded = is_run or std.mem.eql(u8, m.target, "/var/log");
+                try testing.expectEqual(os.mount.Flags{ .nosuid = guarded, .nodev = guarded }, m.flags);
                 if (is_run) try testing.expectEqualStrings("mode=0755", m.data.?);
+                if (std.mem.eql(u8, m.target, "/var/log")) try testing.expectEqualStrings("size=8m,mode=0755", m.data.?);
                 if (std.mem.eql(u8, m.target, "/tmp")) try testing.expectEqualStrings("size=32m", m.data.?);
                 if (std.mem.eql(u8, m.target, "/mnt/cache")) try testing.expectEqualStrings("size=64m,mode=0755", m.data.?);
                 if (std.mem.eql(u8, m.target, "/dev/pts")) try testing.expectEqualStrings("mode=0600", m.data.?);

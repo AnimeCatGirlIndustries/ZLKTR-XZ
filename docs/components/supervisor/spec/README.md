@@ -48,13 +48,14 @@ The steps, in this order (`plan.steps`). A step that fails is said and the start
 
 | | Step | Plans | Does |
 |---|---|---|---|
-| 1 | mounts | all | `sysfs` on `/sys`; `devtmpfs` on `/dev`; `tmpfs` on `/run` (`nosuid`, `nodev`, `mode=0755`); `tmpfs` on `/tmp` (`size=32m`); `cgroup2` on `/sys/fs/cgroup`. Nothing kept on the NAND is mounted |
-| | | release, utility | `tmpfs` on `/mnt/cache` (`size=64m,mode=0755`) |
+| 1 | mounts | all | `sysfs` on `/sys`; `devtmpfs` on `/dev`; `tmpfs` on `/run` (`nosuid`, `nodev`, `mode=0755`); `tmpfs` on `/tmp` (`size=32m`); `cgroup2` on `/sys/fs/cgroup`. Nothing kept on the NAND is mounted here |
+| | | release, utility | `tmpfs` on `/mnt/cache` (`size=64m,mode=0755`); `tmpfs` on `/var/log` (`nosuid`, `nodev`, `size=8m,mode=0755`): logs are never written to the flash |
 | | | utility, recovery | `devpts` on `/dev/pts` (`mode=0600`); `debugfs` on `/sys/kernel/debug` |
 | 2 | watchdog | all | `/dev/watchdog` opened, which arms it, and kicked. It is never closed |
 | 3 | isolation check | release, utility | a warning for each of `isolcpus` (not listing core 3), `nohz_full`, `irqaffinity` the command line lacks |
 | 4 | sysctls | all | `vm.min_free_kbytes` 16384, `vm.dirty_background_bytes` 4194304, `vm.dirty_bytes` 16777216, `vm.dirty_writeback_centisecs` 100, `vm.swappiness` 0, `vm.vfs_cache_pressure` 50, `kernel.printk_devkmsg` on |
 | 5 | the kernel's log | all | `/dev/kmsg` opened: from here every line goes to the console and to the kernel's log |
+| 5a | the NAND's volumes | release, utility | `ubi0:config` on `/var/lib/config`, then `ubi0:data` on `/var/lib/data`, each `ubifs` with `nosuid`, `nodev`, `noexec` (`plan.volumes`). After the watchdog, since a mount that replays a journal takes a while, and after the log, so that a volume that is not there (a unit whose NAND is not laid out, or a kernel that attached no `ubi` partition) is said: `mount ubi0:config on /var/lib/config: ERROR`. The start goes on without it |
 | 6 | cgroups | all | the controllers and the three groups, below |
 | 7 | governor | all, not with `emu` | `performance` to `cpufreq/policy0/scaling_governor` |
 | 8 | audio interrupt | release, utility | the thread of the interrupt named `20ec000.dma-controller` made SCHED_FIFO `board.fifo.audio_interrupt` (85), then the interrupt put on `board.cores.audio` (3). If the class is refused the interrupt is left where it is |
@@ -213,7 +214,7 @@ The order, with the times in `stop.zig`:
 | 1 | Every running process, services and program, is sent SIGTERM. Nothing is started again from here, and an exit is no failure. The deck program fades its decks and lets its drives go | at once |
 | 2 | The program is waited for. The services are not | up to `deadline_ns`, 12 s from step 1 |
 | 3 | A program still there is sent SIGKILL, it alone: `the program did not exit in time: ended` | waited `kill_wait_ns`, 1 s more |
-| 4 | `stopped: the kernel is asked to power off` (or `to restart`); `sync`, said `written out in N ms`; every file system mounted under `/run/stick/` (`board.usb.sticks_dir`) is unmounted, said `unmounted PATH` or `unmount PATH: ERROR` | the kernel's |
+| 4 | `stopped: the kernel is asked to power off` (or `to restart`); `sync`, said `written out in N ms`; every file system mounted under `/run/stick/` (`board.usb.sticks_dir`) is unmounted, said `unmounted PATH` or `unmount PATH: ERROR`; then `/var/lib/data` and `/var/lib/config`, each that is mounted (`turn.letGoVolumes`): unmounted, which commits a UBIFS volume's journal; when something still holds a file on it (the services are not waited for), made read-only where it stands, which commits it too: `PATH is busy: made read-only`. The kernel refuses read-only while a file on it is open for writing; then it is left mounted, what was written being on the flash already by the `sync`: `PATH is held open for writing: left mounted, written out by the sync` | the kernel's |
 | 5 | `the kernel is asked for the power_off now` (or `restart`), then `reboot(2)` | the kernel's |
 
 With no program running (the recovery plan, or a program held, waiting or given up) an
@@ -279,27 +280,19 @@ boots it here: the emulator's runner has no release start.
 | `/dev` | the supervisor mounts devtmpfs | the same: the kernel mounts no devtmpfs of its own (`DEVTMPFS_MOUNT` is off in every variant). The `system` volume ships a real `/dev/console` (character 5, 1) under that mount point: the kernel opens it on the root to give init its descriptors 0 to 2, and without it init starts with none. The devtmpfs mount then hides it |
 | A root that will not mount | not a case | the kernel panics before the supervisor exists and restarts 10 s later, for ever. Falling back to `kernel_b`'s recovery after repeated failures is the loader's (a boot count), not the supervisor's |
 
-### What the release plan mounts
+### What the plans mount
 
-After today's (`/proc`, `/sys`, `/dev`, `/run`, `/tmp`, the cgroup tree, `/mnt/cache`), in this
-order, each a step that is said and does not stop the start when it fails:
-
-| Mount | Source | Options | Holds |
-|---|---|---|---|
-| `/var/log` | tmpfs | `size=8m,mode=0755`, `nosuid`, `nodev` (a choice) | logs, never written to flash |
-| `/var/lib/config` | `ubi0:config`, `ubifs` | `nosuid`, `nodev`, `noexec` | the system's configuration (below); no DJ's settings |
-| `/var/lib/data` | `ubi0:data`, `ubifs` | `nosuid`, `nodev`, `noexec` | what the program keeps: nothing yet; the library's cache when it is built |
-
-A volume that does not mount is said (`mount /var/lib/config: ERROR`) and the program is
-started without it: it keeps nothing it cannot lose, and its settings are on the stick
-today. The test "no plan mounts anything kept on the NAND" becomes "the release plan mounts
-`ubi0:config` and `ubi0:data` and nothing else of the NAND; no plan mounts `ubi0:system`
-writable".
+Built: the release and the utility plans mount `/var/log` in RAM and the NAND's two writable
+volumes ("The start", steps 1 and 5a), and the stop lets the volumes go ("How a run ends",
+step 4). A volume that does not mount is said and the program is started without it: it
+keeps nothing it cannot lose, and its settings are on the stick. The plan's test says the
+plans with a program mount `ubi0:config` and `ubi0:data` and nothing else of the NAND, that
+recovery mounts nothing of it, and that no plan mounts `ubi0:system`.
 
 | Plan | With the root on flash |
 |---|---|
-| release | the flash root and the three mounts above |
-| utility | unchanged: the RAM root by TFTP, so development never writes the NAND. Whether it also mounts `config` and `data` is a choice for the owner: not mounting them (as today) keeps a development image off the flash; mounting them read-write lets a development image try the release's persistence, and writes the unit's NAND |
+| release | the flash root, and the mounts above |
+| utility | the RAM root by TFTP, and the same volumes as the release, read-write. The owner's answer, relayed by the kernel's session: the program writes the NAND in its use, and development is to exercise that, not avoid it; the kernel's next key attaches the `ubi` partition in the utility image too |
 | recovery | unchanged: its RAM root from `kernel_b`, nothing of the NAND mounted. Its use grows: the image a person repairs or lays out the UBI partition from, by SSH, with the tools the delivery project puts in it, and the image the loader's boot count falls back to |
 
 ### What it must not assume is in RAM
@@ -309,16 +302,20 @@ writable".
 - The programs' code is read from flash, not from RAM. The program locks every page mapped at its start (`os.sched.lockPresentMemory`, `mlockall(MCL_CURRENT)`), so its code is read once, as it starts, and never faulted in from NAND by a real-time thread. The supervisor locks nothing: its code can be evicted and read again from flash, which costs a stop or a restart a few milliseconds. Proposed: the supervisor locks its pages at its start too, so a stop never waits on the flash for code.
 - Reading the identity from the `env` partition (`/proc/mtd`, `/dev/mtdN`) is unchanged: `env` keeps its name and place.
 
+**The hazard.** An image whose kernel attaches the `ubi` partition, on a unit whose NAND has
+not been laid out, runs the attach over the stock software's data and writes to it
+([unit.md](../../../unit.md), "The unit": its rule on `ubi.mtd=`). With the
+kernel's next key every image of ours attaches, the utility's included: no such image goes on
+a unit not laid out before the owner's word for that write. The supervisor's mounts change
+nothing of this: the attach is the kernel's, before the supervisor runs, and on a unit not
+laid out there is no `config` or `data` volume, so its mounts are refused.
+
 ### The stop
 
-Step 4 of "How a run ends" grows, after the sticks:
-
-| | Step |
-|---|---|
-| 4a | `sync`, as today |
-| 4b | each file system under `/run/stick/` unmounted, as today |
-| 4c | `/var/lib/data`, then `/var/lib/config`, unmounted; UBIFS commits its journal at the unmount. One that is busy (a service still holding a file, since services are not waited for) is remounted read-only instead, which commits it too, and said: `remount PATH read-only: busy` |
-| 4d | the kernel asked for the end, as today |
+Built ("How a run ends", step 4): after the sticks, `/var/lib/data` then `/var/lib/config`,
+each unmounted; or made read-only where it stands when it is busy, which the kernel allows
+only while nothing on it is open for writing; or else left mounted, the `sync` before having
+written it out. A place with nothing mounted on it is passed over unsaid.
 
 The watchdog is not kicked from step 4, as today: a commit that never ends is ended by the
 reset, and the line not said says where it waited. A power cut with no stop (the supply
@@ -384,12 +381,12 @@ Nothing beyond what runs today: the kernel's session finds all of it in the rele
 
 | Kind | Where | Checks |
 |---|---|---|
-| Pure | `plan.zig` | the words on the line; each plan's steps and their order; the services, the groups, the mounts, the loop's numbers |
+| Pure | `plan.zig` | the words on the line; each plan's steps and their order; the services, the groups, the mounts, the NAND's volumes and their order at the stop, the loop's numbers |
 | Pure | `loop.zig`, `stop.zig`, `services.zig`, `backoff.zig`, `watchdog.zig`, `wake.zig` | the gate; restarts, back-off and the give-up; the hold, path and arguments files; each end asked, the deadline, the kill, the ends that cross; the report's lines |
 | Pure | `identity.zig`, `irq.zig`, `cmdline.zig` | an environment sector's identity and each reason for none; the interrupt and its thread by name; the isolation check |
 | System | `tests/system/os/process_test.zig`, `signals_test.zig` | a program that cannot be run ends with 127; a signal and a child's end read from the descriptor |
 | Machine (`supervisor`) | `tests/machine/supervisor/start_test.zig` | a mount, a write, a node waited for, the isolation check, the audio interrupt placed, the identity's record, the Ethernet interface found and brought up |
-| Machine (`supervisor`) | `tests/machine/supervisor/turn_test.zig` | a program started in its group and reaped; the path file; the beat's time; what a due process finds; the switch's level; the unmount under the sticks' directory; the loop's sleep |
+| Machine (`supervisor`) | `tests/machine/supervisor/turn_test.zig` | a program started in its group and reaped; the path file; the beat's time; what a due process finds; the switch's level; the unmount under the sticks' directory; the NAND's volumes let go (one unmounted, one held by a reader made read-only, one held by a writer left mounted, a place with nothing mounted passed over, tmpfs standing in for UBIFS); the loop's sleep |
 | Machine (`os`) | `tests/machine/os/` | the watchdog opened and kicked; mounts and unmounts; an interface's address and bringing it up |
 | The emulator, `boot` | `zbuild/emulator.zig` | the supervisor as `/init` with the deck program: the plan carried out, a service that cannot be run started again after 500 and 1,000 ms; the switch off, the program stopped with status 0, the power-off asked |
 | The emulator, `restart` | `tests/emulator/standin_deck.zig`, `standin_restart.zig` | two starts with a stand-in for the program: the switch back on during the stop, the kernel restarting; and SIGTERM to PID 1, the stand-in's mount under `/run/stick/` unmounted, the restart, the switch never moved |

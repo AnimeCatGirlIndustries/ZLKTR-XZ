@@ -232,6 +232,45 @@ test "everything mounted under the sticks' directory is unmounted, and nothing e
     try testing.expect(Mounts.has("/run/sticky"));
 }
 
+test "the NAND's volumes are let go of at the stop: one unmounted, one held by a reader made read-only, one held by a writer left mounted, a place with nothing mounted passed over" {
+    const Mounts = struct {
+        var text: [8192]u8 = undefined;
+        fn has(target: []const u8) bool {
+            return os.mount.mounted(start.readText("/proc/mounts", &text), target);
+        }
+        fn writable(dir: []const u8) bool {
+            var buf: [96]u8 = undefined;
+            const path = std.fmt.bufPrintSentinel(&buf, "{s}/new", .{dir}, 0) catch unreachable;
+            const fd = linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644);
+            if (linux.errno(fd) != .SUCCESS) return false;
+            _ = linux.close(@intCast(fd));
+            return true;
+        }
+    };
+    // tmpfs stands in for UBIFS: what is checked is the order and the fall-back, not the type
+    for ([_][:0]const u8{ "/run/volumes/data", "/run/volumes/read", "/run/volumes/write" }) |target| {
+        try testing.expectEqual(linux.E.SUCCESS, start.mount(.{ .source = "tmpfs", .target = target, .fstype = "tmpfs", .data = "size=64k" }));
+    }
+    // a file made, then held open for reading on one, and one held open for writing on the
+    // other, as a service still running would
+    const made = linux.open("/run/volumes/read/held", .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(made));
+    _ = linux.close(@intCast(made));
+    const reader = linux.open("/run/volumes/read/held", .{ .ACCMODE = .RDONLY }, 0);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(reader));
+    defer _ = linux.close(@intCast(reader));
+    const writer = linux.open("/run/volumes/write/held", .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(writer));
+    defer _ = linux.close(@intCast(writer));
+
+    turn.letGoVolumes(&.{ "/run/volumes/data", "/run/volumes/read", "/run/volumes/write", "/run/volumes/none" });
+    try testing.expect(!Mounts.has("/run/volumes/data"));
+    // held by a reader: still there, and read-only
+    try testing.expect(Mounts.has("/run/volumes/read") and !Mounts.writable("/run/volumes/read"));
+    // held by a writer: the kernel refuses read-only, and it is left as it was
+    try testing.expect(Mounts.has("/run/volumes/write") and Mounts.writable("/run/volumes/write"));
+}
+
 test "the loop's sleep ends at its deadline, or at once when a child has ended" {
     var w = supervisor.wakes.open("xdj-xz power switch").?;
     // the power switch's input device is on this machine

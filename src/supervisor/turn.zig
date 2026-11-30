@@ -113,21 +113,44 @@ pub fn signal(pids: []const u32, sig: services.Signal) void {
     });
 }
 
-/// The end: everything written out, the sticks unmounted, and the kernel asked for the end:
+/// The end: everything written out, the sticks and then the NAND's writable volumes let go,
+/// and the kernel asked for the end:
 /// a power-off, whose handlers send the power controller the last frame, or a restart. It
 /// comes back only when the machine is still running, and says why. Each wait in it is the
 /// kernel's and has no bound of its own: the watchdog, not kicked from here, ends one that
 /// does not end. So each step is said as it is done, and the line that does not come says
 /// where the end waits.
-pub fn finish(then: Ending, sticks_dir: []const u8) void {
+pub fn finish(then: Ending, sticks_dir: []const u8, volumes: []const [:0]const u8) void {
     const began = os.sys.monotonicNs();
     linux.sync();
     log.info("written out in {d} ms", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
     unmountUnder(sticks_dir);
+    letGoVolumes(volumes);
     log.info("the kernel is asked for the {t} now", .{then});
     switch (then) {
         .power_off => log.info("power off: {t}", .{os.power.powerOff()}),
         .restart => log.info("restart: {t}", .{os.power.restart()}),
+    }
+}
+
+/// Let go of each of these places that has a file system mounted on it, in order: unmounted,
+/// which commits a UBIFS volume's journal. When something still holds a file on it (the
+/// services are not waited for) it is made read-only where it stands, which commits it too;
+/// the kernel refuses that while a file on it is open for writing, and then it is left as it
+/// is, with what was written already on the flash by the `sync` before. A place with nothing
+/// mounted (a unit whose NAND is not laid out) is passed over unsaid.
+pub fn letGoVolumes(targets: []const [:0]const u8) void {
+    var text: [4096]u8 = undefined;
+    const mounts = start.readText("/proc/mounts", &text);
+    for (targets) |target| {
+        if (!os.mount.mounted(mounts, target)) continue;
+        const e = os.mount.unmount(target);
+        if (e == .SUCCESS) {
+            log.info("unmounted {s}", .{target});
+        } else if (e == .BUSY) {
+            const r = os.mount.remountReadOnly(target);
+            if (r == .SUCCESS) log.warn("{s} is busy: made read-only", .{target}) else log.warn("{s} is held open for writing: left mounted, written out by the sync ({t})", .{ target, r });
+        } else log.warn("unmount {s}: {t}", .{ target, e });
     }
 }
 
