@@ -105,6 +105,7 @@ the container's code, the deck's reader) until the owner has read them.
 | LOAD with the navigator closed: open the navigator on the last source and load nothing (proposed), in place of the first loadable file? ([library.md](components/deck/spec/library.md)) | the USB browser's LOAD; deleting the first-file rule |
 | Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
 | Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
+| Settings on the unit's flash: a `config` volume beside `deck.conf` on the stick would be a second home for the settings. One home, or both, and which wins? | the flash root's `config` volume |
 | The library's tables and columns and the container's layout, as proposed in core (`../zlktr-core/docs/spec/schema.md`, `tables.md`, `container.md`): to be read and settled by the owner. The shape (one file a library, assets a table, a container under `.zlktr`) is settled | everything built on the library: core's statements and batch, the deck's reader, the desktop's scanner |
 
 ## The jog
@@ -207,6 +208,7 @@ the container's code, the deck's reader) until the owner has read them.
 
 | Item | State | Who |
 |---|---|---|
+| The root on the unit's NAND in place of a RAM root: the kernel's session proposes UBIFS on UBI (`../xz-linux/xz/docs/kernel/notes/flash-root.md`): volumes `system` (read-only root), `config`, `data`; the release kernel mounts `system` and runs the supervisor as init, no initramfs; the utility image keeps the TFTP RAM root. This project's side: the supervisor as init on a mounted root and what it mounts, its stop unmounting the writable volumes, the root as a volume image in the build, what the kernel keeps | asked: a Proposed section in the supervisor's spec | Prototype refactoring and architecture plan, with the kernel's session; the image's build, remediation |
 | A deck program that fails five times in a minute is given up for good, with one log line; a service likewise | open (`supervisor/services.zig`). Waits on the owner | — |
 | A hung deck is never killed: the hardware watchdog resets the machine after about 70 s | open | — |
 | A stop: one unforced unmount; services not waited for; `reboot(2)` returning leaves the machine up and fed | open (`supervisor/turn.zig`) | — |

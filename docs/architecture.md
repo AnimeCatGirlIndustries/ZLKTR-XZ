@@ -103,4 +103,5 @@ together. The host target is Linux with musl; the deck's is ARM Cortex-A9, 32-bi
 | `zig build measure`, `probes` | the hand-run programs, for the deck |
 
 `kernel.lock` names the kernel the emulator and the images use. It moves only to a key the
-kernel's session has handed over for zlktr-xz.
+kernel's session has handed over for zlktr-xz. The hand-over comes to the session that holds
+the Integration line, which moves the lock after the whole `test-deck`.
