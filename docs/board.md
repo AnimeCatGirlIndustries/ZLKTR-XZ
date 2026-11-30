@@ -46,21 +46,35 @@ session, and the deck then imports it; nothing is kept in two places. What needs
 stays here: the threads, `os`, `board`, the sound device, the panel's card, the links'
 device nodes, the supervisor.
 
-The order is the desktop's need, since nothing of its library can start without the first:
+How a piece arrives is core's rule (`../zlktr-core/docs/design.md`, "How a piece arrives"):
+a plan first, as `docs/spec/<piece>.md` on a branch of core, reviewed before code; then the
+code on a branch of core, verified and merged by core's session; then the deck deletes its
+copy in the change that adopts core's. Core takes only what a second program needs; std
+only, no I/O, no allocation, a machine's numbers as comptime parameters. Audio samples and
+DSP state may be `f32`; a position, a time, a tempo or a count never is. A board's bytes
+(LED maps, frame layouts, the control map) stay here: core takes the patterns and the
+settings' meaning as data a board fills in.
 
-1. The library's database: core's SQLite module, the schema in code, open and migrate, the
-   writer and the reader. Not built anywhere.
-2. The file formats' reading side: for WAV, AIFF, FLAC and MP3 the header and info and where
-   the audio lies, with the files' vocabulary. With core's tags and audio key that is the
-   desktop's scanner.
-3. Cues and loops as points read from a file's tags.
-4. Waveforms: the overview, then the detail, which drive preparation writes.
-5. Conversion, the resampler, LED patterns and the mixer settings' meaning: not needed for
-   the library; the resampler when the desktop previews.
+Two tracks run side by side.
+
+**Built in core, not moved** (the desktop's library cannot start without it):
+the library's database: the SQLite module, the schema in code, open and migrate, writer and
+reader. A module of its own in core. Who builds it is not settled.
+
+**Moved from the deck**, in core's order:
+
+1. `sinc/` and `dsp/`: self-contained.
+2. The audio formats (as `src/audio/` in core), the reading side first (header, info, where
+   the audio lies: with core's tags that is the desktop's scanner), then the decoders, the
+   conversion and the waveforms.
+3. The files' vocabulary, beside core's `listing`.
+4. What of `net/` is not machine.
+5. Cues and loops over `model.points` and `model.grid`, as pure functions, designed with
+   the engine's line.
 
 | Piece | Now | To core | Why the desktop wants it | State |
 |---|---|---|---|---|
-| Resampler | `src/deck/sinc/`, `src/deck/dsp/` | yes; planned now, moved after the library's pieces | the same sound when it previews or renders | asked |
+| Resampler | `src/deck/sinc/`, `src/deck/dsp/` | yes, the first move | the same sound when it previews or renders | asked |
 | File formats, conversion, waveforms | `src/deck/codec/`, `disk/convert.zig`, `src/deck/waveform/`, `vendor/minimp3/` | yes | it prepares a library: the same decode, the same overview and detail | asked |
 | 9P, pairing, discovery, listing | core already (`ninep`, `mdns`, `listing`) | the deck's `net/tree.zig`, `net/discovery.zig`, `net/pairing.zig` to be read for what is not machine | one protocol, one implementation | asked |
 | Files and the library | `src/deck/files/` (the ops), `disk/browser.zig`, `disk/preferences.zig`; the library's schema is core's spec with no code | first: the database (schema, open, migrate, writer, reader); then the op vocabulary and the navigator's paging | both ends read and write the same library | asked |
