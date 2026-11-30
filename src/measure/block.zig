@@ -36,9 +36,20 @@ const page_frames = arena.read.pageFrames(Cache);
 const track_pages = 48;
 const track_frames = track_pages * page_frames;
 
-/// The readings walk round this loop, a page inside each end of what is resident, so that
-/// a block at any step has its audio.
-const round: sinc.position.Loop = .{ .in = page_frames, .out = track_frames - page_frames };
+/// Where the readings play: a page inside each end of what is resident, so that a block at
+/// any step has its audio and never runs off the track.
+const first_frame = page_frames;
+const last_frame = track_frames - page_frames;
+
+/// `at`, or the other end of where the readings play when the next block heading `way`
+/// could leave it. The deck program's blocks hold no loop, so the readings hold none: a
+/// reading goes back as a cue does, by a cut between two blocks.
+fn kept(at: Position, way: Step) Position {
+    const margin = engine.span_frames;
+    if (way >= 0 and at.frame + margin >= last_frame) return .{ .frame = first_frame };
+    if (way < 0 and at.frame < first_frame + margin) return .{ .frame = last_frame };
+    return at;
+}
 
 /// A block's length, in nanoseconds: what a reading is against.
 pub const block_ns: u64 = @as(u64, engine.block_frames) * std.time.ns_per_s / deck.config.arena.rate;
@@ -98,6 +109,7 @@ pub fn run(blocks: u32) bool {
     log.info("the audio is noise in an arena of this program's own: the deck's page of {d} frames and its longest track, {d} lanes, {d} pages ({d} KiB), not the deck's {d} MiB", .{
         page_frames, stems_most, Cache.pages, Cache.memory_bytes / 1024, deck.config.arena.bytes / (1024 * 1024),
     });
+    log.info("each reading walks its track with no loop, as the deck program does, and goes back to the far end of the {d} resident frames before a block could leave them, by a cut", .{last_frame - first_frame});
     // the whole stack touched once, before anything is timed
     paint(stack_bytes - 96 * 1024);
     log.info("the thread's stack of {d} bytes touched before the first timed block", .{stack_bytes});
@@ -133,9 +145,11 @@ fn reading(case: Case, count: usize, blocks: u32) bool {
     var worst: u64 = 0;
     var sum: u64 = 0;
     var missing: u64 = 0;
+    const way = if (case.from != 0) case.from else case.to;
     for (0..blocks) |_| {
+        at = kept(at, way);
         const before = os.sys.monotonicNs();
-        const made = engine.make(Cache, &cache, &out, stems[0..count], 0, at, case.from, case.to, round, track_frames);
+        const made = engine.make(Cache, &cache, &out, stems[0..count], 0, at, case.from, case.to, null, track_frames);
         const taken = os.sys.monotonicNs() - before;
         sum += taken;
         worst = @max(worst, taken);
@@ -194,7 +208,7 @@ const slack = 4096;
 fn stack() bool {
     var out: [engine.block_frames][2]f32 = undefined;
     paint(looked);
-    const made = engine.make(Cache, &cache, &out, &stems, 0, .{ .frame = 2 * page_frames, .part = 1 }, 8 * unit, 8 * unit, round, track_frames);
+    const made = engine.make(Cache, &cache, &out, &stems, 0, .{ .frame = 2 * page_frames, .part = 1 }, 8 * unit, 8 * unit, null, track_frames);
     const bytes = used();
     std.mem.doNotOptimizeAway(made);
     if (bytes) |n| {
