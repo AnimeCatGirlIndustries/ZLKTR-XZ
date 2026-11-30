@@ -257,6 +257,115 @@ Open for shape B: whether a power-off asked by the standby key with the power sw
 on is a restart (as `poweroff` with the switch on is today) or a power-off held until the key
 is pressed again; that is the power controller's, and a reading on the unit.
 
+## The root on the unit's flash (Proposed)
+
+Not built; for the owner to read. The kernel's half (the partition map, UBI and its volumes,
+the command line) is the kernel project's proposal,
+`../xz-linux/xz/docs/kernel/notes/flash-root.md`: one UBI partition from 25 MiB to 255 MiB,
+volumes `system` (the read-only root), `config` and `data`. This is the supervisor's half.
+
+### How it starts
+
+| | Today | With the root on flash |
+|---|---|---|
+| The root | the image's RAM root, the kernel running `/init` (`rdinit=/init`) | the release image: the kernel attaches UBI and mounts `ubi0:system` read-only itself (`ubi.mtd=ubi root=ubi0:system rootfstype=ubifs ro rootwait`), then runs `init=/sbin/supervisor`. No RAM root. The utility image and the recovery image keep their RAM roots and `rdinit=/init` |
+| The plan's words | read from `/proc/cmdline`, wherever they are | the same: the release plan is still the line with neither `dev` nor `recovery` |
+| `/dev` | the supervisor mounts devtmpfs | the same: the kernel mounts no devtmpfs of its own (`DEVTMPFS_MOUNT` is off in every variant). The `system` volume ships `/dev/console` under that mount, for the kernel to open before init runs |
+| A root that will not mount | not a case | the kernel panics before the supervisor exists and restarts 10 s later, for ever. Falling back to `kernel_b`'s recovery after repeated failures is the loader's (a boot count), not the supervisor's |
+
+### What the release plan mounts
+
+After today's (`/proc`, `/sys`, `/dev`, `/run`, `/tmp`, the cgroup tree, `/mnt/cache`), in this
+order, each a step that is said and does not stop the start when it fails:
+
+| Mount | Source | Options | Holds |
+|---|---|---|---|
+| `/var/log` | tmpfs | `size=8m,mode=0755`, `nosuid`, `nodev` (a choice) | logs, never written to flash |
+| `/var/lib/config` | `ubi0:config`, `ubifs` | `nosuid`, `nodev`, `noexec` | what the owner decides lives on the unit (below) |
+| `/var/lib/data` | `ubi0:data`, `ubifs` | `nosuid`, `nodev`, `noexec` | what the program keeps: nothing yet; the library's cache when it is built |
+
+A volume that does not mount is said (`mount /var/lib/config: ERROR`) and the program is
+started without it: it keeps nothing it cannot lose, and its settings are on the stick
+today. The test "no plan mounts anything kept on the NAND" becomes "the release plan mounts
+`ubi0:config` and `ubi0:data` and nothing else of the NAND; no plan mounts `ubi0:system`
+writable".
+
+| Plan | With the root on flash |
+|---|---|
+| release | the flash root and the three mounts above |
+| utility | unchanged: the RAM root by TFTP, so development never writes the NAND. Whether it also mounts `config` and `data` is a choice for the owner: not mounting them (as today) keeps a development image off the flash; mounting them read-write lets a development image try the release's persistence, and writes the unit's NAND |
+| recovery | unchanged: its RAM root from `kernel_b`, nothing of the NAND mounted. Its use grows: the image a person repairs or lays out the UBI partition from, by SSH, with the tools the delivery project puts in it, and the image the loader's boot count falls back to |
+
+### What it must not assume is in RAM
+
+- The root is read-only. Every directory a mount needs must be in the `system` volume, since a mount on a read-only root cannot make its target: `/dev`, `/proc`, `/sys`, `/run`, `/tmp`, `/mnt/cache`, `/var/log`, `/var/lib/config`, `/var/lib/data`. The root image's build makes them (`zbuild/root.zig`, remediation's line).
+- Nothing is written outside `/run`, `/tmp`, `/mnt/cache`, `/var/log`, the two writable volumes and the sticks. The supervisor and the program meet that today: the identity's record, the exit file, the heartbeat and the program's traces are under `/run`, and `deck.conf` is on the stick. `dropbear -R` makes its host keys under `/etc/dropbear`; it runs only in the utility and recovery plans, which keep RAM roots. Should the release plan ever run SSH, its keys go on `config`.
+- The programs' code is read from flash, not from RAM. The program locks every page mapped at its start (`os.sched.lockPresentMemory`, `mlockall(MCL_CURRENT)`), so its code is read once, as it starts, and never faulted in from NAND by a real-time thread. The supervisor locks nothing: its code can be evicted and read again from flash, which costs a stop or a restart a few milliseconds. Proposed: the supervisor locks its pages at its start too, so a stop never waits on the flash for code.
+- Reading the identity from the `env` partition (`/proc/mtd`, `/dev/mtdN`) is unchanged: `env` keeps its name and place.
+
+### The stop
+
+Step 4 of "How a run ends" grows, after the sticks:
+
+| | Step |
+|---|---|
+| 4a | `sync`, as today |
+| 4b | each file system under `/run/stick/` unmounted, as today |
+| 4c | `/var/lib/data`, then `/var/lib/config`, unmounted; UBIFS commits its journal at the unmount. One that is busy (a service still holding a file, since services are not waited for) is remounted read-only instead, which commits it too, and said: `remount PATH read-only: busy` |
+| 4d | the kernel asked for the end, as today |
+
+The watchdog is not kicked from step 4, as today: a commit that never ends is ended by the
+reset, and the line not said says where it waited. A power cut with no stop (the supply
+pulled) never risks the root, which is read-only; the writable volumes lose what was written
+since their last commit, and UBIFS replays its journal at the next mount. `/proc/mounts` is
+read into 4,096 bytes ("Open"): with the new mounts its list is about a kilobyte.
+
+### How standby meets it
+
+| Shape ([controls.md](../../deck/spec/controls.md), "Standby and wake (Proposed)") | With the root on flash |
+|---|---|
+| A: the program's standby | the volumes stay mounted. Going in, the program asks for `deck.conf` to be written at once; with settings on the `config` volume that is a flash write, so a `sync` follows, and a power cut in standby loses nothing |
+| B: the power-off | the stop above: the volumes unmounted or read-only before the last frame |
+| C: suspend to RAM | `sync` before; the NAND controller and UBIFS across a suspend are the kernel's to try |
+
+### Settings: the `config` volume against `deck.conf` on the stick
+
+The owner's question (the board, "Waiting on the owner"); its consequences, not a choice:
+
+| Answer | Then |
+|---|---|
+| The stick alone (today) | a DJ's settings travel with the stick; a unit with no stick runs on the defaults and keeps nothing; `config` holds only what is the machine's (nothing yet) or is not made; no settings are written to the unit's flash |
+| The unit alone (`config`) | the settings stay with the unit whatever stick is in, and work with none; a DJ's settings do not travel; the disk thread writes `/var/lib/config/deck.conf` in place of the stick's, 5 s after a change and at the stop, a flash write each time (UBI levels the wear; the file is under a kilobyte) |
+| Both, the stick winning when present | the unit's copy is the fallback with no stick. The disk thread keeps two places, as it keeps two sockets today (`disk/preferences.zig`, "the first present with a file"). A rule is needed for a stick that comes after a hand's change: today its file is written over at once with what is held |
+| Both, the unit winning | the stick is an export and an import: read when asked, written when asked. A menu action is needed for each |
+
+### What the deck needs kept in the kernel
+
+Beyond the kernel's own list (`io_uring`, `signalfd`, `epoll`, `timerfd`, `eventfd`,
+`inotify`, devtmpfs, tmpfs, proc, sysfs, UBI, UBIFS, the watchdog, the link driver, exFAT),
+what the supervisor and the program open today:
+
+| What | For |
+|---|---|
+| the MTD character devices and `/proc/mtd` | the identity from `env` |
+| `/dev/kmsg`, `printk_devkmsg` | every line of both programs |
+| cgroup v2 with `cpu`, `cpuset`, `memory`, `io`, `pids` | the three groups |
+| `SCHED_FIFO`, `isolcpus`, `nohz_full`, `irqaffinity`, `/proc/irq/*/smp_affinity_list` | the audio core and its interrupt |
+| `mlockall` with an unlimited `RLIMIT_MEMLOCK` | the program's memory |
+| the `performance` governor (`cpufreq/policy0`) | written at the start |
+| `/proc/device-tree` (`chosen/u-boot`, `chosen/xzii`) | what the loader and the image say of themselves |
+| DRM/KMS (`/dev/dri/card*`) and the GPU's 2D | the screen |
+| ALSA's PCM (`/dev/snd/pcmC*D*p`, `/sys/class/sound`) | the decks' outputs |
+| evdev (`/dev/input/event*`, their names in sysfs) | the touch screen and the power switch |
+| the misc attribute `mcu-power/switch` and the `/dev/mcu-*` nodes | the switch's level and the links |
+| USB host, mass storage, the uevent netlink socket | the sticks |
+| `fec`, IPv4 with multicast, TCP and UDP, `/sys/class/net/*` | the network and discovery |
+| `/sys/class/thermal/thermal_zone0` | INFO's temperature |
+| the backlight and LED classes | standby, if shape A is built |
+
+Nothing beyond what runs today. The init path is `/sbin/supervisor`; the RAM roots keep
+`/init` as a link to it.
+
 ## Tests
 
 | Kind | Where | Checks |
