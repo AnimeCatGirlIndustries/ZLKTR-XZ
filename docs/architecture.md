@@ -99,6 +99,7 @@ together. The host target is Linux with musl; the deck's is ARM Cortex-A9, 32-bi
 | `zig build test` | pure and system tests in a Linux container; the build host's tool tests; the decoders against reference encoders' files |
 | `zig build test-deck` | machine tests on the emulator: five starts ([unit.md](unit.md)) |
 | `zig build root`, `root-publish` | the utility root image, and its copy to the root store |
+| `zig build system-volume`, `system-volume-publish` | the system volume, the read-only root a release kernel mounts from the unit's flash: a UBIFS image made from the utility root image for the flash layout in `zbuild/flash.zig`, and its copy to the root store ([supervisor](components/supervisor/spec/README.md), "The root on the unit's flash") |
 | `zig build stick` | a stick's image for the drive tests |
 | `zig build measure`, `probes` | the hand-run programs, for the deck |
 

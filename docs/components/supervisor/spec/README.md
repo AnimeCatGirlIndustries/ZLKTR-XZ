@@ -259,10 +259,16 @@ in and back on the way out, through whatever the kernel's session offers.
 
 ## The root on the unit's flash (Proposed)
 
-Not built; for the owner to read. The kernel's half (the partition map, UBI and its volumes,
-the command line) is the kernel project's proposal,
+Not built, but for the `system` volume's image; for the owner to read. The kernel's half
+(the partition map, UBI and its volumes, the command line) is the kernel project's proposal,
 `../xz-linux/xz/docs/kernel/notes/flash-root.md`: one UBI partition from 25 MiB to 255 MiB,
 volumes `system` (the read-only root), `config` and `data`. This is the supervisor's half.
+
+The `system` volume's image is built: `zig build system-volume` (`zbuild/system.zig`) makes
+it from the utility root image's tree, as UBIFS with zstd, for the numbers of that layout
+(`zbuild/flash.zig`, which holds them once and works out what the file system is told). No
+release userland exists yet, so the volume holds what the utility image holds. Nothing
+boots it here: the emulator's runner has no release start.
 
 ### How it starts
 
@@ -298,7 +304,7 @@ writable".
 
 ### What it must not assume is in RAM
 
-- The root is read-only. Every directory a mount needs must be in the `system` volume, since a mount on a read-only root cannot make its target: `/dev`, `/proc`, `/sys`, `/run`, `/tmp`, `/mnt/cache`, `/var/log`, `/var/lib/config`, `/var/lib/data`. The root image's build makes them (`zbuild/root.zig`, remediation's line).
+- The root is read-only. Every directory a mount needs must be in the `system` volume, since a mount on a read-only root cannot make its target: `/dev`, `/proc`, `/sys`, `/run`, `/tmp`, `/mnt/cache`, `/var/log`, `/var/lib/config`, `/var/lib/data`. The volume's build makes them, and leaves out `/init` (`zbuild/system.zig`).
 - Nothing is written outside `/run`, `/tmp`, `/mnt/cache`, `/var/log`, the two writable volumes and the sticks. The supervisor and the program meet that today: the identity's record, the exit file, the heartbeat and the program's traces are under `/run`, and `deck.conf` is on the stick. `dropbear -R` makes its host keys under `/etc/dropbear`; it runs only in the utility and recovery plans, which keep RAM roots. Should the release plan ever run SSH, its keys go on `config`.
 - The programs' code is read from flash, not from RAM. The program locks every page mapped at its start (`os.sched.lockPresentMemory`, `mlockall(MCL_CURRENT)`), so its code is read once, as it starts, and never faulted in from NAND by a real-time thread. The supervisor locks nothing: its code can be evicted and read again from flash, which costs a stop or a restart a few milliseconds. Proposed: the supervisor locks its pages at its start too, so a stop never waits on the flash for code.
 - Reading the identity from the `env` partition (`/proc/mtd`, `/dev/mtdN`) is unchanged: `env` keeps its name and place.
@@ -388,6 +394,7 @@ Nothing beyond what runs today: the kernel's session finds all of it in the rele
 | The emulator, `boot` | `zbuild/emulator.zig` | the supervisor as `/init` with the deck program: the plan carried out, a service that cannot be run started again after 500 and 1,000 ms; the switch off, the program stopped with status 0, the power-off asked |
 | The emulator, `restart` | `tests/emulator/standin_deck.zig`, `standin_restart.zig` | two starts with a stand-in for the program: the switch back on during the stop, the kernel restarting; and SIGTERM to PID 1, the stand-in's mount under `/run/stick/` unmounted, the restart, the switch never moved |
 | The emulator, `root` | `zbuild/root.zig` | the utility root image: everything the plan starts running, each in its group, an address by DHCP, the watchdog held open, the beat fresh |
+| The build's own (run by `zig build test`) | `zbuild/flash.zig`, `tools/ubifs.zig` | the flash layout's numbers and what the `system` volume's file system is told from them; a UBIFS superblock's sizes, compressor and UUID read, and what is not a whole one refused |
 
 Every emulator start boots the utility plan with `emu`. What a change here needs before
 it is merged is in `AGENTS.md`.
@@ -406,7 +413,8 @@ it is merged is in `AGENTS.md`.
 | `/proc/mounts` is read into 4,096 bytes | A longer list is read as empty: nothing under the sticks' directory is unmounted and nothing is said |
 | More than 16 exits at once | The rest are reaped at the next turn, up to `kick_period_ms` later: their signal was read before the first 16 were taken. The comment at `turn.zig:16` says the turn comes at once |
 | The arguments file feeds nothing | `/run/deck.args` is passed to a program that reads no arguments (`src/deck/main.zig`) |
-| Two plans are data alone | No image is built for the release or the recovery plan and no start boots either; only their pure tests read them |
+| Two plans are data alone | No image is built for the recovery plan, and for the release plan only its root's volume, from the utility image's tree (`zig build system-volume`); no start boots either plan; only their pure tests read them |
+| The system volume is checked by its superblock alone | The build holds the image to the layout's sizes and the compressor; that it holds the root's files, the mount points and `/dev/console` is not checked by the build or by a test, and no start boots it |
 | `src/recovery/` | Two programs with empty `main`s, built by `zig build tools` |
 | The beat's age is by the wall clock | `turn.lastBeat` compares the file's time with the wall clock and counts a beat in the future as fresh: a clock set back hides a hung program for as long as it was set back |
 | A child is in the root group until it is moved | What it does or forks between its start and the write to `cgroup.procs` is outside its group |

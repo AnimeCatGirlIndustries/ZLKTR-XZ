@@ -64,6 +64,7 @@ panel, or a real peer.
 | `src/deck/net/`, `src/deck/threads/Net.zig` | `-Dtest-area=deck` |
 | `src/supervisor/` | `-Dtest-area=supervisor -Dtest-area=boot`; its stop also `restart` |
 | `image/`, `zbuild/root.zig`, `tools/root_image.zig` | `-Dtest-area=root` |
+| `zbuild/system.zig`, `zbuild/flash.zig`, `tools/ubifs.zig`, the `volume` part of `tools/root_image.zig` | `zig build system-volume` once (Docker, the network, the SSH keys' file): no start on the emulator boots the volume |
 | `src/os/`, `src/board/`, `tools/emu_test.zig`, `tests/emulator/`, `zbuild/emulator.zig`, `kernel.lock` | the whole `test-deck` |
 | `tests/machine/<area>/` | that area |
 

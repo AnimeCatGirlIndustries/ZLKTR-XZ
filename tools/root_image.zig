@@ -1,6 +1,7 @@
-//! What the build does with a root image outside the container that puts it together
-//! (zbuild/root.zig): the SSH keys' file looked at before it goes in, the image checked and
-//! its manifest written, and both copied to the root store.
+//! What the build does with a root outside the containers that make it: the utility root
+//! image (zbuild/root.zig) and the system volume made from it (zbuild/system.zig). The SSH
+//! keys' file looked at before it goes in, each image checked and its manifest written, and
+//! an image and its manifest copied to the root store.
 //!
 //!   root_image keys FILE OUT
 //!       FILE holds SSH public keys, one a line, at least one, and nothing that is not one:
@@ -14,17 +15,36 @@
 //!       commit of CHECKOUT it was made from and whether that had changes not committed,
 //!       how many keys it lets in (never the keys), and what it was made of.
 //!
-//!   root_image publish FROM_DIR STORE
-//!       The image and manifest in FROM_DIR, copied to STORE/<key>/, the key being the
-//!       image's SHA-256. A key that is already there is left as it is; one that holds
-//!       anything but that image is refused.
+//!   root_image volume IMAGE ROOT_DIR OUT_DIR INSTALLED CHECKOUT CONTAINER COMPRESSOR
+//!                     TOOLS_PACKAGE TOOLS_VERSION [--package NAME=VERSION=SHA256]...
+//!                     [--without=PATH]... [--directory=PATH]... [--node=LINE]...
+//!       IMAGE is a UBIFS file system made from the root image in ROOT_DIR (which holds that
+//!       image's manifest too). Its superblock is read (ubifs.zig) and held to what the
+//!       flash layout (zbuild/flash.zig, the module `flash`) gives the `system` volume and
+//!       to COMPRESSOR, and its length to the blocks it says it takes. It is copied to
+//!       OUT_DIR, which the build installs as INSTALLED under its prefix, with a manifest:
+//!       its SHA-256 and size, its UUID, every parameter it was made with, the layout it
+//!       was made for, the commit of CHECKOUT, how the root's tree was changed for it (the
+//!       --without and --directory arguments, and the device table's lines, --node), and the
+//!       manifest of the root it was made from. It says that the image is not the same bytes
+//!       at every making, and why.
+//!
+//!   root_image publish FROM_DIR IMAGE_NAME STORE
+//!       The image named IMAGE_NAME and the manifest in FROM_DIR, copied to STORE/<key>/,
+//!       the key being the image's SHA-256. A key that is already there is left as it is;
+//!       one that holds anything but that image is refused. What a key holds is told by the
+//!       `kind` in its manifest.
 //!
 //! Each says what it did in a line or two on standard error, with the path, the size and
 //! the SHA-256. A key's text is never written anywhere but into OUT.
 const std = @import("std");
+const flash = @import("flash");
+const ubifs = @import("ubifs.zig");
 const Io = std.Io;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
+/// The utility root image's name, under the prefix and in a store. A system volume's is
+/// the name the build gives its file.
 const image_name = "initramfs.cpio.gz";
 const manifest_name = "manifest.json";
 
@@ -42,12 +62,13 @@ pub fn main(init: std.process.Init) !u8 {
     if (args.len < 2) return usage();
     if (std.mem.eql(u8, args[1], "keys") and args.len == 4) return keys(arena, io, args[2], args[3]);
     if (std.mem.eql(u8, args[1], "manifest") and args.len >= 11) return manifest(arena, io, args[2..]);
-    if (std.mem.eql(u8, args[1], "publish") and args.len == 4) return publish(arena, io, args[2], args[3]);
+    if (std.mem.eql(u8, args[1], "volume") and args.len >= 11) return volume(arena, io, args[2..]);
+    if (std.mem.eql(u8, args[1], "publish") and args.len == 5) return publish(arena, io, args[2], args[3], args[4]);
     return usage();
 }
 
 fn usage() u8 {
-    std.debug.print("root_image: keys FILE OUT | manifest IMAGE KEYS OUT_DIR INSTALLED CHECKOUT LIMIT CONTAINER RELEASE ARCH ... | publish FROM_DIR STORE\n", .{});
+    std.debug.print("root_image: keys FILE OUT | manifest IMAGE KEYS OUT_DIR INSTALLED CHECKOUT LIMIT CONTAINER RELEASE ARCH ... | volume IMAGE ROOT_DIR OUT_DIR INSTALLED CHECKOUT CONTAINER COMPRESSOR TOOLS_PACKAGE TOOLS_VERSION ... | publish FROM_DIR IMAGE_NAME STORE\n", .{});
     return 2;
 }
 
@@ -83,7 +104,7 @@ fn keys(arena: std.mem.Allocator, io: Io, from: []const u8, to: []const u8) !u8 
         } });
         return 1;
     };
-    try cwd.writeFile(io, .{ .sub_path = to, .data = text });
+    try put(arena, io, to, text);
     std.debug.print("root: {d} SSH public key{s} from {s}\n", .{ count, if (count == 1) "" else "s", from });
     return 0;
 }
@@ -92,6 +113,18 @@ fn hex(arena: std.mem.Allocator, bytes: []const u8) ![]const u8 {
     var digest: [Sha256.digest_length]u8 = undefined;
     Sha256.hash(bytes, &digest, .{});
     return std.fmt.allocPrint(arena, "{x}", .{&digest});
+}
+
+/// `data` as the file at `path`, which is left alone when it holds exactly that already.
+/// These subcommands run at every build and write into the same place each time; a file
+/// written again, with the same bytes, is to Zig's cache a changed input of the step that
+/// takes it, and the container after it would run at every build and make another image.
+fn put(arena: std.mem.Allocator, io: Io, path: []const u8, data: []const u8) !void {
+    const cwd = Io.Dir.cwd();
+    if (cwd.readFileAlloc(io, path, arena, .limited(data.len + 1))) |there| {
+        if (std.mem.eql(u8, there, data)) return;
+    } else |_| {}
+    try cwd.writeFile(io, .{ .sub_path = path, .data = data });
 }
 
 /// The first line of what a git command says of `checkout`, or null when it fails.
@@ -157,8 +190,8 @@ fn manifest(arena: std.mem.Allocator, io: Io, args: []const []const u8) !u8 {
     try w.print("\n  ]\n}}\n", .{});
 
     try cwd.createDirPath(io, out_dir);
-    try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ out_dir, image_name }), .data = image });
-    try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ out_dir, manifest_name }), .data = text.written() });
+    try put(arena, io, try std.fs.path.join(arena, &.{ out_dir, image_name }), image);
+    try put(arena, io, try std.fs.path.join(arena, &.{ out_dir, manifest_name }), text.written());
     std.debug.print("root: {s}/{s} under the prefix (zig-out/ unless --prefix says otherwise)\nroot: {d} bytes ({d} KiB of the {d} MiB a root may be), sha256 {s}\nroot: commit {s}{s}; it lets in {d} SSH public key{s}; its manifest is {s} beside it\n", .{
         installed,     image_name, image.len,                                                            image.len / 1024, limit / (1024 * 1024),
         sha,           commit,     if (changes.len != 0) " with changes that are not committed" else "", count,            if (count == 1) "" else "s",
@@ -167,9 +200,123 @@ fn manifest(arena: std.mem.Allocator, io: Io, args: []const []const u8) !u8 {
     return 0;
 }
 
-fn publish(arena: std.mem.Allocator, io: Io, from: []const u8, store: []const u8) !u8 {
+/// Why two makings of one root are not the same volume, as the manifest and the step say it.
+const volume_varies = "mkfs.ubifs draws the file system's UUID at random and writes each file's change time as the container's file system has it, which is the moment it was unpacked: another making of the same root differs in the UUID, in those times and in the checksums over them, and so in its SHA-256";
+
+/// The arguments that begin with `prefix`, as a JSON list of strings, each with `before`
+/// put in front of it.
+fn listed(w: *Io.Writer, args: []const []const u8, prefix: []const u8, before: []const u8) !void {
+    try w.writeAll("[");
+    var first = true;
+    for (args) |arg| {
+        const value = std.mem.cutPrefix(u8, arg, prefix) orelse continue;
+        try w.print("{s} \"{s}{s}\"", .{ if (first) "" else ",", before, value });
+        first = false;
+    }
+    try w.writeAll(if (first) "]" else " ]");
+}
+
+fn volume(arena: std.mem.Allocator, io: Io, args: []const []const u8) !u8 {
     const cwd = Io.Dir.cwd();
-    const image = try cwd.readFileAlloc(io, try std.fs.path.join(arena, &.{ from, image_name }), arena, .unlimited);
+    const image_path = args[0];
+    const root_dir = args[1];
+    const out_dir = args[2];
+    const installed = args[3];
+    const checkout = args[4];
+    const compressor = args[6];
+    const rest = args[9..];
+    const name = std.fs.path.basename(image_path);
+    const asked = flash.system_ubifs;
+
+    const image = try cwd.readFileAlloc(io, image_path, arena, .unlimited);
+    const says = ubifs.Superblock.read(image) catch |e| {
+        std.debug.print("system-volume: the image is not a UBIFS file system: the container wrote {d} bytes, and their superblock is refused ({t})\n", .{ image.len, e });
+        return 1;
+    };
+    // what the file system says of itself is what the layout gives the volume
+    const said_compressor = std.enums.tagName(ubifs.Compressor, says.compressor) orelse "one this tool has no name for";
+    if (says.min_io_unit_bytes != asked.min_io_unit_bytes or says.logical_erase_block_bytes != asked.logical_erase_block_bytes or
+        says.max_logical_erase_blocks != asked.max_logical_erase_blocks or !std.mem.eql(u8, said_compressor, compressor))
+    {
+        std.debug.print("system-volume: the image is not made for the {s} volume: it says {d}-byte I/O, {d}-byte blocks, at most {d} of them, compressed by {s}; asked for were {d}, {d}, {d} and {s}\n", .{
+            flash.system.name,       says.min_io_unit_bytes,          says.logical_erase_block_bytes, says.max_logical_erase_blocks, said_compressor,
+            asked.min_io_unit_bytes, asked.logical_erase_block_bytes, asked.max_logical_erase_blocks, compressor,
+        });
+        return 1;
+    }
+    if (image.len != @as(u64, says.logical_erase_blocks) * says.logical_erase_block_bytes or says.logical_erase_blocks > says.max_logical_erase_blocks) {
+        std.debug.print("system-volume: the image is {d} bytes, and says it takes {d} blocks of {d} bytes, of the {d} it may\n", .{ image.len, says.logical_erase_blocks, says.logical_erase_block_bytes, says.max_logical_erase_blocks });
+        return 1;
+    }
+
+    // the root it was made from: the image, and the manifest that is that image's
+    const root_image = try cwd.readFileAlloc(io, try std.fs.path.join(arena, &.{ root_dir, image_name }), arena, .unlimited);
+    const root_described = std.mem.trim(u8, try cwd.readFileAlloc(io, try std.fs.path.join(arena, &.{ root_dir, manifest_name }), arena, .unlimited), " \n");
+    const root_sha = try hex(arena, root_image);
+    if (std.mem.indexOf(u8, root_described, root_sha) == null) {
+        std.debug.print("system-volume: the manifest in {s} is not of the root image beside it (sha256 {s})\n", .{ root_dir, root_sha });
+        return 1;
+    }
+    const commit = git(arena, io, checkout, &.{ "rev-parse", "HEAD" }) orelse {
+        std.debug.print("system-volume: git does not say what commit {s} is at\n", .{checkout});
+        return 1;
+    };
+    const changes = git(arena, io, checkout, &.{ "status", "--porcelain" }) orelse "?";
+    const sha = try hex(arena, image);
+    const uuid = says.uuidText();
+
+    var text: Io.Writer.Allocating = .init(arena);
+    const w = &text.writer;
+    try w.print("{{\n  \"image\": \"{s}\",\n  \"sha256\": \"{s}\",\n  \"bytes\": {d},\n  \"limit_bytes\": {d},\n", .{ name, sha, image.len, asked.maxImageBytes() });
+    try w.print("  \"kind\": \"system-volume\",\n  \"format\": \"UBIFS, {s}\",\n", .{compressor});
+    try w.print("  \"commit\": \"{s}\",\n  \"uncommitted_changes\": {},\n", .{ commit, changes.len != 0 });
+    try w.print("  \"reproducible\": false,\n  \"varies\": \"{s}\",\n  \"uuid\": \"{s}\",\n", .{ volume_varies, &uuid });
+    try w.print("  \"layout\": {{\n    \"source\": \"xz-linux, xz/docs/kernel/notes/flash-root.md\",\n    \"page_bytes\": {d},\n    \"erase_block_bytes\": {d},\n", .{ flash.nand.page_bytes, flash.nand.erase_block_bytes });
+    try w.print("    \"partition\": {{ \"name\": \"{s}\", \"start_bytes\": {d}, \"end_bytes\": {d} }},\n    \"volumes\": [", .{ flash.ubi.name, flash.ubi.start_bytes, flash.ubi.end_bytes });
+    for (flash.volumes, 0..) |v, n| {
+        try w.print("{s}\n      {{ \"name\": \"{s}\", \"bytes\": ", .{ if (n == 0) "" else ",", v.name });
+        if (v.bytes) |bytes| try w.print("{d} }}", .{bytes}) else try w.writeAll("null }");
+    }
+    try w.print("\n    ],\n    \"volume\": \"{s}\"\n  }},\n", .{flash.system.name});
+    try w.print("  \"mkfs\": {{\n    \"program\": \"mkfs.ubifs\",\n    \"package\": \"{s}\",\n    \"version\": \"{s}\",\n    \"container\": \"{s}\",\n    \"packages\": [", .{ args[7], args[8], args[5] });
+    var first = true;
+    for (rest, 0..) |arg, n| {
+        if (!std.mem.eql(u8, arg, "--package") or n + 1 == rest.len) continue;
+        var fields = std.mem.splitScalar(u8, rest[n + 1], '=');
+        const package = fields.next() orelse return usage();
+        const version = fields.next() orelse return usage();
+        const package_sha = fields.next() orelse return usage();
+        try w.print("{s}\n      {{ \"name\": \"{s}\", \"version\": \"{s}\", \"sha256\": \"{s}\" }}", .{ if (first) "" else ",", package, version, package_sha });
+        first = false;
+    }
+    try w.print("\n    ],\n    \"min_io_unit_bytes\": {d},\n    \"logical_erase_block_bytes\": {d},\n    \"max_logical_erase_blocks\": {d},\n    \"compressor\": \"{s}\",\n    \"device_table\": ", .{ asked.min_io_unit_bytes, asked.logical_erase_block_bytes, asked.max_logical_erase_blocks, compressor });
+    try listed(w, rest, "--node=", "");
+    // the root's tree, as it was changed before the file system was made of it; the device
+    // table above adds its nodes
+    try w.print("\n  }},\n  \"logical_erase_blocks\": {d},\n  \"tree\": {{\n    \"without\": ", .{says.logical_erase_blocks});
+    try listed(w, rest, "--without=", "/");
+    try w.writeAll(",\n    \"directories_added\": ");
+    try listed(w, rest, "--directory=", "/");
+    try w.writeAll("\n  },\n  \"root\": ");
+    // the root's manifest, whole, two spaces further in
+    var lines = std.mem.splitScalar(u8, root_described, '\n');
+    try w.writeAll(lines.first());
+    while (lines.next()) |line| try w.print("\n  {s}", .{line});
+    try w.writeAll("\n}\n");
+
+    try cwd.createDirPath(io, out_dir);
+    try put(arena, io, try std.fs.path.join(arena, &.{ out_dir, name }), image);
+    try put(arena, io, try std.fs.path.join(arena, &.{ out_dir, manifest_name }), text.written());
+    std.debug.print("system-volume: {s}/{s} under the prefix (zig-out/ unless --prefix says otherwise)\nsystem-volume: {d} bytes ({d} logical erase blocks of the {d} the {s} volume gives it), sha256 {s}\nsystem-volume: commit {s}{s}; made from the root image with sha256 {s}; its manifest is {s} beside it\nsystem-volume: not the same bytes at every making (UUID {s}): {s}\n", .{
+        installed,                                                            name,     image.len,     says.logical_erase_blocks, asked.max_logical_erase_blocks, flash.system.name, sha, commit,
+        if (changes.len != 0) " with changes that are not committed" else "", root_sha, manifest_name, &uuid,                     volume_varies,
+    });
+    return 0;
+}
+
+fn publish(arena: std.mem.Allocator, io: Io, from: []const u8, name: []const u8, store: []const u8) !u8 {
+    const cwd = Io.Dir.cwd();
+    const image = try cwd.readFileAlloc(io, try std.fs.path.join(arena, &.{ from, name }), arena, .unlimited);
     const described = try cwd.readFileAlloc(io, try std.fs.path.join(arena, &.{ from, manifest_name }), arena, .unlimited);
     const key = try hex(arena, image);
     // the manifest is this image's, or nothing is published
@@ -178,7 +325,7 @@ fn publish(arena: std.mem.Allocator, io: Io, from: []const u8, store: []const u8
         return 1;
     }
     const dir = try std.fs.path.join(arena, &.{ store, key });
-    const image_to = try std.fs.path.join(arena, &.{ dir, image_name });
+    const image_to = try std.fs.path.join(arena, &.{ dir, name });
     const manifest_to = try std.fs.path.join(arena, &.{ dir, manifest_name });
     if (cwd.access(io, dir, .{})) |_| {
         // a key that is there holds this image and a manifest, or it is not ours to touch
@@ -205,6 +352,10 @@ fn publish(arena: std.mem.Allocator, io: Io, from: []const u8, store: []const u8
 }
 
 const testing = std.testing;
+
+test {
+    _ = ubifs;
+}
 
 test "a file of public keys is counted by its keys; a comment and an empty line are none" {
     // made here: two keys' lines by their shape, the key itself any text

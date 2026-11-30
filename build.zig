@@ -35,6 +35,12 @@
 //!   zig build root            the image and its manifest, installed
 //!   zig build root-publish    the same, copied to the root store under its SHA-256
 //!
+//! The system volume, the root on the unit's flash, made from that image and only when asked
+//! for (zbuild/system.zig; what the root image needs, and the UBI tools' packages):
+//!
+//!   zig build system-volume           the UBIFS image and its manifest, installed
+//!   zig build system-volume-publish   the same, copied to the root store under its SHA-256
+//!
 //! A host suite runs in the test container (zbuild/container.zig) and needs Docker. Neither
 //! `zig build` nor `zig build test` starts the emulator.
 //!
@@ -46,6 +52,7 @@
 //!   probes/<probe>            by `zig build probes`: each probe, for the deck
 //!   measure/measure           by `zig build measure`: the measuring program
 //!   root/utility/             by `zig build root`: initramfs.cpio.gz and manifest.json
+//!   root/system/              by `zig build system-volume`: system.ubifs and manifest.json
 const std = @import("std");
 const target = @import("zbuild/target.zig");
 const program = @import("zbuild/program.zig");
@@ -54,6 +61,7 @@ const tests = @import("zbuild/tests.zig");
 const container = @import("zbuild/container.zig");
 const emulator = @import("zbuild/emulator.zig");
 const root = @import("zbuild/root.zig");
+const system = @import("zbuild/system.zig");
 const stick = @import("zbuild/stick.zig");
 const encoded = @import("zbuild/encoded.zig");
 
@@ -149,7 +157,7 @@ pub fn build(b: *std.Build) void {
         for (of_kind) |t| suite_compile.dependOn(&t.step);
         if (kind == .pure) {
             // and the build's own tools', which run where they do: on this machine
-            for ([_]*std.Build.Step.Compile{ emulator.runnerTests(b), root.toolTests(b), stick.toolTests(b), encoded.toolTests(b) }) |tool_tests| {
+            for ([_]*std.Build.Step.Compile{ emulator.runnerTests(b), root.toolTests(b), system.layoutTests(b), stick.toolTests(b), encoded.toolTests(b) }) |tool_tests| {
                 suite.dependOn(&b.addRunArtifact(tool_tests).step);
                 suite_compile.dependOn(&tool_tests.step);
             }
@@ -181,7 +189,10 @@ pub fn build(b: *std.Build) void {
     check.dependOn(on_deck_compile);
 
     // ---- the utility root image (zbuild/root.zig): only when asked for
-    root.steps(b, deck_supervisor_installed, deck_release);
+    const utility_root = root.steps(b, deck_supervisor_installed, deck_release);
+
+    // ---- the system volume, made from it (zbuild/system.zig): only when asked for
+    system.steps(b, utility_root);
 
     // ---- the emulator's stick image (zbuild/stick.zig): only when asked for
     stick.steps(b);

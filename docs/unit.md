@@ -46,15 +46,24 @@ the GPU executes 2D only, audio has no clock master, and timing means nothing. S
 
 ### A new image
 
-**An image whose kernel command line holds `ubi.mtd=` attaches the NAND's `ubi` partition
-at boot. On a unit whose partition has not been laid out that attach runs over the stock
-software's data and writes to it.** So before a unit is laid out, only an image that never
-attaches goes on it: check the line (`boot.txt` in the package, or the kernel's variant)
-before `xs select` or `xs load`, every time. With kernel `510055db` (`kernel.lock` now) the
-utility image never attaches and the release image does. The kernel's next key makes the
-utility image attach too: from then no image of ours is safe on a unit not laid out, and the
-unit keeps the last image that never attaches until it is. The layout writes the NAND and
-is made on the owner's word alone, after the unit's flash is kept whole in the vault.
+An image whose kernel command line holds `ubi.mtd=` attaches the NAND's `ubi` partition at
+boot. With kernel `510055db` the utility image never attaches and the release image does;
+from kernel `66e1116b` the utility image attaches too.
+
+On a unit that has not been laid out the attach is refused and nothing is written: the
+stock software keeps two UBI images in that region, and UBI refuses a partition whose
+images disagree. That was measured on the emulator over a copy of the unit's flash as it
+was on 2026-11-15, and the chip was byte-identical afterwards; the unit's flash today has
+not been measured. A utility image then goes on with no volumes; a release image has no
+root and restarts for ever. An attach formats a partition only when it is blank or already
+laid out. Check the line (`boot.txt` in the package) before `xs select` or `xs load`, and
+make the first boot of an attaching image on a unit with the owner's knowledge.
+
+The layout writes the NAND, replacing the stock software's region, and is made on the
+owner's word alone, with the unit's flash kept whole in the vault (`../xz-vault/unit/`).
+The volume a release root goes in is this project's to make (`zig build system-volume`,
+and `system-volume-publish` to the root store; the same keys' file); nothing here writes it
+to a unit.
 
 1. `zig build root-publish` puts the root image in the root store under its SHA-256. SSH
    keys come from `.env/authorized_keys` in the main checkout (never tracked or printed).

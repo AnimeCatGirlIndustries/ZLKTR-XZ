@@ -21,6 +21,9 @@
 //! what the packaging project's tools run over SSH, is why each entry is here; the
 //! emulator's `root` start (zbuild/emulator.zig) holds a booted image to it.
 //!
+//! The system volume, the root a release kernel mounts from the unit's flash, is made from
+//! this image and is described in zbuild/system.zig.
+//!
 //! SSH is by key only, as root. The keys are a file that is never tracked: by default
 //! `.env/authorized_keys` in the main checkout (`.env/` is ignored), or `-Droot-keys=PATH`.
 //! Without the file the build stops and says where it looked: there is no image without
@@ -137,8 +140,12 @@ const ours = [_]struct { path: []const u8, from: Ours }{
 /// The kernel's command line has `rdinit=/init`: the supervisor, by a link, so that the
 /// first program's file reads as /sbin/supervisor.
 const links = [_]struct { path: []const u8, to: []const u8 }{
-    .{ .path = "init", .to = "/sbin/supervisor" },
+    .{ .path = ram_init, .to = "/sbin/supervisor" },
 };
+
+/// What a kernel runs first of a root in RAM. A root the kernel mounts from the flash has
+/// none: there it runs /sbin/supervisor itself (zbuild/system.zig).
+pub const ram_init = "init";
 
 /// The one account: root, with no password that can be given (logins are by key, and the
 /// serial console's shell asks for none).
@@ -192,12 +199,20 @@ pub fn image(b: *std.Build, parts: Parts) std.Build.LazyPath {
     return container.captureStdOut(.{ .basename = image_name });
 }
 
+/// The image with the owner's keys, as its steps made it: what the system volume is made
+/// from (zbuild/system.zig).
+pub const Made = struct {
+    /// The tool that checked it, wrote its manifest and publishes (tools/root_image.zig).
+    tool: *std.Build.Step.Compile,
+    /// The directory holding the image and its manifest, by their names.
+    described: std.Build.LazyPath,
+    /// The root store, where a publishing step puts an image.
+    store: []const u8,
+};
+
 /// The steps `root` and `root-publish`, for the image with the owner's keys.
-pub fn steps(b: *std.Build, supervisor: *std.Build.Step.Compile, deck: *std.Build.Step.Compile) void {
-    const tool = b.addExecutable(.{
-        .name = "root_image",
-        .root_module = b.createModule(.{ .root_source_file = b.path("tools/root_image.zig"), .target = b.graph.host, .optimize = .Debug }),
-    });
+pub fn steps(b: *std.Build, supervisor: *std.Build.Step.Compile, deck: *std.Build.Step.Compile) Made {
+    const tool = b.addExecutable(.{ .name = "root_image", .root_module = toolModule(b) });
     const keys_file = b.option([]const u8, "root-keys", "The SSH public keys a root image lets in as root (default: .env/authorized_keys in the main checkout)") orelse
         b.pathJoin(&.{ sibling.mainCheckout(b), ".env", "authorized_keys" });
     const store = b.option([]const u8, "root-store", "Where root-publish puts an image (default: build/root beside the projects' directory)") orelse
@@ -235,18 +250,27 @@ pub fn steps(b: *std.Build, supervisor: *std.Build.Step.Compile, deck: *std.Buil
     publish.stdio = .inherit;
     publish.addArg("publish");
     publish.addDirectoryArg(out);
-    publish.addArg(store);
+    publish.addArgs(&.{ image_name, store });
     publish.step.dependOn(&install.step);
     b.step("root-publish", "Make the utility root image and copy it to the root store, under its SHA-256").dependOn(&publish.step);
+    return .{ .tool = tool, .described = out, .store = store };
 }
 
-/// The tests of the tool that checks the keys and writes the manifest: run on the machine
+/// The tool, over the flash layout's numbers (zbuild/flash.zig), which it holds a system
+/// volume to: it runs on the machine the build runs on.
+fn toolModule(b: *std.Build) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("tools/root_image.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+        .imports = &.{.{ .name = "flash", .module = b.createModule(.{ .root_source_file = b.path("zbuild/flash.zig") }) }},
+    });
+}
+
+/// The tests of the tool that checks the keys and writes the manifests: run on the machine
 /// the build runs on, where the tool runs.
 pub fn toolTests(b: *std.Build) *std.Build.Step.Compile {
-    return b.addTest(.{
-        .name = "root_image",
-        .root_module = b.createModule(.{ .root_source_file = b.path("tools/root_image.zig"), .target = b.graph.host, .optimize = .Debug }),
-    });
+    return b.addTest(.{ .name = "root_image", .root_module = toolModule(b) });
 }
 
 /// What the container runs: the description above as a shell script. Its arguments are the
@@ -305,9 +329,11 @@ fn script(b: *std.Build) []const u8 {
     add(&text, b, "mkdir -m 0700 \"$(dirname {s})\"; install -m 0600 \"${d}\" {s}", .{ keys_path, ours.len + 1, keys_path });
 
     // the archive: every time stamp the same, the names in order, and the directory itself
-    // left out, whose number in the container's file system differs from run to run (the
-    // kernel's root is there already): the same contents are the same archive, byte for
-    // byte, and so the same key in the store
+    // left out (the kernel's root is there already). It is not the same archive, byte for
+    // byte, at every making: cpio writes each entry's inode number and its file system's
+    // device number, which are the container's and move from one container to the next, so
+    // the same contents can have more than one key in the store (docs/board.md, "Process
+    // and build"). Zig keeps one making while nothing it was made from has changed
     add(&text, b, "find . -exec touch -h -d @0 {{}} +", .{});
     add(&text, b, "find . -mindepth 1 | sort | cpio -o -H newc 2>/dev/null | gzip -9n", .{});
     return text.items;
