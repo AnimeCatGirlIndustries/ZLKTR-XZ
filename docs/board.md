@@ -13,8 +13,8 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | | |
 |---|---|
 | `fmt`, `build`, `test` on `main` | pass |
-| Whole `test-deck` on `main` | last passed on `3b6fa94` (all five starts); since then the areas `deck` and `drive` on the 9P change |
-| On the unit | `zlktr-utility-5b80cdf-d089d79a` (kernel `8088cc78`), older than everything on this board marked fixed; the way back `zlktr-utility-f5cf0fa-33f72e0a` |
+| Whole `test-deck` on `main` | passed on `de9d806` (all five starts) |
+| On the unit | `zlktr-utility-de9d806-7adc4fe1` (kernel `8088cc78`), `main` as of `de9d806`; the way back `zlktr-utility-5b80cdf-d089d79a` |
 | `zlktr-core` | `c934a13`, taken from the checkout beside this one; not pinned |
 
 ## Waiting on the owner
@@ -59,6 +59,7 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 
 | Item | State | Who |
 |---|---|---|
+| The screen showed the self-assigned address beside a working DHCP lease, and discovery announced it | fixed: the deck's address is the lease while there is one (`os.net.sourceTo`, `image/net/`). On the unit the route's source is the leased address; the ADDRESS row not yet seen by the owner | remediation |
 | A loading or refused track shows an empty deck with no word | open (`scene/decks.zig` `of`) | — |
 | Fonts: the face is a 5x7 stand-in; characters outside A-Z, 0-9 and `. + - % /` draw as boxes | open | — |
 | The overlay's layout, greys, pop time, blink and the three presets' values | built; never shown to the owner | — |
@@ -149,7 +150,6 @@ Each is deleted with the tests that exist only for it, or given its caller.
 | Item | State | Who |
 |---|---|---|
 | `tools/land` is refused by other sessions' permission settings (it moves `main`), so a session cannot land its own work yet | open; the owner allows it, or landings go through the session that holds `main` | — |
-| A new image on the unit from `main` | not built since `5b80cdf` | remediation |
 | Pure tests run for the 32-bit target in a container, so no pure change needs the emulator | not built; `zig build` compiles them for the deck meanwhile | — |
 | The whole `test-deck` once a day on `main` | not scheduled | — |
 | The emulator's session asks that starts go through `boot`, so `direct` can go | open | — |
