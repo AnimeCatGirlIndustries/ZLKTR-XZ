@@ -415,6 +415,28 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | The FLAC and MP3 decoders against the reference encoders' files (FLAC 1.4.3 exact; LAME 3.100 within 0.02 of full scale) | `tests/encoded/main.zig` |
 | The overview and the detail rows | `waveform/overview.zig`, `waveform/detail.zig` |
 
+## Portability: what moves to core
+
+**Proposed.** What has no machine in it moves to zlktr-core, so the desktop reads, decodes and
+analyses a file with the same code; each piece arrives by core's way (its `design.md`, "How a
+piece arrives": a plan as a spec on a branch of core, then the code, then the deck deletes its
+copy in the change that takes core's). The order follows the desktop's library. Core builds
+the library's database itself; the deck's side of it is [library.md](library.md).
+
+| Order | Piece | Here now | Its interface in core, with no deck in it | Stays here | Tests that move |
+|---|---|---|---|---|---|
+| 1 | The formats' reading side, to `src/audio/` | `codec/root.zig` (`parse`, `Header`, `refusal`), `wav.zig`, `aiff.zig`, the header of `flac.zig` and `mp3.zig` (Xing/LAME, the encoder's delay), `pcm.zig`'s `Info` and `Depth`, `picture.zig` | `parse(source) Error!Header`, where a source is anything with `readAt(offset, buffer) error{ReadFailed}!usize`, short only at the file's end; `Header` and each `Info` (where the audio lies, frames, rate, depth, order); `refusal(e)` to core's `Refusal`; `picture.Find`, stepped over the same source. They import only `std` and core already | the window the loader reads through (`Arrived` in `disk/Loader.zig`) and every call to them | the pure tests beside each file |
+| 2 | The files' vocabulary, beside core's `listing` | `files/op.zig` (`Op`, `Done`, `Fault`, `Volume`, `File`, a path's rule), `files/Flights.zig`, `disk/whole.zig` (a file written whole and read back, the rule every writer of a drive follows) | `Op` and `Done` as values, generic in nothing; `Flights(Who, shape)`; `whole.Write` and `whole.Read` as machines naming the next op and told its result | `files/Files.zig` (the ring), `files/dir.zig` and the helper, `disk/io.zig`, every thread | the pure tests of `op`, `Flights` and `whole` |
+| 3 | The navigator's paging, beside `listing` | the page logic of `disk/browser.zig`: a sorted page of entries after or before a name, out of listing entries in any order | fed `listing.Entry` values one at a time, gives a page of `entries` rows and its `before` and `after` names; the count is a compile-time parameter | the navigator's machine (its ops, generation, epoch, the choice handed to the loader) | the page tests |
+| 4 | Waveforms, to `src/audio/` | `waveform/overview.zig`, `waveform/detail.zig` | builders fed a page's samples at a time, giving an overview's columns and a run of detail rows; the columns, rows and frames a row are compile-time parameters. The load a view belongs to (`arena.Loaded`) leaves the type: the deck publishes the load beside core's value | the detail window that follows a deck's playhead; publishing; the numbers in `config` | the builders' pure tests, with the load taken out |
+| 5 | The decoders | the frame decoding of `flac.zig` (pure Zig), `mp3.zig` with `vendor/minimp3/` (C), `pcm.zig`'s unpacking | a decoder fed a frame's bytes, giving its samples into the caller's buffer. The MP3 decoder links C, so it is a module of its own, not reached from core's root | the loader's decoding ring (`disk/Loader.zig`) | the decoders' pure tests; `tests/encoded/` and its build (`zbuild/encoded.zig`), the reference encoders' files |
+| 6 | Conversion, after the resampler | `disk/convert.zig` | which source frames a page needs, and the page made at the target rate, through core's resampler (the `sinc` line's move); the page's frames and the target rate compile-time parameters | the arena's page and sample format | `convert`'s pure tests |
+
+What never moves: the disk thread and its helper, `files/Files.zig`, a drive's life
+(`volume.zig`, `drive.zig`, `Mounter.zig`), the loader (`disk/Loader.zig`), and the settings'
+keeper (`disk/preferences.zig`, which maps this controller's fields). The desktop needs
+neither conversion nor the resampler for its library.
+
 ## Open
 
 Defects:

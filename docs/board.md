@@ -31,7 +31,7 @@ out of the deck program (below, "What moves to core").
 | Controls and power | Prototype refactoring and architecture plan | `control/`, `threads/Controls.zig`, the supervisor's stop; [controls.md](components/deck/spec/controls.md), [supervisor](components/supervisor/spec/README.md) | the owner's choices on standby; the standby key's bytes and the loop keys' at a charting run; the Controls rows |
 | Links: LEDs, mixer, jog display | Jog wheel interface development | `links/`, `control/jog_view.zig`; [jog-display.md](components/deck/spec/jog-display.md); a links spec, which does not exist | the links spec; what is known of the panel's and mixer's written frames (`../xzii/docs/boards/xdj-xz/panel-protocol.md`, "Transmit commands"; `refs/heads/review/firmware-inventory-20261124`, `notes/controller-protocol-fields.md`); LED addressing is not charted and needs a sitting |
 | Screen | UI port development plan | `src/draw/`, `scene/`, `display/`, `threads/Draw.zig`; [screen.md](components/deck/spec/screen.md) | a loading or refused track on screen; the Screen rows; what cues, loops and the mixer settings show |
-| Disk and library | Filesystem and cache abstraction layer | `files/`, `disk/`, `arena/`, `codec/`, `waveform/`; [files.md](components/deck/spec/files.md), [arena.md](components/deck/spec/arena.md) | spec of the library on a drive (the database, a USB browser in place of the first-file rule), with core's schema; `codec/`, `disk/convert.zig` and `waveform/` to core |
+| Disk and library | Filesystem and cache abstraction layer | `files/`, `disk/`, `arena/`, `codec/`, `waveform/`; [files.md](components/deck/spec/files.md), [arena.md](components/deck/spec/arena.md), [library.md](components/deck/spec/library.md) | the owner's answers on LOAD, eject and the container; core's plan for `src/audio/` (the formats' reading side first, then the files' vocabulary) |
 | Network | 9p and network code audit | `net/`, `threads/Net.zig`, the peer side of `files/`; [net.md](components/deck/spec/net.md) | the unit against the desktop's new server; the Network rows; what of the deck's 9P and discovery is still here and belongs in core |
 
 Sessions with no line are archived: `zlktr-xz` (the former coordinator), `Architecture
@@ -77,9 +77,9 @@ check, the write batch's shape. The schema in code waits on the container questi
 | Piece | Now | To core | Why the desktop wants it | State |
 |---|---|---|---|---|
 | Resampler | `src/deck/sinc/`, `src/deck/dsp/` | yes, the first move | the same sound when it previews or renders | asked |
-| File formats, conversion, waveforms | `src/deck/codec/`, `disk/convert.zig`, `src/deck/waveform/`, `vendor/minimp3/` | yes | it prepares a library: the same decode, the same overview and detail | asked |
+| File formats, conversion, waveforms | `src/deck/codec/`, `disk/convert.zig`, `src/deck/waveform/`, `vendor/minimp3/` | yes | it prepares a library: the same decode, the same overview and detail | specified, the order and each piece's interface ([files.md](components/deck/spec/files.md), "Portability"); core's plan next |
 | 9P, pairing, discovery, listing | core already (`ninep`, `mdns`, `listing`); here `net/discovery.zig`, `net/pairing.zig`, `net/tree.zig`, the peer half of `files/Files.zig`, the reach in `threads/Disk.zig` | read, file by file ([net.md](components/deck/spec/net.md), "What of this belongs in zlktr-core"). In order: **`net/discovery.zig` whole** (its only deck values are the kind, the host prefix, the name and the browse period); **`Pairs`** of `net/pairing.zig` (the keys' capacity a parameter); **the root and `device`** of `net/tree.zig` as a piece of a host; the peer half of `Files` with the op vocabulary, when the disk line moves that; the reach once it is one value. Staying: `identity.zig`, `multicast.zig`, `request.zig`, `connection.zig`, `threads/Net.zig`, `files/dir.zig` | the desktop builds discovery's four records by hand and never browses, keeps the keys' table twice, and serves `device` as text where the deck serves core's record | read; none moved |
-| Files and the library | `src/deck/files/` (the ops), `disk/browser.zig`, `disk/preferences.zig`; the library's schema is core's spec with no code | first: the database (schema, open, migrate, writer, reader); then the op vocabulary and the navigator's paging | both ends read and write the same library | asked |
+| Files and the library | `src/deck/files/` (the ops), `disk/browser.zig`, `disk/preferences.zig`; the library's schema is core's spec with no code | first: the database (schema, open, migrate, writer, reader); then the op vocabulary and the navigator's paging | both ends read and write the same library | specified on the deck's side: [library.md](components/deck/spec/library.md) (the database, as core builds it) and [files.md](components/deck/spec/files.md), "Portability" (the vocabulary, the paging) |
 | A deck's model | `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`, `engine/block.zig`, `engine/command.zig` | decided per file ([deck.md](components/deck/spec/deck.md), "Open"): the tracker, the platter's state machine, the deck's step, state and commands to core, after the tracker takes a neutral sample, the thresholds become one parameter and `render` splits into the step and the making; `jog/reply.zig`, `engine/report.zig`, `threads/deck.zig` and the making of the block stay; `engine/block.zig` is the engine line's | another controller, and a deck on the desktop: the model developed and replayed there, the emulator and the unit the last check | decided; the refactors here first, the move after the recording's round |
 | Cues, loops, points | core holds `model.points` and `model.grid`; the deck has no cue or loop yet | built in core from the start | the desktop edits what the deck plays | not built |
 | Controls: what a control means | `control/step.zig`, `settings.zig`, `surface.zig`, `tempo.zig` | read per file ([controls.md](components/deck/spec/controls.md), Open): the knob's catch-up control and the vinyl times, `Hold`, the slider's line given a calibration, and the deck's controls' rules once the step takes a controller's vocabulary in place of the XDJ-XZ's `Control`; the touch routing and the thread stay | another controller | specified |
@@ -95,6 +95,10 @@ check, the write batch's shape. The schema in code waits on the container questi
 | A deck program that keeps failing: retried for ever at a capped interval, with the failure on the screen? | the supervisor's give-up row |
 | Standby ([controls.md](components/deck/spec/controls.md), "Standby and wake (Proposed)"): the program's standby (shape A) first? Refused while a deck plays, or the decks stopped? Woken by any key, or the standby key alone? An idle time, and its default? | building standby |
 | The handshake and keying rethink | the seal's key derivation only |
+| LOAD with the navigator closed: open the navigator on the last source and load nothing (proposed), in place of the first loadable file? ([library.md](components/deck/spec/library.md)) | the USB browser's LOAD; deleting the first-file rule |
+| Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
+| Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
+| One file a library, or `library.db` with `assets.db` (core's O10) | the schema in code; where waveforms and artwork live |
 | The library's container: one file, or `library.db` with `assets.db` beside it | where waveforms live and how a library is opened: the schema in code, in core |
 
 ## The jog
@@ -153,17 +157,17 @@ check, the write batch's shape. The schema in code waits on the container questi
 |---|---|---|
 | A LOAD that is refused drops the track that was playing: the lane is unloaded before the new file is known to load | open (`disk/Loader.zig` `request`) | remediation |
 | A LOAD on a stale browser row blanks that deck's screen while it plays | open (`threads/Disk.zig` `dispatchRequest`) | remediation |
-| LOAD from a stick takes the first loadable file of its root: a stand-in. A USB file browser | not built | — |
-| A track over about 17 minutes is refused | open | — |
-| `too_long` and `out_of_memory` end the search instead of trying the next file | open (`disk/Loader.zig`) | — |
-| Cover art is dropped when the picture straddles a read, or when the last page is made first | open (`codec/picture.zig`, `disk/Loader.zig`) | — |
+| LOAD from a stick takes the first loadable file of its root: a stand-in. A USB file browser | specified ([library.md](components/deck/spec/library.md), "A file browser for a stick"); LOAD with the navigator closed waits on the owner | Filesystem and cache abstraction layer |
+| A track over about 17 minutes is refused | open | Filesystem and cache abstraction layer |
+| `too_long` and `out_of_memory` end the search instead of trying the next file | open (`disk/Loader.zig`) | Filesystem and cache abstraction layer |
+| Cover art is dropped when the picture straddles a read, or when the last page is made first | open (`codec/picture.zig`, `disk/Loader.zig`) | Filesystem and cache abstraction layer |
 | A listing read refused for want of room is never asked again: the load hangs | fixed: asked again at the loader's next turn (`disk/Loader.zig`, `advance`). No test fills the table at that moment | 9p and network code audit |
-| A stick prepared on macOS (`._name` files first) can refuse LOAD | open | — |
-| The decoder tests reimplement the loader's decode loop; the only MP3 through the loader is silence | open (`tests/encoded/`) | — |
-| MPEG-2, MPEG-2.5 and 32 kHz MP3 are refused by the rate check | open | — |
-| Waveforms are peak only; one stem | not built further | — |
-| A picture in an AIFF-C `sowt` file is never found (chunk sizes read in the samples' byte order) | open (`codec/picture.zig`) | — |
-| A stop during a peer connect runs the full stop time and logs that the drives were not let go | open (`threads/Disk.zig`) | — |
+| A stick prepared on macOS (`._name` files first) can refuse LOAD | open | Filesystem and cache abstraction layer |
+| The decoder tests reimplement the loader's decode loop; the only MP3 through the loader is silence | open (`tests/encoded/`) | Filesystem and cache abstraction layer |
+| MPEG-2, MPEG-2.5 and 32 kHz MP3 are refused by the rate check | open | Filesystem and cache abstraction layer |
+| Waveforms are peak only; one stem | not built further | Filesystem and cache abstraction layer |
+| A picture in an AIFF-C `sowt` file is never found (chunk sizes read in the samples' byte order) | open (`codec/picture.zig`) | Filesystem and cache abstraction layer |
+| A stop during a peer connect runs the full stop time and logs that the drives were not let go | open (`threads/Disk.zig`) | Filesystem and cache abstraction layer |
 | `tests/machine/drive/peer_test.zig` asserts the stale-row `refused` over a loaded lane | goes with the stale-row fix | remediation |
 
 ## Network and the peer
