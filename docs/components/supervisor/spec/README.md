@@ -270,7 +270,7 @@ volumes `system` (the read-only root), `config` and `data`. This is the supervis
 |---|---|---|
 | The root | the image's RAM root, the kernel running `/init` (`rdinit=/init`) | the release image: the kernel attaches UBI and mounts `ubi0:system` read-only itself (`ubi.mtd=ubi root=ubi0:system rootfstype=ubifs ro rootwait`), then runs `init=/sbin/supervisor`. No RAM root. The utility image and the recovery image keep their RAM roots and `rdinit=/init` |
 | The plan's words | read from `/proc/cmdline`, wherever they are | the same: the release plan is still the line with neither `dev` nor `recovery` |
-| `/dev` | the supervisor mounts devtmpfs | the same: the kernel mounts no devtmpfs of its own (`DEVTMPFS_MOUNT` is off in every variant). The `system` volume ships `/dev/console` under that mount, for the kernel to open before init runs |
+| `/dev` | the supervisor mounts devtmpfs | the same: the kernel mounts no devtmpfs of its own (`DEVTMPFS_MOUNT` is off in every variant). The `system` volume ships a real `/dev/console` (character 5, 1) under that mount point: the kernel opens it on the root to give init its descriptors 0 to 2, and without it init starts with none. The devtmpfs mount then hides it |
 | A root that will not mount | not a case | the kernel panics before the supervisor exists and restarts 10 s later, for ever. Falling back to `kernel_b`'s recovery after repeated failures is the loader's (a boot count), not the supervisor's |
 
 ### What the release plan mounts
@@ -363,7 +363,7 @@ what the supervisor and the program open today:
 | `/sys/class/thermal/thermal_zone0` | INFO's temperature |
 | the backlight and LED classes | standby, if shape A is built |
 
-Nothing beyond what runs today. The init path is `/sbin/supervisor`; the RAM roots keep
+Nothing beyond what runs today: the kernel's session finds all of it in the release kernel's built configuration. The init path is `/sbin/supervisor`; the RAM roots keep
 `/init` as a link to it.
 
 ## Tests
