@@ -352,6 +352,12 @@ pub const control = struct {
     /// change at most every 2 ms.
     pub const records_a_wake = 16;
 
+    /// The analogue outputs are not brought up sooner than this after the kernel's start,
+    /// in milliseconds. Brought up at 0.7 s, 1.3 s and 2.7 s they give a transient that is
+    /// heard, at 4.9 s a mild click; at about 10 s they are clean. The cause is not known,
+    /// so the time is a stand-in for it.
+    pub const outputs_after_ms = 10_000;
+
     /// A choice: how long the controls thread waits at a stop for the decks to say they
     /// are done before it takes the outputs down without them, in milliseconds.
     pub const stop_within_ms = 500;

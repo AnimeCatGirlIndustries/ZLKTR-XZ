@@ -320,7 +320,7 @@ waits `control.stop_within_ms` (500) for the decks before the outputs go down wi
 |---|---|---|
 | `surface[deck]` | SHIFT, JOG MODE, the settings, the slider | below |
 | `request`, `asked`, `holds` | each deck's load as asked of the disk thread and as sent to the deck, by number | LOAD pressed asks the disk thread for a load under the next number. A lane `ready` with the number last asked sends `load` once. A lane `empty` or `loading` after a load was sent sends `unload` once. A lane `gone` or `refused` sends nothing |
-| `outputs` | the analogue outputs as last asked | up at the first tick every deck's phase is `running` and its last step 0; down at the stop |
+| `outputs` | the analogue outputs as last asked | up at the first tick every deck's phase is `running` and its last step 0, and the kernel has been up `control.outputs_after_ms` (10,000): brought up sooner they give a transient that is heard. Down at the stop |
 | `changed` | the changes a hand has made to what is kept on a drive | below |
 | `jog_display` | what the jogs' displays show | a setting of the menu's, kept on a drive |
 | `menu`, `browser`, `listing`, `pairing`, `browse_count` | the settings menu, the file browser and the pairing dialog | MENU, BROWSE, the browse encoder and the touch screen |
@@ -414,6 +414,7 @@ Which areas a change runs on the emulator is `AGENTS.md`'s table, by path.
 
 Unbuilt, or a stand-in:
 
+- Why the outputs give a transient when brought up in the kernel's first seconds is not known; `control.outputs_after_ms` is a time standing in for the cause, set from what was heard on the unit (a transient at 0.7, 1.3 and 2.7 s, a mild click at 4.9 s, clean at about 10 s).
 - CUE is decoded and ignored.
 - CDJ mode does not exist.
 - BEAT and the beat fractions have no effect: no deck has a beat grid.

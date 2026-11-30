@@ -1,6 +1,7 @@
 //! The controls thread on the machine, started as the program will start it: a slider moved
 //! at the power controller's far end is the tempo it asks in that deck's surface; the
-//! outputs are brought up once the decks' streams are running and silent, with no wait; a
+//! outputs are brought up once the decks' streams are running and silent and the kernel has
+//! been up long enough for them to come up clean; a
 //! stop takes them down; LOAD is a load asked of the disk thread; each jog is written its
 //! display; the knob shows its overlay and a touch locks it. The jog's reading is the
 //! deck's, and its case is the deck's (tests/machine/far/jog_test.zig). It runs after the
@@ -131,9 +132,13 @@ test "the controls thread: a slider moved at the power controller's far end is t
     running.reports[@backingInt(board.Deck.right)].publish(&playing);
     far.sleepMs(100);
     try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
-    // both running and silent: the outputs come up at the thread's next look, with no wait
+    // both running and silent: the outputs come up at the thread's first look once the
+    // kernel has been up `outputs_after_ms`, and not before
     for (&running.reports) |*report| report.publish(&reportAt(.running));
-    try running.awaitOutputs(.up, 1_000);
+    if (os.sys.monotonicNs() / std.time.ns_per_ms + 500 < deck.config.control.outputs_after_ms)
+        try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
+    try running.awaitOutputs(.up, deck.config.control.outputs_after_ms + 1_000);
+    try testing.expect(os.sys.monotonicNs() / std.time.ns_per_ms >= deck.config.control.outputs_after_ms);
 
     // A stop: the decks say they are done, and the outputs are taken down
     for (&running.reports) |*report| report.publish(&reportAt(.done));

@@ -239,8 +239,9 @@ pub fn step(state: *State, input: Input) Effects {
             }
         },
         .decks => |decks| {
-            // The outputs come up at the first tick the decks are ready, with no wait (D113).
-            if (state.outputs == .down and decks.ready) {
+            // The outputs come up at the first tick the decks are ready and the kernel has
+            // been up long enough that they come up clean (config.control.outputs_after_ms).
+            if (state.outputs == .down and decks.ready and decks.since_start_ms >= config.control.outputs_after_ms) {
                 state.outputs = .up;
                 effects.add(.{ .outputs = .up });
             }
@@ -622,15 +623,20 @@ test "NETWORK asks for pairing, CANCEL ends it, and an overlay takes touches bef
     for (taken.slice()) |effect| try testing.expect(effect != .net);
 }
 
-test "the outputs are brought up once: at the first tick the decks are running and silent, however soon after the kernel's start" {
+test "the outputs are brought up once: at the first tick the decks are running and silent and the kernel has been up long enough, never sooner" {
+    const after = config.control.outputs_after_ms;
     var state: State = .{};
+    // the time passed and a deck not yet running silent; the decks ready too soon
     try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = 60_000 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 1_300 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = after - 1 } }));
     try testing.expectEqual(Outputs.down, state.outputs);
-    const up = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 1 } });
+    const up = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = after } });
     try testing.expectEqual(@as(usize, 1), up.slice().len);
     try testing.expectEqual(Effect{ .outputs = .up }, up.slice()[0]);
-    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 11 } }));
-    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = 21 } }));
+    // and not again, tick after tick, nor taken down by a deck no longer silent
+    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = after + 10 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = after + 20 } }));
     try testing.expectEqual(Outputs.up, state.outputs);
 }
 

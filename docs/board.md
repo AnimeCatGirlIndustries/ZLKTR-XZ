@@ -45,6 +45,7 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 
 | Item | State | Who |
 |---|---|---|
+| The outputs came up 1.3 s after the kernel's start and gave a transient | fixed: not before `control.outputs_after_ms` (10 s). The cause is unknown; the kernel's session's line-recorded sitting would find it and let the time go | remediation |
 | With a preset chosen, turning the brake knob updates that time | built otherwise: nothing moves until the knob reaches the preset's value (`control/settings.zig` `choose`). Waits on the owner | — |
 | The lift is settable only in steps of about 45 ms (it shares the 0 to 5 s line) | open | — |
 | Which stop of the knob reads 0, its real lowest and highest readings | unrecorded; a logging run on the unit | — |
