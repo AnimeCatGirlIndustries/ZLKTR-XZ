@@ -94,6 +94,7 @@ check, the write batch's shape. The schema in code waits on the container questi
 | With a preset chosen, does the knob take the time over from its first turn (the value jumps to the knob's place), or keep the catch-up? | the preset row below |
 | A deck program that keeps failing: retried for ever at a capped interval, with the failure on the screen? | the supervisor's give-up row |
 | Standby ([controls.md](components/deck/spec/controls.md), "Standby and wake (Proposed)"): the program's standby (shape A) first? Refused while a deck plays, or the decks stopped? Woken by any key, or the standby key alone? An idle time, and its default? | building standby |
+| Stems: the engine's mutes, stem levels and more than one stem have no caller. Delete them now and bring stems back as a loop over them when they are built (proposed in [engine.md](components/deck/spec/engine.md)), or keep them for stems? Nothing of them is deleted until this is answered | that part of the engine's dead code |
 | The handshake and keying rethink | the seal's key derivation only |
 | LOAD with the navigator closed: open the navigator on the last source and load nothing (proposed), in place of the first loadable file? ([library.md](components/deck/spec/library.md)) | the USB browser's LOAD; deleting the first-file rule |
 | Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
