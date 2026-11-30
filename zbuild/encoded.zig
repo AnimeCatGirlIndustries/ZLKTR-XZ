@@ -72,6 +72,7 @@ pub fn check(b: *std.Build, target: std.Build.ResolvedTarget, core_module: *std.
             .optimize = .Debug,
             .imports = &.{
                 .{ .name = "codec", .module = codec },
+                .{ .name = "zlktr_core", .module = core_module },
                 .{ .name = "tones", .module = tonesModule(b, target) },
             },
         }),

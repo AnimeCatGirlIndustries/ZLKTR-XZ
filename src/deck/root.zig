@@ -14,7 +14,7 @@
 //!   control     what the controls mean: the controls thread's state and its one step
 //!   files       files on a drive or a peer: what is asked of one, and the ring that asks, never waiting
 //!   engine      a deck's state, the platter's state machine, and the block made from them
-//!   codec       the file formats: WAV, AIFF, FLAC, MP3, and the picture in a file
+//!   codec       the decoders: a WAV's, an AIFF's, a FLAC's and an MP3's frames (their headers are core's)
 //!   waveform    a track's overview and detail, made as it loads
 //!   scene       the screen as data: a list of draw commands made from what the threads publish
 //!   display     what draws on the panel: the card, the GPU's command stream, the painter

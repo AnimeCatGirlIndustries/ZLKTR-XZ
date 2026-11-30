@@ -1,39 +1,20 @@
-//! FLAC: a file's header and the decoding of one frame. Pure: the header is read through a
-//! source that gives bytes at an offset, as the other containers' are, and a frame is
-//! decoded from bytes its caller holds (the load window), into a block of its caller's.
-//! Nothing here allocates. Carried over from xzii's decoder (deck/stream/flac.zig), its
-//! frame decoding as it was; its header now gives the file's own rate, for the loader to
-//! judge, and its seek table and output in the arena's bytes are not carried over: the
-//! load stage reads a file from its start and takes frames as `[2]i32`.
+//! FLAC: a frame decoded. Pure: a frame is decoded from bytes its caller holds (the load
+//! window), into a block of its caller's, by the file's facts as zlktr-core's header reader
+//! gives them (`core.audio.flac.Info`). Nothing here allocates. Carried over from xzii's
+//! decoder (deck/stream/flac.zig), its frame decoding as it was; the load stage reads a file
+//! from its start and takes frames as `[2]i32`.
 //!
-//! A FLAC file is the four bytes "fLaC", metadata blocks, then frames. Each frame stands
-//! alone: it says how many samples it holds and which sample is its first. Inside it each
-//! channel is a subframe: a constant, the samples as they are, or a prediction (fixed, or
-//! with the frame's own coefficients) and what is left over, which is written in Rice
-//! codes. Stereo may be written as left and right, or as one of them and their difference,
-//! or as their middle and difference. Numbers are big endian and bits are taken from the
-//! top of each byte.
+//! A FLAC frame stands alone: it says how many samples it holds and which sample is its
+//! first. Inside it each channel is a subframe: a constant, the samples as they are, or a
+//! prediction (fixed, or with the frame's own coefficients) and what is left over, which is
+//! written in Rice codes. Stereo may be written as left and right, or as one of them and
+//! their difference, or as their middle and difference. Numbers are big endian and bits are
+//! taken from the top of each byte.
 const std = @import("std");
-const pcm = @import("pcm.zig");
+const core = @import("zlktr_core");
 
-pub const Error = error{
-    /// Not a FLAC file, or its metadata does not hold together.
-    NotFlac,
-    /// It does not say how many frames it holds: a lane is reserved by a track's length.
-    Incomplete,
-    /// Not stereo.
-    UnsupportedChannels,
-    /// Not 16 or 24 bits a sample.
-    UnsupportedDepth,
-    /// A frame holds more samples than `max_block`.
-    UnsupportedBlock,
-    /// No audio in it.
-    Empty,
-    /// More frames than a count of them holds.
-    TooLong,
-    /// The source did not have bytes the header's walk wanted.
-    ReadFailed,
-};
+const Info = core.audio.flac.Info;
+const max_block = core.constants.audio.flac_max_block;
 
 pub const FrameError = error{
     /// The bytes do not begin with a frame, or the frame does not hold together.
@@ -46,85 +27,6 @@ pub const FrameError = error{
     /// samples than `max_block`.
     Mismatch,
 };
-
-/// The most samples a frame may hold. The format's own limit for files that any decoder
-/// is promised to play (its "subset") is 4,608 at these rates; four times that is taken
-/// (xzii's choice, kept).
-pub const max_block = 16_384;
-/// Metadata blocks looked at before giving up.
-pub const max_blocks = 64;
-
-/// A FLAC file's facts, from its header.
-pub const Info = struct {
-    /// Where the first frame's first byte is in the file.
-    audio_offset: u64,
-    /// Stereo frames of audio.
-    frames: u32,
-    rate: u32,
-    depth: pcm.Depth,
-    /// The smallest and largest number of samples a frame holds; equal when every frame but
-    /// the last holds the same.
-    min_block: u16,
-    max_block: u16,
-
-    pub fn bits(self: Info) u6 {
-        return switch (self.depth) {
-            .s16 => 16,
-            .s24 => 24,
-        };
-    }
-};
-
-/// Read the header through `source` (`readAt(offset, buffer) error{ReadFailed}!usize`).
-pub fn parse(source: anytype) Error!Info {
-    var magic: [4]u8 = undefined;
-    if (try source.readAt(0, &magic) != magic.len or !std.mem.eql(u8, &magic, "fLaC")) return error.NotFlac;
-    var info: ?Info = null;
-    var offset: u64 = 4;
-    for (0..max_blocks) |_| {
-        var head: [4]u8 = undefined;
-        if (try source.readAt(offset, &head) != head.len) return error.NotFlac;
-        const last = head[0] & 0x80 != 0;
-        const kind = head[0] & 0x7F;
-        const len: u64 = std.mem.readInt(u24, head[1..4], .big);
-        const body = offset + 4;
-        if (kind == 0) {
-            var s: [34]u8 = undefined;
-            if (len < s.len or try source.readAt(body, &s) != s.len) return error.NotFlac;
-            // rate 20 bits, channels less one 3 bits, bits a sample less one 5 bits, samples 36 bits
-            const packed_fields = std.mem.readInt(u64, s[10..18], .big);
-            const file_rate: u32 = @intCast(packed_fields >> 44);
-            const channels: u8 = @intCast((packed_fields >> 41 & 7) + 1);
-            const sample_bits: u8 = @intCast((packed_fields >> 36 & 31) + 1);
-            const total = packed_fields & 0xF_FFFF_FFFF;
-            if (channels != 2) return error.UnsupportedChannels;
-            const largest = std.mem.readInt(u16, s[2..4], .big);
-            if (largest > max_block or largest < 16) return error.UnsupportedBlock;
-            if (total > std.math.maxInt(u32)) return error.TooLong;
-            info = .{
-                .audio_offset = 0,
-                .frames = @intCast(total),
-                .rate = file_rate,
-                .depth = switch (sample_bits) {
-                    16 => .s16,
-                    24 => .s24,
-                    else => return error.UnsupportedDepth,
-                },
-                .min_block = std.mem.readInt(u16, s[0..2], .big),
-                .max_block = largest,
-            };
-        } else if (kind == 127) return error.NotFlac;
-        offset = body + len;
-        if (last) {
-            var i = info orelse return error.NotFlac;
-            // a file that does not say its length cannot have its lane reserved
-            if (i.frames == 0) return if (i.rate == 0) error.NotFlac else error.Incomplete;
-            i.audio_offset = offset;
-            return i;
-        }
-    }
-    return error.NotFlac;
-}
 
 /// What a decoded frame was.
 pub const Frame = struct {
@@ -432,73 +334,8 @@ fn crc16(bytes: []const u8) u16 {
 
 const testing = std.testing;
 
-/// A file held in memory.
-const Bytes = struct {
-    bytes: []const u8,
-
-    pub fn readAt(self: Bytes, offset: u64, buffer: []u8) error{ReadFailed}!usize {
-        if (offset >= self.bytes.len) return 0;
-        const n = @min(buffer.len, self.bytes.len - @as(usize, @intCast(offset)));
-        @memcpy(buffer[0..n], self.bytes[@intCast(offset)..][0..n]);
-        return n;
-    }
-};
-
-/// What a stream's facts say.
-const Facts = struct {
-    min_block: u16 = 4096,
-    max_block: u16 = 4096,
-    rate: u32 = 44_100,
-    channels: u8 = 2,
-    bits: u8 = 16,
-    frames: u64 = 100_000,
-};
-
-/// A FLAC's start: the mark, a block it passes over (`before`, a padding block of that many
-/// bytes), and its stream's facts, the last block.
-fn flacHead(buf: *[128]u8, facts: Facts, before: u24) []const u8 {
-    @memcpy(buf[0..4], "fLaC");
-    var at: usize = 4;
-    if (before != 0) {
-        // a padding block (1), not the last
-        buf[at] = 1;
-        std.mem.writeInt(u24, buf[at + 1 ..][0..3], before, .big);
-        @memset(buf[at + 4 ..][0..before], 0);
-        at += 4 + before;
-    }
-    buf[at] = 0x80;
-    std.mem.writeInt(u24, buf[at + 1 ..][0..3], 34, .big);
-    const s = buf[at + 4 ..][0..34];
-    std.mem.writeInt(u16, s[0..2], facts.min_block, .big);
-    std.mem.writeInt(u16, s[2..4], facts.max_block, .big);
-    @memset(s[4..10], 0);
-    std.mem.writeInt(u64, s[10..18], (@as(u64, facts.rate) << 44) | (@as(u64, facts.channels - 1) << 41) | (@as(u64, facts.bits - 1) << 36) | facts.frames, .big);
-    @memset(s[18..34], 0);
-    return buf[0 .. at + 38];
-}
-
-test "the header: where the audio begins, how long, at what rate and how deep; a block before the facts passed over" {
-    var buf: [128]u8 = undefined;
-    const info = try parse(Bytes{ .bytes = flacHead(&buf, .{}, 0) });
-    try testing.expectEqual(Info{ .audio_offset = 42, .frames = 100_000, .rate = 44_100, .depth = .s16, .min_block = 4096, .max_block = 4096 }, info);
-    const deeper = try parse(Bytes{ .bytes = flacHead(&buf, .{ .rate = 96_000, .bits = 24 }, 10) });
-    try testing.expectEqual(@as(u64, 4 + 14 + 38), deeper.audio_offset);
-    try testing.expectEqual(@as(u32, 96_000), deeper.rate);
-    try testing.expectEqual(pcm.Depth.s24, deeper.depth);
-}
-
-test "what is not taken is refused by name: not FLAC, not stereo, not 16 or 24 bits, frames too large, and no length said" {
-    var buf: [128]u8 = undefined;
-    try testing.expectError(error.NotFlac, parse(Bytes{ .bytes = "RIFF" }));
-    try testing.expectError(error.UnsupportedChannels, parse(Bytes{ .bytes = flacHead(&buf, .{ .channels = 1 }, 0) }));
-    try testing.expectError(error.UnsupportedDepth, parse(Bytes{ .bytes = flacHead(&buf, .{ .bits = 20 }, 0) }));
-    try testing.expectError(error.UnsupportedBlock, parse(Bytes{ .bytes = flacHead(&buf, .{ .max_block = 32_768 }, 0) }));
-    try testing.expectError(error.Incomplete, parse(Bytes{ .bytes = flacHead(&buf, .{ .frames = 0 }, 0) }));
-}
-
 test "a frame's header checks itself: one byte changed fails its check, and one cut short asks for more" {
-    var buf: [128]u8 = undefined;
-    const info = try parse(Bytes{ .bytes = flacHead(&buf, .{}, 0) });
+    const info: Info = .{ .audio_offset = 42, .frames = 100_000, .rate = 44_100, .depth = .s16, .min_block = 4096, .max_block = 4096 };
     // a frame header: sync, a size given at its end (7) with the stream's rate, independent
     // channels, 16 bits; frame 0; 4,096 samples; its check
     var frame = [_]u8{ 0xFF, 0xF8, 0x70, 0x18, 0x00, 0x0F, 0xFF, 0 };

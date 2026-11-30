@@ -90,7 +90,7 @@ does through `Files` (`list`), so the paging, the generation and the choice are 
 
 | | |
 |---|---|
-| Today | the deck makes a track's overview and detail as it loads (`waveform/`), and finds embedded art (`codec/picture.zig`) |
+| Today | the deck makes a track's overview and detail as it loads (`waveform/`), and finds embedded art (zlktr-core's `audio.picture`) |
 | With a prepared stick | the desktop writes a track's overview and detail, and its artwork in the jog's form (core's drive.md), so the browser shows a waveform before a load and the jog shows art the deck never decodes |
 | Where they live | in core's container format; its layout is proposed, not the owner's ([container.md](../../../../../zlktr-core/docs/spec/container.md), reviewed by the deck): packs, a few files under `.zlktr/` of at most a GiB each, any kind in any pack, each entry aligned to 4 KiB, self-describing and checked by its hash against its row. A damaged or unknown entry is absent, and what it held is made again |
 | Reading one | the disk thread reads the row's length at the row's offset in the row's pack, in the loader's bounded page reads; core's pure `Entry.decode` and `Entry.check` judge it. A deck walks no pack and lists `.zlktr/` once at a mount |

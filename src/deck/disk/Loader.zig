@@ -55,7 +55,7 @@ const source_most = 9 * 1024;
 
 /// A compressed file's decoded frames held at once: what a page needs and one frame more,
 /// so the frames a page needs are there with what the last frame decoded held past them.
-const decoded_most = source_most + codec.flac.max_block;
+const decoded_most = source_most + core.constants.audio.flac_max_block;
 
 /// Where a lane's track is read from: a socket's drive, or the peer (Colin, 2026-11-23: LOAD
 /// takes a peer's first loadable file).
@@ -156,7 +156,7 @@ const Load = struct {
     /// Reads that failed one after another.
     failures: u8 = 0,
     /// Its header, once parsed: the lane is committed from then.
-    info: ?codec.Header = null,
+    info: ?core.audio.Header = null,
     /// No page can be made until more of the file arrives.
     stalled: bool = false,
     /// A compressed file's decoding: the byte its next frame begins at, and the frames
@@ -176,7 +176,7 @@ const Load = struct {
     /// A peer's directory open while it is listed.
     listing: ?files.File = null,
     /// The picture embedded in the file, while it is still looked for.
-    find: ?codec.picture.Find = null,
+    find: ?core.audio.picture.Find = null,
     /// The page being made, a block at a time across turns: its plan, its frames and its
     /// page of the arena.
     making: ?Making = null,
@@ -629,7 +629,7 @@ fn parse(self: *Loader, l: u8) void {
     // known
     std.debug.assert(load.base == 0);
     const source: Arrived = .{ .bytes = self.region[0..@intCast(load.arrived)], .file_bytes = load.file_bytes, .read_end = load.read_end };
-    const info = codec.parse(source) catch |e| {
+    const info = core.audio.parse(source) catch |e| {
         // the parser wanted bytes that have not arrived: it is run again when more have,
         // unless the window is full of what is before the audio
         if (e == error.ReadFailed) {
@@ -637,16 +637,12 @@ fn parse(self: *Loader, l: u8) void {
             log.warn("lane {d}: {s} has more than the load window's {d} bytes before its audio: not loaded", .{ l, lane.path[0..lane.path_len], self.region.len });
             return self.reject(l, .incomplete);
         }
-        return self.reject(l, codec.refusal(e));
+        return self.reject(l, core.audio.refusal(e));
     };
     if (!convert.takes(info.rate())) return self.reject(l, .unsupported_rate);
     // where its audio begins, which need not have arrived: a parser passes over the last
     // block before the audio by its length, unread
-    const audio_offset = switch (info) {
-        .flac => |f| f.audio_offset,
-        .mp3 => |m| m.audio_offset,
-        .pcm => |p| p.data_offset,
-    };
+    const audio_offset = info.audioOffset();
     if (audio_offset > load.file_bytes) return self.reject(l, .incomplete);
     // its length in the arena's frames, by the one conversion every program shares
     const converted = core.units.framesAt(info.frames(), info.rate(), convert.rate);
@@ -724,7 +720,7 @@ const Supply = union(enum) { ready: []const [2]i32, wait, later, lost };
 /// A page's source frames, `needs`: unpacked from the window into `staging` for samples
 /// that lie as they are, decoded in order into `decoded` for a compressed file. They stay
 /// where they are until the next page's are asked for.
-fn supply(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frames, until: u64) Supply {
+fn supply(self: *Loader, load: *Load, header: core.audio.Header, needs: convert.Frames, until: u64) Supply {
     switch (header) {
         .pcm => |info| {
             const bytes = info.bytesOf(needs.first, needs.count);
@@ -738,7 +734,7 @@ fn supply(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frame
             // what the file ends short of its header's word is silence: of a page past its
             // end, every frame, and nothing of the window is read for it
             const have: usize = @intCast(@min(end, load.arrived) -| bytes.offset);
-            const held: []const u8 = if (have == 0) &.{} else self.region[@intCast(bytes.offset - load.base)..][0..@min(have, bytes.len)];
+            const held: []const u8 = if (have == 0) &.{} else self.region[@intCast(bytes.offset - load.base)..][0..@intCast(@min(have, bytes.len))];
             const out = self.staging[0..needs.count];
             codec.pcm.unpack(info, held, out);
             return .{ .ready = out };
@@ -751,7 +747,7 @@ fn supply(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frame
 /// frames decoded from the window in order until they reach the page's last, a frame at a
 /// time within the turn's budget, and the page's frames where they are held. A frame not
 /// wholly arrived waits for more of the file.
-fn decode(self: *Loader, load: *Load, header: codec.Header, needs: convert.Frames, until: u64) Supply {
+fn decode(self: *Loader, load: *Load, header: core.audio.Header, needs: convert.Frames, until: u64) Supply {
     if (needs.count == 0) return .{ .ready = &.{} };
     // the frames before this page's first are no page's from here
     if (needs.first > load.decoded_from) {
@@ -791,7 +787,7 @@ const One = enum { more, wait, lost, end };
 
 /// The next frame of a compressed file decoded from the window, its samples added to those
 /// held, at 24-bit scale.
-fn decodeOne(self: *Loader, load: *Load, header: codec.Header) One {
+fn decodeOne(self: *Loader, load: *Load, header: core.audio.Header) One {
     // the audio's start not arrived yet: the bytes before it are read through, and kept
     // while the picture is looked for in them
     if (load.cursor > load.arrived) return self.short(load);
@@ -888,7 +884,7 @@ fn makePages(self: *Loader, until: u64) void {
             if (load.next_page >= lane.pages) return;
             const p = load.next_page;
             // the page's plan, worked once
-            const named = convert.needs(Arena, p, info.rate(), info.frames());
+            const named = convert.needs(Arena, p, info.rate(), @intCast(info.frames()));
             const began = os.sys.monotonicNs();
             const supplied = self.supply(load, info, named, until);
             load.spent.decode_ns += os.sys.monotonicNs() - began;
@@ -915,7 +911,7 @@ fn makePages(self: *Loader, until: u64) void {
         };
         var began = os.sys.monotonicNs();
         while (making.block < blocks) {
-            load.clipped +|= convert.make(Arena, page, making.source, making.named, making.page, making.block, info.rate(), info.frames()).clipped;
+            load.clipped +|= convert.make(Arena, page, making.source, making.named, making.page, making.block, info.rate(), @intCast(info.frames())).clipped;
             making.block += 1;
             if (making.block == blocks) break;
             const now = os.sys.monotonicNs();
@@ -1092,8 +1088,8 @@ fn room(self: *Loader, load: *Load) usize {
         std.debug.assert(config.load.window_move_most + config.load.read_bytes <= config.load.window_bytes);
         // a page's frames, or a FLAC frame of the largest block at 24 bits, waiting for its
         // last bytes is less than a move takes, so it never holds a move up
-        std.debug.assert(source_most * codec.pcm.Depth.s24.frameBytes() <= config.load.window_move_most);
-        std.debug.assert(codec.flac.max_block * codec.pcm.Depth.s24.frameBytes() + 1024 <= config.load.window_move_most);
+        std.debug.assert(source_most * core.audio.pcm.Depth.s24.frameBytes() <= config.load.window_move_most);
+        std.debug.assert(core.constants.audio.flac_max_block * core.audio.pcm.Depth.s24.frameBytes() + 1024 <= config.load.window_move_most);
     }
     const free = self.region.len - @as(usize, @intCast(load.arrived - load.base));
     if (free >= config.load.read_bytes or load.info == null) return free;
@@ -1101,7 +1097,7 @@ fn room(self: *Loader, load: *Load) usize {
     // the first byte any page from the next on needs: the next's first source frame, or a
     // compressed file's next frame to decode
     const keep_from = if (load.next_page >= lane.pages) load.arrived else switch (load.info.?) {
-        .pcm => |info| @min(load.arrived, info.bytesOf(convert.needs(Arena, load.next_page, info.rate, info.frames).first, 0).offset),
+        .pcm => |info| @min(load.arrived, info.bytesOf(convert.needs(Arena, load.next_page, info.rate, @intCast(info.frames)).first, 0).offset),
         .flac, .mp3 => @min(load.arrived, load.cursor),
     };
     // moved once what is still to be used is little: until then the reads fill the room

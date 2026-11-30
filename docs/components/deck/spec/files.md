@@ -22,7 +22,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | `src/deck/disk/convert.zig` | which of a file's frames a page needs, and the page made from them |
 | `src/deck/disk/browser.zig` | the file navigator |
 | `src/deck/disk/whole.zig`, `preferences.zig` | a file written whole and read back; the settings kept in `deck.conf` |
-| `src/deck/codec/` | the containers: `wav`, `aiff`, `flac`, `mp3`, their frames (`pcm`), an embedded picture (`picture`) |
+| `src/deck/codec/` | the decoders: a WAV's or an AIFF's frames out of its bytes (`pcm`), a FLAC frame (`flac`), an MP3's frames (`mp3`). A file's header and its embedded picture are zlktr-core's `audio` (its `docs/spec/audio.md`) |
 | `src/deck/waveform/` | a track's overview and its detail rows |
 | `vendor/minimp3/` | the MP3 frame decoder, compiled freestanding into the deck's library (`zbuild/program.zig`); `codec/mp3.zig` alone calls it |
 | `src/deck/config.zig` | every number named `config.…` below |
@@ -274,14 +274,14 @@ turn, first asked first. The region's pages are given back to the kernel
 
 ### Formats and conversion
 
-`codec.parse` chooses by a file's first four bytes; anything else is `unknown_format`.
+zlktr-core's `audio.parse` reads the header, through the load window as a source; it chooses by a file's first four bytes, and anything else is `unknown_format`. Its refusals are core's (`audio.refusal`), an MP3 that is no MP3 `not_mp3`. What each container takes is core's audio.md; in short:
 
 | Container | Told by | Taken |
 |---|---|---|
-| WAV (`wav.zig`) | `RIFF`, `WAVE` | integer PCM, plain or extensible, stereo, 16 or 24 bits, little endian; `fmt ` and `data` among the first 32 chunks |
-| AIFF, AIFF-C (`aiff.zig`) | `FORM`, `AIFF` or `AIFC` | stereo, 16 or 24 bits, big endian; AIFF-C `NONE`, `twos` and `sowt` (little endian); `COMM` and `SSND` among the first 32 chunks, in any order; a rate that is a whole number; the frames no more than `SSND` holds |
-| FLAC (`flac.zig`) | `fLaC` | stereo, 16 or 24 bits, frames of at most 16,384 samples (`flac.max_block`), a length said in its header |
-| MP3 (`mp3.zig`) | `ID3`, or a frame's sync | MPEG Layer III, one or two channels (one is both). Its first frame after an ID3v2 tag must carry a Xing or Info tag with the frame count (else `incomplete`); the LAME tag's delay and padding and the decoder's 529 samples are taken off, so the length is exact |
+| WAV | `RIFF`, `WAVE` | integer PCM, plain or extensible, stereo, 16 or 24 bits, little endian; `fmt ` and `data` among the first 64 chunks (`core.constants.audio.max_chunks`) |
+| AIFF, AIFF-C | `FORM`, `AIFF` or `AIFC` | stereo, 16 or 24 bits, big endian; AIFF-C `NONE`, `twos` and `sowt` (little endian); `COMM` and `SSND` among the first 64 chunks, in any order; a rate that is a whole number; the frames no more than `SSND` holds |
+| FLAC | `fLaC` | stereo, 16 or 24 bits, frames of at most 16,384 samples (`core.constants.audio.flac_max_block`), a length said in its header; its frames decoded here (`codec/flac.zig`) |
+| MP3 | `ID3`, or a frame's sync | MPEG Layer III, one or two channels (one is both). Its first frame after an ID3v2 tag must carry a Xing or Info tag with the frame count (else `incomplete`); the LAME tag's delay and padding and the decoder's 529 samples are taken off, so the length is exact; its frames decoded here by minimp3 (`codec/mp3.zig`), given whole frames by core's `audio.mp3.frameHeader` |
 
 | | |
 |---|---|
@@ -293,7 +293,7 @@ turn, first asked first. The region's pages are given back to the kernel
 
 ### Artwork
 
-`codec/picture.zig`, looked for as the file is read.
+zlktr-core's `audio.picture.Find`, stepped over what has arrived of the file as it is read.
 
 | | |
 |---|---|
@@ -411,7 +411,8 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | The peer: reached, a chosen file loaded, stale and unloadable choices, a load let go giving up its read so the next begins at once, a wrong server, retries | `tests/machine/drive/peer_test.zig` |
 | The navigator's pages, staleness, borrowed paths | `disk/browser.zig` |
 | What a page needs and how it is made | `disk/convert.zig` |
-| Each container's header and what it refuses; a picture found | `codec/*.zig` |
+| Each container's header and what it refuses; a picture found | zlktr-core's `src/audio/`, its vectors |
+| A WAV's or an AIFF's frames unpacked; a FLAC frame's header checking itself; MP3 frames decoded | `codec/*.zig` |
 | The FLAC and MP3 decoders against the reference encoders' files (FLAC 1.4.3 exact; LAME 3.100 within 0.02 of full scale) | `tests/encoded/main.zig` |
 | The overview and the detail rows | `waveform/overview.zig`, `waveform/detail.zig` |
 
@@ -425,7 +426,7 @@ the library's database itself; the deck's side of it is [library.md](library.md)
 
 | Order | Piece | Here now | Its interface in core, with no deck in it | Stays here | Tests that move |
 |---|---|---|---|---|---|
-| 1 | The formats' reading side, to `src/audio/` | `codec/root.zig` (`parse`, `Header`, `refusal`), `wav.zig`, `aiff.zig`, the header of `flac.zig` and `mp3.zig` (Xing/LAME, the encoder's delay), `pcm.zig`'s `Info` and `Depth`, `picture.zig` | `parse(source) Error!Header`, where a source is anything with `readAt(offset, buffer) error{ReadFailed}!usize`, short only at the file's end; `Header` and each `Info` (where the audio lies, frames, rate, depth, order); `refusal(e)` to core's `Refusal`; `picture.Find`, stepped over the same source. They import only `std` and core already | the window the loader reads through (`Arrived` in `disk/Loader.zig`) and every call to them | the pure tests beside each file |
+| 1 | The formats' reading side, to `src/audio/`: **moved** (core `3222182`, `b41ce04`), the deck's copy deleted; core's spec `docs/spec/audio.md` | `codec/root.zig` (`parse`, `Header`, `refusal`), `wav.zig`, `aiff.zig`, the header of `flac.zig` and `mp3.zig` (Xing/LAME, the encoder's delay), `pcm.zig`'s `Info` and `Depth`, `picture.zig` | `parse(source) Error!Header`, where a source is anything with `readAt(offset, buffer) error{ReadFailed}!usize`, short only at the file's end; `Header` and each `Info` (where the audio lies, frames, rate, depth, order); `refusal(e)` to core's `Refusal`; `picture.Find`, stepped over the same source. They import only `std` and core already | the window the loader reads through (`Arrived` in `disk/Loader.zig`) and every call to them | the pure tests beside each file |
 | 2 | The files' vocabulary, beside core's `listing` | `files/op.zig` (`Op`, `Done`, `Fault`, `Volume`, `File`, a path's rule), `files/Flights.zig`, `disk/whole.zig` (a file written whole and read back, the rule every writer of a drive follows) | `Op` and `Done` as values, generic in nothing; `Flights(Who, shape)`; `whole.Write` and `whole.Read` as machines naming the next op and told its result | `files/Files.zig` (the ring), `files/dir.zig` and the helper, `disk/io.zig`, every thread | the pure tests of `op`, `Flights` and `whole` |
 | 3 | The navigator's paging, beside `listing` | the page logic of `disk/browser.zig`: a sorted page of entries after or before a name, out of listing entries in any order | fed `listing.Entry` values one at a time, gives a page of `entries` rows and its `before` and `after` names; the count is a compile-time parameter | the navigator's machine (its ops, generation, epoch, the choice handed to the loader) | the page tests |
 | 4 | Waveforms, to `src/audio/` | `waveform/overview.zig`, `waveform/detail.zig` | builders fed a page's samples at a time, giving an overview's columns and a run of detail rows; the columns, rows and frames a row are compile-time parameters. The load a view belongs to (`arena.Loaded`) leaves the type: the deck publishes the load beside core's value | the detail window that follows a deck's playhead; publishing; the numbers in `config` | the builders' pure tests, with the load taken out |
@@ -445,8 +446,7 @@ Defects:
 - A LOAD on a stale navigator row publishes `refused` over the lane's `ready` (`Disk.dispatchRequest`) while the loader keeps the track: the deck plays on and the screen draws an empty deck.
 - A file over the lane's share (`too_long`) or that cannot be reserved (`out_of_memory`) ends the search for a loadable file; every other unloadable file passes to the next name.
 - A lane that holds the load region with every byte read, its pages still being made, goes on saying `ready` after its drive leaves and never says `gone` (`Loader.left`).
-- The picture find is dropped when the JPEG's bytes have not all arrived at the moment its tag is found (`picture.Find.step`), and when the last page is made before the file's tail arrives (`Loader.endLoad`).
-- A picture in an AIFF-C `sowt` file is not found: the chunks are walked in the samples' byte order (`picture.Find.of`).
+- The picture find is dropped when the last page is made before the file's tail arrives (`Loader.endLoad`).
 - MPEG-2, MPEG-2.5 and 32,000 Hz MP3 files are refused `unsupported_rate`, though the decoder parses them.
 - A stick prepared on macOS holds `._name` files that sort first; each is a try, so 16 of them before the first track refuse LOAD (`config.load.candidates`).
 - A first sector's read in flight when the thread stops leaves its descriptor open to the program's end.

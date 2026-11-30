@@ -15,6 +15,7 @@
 //! with the line that names it; 2 when not given the directory. It never passes over a file.
 const std = @import("std");
 const codec = @import("codec");
+const core = @import("zlktr_core");
 const tones = @import("tones");
 
 /// A frame's samples, too large for a stack.
@@ -78,7 +79,7 @@ const Bytes = struct {
 /// A FLAC decoded whole: its header as the tone is, and every sample the tone's. False,
 /// with the line that says where, when anything is not.
 fn flac(name: []const u8, bytes: []const u8, tone: tones.Tone) bool {
-    const header = codec.parse(Bytes{ .bytes = bytes }) catch |e| {
+    const header = core.audio.parse(Bytes{ .bytes = bytes }) catch |e| {
         std.debug.print("codec-encoded: {s}: its header is refused ({t})\n", .{ name, e });
         return false;
     };
@@ -123,7 +124,7 @@ fn flac(name: []const u8, bytes: []const u8, tone: tones.Tone) bool {
 /// An MP3 decoded whole, the encoder's delay passed over: its length the tone's, every
 /// sample within `mp3_band` of the tone's, each channel's pitch within `pitch_band_hz`.
 fn mp3(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, tone: tones.Tone) !bool {
-    const header = codec.parse(Bytes{ .bytes = bytes }) catch |e| {
+    const header = core.audio.parse(Bytes{ .bytes = bytes }) catch |e| {
         std.debug.print("codec-encoded: {s}: its header is refused ({t})\n", .{ name, e });
         return false;
     };
