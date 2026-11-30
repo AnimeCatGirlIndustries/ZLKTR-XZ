@@ -84,7 +84,7 @@ check, the write batch's shape. The schema in code waits on the container questi
 | Cues, loops, points | core holds `model.points` and `model.grid`; the deck has no cue or loop yet | built in core from the start | the desktop edits what the deck plays | not built |
 | Controls: what a control means | `control/step.zig`, `settings.zig`, `tempo.zig` | the parts with no XDJ-XZ byte in them | another controller | asked |
 | LED patterns, mixer settings | not built | the patterns and the settings' meaning in core; the bytes on the wire stay in `links/` | another controller; the desktop sets them | not built |
-| Drawing | `src/draw/`, `scene/` | no, unless the desktop draws the deck's screen | | |
+| Drawing | `src/draw/`, `scene/` | `src/draw/` yes, as it is (it imports only core); `scene/` once a screen model replaces the program's types; `display/` no, it is the unit's | the owner wants the screen developed on the desktop and checked on the emulator: the desktop builds the same list and draws it with its own display (screen.md, "Portability") | proposed |
 
 ## Waiting on the owner
 
@@ -129,13 +129,18 @@ check, the write batch's shape. The schema in code waits on the container questi
 
 | Item | State | Who |
 |---|---|---|
-| A loading or refused track shows an empty deck with no word | open (`scene/decks.zig` `of`) | — |
-| Fonts: the face is a 5x7 stand-in; characters outside A-Z, 0-9 and `. + - % /` draw as boxes | open | — |
-| The overlay's layout, greys, pop time, blink and the three presets' values | built; never shown to the owner | — |
-| MIXER tab | empty | — |
-| INFO: values over 32 characters are cut; a torn read shows a wrong value for a second | open (`scene/menu.zig`, `app/lifecycle.zig` `gather`) | — |
-| No test runs a touch through the controls and draw threads to a picture | open | — |
-| Unverified on the unit: the overlay on the knob, INFO's values, the pairing box, the blink | open | — |
+| A loading or refused track shows an empty deck with no word | proposed in [screen.md](components/deck/spec/screen.md), "Proposed"; needs the disk line: a loading lane names the file asked and keeps saying the track it holds | UI port development plan |
+| Fonts: the face is a 5x7 stand-in; characters outside A-Z, 0-9 and `. + - % /` draw as boxes | open | UI port development plan |
+| The overlay's layout, greys, pop time, blink and the three presets' values; the flank block, the menu, the pairing box | built; never shown to the owner; listed in screen.md, "Proposed" | UI port development plan |
+| MIXER tab | empty; its shape proposed in screen.md; the list of settings waits on the links line and the owner | UI port development plan |
+| INFO: values over 32 characters are cut; a torn read shows a wrong value for a second, and a link's next rate doubled | open (`scene/menu.zig`, `app/lifecycle.zig` `gather`): keep the last good copy of each source | UI port development plan |
+| No test runs a touch through the controls and draw threads to a picture | open | UI port development plan |
+| Unverified on the unit: the overlay on the knob, INFO's values, the pairing box, the blink | open: a picture of the whole program at the unit closes it | UI port development plan |
+| Code no part of the program reaches: `List.line`, `Op.wave_down` and `Way.down` (the painter draws them, nothing makes them), `Limits.width`, `height`, `inks`, `page_width`, `page_height`, `wave_width`, `wave_height` | to delete with their tests; `wave_down`'s number retired | UI port development plan |
+| The scene takes the program's types (`engine.Report`, `lane.Said`, `Controls.Said`, `settings.Settings`, `net.pairing.Pairing`, `info.Status`), so it cannot be built apart from the deck | proposed: a screen model of plain fields, filled by the draw thread (screen.md, "Portability") | UI port development plan |
+| The cell helpers (a line across a cell, two lines, the mark, a box to a rectangle) are written four times, in `overlay.zig`, `menu.zig`, `pairing.zig`, `browser.zig` | to make one, `scene/cell.zig` | UI port development plan |
+| `targets.zig` holds the overlay's timing (`Times`) beside the places | to move to a file of its own | UI port development plan |
+| CUE and loop drawing; standby; a stick in the browser | proposed in screen.md; each waits on its line's spec (engine, controls and power, disk) | UI port development plan |
 | The jog display's playhead is the next block's place, not where the deck is heard | open (`control/jog_view.zig`) | — |
 | The jog display: fields named against an older reading, unnamed literals, the second record copied whole; whether the unit's jog draws our frames is unknown | open ([jog-display.md](components/deck/spec/jog-display.md), Open) | — |
 

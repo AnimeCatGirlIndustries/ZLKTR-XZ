@@ -346,6 +346,8 @@ cells, each 120 by 40:
 | An adjustment | a turn of VINYL SPEED ADJUST past `config.control.knob_dead_band` (8 readings), a touch on the flank block, or a touch on the panel while it is whole |
 | Growing | from the deck's outer edge over a pop, width `1 - (1 - f)^2` of the whole; the box alone, no text, until whole |
 | Hiding | shrinks the same way from 1500 ms after the last adjustment |
+| Adjusted while it shrinks | grows back from the size it has, not from nothing (`targets.Times.adjust`): the box never jumps |
+| Never adjusted since the start | gone, whatever the clock (`Times.adjusted_ns` 0) |
 | Whole | only then are its cells drawn and its targets live |
 | Which time the knob sets | LIFT while JOG MODE is held or within `config.control.shift_cool_down_ms` (500) of its release; else START while SHIFT is held or cooling the same way; else BRAKE |
 | The knob's mark | a bar 2 tall in `chosen` along the foot of the cell the knob sets |
@@ -568,6 +570,130 @@ The scene never names a colour or a device, and reads nothing but what `build` i
 the same inputs are the same list. A frame larger than the list, or a list larger than
 the display's limits, fails the build.
 
+## Proposed
+
+What the screen would show for the work that starts next. Nothing here is built. Each
+layout is for the owner to read before it is built; where it waits on another line's spec,
+that is said. Numbers marked "a choice" are the screen's, to be set by eye at the unit.
+
+### Already built, never shown to the owner
+
+Each was chosen in the implementation and is on the unit now; none has been seen or set by
+the owner:
+
+| Choice | Where |
+|---|---|
+| The panel's six rows, LIFT and LOCK in row 1, BEAT in the presets bank's fourth place | "The brake, start and lift panel" |
+| The overlay's greys (`panel` `#2C2C2C`, `cell` `#3C3C3C`, `dim` `#686868`), the amber mark | "The frame" |
+| The pop, 150 ms, and its ease | `config.control.overlay_pop_ms` |
+| The blink, 15 refreshes on and 15 off | `config.screen.blink_frames` |
+| The presets' values: 0/0, 0.70/0.70, 4.00/2.00 s | `config.control.brake_presets` |
+| The flank block's six lines | "The flank block" |
+| The menu's tabs, rows and their sizes; INFO's wording | "The settings menu" |
+| The pairing box: seven-segment figures, its lines, CANCEL | "The pairing box" |
+
+### A loading or refused track
+
+Each deck's band has a third line, unused today. It would carry what the deck is doing
+with its next track, in the band's text at its left, cut to the band:
+
+| The lane says | Line 1 (the name) | Line 3 |
+|---|---|---|
+| `loading`, the deck empty | the file's name, dim | `LOADING`, on the screen's blink |
+| `loading`, the deck playing another track | the playing track's name, as now | `LOADING <name>`, dim, on the blink |
+| `refused` | as before the LOAD: the track that was there, or nothing | `NOT LOADED <reason>` for `config.screen.refused_said_ms` (5000, a choice), then nothing |
+| `ready`, `gone` | as now | the cue and loop line below, when built; else nothing |
+
+The reason is `core.Refusal` in words: `NO STICK`, `CANNOT OPEN`, `CANNOT READ`, `UNKNOWN
+FORMAT`, `BROKEN FILE` (a header that is not its format's, or incomplete), `UNSUPPORTED
+RATE`, `UNSUPPORTED DEPTH`, `UNSUPPORTED CHANNELS`, `UNSUPPORTED ENCODING`, `EMPTY FILE`,
+`TOO LONG`, `NO ROOM`.
+
+Needs from the disk line: a lane that is loading to say the name asked for, and to keep
+saying the track it holds while it loads another (today `loading` carries a request number
+alone, and the playing deck's name goes blank: the board's LOAD rows).
+
+### Cues and loops
+
+Waits on the engine line's spec of cues and loops (core holds `model.points`). What the
+screen would draw, whatever the controls are:
+
+| Where | Cue | Loop |
+|---|---|---|
+| The overview strip | a tick 2 tall across the strip at the cue's place, ink `cue` | the strip between in and out under ink `loop` at cover 64 (a choice) |
+| The scrolling lane | a line 1 tall across the lane at the cue's row, ink `cue` | the lane between in and out under `loop` at cover 48, its in and out lines 1 tall in `loop`; while the deck loops, the out line 2 tall |
+| The band's third line | `CUE 1:23.45`: minutes, seconds to two places | while looping, `LOOP 4 BEATS` with a beat grid, else `LOOP 2.00 S`; it replaces the cue's line |
+
+New inks, a choice: `cue` `#E53935` (red), `loop` `#00ACC1` (cyan). A `:` is added to the
+face for the times. Hot cues, saved loops and their list are not proposed until the engine
+line's spec says what a deck holds.
+
+### The mixer's settings
+
+The MIXER tab's rows, once the links line knows what the mixer can be told and the owner
+has said which settings he wants (core is to hold the settings' meaning; the board, "What
+moves to core"). The shape, whatever the list:
+
+| Kind of setting | Row | A touch | The browse knob |
+|---|---|---|---|
+| One of a few values (a curve, on or off) | the label and its value, a cell | steps to the next value, as JOG DISPLAY does | nothing |
+| A number in a range (a level, a time) | the label and its value, a cell | chooses the row: a bar 4 wide in `chosen` at its left | turns the chosen row's value, held to its range |
+
+A change is kept on a drive as the deck's other settings are. The tab scrolls as INFO does
+when its rows outnumber fifteen.
+
+### Standby
+
+Waits on the controls and power line's spec of standby and wake, with the kernel's session
+(whether the panel's backlight can be turned off). What the screen would do:
+
+| When | Shows |
+|---|---|
+| Standby is asked for and a delay is in force | a box as the pairing box's, `STANDBY IN N S` and `CANCEL`, N counted down from the deadline at the frame's lit time |
+| In standby | nothing: a frame of the ground alone, and the backlight off if the kernel offers it; the draw thread draws no frame while nothing changes |
+| Woken | the decks' view again, from its first frame |
+
+The jog displays' standby flag (`header_0` bit 7, [jog-display.md](jog-display.md)) is
+the links line's, set at the same moment.
+
+### A file browser for a stick
+
+Today LOAD from a stick takes the first loadable file of its root. The browser that lists
+the desktop's files would list a stick's too, from a first page that chooses where:
+
+| Row | Shows | A touch or the knob's push |
+|---|---|---|
+| `USB 1`, `USB 2` | the volume's name and `PRESENT`, or its state as INFO says it, dim | enters the stick's root, when present |
+| `DESKTOP` | the paired desktop's name, or `NO SERVER`, dim | enters `lib`, as the browser does now |
+
+From there the browser is as it is now: the toolbar, the path (`USB 1/` and the folders),
+the rows, the choice, LOAD into a deck. `UP` at a stick's root goes back to the first
+page. A file a deck holds is marked `L` or `R` at the row's right, in `chosen`. The
+library on a drive (its database, sorted views) replaces the folders when the disk line's
+spec of the library says what it holds.
+
+Needs from the disk line: the navigator listing a stick's directories as it lists the
+peer's, and the first page's sources.
+
+### Portability
+
+The owner asked for "everything to be as portable as possible to allow more development
+there with final verification in the emulator". Read as: the screen is developed on the
+desktop and checked on the emulator and the unit. What that asks of this component:
+
+- `src/draw/` already imports nothing of the program (only `zlktr_core`, for the waveform's
+  column and a colour). It moves to core as it is.
+- The scene takes the program's own types today (`engine.Report`, `lane.Said`,
+  `Controls.Said`, `settings.Settings`, `net.pairing.Pairing`, `info.Status`). It would
+  take one value of its own instead, a screen model of plain fields, filled by the draw
+  thread from what it reads. Then the scene imports `draw`, its numbers and nothing else,
+  and moves to core beside `draw`: the desktop builds the same list from a model it makes.
+- A display on the desktop would meet `draw.display`'s contract with the desktop's own
+  graphics, as `xdj_xz` meets it with the unit's. The unit's display stays here: it is the
+  machine's.
+- Verification stays where it is: the emulator's pictures for the unit's driver, and a
+  picture of the whole program on the unit for a row to close.
+
 ## Open
 
 - This file is the first specification of the screen: the owner has read none of the behaviour here as a spec.
@@ -583,10 +709,13 @@ the display's limits, fails the build.
 - The browser's path line keeps the path's first 64 bytes and draws 45 characters of them: a deep folder's own name is cut off.
 - The pairing box says `1 TRIES LEFT`.
 - The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values were chosen in the implementation; the owner has not seen or set them.
-- After a preset is touched the knob sets nothing until it reaches the preset's value: whether that is wanted is open with the owner.
+- After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (`control/settings.zig`). Whether the knob should instead take the time over at its first turn is open with the owner (board, "Waiting on the owner").
 - Nothing draws with `List.line`, `Op.wave_down` or `Way.down`; `Limits.width`, `height`, `inks`, `page_width`, `page_height`, `wave_width` and `wave_height` are stated and read by nothing.
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
 - No test takes a touch through the controls thread and the draw thread to a picture: the far cases stop at `Controls.Said`, and the draw thread's case publishes `Controls.Said` itself.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
 - MENU, BROWSE, the browse knob's push and its rotation are candidate fields of the control map (`links/control_map.zig`), each from a few presses or clicks in one capture.
 - Layout numbers that are not in `config.zig`: the pairing box's figures and text rows (`scene/pairing.zig`), the flank block's text offsets (`scene/overlay.zig`), the menu's label width (`scene/menu.zig`), the first frame's 1000 ms (`display/xdj_xz/Display.zig`).
+- The scene takes the program's types (`engine.Report`, `lane.Said`, `Controls.Said`, `settings.Settings`, `net.pairing.Pairing`, `info.Status`), so it is built only inside the deck program ("Portability" above).
+- The cell helpers (text across a cell's middle, two lines in a cell, the mark along a cell's foot, a target's box as a rectangle) are written in each of `overlay.zig`, `menu.zig`, `pairing.zig` and `browser.zig`.
+- `targets.zig` holds the overlay's timing (`Times`) beside the targets' places.
