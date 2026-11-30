@@ -164,6 +164,22 @@ Pure tests beside the code, in the `deck` test binary. Every signal is made in i
 | 17.6 kHz at twice the speed, where it would fold to 8.8 kHz; 8.8 kHz at 3.7 times, where it would fold to 11.5 kHz | below -85 dB |
 | a block of full-scale noise against the formula, worst sample | within 0.00015 of full scale |
 
+## Proposed: in zlktr-core
+
+The resampler moves to `zlktr-core`, so that the desktop plays and renders with the same one
+(the board's "What moves to core"). The plan is core's `docs/spec/sinc.md`, headed Proposed,
+and row 22 of its `docs/plan.md`, on core's main; once the code lands there, this file's
+rules are core's spec and this file says what of the deck calls it.
+
+| | |
+|---|---|
+| In core | `core.sinc`: `src/sinc.zig`, and `src/sinc/` with what is here `dsp/` folded in. `Position`, `Step`, `Loop`, `Ramp`, `Walk`, `Span`, `Spans` as they are; `Kernel(shape)` and `Resampler(shape)` generic over a comptime `Shape` (the five numbers of `config.sinc`); `constants.sinc` the shape both programs play with, its numbers still proposals |
+| Its interface, with no deck in it | `walk(places, at, from, to, loop, frames) Walked` and `fill(out, source, places, walked)`: the caller's buffers, the caller's fetch of the frames `Walked.spans` names. Nothing of the arena: the deck's block reads the arena and hands `fill` floats, as it does today |
+| Its rules there | `f32` only for audio and the kernel's table, never stored or sent; every `usize` built from a frame count made fixed-width as it moves, with a test in the deck's 32-bit build; no allocation, no state, a stated bound |
+| Its tests | every test of `dsp/` and `sinc/` moves, made at `constants.sinc`, run in core's ARMv7 container. The deck's pure binary on the emulator loses most of its time with them |
+| What stays here | `engine/block.zig` (the arena's reads, the stems, still, the move onto a whole frame), `src/measure/block.zig`, `disk/convert.zig` until the files line moves it, and the block's length and still threshold in `config.zig` |
+| The order | core lands `sinc` with its tests; then one change here imports `zlktr_core.sinc` and deletes `src/deck/dsp/`, `src/deck/sinc/` and `config.sinc` |
+
 ## Open
 
 | | |

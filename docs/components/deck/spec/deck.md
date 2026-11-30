@@ -253,6 +253,28 @@ every 1/44,100 s. At a time t the frame leaving the device is
 at `step` a frame. The count is signed: for a t ahead of what is queued it is negative and
 the place is past `at`. Exact while the step and the transport hold.
 
+## Proposed: cues and loops
+
+Not built. What a deck's state gains for CUE and for a loop; what is felt, the engine's half
+and who builds which part are [engine.md](engine.md#proposed-cues-and-loops), and the keys
+are [controls.md](controls.md).
+
+| Part | Is |
+|---|---|
+| `Playing.cue` | the cue point, a whole frame of the arena: the track's stored cue at its load, else its first frame |
+| `Playing.loop` | a union: `none`; `started` (a start set, a whole frame); `set` (a loop, `in < out <= frames`, not playing round); `looping` (the same, played round) |
+| `Playing.cue_held` | whether CUE is down and the deck is sounding from its cue point, and whether PLAY was pressed meanwhile |
+
+| Event | Does | A cut |
+|---|---|---|
+| CUE pressed and let go | engine.md's table | `cue`, for each return to the cue point and each start from it |
+| `loop_in`, `loop_out`, `reloop`, `beat_loop` | engine.md's table; each from the frame heard at its `at_ns` | `reloop`, for a jump to the loop's start |
+| `load`, `unload` | the loop is `none`; the cue is the track's | |
+
+`render` passes `block.make` the loop while `looping`. Each block that went round the seam is
+counted. A press the deck's state refuses (OUT with no start, RELOOP with nothing set, a beat
+loop with no grid) is counted by its kind.
+
 ## How it is checked
 
 Pure tests beside the code, in the `deck` binary (`zig build test`); the tracks are made in

@@ -130,11 +130,95 @@ the block is checked in `src/deck/engine/deck.zig` ([deck.md](deck.md#how-it-is-
 | What is not resident | silence in the sum and counted, by stem; the position moves all the same |
 | Still, and the ends | under the still step: silence, the position moved; at a step of 0 it stays; a step past the greatest held and said; an end of the track ends the block; a set longer than the arena's longest track cut to it |
 
+## Proposed: cues and loops
+
+Not built. What a deck will do with CUE and with a loop, and what the engine needs for it.
+The controls' half (which keys, what they send) is [controls.md](controls.md), "CUE and the
+loop keys: the controls' half (Proposed)"; the deck's state is
+[deck.md](deck.md#proposed-cues-and-loops). The held loop the block takes is built and tested
+([sinc.md](sinc.md#a-blocks-walk)); nothing makes one yet.
+
+### What is felt, to be read by the owner before it is built
+
+**CUE**, read from the jog's reply by the deck's own thread, so a press reaches the sound
+within a turn. In the platter's Free and Nudge states; what it does under a hand, a spin or
+a scrub is the platter's machine's ([controls.md](controls.md)).
+
+| The deck | CUE pressed | CUE let go |
+|---|---|---|
+| stopped on its cue point | sounds from the cue at the tempo's speed, at once, for as long as CUE is held | stops and goes back to the cue point, at once |
+| stopped anywhere else | the cue point moves to where the deck stands; nothing sounds (a second press then sounds from it) | nothing |
+| playing | goes back to the cue point and stops there, at once | nothing |
+| sounding from the cue, PLAY pressed | plays on when CUE is let go | |
+| empty | nothing | |
+
+- The cue point at a load is the track's stored cue, from its file or its library; with none,
+  its first frame. Setting it on the deck does not yet write it back.
+- A cue is a cut on its frame: the block begins exactly there, at the speed it is to play, with
+  no fade and no line up to it. Off a whole frame nothing is moved; a cue point is always a
+  whole frame.
+- The brake's and the start's times are PLAY's: CUE starts and stops at once.
+
+**A loop**, from the loop keys once a sitting has charted them (IN, OUT, RELOOP/EXIT, 4 BEAT
+and 8 BEAT, as printed on the unit).
+
+| Key | Does |
+|---|---|
+| IN | the loop's start is the frame heard when IN was pressed; the deck plays on |
+| OUT | with a start set and the deck past it: the loop's end is the frame heard, and the deck loops at once: from the end it goes on from the start. Refused with no start set, or at or before the start |
+| RELOOP/EXIT, looping | the deck leaves the loop and plays on past its end; the loop stays set |
+| RELOOP/EXIT, a loop set and not looping | the deck goes to the loop's start and loops (a cut) |
+| 4 BEAT, 8 BEAT | a loop from the frame heard, four or eight beats long by the track's beat grid, looping at once. Refused with no grid |
+| IN or OUT held, the jog turned | that end of the loop moves with the turn; the other end stays, and the start stays before the end. The rate is the jog line's to propose |
+
+- At the seam, at exactly its own speed, the frame after the loop's last is its first: a cut on
+  the frame, with nothing between. At any other speed the kernel reads the track's own frames
+  on either side of the seam, as it does round any place. A loop whose ends are not at zero
+  crossings may click there; that is counted, and left, as a cue's cut is: snapping a point to
+  a zero crossing is a feature for later.
+- A hand on the record, a spin and reverse play go round the loop either way. A deck taken
+  outside a loop by a turn of the hand goes on outside it to the block's edge, and the next
+  block begins inside the loop.
+- A loop ends no later than the track. A load lets go of any loop.
+
+### What the engine half needs
+
+| | |
+|---|---|
+| A deck's cue and loop | `Playing` gains the cue point and the loop's state, in the arena's whole frames ([deck.md](deck.md#proposed-cues-and-loops)). `next` makes them from CUE's edges and the loop events; `render` passes the loop to `block.make` while looping, and nothing else changes in the call |
+| A loop made only in `next` | `in < out <= frames`, both whole frames; the block's assertion stands (`Behaviour`, step 1) |
+| The frame heard at a press | from the event's `at_ns` and the deck's report's clock, as the report reckons a frame heard, rounded to the nearest whole frame |
+| A cue's exact cut | `at` set to the cue point and the block handed one step at both ends. At exactly its own speed the block is then the track's frames from the cue |
+| What is counted | each cue's cut, as a kind of `deck.Cut`; each block that went round the loop's seam, from `Made.seams`, a count the block will add (the walk already knows); each refused press, by its kind. Colin, of what a cut leaves: count them and decide by ear |
+| What the report says | the cue point and the loop's state, so the screen and the jog display can show them and the keys' lights follow them |
+| Points from the track | the disk line publishes, with a lane's `ready`, the track's stored cue and loops in the arena's frames: read from its file's tags (`zlktr_core.serato`), held as `zlktr_core.model.points`, converted from the file's frames with `units.framesAt` |
+| Audio at the points | a cue or a reloop to a place not yet made is silence until it is, counted, and the block does not wait. So the loader makes the pages round the stored cue and each stored loop's start next after the first two seconds |
+| A beat's length | a beat loop's end from `zlktr_core.model.grid` (`frameAt`, `beatAt`), in the file's frames, converted; with no grid, refused |
+
+### From the other lines
+
+| Line | Needs |
+|---|---|
+| Jog | `deck.zig`'s `next`, `render`, `Cut`, `Counts` and `Report` are its files: the cue and loop cases are built in agreement with it. What CUE does in Held, Spin and Scrub, and the rate of IN and OUT ADJUST, are its to propose |
+| Controls | the loop keys charted, and their events and held levels as its section says. CUE needs nothing from it |
+| Links | the lights of CUE, IN, OUT and RELOOP from the report; the jog display's cue and loop fields (`links/jog_display.zig`, written today only by tests) from the report |
+| Screen | the cue point, a set start, the loop and whether it is looping, on the track's waveform |
+| Disk and library | the track's stored cue and loops with its `ready`, in the arena's frames; their pages made early |
+| zlktr-core | a beat loop's end from the grid; the stored points' edits the desktop and the deck share (set a cue, set a loop, clear one) over `model.points`. The live behaviour above stays the deck's |
+
+### What becomes of the code only tests reach
+
+| Code | |
+|---|---|
+| The held loop: `sinc.position.Loop`, the walk round a seam, the second span, `block.make`'s `loop` | gets its caller in `render` while a deck loops. Its first press is a loop key, which a sitting must chart first; until then the row stays open with this line's name |
+| Mutes, a stem's level, a set of more than one stem | go: no caller is planned, and no stem set can be loaded. The block takes one stem, its `arena.Loaded`, and the sum before the one filter stays, so a set of stems comes back as a loop over them when one can be loaded |
+| `src/measure/block.zig` timing the loop path | is changed to time the program's path: one stem, no loop, the block going back to the track's start before it would run off its end (a cut, as a cue makes). Its eight-stem rows go with the stems; a loop's rows come back with loops |
+
 ## Open
 
 | | |
 |---|---|
-| No loop is ever made | `render` always passes no loop. The held-loop path, mutes, a stem's level and a set of more than one stem are reached only by tests and by `src/measure/block.zig` |
+| No loop is ever made | `render` always passes no loop. The held-loop path, mutes, a stem's level and a set of more than one stem are reached only by tests and by `src/measure/block.zig`; what becomes of each is [above](#what-becomes-of-the-code-only-tests-reach) |
 | Every stem is the same lane | `deck.next`'s load gives each of `config.deck.stems` stems the one load its command carries: at more than 1 the set would be the same audio summed |
 | `still_below` is a proposal | 1,024 was never settled |
 | Still is a cut, uncounted | a step under `still` is silence with no fade, and `Made.still` is in no count of `Counts` |
