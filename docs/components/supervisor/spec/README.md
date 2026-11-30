@@ -281,7 +281,7 @@ order, each a step that is said and does not stop the start when it fails:
 | Mount | Source | Options | Holds |
 |---|---|---|---|
 | `/var/log` | tmpfs | `size=8m,mode=0755`, `nosuid`, `nodev` (a choice) | logs, never written to flash |
-| `/var/lib/config` | `ubi0:config`, `ubifs` | `nosuid`, `nodev`, `noexec` | what the owner decides lives on the unit (below) |
+| `/var/lib/config` | `ubi0:config`, `ubifs` | `nosuid`, `nodev`, `noexec` | the system's configuration (below); no DJ's settings |
 | `/var/lib/data` | `ubi0:data`, `ubifs` | `nosuid`, `nodev`, `noexec` | what the program keeps: nothing yet; the library's cache when it is built |
 
 A volume that does not mount is said (`mount /var/lib/config: ERROR`) and the program is
@@ -324,20 +324,29 @@ read into 4,096 bytes ("Open"): with the new mounts its list is about a kilobyte
 
 | Shape ([controls.md](../../deck/spec/controls.md), "Standby and wake (Proposed)") | With the root on flash |
 |---|---|
-| A: the program's standby | the volumes stay mounted. Going in, the program asks for `deck.conf` to be written at once; with settings on the `config` volume that is a flash write, so a `sync` follows, and a power cut in standby loses nothing |
+| A: the program's standby | the volumes stay mounted. Going in, the program asks for `deck.conf` to be written to the stick at once, as at a stop; nothing of the unit's flash is written |
 | B: the power-off | the stop above: the volumes unmounted or read-only before the last frame |
 | C: suspend to RAM | `sync` before; the NAND controller and UBIFS across a suspend are the kernel's to try |
 
-### Settings: the `config` volume against `deck.conf` on the stick
+### The `config` volume: the system's configuration
 
-The owner's question (the board, "Waiting on the owner"); its consequences, not a choice:
+The owner's answer, relayed by the kernel's session and not yet seen in his own words: the
+`config` volume holds the system's configuration only. A DJ's settings stay in `deck.conf`
+on the stick, and the program reads them there, as it does today; the unit keeps no second
+copy.
 
-| Answer | Then |
+What the system's configuration is for this project: nothing yet. The supervisor's plan is
+data in its code (`plan.zig`, "there is no other configuration") and reads no file of
+`/etc`; the program reads its numbers from `config.zig`. What would go on `config` when it
+exists, each its own proposal:
+
+| Candidate | Why it is not there yet |
 |---|---|
-| The stick alone (today) | a DJ's settings travel with the stick; a unit with no stick runs on the defaults and keeps nothing; `config` holds only what is the machine's (nothing yet) or is not made; no settings are written to the unit's flash |
-| The unit alone (`config`) | the settings stay with the unit whatever stick is in, and work with none; a DJ's settings do not travel; the disk thread writes `/var/lib/config/deck.conf` in place of the stick's, 5 s after a change and at the stop, a flash write each time (UBI levels the wear; the file is under a kilobyte) |
-| Both, the stick winning when present | the unit's copy is the fallback with no stick. The disk thread keeps two places, as it keeps two sockets today (`disk/preferences.zig`, "the first present with a file"). A rule is needed for a stick that comes after a hand's change: today its file is written over at once with what is held |
-| Both, the unit winning | the stick is an export and an import: read when asked, written when asked. A menu action is needed for each |
+| SSH host keys, if the release plan ever runs SSH | the release plan runs no SSH |
+| Network settings that differ from the defaults (a fixed address, a hostname) | the deck takes DHCP and a link-local address, and has a fixed hostname |
+| What the owner sets once for the machine rather than for a DJ (the idle time before standby, if it is the machine's) | standby is not built, and whose setting that is is the owner's |
+
+Until one exists the volume is made and mounted, and empty.
 
 ### What the deck needs kept in the kernel
 
