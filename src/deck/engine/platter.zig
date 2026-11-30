@@ -8,7 +8,7 @@
 //! and the turn's wake. What it gives back is the state after, and what is to be counted.
 const std = @import("std");
 const config = @import("../config.zig");
-const sinc = @import("../sinc/root.zig");
+const sinc = @import("zlktr_core").sinc;
 const tracker = @import("../jog/tracker.zig");
 
 const Tracker = tracker.Tracker;

@@ -2,7 +2,8 @@
 
 What a deck plays, under `src/deck/engine/`. This file specifies a deck's block
 (`block.zig`): a set's stems read from [the arena](arena.md), summed, and made a block of
-output frames by [the sinc engine](sinc.md); and how a deck's state calls it. Every file
+output frames by the windowed-sinc resampler, `zlktr_core.sinc` (zlktr-core's `docs/spec/sinc.md`); and how a
+deck's state calls it. Every file
 is pure and runs on a deck's thread ([deck-thread.md](deck-thread.md)).
 
 | File | Holds | Specified in |
@@ -23,11 +24,15 @@ is pure and runs on a deck's thread ([deck-thread.md](deck-thread.md)).
 | Block | `config.audio.block_frames` (128) output frames, stereo, as `f32`: 2.9 ms |
 | Still | a block both of whose steps are smaller than `block.still`: one frame in `config.deck.still_below` (1,024) output frames |
 
+The block resamples through `zlktr_core.sinc.Resampler(zlktr_core.sinc.shape.shared)`: the
+resampler at the shape both programs play with, so the desktop's preview sounds as the deck
+plays.
+
 `block.make(A, arena, out, stems, muted, at, from, to, loop, frames) Made` makes `out`
 from `stems`, whose audio is in `arena` (an arena of type `A`), less those `muted`: a set
 `frames` long, walked from `at` (a `sinc.Position`), round `loop` if one is given, at a
 step that moves in a straight line from `from` to `to` (each a `sinc.Step`;
-[sinc.md](sinc.md#a-step-that-moves)). It holds nothing between calls and writes nothing
+zlktr-core's `docs/spec/sinc.md`, "A step that moves"). It holds nothing between calls and writes nothing
 but `out`.
 
 | `Made` | |
@@ -55,7 +60,7 @@ but `out`.
 
 | Rule | |
 |---|---|
-| A speed of 1 | at a step of one frame either way from a whole frame the sinc engine reads each frame alone ([sinc.md](sinc.md#the-kernel)): the block asks the arena for its own 128 frames and the output is the track's frames at the stems' levels. There is no second path for it |
+| A speed of 1 | at a step of one frame either way from a whole frame the sinc engine reads each frame alone (zlktr-core's `docs/spec/sinc.md`, "The kernel"): the block asks the arena for its own 128 frames and the output is the track's frames at the stems' levels. There is no second path for it |
 | Back at a speed of 1 | a block whose two steps are both exactly one frame forwards, with its position between two frames, begins on the nearest whole frame, half a frame going up: 11 us at most, and the one place a position is moved that nothing asked to move. It is moved whether or not the block sounds. In reverse, at any other step, and while the step moves, the position is left |
 | Still | silence, and the position moves by the walk all the same; at a step of 0 it stays. A block one of whose steps is at or above `still` is made whole, so a deck coming to rest is heard to the end of its line. Going still and leaving it are cuts on the block's edge |
 | What is not resident | a page of the arena that is not there, is being filled, or changes hands under the read is silence for its part of a run; a stem whose load of its lane is over is silence for the whole run, every frame counted ([arena.md](arena.md#a-readers-calls)). The block never waits. A muted stem is not read, so it is never counted missing |
@@ -89,7 +94,7 @@ A hot path: no allocation, no lock, no system call, nothing shared written.
 | Stems read | the set's sounding stems, `stems_max` at most |
 | Runs of the arena | two a sounding stem, the second of no frames when the walk goes round no seam; one attempt a page |
 | Frames a run | `block.span_frames` (1,144) at most: 128 at a step of exactly 1 from a whole frame, 159 between frames at a step up to 1, 1,144 at the greatest step. Two pages of the arena at most |
-| The resample | [sinc.md](sinc.md#limits-and-budgets) |
+| The resample | zlktr-core's `docs/spec/sinc.md`, "Limits and budgets" |
 | Its stack | the two spans' sums and one stem's run, three times 1,144 frames of `f32`, and the block's 128 places: 28 KiB, whatever the step |
 
 ### What a block costs on the unit
@@ -136,7 +141,7 @@ Not built. What a deck will do with CUE and with a loop, and what the engine nee
 The controls' half (which keys, what they send) is [controls.md](controls.md), "CUE and the
 loop keys: the controls' half (Proposed)"; the deck's state is
 [deck.md](deck.md#proposed-cues-and-loops). The held loop the block takes is built and tested
-([sinc.md](sinc.md#a-blocks-walk)); nothing makes one yet.
+(zlktr-core's `docs/spec/sinc.md`, "A block's walk"); nothing makes one yet.
 
 ### What is felt, to be read by the owner before it is built
 
@@ -222,7 +227,7 @@ and 8 BEAT, as printed on the unit).
 | Every stem is the same lane | `deck.next`'s load gives each of `config.deck.stems` stems the one load its command carries: at more than 1 the set would be the same audio summed |
 | `still_below` is a proposal | 1,024 was never settled |
 | Still is a cut, uncounted | a step under `still` is silence with no fade, and `Made.still` is in no count of `Counts` |
-| A step past the greatest | held at `config.sinc.greatest_step` (8); a held platter's place the deck could not reach is given up. `Counts.held` is counted and never said in the log |
+| A step past the greatest | held at `zlktr_core.constants.sinc.greatest_step` (8); a held platter's place the deck could not reach is given up. `Counts.held` is counted and never said in the log |
 | The whole-frame move is forwards only | a deck at exactly its own speed in reverse from between two frames filters every frame |
 | `ended` every block | while a hand turns a held platter forwards at the track's end, `render` says `ended` in every block, and `Counts.ended` counts each |
 | The cost on a deck's thread | the readings above are of `block.make` alone round a loop: not of a block inside a turn, not from the deck's 512 MiB arena, and not with eight stems a deck sharing the audio core, where two decks at the greatest step would take 2,160 us of a 2,902 us period at worst |

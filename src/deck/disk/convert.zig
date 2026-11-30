@@ -19,7 +19,9 @@
 //! a time.
 const std = @import("std");
 const config = @import("../config.zig");
-const sinc = @import("../sinc/root.zig");
+const sinc = @import("zlktr_core").sinc;
+/// The resampler at the shape both programs play with (`zlktr_core.constants.sinc`).
+const resample = sinc.Resampler(sinc.shape.shared);
 const sample = @import("../arena/sample.zig");
 const read = @import("../arena/read.zig");
 
@@ -34,14 +36,14 @@ pub const rate: u32 = config.arena.rate;
 const block = 128;
 
 /// The most source frames one block reads.
-const block_source = sinc.resample.spanFrames(block);
+const block_source = resample.spanFrames(block);
 
 /// Full scale of a stored sample: one above the most positive.
 const full: f32 = 1.0 / sample.scale;
 
 comptime {
     // every rate taken is within what the kernel narrows for: nothing folds as it is converted
-    for (config.arena.file_rates) |r| std.debug.assert(r != 0 and @as(u64, r) <= @as(u64, rate) * config.sinc.narrowing);
+    for (config.arena.file_rates) |r| std.debug.assert(r != 0 and @as(u64, r) <= @as(u64, rate) * sinc.shape.shared.narrowing);
 }
 
 /// Whether a file at `file_rate` is one the arena takes. Any other is refused at its load.
@@ -119,7 +121,7 @@ fn converted(comptime page_frames: u32, page: []u8, source: []const [2]i32, name
     // the block's walk, made once: where each of its frames is read, and which of the
     // file's frames that takes
     var places: [block]u64 = undefined;
-    const walked = sinc.resample.walk(&places, placeOf(@as(u64, track_page) * page_frames + done, file_rate), step, step, null, file_frames);
+    const walked = resample.walk(&places, placeOf(@as(u64, track_page) * page_frames + done, file_rate), step, step, null, file_frames);
     const span = walked.spans.before;
     // the block's source frames, as the resampler reads them. A block past the file's
     // end reads none, and its span names no place
@@ -129,7 +131,7 @@ fn converted(comptime page_frames: u32, page: []u8, source: []const [2]i32, name
         f.* = .{ @as(f32, @floatFromInt(s[0])) * sample.scale, @as(f32, @floatFromInt(s[1])) * sample.scale };
     }
     var out: [block][2]f32 = undefined;
-    sinc.resample.fill(&out, .{ .before = floats[0..span.count], .after = &.{} }, &places, walked);
+    resample.fill(&out, .{ .before = floats[0..span.count], .after = &.{} }, &places, walked);
     var stored: [block][2]i32 = undefined;
     for (&stored, out) |*s, o| s.* = .{ rounded(o[0], &made), rounded(o[1], &made) };
     sample.put(page, done, &stored);
@@ -149,7 +151,7 @@ fn placeOf(frame: u64, file_rate: u32) Position {
 /// The file's frames one block reads, from arena frame `frame` on.
 fn spanOf(frame: u64, file_rate: u32, file_frames: u32) sinc.reach.Span {
     var places: [block]u64 = undefined;
-    const walked = sinc.resample.walk(&places, placeOf(frame, file_rate), stepOf(file_rate), stepOf(file_rate), null, file_frames);
+    const walked = resample.walk(&places, placeOf(frame, file_rate), stepOf(file_rate), stepOf(file_rate), null, file_frames);
     std.debug.assert(walked.spans.before.count <= block_source);
     return walked.spans.before;
 }

@@ -435,7 +435,7 @@ fn moving(step: i64) engine.Report {
 }
 
 test "a deck is heard behind its playhead by what is queued and not yet played, at its step" {
-    const unit = @import("../sinc/root.zig").position.unit;
+    const unit = @import("zlktr_core").sinc.position.unit;
     // at the edge itself: 512 queued, so heard 512 frames behind the playhead
     try testing.expectEqual(@as(u32, 10_000 - 512), heardFrame(&moving(unit), 5 * std.time.ns_per_s));
     // a millisecond on, 44 frames more have left the device
@@ -449,7 +449,7 @@ test "a deck is heard behind its playhead by what is queued and not yet played, 
 }
 
 test "a time ahead of what is queued is past the playhead; and the track holds it" {
-    const unit = @import("../sinc/root.zig").position.unit;
+    const unit = @import("zlktr_core").sinc.position.unit;
     // 20 ms on, 882 frames have left: 370 past what was queued, so 370 past the playhead
     try testing.expectEqual(@as(u32, 10_000 + 370), heardFrame(&moving(unit), 5 * std.time.ns_per_s + 20 * std.time.ns_per_ms));
     // a second on, held to the track's end; far behind, held to its start

@@ -11,7 +11,7 @@ const os = @import("os");
 const deck = @import("deck");
 
 const engine = deck.engine.block;
-const sinc = deck.sinc;
+const sinc = deck.core.sinc;
 const arena = deck.arena;
 const Position = sinc.position.Position;
 const Step = sinc.position.Step;

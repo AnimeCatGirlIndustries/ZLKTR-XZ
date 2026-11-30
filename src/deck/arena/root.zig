@@ -55,6 +55,7 @@ test "the deck's arena: 21,845 pages of 4,096 frames in 512 MiB, a lane a deck, 
     try std.testing.expect(@sizeOf(Deck) <= 512 * 1024);
     try std.testing.expect(@sizeOf(Deck) >= 2 * 38_760 * 4 + 2 * 21_845 * 4);
     // a block's two spans at the greatest step lie in two pages each at most
-    const sinc = @import("../sinc/root.zig");
-    try std.testing.expectEqual(@as(usize, 2), read.pagesOf(Deck, sinc.resample.spanFrames(config.audio.block_frames)));
+    const sinc = @import("zlktr_core").sinc;
+    const resample = sinc.Resampler(sinc.shape.shared);
+    try std.testing.expectEqual(@as(usize, 2), read.pagesOf(Deck, resample.spanFrames(config.audio.block_frames)));
 }

@@ -72,7 +72,7 @@ A load turns a file into 44,100 Hz 24-bit pages in the arena (`disk/Loader.zig`,
 `disk/convert.zig`, `arena/`). Each turn the deck's thread reads its jog, applies what it
 learnt (`engine/deck.zig` `next`), and makes a block (`render`): the platter's state machine
 (`engine/platter.zig`) says what is heard, the block reads the arena through the
-windowed-sinc resampler at the deck's step (`engine/block.zig`, `sinc/`), and the thread
+windowed-sinc resampler at the deck's step (`engine/block.zig`, `zlktr_core.sinc`), and the thread
 writes it to its device (`audio/`).
 
 ### The jog

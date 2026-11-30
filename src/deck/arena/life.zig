@@ -6,7 +6,9 @@
 //! played.
 const std = @import("std");
 const units = @import("zlktr_core").units;
-const sinc = @import("../sinc/root.zig");
+const sinc = @import("zlktr_core").sinc;
+/// The resampler at the shape both programs play with (`zlktr_core.constants.sinc`).
+const resample = sinc.Resampler(sinc.shape.shared);
 const Arena = @import("arena.zig").Arena;
 const Loaded = @import("arena.zig").Loaded;
 const sample = @import("sample.zig");
@@ -42,11 +44,11 @@ fn place(a: *Small, l: u8, track_page: u32, class: @import("arena.zig").Class, t
 /// resident.
 fn render(a: *Small, load: Loaded, out: *[block][2]f32, at: Position, step: sinc.position.Step, track_frames: u32) u32 {
     var places: [block]u64 = undefined;
-    const walked = sinc.resample.walk(&places, at, step, step, null, track_frames);
-    var before: [sinc.resample.spanFrames(block)][2]f32 = undefined;
+    const walked = resample.walk(&places, at, step, step, null, track_frames);
+    var before: [resample.spanFrames(block)][2]f32 = undefined;
     const run = before[0..walked.spans.before.count];
     const missing = read.run(Small, a, load, walked.spans.before.first, run);
-    sinc.resample.fill(out, .{ .before = run, .after = &.{} }, &places, walked);
+    resample.fill(out, .{ .before = run, .after = &.{} }, &places, walked);
     return missing;
 }
 

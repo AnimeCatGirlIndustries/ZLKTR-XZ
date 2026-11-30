@@ -16,14 +16,15 @@
 //! numbers, whatever the step.
 const std = @import("std");
 const config = @import("../config.zig");
-const sinc = @import("../sinc/root.zig");
+const sinc = @import("zlktr_core").sinc;
 const read = @import("../arena/read.zig");
 const Loaded = @import("../arena/arena.zig").Loaded;
 
 const Position = sinc.position.Position;
 const Step = sinc.position.Step;
 const Loop = sinc.position.Loop;
-const resample = sinc.resample;
+/// The resampler at the shape both programs play with (`zlktr_core.constants.sinc`).
+const resample = sinc.Resampler(sinc.shape.shared);
 
 /// The frames of a block.
 pub const block_frames = config.audio.block_frames;

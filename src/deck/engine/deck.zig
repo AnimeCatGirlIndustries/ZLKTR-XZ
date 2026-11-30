@@ -21,7 +21,9 @@
 //! place, held; a spin's return to the motor; a scrub's jumps.
 const std = @import("std");
 const config = @import("../config.zig");
-const sinc = @import("../sinc/root.zig");
+const sinc = @import("zlktr_core").sinc;
+/// The resampler at the shape both programs play with (`zlktr_core.constants.sinc`).
+const resample = sinc.Resampler(sinc.shape.shared);
 const block = @import("block.zig");
 const command = @import("command.zig");
 const platter = @import("platter.zig");
@@ -400,7 +402,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             // a spin that has reached the motor's step is free, its coast ignored
             if (after.platter == .spin and asked == motor) after.platter = .{ .free = .{ .coasting = a.speed != 0 } };
             // the block holds a step past the greatest and says so
-            const to = sinc.resample.held(asked);
+            const to = resample.held(asked);
             // a block slides from the last block's step while the platter, the motor or a
             // spin moves the speed (D26; N10), and the one block after
             const moved_by_platter = switch (after.platter) {
@@ -1346,7 +1348,7 @@ test "a flick past 8 is held at 8, the place it cannot reach given up and counte
         while (wake < t) : (wake += block_ns) {
             const r = h.block_(&a, &deck, wake);
             given += r.given_up;
-            held_at_most = held_at_most or r.step == sinc.resample.greatest;
+            held_at_most = held_at_most or r.step == resample.greatest;
         }
         h.reply(&deck, t, 43, 24);
     }

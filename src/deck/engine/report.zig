@@ -6,7 +6,7 @@
 //! thread that publishes it is not here yet (docs/components/deck/notes/deck-thread-plan.md,
 //! DS5).
 const std = @import("std");
-const sinc = @import("../sinc/root.zig");
+const sinc = @import("zlktr_core").sinc;
 const timing = @import("../timing/report.zig");
 const Loaded = @import("../arena/arena.zig").Loaded;
 const block = @import("block.zig");

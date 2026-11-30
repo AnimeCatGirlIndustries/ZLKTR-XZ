@@ -9,7 +9,7 @@
 //! counts at the record's speed.
 const std = @import("std");
 const config = @import("../config.zig");
-const sinc = @import("../sinc/root.zig");
+const sinc = @import("zlktr_core").sinc;
 const Reply = @import("reply.zig").Reply;
 
 const Step = sinc.position.Step;

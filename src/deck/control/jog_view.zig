@@ -10,7 +10,7 @@ const std = @import("std");
 const config = @import("../config.zig");
 const engine = @import("../engine/root.zig");
 const jog_display = @import("../links/jog_display.zig");
-const Position = @import("../sinc/root.zig").position.Position;
+const Position = @import("zlktr_core").sinc.position.Position;
 const Loaded = @import("../arena/arena.zig").Loaded;
 const overview = @import("../waveform/overview.zig");
 

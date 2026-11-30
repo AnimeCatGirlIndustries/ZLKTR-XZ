@@ -142,7 +142,7 @@ the surface, run the platter's state machine, or push a trace.
 A machine case waits for what the deck says of itself, never for a time, and judges a
 take over a run of blocks the deck's own counts say no stall fell in. Its track is longer
 than the case plays it for, since a track that runs out rings
-([sinc.md](sinc.md#the-ends-of-a-track)); one that runs out fails the case by name.
+(zlktr-core's `docs/spec/sinc.md`, "The ends of a track"); one that runs out fails the case by name.
 
 ## Open
 
