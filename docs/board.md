@@ -45,7 +45,6 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 
 | Item | State | Who |
 |---|---|---|
-| The outputs came up 1.3 s after the kernel's start and gave a transient | fixed: not before `control.outputs_after_ms` (10 s). The cause is unknown; the kernel's session's line-recorded sitting would find it and let the time go | remediation |
 | With a preset chosen, turning the brake knob updates that time | built otherwise: nothing moves until the knob reaches the preset's value (`control/settings.zig` `choose`). Waits on the owner | — |
 | The lift is settable only in steps of about 45 ms (it shares the 0 to 5 s line) | open | — |
 | Which stop of the knob reads 0, its real lowest and highest readings | unrecorded; a logging run on the unit | — |
@@ -60,7 +59,6 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 
 | Item | State | Who |
 |---|---|---|
-| The screen showed the self-assigned address beside a working DHCP lease, and discovery announced it | fixed: the deck's address is the lease while there is one (`os.net.sourceTo`, `image/net/`). On the unit the route's source is the leased address; the ADDRESS row not yet seen by the owner | remediation |
 | A loading or refused track shows an empty deck with no word | open (`scene/decks.zig` `of`) | — |
 | Fonts: the face is a 5x7 stand-in; characters outside A-Z, 0-9 and `. + - % /` draw as boxes | open | — |
 | The overlay's layout, greys, pop time, blink and the three presets' values | built; never shown to the owner | — |
