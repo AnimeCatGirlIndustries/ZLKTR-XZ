@@ -265,6 +265,7 @@ scripts stay IPv4's.
 |---|---|
 | The sockets | a second one beside IPv4's: UDP on `[::]:5353`, IPv6 only, joined to `ff02::fb` on the interface, hop limit 255. Each family is a group of its own (RFC 6762): a device with no IPv4 address is still found |
 | The interface | the one the supervisor brings up. Its link-local address is the kernel's source for the group on it; no route is set for it |
+| A new address | the kernel checks a new address for a duplicate for about a second after the link comes up, and it cannot be sent from until then. The sockets bind to `::`, which does not wait; an address is given to discovery, and so announced, only once it is no longer tentative |
 | One machine | `Discovery` is given datagrams from either socket and what it sends goes to each socket that is joined. A peer heard on both is one peer, by its uid |
 | What is announced | the PTR, SRV and TXT, and the host's addresses: A when there is an IPv4 address, AAAA for the link-local address, and a second AAAA for the SLAAC address when there is one. Any one address is an announcement |
 | What makes a peer known | as now, with an A or an AAAA for the SRV's target, or both: the peer keeps one address of each family, the link-local one of several AAAA |
@@ -297,7 +298,7 @@ once.
 
 | Of | Needs |
 |---|---|
-| The kernel | IPv6 built in, not a module: the address must be there when the program starts. Stateless autoconfiguration and multicast listener discovery, which are IPv6's own. Nothing more: no tunnels, no IPsec, no multicast routing, no policy routing, no netfilter for IPv6 |
+| The kernel | IPv6 built in, not a module: the address must be there when the program starts. Stateless autoconfiguration and multicast listener discovery, which are IPv6's own. Nothing more: no tunnels, no IPsec, no multicast routing, no policy routing, no netfilter for IPv6. Agreed with the kernel's session, which reads the Ethernet driver as passing `ff02::fb` with no change; not yet measured on the unit or the emulator |
 | The image | BusyBox's `ip` with IPv6, for a person looking; the three settings above written at the start |
 | The emulator | its kernel with IPv6, before any of this can be shown there; its network gives the machine an IPv6 link-local address and nothing else |
 
