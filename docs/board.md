@@ -31,7 +31,7 @@ out of the deck program (below, "What moves to core").
 | Controls and power | Prototype refactoring and architecture plan | `control/`, `threads/Controls.zig`, the supervisor's stop; [controls.md](components/deck/spec/controls.md), [supervisor](components/supervisor/spec/README.md) | the owner's choices on standby; the standby key's bytes and the loop keys' at a charting run; the Controls rows |
 | Links: LEDs, mixer, jog display | Jog wheel interface development | `links/`, `control/jog_view.zig`; [links.md](components/deck/spec/links.md), [jog-display.md](components/deck/spec/jog-display.md) | the owner reads links.md's "Proposed: the lights and the mixer's settings"; the sitting it lists; the mixer's settings to core's `settings.zig`; jog-display.md's Open |
 | Screen | UI port development plan | `src/draw/`, `scene/`, `display/`, `threads/Draw.zig`; [screen.md](components/deck/spec/screen.md) | a loading or refused track on screen; the Screen rows; what cues, loops and the mixer settings show |
-| Disk and library | Filesystem and cache abstraction layer | `files/`, `disk/`, `arena/`, `codec/`, `waveform/`; [files.md](components/deck/spec/files.md), [arena.md](components/deck/spec/arena.md), [library.md](components/deck/spec/library.md) | the owner's answers on LOAD, eject and the container; core's plan for `src/audio/` (the formats' reading side first, then the files' vocabulary) |
+| Disk and library | Filesystem and cache abstraction layer | `files/`, `disk/`, `arena/`, `codec/`, `waveform/`; [files.md](components/deck/spec/files.md), [arena.md](components/deck/spec/arena.md), [library.md](components/deck/spec/library.md) | the owner's answers on LOAD and eject; the container format's plan from core, for review; core's plan for `src/audio/` (the formats' reading side first, then the files' vocabulary) |
 | Network | 9p and network code audit | `net/`, `threads/Net.zig`, the peer side of `files/`; [net.md](components/deck/spec/net.md) | the unit against the desktop's new server; the Network rows; what of the deck's 9P and discovery is still here and belongs in core |
 
 Sessions with no line are archived: `zlktr-xz` (the former coordinator), `Architecture
@@ -99,7 +99,6 @@ check, the write batch's shape. The schema in code waits on the container questi
 | LOAD with the navigator closed: open the navigator on the last source and load nothing (proposed), in place of the first loadable file? ([library.md](components/deck/spec/library.md)) | the USB browser's LOAD; deleting the first-file rule |
 | Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
 | Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
-| One file a library, or `library.db` with `assets.db` (core's O10) | the schema in code; where waveforms and artwork live |
 
 ## The jog
 
@@ -183,6 +182,7 @@ check, the write batch's shape. The schema in code waits on the container questi
 
 | Item | State | Who |
 |---|---|---|
+| `main` does not build against zlktr-core's `main`: `net/identity.zig` passes the serial to `ids.controllerUid`, which now takes the MAC alone (the owner's decision; core e4237d1) | open (`net/identity.zig`, its test) | — |
 | The desktop pairs by the deck's code; the deck finds it, resumes, browses and loads a file | shown on the unit once, before the 9P change; not since | 9p and network code audit |
 | A peer that accepts and says nothing leaves the deck connecting for good; a late flush can end the next session | fixed: the connect and the opening share `config.net.open_within_ms` (`threads/Disk.zig`), and a session's end clears its flushes (`files/Files.zig`, with a system test). No test gives a peer that says nothing, so the deadline itself is not run | 9p and network code audit |
 | The 9P rework (`net-async`): the deck's and the desktop's connections on zlktr-core's link; one `list` op for a drive and a peer; a load let go gives its op up at once | on all three mains (core `c934a13`, the desktop `1c79b15`, here). Never run deck against desktop: **open until the unit has run against the desktop's `zlktr serve`**; the emulator cannot show it (it forwards only SSH inward) | 9p and network code audit |

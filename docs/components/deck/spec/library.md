@@ -14,14 +14,14 @@ shows) is marked **for the owner** and is read by him before it is built.
 
 | Path | The deck |
 |---|---|
-| `XZII/library.db` (the directory's name is core's O9) | reads it through core's `library` module, one connection, on the disk thread; writes the few rows below |
-| `XZII/library.db-journal` | SQLite's rollback journal (`PERSIST`); a hot journal is rolled back at open, the one write an open may make |
-| `XZII/assets.db` or `XZII/analysis/…` | what can be made again from the audio: waveforms, artwork in the jog's form. Which of the two, and its layout, is core's O10 (below, "Waveforms and artwork") |
-| `XZII/incoming/` | a file being sent; removed at the next mount if left (core's rule). The deck stores no sent file yet |
+| `.zlktr/library.db` (core's `constants.drive.directory`), the one database file of a library | reads it through core's `library` module, one connection, on the disk thread; writes the few rows below |
+| `.zlktr/library.db-journal` | SQLite's rollback journal (`PERSIST`); a hot journal is rolled back at open, the one write an open may make |
+| the assets | a table of the database names each asset's file; what can be made again from the audio (analysis, the beat grid, waveforms) is in a container format of core's own (below, "Waveforms and artwork") |
+| `.zlktr/incoming/` | a file being sent; removed at the next mount if left (core's rule). The deck stores no sent file yet |
 | `deck.conf` | the settings ([files.md](files.md#the-settings-kept-on-a-drive)) |
 | the audio files | read only; a library's rows name them by their path on the drive |
 
-A stick with no `XZII/library.db`, or one the deck refuses, plays from its files: the file
+A stick with no `.zlktr/library.db`, or one the deck refuses, plays from its files: the file
 browser below, and LOAD as today.
 
 ## Reading the library
@@ -83,7 +83,7 @@ does through `Files` (`list`), so the paging, the generation and the choice are 
 |---|---|
 | Today | the deck makes a track's overview and detail as it loads (`waveform/`), and finds embedded art (`codec/picture.zig`) |
 | With a prepared stick | the desktop writes a track's overview and detail, and its artwork in the jog's form (core's drive.md), so the browser shows a waveform before a load and the jog shows art the deck never decodes |
-| Where they live | core's O10, open: rows of a second database (`assets.db`, read by blob at an offset) or a file a track under `XZII/analysis/<hh>/<audio key>.anl`. The deck reads either through core's module; it needs only that a track's row names its asset and that one asset is read in bounded steps |
+| Where they live | in core's container format, a file an asset that the database's assets table names. The format is being planned in core, and the deck reviews it, since the deck reads it and partly fills it (the overview and detail it makes at a load, for a track that has none). The deck needs that a track's row names its asset and that one asset is read in bounded steps |
 | One code | the overview and detail the deck makes and the ones the desktop writes are the same code, moved to core ([files.md](files.md#portability-what-moves-to-core)), so a prepared waveform and a made one match |
 
 ## What the deck needs
@@ -92,9 +92,9 @@ does through `Files` (`list`), so the paging, the generation and the choice are 
 |---|---|---|
 | zlktr-core | the `library` module: create, open, the fixed statements, the capped `Listing`, the write batch, the SQLite build and its declarations, cross-compiled for the deck | not built: core builds it first, for the desktop's library |
 | zlktr-core | the sort key's fold, small enough for the deck | drafted, not built |
-| zlktr-core | O9 (the directory's name), O10 (where waveforms and artwork live), the schema settled | open |
+| zlktr-core | the container format's plan, for the deck's review; the schema in code | in progress in core |
 | zlktr-core | the moved pieces: the formats' header readers first, then waveforms, then the decoders ([files.md](files.md#portability-what-moves-to-core)) | planned |
-| the desktop | a library writer for a drive: `XZII/library.db` at the schema's version, rows naming the audio by path, sort keys, artwork in the jog's form, waveforms | not built |
+| the desktop | a library writer for a drive: `.zlktr/library.db` at the schema's version, rows naming the audio by path, sort keys, artwork in the jog's form, waveforms | not built |
 | the desktop | serving a library over 9P (`lib/<uid>/library.db`, `query`, core's tree.md), for the deck's browser of a peer's library | not built |
 
 ## Open
@@ -102,4 +102,4 @@ does through `Files` (`list`), so the paging, the generation and the choice are 
 - Every part of this is unbuilt.
 - For the owner: what LOAD does with the navigator closed; which control ejects; whether a deck ever creates a library; what the screen shows for a full, read-only or dirty drive.
 - Not measured on the unit: a library query's step behind playing lanes; the SQLite buffer's size; a write batch's cost on the deck's stick with the arena whole.
-- Waits on core: the `library` module, O9, O10, the fold.
+- Waits on core: the `library` module, the container format, the fold.
