@@ -46,12 +46,24 @@ session, and the deck then imports it; nothing is kept in two places. What needs
 stays here: the threads, `os`, `board`, the sound device, the panel's card, the links'
 device nodes, the supervisor.
 
+The order is the desktop's need, since nothing of its library can start without the first:
+
+1. The library's database: core's SQLite module, the schema in code, open and migrate, the
+   writer and the reader. Not built anywhere.
+2. The file formats' reading side: for WAV, AIFF, FLAC and MP3 the header and info and where
+   the audio lies, with the files' vocabulary. With core's tags and audio key that is the
+   desktop's scanner.
+3. Cues and loops as points read from a file's tags.
+4. Waveforms: the overview, then the detail, which drive preparation writes.
+5. Conversion, the resampler, LED patterns and the mixer settings' meaning: not needed for
+   the library; the resampler when the desktop previews.
+
 | Piece | Now | To core | Why the desktop wants it | State |
 |---|---|---|---|---|
-| Resampler | `src/deck/sinc/`, `src/deck/dsp/` | yes, first | the same sound when it previews or renders | asked |
+| Resampler | `src/deck/sinc/`, `src/deck/dsp/` | yes; planned now, moved after the library's pieces | the same sound when it previews or renders | asked |
 | File formats, conversion, waveforms | `src/deck/codec/`, `disk/convert.zig`, `src/deck/waveform/`, `vendor/minimp3/` | yes | it prepares a library: the same decode, the same overview and detail | asked |
 | 9P, pairing, discovery, listing | core already (`ninep`, `mdns`, `listing`) | the deck's `net/tree.zig`, `net/discovery.zig`, `net/pairing.zig` to be read for what is not machine | one protocol, one implementation | asked |
-| Files and the library | `src/deck/files/` (the ops), `disk/browser.zig`, `disk/preferences.zig`; the library's schema is core's spec with no code | the op vocabulary, the navigator's paging, the library's reader | both ends read and write the same library | asked |
+| Files and the library | `src/deck/files/` (the ops), `disk/browser.zig`, `disk/preferences.zig`; the library's schema is core's spec with no code | first: the database (schema, open, migrate, writer, reader); then the op vocabulary and the navigator's paging | both ends read and write the same library | asked |
 | A deck's model | `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`, `engine/block.zig`, `engine/command.zig` | to be decided per file: pure, but written to this jog and this arena | another controller, and a deck on the desktop | asked |
 | Cues, loops, points | core holds `model.points` and `model.grid`; the deck has no cue or loop yet | built in core from the start | the desktop edits what the deck plays | not built |
 | Controls: what a control means | `control/step.zig`, `settings.zig`, `tempo.zig` | the parts with no XDJ-XZ byte in them | another controller | asked |
@@ -135,7 +147,7 @@ device nodes, the supervisor.
 |---|---|---|
 | The desktop pairs by the deck's code; the deck finds it, resumes, browses and loads a file | shown on the unit once | |
 | A peer that accepts and says nothing leaves the deck connecting for good; a late flush can end the next session | fixed: the connect and the opening share `config.net.open_within_ms` (`threads/Disk.zig`), and a session's end clears its flushes (`files/Files.zig`, with a system test). No test gives a peer that says nothing, so the deadline itself is not run | 9p and network code audit |
-| `net-async`: the deck's and the desktop's connections on zlktr-core's link; one `list` op for a drive and a peer; a load let go gives its op up at once | landed here and in core (`c934a13`); the desktop's `net-async` (`1c79b15`) is with its session to merge. **Open until a deck has run against the new `zlktr serve` on the unit**: never run. The emulator cannot show it: it lets nothing in to the deck's port, so no desktop pairs to a deck there | 9p and network code audit |
+| The 9P rework (`net-async`): the deck's and the desktop's connections on zlktr-core's link; one `list` op for a drive and a peer; a load let go gives its op up at once | on all three mains (core `c934a13`, the desktop `1c79b15`, here). Never run deck against desktop: **open until the unit has run against the desktop's `zlktr serve`**; the emulator cannot show it (it forwards only SSH inward) | 9p and network code audit |
 | Everything after attach is in the clear. The seal's record layer | not built; not blocked | — |
 | Server slots are taken before authentication with no deadline; mDNS sources are not checked | open (`threads/Net.zig`, `net/discovery.zig`) | — |
 | Keys are kept in memory only: any restart of either end means pairing again | by design so far | — |
