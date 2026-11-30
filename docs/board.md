@@ -95,7 +95,6 @@ check, the write batch's shape, the schema in code with the assets table as core
 | With a preset chosen, does the knob take the time over from its first turn (the value jumps to the knob's place), or keep the catch-up? | the preset row below |
 | A deck program that keeps failing: retried for ever at a capped interval, with the failure on the screen? | the supervisor's give-up row |
 | Standby ([controls.md](components/deck/spec/controls.md), "Standby and wake (Proposed)"): the program's standby (shape A) first? Refused while a deck plays, or the decks stopped? Woken by any key, or the standby key alone? An idle time, and its default? | building standby |
-| Stems: the engine's mutes, stem levels and more than one stem have no caller. Delete them now and bring stems back as a loop over them when they are built (proposed in [engine.md](components/deck/spec/engine.md)), or keep them for stems? Nothing of them is deleted until this is answered | that part of the engine's dead code |
 | LOAD with the navigator closed: open the navigator on the last source and load nothing (proposed), in place of the first loadable file? ([library.md](components/deck/spec/library.md)) | the USB browser's LOAD; deleting the first-file rule |
 | Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
 | Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
@@ -225,7 +224,7 @@ Each is deleted with the tests that exist only for it, or given its caller.
 
 | Code | Who |
 |---|---|
-| The sinc engine's held loop, mutes, stem levels, more than one stem (`sinc/position.zig`, `sinc/reach.zig`, `engine/block.zig`); Decided ([engine.md](components/deck/spec/engine.md#what-becomes-of-the-code-only-tests-reach)): the held loop gets its caller with the loop keys; mutes, levels and more than one stem wait on the owner; `measure/block.zig` now times the program's path, with no loop (done) | Sinc engine build and design |
+| The sinc engine's held loop (`engine/block.zig`'s `loop`, core's walk round a seam) | the held loop gets its caller with the loop keys; mutes, stem levels and more than one stem are gone (stems are the second alpha's, the owner, 2026-11-29), and `measure/block.zig` times the program's path | Sinc engine build and design |
 | The arena's spare class and eviction: `giveUp`, `demote`, `classOf`, `freePages`, `residentFrom`, `setPlayhead`'s effect (`arena/arena.zig`) | — |
 | The jog display's cue, loop and BPM path (`links/jog_display.zig`) | — |
 | `Link.Use.read` and `outputsAsked` (`links/Link.zig`); `State.unruled`; `Settings.beat`; seven `Said` counters nobody reads | — |

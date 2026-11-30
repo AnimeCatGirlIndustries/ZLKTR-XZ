@@ -74,7 +74,7 @@ pub const Report = struct {
     /// The platter's state, by its tag (spec/controls.md, "The states").
     platter: platter.Tag = .free,
     transport: deck.Transport,
-    /// A bit a stem: it missed frames in the last block.
+    /// 1 when the deck's track missed frames in the last block, else 0.
     starved: u8,
     phase: Phase,
 };
@@ -88,11 +88,11 @@ comptime {
 pub const Last = struct {
     /// The step the block was made at, as it was held.
     step: Step = 0,
-    /// A bit a stem that missed frames in it.
+    /// 1 when the deck's track missed frames in it.
     starved: u8 = 0,
 
     pub fn of(rendered: *const deck.Rendered) Last {
-        return .{ .step = rendered.step, .starved = rendered.made.starved };
+        return .{ .step = rendered.step, .starved = @intFromBool(rendered.made.missing != 0) };
     }
 };
 
@@ -107,7 +107,7 @@ pub fn of(d: *const deck.Deck, last: Last, device: Device, touch: bool) Report {
         .written = device.written,
         .at = if (loaded) |playing| playing.at else .{ .frame = 0 },
         .step = last.step,
-        .of = if (loaded) |playing| playing.stems[0].of else null,
+        .of = if (loaded) |playing| playing.of else null,
         .frames = if (loaded) |playing| playing.frames else 0,
         .tempo = d.tempo.ppm,
         .tempo_locked = d.tempo.locked,

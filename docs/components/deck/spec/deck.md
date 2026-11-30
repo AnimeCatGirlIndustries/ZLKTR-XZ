@@ -57,7 +57,7 @@ beside it, not in it. Others read the report.
 | `settings` | `brake_ms`, `start_ms`, `lift_ms`, from the surface |
 | `shift` | SHIFT held, from the surface |
 | `platter` | the platter's state, a union: `free`, `nudge`, `held`, `spin`, `scrub`, each with what it keeps ([controls.md](controls.md), "The states") |
-| `track` | `empty`, or `loaded`: the set's stems (`deck.stems`, 1), its length, `at` (where the next block starts), `transport` (`stopped` or `playing`), `motor`, `step` (the step the last block ended at), `slid`, `made_as` (the platter's state the last block was made in) |
+| `track` | `empty`, or `loaded`: the track's load of its lane (`arena.Loaded`), its length, `at` (where the next block starts), `transport` (`stopped` or `playing`), `motor`, `step` (the step the last block ended at), `slid`, `made_as` (the platter's state the last block was made in) |
 
 Only a loaded deck has a position, a length and a transport. The deck works out no position
 of its own: `at` is the block's answer, or a scrub's jump, and "at its end" is found by
@@ -321,7 +321,7 @@ Unbuilt, or a stand-in:
 - Loops: `render` passes `block.make` no loop.
 - The brake's and the start's beat fractions: no deck knows its track's tempo.
 - The platter's speed is the constant `deck.jog.turn_frames` (33⅓ turns a minute), not a setting.
-- A set of more than one stem: `deck.stems` is 1 and `load` names one lane.
+- Stems: one stereo file a deck. Stems are the second alpha's (the owner, 2026-11-29); `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
 - Nothing shows the tempo's lock or whether the slider has caught the tempo: the report's `tempo_locked`, `slider_caught`, `platter` and `touch` have no reader in the program.
 
 Never measured on the unit:

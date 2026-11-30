@@ -28,6 +28,7 @@ const block = @import("block.zig");
 const command = @import("command.zig");
 const platter = @import("platter.zig");
 const tracker = @import("../jog/tracker.zig");
+const Loaded = @import("../arena/arena.zig").Loaded;
 
 const Position = sinc.position.Position;
 const Step = sinc.position.Step;
@@ -48,8 +49,9 @@ pub const Transport = union(enum) {
 
 /// A track on a deck: what a block is made from. The hot part, read every block.
 pub const Playing = struct {
-    /// The set's stems: `config.deck.stems` of them, one for a stereo file.
-    stems: [config.deck.stems]block.Stem,
+    /// The track's load of its lane: its audio, and no other track's, whatever the lane
+    /// holds later. One stereo file; stems are the second alpha's.
+    of: Loaded,
     /// The set's length, in the arena's frames.
     frames: u32,
     /// Where the next block starts. The block's own answer, always (`block.Made.at`), or a
@@ -198,7 +200,7 @@ pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
         .command => |sent| switch (sent) {
             .load => |load| {
                 to.track = .{ .loaded = .{
-                    .stems = @splat(.{ .of = load.of }),
+                    .of = load.of,
                     .frames = load.frames,
                     .at = .{ .frame = 0 },
                     .transport = .stopped,
@@ -341,7 +343,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
                 .scrub => |*scrub| scrub.last = jog_.count,
                 .free, .nudge, .held, .spin => {},
             }
-            const made = block.make(A, arena, out, &.{}, 0, .{ .frame = 0 }, 0, 0, null, 0);
+            const made = block.make(A, arena, out, null, .{ .frame = 0 }, 0, 0, null, 0);
             return .{ .deck = after, .made = made, .step = 0, .ended = false, .past_newest = past_newest, .noted = ticked.noted, .platter_at = a };
         },
         .loaded => |playing| {
@@ -414,7 +416,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             // a line from the spin or the motor it caught
             const grabbed = after.platter == .held and playing.made_as != .held;
             const from: Step = if (!grabbed and !at_rest and (slides or playing.slid)) playing.step else to;
-            const made = block.make(A, arena, out, &playing.stems, 0, now.at, from, asked, null, playing.frames);
+            const made = block.make(A, arena, out, playing.of, now.at, from, asked, null, playing.frames);
             // run back off the track's start, the deck rests on its first frame
             const off_start = std.meta.eql(made.at, Position.before_start);
             now.at = if (off_start) .{ .frame = 0 } else made.at;
