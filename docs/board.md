@@ -249,6 +249,7 @@ Each is deleted with the tests that exist only for it, or given its caller.
 
 | Item | State | Who |
 |---|---|---|
+| An alpha image (loader, kernel, root) from one pinned lock, installed and restored by the controller's commands. This project's two parts: the system volume as a store artifact (`system-volume`, its `mkfs.ubifs` parameters derived from one layout); and the recovery root rebuilt here on a current recovery kernel, with `mtd-block-write` ported from the old project and `mtd-utils` pinned, published with a kind of its own (every write to the unit's flash runs from it; today it is a frozen build of the old project on a kernel older than the `ubi` table) | the system volume: being built. The recovery root: next | remediation |
 | Names still saying `xzii` (`xzii.source=`, `xzii.image=`, `XZII_HOLDER`, the stick's directory) | to be renamed `zlktr` later, with the owner | — |
 | The emulator's take of the sound path fails when the host is loaded (failed at a load of 11 to 14, passed twice at 6, on one commit). Builds and emulator runs before a landing are not taken in turn, so several sessions at once make the load | open: the take's limit under load, or runs taken in turn | — |
 | `tools/land` is refused by other sessions' permission settings (it moves `main`), so a session cannot land its own work yet | open; the owner allows it, or landings go through the session that holds `main` | — |
