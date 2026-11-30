@@ -59,7 +59,9 @@ Two tracks run side by side.
 
 **Built in core, not moved** (the desktop's library cannot start without it):
 the library's database: the SQLite module, the schema in code, open and migrate, writer and
-reader. A module of its own in core. Who builds it is not settled.
+reader. A module of its own in core, built by core's session (its requirements are core's
+`docs/spec/schema.md`). Begun: the SQLite build, a library's create and open, the version
+check, the write batch's shape. The schema in code waits on the container question below.
 
 **Moved from the deck**, in core's order:
 
@@ -92,6 +94,7 @@ reader. A module of its own in core. Who builds it is not settled.
 | With a preset chosen, does the knob take the time over from its first turn (the value jumps to the knob's place), or keep the catch-up? | the preset row below |
 | A deck program that keeps failing: retried for ever at a capped interval, with the failure on the screen? | the supervisor's give-up row |
 | The handshake and keying rethink | the seal's key derivation only |
+| The library's container: one file, or `library.db` with `assets.db` beside it | where waveforms live and how a library is opened: the schema in code, in core |
 
 ## The jog
 
