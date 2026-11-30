@@ -13,8 +13,8 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | | |
 |---|---|
 | `fmt`, `build`, `test` on `main` | pass |
-| Whole `test-deck` on `main` | passed on `de9d806` (all five starts) |
-| On the unit | `zlktr-utility-de9d806-7adc4fe1` (kernel `8088cc78`), `main` as of `de9d806`; the way back `zlktr-utility-5b80cdf-d089d79a` |
+| Whole `test-deck` on `main` | last passed on `de9d806` (all five starts); since then the areas `far` and `links` on the outputs change |
+| On the unit | `zlktr-utility-22d7a79-eb8fb1ac` (kernel `8088cc78`), `main` as of `22d7a79`; the way back `zlktr-utility-5b80cdf-d089d79a` |
 | `zlktr-core` | `c934a13`, taken from the checkout beside this one; not pinned |
 
 ## Waiting on the owner
