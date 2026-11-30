@@ -219,8 +219,9 @@ draw and controls threads read them.
 | Traffic | Protection |
 |---|---|
 | The pairing exchange | authenticated: both ends prove they know the code, and a guess spends one of 3 tries in 60 s |
-| A resume | authenticated both ways by the session key. The client also refuses a far end that proves another uid than the one it chose |
-| Every 9P message after the attach | none. It crosses in the clear and unauthenticated: anyone on the path can read it, change it, or take the connection over |
+| A resume | authenticated both ways by the session key, with a fresh exchange a connection, so a key learned later opens no connection recorded before. The client also refuses a far end that proves another uid than the one it chose |
+| The version, the `Tauth`, the challenge, the response and the confirmation | in the clear, as an exchange that proves the code or the key must be |
+| Every 9P message from the attach on, both ways | sealed by zlktr-core's link (its ninep spec, "The seal"): each message a record of its length, the message under ChaCha20-Poly1305 and a tag of 16 bytes, under keys the pairing or the resume made for this connection alone. A record that does not open, bytes in the clear after the confirmation, or a sealed `Tversion` ends the connection. There is no unsealed mode |
 | mDNS | none. An announcement is believed for the address and port it gives; it cannot stand in for a paired peer, since the resume fails without the key |
 
 ## What of this belongs in zlktr-core
@@ -265,7 +266,8 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 
 | | |
 |---|---|
-| No seal | Nothing after the attach is encrypted or authenticated. Core's sealed record is not built; only its key derivation waits on a keying decision, and the record layer can be built before it |
+| The seal is shown on the emulator, not the unit | The deck's side has opened sealed sessions with core's link at the far end on the emulated machine. Its cost a message on the unit's processor is not read, and no sealed session has crossed between a unit and a desktop |
+| A deck and a desktop of different cores cannot talk | The seal has no unsealed mode and pairing's records changed with it: a far end built with a core before the seal is refused by name (`unsupported_version`, or the opening's `version`). Both ends are built with the core `core.lock` names, or a later one |
 | The opening's deadline is not run by a test | No test gives a far end that takes the connection and says nothing; `net.open_within_ms` is a first value, read on no link |
 | Server places are taken before any proof and have no deadline | Two connections that send nothing hold both places: no desktop can pair or resume until they close |
 | mDNS's source is not checked | Neither the sender's address, the interface a datagram arrived on, nor its IP TTL is looked at: any host that can reach port 5353 can replace a paired peer's address and port or withdraw it. The next connect then goes to the address given |
