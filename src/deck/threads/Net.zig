@@ -166,9 +166,9 @@ fn run(self: *Net, thread: *Thread) !void {
     var armed: struct { accept: bool = false, wake: bool = false, tick: bool = false, mdns: bool = false } = .{};
     while (!thread.stopAsked()) {
         const now = os.sys.monotonicNs();
-        self.host.pairs.settle(now);
+        self.host.pairs.settle(.from(now));
         if (self.host.pairs.take()) |taken| {
-            var view = taken;
+            var view: net.pairing.Pairing = .of(taken);
             self.namePaired(&view);
             self.pairing = view;
             self.shared.pairing.publish(&view);
@@ -224,10 +224,10 @@ fn run(self: *Net, thread: *Thread) !void {
                         .pair => {
                             var random: u64 = undefined;
                             fill(std.mem.asBytes(&random));
-                            self.host.pairs.pair(random, os.sys.monotonicNs());
+                            self.host.pairs.pair(random, .from(os.sys.monotonicNs()));
                             log.info("a pairing code is shown", .{});
                         },
-                        .cancel => self.host.pairs.cancel(os.sys.monotonicNs()),
+                        .cancel => self.host.pairs.cancel(.from(os.sys.monotonicNs())),
                     };
                 },
                 .tick => armed.tick = false,

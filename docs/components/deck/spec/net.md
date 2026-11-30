@@ -9,8 +9,9 @@ supervisor brings up:
 | mDNS responder and browser | `deck-net` | announces the deck as a `_zlktr._tcp` service and keeps the devices that announce one |
 | 9P client | `deck-disk` | connects to the first desktop found that has paired to the deck, resumes with the kept key, and reads its files for the file navigator and LOAD |
 
-The 9P codec, the pairing (CPace), the server and client machines, the mDNS codec and
-discovery's machine are zlktr-core's (`ninep`, `mdns`, `discovery`; its `docs/spec/ninep.md`,
+The 9P codec, the pairing (CPace) and the table of its code and keys, the server and client
+machines, the mDNS codec and discovery's machine are zlktr-core's (`ninep`, `mdns`,
+`discovery`; its `docs/spec/ninep.md`,
 `mdns.md`, `discovery.md`, `tree.md`). The deck has no copy of any of them: it owns the
 sockets, the threads and the tree.
 
@@ -20,7 +21,7 @@ sockets, the threads and the tree.
 |---|---|
 | `src/deck/threads/Net.zig` | the thread `deck-net` and `Net.Shared`: the listening socket, the connections, the mDNS socket, one ring |
 | `src/deck/net/identity.zig` | the deck's uid from the supervisor's identity record, by core's `ids.controllerUid` |
-| `src/deck/net/pairing.zig` | `Pairs`: the code shown, the session keys kept; `Pairing`: what the screen draws |
+| `src/deck/net/pairing.zig` | `Pairs`: core's `ninep.pairs` (the code shown, the session keys kept) with `net.keys` keys; `Pairing`: what the screen draws, core's view with the paired peer's name |
 | `src/deck/net/tree.zig` | `Host`, the tree core's server machine serves; `Link`, one connection over it: zlktr-core's server link (`ninep.link.Server`), the machine in it |
 | `src/deck/net/request.zig` | `Request` (`pair`, `cancel`) and its ring of 4 |
 | `src/deck/net/found.zig` | `Found`: a device discovery heard (core's `discovery.Peer`) with the session key kept for it, as the thread publishes it. Discovery itself (the deck's records, what is due to be sent, the peers kept from what is heard) is core's `discovery.Discovery`, a field of the thread |
@@ -128,7 +129,7 @@ the network.
 | It is asked `pair` | makes a code from 8 random bytes in place of any shown: six digits, standing for 60 s with 3 tries |
 | It is asked `cancel` | ends the code shown at once, `cancelled`; a client that answers it then is refused as with none shown |
 | A code is shown | looks every `net.tick_ms`: its minute out is `expired`, its tries spent `refused`, a try spent a new count |
-| A pairing is accepted | the key (64 bytes) is kept in `Pairs.keys`, replacing that client's own if it has one; `paired` with the client's uid; the peers are published again, now with the key |
+| A pairing is accepted | the key (64 bytes) is kept in `Pairs`, replacing that client's own if it has one, or with every place held the key kept longest ago; `paired` with the client's uid; the peers are published again, now with the key |
 
 Keys are in the thread's memory only and are gone when the program ends.
 
@@ -332,7 +333,7 @@ touches a socket, a ring, a thread or the unit's files stays.
 | File | To core | Why |
 |---|---|---|
 | discovery | **moved**: core's `discovery` (`c300b00`), the deck's `net/discovery.zig` deleted | It is given the time, the addresses and each datagram, and gives datagrams back. What was the deck's in it is now what `Net.init` gives it: the kind announced (`deck`), the host label's prefix (`deck`), the name (`net.name`), the port, and the table's size and the browse period (`net.peers`, `net.browse_every_s`). The desktop still builds the same records by hand (its `Advertisement.zig`) and never browses, which is why a desktop is given a deck's address by hand, until it takes core's in its own change. The session key is not discovery's: the network thread adds it where it publishes (`net/found.zig`) |
-| `net/pairing.zig` | `Pairs`, and `Pairing` without the paired name | A code shown, its minute and tries, the keys kept by uid, what core's server machine is given for a client: no socket and no clock of its own. The desktop keeps the same table twice (its server and its fake deck), each a copy with its own rule for a full table. The capacity (`net.keys`) becomes a parameter. `paired_name` is filled from discovery by the thread and stays here |
+| `Pairs` of `net/pairing.zig` | **moved**: core's `ninep.pairs`, the deck's own deleted | A code shown, its minute and tries, the keys kept by uid, what core's server machine is given for a client: no socket and no clock of its own. The desktop kept the same table twice (its server and its fake deck) and takes core's in a branch of its own. The capacity is `net.keys`. `Pairing`, what the screen draws, stays here: core's view with times as a frame's clock has them and `paired_name`, which the thread fills from discovery |
 | `net/tree.zig` | the root and `device` as a piece of a host: their qids, stats, the root's listing, `device` read as core's `Device` record | It is the first part of the tree every device serves (core's tree), and its only inputs are the record's fields. The deck serves `device` as core's `Device` record, which is what core's tree says it is; the desktop serves lines of text under the same name, written by hand. A shared piece leaves one form. The time, the random bytes and the count of free connections stay the thread's to set |
 | `files/Files.zig`, the peer half (`submitPeer`, `peerDone`, `lateOnPeer`, `flushesOverdue`, `peerEnded`, `refusal`) | with the op vocabulary, as a session seen as a volume | An op becomes a client's request and a result an op's `Done`; a refusal becomes a fault; a list goes on from where the last ended; a flush has a deadline. None of it waits or sends. It cannot move before `files/op.zig` does, which is the disk and library line's to move; `attachPeer`, `pump` and `linkCompleted` are the ring and stay |
 | `threads/Disk.zig`, the reach (`reach`, `connected`, `told`, and the peer's nine fields) | later, once it is one value here | Which peer is tried, the connect's and the opening's deadline, the uid check, the wait before another try: a state machine given times and events. Today it is fields of the thread, so it is made a value here first; the desktop, which connects once and never again, wants it then |
@@ -342,7 +343,7 @@ touches a socket, a ring, a thread or the unit's files stays.
 | `threads/Net.zig`, `files/dir.zig` | no | A thread and its ring; the kernel's directory records |
 
 Order: discovery first (done; it gives the desktop what it lacks, finding a deck), then
-`Pairs`, then the tree's first piece with core's own step for the tree's files. Each moves
+`Pairs` (done), then the tree's first piece with core's own step for the tree's files. Each moves
 with its tests, and the deck imports it when `core.lock` reaches it, deleting its own.
 
 ## Tests
@@ -350,7 +351,7 @@ with its tests, and the deck imports it when `core.lock` reaches it, deleting it
 | Kind | File | Checks |
 |---|---|---|
 | Pure | `src/deck/net/identity.zig` | a record's address gives core's uid, whatever its serial; a record that says what is missing, or has no address, gives none |
-| Pure | `src/deck/net/pairing.zig` | a code's digits, minute and tries; `expired`, `refused`, `cancelled`; a key kept by uid, replaced by the same client, a full table giving one up |
+| Pure | `src/deck/net/pairing.zig` | the screen's `Pairing` made from core's view: a code's digits, its minute as the frame's clock has it, its tries; `paired` with the client's uid. The table's own tests are core's (`src/ninep/pairs.zig`), run in the deck's 32-bit build as well |
 | Pure | `src/deck/net/tree.zig` | over core's machine with a client of core's codec: pairing by the code and attaching; `device` as core's record; the root's listing; a name not held, a write and an unpaired attach refused |
 | Pure, core's | zlktr-core's `src/discovery.zig` | discovery's machine, with both families, run by core's own build for the host and in the deck's 32-bit build: the announcements and questions at a join; a question answered; a peer kept until its records run out; a goodbye; the peers let go when every address is lost; a TXT read strictly; vectors made field by field |
 | Pure | `src/deck/disk/browser.zig` | a directory read to its end and sorted; paging both ways; a stale result closed; a malformed page; an overlong path |
@@ -372,7 +373,6 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | The secret the IPv6 addresses are made from has no source yet | The owner's decision is RFC 7217 addresses (the kernel session's relay, 2026-11-30). The secret is written before the interface comes up and is the same at every start: where it comes from is not designed. Until it is written the kernel makes the addresses from the Ethernet address, so the deck gives discovery no IPv6 address before then |
 | mDNS's source is not checked | Neither the sender's address, the interface a datagram arrived on, nor its IP TTL is looked at: any host that can reach port 5353 can replace a paired peer's address and port or withdraw it. The next connect then goes to the address given |
 | The stop's bound is not a bound | `net.stop_within_ms` is compared only between completions; the wait itself has no timer, so work in flight that never completes holds the stop |
-| `Pairs.keep` gives up a place, not the oldest key | A full table is replaced in turn by position, and a client that pairs again keeps its place: the key given up can be the newest |
 | Every unit is named `DECK` | `net.name`; there is no way to set one |
 | Keys do not survive a restart | Of the deck program, or of the desktop: the code is typed again |
 | One peer | The first desktop in the list with a key; nothing chooses among several, and no endpoint is entered by hand |

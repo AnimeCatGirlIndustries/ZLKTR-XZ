@@ -151,11 +151,11 @@ pub const Host = struct {
     pub fn forget(_: *Host, _: server.Token) void {}
 
     pub fn pairing(self: *Host, client: Uid) server.Pairing {
-        return self.pairs.forServer(self.uid, client, self.now_ns, self.random);
+        return self.pairs.forServer(self.uid, client, .from(self.now_ns), self.random);
     }
 
     pub fn keepSession(self: *Host, client: Uid, key: *const paired.Key) void {
-        self.pairs.keep(client, key, self.now_ns);
+        self.pairs.keep(client, key, .from(self.now_ns));
     }
 };
 
@@ -198,7 +198,7 @@ const deck_uid: Uid = .from(0x1111_2222_3333_4444);
 fn pairAndAttach(rig: *Rig) !void {
     _ = try rig.send(p.no_tag, .{ .tversion = .{ .msize = config.net.msize, .version = "9P2000" } });
     rig.host.random = @splat(0x5A);
-    rig.host.pairs.pair(424_242, rig.host.now_ns);
+    rig.host.pairs.pair(424_242, .from(rig.host.now_ns));
     _ = try rig.send(1, .{ .tauth = .{ .afid = 0, .uname = "5555666677778888", .aname = "" } });
     const challenge_bytes = (try rig.send(2, .{ .tread = .{ .fid = 0, .offset = 0, .count = 100 } })).rread.data;
     const challenge = try ninep.pairing.Challenge.decode(challenge_bytes[0..ninep.pairing.challenge_bytes]);

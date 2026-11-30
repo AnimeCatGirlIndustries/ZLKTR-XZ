@@ -563,7 +563,7 @@ test "idle peer discovery publication wakes the disk without a UI request or loa
     try testing.expectEqual(@as(i32, -1), far_end.connection.load(.acquire));
 
     const now = os.sys.monotonicNs();
-    notifying_net.host.pairs.keep(theirs, &key, now);
+    notifying_net.host.pairs.keep(theirs, &key, .from(now));
     // the desktop's announcement, as discovery hears one from the group
     var announced: [512]u8 = undefined;
     notifying_net.discovery.heard(try desktopAnnounces(&announced), now);
