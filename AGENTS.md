@@ -28,8 +28,12 @@ the deck program it starts. Zig 0.17.1, Linux only.
 | `tools/`, `zbuild/`, `build.zig` | the build and its host tools |
 | `image/` | what the root image holds beside the programs |
 
-The shared library is `../zlktr-core`, imported as `zlktr_core` (`-Dzlktr-core=PATH`; by
-default beside the main checkout). What core holds is imported, never copied.
+The shared library is `../zlktr-core`, imported as `zlktr_core`. The build takes it at the
+commit `core.lock` names, out of core's repository (found through `-Dzlktr-core=PATH`, by
+default the checkout beside the main one), never from what a checkout happens to hold. A
+change in core reaches this project in the commit that moves `core.lock`, which is checked
+and landed like any other; a change that adopts a new piece of core moves the lock in the
+same commit. What core holds is imported, never copied.
 
 ## The checks
 

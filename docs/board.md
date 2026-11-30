@@ -15,7 +15,7 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | `fmt`, `build`, `test` on `main` | pass |
 | Whole `test-deck` on `main` | last passed on `de9d806` (all five starts); since then the areas `far` and `links` on the outputs change |
 | On the unit | `zlktr-utility-22d7a79-eb8fb1ac` (kernel `8088cc78`), `main` as of `22d7a79`; the way back `zlktr-utility-5b80cdf-d089d79a` |
-| `zlktr-core` | `c934a13`, taken from the checkout beside this one; not pinned |
+| `zlktr-core` | the commit in `core.lock` |
 
 ## Work lines
 
@@ -191,7 +191,7 @@ check, the write batch's shape, the schema in code with the assets table as core
 | Keys are kept in memory only: any restart of either end means pairing again | by design so far | 9p and network code audit |
 | Several peers, deck to deck, the tree beyond `device` | not built | 9p and network code audit |
 | No test runs the net and disk threads together, or meets the real desktop server | open | 9p and network code audit |
-| The core library is not pinned: a build takes whatever is checked out beside it, and a binary cannot name its core | open (`zbuild/core.zig`) | — |
+| A deck binary cannot name the core it was built with | open: `core.lock`'s commit into the program's version (`zbuild/program.zig`) | remediation |
 | The network thread ending by itself is not noticed by the beat and never restarted; PAIR still looks live | open (`app/lifecycle.zig`) | 9p and network code audit |
 | The program panics if an interface's carrier file cannot be read | open (`net/multicast.zig`) | 9p and network code audit |
 | `device` is core's record on the deck and lines of text on the desktop, which is not what core's tree says | open: the desktop's to change (`Serve.zig`, its fake deck); the deck's is right (`net/tree.zig`) | 9p and network code audit |
@@ -239,6 +239,7 @@ Each is deleted with the tests that exist only for it, or given its caller.
 
 | Item | State | Who |
 |---|---|---|
+| The emulator's take of the sound path fails when the host is loaded (failed at a load of 11 to 14, passed twice at 6, on one commit). Builds and emulator runs before a landing are not taken in turn, so several sessions at once make the load | open: the take's limit under load, or runs taken in turn | — |
 | `tools/land` is refused by other sessions' permission settings (it moves `main`), so a session cannot land its own work yet | open; the owner allows it, or landings go through the session that holds `main` | — |
 | Pure tests run for the 32-bit target in a container, so no pure change needs the emulator | not built; `zig build` compiles them for the deck meanwhile | — |
 | The whole `test-deck` once a day on `main` | not scheduled | — |
