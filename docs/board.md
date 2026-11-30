@@ -17,6 +17,47 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | On the unit | `zlktr-utility-22d7a79-eb8fb1ac` (kernel `8088cc78`), `main` as of `22d7a79`; the way back `zlktr-utility-5b80cdf-d089d79a` |
 | `zlktr-core` | `c934a13`, taken from the checkout beside this one; not pinned |
 
+## Work lines
+
+One session a line. A line owns its components' specs and board rows, writes the spec of a
+feature before building it ([AGENTS.md](../AGENTS.md), "Specs"), and keeps what is portable
+out of the deck program (below, "What moves to core").
+
+| Line | Session | Components | Next |
+|---|---|---|---|
+| Integration | remediation | `main`, this board, `AGENTS.md`, the build, the unit's images | failed LOAD; the core pin; pure tests in a 32-bit container |
+| Jog | Deck thread architecture and performance | `jog/`, `engine/platter.zig`, `engine/deck.zig`, `threads/deck.zig`; [controls.md](components/deck/spec/controls.md), [deck.md](components/deck/spec/deck.md), [deck-thread.md](components/deck/spec/deck-thread.md) | a recording of the wheel under a hand, then the thresholds and the hold band from it; the replay reading a recorded trace |
+| Cues and loops, the engine | Sinc engine build and design | `sinc/`, `dsp/`, `engine/block.zig`; [engine.md](components/deck/spec/engine.md), [sinc.md](components/deck/spec/sinc.md) | spec of cues and loops (the engine's held loop exists and has no caller); `sinc/` and `dsp/` to core |
+| Controls and power | Prototype refactoring and architecture plan | `control/`, `threads/Controls.zig`, the supervisor's stop; [controls.md](components/deck/spec/controls.md), [supervisor](components/supervisor/spec/README.md) | spec of standby and wake, with the kernel's session; CUE and the loop keys' gating; the Controls rows |
+| Links: LEDs, mixer, jog display | Jog wheel interface development | `links/`, `control/jog_view.zig`; [jog-display.md](components/deck/spec/jog-display.md); a links spec, which does not exist | the links spec; what is known of the panel's and mixer's written frames (`../xzii/docs/boards/xdj-xz/panel-protocol.md`, "Transmit commands"; `refs/heads/review/firmware-inventory-20261124`, `notes/controller-protocol-fields.md`); LED addressing is not charted and needs a sitting |
+| Screen | UI port development plan | `src/draw/`, `scene/`, `display/`, `threads/Draw.zig`; [screen.md](components/deck/spec/screen.md) | a loading or refused track on screen; the Screen rows; what cues, loops and the mixer settings show |
+| Disk and library | Filesystem and cache abstraction layer | `files/`, `disk/`, `arena/`, `codec/`, `waveform/`; [files.md](components/deck/spec/files.md), [arena.md](components/deck/spec/arena.md) | spec of the library on a drive (the database, a USB browser in place of the first-file rule), with core's schema; `codec/`, `disk/convert.zig` and `waveform/` to core |
+| Network | 9p and network code audit | `net/`, `threads/Net.zig`, the peer side of `files/`; [net.md](components/deck/spec/net.md) | the unit against the desktop's new server; the Network rows; what of the deck's 9P and discovery is still here and belongs in core |
+
+Sessions with no line are archived: `zlktr-xz` (the former coordinator), `Architecture
+memory review issues`, `9p protocol development plan`, `Data streaming with 9p controller
+sync`. Their work is merged and their findings are rows here.
+
+## What moves to core
+
+The desktop shares the deck's sound, files and library, so what has no machine in it lives
+in `zlktr-core` and both programs import it. A piece moves with its tests, through core's
+session, and the deck then imports it; nothing is kept in two places. What needs the unit
+stays here: the threads, `os`, `board`, the sound device, the panel's card, the links'
+device nodes, the supervisor.
+
+| Piece | Now | To core | Why the desktop wants it | State |
+|---|---|---|---|---|
+| Resampler | `src/deck/sinc/`, `src/deck/dsp/` | yes, first | the same sound when it previews or renders | asked |
+| File formats, conversion, waveforms | `src/deck/codec/`, `disk/convert.zig`, `src/deck/waveform/`, `vendor/minimp3/` | yes | it prepares a library: the same decode, the same overview and detail | asked |
+| 9P, pairing, discovery, listing | core already (`ninep`, `mdns`, `listing`) | the deck's `net/tree.zig`, `net/discovery.zig`, `net/pairing.zig` to be read for what is not machine | one protocol, one implementation | asked |
+| Files and the library | `src/deck/files/` (the ops), `disk/browser.zig`, `disk/preferences.zig`; the library's schema is core's spec with no code | the op vocabulary, the navigator's paging, the library's reader | both ends read and write the same library | asked |
+| A deck's model | `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`, `engine/block.zig`, `engine/command.zig` | to be decided per file: pure, but written to this jog and this arena | another controller, and a deck on the desktop | asked |
+| Cues, loops, points | core holds `model.points` and `model.grid`; the deck has no cue or loop yet | built in core from the start | the desktop edits what the deck plays | not built |
+| Controls: what a control means | `control/step.zig`, `settings.zig`, `tempo.zig` | the parts with no XDJ-XZ byte in them | another controller | asked |
+| LED patterns, mixer settings | not built | the patterns and the settings' meaning in core; the bytes on the wire stay in `links/` | another controller; the desktop sets them | not built |
+| Drawing | `src/draw/`, `scene/` | no, unless the desktop draws the deck's screen | | |
+
 ## Waiting on the owner
 
 | Question | Holds back |

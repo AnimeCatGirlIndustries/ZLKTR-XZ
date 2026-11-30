@@ -99,6 +99,11 @@ source paths and the tests that check it, and ends with "Open": what is unbuilt,
 wrong. No dates, no names, no account of how it came to be.
 
 - A change of behaviour changes the spec in the same commit.
+- A feature not yet built has its spec first, headed **Proposed**, saying what will be
+  built; the heading goes in the commit that builds it.
+- What has no machine in it is written to be portable and belongs in `zlktr-core`, where
+  the desktop shares it ([docs/board.md](docs/board.md), "What moves to core"). It is
+  developed and tested on the host; the emulator is the last check, not the bench.
 - Behaviour felt at the unit (the wheel, the knobs, the screen, what is heard) is written in
   the spec and read by the owner before it is built. Everything else the session that owns
   the work decides, and writes in the spec.
