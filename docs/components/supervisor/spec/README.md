@@ -243,8 +243,8 @@ with no way to take it is.
 
 ## Standby (Proposed)
 
-Not built. The owner's choice, relayed by the kernel's session and not yet seen in his own
-words: standby is the program's, with the system running, and no suspend to RAM or to disk.
+Not built. The owner's choice, in his words as the kernel's session quoted them: "It doesn't
+suspend to disk or ram, it's still running, just nothing is on except the standby led".
 The deck program's half is [controls.md](../../deck/spec/controls.md), "Standby and wake
 (Proposed)".
 
