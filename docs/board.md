@@ -35,7 +35,7 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | Lifting the hand off a playing deck returned to the tempo, stopped again for 65 to 75 ms, then returned | fixed in `engine/platter.zig`: only a platter above a hand's speed is caught by its braking. Shown on the unit's three real let-gos by replay; not yet at the unit | remediation |
 | Under a resting touch the first 24 counts of a slow move are silent, then caught up at 3% (`hold_band`) | open; with no band the worst lag is 7 counts but a resting hand is heard. Tune against a trace | — |
 | The thresholds are first guesses: `look_back_ms`, `release_ms`, `rest_after_ms`, `hand_speed_ppm`, `grab_*`, `correction_*`, `hold_band`, `counts_a_turn` | open; set from a trace | — |
-| The replay (`tools/jog-replay/`) reads the sitting's log only | make it a build step that also reads `/run/deck-N.trace` | — |
+| The unit's jog is recorded continuously and summarized (`tools/jog-replay/capture.py`, `trace_summary.py`); the replay still reads the sitting's log only | make the replay read a recorded trace | — |
 | CDJ mode | not built | — |
 | CUE | not built; ignored | — |
 | After the jog's link stops answering and returns, the count restarts from the raw 16-bit value while a hold keeps its old anchor: the track's place can jump | open (`jog/tracker.zig` `feed`, `engine/platter.zig`) | — |

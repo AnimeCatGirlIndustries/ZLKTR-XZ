@@ -68,18 +68,28 @@ how the unit got there; the kernel's session keeps the list.
 
 ### The jog's trace
 
-The deck program records every jog reply and every block:
+The deck program keeps each deck's last jog replies and blocks, about four seconds of a
+turning jog, and writes them to `/run/deck-1.trace` and `/run/deck-2.trace` when
+`/run/deck-trace.ask` appears (the text is described in `src/deck/app/trace.zig`).
 
 ```sh
-xs unit ssh -- touch /run/deck-trace.ask      # then wait for the file to vanish
-xs unit ssh -- cat /run/deck-1.trace > deck-1.trace
-xs unit ssh -- cat /run/deck-2.trace > deck-2.trace
+uv run --no-project python tools/jog-replay/capture.py 300 .tmp/jog-capture/NAME     # record both decks for 300 s, joined into one record each
+uv run --no-project python tools/jog-replay/trace_summary.py .tmp/jog-capture/NAME/deck-1.trace --episodes
 ```
 
-A trace, or the 2026-11-23 sitting's log of real replies
-(`../xz-vault/sittings/20261123-first-trip-zlktr/links-chart-20261123-2120.log`), is replayed
-through the program's own tracker, platter and deck code on this machine. That replay is how
-a claim about the jog is checked; the emulator's far cases are not.
+The summary says what the deck did with each movement of the platter: its states in order,
+how far the deck strayed from the platter, the blocks made silent while it moved, a catch
+straight after a let-go, where it ended. A recording worth keeping goes to
+`../xz-vault/sittings/`.
+
+`tools/jog-replay/run.sh` replays real replies through the program's own tracker, platter
+and deck code on this machine, so a change can be tried against the same hand. It reads the
+2026-11-23 sitting's log
+(`../xz-vault/sittings/20261123-first-trip-zlktr/links-chart-20261123-2120.log`); reading a
+recorded trace is on the board.
+
+A claim about the jog is checked against a recording or a replay. The emulator's far cases
+are not evidence about the wheel.
 
 ### The desktop
 
