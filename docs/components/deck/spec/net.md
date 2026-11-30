@@ -70,7 +70,7 @@ receive, and one timer.
 
 | When | What happens |
 |---|---|
-| The program starts | `lifecycle.run` reads `net.identity_record` and makes the uid. With no uid (the record unreadable, `missing <why>`, or not `mac` and `serial` lines) the thread is not started and nothing is served, announced or connected to: `the unit has no uid (...): the deck serves nothing` |
+| The program starts | `lifecycle.run` reads `net.identity_record` and makes the uid. With no uid (the record unreadable, `missing <why>`, or with no `mac` line; its `serial` line is not read: the uid is from the address alone) the thread is not started and nothing is served, announced or connected to: `the unit has no uid (...): the deck serves nothing` |
 | The thread starts | after the disk thread, before the decks. It binds `net.port`, opens the mDNS socket, publishes an idle `Pairing`, and only then says it is in place: `serving 9P on port 564`. The program waits 5 s for that |
 | The start fails | a port or a socket that cannot be had ends the thread; nothing is published, so the screen says PAIR NOT SERVING and the controls ask nothing. The program plays on |
 | The program stops | after the draw thread, before the disk thread: one goodbye is sent, every socket is shut down, and what is in flight is waited for |
@@ -249,7 +249,7 @@ tests, and the deck imports it in the same change.
 
 | Kind | File | Checks |
 |---|---|---|
-| Pure | `src/deck/net/identity.zig` | a record's address and serial give core's uid; a record that says what is missing, or is not the form, gives none |
+| Pure | `src/deck/net/identity.zig` | a record's address gives core's uid, whatever its serial; a record that says what is missing, or has no address, gives none |
 | Pure | `src/deck/net/pairing.zig` | a code's digits, minute and tries; `expired`, `refused`, `cancelled`; a key kept by uid, replaced by the same client, a full table giving one up |
 | Pure | `src/deck/net/tree.zig` | over core's machine with a client of core's codec: pairing by the code and attaching; `device` as core's record; the root's listing; a name not held, a write and an unpaired attach refused |
 | Pure | `src/deck/net/discovery.zig` | the announcements and questions at a join; a question answered; a peer kept until its records run out; the deck's own announcement ignored; a goodbye; the peers let go at a rejoin; foreign classes and authority records ignored, additional records used; an oversized or malformed TXT |
@@ -276,6 +276,7 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | One peer | The first desktop in the list with a key; nothing chooses among several, and no endpoint is entered by hand |
 | No deck to deck | A deck is kept as a peer of kind `deck` and never connected to: nothing pairs outward |
 | The tree is `device` alone | `state`, `events`, `ctl` and `lib/` of core's tree are not served |
+| A unit with an address and no serial has no uid | The supervisor's record says `missing no-serial` for it, though the uid needs the address alone: the record's to change |
 | The emulator's machine has no identity | Its record says `missing`, so the program serves nothing there; the tests start the thread with a uid of their own |
 | `device` is two things | The deck serves core's `Device` record, as core's tree has it; the desktop serves lines of text under the same name. A reader of the record cannot read the desktop's |
 | No test runs both threads | The network thread and the disk thread are never started together, and nothing meets the real desktop server; one machine case calls `Net.discover` on a thread that is not started |
