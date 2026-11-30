@@ -46,10 +46,15 @@ the GPU executes 2D only, audio has no clock master, and timing means nothing. S
 
 ### A new image
 
-Only the utility image goes on the unit. A release image mounts its root from the NAND's
-`ubi` partition: booted on a unit whose partition has not been laid out, it attaches over the
-stock software's data and writes to it. The layout writes the NAND and is made on the
-owner's word alone.
+**An image whose kernel command line holds `ubi.mtd=` attaches the NAND's `ubi` partition
+at boot. On a unit whose partition has not been laid out that attach runs over the stock
+software's data and writes to it.** So before a unit is laid out, only an image that never
+attaches goes on it: check the line (`boot.txt` in the package, or the kernel's variant)
+before `xs select` or `xs load`, every time. With kernel `510055db` (`kernel.lock` now) the
+utility image never attaches and the release image does. The kernel's next key makes the
+utility image attach too: from then no image of ours is safe on a unit not laid out, and the
+unit keeps the last image that never attaches until it is. The layout writes the NAND and
+is made on the owner's word alone, after the unit's flash is kept whole in the vault.
 
 1. `zig build root-publish` puts the root image in the root store under its SHA-256. SSH
    keys come from `.env/authorized_keys` in the main checkout (never tracked or printed).
