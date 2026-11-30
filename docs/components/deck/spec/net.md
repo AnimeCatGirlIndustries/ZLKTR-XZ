@@ -223,6 +223,28 @@ draw and controls threads read them.
 | Every 9P message after the attach | none. It crosses in the clear and unauthenticated: anyone on the path can read it, change it, or take the connection over |
 | mDNS | none. An announcement is believed for the address and port it gives; it cannot stand in for a paired peer, since the resume fails without the key |
 
+## What of this belongs in zlktr-core
+
+The desktop speaks the same protocol from the other side, so what here has no machine in
+it is core's, beside `ninep`, `mdns` and `listing`, and both programs import it. What
+touches a socket, a ring, a thread or the unit's files stays.
+
+| File | To core | Why |
+|---|---|---|
+| `net/discovery.zig` | all of it: `Discovery` and `Peer` | It is given the time, the address and each datagram, and gives datagrams back: nothing in it is the deck's but four values, which become its parameters: the kind announced (`deck`), the host label's prefix (`deck-`), the name (`net.name`) and the browse period (`net.browse_every_s`). The desktop builds the same four records by hand (its `Advertisement.zig`: the same labels, the same times to live, the same TXT keys) and never browses, which is why a desktop is given a deck's address by hand. `Peer.key` is not discovery's: the network thread fills it where it publishes, and it stays the program's |
+| `net/pairing.zig` | `Pairs`, and `Pairing` without the paired name | A code shown, its minute and tries, the keys kept by uid, what core's server machine is given for a client: no socket and no clock of its own. The desktop keeps the same table twice (its server and its fake deck), each a copy with its own rule for a full table. The capacity (`net.keys`) becomes a parameter. `paired_name` is filled from discovery by the thread and stays here |
+| `net/tree.zig` | the root and `device` as a piece of a host: their qids, stats, the root's listing, `device` read as core's `Device` record | It is the first part of the tree every device serves (core's tree), and its only inputs are the record's fields. The deck serves `device` as core's `Device` record, which is what core's tree says it is; the desktop serves lines of text under the same name, written by hand. A shared piece leaves one form. The time, the random bytes and the count of free connections stay the thread's to set |
+| `files/Files.zig`, the peer half (`submitPeer`, `peerDone`, `lateOnPeer`, `flushesOverdue`, `peerEnded`, `refusal`) | with the op vocabulary, as a session seen as a volume | An op becomes a client's request and a result an op's `Done`; a refusal becomes a fault; a list goes on from where the last ended; a flush has a deadline. None of it waits or sends. It cannot move before `files/op.zig` does, which is the disk and library line's to move; `attachPeer`, `pump` and `linkCompleted` are the ring and stay |
+| `threads/Disk.zig`, the reach (`reach`, `connected`, `told`, and the peer's nine fields) | later, once it is one value here | Which peer is tried, the connect's and the opening's deadline, the uid check, the wait before another try: a state machine given times and events. Today it is fields of the thread, so it is made a value here first; the desktop, which connects once and never again, wants it then |
+| `net/identity.zig` | no | It reads the supervisor's record, a form of this unit's; the rule for a controller's uid is core's already (`ids.controllerUid`) |
+| `net/multicast.zig` | no | Linux's sockets, interface list and carrier count; the desktop has its own for its systems |
+| `net/request.zig`, `net/connection.zig` | no | What the controls ask of the thread, and what the disk thread publishes of its connection: this program's wiring between its threads |
+| `threads/Net.zig`, `files/dir.zig` | no | A thread and its ring; the kernel's directory records |
+
+Order: discovery first (it gives the desktop what it lacks, finding a deck), then `Pairs`,
+then the tree's first piece with core's own step for the tree's files. Each moves with its
+tests, and the deck imports it in the same change.
+
 ## Tests
 
 | Kind | File | Checks |
@@ -255,6 +277,7 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | No deck to deck | A deck is kept as a peer of kind `deck` and never connected to: nothing pairs outward |
 | The tree is `device` alone | `state`, `events`, `ctl` and `lib/` of core's tree are not served |
 | The emulator's machine has no identity | Its record says `missing`, so the program serves nothing there; the tests start the thread with a uid of their own |
+| `device` is two things | The deck serves core's `Device` record, as core's tree has it; the desktop serves lines of text under the same name. A reader of the record cannot read the desktop's |
 | No test runs both threads | The network thread and the disk thread are never started together, and nothing meets the real desktop server; one machine case calls `Net.discover` on a thread that is not started |
 | `Net.Shared.discovery` has no reader | It is published every turn; `Net.discover` is public only for tests |
 | The network thread is not watched | One that ends by itself is logged and not started again; the last `Pairing` stays published, so PAIR still looks live and its requests go nowhere |

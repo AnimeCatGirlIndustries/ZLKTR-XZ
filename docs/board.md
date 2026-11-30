@@ -78,7 +78,7 @@ check, the write batch's shape. The schema in code waits on the container questi
 |---|---|---|---|---|
 | Resampler | `src/deck/sinc/`, `src/deck/dsp/` | yes, the first move | the same sound when it previews or renders | asked |
 | File formats, conversion, waveforms | `src/deck/codec/`, `disk/convert.zig`, `src/deck/waveform/`, `vendor/minimp3/` | yes | it prepares a library: the same decode, the same overview and detail | asked |
-| 9P, pairing, discovery, listing | core already (`ninep`, `mdns`, `listing`) | the deck's `net/tree.zig`, `net/discovery.zig`, `net/pairing.zig` to be read for what is not machine | one protocol, one implementation | asked |
+| 9P, pairing, discovery, listing | core already (`ninep`, `mdns`, `listing`); here `net/discovery.zig`, `net/pairing.zig`, `net/tree.zig`, the peer half of `files/Files.zig`, the reach in `threads/Disk.zig` | read, file by file ([net.md](components/deck/spec/net.md), "What of this belongs in zlktr-core"). In order: **`net/discovery.zig` whole** (its only deck values are the kind, the host prefix, the name and the browse period); **`Pairs`** of `net/pairing.zig` (the keys' capacity a parameter); **the root and `device`** of `net/tree.zig` as a piece of a host; the peer half of `Files` with the op vocabulary, when the disk line moves that; the reach once it is one value. Staying: `identity.zig`, `multicast.zig`, `request.zig`, `connection.zig`, `threads/Net.zig`, `files/dir.zig` | the desktop builds discovery's four records by hand and never browses, keeps the keys' table twice, and serves `device` as text where the deck serves core's record | read; none moved |
 | Files and the library | `src/deck/files/` (the ops), `disk/browser.zig`, `disk/preferences.zig`; the library's schema is core's spec with no code | first: the database (schema, open, migrate, writer, reader); then the op vocabulary and the navigator's paging | both ends read and write the same library | asked |
 | A deck's model | `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`, `engine/block.zig`, `engine/command.zig` | to be decided per file: pure, but written to this jog and this arena | another controller, and a deck on the desktop | asked |
 | Cues, loops, points | core holds `model.points` and `model.grid`; the deck has no cue or loop yet | built in core from the start | the desktop edits what the deck plays | not built |
@@ -162,17 +162,18 @@ check, the write batch's shape. The schema in code waits on the container questi
 
 | Item | State | Who |
 |---|---|---|
-| The desktop pairs by the deck's code; the deck finds it, resumes, browses and loads a file | shown on the unit once | |
+| The desktop pairs by the deck's code; the deck finds it, resumes, browses and loads a file | shown on the unit once, before the 9P change; not since | 9p and network code audit |
 | A peer that accepts and says nothing leaves the deck connecting for good; a late flush can end the next session | fixed: the connect and the opening share `config.net.open_within_ms` (`threads/Disk.zig`), and a session's end clears its flushes (`files/Files.zig`, with a system test). No test gives a peer that says nothing, so the deadline itself is not run | 9p and network code audit |
 | The 9P rework (`net-async`): the deck's and the desktop's connections on zlktr-core's link; one `list` op for a drive and a peer; a load let go gives its op up at once | on all three mains (core `c934a13`, the desktop `1c79b15`, here). Never run deck against desktop: **open until the unit has run against the desktop's `zlktr serve`**; the emulator cannot show it (it forwards only SSH inward) | 9p and network code audit |
-| Everything after attach is in the clear. The seal's record layer | not built; not blocked | — |
-| Server slots are taken before authentication with no deadline; mDNS sources are not checked | open (`threads/Net.zig`, `net/discovery.zig`) | — |
-| Keys are kept in memory only: any restart of either end means pairing again | by design so far | — |
-| Several peers, deck to deck, the tree beyond `device` | not built | — |
-| No test runs the net and disk threads together, or meets the real desktop server | open | — |
+| Everything after attach is in the clear. The seal's record layer | not built; not blocked | 9p and network code audit |
+| Server slots are taken before authentication with no deadline; mDNS sources are not checked | open (`threads/Net.zig`, `net/discovery.zig`) | 9p and network code audit |
+| Keys are kept in memory only: any restart of either end means pairing again | by design so far | 9p and network code audit |
+| Several peers, deck to deck, the tree beyond `device` | not built | 9p and network code audit |
+| No test runs the net and disk threads together, or meets the real desktop server | open | 9p and network code audit |
 | The core library is not pinned: a build takes whatever is checked out beside it, and a binary cannot name its core | open (`zbuild/core.zig`) | — |
-| The network thread ending by itself is not noticed by the beat and never restarted; PAIR still looks live | open (`app/lifecycle.zig`) | — |
-| The program panics if an interface's carrier file cannot be read | open (`net/multicast.zig`) | — |
+| The network thread ending by itself is not noticed by the beat and never restarted; PAIR still looks live | open (`app/lifecycle.zig`) | 9p and network code audit |
+| The program panics if an interface's carrier file cannot be read | open (`net/multicast.zig`) | 9p and network code audit |
+| `device` is core's record on the deck and lines of text on the desktop, which is not what core's tree says | open: the desktop's to change (`Serve.zig`, its fake deck); the deck's is right (`net/tree.zig`) | 9p and network code audit |
 
 ## Supervisor
 
