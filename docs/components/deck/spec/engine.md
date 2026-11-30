@@ -169,7 +169,7 @@ and 8 BEAT, as printed on the unit).
 | RELOOP/EXIT, looping | the deck leaves the loop and plays on past its end; the loop stays set |
 | RELOOP/EXIT, a loop set and not looping | the deck goes to the loop's start and loops (a cut) |
 | 4 BEAT, 8 BEAT | a loop from the frame heard, four or eight beats long by the track's beat grid, looping at once. Refused with no grid |
-| IN or OUT held, the jog turned | that end of the loop moves with the turn; the other end stays, and the start stays before the end. The rate is the jog line's to propose |
+| IN or OUT held, the jog turned | that end of the loop moves with the turn, at the platter's own rate; the other end stays, and the start stays at least one frame before the end, the shortest loop the engine walks. The loop goes on playing round while it is moved ([deck.md](deck.md#proposed-cues-and-loops)) |
 
 - At the seam, at exactly its own speed, the frame after the loop's last is its first: a cut on
   the frame, with nothing between. At any other speed the kernel reads the track's own frames
@@ -199,7 +199,7 @@ and 8 BEAT, as printed on the unit).
 
 | Line | Needs |
 |---|---|
-| Jog | `deck.zig`'s `next`, `render`, `Cut`, `Counts` and `Report` are its files: the cue and loop cases are built in agreement with it. What CUE does in Held, Spin and Scrub, and the rate of IN and OUT ADJUST, are its to propose |
+| Jog | builds the deck's half: `next`, `render`, `Cut`, `Counts` and `Report`, with their cases ([deck.md](deck.md#proposed-cues-and-loops), which also says what CUE does under a hand, a spin and a scrub, and the rate of IN and OUT ADJUST). This line builds the block's half: `Made.seams` |
 | Controls | the loop keys charted, and their events and held levels as its section says. CUE needs nothing from it |
 | Links | the lights of CUE, IN, OUT and RELOOP from the report; the jog display's cue and loop fields (`links/jog_display.zig`, written today only by tests) from the report |
 | Screen | the cue point, a set start, the loop and whether it is looping, on the track's waveform |
@@ -211,7 +211,7 @@ and 8 BEAT, as printed on the unit).
 | Code | |
 |---|---|
 | The held loop: `sinc.position.Loop`, the walk round a seam, the second span, `block.make`'s `loop` | gets its caller in `render` while a deck loops. Its first press is a loop key, which a sitting must chart first; until then the row stays open with this line's name |
-| Mutes, a stem's level, a set of more than one stem | go: no caller is planned, and no stem set can be loaded. The block takes one stem, its `arena.Loaded`, and the sum before the one filter stays, so a set of stems comes back as a loop over them when one can be loaded |
+| Mutes, a stem's level, a set of more than one stem | proposed to go, and waiting on the owner (the board's "Waiting on the owner"): it reverses his direction that the deck scale out to stems. Nothing of it is deleted until he answers. If it goes, the block takes one stem, its `arena.Loaded`, and the sum before the one filter stays, so a set of stems comes back as a loop over them |
 | `src/measure/block.zig` timing the loop path | is changed to time the program's path: one stem, no loop, the block going back to the track's start before it would run off its end (a cut, as a cue makes). Its eight-stem rows go with the stems; a loop's rows come back with loops |
 
 ## Open
