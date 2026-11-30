@@ -15,7 +15,7 @@
 //! A frame carries two records. The first is one record of the stock program's kinds, a
 //! status or one fragment of something longer; the second is the same in every frame
 //! seen. The frame counter and the check are stamped here, as `idle_frames` stamps them,
-//! until the locked kernel stamps both (NOT-MOVED.md, "What a link is sent").
+//! until the locked kernel stamps both (spec/links.md, "The driver, as the program meets it").
 const std = @import("std");
 const board = @import("board");
 
@@ -266,8 +266,8 @@ const header_1 = 0x00;
 /// copied: `22` (one day's captures sent `21`).
 const header_5 = 0x22;
 /// copied: byte 6, once the stock start has set up: `0c` with no track, as the cold start
-/// of 2026-11-24 and the right jog all through the load capture hold it (NOT-MOVED.md,
-/// "What a stock cold start sends"); `0e` with a track loaded, where the stock program
+/// and the right jog all through the load capture hold it (spec/links.md, "What a stock
+/// cold start sends"); `0e` with a track loaded, where the stock program
 /// toggles bit 0 every half second and clears bit 2 for a moment during the load. Neither
 /// is reproduced until it is understood.
 fn header6(held: bool) u8 {

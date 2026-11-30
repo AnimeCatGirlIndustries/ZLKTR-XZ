@@ -5,7 +5,7 @@
 //! a jog's node is read by its deck and written, write-only, by the thread that draws its
 //! display (docs/components/deck/spec/controls.md, "The node's two opens"). What the driver
 //! sends a link, and why a reader needs to write nothing to be answered, is in
-//! NOT-MOVED.md, "What a link is sent".
+//! docs/components/deck/spec/links.md, "The driver, as the program meets it".
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");

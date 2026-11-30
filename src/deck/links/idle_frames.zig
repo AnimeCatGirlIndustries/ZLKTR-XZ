@@ -1,6 +1,6 @@
 //! The frame the program writes to a link at each open: the link's idle frame. The driver
 //! sends the frame last written on every transfer, so one write stands on the wire until
-//! the next (NOT-MOVED.md, "What a link is sent"). Until a frame is written the driver
+//! the next (docs/components/deck/spec/links.md, "The driver"). Until a frame is written the driver
 //! sends zeros, which carry no check a microcontroller accepts.
 //!
 //! The two frames are bus traffic, recorded on the unit under the stock software: what
@@ -16,7 +16,7 @@
 //!                  of each link, made by its bus-trace analysis. In the mixer's only the
 //!                  counter and the check move from one frame to the next. A third traced
 //!                  cold start (2026-11-24) sends the panel's from its first frame and the
-//!                  mixer's from its first but for one byte (NOT-MOVED.md, "What a stock
+//!                  mixer's from its first but for one byte (spec/links.md, "What a stock
 //!                  cold start sends").
 //!
 //! Every byte not named below is copied as observed and not understood: Colin allowed
@@ -26,12 +26,12 @@
 //! and close the machine's outputs are the driver's (Link.zig, `outputs`). Nor have the
 //! jogs: a jog's frames are its display's, made by `jog_display` and written by the thread
 //! that owns its link from what its deck holds. With nothing loaded the first is the stock
-//! cold start's frame at rest but for the record's number and a display value (NOT-MOVED.md,
+//! cold start's frame at rest but for the record's number and a display value (spec/links.md,
 //! "What a stock cold start sends"), where the frames from the middle of a stock session
 //! that stood here were not.
 //!
 //! The counter and the check are stamped here as xzii's program stamped them. Both are to
-//! be the driver's (NOT-MOVED.md); this file loses them in the change that takes that
+//! be the driver's (spec/links.md, Open); this file loses them in the change that takes that
 //! kernel.
 const std = @import("std");
 const board = @import("board");

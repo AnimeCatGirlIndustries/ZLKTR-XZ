@@ -29,7 +29,7 @@ out of the deck program (below, "What moves to core").
 | Jog | Deck thread architecture and performance | `jog/`, `engine/platter.zig`, `engine/deck.zig`, `threads/deck.zig`; [controls.md](components/deck/spec/controls.md), [deck.md](components/deck/spec/deck.md), [deck-thread.md](components/deck/spec/deck-thread.md) | a recording of the wheel under a hand, then the thresholds and the hold band from it; the replay reading a recorded trace |
 | Cues and loops, the engine | Sinc engine build and design | `sinc/`, `dsp/`, `engine/block.zig`; [engine.md](components/deck/spec/engine.md), [sinc.md](components/deck/spec/sinc.md) | the owner's read of engine.md's "Proposed: cues and loops", then CUE built (it needs no charting); the resampler's code on a branch of core, then its adoption here; core's plan for a beat loop and the points' edits |
 | Controls and power | Prototype refactoring and architecture plan | `control/`, `threads/Controls.zig`, the supervisor's stop; [controls.md](components/deck/spec/controls.md), [supervisor](components/supervisor/spec/README.md) | the owner's choices on standby; the standby key's bytes and the loop keys' at a charting run; the Controls rows |
-| Links: LEDs, mixer, jog display | Jog wheel interface development | `links/`, `control/jog_view.zig`; [jog-display.md](components/deck/spec/jog-display.md); a links spec, which does not exist | the links spec; what is known of the panel's and mixer's written frames (`../xzii/docs/boards/xdj-xz/panel-protocol.md`, "Transmit commands"; `refs/heads/review/firmware-inventory-20261124`, `notes/controller-protocol-fields.md`); LED addressing is not charted and needs a sitting |
+| Links: LEDs, mixer, jog display | Jog wheel interface development | `links/`, `control/jog_view.zig`; [links.md](components/deck/spec/links.md), [jog-display.md](components/deck/spec/jog-display.md) | the owner reads links.md's "Proposed: the lights and the mixer's settings"; the sitting it lists; the mixer's settings to core's `settings.zig`; jog-display.md's Open |
 | Screen | UI port development plan | `src/draw/`, `scene/`, `display/`, `threads/Draw.zig`; [screen.md](components/deck/spec/screen.md) | a loading or refused track on screen; the Screen rows; what cues, loops and the mixer settings show |
 | Disk and library | Filesystem and cache abstraction layer | `files/`, `disk/`, `arena/`, `codec/`, `waveform/`; [files.md](components/deck/spec/files.md), [arena.md](components/deck/spec/arena.md), [library.md](components/deck/spec/library.md) | the owner's answers on LOAD, eject and the container; core's plan for `src/audio/` (the formats' reading side first, then the files' vocabulary) |
 | Network | 9p and network code audit | `net/`, `threads/Net.zig`, the peer side of `files/`; [net.md](components/deck/spec/net.md) | the unit against the desktop's new server; the Network rows; what of the deck's 9P and discovery is still here and belongs in core |
@@ -83,7 +83,7 @@ check, the write batch's shape. The schema in code waits on the container questi
 | A deck's model | `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`, `engine/block.zig`, `engine/command.zig` | decided per file ([deck.md](components/deck/spec/deck.md), "Open"): the tracker, the platter's state machine, the deck's step, state and commands to core, after the tracker takes a neutral sample, the thresholds become one parameter and `render` splits into the step and the making; `jog/reply.zig`, `engine/report.zig`, `threads/deck.zig` and the making of the block stay; `engine/block.zig` is the engine line's | another controller, and a deck on the desktop: the model developed and replayed there, the emulator and the unit the last check | decided; the refactors here first, the move after the recording's round |
 | Cues, loops, points | core holds `model.points` and `model.grid`; the deck has no cue or loop yet | in core: a beat loop's end from the grid, and the stored points' edits (set a cue, set a loop, clear one); the live behaviour stays the deck's ([engine.md](components/deck/spec/engine.md#proposed-cues-and-loops)) | the desktop edits what the deck plays | split agreed with core's session; its plan branch next |
 | Controls: what a control means | `control/step.zig`, `settings.zig`, `surface.zig`, `tempo.zig` | read per file ([controls.md](components/deck/spec/controls.md), Open): the knob's catch-up control and the vinyl times, `Hold`, the slider's line given a calibration, and the deck's controls' rules once the step takes a controller's vocabulary in place of the XDJ-XZ's `Control`; the touch routing and the thread stay | another controller | specified |
-| LED patterns, mixer settings | not built | the patterns and the settings' meaning in core; the bytes on the wire stay in `links/` | another controller; the desktop sets them | not built |
+| LED patterns, mixer settings | not built | the patterns and the settings' meaning in core; the bytes on the wire stay in `links/` | another controller; the desktop sets them | proposed, with where the line falls ([links.md](components/deck/spec/links.md), "Where the line falls with zlktr-core"); not yet asked of core |
 | Drawing | `src/draw/`, `scene/` | `src/draw/` yes, as it is (it imports only core); `scene/` once a screen model replaces the program's types; `display/` no, it is the unit's | the owner wants the screen developed on the desktop and checked on the emulator: the desktop builds the same list and draws it with its own display (screen.md, "Portability") | proposed |
 
 ## Waiting on the owner
@@ -132,6 +132,15 @@ check, the write batch's shape. The schema in code waits on the container questi
 | Touches are sent raw; a held finger spreads over tens of pixels and rows are 40 px | open | Prototype refactoring and architecture plan |
 | BEAT and the beat fractions | drawn, no effect: no beat grid | Prototype refactoring and architecture plan |
 | No machine test presses SHIFT, JOG MODE or TEMPO RESET, or follows a knob value to a deck | open | Prototype refactoring and architecture plan |
+
+## Links, lights and the mixer
+
+| Item | State | Who |
+|---|---|---|
+| Map the lights, with patterns like play/pause and cue (the owner's request) | proposed ([links.md](components/deck/spec/links.md), "Proposed: the lights and the mixer's settings"): the routes, PLAY and CUE in a jog's byte 6 and their patterns as candidates; the power controller's light blocks, the mixer section's lights and the USB access lights not charted; a sitting needed, its steps listed | Jog wheel interface development |
+| Adjust the mixer's settings (the owner's request) | proposed (links.md, "The mixer's settings"): seven validated, the rest read from the stock software; the program writes the recorded frame and sets none | Jog wheel interface development |
+| Lights on the power controller need the program to write its frame, which the outputs call replaces | open; the kernel's session not yet asked | Jog wheel interface development |
+| The panel's reply is not charted | open | — |
 
 ## Screen
 
@@ -225,7 +234,6 @@ Each is deleted with the tests that exist only for it, or given its caller.
 | `List.line`, `Op.wave_down`, the unused `Limits` fields (`src/draw/`) | — |
 | The args file `/run/deck.args`; unreachable back-off branches; `Thread.start`'s `setup` parameter | — |
 | `os.sched.lockRange`; `board.usb.hubPort`, `hub`, `high_speed`; `board.links.Pacing` | — |
-| `src/deck/links/NOT-MOVED.md`: what is live goes to a links spec, which does not exist; the file goes | — |
 | Source comments: about 200 lines carry a date, a name or a decision id, and about 60 point at documents that are gone | — |
 
 ## Process and build

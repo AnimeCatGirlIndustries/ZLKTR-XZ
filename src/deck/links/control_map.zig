@@ -17,7 +17,7 @@ const record = @import("record.zig");
 const links = board.links;
 
 /// A control something acts on. A row of the map that no control is bound to yet has no
-/// case here (NOT-MOVED.md says what brings each).
+/// case here: a row gets its control in the change that binds it (spec/links.md).
 pub const Control = union(enum) {
     /// A deck's TEMPO slider: 14 bits used, larger towards the top.
     tempo: board.Deck,
@@ -84,7 +84,7 @@ pub const map = [_]Row{
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x80 }, .reads = .charted },
     // Browse rotation: candidate, with sign confirmed in the marked 2026-11-23 capture:
     // five clockwise clicks increase the counter by five, anticlockwise returns it.
-    // docs/components/deck/notes/browser-controls.md records the evidence.
+    // spec/links.md, "The mixer", gives its standing.
     .{ .link = .mixer, .offset = 20, .field = .word, .reads = .{ .control = .browse } },
     // CH1 volume fader off its bottom stop, 0 at the bottom and 1 above it: validated
     .{ .link = .mixer, .offset = 24, .field = .byte, .reads = .charted },
@@ -99,7 +99,7 @@ pub const map = [_]Row{
     // Bit 7 of this byte also changes transiently; only bit 0 follows the held key.
     .{ .link = .mixer, .offset = 19, .field = .{ .bits = 0x01 }, .reads = .{ .control = .browse_push } },
     // MENU and BROWSE: candidates, three isolated presses each on 2026-11-25.
-    // The complete five-link capture and its scope are in browser-controls.md.
+    // spec/links.md, "The mixer", gives their standing.
     .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x08 }, .reads = .{ .control = .menu } },
     .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x01 }, .reads = .{ .control = .browse_open } },
     // The jogs' links have no row: a jog's reply is read by its deck, through the jog's own
