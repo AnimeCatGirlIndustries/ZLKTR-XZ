@@ -61,7 +61,8 @@ Two tracks run side by side.
 the library's database: the SQLite module, the schema in code, open and migrate, writer and
 reader. A module of its own in core, built by core's session (its requirements are core's
 `docs/spec/schema.md`). Begun: the SQLite build, a library's create and open, the version
-check, the write batch's shape. The schema in code waits on the container question below.
+check, the write batch's shape, the schema in code with the assets table as core's
+`container.md` has it. The container's code, the statements and the batch are next.
 
 **Moved from the deck**, in core's order:
 
