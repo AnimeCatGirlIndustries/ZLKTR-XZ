@@ -410,10 +410,80 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 
 Which areas a change runs on the emulator is `AGENTS.md`'s table, by path.
 
+## Proposed: refining the jog from a recording
+
+Not built. Every threshold of the tracker and the platter's state machine is a first guess
+(below, "Open"), and the only real replies are two slow quarter turns and three touches. This
+is how they are to be set: from one recording of the wheel under a hand, replayed through
+the program's own code, each change tried against the same hand before it reaches the unit.
+
+### The recording
+
+`tools/jog-replay/capture.py` records both decks' traces for the whole sitting, joined into
+one record a deck ([unit.md](../../../unit.md), "The jog's trace"); `trace_summary.py`
+summarizes each episode. One sitting of about ten minutes, the trace on throughout, the
+parts in this order, each begun from rest and each said aloud with its start time so the
+trace can be cut by it. A deck is stopped unless the part says playing.
+
+| Part | At the unit | What the trace shows | Sets |
+|---|---|---|---|
+| A. Turns | ten whole turns forwards from a mark on the platter and ten back, by hand, slowly | the counts between the marks | `counts_a_turn` (6,480 if each turn reads it) |
+| B. A resting hand | the hand still on the top for a minute, light, then a minute firm | the count's wander under it: how far from where it came to rest, and how often it moves | `hold_band`, `rest_after_ms` |
+| C. Slow moves | from rest, the record eased forwards a few counts at a time, at three speeds from about 0.01 to 0.1 of the record's, as onto a beat's front edge | the time between counts at a hand's slowest; what the band costs such a move | the band's upper bound; `rest_after_ms` |
+| D. Scratches | the hand on throughout: small back-and-forth strokes, then faster, then chirps, for a minute | the touch's flicker (how long it reads off while the hand stays); the replies' cadence at speed; turn-rounds | `release_ms`, `look_back_ms`, a check of `cadence_most_ms` |
+| E. Spins | on a stopped deck and then a playing one: a light, a medium and a hard spin, each let coast to rest | the platter's own deceleration over a coast; the last counts, ever further apart; the touch's latency at a let-go | the jog's friction, which `grab_drop_ppm` and `grab_window_ms` are to tell apart from a hand; a check of the still speed |
+| F. Catches | on a playing deck, a coasting spin caught by a hand on the top, then by one on the rim | how fast a hand takes the speed off; how long the platter moves before the touch reads on (15 to 135 ms was seen) | `grab_drop_ppm`, `grab_window_ms`, `hand_speed_ppm` |
+| G. Nudges | on a playing deck, the rim pushed and held back, slow and quick, never touching the top | the speeds of a rim's nudge against F's untouched catches | `hand_speed_ppm` |
+| H. Stops | a stroke at speed stopped dead under the hand, ten times | whether a reply with no period comes at the stop, and when; the cadence just before it | a check of the stop's rule (deck.md, "The platter held") and of `look_back_ms` |
+
+Each threshold is set from its part as a statistic with its margin, written beside its
+value in `config.zig` as its source: `release_ms` is the longest flicker of D and a margin;
+`look_back_ms` the time between moving replies that nearly all of D's fall within;
+`hand_speed_ppm` sits between G's fastest nudge and F's slowest untouched catch; the grab's
+drop and window between E's fastest friction and F's slowest catch. A value is then checked
+by replaying the whole recording with it: `trace_summary.py`'s strays and silent blocks for
+every episode, none worse than before.
+
+### The hold band
+
+The band is the least that keeps B's resting hand silent, and its cost is read from C:
+
+1. From B, for each minute: the farthest the count went from the point it came to rest at.
+   The band is the largest of these and a margin.
+2. From C: that band's cost on the slowest move, which is silent for the band's counts and
+   then caught up. At 0.01 of the record's speed one count is about 28 ms.
+3. If the band from B costs C's slowest move more than a hand would accept, the band alone
+   cannot do it, and what a rest is changes instead (a longer `rest_after_ms`, or a band that
+   follows a rest point that creeps). That is felt at the unit, so it is written here and
+   read by the owner before it is built.
+
+With no band the worst lag on the real slow turns is 7 counts, but a resting hand is heard.
+
+### The replay reading a recorded trace
+
+`tools/jog-replay/run.sh` reads the first sitting's log today ([unit.md](../../../unit.md)). To read a recording:
+
+1. The trace gains the deck's inputs that it lacks: a line when the transport, the tempo's
+   step, SHIFT or the brake, start and lift change, and that line at the head of each
+   answer, so that a replay has every input a block had. (`src/deck/app/trace.zig` and the
+   deck thread's push.)
+2. `replies.py` gives way to a reader of the trace's `r` lines, making the same data.
+3. The replay makes its blocks at the recorded `b` lines' wakes, not at a fixed cadence, and
+   compares each block with the recorded one (the platter's state, the deck's place, the
+   step), printing the first that differs.
+4. On the code that made it, the replay reproduces the recording block for block: the proof
+   that the trace holds every input. Only then is a change tried against it.
+5. With the thresholds one parameter (deck.md, "Open"), the replay sweeps a threshold over
+   the recording without rebuilding.
+
+A recording begins mid-stream, so the replay starts at an episode that begins from rest.
+
 ## Open
 
 Unbuilt, or a stand-in:
 
+- The tracker and the platter's state machine move to core, decided per file in
+  [deck.md](deck.md), "Open".
 - Why the outputs give a transient when brought up in the kernel's first seconds is not known; `control.outputs_after_ms` is a time standing in for the cause, set from what was heard on the unit (a transient at 0.7, 1.3 and 2.7 s, a mild click at 4.9 s, clean at about 10 s).
 - CUE is decoded and ignored.
 - CDJ mode does not exist.

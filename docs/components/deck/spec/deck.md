@@ -281,6 +281,21 @@ Never measured on the unit:
 - The held platter, the spin and the nudge have not been tried on the unit since they were built; the jog's data and its numbers are listed in [controls.md](controls.md), "Open".
 - First guesses: `deck.still_below` (1,024); under `deck.jog`, `nudge_ppm_a_turn_a_second`, `nudge_most_ppm`, `scrub_turn_frames`, `correction_ms`, `correction_floor_ppm`, `correction_share_ppm`.
 
+What moves to core, file by file (the board's "What moves to core", "A deck's model"). The
+aim is that the deck's model runs, and is developed and replayed, on the desktop, with the
+emulator and the unit as the last check. What ties each file to this machine, this jog or
+this arena:
+
+| File | Ties | Decided |
+|---|---|---|
+| `jog/reply.zig` | the 24 bytes of this jog's microcontroller and where each field sits (`board.links`) | stays: the bytes on the wire are this controller's, as `links/` is |
+| `jog/tracker.zig` | it is fed this jog's `Reply` and finds PLAY's and CUE's edges in it; this jog's timer (a tick of 1.92 µs, a period of two counts, `counts_a_turn` 6,480); stock's still speed and decay; a turn's frames at the arena's rate; `Step` from `sinc/` | to core, after two changes here: it takes a neutral sample (the count, the period in ticks, the direction, the touch; the keys' edges stay with `reply.zig`), and the jog's description (counts a turn, the tick, counts a period, the still speed, `cadence_most_ms`, `rest_after_ms`, `look_back_ms`) is a parameter, the deck's values given from `config.zig`. `Step` comes from core's resampler, which moves first |
+| `engine/platter.zig` | its thresholds are read from `config.deck.jog` where they are used (the hand's speed, the grab, the release, the band, the correction, the nudge); a turn's frames at the arena's rate; `Step` | to core with the tracker, its thresholds one parameter. Made a parameter first, here, because the replay below tries thresholds against one recording without rebuilding. Moved after the recording's round (controls.md, "Proposed: refining the jog from a recording"), which may change the machine's shape: a move through core's session costs a round of its own |
+| `engine/deck.zig` | `render` makes the block: it is generic over the arena type, reads the track by `arena.Loaded` and its `Position`s are this arena's frames, and it calls `block.make` with the track's stems. The rest is a turntable deck: the tempo, its lock and catch-up, the motor's ramps, the transport, the platter's gating, the step | split, then the model to core: `render` becomes the step (pure: the deck, the tracker and the time give the step and the state after) and the making (the block, the arena, the track's end). The step, `next` and the state go to core with the platter; the making stays beside `engine/block.zig` and the arena, whose move is the engine's and the disk's lines' to decide |
+| `engine/command.zig` | `load` carries `arena.Loaded`; the surface's fields are no machine's | to core with the model, the loaded track a type parameter of the deck |
+| `engine/report.zig` | the deck thread's counters and the trace's text, which the unit's tools read | stays: it is this program's telemetry |
+| `threads/deck.zig` | the thread on the audio core, the sound device, the jog's node, `os` | stays: it is the machine. Its defects are in [deck-thread.md](deck-thread.md), "Open" |
+
 Defects:
 
 - None known in `engine/deck.zig`, `command.zig` or `report.zig`. The platter's state machine's, the tracker's and the controls' are in [controls.md](controls.md), "Open": among them a `load` or a `tempo_reset` dropped at a full ring.

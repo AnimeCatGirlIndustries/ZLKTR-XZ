@@ -80,7 +80,7 @@ check, the write batch's shape. The schema in code waits on the container questi
 | File formats, conversion, waveforms | `src/deck/codec/`, `disk/convert.zig`, `src/deck/waveform/`, `vendor/minimp3/` | yes | it prepares a library: the same decode, the same overview and detail | asked |
 | 9P, pairing, discovery, listing | core already (`ninep`, `mdns`, `listing`); here `net/discovery.zig`, `net/pairing.zig`, `net/tree.zig`, the peer half of `files/Files.zig`, the reach in `threads/Disk.zig` | read, file by file ([net.md](components/deck/spec/net.md), "What of this belongs in zlktr-core"). In order: **`net/discovery.zig` whole** (its only deck values are the kind, the host prefix, the name and the browse period); **`Pairs`** of `net/pairing.zig` (the keys' capacity a parameter); **the root and `device`** of `net/tree.zig` as a piece of a host; the peer half of `Files` with the op vocabulary, when the disk line moves that; the reach once it is one value. Staying: `identity.zig`, `multicast.zig`, `request.zig`, `connection.zig`, `threads/Net.zig`, `files/dir.zig` | the desktop builds discovery's four records by hand and never browses, keeps the keys' table twice, and serves `device` as text where the deck serves core's record | read; none moved |
 | Files and the library | `src/deck/files/` (the ops), `disk/browser.zig`, `disk/preferences.zig`; the library's schema is core's spec with no code | first: the database (schema, open, migrate, writer, reader); then the op vocabulary and the navigator's paging | both ends read and write the same library | asked |
-| A deck's model | `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`, `engine/block.zig`, `engine/command.zig` | to be decided per file: pure, but written to this jog and this arena | another controller, and a deck on the desktop | asked |
+| A deck's model | `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`, `engine/block.zig`, `engine/command.zig` | decided per file ([deck.md](components/deck/spec/deck.md), "Open"): the tracker, the platter's state machine, the deck's step, state and commands to core, after the tracker takes a neutral sample, the thresholds become one parameter and `render` splits into the step and the making; `jog/reply.zig`, `engine/report.zig`, `threads/deck.zig` and the making of the block stay; `engine/block.zig` is the engine line's | another controller, and a deck on the desktop: the model developed and replayed there, the emulator and the unit the last check | decided; the refactors here first, the move after the recording's round |
 | Cues, loops, points | core holds `model.points` and `model.grid`; the deck has no cue or loop yet | built in core from the start | the desktop edits what the deck plays | not built |
 | Controls: what a control means | `control/step.zig`, `settings.zig`, `tempo.zig` | the parts with no XDJ-XZ byte in them | another controller | asked |
 | LED patterns, mixer settings | not built | the patterns and the settings' meaning in core; the bytes on the wire stay in `links/` | another controller; the desktop sets them | not built |
@@ -100,16 +100,16 @@ check, the write batch's shape. The schema in code waits on the container questi
 
 | Item | State | Who |
 |---|---|---|
-| The record follows the platter exactly and keeps its place | built; never tried on the unit since the rebuild. On the unit's real replies a slow turn tracks within 3 to 7 counts and ends on its count | — |
-| Real replies for a scratch, a fast move, a spin, a coast | none exist; needs the sitting above | — |
+| The record follows the platter exactly and keeps its place | built; never tried on the unit since the rebuild. On the unit's real replies a slow turn tracks within 3 to 7 counts and ends on its count | Deck thread architecture and performance |
+| Real replies for a scratch, a fast move, a spin, a coast | none exist; needs the sitting above | Deck thread architecture and performance |
 | Lifting the hand off a playing deck returned to the tempo, stopped again for 65 to 75 ms, then returned | fixed in `engine/platter.zig`: only a platter above a hand's speed is caught by its braking. Shown on the unit's three real let-gos by replay; not yet at the unit | remediation |
-| Under a resting touch the first 24 counts of a slow move are silent, then caught up at 3% (`hold_band`) | open; with no band the worst lag is 7 counts but a resting hand is heard. Tune against a trace | — |
-| The thresholds are first guesses: `look_back_ms`, `release_ms`, `rest_after_ms`, `hand_speed_ppm`, `grab_*`, `correction_*`, `hold_band`, `counts_a_turn` | open; set from a trace | — |
-| The unit's jog is recorded continuously and summarized (`tools/jog-replay/capture.py`, `trace_summary.py`); the replay still reads the sitting's log only | make the replay read a recorded trace | — |
+| Under a resting touch the first 24 counts of a slow move are silent, then caught up at 3% (`hold_band`) | open; with no band the worst lag is 7 counts but a resting hand is heard. Tune against a trace | Deck thread architecture and performance |
+| The thresholds are first guesses: `look_back_ms`, `release_ms`, `rest_after_ms`, `hand_speed_ppm`, `grab_*`, `correction_*`, `hold_band`, `counts_a_turn` | open; set from a trace | Deck thread architecture and performance |
+| The unit's jog is recorded continuously and summarized (`tools/jog-replay/capture.py`, `trace_summary.py`); the replay still reads the sitting's log only | make the replay read a recorded trace | Deck thread architecture and performance |
 | CDJ mode | not built | — |
 | CUE | not built; ignored | — |
-| After the jog's link stops answering and returns, the count restarts from the raw 16-bit value while a hold keeps its old anchor: the track's place can jump | open (`jog/tracker.zig` `feed`, `engine/platter.zig`) | — |
-| A load during a touched spin judges the platter's stillness at time 0; a nudge keeps the old track's place across a load | open (`engine/platter.zig` `loaded`) | — |
+| After the jog's link stops answering and returns, the count restarts from the raw 16-bit value while a hold keeps its old anchor: the track's place can jump | open (`jog/tracker.zig` `feed`, `engine/platter.zig`) | Deck thread architecture and performance |
+| A load during a touched spin judges the platter's stillness at time 0; a nudge keeps the old track's place across a load | open (`engine/platter.zig` `loaded`) | Deck thread architecture and performance |
 
 ## Controls
 
@@ -197,11 +197,11 @@ check, the write batch's shape. The schema in code waits on the container questi
 
 | Item | State | Who |
 |---|---|---|
-| The ring wait's count is discarded: a wait that returns nothing is taken for a wake | open (`threads/deck.zig`) | — |
-| A log line and an `open()` can happen in a turn when the jog's node goes; `links/Reader.zig` loops without a count on malformed records | open | — |
-| `ended` is counted every block while a hand turns a held platter forwards at the track's end; clips are counted twice on a block made again | open (`engine/deck.zig`, `threads/deck.zig`) | — |
-| Counts `held`, `missing`, `jog_lost`, `trace_dropped` are never said in the log; the report's `tempo_locked`, `slider_caught`, `platter`, `touch` have no reader: nothing shows the lock | open | — |
-| The turn's cost on the unit was read before the turn read its jog, ran the platter and pushed a trace | measure again | — |
+| The ring wait's count is discarded: a wait that returns nothing is taken for a wake | open (`threads/deck.zig`) | Deck thread architecture and performance |
+| A log line and an `open()` can happen in a turn when the jog's node goes; `links/Reader.zig` loops without a count on malformed records | open | Deck thread architecture and performance |
+| `ended` is counted every block while a hand turns a held platter forwards at the track's end; clips are counted twice on a block made again | open (`engine/deck.zig`, `threads/deck.zig`) | Deck thread architecture and performance |
+| Counts `held`, `missing`, `jog_lost`, `trace_dropped` are never said in the log; the report's `tempo_locked`, `slider_caught`, `platter`, `touch` have no reader: nothing shows the lock | open | Deck thread architecture and performance |
+| The turn's cost on the unit was read before the turn read its jog, ran the platter and pushed a trace | measure again | Deck thread architecture and performance |
 
 ## Code only tests reach
 
