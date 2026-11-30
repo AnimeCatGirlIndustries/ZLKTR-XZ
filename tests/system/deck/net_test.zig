@@ -272,14 +272,14 @@ test "a desktop pairs by the code the deck shows, reads the deck's device record
     // back, by the key alone: no code is shown now
     const again = try connect();
     defer os.sys.close(again);
-    var resuming: ninep.opening.Opening = .init(desktop_uid, msize, "", .{ .session = &session.key }, @splat(0));
+    var resuming: ninep.opening.Opening = .init(desktop_uid, msize, "", .{ .session = &session.key }, @splat(0x24));
     try testing.expectEqual(deck_uid, (try open(again, &resuming)).session.server);
 
     // a key the deck never gave
     const other = try connect();
     defer os.sys.close(other);
     const never: ninep.pairing.Key = @splat(0x99);
-    var guessing: ninep.opening.Opening = .init(desktop_uid, msize, "", .{ .session = &never }, @splat(0));
+    var guessing: ninep.opening.Opening = .init(desktop_uid, msize, "", .{ .session = &never }, @splat(0x25));
     try testing.expect((try open(other, &guessing)) == .failed);
 }
 

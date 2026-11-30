@@ -25,6 +25,9 @@ const never = std.math.maxInt(u64);
 const ours: core.ids.Uid = .from(0x5555_6666_7777_8888);
 const theirs: core.ids.Uid = .from(0x1111_2222_3333_4444);
 const key: ninep.pairing.Key = @splat(0x77);
+/// What a resume draws its part of the exchange from: bytes that are not all zero, as a
+/// working source gives. Core refuses a zero scalar (`bad_random`).
+const resume_random: ninep.pairing.Random = @splat(0x24);
 
 /// The far end's tree: the root (0) holding `a tone.wav` (1), whose every byte says its place.
 const Far = struct {
@@ -176,7 +179,7 @@ const Bench = struct {
         self.ours_fd = pair[0];
         self.io = try linux.IoUring.init(16, 0);
         self.all = .init(&self.io);
-        self.all.attachPeer(volume, &link, pair[0], ours, .{ .session = &key }, @splat(0), msize);
+        self.all.attachPeer(volume, &link, pair[0], ours, .{ .session = &key }, resume_random, msize);
     }
 
     fn end(self: *Bench) void {
@@ -389,7 +392,7 @@ test "a session that ends with a flush still awaited takes the flush with it: th
     far_end = .{ .fd = pair[1], .deaf_after = 0 };
     bench.thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
     bench.ours_fd = pair[0];
-    bench.all.attachPeer(volume, &link, pair[0], ours, .{ .session = &key }, @splat(0), msize);
+    bench.all.attachPeer(volume, &link, pair[0], ours, .{ .session = &key }, resume_random, msize);
     defer bench.end();
     try bench.all.pump();
     // past the old flush's deadline nothing is asked late of the new session: it is still opening
