@@ -254,8 +254,8 @@ scripts stay IPv4's.
 
 | Part | With IPv6 |
 |---|---|
-| The 9P listener | one socket on `::` port 564 that takes both families (`IPV6_V6ONLY` off): one accept on the ring, as now. An IPv4 client arrives as a mapped address |
-| The outgoing connection | to the peer's IPv6 address when the peer announced one and the deck has a link-local address; else to its IPv4 address. A connect that fails on one family is tried on the other before the wait of `net.reconnect_ms`. A link-local address is connected to with the interface's index as its scope |
+| The 9P listener | a second socket beside IPv4's: `[::]:564`, IPv6 only (`IPV6_V6ONLY` set, not left to the system's default), and an accept on the ring for each. One socket a family is the rule agreed with the desktop, for the listener and for discovery alike: a mapped address would blur which family and interface a connection came by |
+| The outgoing connection | to the peer's IPv4 address when it announced one, then to its IPv6 address on a failed connect, before the wait of `net.reconnect_ms`; to its IPv6 address when that is all it announced, as on a cable before IPv4 has an address. A link-local address is connected to with the interface's index as its scope. IPv4 first is the order agreed with the desktop until IPv6 with a scope is shown on the unit |
 | What is published of it (`Connection`) | the address connected to, of either family |
 | The seal, pairing, the uid check | unchanged: none of them knows an address |
 
@@ -266,8 +266,8 @@ scripts stay IPv4's.
 | The sockets | a second one beside IPv4's: UDP on `[::]:5353`, IPv6 only, joined to `ff02::fb` on the interface, hop limit 255. Each family is a group of its own (RFC 6762): a device with no IPv4 address is still found |
 | The interface | the one the supervisor brings up. Its link-local address is the kernel's source for the group on it; no route is set for it |
 | One machine | `Discovery` is given datagrams from either socket and what it sends goes to each socket that is joined. A peer heard on both is one peer, by its uid |
-| What is announced | the four records and a fifth: AAAA, the host's link-local address, when there is one; A when there is an IPv4 address. Either alone is an announcement |
-| What makes a peer known | as now, with an A or an AAAA for the SRV's target, or both: the peer keeps each it was given |
+| What is announced | the PTR, SRV and TXT, and the host's addresses: A when there is an IPv4 address, AAAA for the link-local address, and a second AAAA for the SLAAC address when there is one. Any one address is an announcement |
+| What makes a peer known | as now, with an A or an AAAA for the SRV's target, or both: the peer keeps one address of each family, the link-local one of several AAAA |
 | A datagram's source | checked from the first for IPv6: one whose hop limit is not 255 did not come from the link and is dropped (RFC 6762, 11). IPv4's is still unchecked (Open) |
 
 ### What the screen shows
@@ -288,9 +288,9 @@ nobody types either.
 
 ### What the desktop does to match
 
-It listens on both families; announces its AAAA and answers on `ff02::fb`; keeps a deck's
-IPv6 address and connects to it first; takes an IPv6 address with its scope where it takes
-an address by hand. Its discovery becomes core's when that moves, so the records are made
+It listens on both families, a socket each; announces its AAAA records and answers on
+`ff02::fb`; keeps a deck's IPv6 address and connects in the same order as the deck; takes
+an IPv6 address with its scope where it takes an address by hand. Its discovery becomes core's when that moves, so the records are made
 once.
 
 ### What it needs of the kernel and the image
@@ -303,9 +303,9 @@ once.
 
 ### Order
 
-The codec's AAAA and discovery's two families in core, with discovery's move; then the
-deck's sockets and `os.net`; then the desktop. The listener's change stands alone and can
-go first: it changes nothing for an IPv4 client.
+The codec's AAAA is in core. Discovery's two families come with its move there (core's
+discovery spec, "The machine"); then the deck's sockets and `os.net`; then the desktop.
+The second listener stands alone and can go first: it changes nothing for an IPv4 client.
 
 ## What of this belongs in zlktr-core
 
