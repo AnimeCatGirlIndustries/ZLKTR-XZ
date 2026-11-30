@@ -225,7 +225,7 @@ Each is deleted with the tests that exist only for it, or given its caller.
 
 | Code | Who |
 |---|---|
-| The sinc engine's held loop, mutes, stem levels, more than one stem (`sinc/position.zig`, `sinc/reach.zig`, `engine/block.zig`); `measure/block.zig` times that loop path, not the program's. Decided ([engine.md](components/deck/spec/engine.md#what-becomes-of-the-code-only-tests-reach)): the held loop gets its caller with the loop keys; mutes, levels and more than one stem go; `measure/block.zig` times the program's path | Sinc engine build and design |
+| The sinc engine's held loop, mutes, stem levels, more than one stem (`sinc/position.zig`, `sinc/reach.zig`, `engine/block.zig`); Decided ([engine.md](components/deck/spec/engine.md#what-becomes-of-the-code-only-tests-reach)): the held loop gets its caller with the loop keys; mutes, levels and more than one stem wait on the owner; `measure/block.zig` now times the program's path, with no loop (done) | Sinc engine build and design |
 | The arena's spare class and eviction: `giveUp`, `demote`, `classOf`, `freePages`, `residentFrom`, `setPlayhead`'s effect (`arena/arena.zig`) | — |
 | The jog display's cue, loop and BPM path (`links/jog_display.zig`) | — |
 | `Link.Use.read` and `outputsAsked` (`links/Link.zig`); `State.unruled`; `Settings.beat`; seven `Said` counters nobody reads | — |

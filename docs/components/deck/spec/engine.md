@@ -99,9 +99,11 @@ A hot path: no allocation, no lock, no system call, nothing shared written.
 
 ### What a block costs on the unit
 
-Read by `measure BLOCKS` (`src/measure/block.zig`), which calls `block.make` directly,
-always round a held loop, with one stem and with eight: a path the deck program never
-runs. Noise in an arena of 512 of the deck's pages, on the audio core at the deck
+`measure BLOCKS` (`src/measure/block.zig`) calls `block.make` directly with no loop, as
+`render` does, and goes back to the far end of its resident frames by a cut between two
+blocks before one could leave them; with one stem, and with eight, which the deck program
+never plays. The readings below were taken before that, with every reading walking round
+a held loop: the same work a block, its seams aside. Read on the unit by `measure 20000`: Noise in an arena of 512 of the deck's pages, on the audio core at the deck
 threads' priority, memory locked, the deck program stopped and no device open. 20,000
 blocks a case, each timed alone, the clock's two reads (2.3 us mean) included. A block is
 2,902 us.
@@ -217,13 +219,13 @@ and 8 BEAT, as printed on the unit).
 |---|---|
 | The held loop: `sinc.position.Loop`, the walk round a seam, the second span, `block.make`'s `loop` | gets its caller in `render` while a deck loops. Its first press is a loop key, which a sitting must chart first; until then the row stays open with this line's name |
 | Mutes, a stem's level, a set of more than one stem | proposed to go, and waiting on the owner (the board's "Waiting on the owner"): it reverses his direction that the deck scale out to stems. Nothing of it is deleted until he answers. If it goes, the block takes one stem, its `arena.Loaded`, and the sum before the one filter stays, so a set of stems comes back as a loop over them |
-| `src/measure/block.zig` timing the loop path | is changed to time the program's path: one stem, no loop, the block going back to the track's start before it would run off its end (a cut, as a cue makes). Its eight-stem rows go with the stems; a loop's rows come back with loops |
+| `src/measure/block.zig` timing the loop path | changed: it times the program's path, with no loop, going back by a cut before a block could leave its resident frames. Its eight-stem rows stay while the stems wait on the owner; a loop's rows come back with loops |
 
 ## Open
 
 | | |
 |---|---|
-| No loop is ever made | `render` always passes no loop. The held-loop path, mutes, a stem's level and a set of more than one stem are reached only by tests and by `src/measure/block.zig`; what becomes of each is [above](#what-becomes-of-the-code-only-tests-reach) |
+| No loop is ever made | `render` always passes no loop. The held-loop path, mutes, a stem's level and a set of more than one stem are reached only by tests (and, for the stems, `src/measure/block.zig`'s eight-stem rows); what becomes of each is [above](#what-becomes-of-the-code-only-tests-reach) |
 | Every stem is the same lane | `deck.next`'s load gives each of `config.deck.stems` stems the one load its command carries: at more than 1 the set would be the same audio summed |
 | `still_below` is a proposal | 1,024 was never settled |
 | Still is a cut, uncounted | a step under `still` is silence with no fade, and `Made.still` is in no count of `Counts` |
