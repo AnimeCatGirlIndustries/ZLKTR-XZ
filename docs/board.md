@@ -34,6 +34,9 @@ out of the deck program (below, "What moves to core").
 | Disk and library | Filesystem and cache abstraction layer | `files/`, `disk/`, `arena/`, `codec/`, `waveform/`; [files.md](components/deck/spec/files.md), [arena.md](components/deck/spec/arena.md), [library.md](components/deck/spec/library.md) | the owner's answers on LOAD and eject; the container format's plan from core, for review; core's plan for `src/audio/` (the formats' reading side first, then the files' vocabulary) |
 | Network | 9p and network code audit | `net/`, `threads/Net.zig`, the peer side of `files/`; [net.md](components/deck/spec/net.md) | the unit against the desktop's new server; the Network rows; what of the deck's 9P and discovery is still here and belongs in core |
 
+A new session takes a line by putting its name in the table in its first commit; the
+session it replaces is archived. A line that needs splitting gets a new row.
+
 Sessions with no line are archived: `zlktr-xz` (the former coordinator), `Architecture
 memory review issues`, `Data streaming with 9p controller sync`. `9p protocol development
 plan` is not: it holds the handshake, keying and the seal, in zlktr-core. Their work is merged and their findings are rows here.
@@ -61,8 +64,11 @@ Two tracks run side by side.
 the library's database: the SQLite module, the schema in code, open and migrate, writer and
 reader. A module of its own in core, built by core's session (its requirements are core's
 `docs/spec/schema.md`). Begun: the SQLite build, a library's create and open, the version
-check, the write batch's shape, the schema in code with the assets table as core's
-`container.md` has it. The container's code, the statements and the batch are next.
+check, the write batch's shape, and a schema in code with an assets table
+(`container.md`: one database file under `.zlktr`, assets a table naming files).
+**The schema and the container are sessions' proposals: the owner has drawn up no
+specifics.** Nothing further is built on them (statements, the batch, the container's
+code, the deck's reader) until he has read them.
 
 **Moved from the deck**, in core's order:
 
@@ -98,6 +104,7 @@ check, the write batch's shape, the schema in code with the assets table as core
 | LOAD with the navigator closed: open the navigator on the last source and load nothing (proposed), in place of the first loadable file? ([library.md](components/deck/spec/library.md)) | the USB browser's LOAD; deleting the first-file rule |
 | Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
 | Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
+| The library's schema and its container, as proposed in core (`../zlktr-core/docs/spec/schema.md`, `container.md`: one database file under `.zlktr`, assets a table naming files): to be read and settled by the owner | everything built on the library: core's statements and batch, the deck's reader, the desktop's scanner |
 
 ## The jog
 
