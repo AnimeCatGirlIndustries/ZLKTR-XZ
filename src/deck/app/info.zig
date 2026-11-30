@@ -8,6 +8,7 @@
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
+const mdns = @import("zlktr_core").mdns;
 const build_version = @import("build_version");
 const engine = @import("../engine/root.zig");
 const volume = @import("../disk/volume.zig");
@@ -103,7 +104,7 @@ pub const Network = struct {
     state: State,
     /// Its link's speed in Mb/s; null when the kernel has none to say (a link that is down).
     speed_mbps: ?u32,
-    /// Its IPv4 address; null when it has none.
+    /// The deck's IPv4 address, as discovery announces it; null when it has none.
     address: ?[4]u8,
 
     pub const State = enum { up, down, other };
@@ -191,7 +192,13 @@ pub fn readNetwork() ?Network {
         .whole => |bytes| numberOf(u32, bytes),
         .too_long, .err => null,
     };
-    return .{ .name = .of(name), .state = state, .speed_mbps = speed, .address = os.net.address(name) };
+    // the address discovery announces: the DHCP one while there is a lease, else the
+    // link-local one (os.net.sourceTo)
+    const address: ?[4]u8 = switch (os.net.sourceTo(mdns.group, mdns.port)) {
+        .from => |source| source,
+        .none, .failed => null,
+    };
+    return .{ .name = .of(name), .state = state, .speed_mbps = speed, .address = address };
 }
 
 const testing = std.testing;

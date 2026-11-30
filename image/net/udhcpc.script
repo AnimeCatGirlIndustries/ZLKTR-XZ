@@ -1,8 +1,8 @@
 #!/bin/sh
 # What BusyBox's DHCP client runs at each change of its lease (the supervisor's plan starts
 # the client with this script: src/supervisor/plan.zig). It owns the interface's global
-# IPv4 address and its default route, and nothing else: the link-local address is zcip's
-# (zcip.script) and stays when a lease is lost. The interface is brought up by the
+# IPv4 address, its default route, and which address IPv4 multicast leaves from: the
+# link-local address is zcip's (zcip.script) and stays when a lease is lost. The interface is brought up by the
 # supervisor, never here. No name server is written: the deck resolves no names.
 #
 # The client gives: $1, what happened; $interface; $ip and $mask (the prefix's length),
@@ -11,6 +11,8 @@ case "$1" in
 deconfig)
 	ip -4 addr flush dev "$interface" scope global
 	while ip -4 route del default dev "$interface" 2>/dev/null; do :; done
+	# with no lease, IPv4 multicast leaves from the link-local address, when there is one
+	ip -4 route replace 224.0.0.0/4 dev "$interface"
 	;;
 bound|renew)
 	# an address that is already the interface's is left alone: taking it away and
@@ -26,6 +28,9 @@ bound|renew)
 	for gateway in $router; do
 		ip -4 route add default via "$gateway" dev "$interface" && break
 	done
+	# IPv4 multicast leaves from the leased address: it is the one the deck announces and
+	# shows (src/os/net.zig, sourceTo)
+	ip -4 route replace 224.0.0.0/4 dev "$interface" src "$ip"
 	;;
 esac
 exit 0

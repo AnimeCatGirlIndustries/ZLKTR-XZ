@@ -17,20 +17,15 @@ pub const Interface = struct {
 /// interfaces with that address are ambiguous, and refused. Every operation is local
 /// to the kernel; connecting this UDP socket sends no packet.
 pub fn current() !?Interface {
+    const address: [4]u8 = switch (os.net.sourceTo(mdns.group, mdns.port)) {
+        .from => |source| source,
+        .none => return null,
+        .failed => return error.NoRoute,
+    };
     const rc = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
     if (linux.errno(rc) != .SUCCESS) return error.NoSocket;
     const fd: i32 = @intCast(rc);
     defer os.sys.close(fd);
-    const to = destination();
-    switch (linux.errno(linux.connect(fd, @ptrCast(&to), @sizeOf(linux.sockaddr.in)))) {
-        .SUCCESS => {},
-        .NETUNREACH, .HOSTUNREACH, .ADDRNOTAVAIL => return null,
-        else => return error.NoRoute,
-    }
-    var from: linux.sockaddr.in = undefined;
-    var len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
-    if (linux.errno(linux.getsockname(fd, @ptrCast(&from), &len)) != .SUCCESS) return error.NoSource;
-    if (from.addr == 0) return null;
 
     var entries: [config.net.interfaces_most]linux.ifreq = undefined;
     var conf: extern struct { len: c_int, entries: [*]linux.ifreq } = .{
@@ -40,7 +35,6 @@ pub fn current() !?Interface {
     if (os.sys.ioctl(fd, linux.SIOCGIFCONF, @intFromPtr(&conf)) != .SUCCESS) return error.NoInterfaces;
     // A full buffer may hide another matching address. Do not choose from a partial list.
     if (conf.len < 0 or conf.len >= @sizeOf(@TypeOf(entries)) or @mod(conf.len, @sizeOf(linux.ifreq)) != 0) return error.TooManyInterfaces;
-    const address: [4]u8 = @bitCast(from.addr);
     var found: ?linux.ifreq = null;
     for (entries[0 .. @as(usize, @intCast(conf.len)) / @sizeOf(linux.ifreq)]) |entry| {
         if (entry.ifru.addr.family != linux.AF.INET) continue;

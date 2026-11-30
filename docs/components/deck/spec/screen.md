@@ -433,7 +433,7 @@ A value that could not be had is dim.
 | 15 | `TEMPERATURE` | `48.3 C`, or `--` | `/sys/class/thermal/thermal_zone0/temp` |
 | 16 | `NETWORK` | heading | |
 | 17 | `ETHERNET` | the interface, then `UP N MB/S`, `UP`, `DOWN` or `NOT READY`; `NOT FOUND` | `/sys/class/net/<name>/operstate`, `speed` |
-| 18 | `ADDRESS` | the IPv4 address, `NONE`, or `--` | the interface |
+| 18 | `ADDRESS` | the deck's IPv4 address as discovery announces it (the DHCP lease while there is one, else the link-local address), `NONE`, or `--` | `os.net.sourceTo` |
 | 19 | `PEER` | the last desktop paired, folded; `UNNAMED`; `NONE`; `NOT SERVING` | `net.pairing.Pairing` |
 
 The status is made whole by the main thread at each beat (`lifecycle.gather`). A rate is

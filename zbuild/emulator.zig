@@ -173,6 +173,11 @@ const root_asks = [_]Asked{
     // the address is on the SoC's own Ethernet controller, as on the unit, asked for by the deck's name
     .{ .command = "readlink /sys/class/net/$(ip -4 -o addr show scope global | awk '{ print $2 }')/device/driver | awk -F/ '{ print $NF }'", .says = "fec" },
     .{ .command = "grep -c hostname:xdj-xz /proc/$(pidof udhcpc)/cmdline", .says = "1" },
+    // IPv4 multicast leaves from the leased address, not the link-local one that stands
+    // beside it: the address the deck announces and shows is the DHCP one while there is a
+    // lease. Asked in the unit's order, where the lease comes after the link-local address:
+    // once that address is there, the lease is released and taken again
+    .{ .command = "w() { i=0; while eval \"$1\" && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done; }; w '[ -z \"$(ip -4 -o addr show dev eth0 scope link)\" ]'; p=$(pidof udhcpc); kill -USR2 $p; w '[ -n \"$(ip -4 -o addr show dev eth0 scope global)\" ]'; kill -USR1 $p; w '[ -z \"$(ip -4 -o addr show dev eth0 scope global)\" ]'; sleep 1; ip -4 -o addr show dev eth0 | awk '{ printf \"%s \", $6 }'; leased=$(ip -4 -o addr show dev eth0 scope global | awk '{ split($4, a, \"/\"); print a[1] }'); from=$(ip -4 route get 224.0.0.251 | awk '{ for (i = 1; i < NF; i++) if ($i == \"src\") print $(i + 1) }'); test -n \"$leased\" && test \"$from\" = \"$leased\" && echo leased", .says = "link global leased" },
     // the tools the packaging project runs, each by its name
     .{ .command = "for c in sh cat uname readlink pidof awk df sha256sum mkdir rm mv chmod kill ls test umount nohup sleep kexec; do command -v $c >/dev/null || echo \"no $c\"; done; echo all", .says = "all" },
     // kexec runs, and the kernel has it

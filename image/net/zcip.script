@@ -10,7 +10,11 @@
 case "$1" in
 config)
 	ip -4 addr add "$ip/16" dev "$interface" scope link
-	ip -4 route replace 224.0.0.0/4 dev "$interface"
+	# IPv4 multicast leaves from the leased address while there is one (udhcpc.script);
+	# with none, from this one. The fourth word of ip's line is the address and its length
+	set -- $(ip -4 -o addr show dev "$interface" scope global)
+	leased=${4%/*}
+	ip -4 route replace 224.0.0.0/4 dev "$interface" ${leased:+src "$leased"}
 	;;
 deconfig)
 	ip -4 addr flush dev "$interface" scope link

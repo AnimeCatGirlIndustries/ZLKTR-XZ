@@ -113,6 +113,15 @@ no signal blocked, the supervisor's console as its output, and no session of its
 | `getty` | `/sbin/getty -n -l /bin/sh -L 115200 ttymxc0 vt100` (a root shell on the serial console) | `system` | utility, recovery |
 | `deck` | `/usr/bin/deck`, no arguments: the program | `rt` | release, utility |
 
+**The deck's address.** The interface holds two IPv4 addresses: the DHCP lease
+(`image/net/udhcpc.script`) and, always, a link-local one (`image/net/zcip.script`), so a
+deck cabled straight to a laptop or another deck still has an address. The scripts route
+IPv4 multicast from the leased address while there is a lease and from the link-local one
+when there is none. The deck program takes its address from that route
+(`os.net.sourceTo`): it is the address discovery announces and the screen shows. The root
+image's start checks it in the unit's order, the lease coming after the link-local address
+(`zbuild/emulator.zig`).
+
 At most 8 processes are supervised (`loop.max_supervised`). The program's files:
 
 | File | Plans | Is |

@@ -1,5 +1,5 @@
-//! A network interface: its hardware address, bringing it up, finding it by its driver, and
-//! its address.
+//! A network interface: its hardware address, bringing it up, finding it by its driver; and
+//! the address the machine's packets leave from.
 const std = @import("std");
 const sys = @import("sys.zig");
 
@@ -87,21 +87,35 @@ pub fn runBy(driver: []const u8, name: *[16:0]u8) ?[:0]const u8 {
     }
 }
 
-/// The kernel's request for an interface's IPv4 address (SIOCGIFADDR).
-const get_address = 0x8915;
+/// Where a packet to an address would leave from.
+pub const Source = union(enum) {
+    /// The local address the kernel's routes give it.
+    from: [4]u8,
+    /// No route reaches it, or the route has no address yet.
+    none,
+    /// The kernel refused the question.
+    failed: linux.E,
+};
 
-/// The IPv4 address the interface named `interface` has, its bytes in the order written;
-/// null when it has none, or there is no interface of that name.
-pub fn address(interface: []const u8) ?[4]u8 {
-    // struct ifreq: the name, then a sockaddr_in: family, port, address
-    var request: extern struct { name: [16]u8, family: u16, port: u16, addr: [4]u8, pad: [16]u8 } = undefined;
-    @memset(std.mem.asBytes(&request), 0);
-    if (interface.len >= request.name.len) return null;
-    @memcpy(request.name[0..interface.len], interface);
-    request.family = linux.AF.INET;
+/// The local IPv4 address a packet to `to` would leave from, by the kernel's routes. A UDP
+/// socket is connected and asked its name: nothing is sent. This is the one way the deck's
+/// own address is found: the image's scripts route IPv4 multicast from the DHCP address
+/// while there is a lease, and from the link-local one when there is none.
+pub fn sourceTo(to: [4]u8, port: u16) Source {
     const sock = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
-    if (sys.failed(sock)) return null;
-    defer sys.close(@intCast(sock));
-    if (sys.ioctl(@intCast(sock), get_address, @intFromPtr(&request)) != .SUCCESS) return null;
-    return request.addr;
+    if (sys.failed(sock)) return .{ .failed = linux.errno(sock) };
+    const fd: i32 = @intCast(sock);
+    defer sys.close(fd);
+    const dest: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = @bitCast(to) };
+    switch (linux.errno(linux.connect(fd, @ptrCast(&dest), @sizeOf(linux.sockaddr.in)))) {
+        .SUCCESS => {},
+        .NETUNREACH, .HOSTUNREACH, .ADDRNOTAVAIL => return .none,
+        else => |e| return .{ .failed = e },
+    }
+    var from: linux.sockaddr.in = undefined;
+    var len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
+    const named = linux.errno(linux.getsockname(fd, @ptrCast(&from), &len));
+    if (named != .SUCCESS) return .{ .failed = named };
+    if (from.addr == 0) return .none;
+    return .{ .from = @bitCast(from.addr) };
 }
