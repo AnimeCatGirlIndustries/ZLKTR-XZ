@@ -302,13 +302,16 @@ recovery mounts nothing of it, and that no plan mounts `ubi0:system`.
 - The programs' code is read from flash, not from RAM. The program locks every page mapped at its start (`os.sched.lockPresentMemory`, `mlockall(MCL_CURRENT)`), so its code is read once, as it starts, and never faulted in from NAND by a real-time thread. The supervisor locks nothing: its code can be evicted and read again from flash, which costs a stop or a restart a few milliseconds. Proposed: the supervisor locks its pages at its start too, so a stop never waits on the flash for code.
 - Reading the identity from the `env` partition (`/proc/mtd`, `/dev/mtdN`) is unchanged: `env` keeps its name and place.
 
-**The hazard.** An image whose kernel attaches the `ubi` partition, on a unit whose NAND has
-not been laid out, runs the attach over the stock software's data and writes to it
-([unit.md](../../../unit.md), "The unit": its rule on `ubi.mtd=`). With the
-kernel's next key every image of ours attaches, the utility's included: no such image goes on
-a unit not laid out before the owner's word for that write. The supervisor's mounts change
-nothing of this: the attach is the kernel's, before the supervisor runs, and on a unit not
-laid out there is no `config` or `data` volume, so its mounts are refused.
+**An attach on a unit not laid out.** From kernel `66e1116b` every image of ours attaches the
+`ubi` partition, the utility's included. On a unit whose NAND has not been laid out the
+attach is refused and nothing is written: the stock software keeps two UBI images in that
+region, and UBI refuses a partition whose images disagree. That was measured on the emulator
+over a copy of the unit's flash as it was on 2026-11-15, the chip byte-identical afterwards;
+the unit's flash today has not been measured. An attach formats a partition only when it is
+blank or already laid out ([unit.md](../../../unit.md), "A new image"). The utility plan then
+goes on with no volumes, its mounts of `config` and `data` refused and said; a release image
+has no root and the kernel restarts for ever. The first boot of an attaching image on the
+unit waits on the owner's knowledge.
 
 ### The stop
 
