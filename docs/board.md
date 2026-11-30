@@ -13,8 +13,8 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | | |
 |---|---|
 | `fmt`, `build`, `test` on `main` | pass |
-| Whole `test-deck` on `main` | last passed on `de9d806` (all five starts); since then the areas `far` and `links` on the outputs change |
-| On the unit | `zlktr-utility-22d7a79-eb8fb1ac` (kernel `8088cc78`), `main` as of `22d7a79`; the way back `zlktr-utility-5b80cdf-d089d79a` |
+| Whole `test-deck` on `main` | passed (all five starts) on the kernel now locked, `510055db` |
+| On the unit | `zlktr-utility-22d7a79-eb8fb1ac` (kernel `8088cc78`): older than the sealed 9P, so it cannot open a session with today's desktop; and older than the locked kernel, which has not run on the unit. The way back `zlktr-utility-5b80cdf-d089d79a` |
 | `zlktr-core` | the commit in `core.lock` |
 
 ## Work lines

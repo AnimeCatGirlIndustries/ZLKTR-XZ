@@ -46,6 +46,11 @@ the GPU executes 2D only, audio has no clock master, and timing means nothing. S
 
 ### A new image
 
+Only the utility image goes on the unit. A release image mounts its root from the NAND's
+`ubi` partition: booted on a unit whose partition has not been laid out, it attaches over the
+stock software's data and writes to it. The layout writes the NAND and is made on the
+owner's word alone.
+
 1. `zig build root-publish` puts the root image in the root store under its SHA-256. SSH
    keys come from `.env/authorized_keys` in the main checkout (never tracked or printed).
 2. Copy the newest package spec whose kernel matches `kernel.lock`
