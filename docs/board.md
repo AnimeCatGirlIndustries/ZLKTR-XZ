@@ -13,8 +13,8 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | | |
 |---|---|
 | `fmt`, `build`, `test` on `main` | pass |
-| Whole `test-deck` on `main` | passed (all five starts) on the kernel now locked, `510055db` |
-| On the unit | `zlktr-utility-22d7a79-eb8fb1ac` (kernel `8088cc78`): older than the sealed 9P, so it cannot open a session with today's desktop; and older than the locked kernel, which has not run on the unit. The way back `zlktr-utility-5b80cdf-d089d79a` |
+| Whole `test-deck` on `main` | passed (all five starts) on the kernel now locked, `66e1116b` |
+| On the unit | `zlktr-utility-22d7a79-eb8fb1ac` (kernel `8088cc78`, never attaches the NAND): older than the sealed 9P, so it cannot open a session with today's desktop, and two kernel keys behind. The way back `zlktr-utility-5b80cdf-d089d79a` |
 | `zlktr-core` | the commit in `core.lock` |
 
 ## Work lines
@@ -105,7 +105,7 @@ the container's code, the deck's reader) until the owner has read them.
 | LOAD with the navigator closed: open the navigator on the last source and load nothing (proposed), in place of the first loadable file? ([library.md](components/deck/spec/library.md)) | the USB browser's LOAD; deleting the first-file rule |
 | Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
 | Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
-| Laying out the unit's NAND for the flash root (it overwrites the stock software's region, 25 to 255 MiB): the word to do it, after the flash is kept whole in the vault. The kernel's next key makes the utility image attach that partition at boot, so from that key on no image of ours goes on the unit until this is answered | every image on the unit after kernel `510055db` |
+| Laying out the unit's NAND for the flash root: it replaces the stock software's region (25 to 255 MiB), with the unit's flash kept whole in the vault. Also the first boot on the unit of an image that attaches that partition (every image from kernel `66e1116b`): on stock contents the attach is refused and nothing is written, measured on the emulator over a copy of the unit's flash, not on the unit | the flash root on the unit; every image on the unit from kernel `66e1116b` |
 | The library's tables and columns and the container's layout, as proposed in core (`../zlktr-core/docs/spec/schema.md`, `tables.md`, `container.md`): to be read and settled by the owner. The shape (one file a library, assets a table, a container under `.zlktr`) is settled | everything built on the library: core's statements and batch, the deck's reader, the desktop's scanner |
 
 ## The jog
