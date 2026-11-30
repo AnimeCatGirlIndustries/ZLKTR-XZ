@@ -224,6 +224,89 @@ draw and controls threads read them.
 | Every 9P message from the attach on, both ways | sealed by zlktr-core's link (its ninep spec, "The seal"): each message a record of its length, the message under ChaCha20-Poly1305 and a tag of 16 bytes, under keys the pairing or the resume made for this connection alone. A record that does not open, bytes in the clear after the confirmation, or a sealed `Tversion` ends the connection. There is no unsealed mode |
 | mDNS | none. An announcement is believed for the address and port it gives; it cannot stand in for a paired peer, since the resume fails without the key |
 
+## Proposed: IPv6
+
+**Nothing here is built.** The deck speaks IPv4 alone today: its listener, its outgoing
+connection, its mDNS socket, the address it finds for itself (`os.net.sourceTo`), the
+address a peer is kept by, and the address the screen shows are each four bytes. What
+follows is what it does once the kernel has IPv6.
+
+What it is for: two devices on one cable with no DHCP server. IPv4 gives them an address
+only after `zcip` has probed for one, some seconds; an IPv6 link-local address is the
+interface's own a moment after the link is up, with no server and no probing but the
+kernel's check for a duplicate. Discovery and 9P over it need nothing else on the link.
+
+### The deck's addresses
+
+| Address | Where it comes from | Used for |
+|---|---|---|
+| Link-local (`fe80::/64`) | the kernel, when the interface comes up, from the interface's own identifier: the same at every start | discovery, and every connection to a peer found by discovery, which is on the link by definition |
+| A global one, by SLAAC | the kernel, when a router on the link advertises a prefix | nothing of the deck's own: it is there for what reaches the deck from beyond the link (a person's `ssh`) |
+| DHCPv6 | not used: no client is run | |
+| Temporary (privacy) addresses | off: the deck is found by its announcement and must be where it said it was | |
+
+The image's scripts add nothing: the kernel makes both addresses. What the image states,
+so that a kernel's default cannot change it under the deck: router advertisements accepted
+and addresses made from them, temporary addresses off, no forwarding. The DHCP and `zcip`
+scripts stay IPv4's.
+
+### The server and the client
+
+| Part | With IPv6 |
+|---|---|
+| The 9P listener | one socket on `::` port 564 that takes both families (`IPV6_V6ONLY` off): one accept on the ring, as now. An IPv4 client arrives as a mapped address |
+| The outgoing connection | to the peer's IPv6 address when the peer announced one and the deck has a link-local address; else to its IPv4 address. A connect that fails on one family is tried on the other before the wait of `net.reconnect_ms`. A link-local address is connected to with the interface's index as its scope |
+| What is published of it (`Connection`) | the address connected to, of either family |
+| The seal, pairing, the uid check | unchanged: none of them knows an address |
+
+### Discovery over both families
+
+| Part | With IPv6 |
+|---|---|
+| The sockets | a second one beside IPv4's: UDP on `[::]:5353`, IPv6 only, joined to `ff02::fb` on the interface, hop limit 255. Each family is a group of its own (RFC 6762): a device with no IPv4 address is still found |
+| The interface | the one the supervisor brings up. Its link-local address is the kernel's source for the group on it; no route is set for it |
+| One machine | `Discovery` is given datagrams from either socket and what it sends goes to each socket that is joined. A peer heard on both is one peer, by its uid |
+| What is announced | the four records and a fifth: AAAA, the host's link-local address, when there is one; A when there is an IPv4 address. Either alone is an announcement |
+| What makes a peer known | as now, with an A or an AAAA for the SRV's target, or both: the peer keeps each it was given |
+| A datagram's source | checked from the first for IPv6: one whose hop limit is not 255 did not come from the link and is dropped (RFC 6762, 11). IPv4's is still unchecked (Open) |
+
+### What the screen shows
+
+For the owner, since it is seen at the unit. Proposed: NETWORK's address row shows the IPv4
+address when there is one, as now, since that is what a person types at a desktop; with
+none, it shows that the deck is reachable over IPv6 on the link, without the address, which
+is long and cannot be typed without its scope. Once the desktop finds decks by discovery
+nobody types either.
+
+### What zlktr-core holds for it
+
+| Piece | Change |
+|---|---|
+| The mDNS codec (`mdns`) | the AAAA record: its type (28) and sixteen bytes of data, read and written, with vectors |
+| Discovery, which moves to core whole (below) | the device's own addresses, one of each family, either absent; the announcement with A, AAAA or both; a peer's record with an address of each family, at least one; the IPv6 group as a constant beside IPv4's |
+| 9P, pairing, the seal, the `device` record | nothing: no address is in any of them |
+
+### What the desktop does to match
+
+It listens on both families; announces its AAAA and answers on `ff02::fb`; keeps a deck's
+IPv6 address and connects to it first; takes an IPv6 address with its scope where it takes
+an address by hand. Its discovery becomes core's when that moves, so the records are made
+once.
+
+### What it needs of the kernel and the image
+
+| Of | Needs |
+|---|---|
+| The kernel | IPv6 built in, not a module: the address must be there when the program starts. Stateless autoconfiguration and multicast listener discovery, which are IPv6's own. Nothing more: no tunnels, no IPsec, no multicast routing, no policy routing, no netfilter for IPv6 |
+| The image | BusyBox's `ip` with IPv6, for a person looking; the three settings above written at the start |
+| The emulator | its kernel with IPv6, before any of this can be shown there; its network gives the machine an IPv6 link-local address and nothing else |
+
+### Order
+
+The codec's AAAA and discovery's two families in core, with discovery's move; then the
+deck's sockets and `os.net`; then the desktop. The listener's change stands alone and can
+go first: it changes nothing for an IPv4 client.
+
 ## What of this belongs in zlktr-core
 
 The desktop speaks the same protocol from the other side, so what here has no machine in
