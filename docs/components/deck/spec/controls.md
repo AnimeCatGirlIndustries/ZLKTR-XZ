@@ -392,6 +392,122 @@ A drive's file is applied only while no hand has changed anything since the star
 (`State.changed` is 0): each time and the lock taken, the knob to catch up. The tempo and its
 lock are not kept.
 
+## CUE and the loop keys: the controls' half (Proposed)
+
+Not built. Agreed with the cues and loops line, whose half (what the deck and the engine do
+with each) is [engine.md](engine.md), "Proposed: cues and loops".
+
+| Key | Read by | What the controls do |
+|---|---|---|
+| CUE | the deck: byte 5 of the jog's reply, an edge given by `jog/tracker.zig` | nothing. Its gating is the platter's machine; the only control state the deck needs with it is SHIFT, which the surface carries |
+| IN, OUT, RELOOP/EXIT, 4 BEAT/8 BEAT; later CALL, MEMORY, DELETE | the controls, once charted: no row in `links/control_map.zig` yet, and which link carries them is not known | each press an event on the deck's ring |
+
+The events, each happened once, as `tempo_reset`:
+
+| Event | Carries |
+|---|---|
+| `loop_in`, `loop_out` | `at_ns`: the monotonic time of the key's reply. The deck sets the end at the frame heard then, from its report's clock, rounded to a whole frame of the arena |
+| `reloop` | `at_ns`. RELOOP/EXIT toggles; whether a loop is held is the deck's to know |
+| `beat_loop` | `beats`: 4 or 8, and `at_ns`. Refused by the controls while a deck has no beat grid, as BEAT is: a beat's length comes only from core's grid |
+| later `call`, `memory`, `delete` | `call` its way, back or on |
+
+The holds, as levels in the published surface beside `shift`:
+
+| Field | Is |
+|---|---|
+| `in_held`, `out_held` | IN or OUT held: with a turn of the jog, IN ADJUST and OUT ADJUST move that end. The turn's gating is the platter's machine (the jog line's) |
+
+Rules:
+
+- A key found down at a link's first reply, or the first after lost replies, is a level, not a press: nothing is sent.
+- The controls send every charted press. A loop key on an empty deck, OUT with no IN, RELOOP/EXIT with no loop: refused and counted by the deck, which alone knows its state.
+- The keys' lights (CUE, IN, OUT, RELOOP) follow the deck's report (a cue set, a loop held, a loop set and not held), not the presses: the links line's.
+- Stored points are core's `model.points`; the controls hold none.
+
+Needs a reading: which link and bits carry each loop key, and the names printed on the unit,
+by a charting run with each key pressed.
+
+## Standby and wake (Proposed)
+
+Not built. Written for the owner to read before anything of it is built; nothing below is
+what the code does.
+
+### What standby can be on this unit
+
+The kernel's session's reading of its tree, its built configurations and the unit:
+
+| Fact | Consequence |
+|---|---|
+| The power controller is a separate microcontroller on the standby rail. It keeps running while the main supply is off, and it is what takes the main supply at a power-off | a power-off already leaves the unit as the stock software's standby does |
+| The stock software's standby sends the power controller the same last frame as our power-off: the main supply goes, and waking is a cold start through the loader. Our kernel sends that frame at the supervisor's power-off | the stock unit's "standby" is our power-off ([supervisor](../../supervisor/spec/README.md), "How a run ends") |
+| The driver knows three frames for the power controller: running (outputs open), wound down (outputs muted), and last (the supply goes). No low-power state short of the last is known | a standby that keeps the program running has only the outputs' mute from the power controller |
+| `/sys/power/state` offers `freeze standby mem` in the utility kernel, none ever tried on this board; the release kernel has no system sleep. No device is a wake source; the power controller has no interrupt line the tree uses, and its link is polled, so it cannot wake a suspended SoC; there is no RTC driver | suspend to RAM is a kernel project of its own: the link driver has no suspend or resume, and nothing could wake the machine |
+| On the running machine: the backlight (`/sys/class/backlight/backlight/brightness`, 0 is off), the panel's scan-out (a KMS disable of the CRTC switches the LDB and the IPU off), the outputs call, the panel's LEDs as `/sys/class/leds/xz:*`, each USB port's power, the Ethernet interface. The CPU's frequency cannot be lowered: only the `performance` governor is built | a standby with the SoC running is made of these, and needs nothing new from the kernel but the standby key's reading |
+
+So there are three shapes. This spec proposes the first, and says what the other two are.
+
+| Shape | Is | In | Out | Needs |
+|---|---|---|---|---|
+| **A: the program's standby** | the SoC and the program run; sound, screen and lights off | the standby key, or an idle time (below) | the standby key, or any control (below) | the key's bytes charted; the rest is ours |
+| B: the power-off | the stock unit's standby: the main supply goes | the power switch off, as today; or the standby key | a cold start: the switch, or the standby key if the power controller restarts the supply on it (not known) | nothing for the switch: it is built. The key's way in needs its bytes; its way out is the power controller's |
+| C: suspend to RAM | the SoC sleeps with memory held | as A | a wake source the power controller can reach: none known | the kernel's session: suspend in the release kernel, the link driver's suspend and resume, the sound card, the display and USB through it, a wake line. Days, and the unit to try it on |
+
+### Shape A: what the deck does
+
+The controls thread owns it: the standby key is on the power controller's link, and the
+outputs are already the controls'. `State` gains `power`: `on`, or `standby` since a time.
+
+Going in, in this order:
+
+| | What | How |
+|---|---|---|
+| 1 | Refused while a deck plays | a deck whose transport is `playing` keeps the unit on: the key does nothing, and the idle time does not run. (A choice: the owner may want the key to stop the decks instead) |
+| 2 | The outputs down | the outputs call, as at a stop. The decks' streams go on writing silence: no device is closed, so nothing is opened again on the way out |
+| 3 | `deck.conf` written | what a hand changed is published to the disk thread with its wake at once, as at a stop, not after `preferences.write_after_ms` |
+| 4 | The screen dark | the drawing thread stops presenting and the backlight goes to 0. Its state is kept: the menu, the overlay, the browser stand as they were |
+| 5 | The lights off | the panel's LEDs (`xz:*`) off; the jogs' displays sent a dark frame, if one is found; the deck's and the pads' LEDs are the power controller's and the panel controller's frames, which we cannot address yet |
+| 6 | Nothing else | the drives stay mounted (a stick pulled in standby is the disk thread's, as at any time); the network stays up and a paired desktop can still browse; the decks keep their tracks and places; the supervisor and its watchdog are untouched: the program still beats |
+
+While in standby every control is read and none acts: the TEMPO sliders, the knobs and the
+touch screen change nothing, so what a hand moved in the dark is not applied on the way out.
+The knobs come back uncaught, as after any change under them.
+
+Coming out:
+
+| | What |
+|---|---|
+| 1 | The press that wakes does nothing else: it is swallowed |
+| 2 | The backlight up and the drawing thread presenting, its first frame the state as it stands |
+| 3 | The lights as they were |
+| 4 | The outputs up at the next tick every deck is `running` and silent. The rule's time since the kernel's start has passed by then, but whether bringing the outputs up late in a run gives the transient heard in the first seconds is not known |
+
+### What the owner sees and presses (Proposed, for the owner to read)
+
+| He | Sees and hears |
+|---|---|
+| presses the standby key, both decks stopped | the sound goes, the screen goes dark, the panel's lights go out. The standby key's own light, if it has one we can drive, lit |
+| presses it with a deck playing | nothing: the deck plays on |
+| presses the standby key, or any key, in standby | the screen back as he left it, the lights back, the sound back a tick later. The press does nothing else |
+| turns the power switch off | the power-off, as today: stock's standby (shape B) |
+| leaves the unit with both decks stopped and nothing touched for the idle time | standby, as by the key. The idle time is off until he sets one (a menu setting kept in `deck.conf`, a choice) |
+
+### What needs a reading on the unit
+
+- The standby key's bytes: the power controller's reply bytes 24 and 25 are keys, and which bit is the standby key is not shown. A logging run with the key pressed.
+- Whether the standby key has a light we can drive, and by what: it is the power controller's, by its frames, which the kernel's driver writes.
+- Whether the power controller restarts the main supply when the standby key is pressed after a power-off with the switch on (shape B's way out).
+- Whether the outputs brought up again in a long run give the transient heard in the first seconds.
+- A dark frame for each jog's display (`jog-display.md`).
+- The backlight's known fault: a step while lit can leave it dimmer until switched fully off and on. Standby goes to 0 and back, which the kernel's session says is the clean way.
+- What standby saves: the unit's draw on, in shape A, and in shape B, measured at the wall.
+
+### Where it is checked (when built)
+
+Pure, beside `control/`: the standby's rules in the step (in, refused, out, the swallowed
+press, the idle time). On the emulator, area `far`: the key at the power controller's far end
+taking the outputs down and up. The emulator has no panel light and no real backlight, so
+the screen and the lights are the unit's to show.
+
 ## How it is checked
 
 Pure tests are beside their code and run in the `deck` binary (`zig build test`); every
@@ -485,10 +601,22 @@ Unbuilt, or a stand-in:
 - The tracker and the platter's state machine move to core, decided per file in
   [deck.md](deck.md), "Open".
 - Why the outputs give a transient when brought up in the kernel's first seconds is not known; `control.outputs_after_ms` is a time standing in for the cause, set from what was heard on the unit (a transient at 0.7, 1.3 and 2.7 s, a mild click at 4.9 s, clean at about 10 s).
-- CUE is decoded and ignored.
+- CUE is decoded and ignored. The loop keys are not charted. What the controls do with both is proposed above ("CUE and the loop keys").
+- Standby and wake are not built: proposed above, for the owner to read.
 - CDJ mode does not exist.
 - BEAT and the beat fractions have no effect: no deck has a beat grid.
 - A preset chosen uncatches the knob, so a turn changes nothing until the knob reaches the preset's value. Asked for instead: a turn updates the time. Awaiting the owner's answer.
+
+To refactor, and what moves to `zlktr-core` (no XDJ-XZ byte in it; the board's "What moves
+to core", "Controls: what a control means"):
+
+| File | Refactor | To core |
+|---|---|---|
+| `control/step.zig` (992 lines) | one function over five concerns: a deck's controls (SHIFT, JOG MODE, the knob, the slider, TEMPO RESET), loads (LOAD and the lanes), the menu, browser and pairing (the touch screen's routing and the browse encoder), the outputs, a drive's settings. Split into a sub-step for each, each with its own part of `State` and its own tests, under the one `step` that stays the only writer. `Input.control` is `control_map.Change`, whose `Control` is the XDJ-XZ's map: the step should take a controller's vocabulary (a deck's slider, its SHIFT, its knob, its loop keys) that the map produces, so the map is the only file that knows bytes | the deck's controls' rules, once they take that vocabulary: what a slider, a SHIFT, a knob mean to a deck is another controller's too. The touch routing stays: it is this panel's geometry (`scene/targets.zig`) |
+| `control/settings.zig` | three things in one: an absolute control with catch-up, a dead band and stop zones; the brake, start and lift settings and presets; the overlay's `Times`, which is the screen's. It imports `disk/preferences.zig` for `Kept`, the wrong way round: the settings are what is kept, so `deck.conf`'s value should take the settings' type, or both core's settings table's | the catch-up control, given its range, its top and its band as parameters in place of `config.control`; the vinyl times and presets as a model. The overlay's times stay with the screen |
+| `control/surface.zig` | `Hold` (up, down, cooling) is generic; `Deck` is what this thread publishes, tied to `engine.command.Surface` | `Hold`, with its cool-down a parameter. `Deck` and the `Surface` it makes go with the board's "A deck's model" decision |
+| `control/tempo.zig` | the line (a detent around a centre, a range at each stop, held past it) and one unit's calibration (`config.control.sliders`) are in one function keyed by `board.Deck` | the line, taking a calibration; the calibration stays in `config.zig` as the XDJ-XZ's |
+| `threads/Controls.zig` (662 lines) | two jobs: the controls (links, the touch screen, the step, its effects) and the jogs' displays (`JogDisplay`, `viewJogs`, `takeArt`, `writeJog`, about 200 lines). The displays could be a module of their own the thread calls, as the links line's. `send` drops an event at a full ring (a defect, below). `Said` carries counters nobody reads | none: it is the thread, the links' nodes, `io_uring` and `os` |
 
 Never measured on the unit:
 

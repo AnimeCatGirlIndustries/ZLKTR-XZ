@@ -241,6 +241,22 @@ When ends cross:
 A signal sent before the wakes are open is dropped by the kernel, as any signal to PID 1
 with no way to take it is.
 
+## Standby (Proposed)
+
+Not built; for the owner to read before it is built. The deck program's half, and the three
+shapes standby can take on this unit, are in [controls.md](../../deck/spec/controls.md),
+"Standby and wake (Proposed)".
+
+| Shape | The supervisor's part |
+|---|---|
+| A: the program's standby, the SoC running | none. The program goes on beating and the watchdog is kicked as at any time. The services run: the deck keeps its address and a paired desktop can still reach it |
+| B: the power-off | built: it is "How a run ends". The stock unit's standby is the same last frame to the power controller, so a power-off is the stock unit's standby. If the standby key is to power off as the switch does, the supervisor takes it as a fourth way to ask the power-off: from the program, which reads the key, by `SIGUSR2` to PID 1 as busybox's `poweroff` does, so nothing new is opened. Whether the key then wakes the unit with the switch on is the power controller's, not known |
+| C: suspend to RAM | the end of a run grows a third outcome, a suspend: the program told first (as at a stop, but kept running), `sync`, the watchdog left to its driver (it stops counting in the SoC's low-power modes), `/sys/power/state` written, and on resume the program told it is back. Not proposed: nothing can wake the machine as wired today |
+
+Open for shape B: whether a power-off asked by the standby key with the power switch still
+on is a restart (as `poweroff` with the switch on is today) or a power-off held until the key
+is pressed again; that is the power controller's, and a reading on the unit.
+
 ## Tests
 
 | Kind | Where | Checks |

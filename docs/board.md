@@ -28,7 +28,7 @@ out of the deck program (below, "What moves to core").
 | Integration | remediation | `main`, this board, `AGENTS.md`, the build, the unit's images | failed LOAD; the core pin; pure tests in a 32-bit container |
 | Jog | Deck thread architecture and performance | `jog/`, `engine/platter.zig`, `engine/deck.zig`, `threads/deck.zig`; [controls.md](components/deck/spec/controls.md), [deck.md](components/deck/spec/deck.md), [deck-thread.md](components/deck/spec/deck-thread.md) | a recording of the wheel under a hand, then the thresholds and the hold band from it; the replay reading a recorded trace |
 | Cues and loops, the engine | Sinc engine build and design | `sinc/`, `dsp/`, `engine/block.zig`; [engine.md](components/deck/spec/engine.md), [sinc.md](components/deck/spec/sinc.md) | spec of cues and loops (the engine's held loop exists and has no caller); `sinc/` and `dsp/` to core |
-| Controls and power | Prototype refactoring and architecture plan | `control/`, `threads/Controls.zig`, the supervisor's stop; [controls.md](components/deck/spec/controls.md), [supervisor](components/supervisor/spec/README.md) | spec of standby and wake, with the kernel's session; CUE and the loop keys' gating; the Controls rows |
+| Controls and power | Prototype refactoring and architecture plan | `control/`, `threads/Controls.zig`, the supervisor's stop; [controls.md](components/deck/spec/controls.md), [supervisor](components/supervisor/spec/README.md) | the owner's choices on standby; the standby key's bytes and the loop keys' at a charting run; the Controls rows |
 | Links: LEDs, mixer, jog display | Jog wheel interface development | `links/`, `control/jog_view.zig`; [jog-display.md](components/deck/spec/jog-display.md); a links spec, which does not exist | the links spec; what is known of the panel's and mixer's written frames (`../xzii/docs/boards/xdj-xz/panel-protocol.md`, "Transmit commands"; `refs/heads/review/firmware-inventory-20261124`, `notes/controller-protocol-fields.md`); LED addressing is not charted and needs a sitting |
 | Screen | UI port development plan | `src/draw/`, `scene/`, `display/`, `threads/Draw.zig`; [screen.md](components/deck/spec/screen.md) | a loading or refused track on screen; the Screen rows; what cues, loops and the mixer settings show |
 | Disk and library | Filesystem and cache abstraction layer | `files/`, `disk/`, `arena/`, `codec/`, `waveform/`; [files.md](components/deck/spec/files.md), [arena.md](components/deck/spec/arena.md) | spec of the library on a drive (the database, a USB browser in place of the first-file rule), with core's schema; `codec/`, `disk/convert.zig` and `waveform/` to core |
@@ -82,7 +82,7 @@ check, the write batch's shape. The schema in code waits on the container questi
 | Files and the library | `src/deck/files/` (the ops), `disk/browser.zig`, `disk/preferences.zig`; the library's schema is core's spec with no code | first: the database (schema, open, migrate, writer, reader); then the op vocabulary and the navigator's paging | both ends read and write the same library | asked |
 | A deck's model | `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`, `engine/block.zig`, `engine/command.zig` | decided per file ([deck.md](components/deck/spec/deck.md), "Open"): the tracker, the platter's state machine, the deck's step, state and commands to core, after the tracker takes a neutral sample, the thresholds become one parameter and `render` splits into the step and the making; `jog/reply.zig`, `engine/report.zig`, `threads/deck.zig` and the making of the block stay; `engine/block.zig` is the engine line's | another controller, and a deck on the desktop: the model developed and replayed there, the emulator and the unit the last check | decided; the refactors here first, the move after the recording's round |
 | Cues, loops, points | core holds `model.points` and `model.grid`; the deck has no cue or loop yet | built in core from the start | the desktop edits what the deck plays | not built |
-| Controls: what a control means | `control/step.zig`, `settings.zig`, `tempo.zig` | the parts with no XDJ-XZ byte in them | another controller | asked |
+| Controls: what a control means | `control/step.zig`, `settings.zig`, `surface.zig`, `tempo.zig` | read per file ([controls.md](components/deck/spec/controls.md), Open): the knob's catch-up control and the vinyl times, `Hold`, the slider's line given a calibration, and the deck's controls' rules once the step takes a controller's vocabulary in place of the XDJ-XZ's `Control`; the touch routing and the thread stay | another controller | specified |
 | LED patterns, mixer settings | not built | the patterns and the settings' meaning in core; the bytes on the wire stay in `links/` | another controller; the desktop sets them | not built |
 | Drawing | `src/draw/`, `scene/` | `src/draw/` yes, as it is (it imports only core); `scene/` once a screen model replaces the program's types; `display/` no, it is the unit's | the owner wants the screen developed on the desktop and checked on the emulator: the desktop builds the same list and draws it with its own display (screen.md, "Portability") | proposed |
 
@@ -93,6 +93,7 @@ check, the write batch's shape. The schema in code waits on the container questi
 | Ten minutes at the unit with the trace on: scratches, fast moves, spins and let-gos, on a playing and a stopped deck | every jog threshold; the hold band |
 | With a preset chosen, does the knob take the time over from its first turn (the value jumps to the knob's place), or keep the catch-up? | the preset row below |
 | A deck program that keeps failing: retried for ever at a capped interval, with the failure on the screen? | the supervisor's give-up row |
+| Standby ([controls.md](components/deck/spec/controls.md), "Standby and wake (Proposed)"): the program's standby (shape A) first? Refused while a deck plays, or the decks stopped? Woken by any key, or the standby key alone? An idle time, and its default? | building standby |
 | The handshake and keying rethink | the seal's key derivation only |
 | The library's container: one file, or `library.db` with `assets.db` beside it | where waveforms live and how a library is opened: the schema in code, in core |
 
@@ -115,15 +116,17 @@ check, the write batch's shape. The schema in code waits on the container questi
 
 | Item | State | Who |
 |---|---|---|
-| With a preset chosen, turning the brake knob updates that time | built otherwise: nothing moves until the knob reaches the preset's value (`control/settings.zig` `choose`). Waits on the owner | — |
-| The lift is settable only in steps of about 45 ms (it shares the 0 to 5 s line) | open | — |
-| Which stop of the knob reads 0, its real lowest and highest readings | unrecorded; a logging run on the unit | — |
-| After lost replies a caught knob's level counts as a hand's change and stops a drive's settings being applied | open (`control/settings.zig` `turned`) | — |
-| A deck event that finds its ring full is dropped, not retried: a ready track or a TEMPO RESET can be lost | open (`threads/Controls.zig`) | — |
-| At a stop with the power controller's node closed, the outputs stay up | open | — |
-| Touches are sent raw; a held finger spreads over tens of pixels and rows are 40 px | open | — |
-| BEAT and the beat fractions | drawn, no effect: no beat grid | — |
-| No machine test presses SHIFT, JOG MODE or TEMPO RESET, or follows a knob value to a deck | open | — |
+| Standby and wake | specified (Proposed: [controls.md](components/deck/spec/controls.md), [supervisor](components/supervisor/spec/README.md)); waits on the owner's choices and the standby key's bytes | Prototype refactoring and architecture plan |
+| CUE and the loop keys: the controls' half | specified (Proposed, agreed with the cues and loops line); the loop keys are not charted | Prototype refactoring and architecture plan |
+| With a preset chosen, turning the brake knob updates that time | built otherwise: nothing moves until the knob reaches the preset's value (`control/settings.zig` `choose`). Waits on the owner | Prototype refactoring and architecture plan |
+| The lift is settable only in steps of about 45 ms (it shares the 0 to 5 s line) | open | Prototype refactoring and architecture plan |
+| Which stop of the knob reads 0, its real lowest and highest readings | unrecorded; a logging run on the unit | Prototype refactoring and architecture plan |
+| After lost replies a caught knob's level counts as a hand's change and stops a drive's settings being applied | open (`control/settings.zig` `turned`) | Prototype refactoring and architecture plan |
+| A deck event that finds its ring full is dropped, not retried: a ready track or a TEMPO RESET can be lost | open (`threads/Controls.zig`) | Prototype refactoring and architecture plan |
+| At a stop with the power controller's node closed, the outputs stay up | open | Prototype refactoring and architecture plan |
+| Touches are sent raw; a held finger spreads over tens of pixels and rows are 40 px | open | Prototype refactoring and architecture plan |
+| BEAT and the beat fractions | drawn, no effect: no beat grid | Prototype refactoring and architecture plan |
+| No machine test presses SHIFT, JOG MODE or TEMPO RESET, or follows a knob value to a deck | open | Prototype refactoring and architecture plan |
 
 ## Screen
 
