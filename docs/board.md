@@ -101,11 +101,10 @@ the container's code, the deck's reader) until the owner has read them.
 | Ten minutes at the unit with the trace on: scratches, fast moves, spins and let-gos, on a playing and a stopped deck | every jog threshold; the hold band |
 | With a preset chosen, does the knob take the time over from its first turn (the value jumps to the knob's place), or keep the catch-up? | the preset row below |
 | A deck program that keeps failing: retried for ever at a capped interval, with the failure on the screen? | the supervisor's give-up row |
-| Standby ([controls.md](components/deck/spec/controls.md), "Standby and wake (Proposed)"): the program's standby (shape A) first? Refused while a deck plays, or the decks stopped? Woken by any key, or the standby key alone? An idle time, and its default? | building standby |
+| Standby ([controls.md](components/deck/spec/controls.md), "Standby and wake (Proposed)"): the shape is settled (below, Supervisor). Still to answer: refused while a deck plays, or the decks stopped? Woken by any key, or the standby key alone? An idle time, and its default? | building standby |
 | LOAD with the navigator closed: open the navigator on the last source and load nothing (proposed), in place of the first loadable file? ([library.md](components/deck/spec/library.md)) | the USB browser's LOAD; deleting the first-file rule |
 | Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
 | Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
-| Settings on the unit's flash: a `config` volume beside `deck.conf` on the stick would be a second home for the settings. One home, or both, and which wins? Each answer's consequences: [supervisor](components/supervisor/spec/README.md), "Settings: the config volume against deck.conf" | the flash root's `config` volume |
 | The library's tables and columns and the container's layout, as proposed in core (`../zlktr-core/docs/spec/schema.md`, `tables.md`, `container.md`): to be read and settled by the owner. The shape (one file a library, assets a table, a container under `.zlktr`) is settled | everything built on the library: core's statements and batch, the deck's reader, the desktop's scanner |
 
 ## The jog
@@ -190,6 +189,7 @@ the container's code, the deck's reader) until the owner has read them.
 
 | Item | State | Who |
 |---|---|---|
+| IPv6: the kernel gains it in every variant, and it is wanted in core as well. The deck is IPv4 only today: its sockets, discovery, the address scripts, the address it shows | asked: what the deck and core need (SLAAC, link-local, discovery over IPv6), as a Proposed section of [net.md](components/deck/spec/net.md) | 9p and network code audit |
 | `main` does not build against zlktr-core's `main`: `net/identity.zig` passes the serial to `ids.controllerUid`, which now takes the MAC alone (the owner's decision; core e4237d1) | fixed: the uid is made from the record's `mac` line alone and its serial is not read (`net/identity.zig`, its test). The supervisor still writes the serial, and still says `missing no-serial` for a unit without one, which then has no uid: the supervisor's to change (`src/supervisor/identity.zig`) | 9p and network code audit |
 | The desktop pairs by the deck's code; the deck finds it, resumes, browses and loads a file | shown on the unit once, before the 9P change; not since | 9p and network code audit |
 | A peer that accepts and says nothing leaves the deck connecting for good; a late flush can end the next session | fixed: the connect and the opening share `config.net.open_within_ms` (`threads/Disk.zig`), and a session's end clears its flushes (`files/Files.zig`, with a system test). No test gives a peer that says nothing, so the deadline itself is not run | 9p and network code audit |
@@ -208,6 +208,7 @@ the container's code, the deck's reader) until the owner has read them.
 
 | Item | State | Who |
 |---|---|---|
+| Standby is the program's: the lights, the screen, the jogs' displays and the mixer off, the outputs muted, perhaps a lower processor clock; the system keeps running, with no suspend to RAM or disk. Only the standby light stays, which is shared with REC and behaves differently in standby | settled; to be specified from the stock unit's behaviour and built here. The links' part needs the kernel's session (`mculink.standby`) | Prototype refactoring and architecture plan |
 | The root on the unit's NAND in place of a RAM root: the kernel's session proposes UBIFS on UBI (`../xz-linux/xz/docs/kernel/notes/flash-root.md`): volumes `system` (read-only root), `config`, `data`; the release kernel mounts `system` and runs the supervisor as init, no initramfs; the utility image keeps the TFTP RAM root. This project's side: the supervisor as init on a mounted root and what it mounts, its stop unmounting the writable volumes, the root as a volume image in the build, what the kernel keeps | specified (Proposed: [supervisor](components/supervisor/spec/README.md), "The root on the unit's flash"); waits on the owner (the settings' home; whether the utility image mounts the writable volumes) and on the kernel's map | Prototype refactoring and architecture plan, with the kernel's session; the image's build, remediation |
 | A deck program that fails five times in a minute is given up for good, with one log line; a service likewise | open (`supervisor/services.zig`). Waits on the owner | — |
 | A hung deck is never killed: the hardware watchdog resets the machine after about 70 s | open | — |
@@ -248,6 +249,7 @@ Each is deleted with the tests that exist only for it, or given its caller.
 
 | Item | State | Who |
 |---|---|---|
+| Names still saying `xzii` (`xzii.source=`, `xzii.image=`, `XZII_HOLDER`, the stick's directory) | to be renamed `zlktr` later, with the owner | — |
 | The emulator's take of the sound path fails when the host is loaded (failed at a load of 11 to 14, passed twice at 6, on one commit). Builds and emulator runs before a landing are not taken in turn, so several sessions at once make the load | open: the take's limit under load, or runs taken in turn | — |
 | `tools/land` is refused by other sessions' permission settings (it moves `main`), so a session cannot land its own work yet | open; the owner allows it, or landings go through the session that holds `main` | — |
 | Pure tests run for the 32-bit target in a container, so no pure change needs the emulator | not built; `zig build` compiles them for the deck meanwhile | — |
