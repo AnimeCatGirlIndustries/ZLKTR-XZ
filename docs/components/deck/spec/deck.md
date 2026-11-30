@@ -275,6 +275,30 @@ are [controls.md](controls.md).
 counted. A press the deck's state refuses (OUT with no start, RELOOP with nothing set, a beat
 loop with no grid) is counted by its kind.
 
+**CUE in the platter's other states**, proposed by this line: felt, so for the owner to read
+with engine.md's table. The rule is one: on a stopped deck CUE marks where the record stands;
+on a playing deck it returns to the cue point and stops, whatever the platter is doing.
+
+| The platter | The deck | CUE pressed | CUE let go |
+|---|---|---|---|
+| Held, touched | stopped | the cue point moves to where the deck stands: the hand finds the beat, CUE marks it | nothing |
+| Held, touched | playing | the deck goes to the cue point and stops; the hold goes on, anchored at the cue point where the platter is, so the hand moves the record from the cue | nothing |
+| Held, let go and coasting | stopped | the cue point moves to the frame heard at the press; the coast is followed on | nothing |
+| Spin | playing | the deck goes to the cue point and stops; the spin ends, Free | nothing |
+| Held, touched, while sounding from the cue | | the hand takes the record where it is | the deck goes back to the cue point and stops, as engine.md's table |
+| Scrub | | none: a scrub lasts only while SHIFT is held, so this is SHIFT and CUE, a control the controls line names | |
+
+**IN ADJUST and OUT ADJUST**: with IN or OUT held, that end of the loop moves at the
+platter's own rate, as a hold moves the track: a turn is `turn_frames` (1.8 s at 33⅓), one
+count 12.25 frames, the end rounded to a whole frame. A loop under adjustment goes on
+looping, so its new length is heard at once. The end stays within the track, and the start
+before the end by the shortest loop the engine walks, which is the engine line's to give.
+
+**Who builds which**: this line builds the deck's half (`next`, `render`, `Cut`, `Counts`,
+`Report` and their cases), since `render` is also to split into the step and the making
+(below, "Open"); the engine line builds the block's (`Made.seams`, the loop's walk), and the
+disk line the stored points with a lane's `ready`.
+
 ## How it is checked
 
 Pure tests beside the code, in the `deck` binary (`zig build test`); the tracks are made in
