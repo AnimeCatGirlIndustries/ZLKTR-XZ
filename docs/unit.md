@@ -56,7 +56,8 @@ images disagree. That was measured on the emulator over a copy of the unit's fla
 was on 2026-11-15, and the chip was byte-identical afterwards; the unit's flash today has
 not been measured. A utility image then goes on with no volumes; a release image has no
 root and restarts for ever. An attach formats a partition only when it is blank or already
-laid out. Check the line (`boot.txt` in the package) before `xs select` or `xs load`, and
+laid out. Check the line (`bootargs` in the package's `manifest.json`, or `xs image inspect DIR/boot.itb`)
+before `xs select` or `xs load`, and
 make the first boot of an attaching image on a unit with the owner's knowledge.
 
 The layout writes the NAND, replacing the stock software's region, and is made on the
@@ -70,13 +71,17 @@ to a unit.
 2. Copy the newest package spec whose kernel matches `kernel.lock`
    (`/Volumes/PMD/Projects/zlktr-xz/.tmp/pkg-<commit>/hardware.toml`) and put in the new
    root's SHA-256 and path.
-3. `xs package SPEC --out DIR`, `xs image add NAME DIR/boot.itb --origin ...`, `xs select NAME`.
+3. `xs package SPEC --loader /Volumes/PMD/build/loader/ID --out DIR`, for the loader build the
+   unit runs (the INFO tab's BOOT LOADER row names it): `1471a695` tries TFTP, then NAND B,
+   then NAND A; `1471a695-ab` tries TFTP, then NAND A, then NAND B. Then
+   `xs image add NAME DIR/boot.itb --origin ...` and `xs select NAME`.
 4. Restart. Keep the last image proven on the unit selected as the way back, and
    `xs image remove` what is superseded.
 
 To load an image without selecting it: `touch /run/deck.hold; kill -TERM $(pidof deck)` on
 the unit, `echo 0 >` each `/sys/bus/usb/devices/1-1.*/authorized` for a stick still plugged
-(`xs load` refuses while a block device exists), then `xs load NAME --stop-deck`.
+(`xs load` refuses while a block device exists), then `xs load NAME --stop-deck`. `xs load`
+takes a name, a boot file or a package's directory; it does not package.
 
 A restart sometimes boots recovery from NAND B instead (`xzii.source=nand-b` in
 `/proc/cmdline`): the boot loader asks for this machine's address once and can miss.
