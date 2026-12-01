@@ -71,9 +71,11 @@ to a unit.
 2. Copy the newest package spec whose kernel matches `kernel.lock`
    (`/Volumes/PMD/Projects/zlktr-xz/.tmp/pkg-<commit>/hardware.toml`) and put in the new
    root's SHA-256 and path.
-3. `xs package SPEC --loader /Volumes/PMD/build/loader/ID --out DIR`, for the loader build the
-   unit runs (the INFO tab's BOOT LOADER row names it): `1471a695` tries TFTP, then NAND B,
-   then NAND A; `1471a695-ab` tries TFTP, then NAND A, then NAND B. Then
+3. `xs package SPEC --loader /Volumes/PMD/build/loader/1471a695 --out DIR`. A package is made
+   for a loader build's memory map and FIT configuration. The unit's installed loader
+   (`386283b6`, on both copies) shares them with `1471a695` and `1471a695-ab`, which are not
+   installed and differ from each other only in boot order (TFTP, NAND B, NAND A; and TFTP,
+   NAND A, NAND B), so `1471a695` serves all three. Then
    `xs image add NAME DIR/boot.itb --origin ...` and `xs select NAME`.
 4. Restart. Keep the last image proven on the unit selected as the way back, and
    `xs image remove` what is superseded.
