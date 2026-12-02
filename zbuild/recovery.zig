@@ -33,10 +33,10 @@
 //! strace, a link for every tool BusyBox has, a host name file and two mount points of its
 //! own layout; none of them is called by the controller's software, and none is here.
 //!
-//! The kernel's recovery variant has no UBI driver, so that nothing can attach the flash
-//! while a writer has it: of the UBI tools here only `ubiformat` does its work on that
-//! kernel (it writes the partition itself); the others are for a kernel that has the
-//! driver, and here say what they are and no more.
+//! The kernel's recovery variant has UBI and attaches nothing by itself (its command line
+//! names no partition for it), so the flash is free for a writer: the controller's install
+//! formats the partition, attaches it, makes its volumes and writes them with the UBI
+//! tools here, from recovery.
 //!
 //! The emulator's `recovery` start (zbuild/emulator.zig) holds a booted image to this
 //! description: every tool of `tools` is asked for there.

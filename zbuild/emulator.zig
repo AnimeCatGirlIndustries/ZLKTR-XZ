@@ -48,7 +48,7 @@
 //!               the recovery root image (zbuild/recovery.zig) on the kernel's `recovery`
 //!               variant, as the unit boots it for a write to its flash: the supervisor's
 //!               recovery plan (the network, SSH, no deck program, nothing of the flash
-//!               mounted, no UBI), and the machine asked over SSH for everything the
+//!               mounted, UBI attached to nothing), and the machine asked over SSH for everything the
 //!               controller's software relies on there: each tool the image's manifest
 //!               names, the flash's table and its partitions' geometry, one raw erase block
 //!               written by `mtd-block-write` and read back equal as the controller reads
@@ -276,6 +276,21 @@ const block_refused = block_setup ++
     "mtd-block-write /dev/mtd$n $(cat $d/size) /tmp/block 2>&1; echo $?; " ++
     "[ \"$(back $at)\" = \"$was\" ] && [ \"$was\" = \"$(sha256sum < /tmp/block)\" ] && echo unchanged";
 
+/// The `ubi` partition laid out with mtd-utils' tools on a kernel that has UBI and has
+/// attached nothing: formatted, attached, the layout's volumes made (zbuild/flash.zig), a
+/// file written to the first as a volume update and read back from the volume's device,
+/// and the partition detached again.
+const volumes_laid_out = std.fmt.comptimePrint(
+    "n=; for m in /sys/class/mtd/mtd?; do [ \"$(cat $m/name)\" = {s} ] && n=${{m##*mtd}}; done; " ++
+        "ubiformat -y -q /dev/mtd$n >/dev/null && ubiattach -p /dev/mtd$n >/dev/null && " ++
+        "ubimkvol /dev/ubi0 -N {s} -s {d} >/dev/null && ubimkvol /dev/ubi0 -N {s} -s {d} >/dev/null && ubimkvol /dev/ubi0 -N {s} -m >/dev/null && " ++
+        "head -c 300000 /dev/urandom > /tmp/volume && ubiupdatevol /dev/ubi0_0 /tmp/volume && " ++
+        "[ \"$(head -c 300000 /dev/ubi0_0 | sha256sum)\" = \"$(sha256sum < /tmp/volume)\" ] && " ++
+        "echo \"$(ubinfo -a | awk '/^Volume ID/ {{ n++ }} END {{ print n + 0 }}') volumes, the first written and read back\"; " ++
+        "ubidetach -p /dev/mtd$n >/dev/null && test ! -e /sys/class/ubi/ubi0 && echo detached",
+    .{ flash.ubi.name, flash.system.name, flash.system.bytes.?, flash.config.name, flash.config.bytes.?, flash.data.name },
+);
+
 /// What the recovery's machine is asked over SSH once it has its address, as root with the
 /// start's own key, and what each command is to write: what the controller's software
 /// reads of a unit in recovery before it writes, every tool the image's description names
@@ -300,8 +315,9 @@ fn recoveryAsks(b: *std.Build) []const Asked {
         .{ .command = "awk '{ printf \"%s=%s \", $2, $3 }' /proc/mounts", .says = "/=rootfs /proc=proc /sys=sysfs /dev=devtmpfs /run=tmpfs /tmp=tmpfs /sys/fs/cgroup=cgroup2 /dev/pts=devpts /sys/kernel/debug=debugfs" },
         // /tmp has room for what the controller stages there
         .{ .command = "df -k /tmp | awk 'NR == 2 { print ($4 >= 16384) ? \"room\" : \"short\" }'", .says = "room" },
-        // UBI is not attached, and this kernel has none to attach with
-        .{ .command = "test -e /sys/class/ubi && echo 'a UBI class'; test -e /dev/ubi_ctrl && echo 'a UBI control device'; echo none", .says = "none" },
+        // the kernel has UBI, for a writer to attach the flash with, and has attached nothing
+        // of its own
+        .{ .command = "test -e /dev/ubi_ctrl && echo 'a UBI control device'; for d in /sys/class/ubi/ubi[0-9]*; do test -e \"$d\" && echo \"attached: $d\"; done; echo end", .says = "a UBI control device\nend" },
         // the kernel's tree, which the controller reads the machine's kind from
         .{ .command = "test -s /sys/firmware/fdt && echo there", .says = "there" },
         // the words the kernel's reboot-mode driver writes a value for
@@ -330,6 +346,10 @@ fn recoveryAsks(b: *std.Build) []const Asked {
         // the write, and what is refused
         .{ .command = block_written, .says = "written" },
         .{ .command = block_refused, .says = "InvalidLength\n1\nInvalidGeometry\n1\nInvalidGeometry\n1\nunchanged" },
+        // the flash root laid out as the controller's install lays it out, from recovery: the
+        // partition formatted, attached, its three volumes made at the layout's sizes, the
+        // first written and read back, and the partition let go
+        .{ .command = volumes_laid_out, .says = "3 volumes, the first written and read back\ndetached" },
         // last: the restart into the loader's second copy, asked for as the controller's
         // script asks, a second after this command has answered
         .{ .command = "nohup sh -c 'sleep 1; /" ++ recovery.reboot_path ++ " secondary' >/dev/null 2>&1 & echo asked", .says = "asked" },
