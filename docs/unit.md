@@ -106,6 +106,29 @@ Restart again or `xs load` the image.
 At each boot read `realigned` in `/sys/kernel/debug/mculink/{power,panel}` and note it with
 how the unit got there; the kernel's session keeps the list.
 
+### The flash root
+
+The release root lives on the NAND's `ubi` partition, laid out as three volumes (`system`,
+`config`, `data`; the sizes are `zbuild/flash.zig`'s). Putting it there replaces the stock
+software's region of the flash. **`xs flashroot install` and `xs flashroot restore` write
+the unit's NAND and take no confirmation of their own: neither is run against the unit
+without the owner's word for that run.** `plan` only reads.
+
+They run with the unit in the recovery image: the recovery variant of the kernel in
+`kernel.lock` with the recovery root (`zig build recovery-root-publish`), which has UBI and
+attaches nothing by itself.
+
+```sh
+zig build system-volume-publish -Droot-keys=...        # the volume, into the root store
+xs flashroot plan    /Volumes/PMD/build/root/KEY       # the partition against the layout, its bad blocks, the tools, the image
+xs flashroot install /Volumes/PMD/build/root/KEY       # saves the partition, formats it, makes the volumes, writes system, reads it back
+xs flashroot restore store/flashroot/STAMP             # the way back: the partition erased and a save an install recorded written back
+```
+
+The layout comes from the volume's own manifest and the tools from the recovery image.
+On the emulator, over a copy of the stock software's flash, the install, a second install
+over the laid-out partition and the restore have each passed; none has run on the unit.
+
 ### The jog's trace
 
 The deck program keeps each deck's last jog replies and blocks, about four seconds of a
