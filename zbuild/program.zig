@@ -2,7 +2,8 @@
 //! in build.zig asks here, so each program has one description of how it is built.
 //!
 //! The programs are data: the deck program, which is a library module and a `main` over it,
-//! and the system tools, each a single root file. A probe or the measurement program goes in
+//! the system tools, each a single root file, and the recovery image's two tools over their
+//! module (`src/recovery/`). A probe or the measurement program goes in
 //! as an entry made from the deck's library (`src/probes/<name>/`, `src/measure/`).
 const std = @import("std");
 const core = @import("core.zig");
@@ -199,4 +200,43 @@ pub fn supervisorModule(b: *std.Build, os_module: *std.Build.Module, board_modul
 
 pub fn supervisor(b: *std.Build, module: *std.Build.Module) *std.Build.Step.Compile {
     return b.addExecutable(.{ .name = "supervisor", .root_module = module });
+}
+
+/// What the recovery image's own tools decide (src/recovery/), over the kernel's calls for
+/// the flash's geometry: the module both tools and their tests are made of.
+pub fn recoveryModule(b: *std.Build, os_module: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("src/recovery/root.zig"),
+        .target = os_module.resolved_target,
+        .optimize = os_module.optimize,
+        .imports = &.{.{ .name = "os", .module = os_module }},
+    });
+}
+
+/// The recovery image's own tools, each a program over that module and the kernel's calls,
+/// stripped as what is installed on the deck is. The name is the program's file in the
+/// image, which the controller's software calls it by.
+pub const RecoveryTools = struct {
+    block_write: *std.Build.Step.Compile,
+    reboot: *std.Build.Step.Compile,
+};
+
+pub fn recoveryTools(b: *std.Build, module: *std.Build.Module, os_module: *std.Build.Module) RecoveryTools {
+    return .{
+        .block_write = recoveryTool(b, "mtd-block-write", "src/recovery/mtd_block_write.zig", module, os_module),
+        .reboot = recoveryTool(b, "recovery-reboot", "src/recovery/recovery_reboot.zig", module, os_module),
+    };
+}
+
+fn recoveryTool(b: *std.Build, name: []const u8, source: []const u8, module: *std.Build.Module, os_module: *std.Build.Module) *std.Build.Step.Compile {
+    return b.addExecutable(.{
+        .name = name,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path(source),
+            .target = module.resolved_target,
+            .optimize = module.optimize,
+            .strip = true,
+            .imports = &.{ .{ .name = "recovery", .module = module }, .{ .name = "os", .module = os_module } },
+        }),
+    });
 }

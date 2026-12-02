@@ -122,7 +122,7 @@ pub fn signal(pids: []const u32, sig: services.Signal) void {
 /// where the end waits.
 pub fn finish(then: Ending, sticks_dir: []const u8, volumes: []const [:0]const u8) void {
     const began = os.sys.monotonicNs();
-    linux.sync();
+    os.sys.writeOut();
     log.info("written out in {d} ms", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
     unmountUnder(sticks_dir);
     letGoVolumes(volumes);

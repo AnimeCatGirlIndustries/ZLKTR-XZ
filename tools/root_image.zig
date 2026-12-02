@@ -1,19 +1,28 @@
-//! What the build does with a root outside the containers that make it: the utility root
-//! image (zbuild/root.zig) and the system volume made from it (zbuild/system.zig). The SSH
-//! keys' file looked at before it goes in, each image checked and its manifest written, and
-//! an image and its manifest copied to the root store.
+//! What the build does with a root outside the containers that make it: a root image
+//! (zbuild/root.zig, zbuild/recovery.zig) and the system volume made from the utility one
+//! (zbuild/system.zig). The SSH keys' file looked at before it goes in, each image checked
+//! and its manifest written, and an image and its manifest copied to the root store.
 //!
 //!   root_image keys FILE OUT
 //!       FILE holds SSH public keys, one a line, at least one, and nothing that is not one:
 //!       it is copied to OUT. Otherwise the build stops here, saying what FILE is.
 //!
-//!   root_image manifest IMAGE KEYS OUT_DIR INSTALLED CHECKOUT LIMIT CONTAINER RELEASE ARCH
-//!                       [--package NAME=VERSION=SHA256]... [--ours=PATH=FILE]...
-//!       IMAGE is held to what the kernel and the packaging project take (gzip, no more than
-//!       LIMIT bytes), and copied to OUT_DIR, which the build installs as INSTALLED under
-//!       its prefix, with a manifest: its SHA-256 and size, the
-//!       commit of CHECKOUT it was made from and whether that had changes not committed,
-//!       how many keys it lets in (never the keys), and what it was made of.
+//!   root_image manifest KIND STEP IMAGE KEYS OUT_DIR INSTALLED CHECKOUT LIMIT CONTAINER
+//!                       RELEASE ARCH [--package NAME=VERSION=SHA256]... [--ours=PATH=FILE]...
+//!                       [--tool=COMMAND=PATH=PACKAGE]... [--kernel-variant=NAME]
+//!       IMAGE, a root image of the kind KIND (`utility`, `recovery`), is held to what the
+//!       kernel and the packaging project take (gzip, no more than LIMIT bytes), and copied
+//!       to OUT_DIR, which the build installs as INSTALLED under its prefix, with a
+//!       manifest: its kind, its SHA-256 and size, the commit of CHECKOUT it was made from
+//!       and whether that had changes not committed, how many keys it lets in (never the
+//!       keys), and what it was made of: the packages, and each file of ours (--ours) with
+//!       its SHA-256 as it went in. With --kernel-variant, the kernel store's variant it is
+//!       the root of. With --tool, a list of the image's tools, each as it is called
+//!       (COMMAND) with its file's PATH in the image and, for one of a package, that
+//!       package and its version; an empty PACKAGE is one of ours, and has its file's
+//!       SHA-256 and size instead. A tool of a package that is not listed, or of ours with
+//!       no --ours at its path, stops the build. What it says begins with STEP, the
+//!       build's step.
 //!
 //!   root_image volume IMAGE ROOT_DIR OUT_DIR INSTALLED CHECKOUT CONTAINER COMPRESSOR
 //!                     TOOLS_PACKAGE TOOLS_VERSION [--package NAME=VERSION=SHA256]...
@@ -61,14 +70,14 @@ pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(arena);
     if (args.len < 2) return usage();
     if (std.mem.eql(u8, args[1], "keys") and args.len == 4) return keys(arena, io, args[2], args[3]);
-    if (std.mem.eql(u8, args[1], "manifest") and args.len >= 11) return manifest(arena, io, args[2..]);
+    if (std.mem.eql(u8, args[1], "manifest") and args.len >= 13) return manifest(arena, io, args[2..]);
     if (std.mem.eql(u8, args[1], "volume") and args.len >= 11) return volume(arena, io, args[2..]);
     if (std.mem.eql(u8, args[1], "publish") and args.len == 5) return publish(arena, io, args[2], args[3], args[4]);
     return usage();
 }
 
 fn usage() u8 {
-    std.debug.print("root_image: keys FILE OUT | manifest IMAGE KEYS OUT_DIR INSTALLED CHECKOUT LIMIT CONTAINER RELEASE ARCH ... | volume IMAGE ROOT_DIR OUT_DIR INSTALLED CHECKOUT CONTAINER COMPRESSOR TOOLS_PACKAGE TOOLS_VERSION ... | publish FROM_DIR IMAGE_NAME STORE\n", .{});
+    std.debug.print("root_image: keys FILE OUT | manifest KIND STEP IMAGE KEYS OUT_DIR INSTALLED CHECKOUT LIMIT CONTAINER RELEASE ARCH ... | volume IMAGE ROOT_DIR OUT_DIR INSTALLED CHECKOUT CONTAINER COMPRESSOR TOOLS_PACKAGE TOOLS_VERSION ... | publish FROM_DIR IMAGE_NAME STORE\n", .{});
     return 2;
 }
 
@@ -135,26 +144,97 @@ fn git(arena: std.mem.Allocator, io: Io, checkout: []const u8, what: []const []c
     return std.mem.trim(u8, got.stdout, " \n");
 }
 
+/// What a root image was made of, as the build's description says it in the arguments
+/// after the positional ones.
+const MadeOf = struct {
+    packages: []const Package,
+    ours: []const Ours,
+    tools: []const Tool,
+    kernel_variant: ?[]const u8,
+
+    const Package = struct { name: []const u8, version: []const u8, sha256: []const u8 };
+    /// A file of ours: its path in the image, from the image's root, and the file it was.
+    const Ours = struct { path: []const u8, file: []const u8 };
+    /// A tool as it is called, its file's path in the image, and its package's name; an
+    /// empty name is one of ours.
+    const Tool = struct { command: []const u8, path: []const u8, package: []const u8 };
+
+    /// `--package NAME=VERSION=SHA256`, `--ours=PATH=FILE`, `--tool=COMMAND=PATH=PACKAGE`
+    /// and `--kernel-variant=NAME`, in any order. Anything else is not read.
+    fn read(arena: std.mem.Allocator, args: []const []const u8) error{ NotRead, OutOfMemory }!MadeOf {
+        var packages: std.ArrayList(Package) = .empty;
+        var ours: std.ArrayList(Ours) = .empty;
+        var tools: std.ArrayList(Tool) = .empty;
+        var kernel_variant: ?[]const u8 = null;
+        var i: usize = 0;
+        while (i < args.len) : (i += 1) {
+            const arg = args[i];
+            if (std.mem.eql(u8, arg, "--package")) {
+                i += 1;
+                if (i == args.len) return error.NotRead;
+                var fields = std.mem.splitScalar(u8, args[i], '=');
+                const name = fields.next() orelse return error.NotRead;
+                const version = fields.next() orelse return error.NotRead;
+                const sha256 = fields.next() orelse return error.NotRead;
+                if (fields.next() != null) return error.NotRead;
+                try packages.append(arena, .{ .name = name, .version = version, .sha256 = sha256 });
+            } else if (std.mem.cutPrefix(u8, arg, "--ours=")) |entry| {
+                const at = std.mem.indexOfScalar(u8, entry, '=') orelse return error.NotRead;
+                try ours.append(arena, .{ .path = entry[0..at], .file = entry[at + 1 ..] });
+            } else if (std.mem.cutPrefix(u8, arg, "--tool=")) |entry| {
+                var fields = std.mem.splitScalar(u8, entry, '=');
+                const command = fields.next() orelse return error.NotRead;
+                const path = fields.next() orelse return error.NotRead;
+                const package = fields.next() orelse return error.NotRead;
+                if (fields.next() != null or command.len == 0 or path.len == 0) return error.NotRead;
+                try tools.append(arena, .{ .command = command, .path = path, .package = package });
+            } else if (std.mem.cutPrefix(u8, arg, "--kernel-variant=")) |name| {
+                if (name.len == 0 or kernel_variant != null) return error.NotRead;
+                kernel_variant = name;
+            } else return error.NotRead;
+        }
+        return .{ .packages = packages.items, .ours = ours.items, .tools = tools.items, .kernel_variant = kernel_variant };
+    }
+
+    /// The version of the package named `name`, or null when the image has none of that name.
+    fn versionOf(made: MadeOf, name: []const u8) ?[]const u8 {
+        for (made.packages) |package| if (std.mem.eql(u8, package.name, name)) return package.version;
+        return null;
+    }
+
+    /// The file of ours that went in at `path`, or null when none did.
+    fn oursAt(made: MadeOf, path: []const u8) ?[]const u8 {
+        for (made.ours) |entry| if (std.mem.eql(u8, entry.path, path)) return entry.file;
+        return null;
+    }
+};
+
 fn manifest(arena: std.mem.Allocator, io: Io, args: []const []const u8) !u8 {
     const cwd = Io.Dir.cwd();
-    const image_path = args[0];
-    const out_dir = args[2];
-    const installed = args[3];
-    const checkout = args[4];
-    const limit = try std.fmt.parseInt(u64, args[5], 10);
+    const kind = args[0];
+    const step = args[1];
+    const image_path = args[2];
+    const out_dir = args[4];
+    const installed = args[5];
+    const checkout = args[6];
+    const limit = try std.fmt.parseInt(u64, args[7], 10);
+    const made = MadeOf.read(arena, args[11..]) catch |e| switch (e) {
+        error.OutOfMemory => return e,
+        error.NotRead => return usage(),
+    };
 
     const image = try cwd.readFileAlloc(io, image_path, arena, .unlimited);
     if (image.len < gzip_magic.len or !std.mem.eql(u8, image[0..gzip_magic.len], &gzip_magic)) {
-        std.debug.print("root: the image is not a gzip stream: the container wrote {d} bytes that begin otherwise\n", .{image.len});
+        std.debug.print("{s}: the image is not a gzip stream: the container wrote {d} bytes that begin otherwise\n", .{ step, image.len });
         return 1;
     }
     if (image.len > limit) {
-        std.debug.print("root: the image is {d} bytes, and a root may be no more than {d}\n", .{ image.len, limit });
+        std.debug.print("{s}: the image is {d} bytes, and a root may be no more than {d}\n", .{ step, image.len, limit });
         return 1;
     }
-    const count = countKeys(try cwd.readFileAlloc(io, args[1], arena, .unlimited)) catch 0;
+    const count = countKeys(try cwd.readFileAlloc(io, args[3], arena, .unlimited)) catch 0;
     const commit = git(arena, io, checkout, &.{ "rev-parse", "HEAD" }) orelse {
-        std.debug.print("root: git does not say what commit {s} is at\n", .{checkout});
+        std.debug.print("{s}: git does not say what commit {s} is at\n", .{ step, checkout });
         return 1;
     };
     const changes = git(arena, io, checkout, &.{ "status", "--porcelain" }) orelse "?";
@@ -163,39 +243,49 @@ fn manifest(arena: std.mem.Allocator, io: Io, args: []const []const u8) !u8 {
     var text: Io.Writer.Allocating = .init(arena);
     const w = &text.writer;
     try w.print("{{\n  \"image\": \"{s}\",\n  \"sha256\": \"{s}\",\n  \"bytes\": {d},\n  \"limit_bytes\": {d},\n", .{ image_name, sha, image.len, limit });
-    try w.print("  \"kind\": \"utility\",\n  \"format\": \"newc cpio, gzip\",\n  \"target\": \"arm-linux-musleabihf, cortex-a9\",\n", .{});
+    try w.print("  \"kind\": \"{s}\",\n", .{kind});
+    if (made.kernel_variant) |variant| try w.print("  \"kernel_variant\": \"{s}\",\n", .{variant});
+    try w.print("  \"format\": \"newc cpio, gzip\",\n  \"target\": \"arm-linux-musleabihf, cortex-a9\",\n", .{});
     try w.print("  \"commit\": \"{s}\",\n  \"uncommitted_changes\": {},\n  \"authorized_keys\": {d},\n", .{ commit, changes.len != 0, count });
-    try w.print("  \"userland\": {{\n    \"container\": \"{s}\",\n    \"alpine\": \"{s}\",\n    \"arch\": \"{s}\",\n    \"packages\": [", .{ args[6], args[7], args[8] });
-    var first = true;
-    for (args[9..]) |arg| {
-        if (!std.mem.eql(u8, arg, "--package")) {
-            if (std.mem.startsWith(u8, arg, "--ours=")) continue;
-            var fields = std.mem.splitScalar(u8, arg, '=');
-            const name = fields.next() orelse return usage();
-            const version = fields.next() orelse return usage();
-            const package_sha = fields.next() orelse return usage();
-            try w.print("{s}\n      {{ \"name\": \"{s}\", \"version\": \"{s}\", \"sha256\": \"{s}\" }}", .{ if (first) "" else ",", name, version, package_sha });
-            first = false;
-        }
+    try w.print("  \"userland\": {{\n    \"container\": \"{s}\",\n    \"alpine\": \"{s}\",\n    \"arch\": \"{s}\",\n    \"packages\": [", .{ args[8], args[9], args[10] });
+    for (made.packages, 0..) |package, n| {
+        try w.print("{s}\n      {{ \"name\": \"{s}\", \"version\": \"{s}\", \"sha256\": \"{s}\" }}", .{ if (n == 0) "" else ",", package.name, package.version, package.sha256 });
     }
     try w.print("\n    ]\n  }},\n  \"ours\": [", .{});
-    first = true;
-    for (args[9..]) |arg| {
-        const entry = std.mem.cutPrefix(u8, arg, "--ours=") orelse continue;
-        const at = std.mem.indexOfScalar(u8, entry, '=') orelse return usage();
-        const bytes = try cwd.readFileAlloc(io, entry[at + 1 ..], arena, .unlimited);
-        try w.print("{s}\n    {{ \"path\": \"/{s}\", \"sha256\": \"{s}\", \"bytes\": {d} }}", .{ if (first) "" else ",", entry[0..at], try hex(arena, bytes), bytes.len });
-        first = false;
+    for (made.ours, 0..) |entry, n| {
+        const bytes = try cwd.readFileAlloc(io, entry.file, arena, .unlimited);
+        try w.print("{s}\n    {{ \"path\": \"/{s}\", \"sha256\": \"{s}\", \"bytes\": {d} }}", .{ if (n == 0) "" else ",", entry.path, try hex(arena, bytes), bytes.len });
     }
-    try w.print("\n  ]\n}}\n", .{});
+    try w.print("\n  ]", .{});
+    if (made.tools.len != 0) {
+        try w.print(",\n  \"tools\": [", .{});
+        for (made.tools, 0..) |tool, n| {
+            try w.print("{s}\n    {{ \"command\": \"{s}\", \"path\": \"/{s}\", ", .{ if (n == 0) "" else ",", tool.command, tool.path });
+            if (tool.package.len != 0) {
+                const version = made.versionOf(tool.package) orelse {
+                    std.debug.print("{s}: the tool {s} is said to be of the package {s}, which is not one of the image's\n", .{ step, tool.command, tool.package });
+                    return 1;
+                };
+                try w.print("\"package\": \"{s}\", \"version\": \"{s}\" }}", .{ tool.package, version });
+            } else {
+                const file = made.oursAt(tool.path) orelse {
+                    std.debug.print("{s}: the tool {s} is said to be ours, and nothing of ours went in at /{s}\n", .{ step, tool.command, tool.path });
+                    return 1;
+                };
+                const bytes = try cwd.readFileAlloc(io, file, arena, .unlimited);
+                try w.print("\"sha256\": \"{s}\", \"bytes\": {d} }}", .{ try hex(arena, bytes), bytes.len });
+            }
+        }
+        try w.print("\n  ]", .{});
+    }
+    try w.print("\n}}\n", .{});
 
     try cwd.createDirPath(io, out_dir);
     try put(arena, io, try std.fs.path.join(arena, &.{ out_dir, image_name }), image);
     try put(arena, io, try std.fs.path.join(arena, &.{ out_dir, manifest_name }), text.written());
-    std.debug.print("root: {s}/{s} under the prefix (zig-out/ unless --prefix says otherwise)\nroot: {d} bytes ({d} KiB of the {d} MiB a root may be), sha256 {s}\nroot: commit {s}{s}; it lets in {d} SSH public key{s}; its manifest is {s} beside it\n", .{
-        installed,     image_name, image.len,                                                            image.len / 1024, limit / (1024 * 1024),
-        sha,           commit,     if (changes.len != 0) " with changes that are not committed" else "", count,            if (count == 1) "" else "s",
-        manifest_name,
+    std.debug.print("{s}: {s}/{s} under the prefix (zig-out/ unless --prefix says otherwise)\n{s}: the {s} root image, {d} bytes ({d} KiB of the {d} MiB a root may be), sha256 {s}\n{s}: commit {s}{s}; it lets in {d} SSH public key{s}; its manifest is {s} beside it\n", .{
+        step, installed, image_name, step,                                                                 kind,  image.len,                   image.len / 1024, limit / (1024 * 1024),
+        sha,  step,      commit,     if (changes.len != 0) " with changes that are not committed" else "", count, if (count == 1) "" else "s", manifest_name,
     });
     return 0;
 }
@@ -370,4 +460,48 @@ test "what is not a file of public keys is refused: none, a private key, a line 
     try testing.expectError(error.NotAKey, countKeys("command=\"true\" ssh-ed25519 AAAAkey\n"));
     try testing.expectError(error.NotAKey, countKeys("ssh-ed25519\n"));
     try testing.expectError(error.NotAKey, countKeys("ssh-ed25519 AAAAkey\nhello\n"));
+}
+
+test "what an image was made of is read from the arguments: its packages, the files of ours, its tools and its kernel's variant" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    // made here: one package, one file of ours, a tool of each, and a tool called by another's name
+    const made = try MadeOf.read(arena_state.allocator(), &.{
+        "--package",                                 "flash-tools=2.2.1-r0=abc1",
+        "--ours=sbin/writer=/cache/o/writer",        "--tool=writer=sbin/writer=",
+        "--tool=eraser=usr/sbin/eraser=flash-tools", "--tool=box dump=bin/box=flash-tools",
+        "--kernel-variant=recovery",
+    });
+    try testing.expectEqual(@as(usize, 1), made.packages.len);
+    try testing.expectEqualStrings("abc1", made.packages[0].sha256);
+    try testing.expectEqualStrings("2.2.1-r0", made.versionOf("flash-tools").?);
+    try testing.expectEqual(@as(?[]const u8, null), made.versionOf("flash"));
+    try testing.expectEqualStrings("/cache/o/writer", made.oursAt("sbin/writer").?);
+    try testing.expectEqual(@as(?[]const u8, null), made.oursAt("usr/sbin/eraser"));
+    try testing.expectEqual(@as(usize, 3), made.tools.len);
+    try testing.expectEqualStrings("", made.tools[0].package);
+    try testing.expectEqualStrings("box dump", made.tools[2].command);
+    try testing.expectEqualStrings("bin/box", made.tools[2].path);
+    try testing.expectEqualStrings("recovery", made.kernel_variant.?);
+    // an image with no tools and no variant named: the utility root's
+    const plain = try MadeOf.read(arena_state.allocator(), &.{ "--package", "flash-tools=2.2.1-r0=abc1" });
+    try testing.expectEqual(@as(usize, 0), plain.tools.len);
+    try testing.expectEqual(@as(?[]const u8, null), plain.kernel_variant);
+}
+
+test "arguments that say nothing whole of what an image was made of are not read" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // a package with no SHA-256, with a field too many, and with nothing after its word
+    try testing.expectError(error.NotRead, MadeOf.read(arena, &.{ "--package", "flash-tools=2.2.1-r0" }));
+    try testing.expectError(error.NotRead, MadeOf.read(arena, &.{ "--package", "flash-tools=2.2.1-r0=abc1=more" }));
+    try testing.expectError(error.NotRead, MadeOf.read(arena, &.{"--package"}));
+    // a file of ours with no file, a tool with no package field, a tool with no name
+    try testing.expectError(error.NotRead, MadeOf.read(arena, &.{"--ours=sbin/writer"}));
+    try testing.expectError(error.NotRead, MadeOf.read(arena, &.{"--tool=writer=sbin/writer"}));
+    try testing.expectError(error.NotRead, MadeOf.read(arena, &.{"--tool==sbin/writer="}));
+    // two variants, and a word that is none of these
+    try testing.expectError(error.NotRead, MadeOf.read(arena, &.{ "--kernel-variant=recovery", "--kernel-variant=utility" }));
+    try testing.expectError(error.NotRead, MadeOf.read(arena, &.{"--verbose"}));
 }

@@ -21,12 +21,13 @@ the deck program it starts. Zig 0.17.1, Linux only.
 | `src/board/` | the hardware's facts: cores, priorities, links, USB sockets |
 | `src/draw/` | the drawing library, pure |
 | `src/measure/`, `src/probes/` | programs run by hand on the unit, made of the deck's library |
+| `src/recovery/` | the recovery image's two tools: `mtd-block-write` and `recovery-reboot` |
 | `tests/system/` | tests that need a real kernel; run in a container |
 | `tests/machine/` | tests that need the emulated machine |
 | `tests/emulator/` | the emulator's init and far ends |
 | `tests/encoded/` | the decoders against reference encoders' files |
 | `tools/`, `zbuild/`, `build.zig` | the build and its host tools |
-| `image/` | what the root image holds beside the programs |
+| `image/` | what a root image holds beside the programs |
 
 The shared library is `../zlktr-core`, imported as `zlktr_core`. The build takes it at the
 commit `core.lock` names, out of core's repository (found through `-Dzlktr-core=PATH`, by
@@ -62,8 +63,9 @@ panel, or a real peer.
 | `src/deck/display/`, `src/deck/threads/Draw.zig` | `-Dtest-area=display` |
 | `src/deck/files/`, `src/deck/disk/`, `src/deck/threads/Disk.zig` | `-Dtest-area=drive` |
 | `src/deck/net/`, `src/deck/threads/Net.zig` | `-Dtest-area=deck` |
-| `src/supervisor/` | `-Dtest-area=supervisor -Dtest-area=boot`; its stop also `restart` |
-| `image/`, `zbuild/root.zig`, `tools/root_image.zig` | `-Dtest-area=root` |
+| `src/supervisor/` | `-Dtest-area=supervisor -Dtest-area=boot`; its stop also `restart`; its recovery plan also `recovery` |
+| `image/`, `zbuild/root.zig`, `tools/root_image.zig` | `-Dtest-area=root -Dtest-area=recovery`: both root images are made by them |
+| `src/recovery/`, `zbuild/recovery.zig` | `-Dtest-area=recovery`: the tools' pure tests built for the deck, and the recovery root image booted on the kernel's recovery variant |
 | `zbuild/system.zig`, `zbuild/flash.zig`, `tools/ubifs.zig`, the `volume` part of `tools/root_image.zig` | `zig build system-volume` once (Docker, the network, the SSH keys' file): no start on the emulator boots the volume |
 | `src/os/`, `src/board/`, `tools/emu_test.zig`, `tests/emulator/`, `zbuild/emulator.zig`, `kernel.lock` | the whole `test-deck` |
 | `tests/machine/<area>/` | that area |

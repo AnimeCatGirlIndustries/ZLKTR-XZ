@@ -5,13 +5,15 @@
 //! Nothing here imports a program's numbers: a core, a priority or a ring's size is an
 //! argument.
 //!
-//!   sys         open, close, ioctl, read, write, a whole file read, a shared mapping, the
-//!               monotonic clock
+//!   sys         open, close, ioctl, read, write, a whole file read, what was written put on
+//!               its device, a shared mapping, the monotonic clock
 //!   ioctl       request numbers in the encoding ARM uses
 //!   uring       the one wait of a thread's io_uring
 //!   mount       a file system put in its place
 //!   process     a child started; a child that ended taken in
-//!   power       the machine turned off
+//!   power       the machine turned off, restarted, restarted with a word for what starts next
+//!   mtd         a raw flash partition: its geometry, a block's bad mark, its erase, a page
+//!               programmed raw
 //!   signals     the handled signals as a descriptor
 //!   watchdog    the hardware watchdog: armed by its opening, kicked
 //!   net         a network interface: its hardware address, and bringing it up
@@ -26,6 +28,7 @@ pub const uring = @import("uring.zig");
 pub const mount = @import("mount.zig");
 pub const process = @import("process.zig");
 pub const power = @import("power.zig");
+pub const mtd = @import("mtd.zig");
 pub const signals = @import("signals.zig");
 pub const watchdog = @import("watchdog.zig");
 pub const net = @import("net.zig");
@@ -42,6 +45,7 @@ test {
     _ = mount;
     _ = process;
     _ = power;
+    _ = mtd;
     _ = signals;
     _ = watchdog;
     _ = net;

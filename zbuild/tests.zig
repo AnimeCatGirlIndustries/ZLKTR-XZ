@@ -39,8 +39,10 @@ pub const Kind = enum {
 /// What part of the tree a test binary is of, and so which a run on the emulator can be
 /// narrowed to. `boot`, `restart` and `root` have no binary: each is a start of the machine
 /// with the supervisor as its first program (zbuild/emulator.zig), `root` from the utility
-/// root image. `drive` is the one area whose binary needs a stick: the tests' start is
-/// given the stick's image when it is among the areas run (zbuild/stick.zig).
+/// root image. `recovery` is a binary, the pure tests of the recovery image's tools, and a
+/// start of its own as well: the recovery root image on the kernel's recovery variant
+/// (zbuild/recovery.zig). `drive` is the one area whose binary needs a stick: the tests'
+/// start is given the stick's image when it is among the areas run (zbuild/stick.zig).
 pub const Area = enum {
     os,
     board,
@@ -50,6 +52,7 @@ pub const Area = enum {
     far,
     drive,
     display,
+    recovery,
     boot,
     restart,
     root,
@@ -71,7 +74,7 @@ pub const Area = enum {
 };
 
 /// The modules a test can be made of or import, by the name a test imports them by.
-pub const Import = enum { os, board, draw, deck, supervisor, far, links_chart };
+pub const Import = enum { os, board, draw, deck, supervisor, recovery, far, links_chart };
 
 pub const Root = union(enum) {
     /// A module's own tests: the module is the test's root.
@@ -128,6 +131,8 @@ pub const specs = [_]Spec{
     // which is the cure when it grows again: a larger budget is not
     .{ .name = "deck", .kind = .pure, .area = .deck, .budget_s = 30, .root = .{ .module = .deck } },
     .{ .name = "supervisor", .kind = .pure, .area = .supervisor, .budget_s = 2, .root = .{ .module = .supervisor } },
+    // what the recovery image's two tools decide (src/recovery/)
+    .{ .name = "recovery", .kind = .pure, .area = .recovery, .budget_s = 2, .root = .{ .module = .recovery } },
     // the charting probe's lines (src/probes/links-chart/): of the links' area, whose replies it says
     .{ .name = "links-chart", .kind = .pure, .area = .links, .budget_s = 2, .root = .{ .module = .links_chart } },
     .{ .name = "os-system", .kind = .system, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
@@ -199,6 +204,8 @@ pub const Modules = struct {
     draw: *std.Build.Module,
     deck: *std.Build.Module,
     supervisor: *std.Build.Module,
+    /// What the recovery image's tools decide (src/recovery/).
+    recovery: *std.Build.Module,
     /// What a machine test asks of the runner's far ends (tests/emulator/far.zig).
     far: *std.Build.Module,
     /// The charting probe (src/probes/links-chart/).
@@ -211,6 +218,7 @@ pub const Modules = struct {
             .draw => self.draw,
             .deck => self.deck,
             .supervisor => self.supervisor,
+            .recovery => self.recovery,
             .far => self.far,
             .links_chart => self.links_chart,
         };

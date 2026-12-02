@@ -1,5 +1,5 @@
-//! Every program for the XDJ-XZ: the deck program and the supervisor, each under
-//! src/<program>/. Targets and steps only; how each program is put together is
+//! Every program for the XDJ-XZ: the deck program, the supervisor and the recovery image's
+//! two tools, each under src/<program>/. Targets and steps only; how each program is put together is
 //! zbuild/program.zig, the machines are zbuild/target.zig, zlktr-core is found by
 //! zbuild/core.zig, and the tests are the catalog in zbuild/tests.zig.
 //!
@@ -10,7 +10,7 @@
 //!   zig build fmt             zig fmt --check over the sources
 //!   zig build run -- ARGS     the deck program on this machine (Linux)
 //!   zig build deck            the deck program's two builds, installed
-//!   zig build tools           the supervisor, installed
+//!   zig build tools           the supervisor and the recovery image's two tools, installed
 //!   zig build probes          the probes, built for the deck, installed: run by hand on the
 //!                             unit, never put in a root image
 //!   zig build measure         the measuring program, for the deck, installed: run by hand
@@ -41,6 +41,12 @@
 //!   zig build system-volume           the UBIFS image and its manifest, installed
 //!   zig build system-volume-publish   the same, copied to the root store under its SHA-256
 //!
+//! The recovery root image, what the unit boots into for a write to its flash, only when
+//! asked for (zbuild/recovery.zig; what the utility root image needs):
+//!
+//!   zig build recovery-root           the image and its manifest, installed
+//!   zig build recovery-root-publish   the same, copied to the root store under its SHA-256
+//!
 //! A host suite runs in the test container (zbuild/container.zig) and needs Docker. Neither
 //! `zig build` nor `zig build test` starts the emulator.
 //!
@@ -53,6 +59,7 @@
 //!   measure/measure           by `zig build measure`: the measuring program
 //!   root/utility/             by `zig build root`: initramfs.cpio.gz and manifest.json
 //!   root/system/              by `zig build system-volume`: system.ubifs and manifest.json
+//!   root/recovery/            by `zig build recovery-root`: initramfs.cpio.gz and manifest.json
 const std = @import("std");
 const target = @import("zbuild/target.zig");
 const program = @import("zbuild/program.zig");
@@ -61,6 +68,7 @@ const tests = @import("zbuild/tests.zig");
 const container = @import("zbuild/container.zig");
 const emulator = @import("zbuild/emulator.zig");
 const root = @import("zbuild/root.zig");
+const recovery = @import("zbuild/recovery.zig");
 const system = @import("zbuild/system.zig");
 const stick = @import("zbuild/stick.zig");
 const encoded = @import("zbuild/encoded.zig");
@@ -135,7 +143,7 @@ pub fn build(b: *std.Build) void {
     }).step);
 
     // ---- the supervisor
-    const install_tools = b.step("tools", "Install the supervisor");
+    const install_tools = b.step("tools", "Install the supervisor and the recovery image's tools");
     const host_supervisor = program.supervisorModule(b, host_os, host_board, false);
     const deck_supervisor = program.supervisorModule(b, deck_os, deck_board, false);
     const deck_supervisor_installed = program.supervisor(b, program.supervisorModule(b, deck_os, deck_board, true));
@@ -144,8 +152,22 @@ pub fn build(b: *std.Build) void {
         .dest_dir = .{ .override = .{ .custom = "sbin" } },
     }).step);
 
+    // ---- the recovery image's own tools (src/recovery/): installed with the supervisor, and
+    // in no root but the recovery image
+    const host_recovery = program.recoveryModule(b, host_os);
+    const deck_recovery = program.recoveryModule(b, deck_os);
+    const host_recovery_tools = program.recoveryTools(b, host_recovery, host_os);
+    const deck_recovery_tools = program.recoveryTools(b, deck_recovery, deck_os);
+    for ([_]*std.Build.Step.Compile{ host_recovery_tools.block_write, host_recovery_tools.reboot }) |tool| check.dependOn(&tool.step);
+    for ([_]*std.Build.Step.Compile{ deck_recovery_tools.block_write, deck_recovery_tools.reboot }) |tool| {
+        install_tools.dependOn(&b.addInstallArtifact(tool, .{ .dest_dir = .{ .override = .{ .custom = "sbin" } } }).step);
+    }
+    // what the recovery root image is made from, with the owner's keys and with the
+    // emulator's start's
+    const recovery_parts: recovery.Parts = .{ .supervisor = deck_supervisor_installed, .block_write = deck_recovery_tools.block_write, .reboot = deck_recovery_tools.reboot };
+
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
-    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .draw = host_draw, .deck = host_library, .supervisor = host_supervisor, .far = program.far(b, host_os, host_board), .links_chart = host_chart }, filters, .host);
+    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .draw = host_draw, .deck = host_library, .supervisor = host_supervisor, .recovery = host_recovery, .far = program.far(b, host_os, host_board), .links_chart = host_chart }, filters, .host);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
     const all_compile = b.step("test-compile", "Compile the pure and the system tests for the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
@@ -175,11 +197,11 @@ pub fn build(b: *std.Build) void {
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (default 120; 0: refused at once when none is free)") orelse 120;
     const area_names = b.option([]const []const u8, "test-area", "Run on the emulator only the binaries of this area (" ++ tests.Area.all_names ++ "); as many as wanted") orelse &.{};
-    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .draw = deck_draw, .deck = deck_library, .supervisor = deck_supervisor, .far = program.far(b, deck_os, deck_board), .links_chart = deck_chart }, filters, .deck);
+    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .draw = deck_draw, .deck = deck_library, .supervisor = deck_supervisor, .recovery = deck_recovery, .far = program.far(b, deck_os, deck_board), .links_chart = deck_chart }, filters, .deck);
     const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
     if (tests.Area.chosen(area_names)) |areas| {
-        emulator.suite(b, .{ .os = deck_os, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .measure = deck_measure, .areas = areas, .filters = filters, .wait = emulator_wait }, on_deck, on_deck_compile);
+        emulator.suite(b, .{ .os = deck_os, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .measure = deck_measure, .recovery = recovery_parts, .areas = areas, .filters = filters, .wait = emulator_wait }, on_deck, on_deck_compile);
     } else {
         // an area there is none of: nothing is run for it, and nothing is built as if it were asked for
         const no_area = b.addFail("-Dtest-area names no area; the areas are " ++ tests.Area.all_names);
@@ -188,11 +210,13 @@ pub fn build(b: *std.Build) void {
     }
     check.dependOn(on_deck_compile);
 
-    // ---- the utility root image (zbuild/root.zig): only when asked for
-    const utility_root = root.steps(b, deck_supervisor_installed, deck_release);
+    // ---- the root images with the owner's keys (zbuild/root.zig): only when asked for.
+    // The utility root, and the system volume made from it (zbuild/system.zig)
+    const roots = root.owner(b);
+    system.steps(b, root.steps(b, roots, root.utility(b, deck_supervisor_installed, deck_release)));
 
-    // ---- the system volume, made from it (zbuild/system.zig): only when asked for
-    system.steps(b, utility_root);
+    // ---- the recovery root (zbuild/recovery.zig): only when asked for
+    _ = root.steps(b, roots, recovery.description(b, recovery_parts));
 
     // ---- the emulator's stick image (zbuild/stick.zig): only when asked for
     stick.steps(b);

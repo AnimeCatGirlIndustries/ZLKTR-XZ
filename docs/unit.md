@@ -14,13 +14,19 @@ A session drives the unit itself: it builds, loads, restarts and reads without a
 ## The emulator
 
 `zig build test-deck` starts the kernel named by `kernel.lock` on xz-emu's 32-bit machine,
-taking one of the `emulator` lease's two places for the run. The whole set is five starts:
+taking one of the `emulator` lease's two places for the run. The whole set is six starts:
 every test binary; the boot (the supervisor as the first program, with the deck program, to
-its switch-off); the restart by the switch; the restart by SIGTERM; and the root image.
+its switch-off); the restart by the switch; the restart by SIGTERM; the root image; and the
+recovery root image, on the kernel's `recovery` variant, the others being on its `utility`
+variant. The recovery's start asks the machine over SSH for what the controller's software
+relies on in recovery, writes one erase block of the emulator's blank chip with
+`mtd-block-write` and reads it back, has `recovery-reboot` restart the machine, and turns
+it off at its switch once it is back ([recovery](components/recovery/spec/README.md),
+"Tests").
 
 | Option | Does |
 |---|---|
-| `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `display`, `boot`, `restart`, `root` |
+| `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `display`, `recovery`, `boot`, `restart`, `root` |
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
 
@@ -65,6 +71,14 @@ owner's word alone, with the unit's flash kept whole in the vault (`../xz-vault/
 The volume a release root goes in is this project's to make (`zig build system-volume`,
 and `system-volume-publish` to the root store; the same keys' file); nothing here writes it
 to a unit.
+
+The root of the recovery image, which every write to the unit's flash is made from, is this
+project's to make as well: `zig build recovery-root`, and `recovery-root-publish` to the
+root store (the same keys' file; `kind` `recovery` in its manifest, which names every tool
+in it by path). It is for the `recovery` variant of the kernel in `kernel.lock`. What it
+holds and what its two tools do is its spec
+([recovery](components/recovery/spec/README.md)); packaging it with that kernel and putting
+it on a unit is the controller's.
 
 1. `zig build root-publish` puts the root image in the root store under its SHA-256. SSH
    keys come from `.env/authorized_keys` in the main checkout (never tracked or printed).

@@ -12,6 +12,7 @@ deck program it starts. Each component's detail is its spec under
 | deck | `src/deck/` | one process: the audio engine, the control surface, the screen, the drives and the network. Takes no arguments |
 | measure | `src/measure/` | a timing tool run by hand on the unit, made of the deck's library; in no image |
 | links-chart | `src/probes/links-chart/` | logs what each control link says, run by hand on the unit; in no image |
+| mtd-block-write, recovery-reboot | `src/recovery/` | the recovery image's own two tools, run over SSH by the controller's software on a unit booted into recovery: one raw erase block of the flash written, and the restart into the loader's second copy. In the recovery root image alone ([recovery](components/recovery/spec/README.md)) |
 
 `src/os/` is the only place a system call is made. `src/board/` holds the hardware's facts.
 `src/draw/` is the drawing library, with no I/O. `../zlktr-core` is the library shared with
@@ -21,7 +22,9 @@ the settings table.
 ## The supervisor
 
 1. **Start.** It reads the kernel's command line for a plan (`dev` is the utility plan, the
-   one every image and test boots today), then in order: mounts; the watchdog; the sysctls;
+   one the utility image and every test but one boots; `recovery` is the recovery plan,
+   which the recovery image boots: no deck program, no audio policy, nothing of the flash
+   mounted), then in order: mounts; the watchdog; the sysctls;
    cgroups `rt` (cores 2 and 3), `io` and `system` (cores 0 and 1); the audio interrupt's
    thread to FIFO 85 on core 3; the unit's identity to `/run/deck.identity`; the network
    interfaces; the control links' nodes; then its services (DHCP, link-local addressing,
@@ -97,8 +100,9 @@ together. The host target is Linux with musl; the deck's is ARM Cortex-A9, 32-bi
 |---|---|
 | `zig build` | compiles every program and every test for both targets, installs the deck's programs |
 | `zig build test` | pure and system tests in a Linux container; the build host's tool tests; the decoders against reference encoders' files |
-| `zig build test-deck` | machine tests on the emulator: five starts ([unit.md](unit.md)) |
+| `zig build test-deck` | machine tests on the emulator: six starts ([unit.md](unit.md)) |
 | `zig build root`, `root-publish` | the utility root image, and its copy to the root store |
+| `zig build recovery-root`, `recovery-root-publish` | the recovery root image, for the kernel's `recovery` variant, and its copy to the root store: the supervisor, SSH, the flash tools pinned as packages and the two of `src/recovery/`, with no deck program ([recovery](components/recovery/spec/README.md)). Both root images are one description each (`zbuild/root.zig`, `zbuild/recovery.zig`), made into an image the same way |
 | `zig build system-volume`, `system-volume-publish` | the system volume, the read-only root a release kernel mounts from the unit's flash: a UBIFS image made from the utility root image for the flash layout in `zbuild/flash.zig`, and its copy to the root store ([supervisor](components/supervisor/spec/README.md), "The root on the unit's flash") |
 | `zig build stick` | a stick's image for the drive tests |
 | `zig build measure`, `probes` | the hand-run programs, for the deck |

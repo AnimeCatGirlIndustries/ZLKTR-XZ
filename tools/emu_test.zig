@@ -5,15 +5,18 @@
 //! and the status at the end is a failure if any start failed. Two kinds of start, by what
 //! it is given:
 //!
-//!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
-//!   --limit SECONDS --covers TEXT (--area AREA NAME...)...
+//!   --lock kernel.lock --variant NAME --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE
+//!   --wait SECONDS --limit SECONDS --covers TEXT (--area AREA NAME...)...
 //!   [--stick IMAGE --stick-tools APK --stick-container NAME] [--sound yes] [--picture yes]
 //!
-//!   --lock kernel.lock --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE --wait SECONDS
-//!   --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...] [--also TEXT...]
-//!   [--ends restart (--on-again-at TEXT | --switch stays-on)] [--never TEXT...]
-//!   [--ssh-key FILE ((--ssh | --ssh-tty) COMMAND --ssh-says TEXT)...]
+//!   --lock kernel.lock --variant NAME --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE
+//!   --wait SECONDS --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...]
+//!   [--also TEXT...] [--ends restart (--on-again-at TEXT | --switch stays-on)] [--never TEXT...]
+//!   [--ssh-key FILE ((--ssh | --ssh-tty) COMMAND --ssh-says TEXT)... [--restarted-says TEXT...]]
 //!
+//! `--variant` is which of the kernel build's variants the start boots (`utility`,
+//! `recovery`): its kernel, and the emulator's device tree of that variant, whose
+//! `/chosen/bootargs` is the command line.
 //! `--limit` is how long the machine may take from its start to the last thing it is to say:
 //! for the tests, the boot and every binary's budget (zbuild/tests.zig).
 //! `--covers` is what the start is of all there is to run, said in its pass line: a run
@@ -32,7 +35,8 @@
 //! Each start has a run directory of its own, made in `--runs`: the machine's sockets and its
 //! console's log. A pass removes it, and so does a start that got no place of the lease,
 //! which had no machine; any other failure keeps it. The machine is given no NAND image: the
-//! emulator then gives it a blank chip in memory, and nothing run here reads or writes one.
+//! emulator then gives it a blank chip in memory, forgotten when the machine stops: what a
+//! start's machine writes there, as the recovery's start does, is that start's alone.
 //!
 //! Every start has this program at the far end of each of the machine's five microcontroller
 //! links (the run directory's sockets `power`, `panel`, `mixer`, `jog-l`, `jog-r`), standing
@@ -110,6 +114,13 @@
 //! emulator forwards to this host's loopback (its `machine.json`). The server is waited for;
 //! a command it runs is not tried twice.
 //!
+//! With `--restarted-says`, the last of those commands asks the machine for a restart (a
+//! tool of the image's that has the kernel restart it), and the start is to see it through:
+//! the machine starts again, once, and the console is to hold every `--restarted-says` TEXT
+//! after the `--says` ones, in order; only then does the switch go off. The power
+//! controller's reply is given again at the second start, the switch on. A second start
+//! before the questions were asked, or a third, is a machine that reset.
+//!
 //! Everything else is a failure, never a pass and never a skip, and of one of two kinds. A
 //! machine that was not there to test: the emulator did not start it, a far end or the monitor
 //! could not be reached, or it ended before its first program was started. Nothing of ours
@@ -139,9 +150,8 @@ const Io = std.Io;
 
 const links = board.links;
 
-/// The kernel store's variant the tests boot, and its files: the kernel, and the device
-/// tree of the emulator's machine.
-const variant = "utility";
+/// A variant's files in the kernel store: the kernel, and the device tree of the
+/// emulator's machine.
 const kernel_file = "zImage";
 const tree_file = "imx6q-xdj-xz-emu.dtb";
 
@@ -196,6 +206,8 @@ const lease_waits = "waiting for emulator: ";
 
 const Args = struct {
     lock: []const u8 = "",
+    /// The variant of the kernel build the start boots.
+    variant: []const u8 = "",
     xzk: []const u8 = "",
     xz_emu: []const u8 = "",
     /// The directory the run directories are made in.
@@ -222,6 +234,9 @@ const Args = struct {
     switch_stays_on: bool = false,
     /// What the console is to hold, in order, when the first program is the one under test.
     says: []const []const u8 = &.{},
+    /// What it is to hold after those, in order, once the machine has started again as the
+    /// last question over SSH asked it to, and before the power switch goes off.
+    restarted_says: []const []const u8 = &.{},
     /// What it is to hold after those, in order, once the power switch has gone off.
     off_says: []const []const u8 = &.{},
     /// What the console is to hold as well, wherever: another process's lines.
@@ -287,13 +302,15 @@ pub fn main(init: std.process.Init) !u8 {
             std.debug.print("{s}test-deck: that machine was not there to test ({s}); nothing of ours ran, its directory is kept ({s}), and the start is made once more\n", .{ report.written(), facts.fell_over, facts.run_dir });
         };
         if (status == 0) {
-            var what: [256]u8 = undefined;
+            var what: [320]u8 = undefined;
             const did = if (args.names.len != 0)
                 try std.fmt.bufPrint(&what, "{d} test binaries passed on the emulator's machine", .{args.names.len})
             else if (args.ends == .restart and args.switch_stays_on)
                 try std.fmt.bufPrint(&what, "{d} expected lines were said, the first program asked for a restart with the switch never moved, and the machine restarted", .{args.says.len + args.also.len})
             else if (args.ends == .restart)
                 try std.fmt.bufPrint(&what, "{d} expected lines were said, the kernel was asked to power off with the switch on, and the machine restarted", .{args.says.len + args.off_says.len + args.also.len})
+            else if (args.restarted_says.len != 0)
+                try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines, the machine answered all {d} questions over SSH, restarted when the last asked it to and came back, and it was turned off at its switch", .{ args.says.len + args.restarted_says.len + args.off_says.len + args.also.len, args.ssh.len })
             else if (args.ssh.len != 0)
                 try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines, the machine answered all {d} questions over SSH, and it was turned off at its switch", .{ args.says.len + args.off_says.len + args.also.len, args.ssh.len })
             else
@@ -301,7 +318,7 @@ pub fn main(init: std.process.Init) !u8 {
             const fell = if (first_fell.len == 0) "" else try std.fmt.allocPrint(arena, "; after one start that fell over: {s}", .{first_fell});
             // said every time it happens, so that how often the console breaks a line is seen
             const after = if (facts.mended == 0) fell else try std.fmt.allocPrint(arena, "{s}; {d} of the console's lines had a kernel line inside and were put back together", .{ fell, facts.mended });
-            std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], variant, facts.emulator, after });
+            std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], args.variant, facts.emulator, after });
             continue;
         }
         std.debug.print("{s}", .{report.written()});
@@ -402,9 +419,9 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // the kernel: the build kernel.lock names, found and checked by the kernel project's command
     const key = try lockValue(arena, io, args.lock, "key");
     if (key.len != 64) return error.KernelLockKey;
-    const found = try std.process.run(arena, io, .{ .argv = &.{ "uv", "run", "--quiet", "--project", args.xzk, "xzk", "path", key, variant } });
+    const found = try std.process.run(arena, io, .{ .argv = &.{ "uv", "run", "--quiet", "--project", args.xzk, "xzk", "path", key, args.variant } });
     if (!found.term.success()) {
-        try say.print("test-deck: the kernel store has no checked build {s} ({s}):\n{s}", .{ key, variant, found.stderr });
+        try say.print("test-deck: the kernel store has no checked build {s} ({s}):\n{s}", .{ key, args.variant, found.stderr });
         return 1;
     }
     const kernel_dir = std.mem.trim(u8, found.stdout, " \n");
@@ -419,7 +436,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         return 1;
     }
     facts.kernel = key;
-    try say.print("kernel {s} ({s})\n", .{ key, variant });
+    try say.print("kernel {s} ({s})\n", .{ key, args.variant });
 
     // the run directory, named by the time: refused before anything is made when its path is
     // too long for the sockets the machine is to have inside it
@@ -565,7 +582,12 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // what the machine was asked over SSH and did not answer as it was to
     var asked_over_ssh = false;
     var ssh_wrong: std.Io.Writer.Allocating = .init(arena);
-    const in_order = try std.mem.concat(arena, []const u8, &.{ args.says, args.off_says });
+    const in_order = try std.mem.concat(arena, []const u8, &.{ args.says, args.restarted_says, args.off_says });
+    // what is to be said before the switch goes off: with a restart on the way, the lines
+    // of the second start too
+    const before_off = in_order[0 .. args.says.len + args.restarted_says.len];
+    // the machine's starts seen so far
+    var starts_seen: usize = 1;
     const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark, no_stick, no_sound, no_picture } = watch: while (true) {
         try console_log.more(arena, io);
         console = console_log.mended.text.items;
@@ -633,12 +655,18 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             }
         }
         for (never_says) |text| if (std.mem.indexOf(u8, console, text) != null) break :watch .panic;
-        // the kernel says so once a start of the machine: twice is a machine that reset
-        // a second start: how a start that is to end in a restart ends, once everything it was
-        // to say has been said; otherwise a machine that reset
-        if (std.mem.count(u8, console, kernel_starts) > 1) {
-            break if (args.ends == .restart and missingOf(console, in_order, &.{}) == null) .restarted else .reset;
+        // the kernel says so once a start of the machine. A second start: how a start that is
+        // to end in a restart ends, once everything it was to say has been said; or, in a
+        // start whose last question over SSH asks for a restart, the machine on its way
+        // back, once, after it was asked; otherwise a machine that reset
+        const starts = std.mem.count(u8, console, kernel_starts);
+        if (starts > 1) {
+            const asked_for = args.restarted_says.len != 0 and asked_over_ssh and starts == 2;
+            if (!asked_for) break if (args.ends == .restart and missingOf(console, in_order, &.{}) == null) .restarted else .reset;
+            // the unit's switch is on when it starts again
+            if (starts_seen == 1) try power.reply(&powerReply(.on));
         }
+        starts_seen = starts;
         const said = if (args.names.len != 0)
             std.mem.indexOf(u8, console, "\n" ++ mark ++ "done\n") != null
         else
@@ -658,24 +686,29 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                 asked_over_ssh = true;
                 try askOverSsh(arena, io, args, run_dir, &ssh_wrong.writer);
             }
+            // where the last question asked for a restart, the switch stays on until the
+            // machine is back and has said what it is to say then
+            const to_go_off = args.restarted_says.len == 0 or missingOf(console, before_off, &.{}) == null;
             // The switch goes off, and stays off: the kernel sends the controller its last
             // frame until the supply goes, and the controller lets it go only while its
             // reply has the switch off. Then the machine is asked whether its power
             // controller has taken the supply, which is the one thing its `shutdown` means.
-            if (done_at == null and !args.switch_stays_on) try power.reply(&powerReply(.off));
+            if (to_go_off and done_at == null and !args.switch_stays_on) try power.reply(&powerReply(.off));
             // and, where the start is to end in a restart, back on at the console's word: the
             // stop goes on to its end, and the kernel is asked to power off with the switch on
             if (args.on_again_at.len != 0 and !on_again and std.mem.indexOf(u8, console, args.on_again_at) != null) {
                 try power.reply(&powerReply(.on));
                 on_again = true;
             }
-            const status = Qmp.ask(arena, io, monitor, Qmp.Status, "{\"execute\":\"query-status\"}") catch |e| {
-                try say.print("test-deck: the machine's monitor could not be asked whether the power is off ({t})\n", .{e});
-                break .no_monitor;
-            };
-            if (std.mem.eql(u8, status.status, "shutdown")) break .off;
-            if (done_at == null) done_at = Io.Timestamp.now(io, .awake);
-            if (done_at.?.untilNow(io, .awake).nanoseconds > off_seconds * std.time.ns_per_s) break .no_end;
+            if (to_go_off) {
+                const status = Qmp.ask(arena, io, monitor, Qmp.Status, "{\"execute\":\"query-status\"}") catch |e| {
+                    try say.print("test-deck: the machine's monitor could not be asked whether the power is off ({t})\n", .{e});
+                    break .no_monitor;
+                };
+                if (std.mem.eql(u8, status.status, "shutdown")) break .off;
+                if (done_at == null) done_at = Io.Timestamp.now(io, .awake);
+                if (done_at.?.untilNow(io, .awake).nanoseconds > off_seconds * std.time.ns_per_s) break .no_end;
+            }
         }
         if (waiter.gone.load(.acquire)) break .gone;
         if (started.untilNow(io, .awake).nanoseconds > @as(i96, args.limit) * std.time.ns_per_s) break .limit;
@@ -1989,6 +2022,7 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     var says: std.ArrayList([]const u8) = .empty;
     var also: std.ArrayList([]const u8) = .empty;
     var off_says: std.ArrayList([]const u8) = .empty;
+    var restarted_says: std.ArrayList([]const u8) = .empty;
     var never: std.ArrayList([]const u8) = .empty;
     var ssh: std.ArrayList(Args.Asked) = .empty;
     var i: usize = 0;
@@ -2006,6 +2040,10 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
         const value = argv[i];
         if (std.mem.eql(u8, arg, "--lock")) {
             args.lock = value;
+        } else if (std.mem.eql(u8, arg, "--variant")) {
+            args.variant = value;
+        } else if (std.mem.eql(u8, arg, "--restarted-says")) {
+            try restarted_says.append(arena, value);
         } else if (std.mem.eql(u8, arg, "--xzk")) {
             args.xzk = value;
         } else if (std.mem.eql(u8, arg, "--xz-emu")) {
@@ -2066,11 +2104,12 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     args.says = says.items;
     args.also = also.items;
     args.off_says = off_says.items;
+    args.restarted_says = restarted_says.items;
     args.never = never.items;
     args.ssh = ssh.items;
     // a group that only says something has nothing else in it
     if (args.say.len != 0) return if (argv.len == 2) args else error.Usage;
-    if (args.lock.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.runs.len == 0 or args.initramfs.len == 0) return error.Usage;
+    if (args.lock.len == 0 or args.variant.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.runs.len == 0 or args.initramfs.len == 0) return error.Usage;
     if (args.covers.len == 0 or args.area.len == 0 or args.limit == 0) return error.Usage;
     // one kind of start or the other
     if ((args.names.len == 0) == (args.says.len == 0)) return error.Usage;
@@ -2079,6 +2118,9 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     if ((args.ssh_key.len != 0) != (args.ssh.len != 0)) return error.Usage;
     for (args.ssh) |asked| if (asked.says == null) return error.Usage;
     if (args.names.len != 0 and (args.ssh.len != 0 or args.never.len != 0)) return error.Usage;
+    // a restart on the way is asked for by the last question over SSH, in a start that then
+    // ends at its switch
+    if (args.restarted_says.len != 0 and (args.ssh.len == 0 or args.ends != .shutdown)) return error.Usage;
     // a stick is its image, and what checks it, together; and only in a start of tests
     if ((args.stick.len != 0) != (args.stick_tools.len != 0) or (args.stick.len != 0) != (args.stick_container.len != 0)) return error.Usage;
     if (args.stick.len != 0 and args.names.len == 0) return error.Usage;
@@ -2115,7 +2157,7 @@ const sample =
     \\
 ;
 
-const common = [_][]const u8{ "--lock", "l", "--xzk", "x", "--xz-emu", "e", "--runs", "r", "--initramfs", "i", "--wait", "5", "--limit", "60" };
+const common = [_][]const u8{ "--lock", "l", "--variant", "utility", "--xzk", "x", "--xz-emu", "e", "--runs", "r", "--initramfs", "i", "--wait", "5", "--limit", "60" };
 
 test "the command line is one start or several: binaries each of the area named before them, then the boot" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -2193,6 +2235,25 @@ test "what a machine is asked over SSH: a key, and each command with what it is 
     try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ssh", "x", "--ssh-says", "y" })));
     const tests = [_][]const u8{"emu_test"} ++ common ++ [_][]const u8{ "--covers", "c", "--area", "os", "os" };
     try testing.expectError(error.Usage, parse(arena, &(tests ++ [_][]const u8{ "--never", "n" })));
+}
+
+test "a start names the kernel's variant it boots; a restart on the way is asked for over SSH, in a start that ends at its switch" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const head = [_][]const u8{ "emu_test", "--lock", "l", "--variant", "recovery", "--xzk", "x", "--xz-emu", "e", "--runs", "r", "--initramfs", "i", "--limit", "60", "--covers", "c", "--area", "recovery", "--says", "a" };
+    const asked = [_][]const u8{ "--ssh-key", "k", "--ssh", "tool restart", "--ssh-says", "asked" };
+    const starts = try parse(arena, &(head ++ asked ++ [_][]const u8{ "--restarted-says", "b", "--restarted-says", "c", "--off-says", "d" }));
+    try testing.expectEqualStrings("recovery", starts[0].variant);
+    try testing.expectEqual(@as(usize, 2), starts[0].restarted_says.len);
+    try testing.expectEqualStrings("c", starts[0].restarted_says[1]);
+    try testing.expect(starts[0].ends == .shutdown);
+    // with nothing asked over SSH there is nothing to ask for the restart, and a start that
+    // ends in a restart has none on its way
+    try testing.expectError(error.Usage, parse(arena, &(head ++ [_][]const u8{ "--restarted-says", "b" })));
+    try testing.expectError(error.Usage, parse(arena, &(head ++ asked ++ [_][]const u8{ "--restarted-says", "b", "--ends", "restart", "--switch", "stays-on" })));
+    // a start with no variant named boots nothing
+    try testing.expectError(error.Usage, parse(arena, &.{ "emu_test", "--lock", "l", "--xzk", "x", "--xz-emu", "e", "--runs", "r", "--initramfs", "i", "--limit", "60", "--covers", "c", "--area", "boot", "--says", "a" }));
 }
 
 test "a start that fell over is one line: when, why, who held it, what it was of, where it is" {
@@ -2752,7 +2813,7 @@ test "a start may be asked for a picture only when it is a start of tests" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const first = [_][]const u8{ "emu_test", "--lock", "l", "--xzk", "x", "--xz-emu", "e", "--runs", "r", "--initramfs", "i", "--limit", "9", "--covers", "c" };
+    const first = [_][]const u8{ "emu_test", "--lock", "l", "--variant", "utility", "--xzk", "x", "--xz-emu", "e", "--runs", "r", "--initramfs", "i", "--limit", "9", "--covers", "c" };
     try testing.expectEqual(true, (try parse(arena, &(first ++ [_][]const u8{ "--picture", "yes", "--area", "display", "display-machine" })))[0].picture);
     try testing.expectEqual(false, (try parse(arena, &(first ++ [_][]const u8{ "--area", "display", "display-machine" })))[0].picture);
     try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--picture", "no", "--area", "display", "display-machine" })));

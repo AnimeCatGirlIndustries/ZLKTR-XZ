@@ -1,5 +1,6 @@
 //! The system calls a device file is handled with, each once: open, close, ioctl, read,
-//! write, a shared mapping, and the monotonic clock. A result is read one way, `failed`.
+//! write, what was written put on its device, a shared mapping, and the monotonic clock. A
+//! result is read one way, `failed`.
 const std = @import("std");
 
 const linux = std.os.linux;
@@ -77,6 +78,12 @@ pub const Write = union(enum) { wrote: usize, err: linux.E };
 pub fn write(fd: i32, bytes: []const u8) Write {
     const rc = linux.write(fd, bytes.ptr, bytes.len);
     return if (failed(rc)) .{ .err = linux.errno(rc) } else .{ .wrote = rc };
+}
+
+/// Everything written and not yet on its device is put there: it comes back when the
+/// kernel has done so, for every file system that is mounted.
+pub fn writeOut() void {
+    linux.sync();
 }
 
 /// Map `size` bytes of a descriptor, shared, for reading and writing. Null when it cannot

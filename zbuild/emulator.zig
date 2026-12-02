@@ -2,17 +2,17 @@
 //! 32-bit ARM system on our own kernel. Run only when asked for (zig build test-deck): it
 //! takes a place of the emulator's lease and tens of seconds.
 //!
-//! Five starts of the machine, each on the kernel kernel.lock names and an initramfs made
+//! Six starts of the machine, each on the kernel kernel.lock names and an initramfs made
 //! here. The tests' start is also given a stick's image when the area `drive` is run
 //! (zbuild/stick.zig), which the runner plugs and pulls as a test asks. tools/emu_test.zig starts each, one after the other, reads its console and stops
 //! it; a start that fails does not keep the next from running, so one round says everything
 //! that is wrong.
 //!
-//! The whole set is every test binary, the boot, the restart and the root. With -Dtest-area
-//! the run is narrowed to the areas named (zbuild/tests.zig, `Area`): the tests' start packs
-//! only those areas' binaries, and the boot, the restart and the root each run only when
-//! named. It is the same step, runner and init either way, and a narrowed run says in its
-//! pass line that it is one.
+//! The whole set is every test binary, the boot, the restart, the root and the recovery.
+//! With -Dtest-area the run is narrowed to the areas named (zbuild/tests.zig, `Area`): the
+//! tests' start packs only those areas' binaries, and the boot, the restart, the root and
+//! the recovery each run only when named. It is the same step, runner and init either way,
+//! and a narrowed run says in its pass line that it is one.
 //!
 //! Each start's run directory is made beside the projects, in `.run/zlktr-xz/`: on the
 //! projects' own disk, and under a path short enough for the machine's sockets from the main
@@ -44,8 +44,22 @@
 //!               for it by this build (kept in the build's cache, of no use anywhere else),
 //!               never the owner's: the runner must hold the private half
 //!
-//! Only the kernel's `utility` variant is booted here; the `release` kernel of the same build
-//! is not exercised by this suite.
+//!   the recovery
+//!               the recovery root image (zbuild/recovery.zig) on the kernel's `recovery`
+//!               variant, as the unit boots it for a write to its flash: the supervisor's
+//!               recovery plan (the network, SSH, no deck program, nothing of the flash
+//!               mounted, no UBI), and the machine asked over SSH for everything the
+//!               controller's software relies on there: each tool the image's manifest
+//!               names, the flash's table and its partitions' geometry, one raw erase block
+//!               written by `mtd-block-write` and read back equal as the controller reads
+//!               it, and the writes it must refuse leaving the chip as it was. The last
+//!               question has `recovery-reboot` restart the machine, into the loader's
+//!               second copy as the controller asks it; the machine comes back in recovery,
+//!               and is then turned off at its switch. Made with the same key as the root's
+//!               start, and needing what that needs
+//!
+//! Every start but the last boots the kernel's `utility` variant; the `release` kernel of
+//! the same build is not exercised by this suite.
 //!
 //! It runs every time it is asked for, and says what it did in a line a start: a pass is
 //! always of this checkout on the emulator and the kernel as they are now, never one kept
@@ -55,6 +69,8 @@ const sibling = @import("sibling.zig");
 const catalog = @import("tests.zig");
 const program_parts = @import("program.zig");
 const root = @import("root.zig");
+const recovery = @import("recovery.zig");
+const flash = @import("flash.zig");
 const stick = @import("stick.zig");
 
 /// What the supervisor says on the console, in this order, when it is the first program of
@@ -196,6 +212,135 @@ const root_asks = [_]Asked{
 /// SSH, each a connection of its own to a server that makes its host key at the first.
 const root_s = 120;
 
+/// What the recovery's start says once the machine has started again, in this order: the
+/// kernel, as `recovery-reboot` asked it to restart with the word for the loader's second
+/// copy; then the supervisor of the second start, its loop open.
+const recovery_restarted_says = [_][]const u8{
+    "reboot: Restarting system with command 'secondary'",
+    "supervisor: the loop wakes on child exits and the power switch's key",
+};
+
+/// What it says once the power switch has gone off: with no program to stop, the stop is
+/// its end at once (docs/components/supervisor/spec/README.md, "How a run ends").
+const recovery_off_says = [_][]const u8{
+    "supervisor: stopped: the kernel is asked to power off",
+    "supervisor: the kernel is asked for the power_off now",
+};
+
+/// The spare bytes a page of the unit's chip has: 64, as the kernel says of it at its start
+/// (`nand: 256 MiB, SLC, erase size: 128 KiB, page size: 2048, OOB size: 64`).
+const nand_spare_bytes = 64;
+
+/// The flash's partitions by name, in the kernel's order: its tree's table (the kernel's
+/// flash-root note, "The proposed map").
+const nand_table = "boot bb1 env kernel_a kernel_b ubi bbt";
+
+/// The partition the recovery's start writes a block of: stock's bad-block reserve, which
+/// nothing of ours or of the loader's reads. On the emulator's chip, which is blank and in
+/// memory, any would do; this one would do least harm on a chip that was not.
+const written_partition = "bb1";
+
+/// What the two questions that write begin with: the written partition's device by its
+/// name, its number, its geometry as the kernel gives it, and a block read back raw with
+/// its spare bytes, by its offset, exactly as the controller's software reads one
+/// (BusyBox's `nanddump`: `-n` no error correction, `-o` the spare bytes with the data),
+/// as its SHA-256.
+const block_setup =
+    "d=$(for m in /sys/class/mtd/mtd?; do if [ \"$(cat $m/name)\" = " ++ written_partition ++ " ]; then echo $m; fi; done); n=${d##*mtd}; " ++
+    "e=$(cat $d/erasesize); w=$(cat $d/writesize); o=$(cat $d/oobsize); " ++
+    "back() { " ++ recovery.busybox_nanddump ++ " -n -o --bb=padbad -s $1 -l $e /dev/mtd${n}ro | sha256sum; }; at=$e; ";
+
+/// One raw erase block, the partition's second, made on the machine and written by
+/// `mtd-block-write`: each page's data is a page of BusyBox's own file, its spare bytes
+/// the two of the bad-block mark left 0xff and then bytes of the same file, and page 5 is
+/// left all 0xff, as an erased page is. The block is then to read back as it was written,
+/// with the blocks on either side of it as they were.
+const block_written = "set -e; " ++ block_setup ++
+    "blank=$(back $at); p=0; while [ $p -lt $((e / w)) ]; do " ++
+    "if [ $p -eq 5 ]; then i=0; while [ $i -lt $((w + o)) ]; do printf '\\377'; i=$((i + 1)); done; " ++
+    "else dd if=/bin/busybox bs=$w skip=$((p + 1)) count=1 2>/dev/null; printf '\\377\\377'; dd if=/bin/busybox bs=$((o - 2)) skip=$((p + 100)) count=1 2>/dev/null; fi; " ++
+    "p=$((p + 1)); done > /tmp/block; " ++
+    "[ \"$(sha256sum < /tmp/block)\" != \"$blank\" ] || { echo 'the block made is a blank one'; exit 1; }; " ++
+    "mtd-block-write /dev/mtd$n $at /tmp/block; " ++
+    "[ \"$(back $at)\" = \"$(sha256sum < /tmp/block)\" ] || { echo 'the block read back is not the block written'; exit 1; }; " ++
+    "[ \"$(back 0)\" = \"$blank\" ] && [ \"$(back $((2 * e)))\" = \"$blank\" ] || { echo 'a block beside it is not as it was'; exit 1; }; " ++
+    "echo written";
+
+/// What `mtd-block-write` must refuse, each with its word and status 1: a file one byte
+/// short of a raw block, an offset one page into a block, and the block past the
+/// partition's end. The block written before is then still there, as it was.
+const block_refused = block_setup ++
+    "was=$(back $at); dd if=/tmp/block bs=$((e / w * (w + o) - 1)) count=1 of=/tmp/short 2>/dev/null; " ++
+    "mtd-block-write /dev/mtd$n $at /tmp/short 2>&1; echo $?; " ++
+    "mtd-block-write /dev/mtd$n $w /tmp/block 2>&1; echo $?; " ++
+    "mtd-block-write /dev/mtd$n $(cat $d/size) /tmp/block 2>&1; echo $?; " ++
+    "[ \"$(back $at)\" = \"$was\" ] && [ \"$was\" = \"$(sha256sum < /tmp/block)\" ] && echo unchanged";
+
+/// What the recovery's machine is asked over SSH once it has its address, as root with the
+/// start's own key, and what each command is to write: what the controller's software
+/// reads of a unit in recovery before it writes, every tool the image's description names
+/// (zbuild/recovery.zig), and the write itself. The last asks for the restart.
+fn recoveryAsks(b: *std.Build) []const Asked {
+    const ubi_bytes = flash.ubi.end_bytes - flash.ubi.start_bytes;
+    const asks = [_]Asked{
+        // the first program is the supervisor's file, by the link at /init, on the recovery
+        // image's command line
+        .{ .command = "readlink /proc/1/exe", .says = "/sbin/supervisor" },
+        .{ .command = "awk '{ for (i = 1; i <= NF; i++) if ($i == \"recovery\" || $i == \"dev\" || $i == \"emu\") printf \"%s \", $i }' /proc/cmdline", .says = "recovery emu" },
+        // the recovery plan: its services running, no deck program run or there to run; and
+        // the fourth, the serial console's shell, which getty has become: one program of
+        // BusyBox's whose input is the serial port
+        .{ .command = "for p in udhcpc zcip dropbear; do pidof $p >/dev/null || echo \"no $p\"; done; pidof deck >/dev/null && echo 'a deck runs'; test -e /usr/bin/deck && echo 'a deck program'; echo all", .says = "all" },
+        .{ .command = "for p in /proc/[0-9]*; do if [ \"$(readlink $p/fd/0)\" = /dev/ttymxc0 ]; then readlink $p/exe; fi; done", .says = "/bin/busybox" },
+        // the supervisor outside the services' group, with the watchdog open
+        .{ .command = "cat /proc/1/cgroup /proc/self/cgroup", .says = "0::/\n0::/system" },
+        .{ .command = "ls -l /proc/1/fd | awk '/ \\/dev\\/watchdog$/ { n++ } END { print n + 0 }'", .says = "1" },
+        // everything mounted, in the plan's order: the root in RAM and the kernel's own, and
+        // nothing of the flash. It is also what `recovery-reboot` restarts from
+        .{ .command = "awk '{ printf \"%s=%s \", $2, $3 }' /proc/mounts", .says = "/=rootfs /proc=proc /sys=sysfs /dev=devtmpfs /run=tmpfs /tmp=tmpfs /sys/fs/cgroup=cgroup2 /dev/pts=devpts /sys/kernel/debug=debugfs" },
+        // /tmp has room for what the controller stages there
+        .{ .command = "df -k /tmp | awk 'NR == 2 { print ($4 >= 16384) ? \"room\" : \"short\" }'", .says = "room" },
+        // UBI is not attached, and this kernel has none to attach with
+        .{ .command = "test -e /sys/class/ubi && echo 'a UBI class'; test -e /dev/ubi_ctrl && echo 'a UBI control device'; echo none", .says = "none" },
+        // the kernel's tree, which the controller reads the machine's kind from
+        .{ .command = "test -s /sys/firmware/fdt && echo there", .says = "there" },
+        // the words the kernel's reboot-mode driver writes a value for
+        .{ .command = "echo $(cat /sys/class/reboot-mode/syscon-reboot-mode/reboot_modes)", .says = "secondary" },
+        // the flash's table, by mtd-utils' own reading of it, and where the `ubi` partition is
+        .{ .command = "mtdinfo -a | awk '$1 == \"Name:\" { printf \"%s \", $2 }'", .says = nand_table },
+        .{ .command = "for m in /sys/class/mtd/mtd?; do if [ \"$(cat $m/name)\" = " ++ flash.ubi.name ++ " ]; then echo $(cat $m/offset $m/size); fi; done", .says = b.fmt("{d} {d}", .{ flash.ubi.start_bytes, ubi_bytes }) },
+        // every partition's attributes the controller reads, readable; and the chip's
+        // geometry, on a chip with no bad block, that can be written
+        .{ .command = "for m in /sys/class/mtd/mtd?; do for f in name type size erasesize writesize oobsize bad_blocks flags ecc_failures corrected_bits; do cat $m/$f >/dev/null || echo \"no $m/$f\"; done; done; echo all", .says = "all" },
+        .{ .command = "for m in /sys/class/mtd/mtd?; do echo $(cat $m/type $m/erasesize $m/writesize $m/oobsize $m/bad_blocks $m/flags); done | awk '{ seen[$0]++ } END { for (s in seen) print seen[s], s }'", .says = b.fmt("7 nand {d} {d} {d} 0 0x400", .{ flash.nand.erase_block_bytes, flash.nand.page_bytes, nand_spare_bytes }) },
+        // the names a command is found by, and each of BusyBox's tools the image names: a
+        // link to BusyBox where the description has it, and a tool BusyBox has
+        .{ .command = "echo $PATH", .says = "/usr/sbin:/usr/bin:/sbin:/bin" },
+        .{ .command = b.fmt("l=\" $(echo $(busybox --list)) \"; for a in {s}; do n=${{a##*/}}; [ \"$(readlink /$a)\" = /bin/busybox ] || echo \"no /$a\"; case \"$l\" in *\" $n \"*) ;; *) echo \"not BusyBox's: $n\" ;; esac; done; echo all", .{std.mem.join(b.allocator, " ", &recovery.applets) catch @panic("OOM")}), .says = "all" },
+        // mtd-utils' programs, each where the description has it, saying it is that program
+        // of the version pinned
+        .{ .command = b.fmt("for t in {s}; do [ \"$(/usr/sbin/$t --version 2>/dev/null | head -n 1)\" = \"$t (mtd-utils) {s}\" ] || echo \"no $t\"; [ \"$(command -v $t)\" = /usr/sbin/$t ] || echo \"$t is not the one found\"; done; echo all", .{ std.mem.join(b.allocator, " ", &recovery.flash_program_names) catch @panic("OOM"), recovery.flash_tools_version }), .says = "all" },
+        // BusyBox's own nanddump, by BusyBox's name, beside mtd-utils', which has the name
+        .{ .command = recovery.busybox_nanddump ++ " --help 2>&1 | awk 'NR == 1 { print $1 } $1 == \"Usage:\" { print $2, $3 }'", .says = "BusyBox\nnanddump [-no]" },
+        // kexec runs, and the kernel has it
+        .{ .command = "kexec --version | awk '{ print $1 }'; cat /sys/kernel/kexec_loaded", .says = "kexec-tools\n0" },
+        // our two: the writer says its version, and each refuses what is not its form
+        .{ .command = "/" ++ recovery.block_write_path ++ " --version; mtd-block-write 2>&1; echo $?", .says = "mtd-block-write v1\nArguments\n1" },
+        .{ .command = "/" ++ recovery.reboot_path ++ "; echo $?; recovery-reboot primary; echo $?; recovery-reboot normal secondary; echo $?", .says = "2\n2\n2" },
+        // the write, and what is refused
+        .{ .command = block_written, .says = "written" },
+        .{ .command = block_refused, .says = "InvalidLength\n1\nInvalidGeometry\n1\nInvalidGeometry\n1\nunchanged" },
+        // last: the restart into the loader's second copy, asked for as the controller's
+        // script asks, a second after this command has answered
+        .{ .command = "nohup sh -c 'sleep 1; /" ++ recovery.reboot_path ++ " secondary' >/dev/null 2>&1 & echo asked", .says = "asked" },
+    };
+    return b.allocator.dupe(Asked, &asks) catch @panic("OOM");
+}
+
+/// Seconds the recovery's start may take to the last line it is to say: the root's, with
+/// more questions, a block erased, written and read back several times, and a second boot.
+const recovery_s = 180;
+
 /// Seconds the machine may take to boot to its first program: about 4 on a quiet host, and
 /// several times that when both of the lease's places are busy.
 const boot_s = 30;
@@ -215,6 +360,8 @@ pub const Suite = struct {
     deck: *std.Build.Step.Compile,
     /// The measuring program, which a machine test starts to see that it runs whole.
     measure: *std.Build.Step.Compile,
+    /// What the recovery root image is made from.
+    recovery: recovery.Parts,
     /// The areas to run: every one, or those -Dtest-area named.
     areas: std.EnumSet(catalog.Area),
     /// What -Dtest-filter narrowed the binaries' cases to, for the pass line.
@@ -265,7 +412,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     pack.addPrefixedArtifactArg("fixtures/measure=", s.measure);
     if (packed_count != 0) {
         // the machine may take its boot and every binary's budget, and no more
-        start(b, run, &groups, tests_initramfs, s.wait, boot_s + budgets_s, scope(b, s, whole, false));
+        start(b, run, &groups, utility, tests_initramfs, s.wait, boot_s + budgets_s, scope(b, s, whole, false));
         // the stick a drive's cases ask the runner for, and what checks it afterwards: made
         // only when those cases are run, since making it needs Docker and the network
         if (s.areas.contains(.drive)) {
@@ -306,7 +453,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     pack_boot.addPrefixedArtifactArg("init=", s.supervisor);
     pack_boot.addPrefixedArtifactArg("usr/bin/deck=", s.deck);
     if (s.areas.contains(.boot)) {
-        start(b, run, &groups, boot_initramfs, s.wait, first_program_s, "the area boot");
+        start(b, run, &groups, utility, boot_initramfs, s.wait, first_program_s, "the area boot");
         run.addArgs(&.{ "--area", "boot" });
         for (boot_says) |text| run.addArgs(&.{ "--says", text });
         for (boot_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -319,7 +466,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     pack_restart.addPrefixedArtifactArg("init=", s.supervisor);
     pack_restart.addPrefixedArtifactArg("usr/bin/deck=", standin);
     if (s.areas.contains(.restart)) {
-        start(b, run, &groups, restart_initramfs, s.wait, first_program_s, "the area restart");
+        start(b, run, &groups, utility, restart_initramfs, s.wait, first_program_s, "the area restart");
         run.addArgs(&.{ "--area", "restart", "--ends", "restart", "--on-again-at", restart_on_again_at });
         for (boot_says) |text| run.addArgs(&.{ "--says", text });
         for (restart_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -333,19 +480,22 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     pack_asked.addPrefixedArtifactArg("init=", s.supervisor);
     pack_asked.addPrefixedArtifactArg("usr/bin/deck=", standin_restart);
     if (s.areas.contains(.restart)) {
-        start(b, run, &groups, asked_initramfs, s.wait, first_program_s, "the area restart, asked by SIGTERM");
+        start(b, run, &groups, utility, asked_initramfs, s.wait, first_program_s, "the area restart, asked by SIGTERM");
         run.addArgs(&.{ "--area", "restart", "--ends", "restart", "--switch", "stays-on" });
         for (asked_restart_says) |text| run.addArgs(&.{ "--says", text });
     }
 
-    // the root: the utility image, letting in a key made here for this start alone
+    // the key the two starts of a root image let in, made here for them alone, when either
+    // is run
+    const keygen = b.addSystemCommand(&.{ "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "zlktr-xz test-deck", "-f" });
+    keygen.setName("make the root starts' SSH key");
+    const private = keygen.addOutputFileArg("root_start_key");
+    const public = private.dirname().path(b, "root_start_key.pub");
+
+    // the root: the utility image
     if (s.areas.contains(.root)) {
-        const keygen = b.addSystemCommand(&.{ "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "zlktr-xz test-deck", "-f" });
-        keygen.setName("make the root start's SSH key");
-        const private = keygen.addOutputFileArg("root_start_key");
-        const public = private.dirname().path(b, "root_start_key.pub");
-        const image = root.image(b, .{ .supervisor = s.supervisor, .deck = s.deck, .keys = public });
-        start(b, run, &groups, image, s.wait, root_s, "the area root");
+        const image = root.image(b, root.utility(b, s.supervisor, s.deck), public);
+        start(b, run, &groups, utility, image, s.wait, root_s, "the area root");
         run.addArgs(&.{ "--area", "root" });
         for (root_says) |text| run.addArgs(&.{ "--says", text });
         for (boot_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -354,6 +504,21 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         run.addArg("--ssh-key");
         run.addFileArg(private);
         for (root_asks) |asked| run.addArgs(&.{ if (asked.terminal) "--ssh-tty" else "--ssh", asked.command, "--ssh-says", asked.says });
+    }
+
+    // the recovery: the recovery image on the kernel's recovery variant, with the same key
+    if (s.areas.contains(.recovery)) {
+        const image = root.image(b, recovery.description(b, s.recovery), public);
+        start(b, run, &groups, recovery.kernel_variant, image, s.wait, recovery_s, "the area recovery");
+        run.addArgs(&.{ "--area", "recovery" });
+        for (root_says) |text| run.addArgs(&.{ "--says", text });
+        for (recovery_restarted_says) |text| run.addArgs(&.{ "--restarted-says", text });
+        for (recovery_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        for (switch_says) |text| run.addArgs(&.{ "--also", text });
+        for (root_never) |text| run.addArgs(&.{ "--never", text });
+        run.addArg("--ssh-key");
+        run.addFileArg(private);
+        for (recoveryAsks(b)) |asked| run.addArgs(&.{ "--ssh", asked.command, "--ssh-says", asked.says });
     }
 
     run_step.dependOn(&run.step);
@@ -392,12 +557,16 @@ fn separate(run: *std.Build.Step.Run, groups: *usize) void {
     groups.* += 1;
 }
 
-/// One start of the machine on an initramfs: the arguments every start has. What the start
-/// is to do follows them.
-fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, initramfs: std.Build.LazyPath, wait: u32, limit_s: u32, covers: []const u8) void {
+/// The kernel's variant every start boots but the recovery's.
+const utility = "utility";
+
+/// One start of the machine on a variant of the kernel and an initramfs: the arguments every
+/// start has. What the start is to do follows them.
+fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []const u8, initramfs: std.Build.LazyPath, wait: u32, limit_s: u32, covers: []const u8) void {
     separate(run, groups);
     run.addArg("--lock");
     run.addFileArg(b.path("kernel.lock"));
+    run.addArgs(&.{ "--variant", variant });
     run.addArgs(&.{ "--xzk", b.pathJoin(&.{ sibling.project(b, "xz-linux"), "xz" }) });
     run.addArgs(&.{ "--xz-emu", b.pathJoin(&.{ sibling.project(b, "xz-emu"), ".venv", "bin", "xz-emu" }) });
     run.addArgs(&.{ "--runs", b.pathJoin(&.{ sibling.directory(b), ".run", "zlktr-xz" }) });
