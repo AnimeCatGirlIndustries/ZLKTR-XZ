@@ -110,7 +110,7 @@ pub const Root = struct {
 /// next kernel's loader, and what they are linked to.
 pub const packages = [_]Package{
     // the shell and every small tool, the DHCP client, zcip and getty
-    .{ .name = "busybox", .version = "1.37.0-r14", .repository = .main, .sha256 = "b0f42735369ac6dab41de340bb8489b5bc51c1418b3e40d60f41b0438132a56d" },
+    .{ .name = "busybox", .version = "1.37.0-r15", .repository = .main, .sha256 = "f88c3608ac88fb9b799c55452bad37bfdaacd216fb4f8824f7257083b7448f0d" },
     // the SSH server
     .{ .name = "dropbear", .version = "2024.86-r0", .repository = .main, .sha256 = "538b9246bb39a16cea3141888ce5f1ece22a48b8d0c86d1b6b3c67d30ab1897f" },
     // the next kernel started from this one: the packaging project's `xs load`
