@@ -69,14 +69,16 @@ panel, or a real peer.
 | `zbuild/system.zig`, `zbuild/flash.zig`, `tools/ubifs.zig`, the `volume` part of `tools/root_image.zig` | `zig build system-volume` once (Docker, the network, the SSH keys' file): no start on the emulator boots the volume |
 | `src/os/`, `src/board/`, `tools/emu_test.zig`, `tests/emulator/`, `zbuild/emulator.zig`, `kernel.lock` | the whole `test-deck` |
 | `tests/machine/<area>/` | that area |
+| `emulator.lock`, `.github/workflows/` | the branch's run on `origin`: nothing here reads them |
 
 The whole `test-deck` also runs on `main` once a day; the board says when it last passed. A
 failure there is a defect on the board, not a reason to hold other work.
 
-On `origin`, GitHub Actions runs `fmt`, `build` and `test` on every pushed branch
-(`.github/workflows/ci.yml`) and keeps the programs it built for the deck as the run's
-artifact. It has no emulator: the machine tests are run here, before a landing.
-`gh run list --branch BRANCH` says how a branch's last run went.
+On `origin`, GitHub Actions runs `fmt`, `build`, `test` and the whole `test-deck` on every
+pushed branch, and on `main` once a day (`.github/workflows/ci.yml`): on the kernel build
+`kernel.lock` names and the emulator's release `emulator.lock` names. It keeps the programs
+it built for the deck as the run's artifact. `gh run list --branch BRANCH` says how a
+branch's last run went. The checks before a landing are still run here, by `tools/land`.
 
 ## Landing work
 

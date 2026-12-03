@@ -31,7 +31,7 @@ written in Zig and runs on Linux only.
 | `tests/` | tests that need a kernel (`system/`), the emulated machine (`machine/`, `emulator/`), or reference encoders' files (`encoded/`); tests that need neither sit beside their code |
 | `zbuild/`, `build.zig`, `tools/` | the build and its host tools |
 | `image/` | what the root images hold beside the programs |
-| `core.lock`, `kernel.lock` | the commit of the shared library and the kernel build this tree is built and tested with |
+| `core.lock`, `kernel.lock`, `emulator.lock` | the commit of the shared library and the kernel build this tree is built and tested with, and the emulator's release the checks on GitHub test it on |
 
 ## What to read
 
