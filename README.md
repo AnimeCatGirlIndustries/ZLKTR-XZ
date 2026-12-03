@@ -1,0 +1,92 @@
+# ZLKTR-XZ
+
+> [!WARNING]
+> **Here be dragons.** ZLKTR replaces the software on a Pioneer DJ XDJ-XZ. Using it
+> means building and flashing your own boot images, kernels and root filesystems, and
+> writing to the unit's NAND flash. **You need to know what you are doing: a mistake can
+> brick your controller.** Back up the stock flash before you touch it, and keep a way
+> to restore it.
+>
+> This is **very much a work in progress**. Interfaces, formats and procedures change
+> without notice, much is unfinished or unproven on hardware, and nothing here is
+> supported by or affiliated with Pioneer DJ / AlphaTheta.
+
+ZLKTR-XZ is the software that runs on the XDJ-XZ in place of the stock software: the
+supervisor, which is the machine's first program, and the deck program it starts, which
+plays the audio, reads the controls, draws the screen, reads the drives and talks to a
+desktop over the network. It also builds the root images those programs live in. It is
+written in Zig and runs on Linux only.
+
+## Where things are
+
+| Path | Is |
+|---|---|
+| `src/supervisor/` | the supervisor: brings the machine up, starts and restarts the deck program, feeds the watchdog, stops the machine |
+| `src/deck/` | the deck program; `src/deck/root.zig` lists its directories, one line each |
+| `src/recovery/` | the two tools the recovery image carries for writing the unit's flash |
+| `src/os/` | the only place system calls are made |
+| `src/board/` | the hardware's facts: cores, priorities, links, USB sockets |
+| `src/draw/` | the drawing library |
+| `src/measure/`, `src/probes/` | programs run by hand on the unit |
+| `tests/` | tests that need a kernel (`system/`), the emulated machine (`machine/`, `emulator/`), or reference encoders' files (`encoded/`); tests that need neither sit beside their code |
+| `zbuild/`, `build.zig`, `tools/` | the build and its host tools |
+| `image/` | what the root images hold beside the programs |
+| `core.lock`, `kernel.lock` | the commit of the shared library and the kernel build this tree is built and tested with |
+
+## What to read
+
+| For | Read |
+|---|---|
+| How the pieces fit and how the main mechanisms work | [docs/architecture.md](docs/architecture.md) |
+| What a component does, and what of it is unbuilt, guessed or wrong | its spec under [docs/components/](docs/components/) (the [deck's](docs/components/deck/spec/), the [supervisor's](docs/components/supervisor/spec/README.md), the [recovery image's](docs/components/recovery/spec/README.md)) |
+| What is open: features, defects, who has each | [docs/board.md](docs/board.md) |
+| Running something on the unit or the emulator, the flash root, the jog's trace | [docs/unit.md](docs/unit.md) |
+| The rules for changing this tree | [AGENTS.md](AGENTS.md) |
+
+## Building and testing
+
+You need Zig 0.17.1 and a checkout of
+[ZLKTR-Core](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core). The build takes the
+core library at the commit `core.lock` names, out of that checkout's repository; it looks
+for a directory `zlktr-core` beside this one, or where `-Dzlktr-core=PATH` says.
+
+```sh
+zig build fmt        # checks the sources' format; changes nothing
+zig build            # compiles every program and every test, for the host and for the deck
+zig build test       # the tests that need no machine, in a Linux container (needs Docker)
+```
+
+The machine tests run on the emulated XDJ-XZ and need more than this repository: the
+emulator ([ZLKTR-Emulation](https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation))
+and the kernel build `kernel.lock` names
+([ZLKTR-Linux](https://github.com/AnimeCatGirlIndustries/ZLKTR-Linux)). The build looks for
+them in directories `xz-emu` and `xz-linux` beside this one. The emulator's own command
+takes a place of the emulator's lease for each start, and `XZII_HOLDER` names who holds it.
+
+```sh
+XZII_HOLDER='<who you are>' zig build test-deck                     # every start
+XZII_HOLDER='<who you are>' zig build test-deck -Dtest-area=AREA    # one area
+```
+
+The root images are separate steps, since they fetch pinned packages and need Docker:
+`zig build root`, `zig build system-volume` and `zig build recovery-root`, each with a
+`-publish` twin. [AGENTS.md](AGENTS.md) says which checks a change needs, and
+[docs/unit.md](docs/unit.md) how an image reaches a unit.
+
+## State
+
+The deck loads WAV, AIFF, FLAC and MP3 files from a USB drive or a paired desktop, plays
+them on two decks with tempo and the jog wheel, and draws its screen. Much else is not
+built or has run only on the emulator; [docs/board.md](docs/board.md) is the list, and
+each spec ends with what is open.
+
+## The ZLKTR projects
+
+| Repository | What it is |
+|---|---|
+| [ZLKTR-XZ](https://github.com/AnimeCatGirlIndustries/ZLKTR-XZ) | The primary ZLKTR runtime on the XDJ-XZ: the deck program, the supervisor (PID 1), and the root images they live in (the utility image, the recovery image with its flash tools, and the system volume for the root on flash) |
+| [ZLKTR-Core](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core) | The core library shared across targets: the data model and its codecs, real-time primitives, 9P with pairing and encryption, mDNS discovery, settings, the library's database |
+| [ZLKTR-Linux](https://github.com/AnimeCatGirlIndustries/ZLKTR-Linux) | The Linux kernel for the XDJ-XZ, with its drivers: the microcontroller links, the audio card, the display |
+| [ZLKTR-UBoot](https://github.com/AnimeCatGirlIndustries/ZLKTR-UBoot) | The U-Boot loader and boot tooling for the XDJ-XZ: network boot by TFTP and the NAND slots |
+| [ZLKTR-Emulation](https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation) | QEMU, its extensions and tooling for emulating the XDJ-XZ, used to test without the hardware |
+| [ZLKTR-Services](https://github.com/AnimeCatGirlIndustries/ZLKTR-Services) | Development tools for the project's resources: image packaging, the TFTP server, unit and emulator leases, NAND writers |

@@ -293,7 +293,7 @@ recovery mounts nothing of it, and that no plan mounts `ubi0:system`.
 |---|---|
 | release | the flash root, and the mounts above |
 | utility | the RAM root by TFTP, and the same volumes as the release, read-write. The owner's answer, relayed by the kernel's session: the program writes the NAND in its use, and development is to exercise that, not avoid it; the kernel's next key attaches the `ubi` partition in the utility image too |
-| recovery | unchanged: its RAM root from `kernel_b`, nothing of the NAND mounted. Its use grows: the image a person repairs or lays out the UBI partition from, by SSH, with the tools its image holds ([recovery](../../recovery/spec/README.md); its kernel has no UBI, so of a layout it makes the format alone), and the image the loader's boot count falls back to |
+| recovery | unchanged: its RAM root from `kernel_b`, nothing of the NAND mounted. Its use grows: the image a person repairs or lays out the UBI partition from, by SSH, with the tools its image holds ([recovery](../../recovery/spec/README.md); its kernel has UBI and attaches nothing by itself, so the layout is made whole from it), and the image the loader's boot count falls back to |
 
 ### What it must not assume is in RAM
 
