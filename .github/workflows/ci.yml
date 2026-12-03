@@ -130,9 +130,16 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: The build's cache, inside the checkout
         run: echo "ZIG_LOCAL_CACHE_DIR=$GITHUB_WORKSPACE/zlktr-xz/.zig-cache" >> "$GITHUB_ENV"
-      # what the emulator's QEMU links of the system's
+      # what the emulator's QEMU links of the system's: installed only when the runner lacks
+      # one, and tried again when the packages' mirror does not answer whole
       - name: The emulator's libraries
-        run: sudo apt-get update -q && sudo apt-get install -y -q libglib2.0-0t64 libpixman-1-0 libslirp0
+        run: |
+          packages="libglib2.0-0t64 libpixman-1-0 libslirp0"
+          for attempt in 1 2 3 4 5; do
+            dpkg -s $packages > /dev/null 2>&1 && exit 0
+            sudo apt-get update -q && sudo apt-get install -y -q $packages || sleep $((attempt * 15))
+          done
+          dpkg -s $packages > /dev/null
       - name: The kernel build kernel.lock names
         run: |
           key=$(sed -n 's/^key = "\(.*\)"$/\1/p' kernel.lock)
