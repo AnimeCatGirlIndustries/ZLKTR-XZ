@@ -13,6 +13,7 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | | |
 |---|---|
 | `fmt`, `build`, `test` on `main` | pass |
+| The same on `origin`, by GitHub Actions on every pushed branch | pass (about four minutes) |
 | Whole `test-deck` on `main` | passed (all six starts) on the kernel now locked, `667da933` |
 | On the unit | `zlktr-utility-22d7a79-eb8fb1ac` (kernel `8088cc78`, never attaches the NAND): older than the sealed 9P, so it cannot open a session with today's desktop, and two kernel keys behind. The way back `zlktr-utility-5b80cdf-d089d79a` |
 | `zlktr-core` | the commit in `core.lock` |
@@ -25,7 +26,7 @@ out of the deck program (below, "What moves to core").
 
 | Line | Session | Components | Next |
 |---|---|---|---|
-| Integration | remediation | `main`, this board, `AGENTS.md`, the build, the unit's images | failed LOAD; the core pin; pure tests in a 32-bit container |
+| Integration | remediation | `main`, this board, `AGENTS.md`, the build, the unit's images | the remote pipeline: the machine tests and the images on `origin`; failed LOAD; pure tests in a 32-bit container |
 | Jog | Deck thread architecture and performance | `jog/`, `engine/platter.zig`, `engine/deck.zig`, `threads/deck.zig`; [controls.md](components/deck/spec/controls.md), [deck.md](components/deck/spec/deck.md), [deck-thread.md](components/deck/spec/deck-thread.md) | a recording of the wheel under a hand, then the thresholds and the hold band from it; the replay reading a recorded trace |
 | Cues and loops, the engine | Sinc engine build and design | `engine/block.zig`, and the resampler in zlktr-core (`src/sinc/`, its `docs/spec/sinc.md`); [engine.md](components/deck/spec/engine.md) | the owner's read of engine.md's "Proposed: cues and loops", then CUE built (it needs no charting); core's plan for a beat loop and the points' edits |
 | Controls and power | Prototype refactoring and architecture plan | `control/`, `threads/Controls.zig`, the supervisor's stop; [controls.md](components/deck/spec/controls.md), [supervisor](components/supervisor/spec/README.md) | the owner's choices on standby; the standby key's bytes and the loop keys' at a charting run; the Controls rows |
@@ -255,13 +256,28 @@ Each is deleted with the tests that exist only for it, or given its caller.
 | An alpha image (loader, kernel, root) from one pinned lock, installed and restored by the controller's commands. This project's two parts: the system volume as a store artifact (`system-volume`, its `mkfs.ubifs` parameters derived from one layout); and the recovery root rebuilt here on a current recovery kernel, with `mtd-block-write` ported from the old project and `mtd-utils` pinned, published with a kind of its own (every write to the unit's flash runs from it; today it is a frozen build of the old project on a kernel older than the `ubi` table) | the system volume: built and published (`zig build system-volume`; store key `8d32ada5`), booted on the emulator by the kernel's session: laid out on a blank chip, then the release kernel `66e1116b` with no RAM root attached it, mounted `system` read-only, ran the supervisor as init, and the deck program started. A second volume (`f0ba99d5`), holding the supervisor's mounts, booted the same way: `config` and `data` mounted (UBIFS made each file system at its first mount), and at the switch-off the supervisor unmounted `data` then `config` and the machine powered off. The utility image mounted them too and let them go the same way. A power cut while a writer held `data`: at the next boot the file system recovered at its mount in under a second on the emulator, a file synced before the cut was whole, and the writer's file lost only its unsynced tail. Not shown: on the unit (the recovery's time there is not measured); by this project's own runner (it has no release start). Its contents were checked once by an independent reader; the build itself checks only the superblock. The recovery root: built (`zig build recovery-root`, `recovery-root-publish`; its one description `zbuild/recovery.zig`, made into an image as the utility root is; `kind` `recovery`, and every tool by path in its manifest), for the `recovery` variant of the locked kernel `66e1116b`: the supervisor's recovery plan, SSH by the same keys' file, mtd-utils 2.2.1 pinned by version and SHA-256, BusyBox's own `nanddump` beside mtd-utils', `kexec`, and `mtd-block-write` and `recovery-reboot` ported from the old project with their forms, words and statuses kept (`src/recovery/`; [recovery](components/recovery/spec/README.md)). Checked on the emulator by the runner's `recovery` start, part of the whole `test-deck`: that kernel variant boots the image; the recovery plan runs with no deck program, nothing of the flash mounted and no UBI; every tool the manifest names is there, the packaged ones saying their versions; `mtdinfo` shows the seven partitions by name; `mtd-block-write` writes one raw erase block of `bb1` on the emulator's blank chip, which reads back equal by the controller's own read (`busybox nanddump -n -o --bb=padbad`), and refuses a short file and an offset off a block's start with the chip as it was; `recovery-reboot secondary` restarts the machine, which comes back in recovery and powers off at its switch. Not shown: on the unit; with the controller's real writers (the start runs the commands the controller's code shows, not the controller); a failed erase or program, and a bad block; which loader copy a `secondary` restart starts (the emulator runs no boot ROM). Not published: nothing of it is in the root store. The recovery kernel has no UBI, so of the UBI tools in the image only `ubiformat` can do its work there | remediation |
 | Names still saying `xzii` (`xzii.source=`, `xzii.image=`, `XZII_HOLDER`, the stick's directory) | to be renamed `zlktr` later, with the owner | — |
 | The emulator's take of the sound path fails when the host is loaded (failed at a load of 11 to 14, passed twice at 6, on one commit). Seen once: `deck-system` met its 6 s budget at a load of 11 to 16, then passed in a full run at 4. Builds and emulator runs before a landing are not taken in turn, so several sessions at once make the load | open: the take's limit under load, or runs taken in turn | — |
-| `tools/land` is refused by other sessions' permission settings (it moves `main`), so a session cannot land its own work yet | open; the owner allows it, or landings go through the session that holds `main` | — |
+| Every session may push its branch and land ([AGENTS.md](../AGENTS.md), "Landing work"), and `tools/land` pushes `main`. The rule that lets a session do it unasked (`.claude/settings.json`: `git push origin`, `git fetch origin`, `tools/land` allowed; a force push asked about) is not in the tree: a session is refused writing its own permission rules, so the file is the owner's to add. Until then a push or a landing may be refused or asked about, session by session | open; waits on the owner | remediation |
 | Pure tests run for the 32-bit target in a container, so no pure change needs the emulator | not built; `zig build` compiles them for the deck meanwhile | — |
-| The whole `test-deck` once a day on `main` | not scheduled | — |
+| The whole `test-deck` once a day on `main` | not scheduled here; cannot run on `origin` until the machine tests can (below, "The remote pipeline") | — |
 | The emulator's session asks that starts go through `boot`, so `direct` can go | open | — |
 | A root image, the utility and the recovery alike, is not the same bytes at every making: BusyBox's cpio writes each entry's inode number and its file system's device number, which are the container's and move from one container to the next (three makings of one utility tree gave three SHA-256s; only those two fields differed). One tree so has several keys in the root store | open (`zbuild/root.zig`, the archive's line): an archiver that numbers the entries itself | — |
 | The system volume is not the same bytes at every making: mkfs.ubifs draws the UUID at random and writes each inode's change time as the container has it, and has an option for neither (`zbuild/system.zig`'s header; the manifest says so) | open | — |
 | The kernel's session asks: the mute byte pinned at a sitting; names still saying `xzii` | open | — |
+
+## The remote pipeline
+
+`origin` is `AnimeCatGirlIndustries/ZLKTR-XZ` on GitHub, public. `main` there follows `main`
+here: a landing pushes it.
+
+| Item | State | Who |
+|---|---|---|
+| The checks on every pushed branch (`.github/workflows/ci.yml`): `fmt`, `build`, `test`, on an arm64 runner, with zlktr-core checked out beside at its whole history | built; passes | remediation |
+| The deck's programs kept from each run (`zlktr-xz-programs-COMMIT`: `bin/deck`, `release/bin/deck`, `sbin/`; 30 days) | built; nothing picks it up yet, and a run's artifact is not a release: it needs a GitHub login to fetch and it expires | remediation |
+| The machine tests on `origin` | not built. The runner (`tools/emu_test.zig`) asks the kernel's command for the build `kernel.lock` names (`xzk path KEY VARIANT`, out of a store on this machine) and starts the emulator's own command (`xz-emu`, from its checkout's environment, under its lease). Needed first: that kernel build as a download with its manifest, and the emulator installable on a Linux arm64 runner; asked of the kernel's and the emulator's sessions | remediation |
+| The root images from `origin` (utility, recovery, system volume) | not built. Each holds the SSH keys' file, which is never in the tree. For the owner: images made there carry keys from a repository secret (and are then kept private), or carry none and are given their keys when the controller packages them | — |
+| A release other projects pick up: a tag, with the programs and the images under their SHA-256s, in place of the root store on this machine | not built; follows the two rows above | — |
+| `main` on `origin` protected: no force push, no deletion, the checks required | not set; the owner's setting | — |
+| zlktr-core at the commit `core.lock` names must be on core's `origin` before a branch here that moves the lock is pushed, or the checks there fail | a rule, not checked | — |
 
 ## Not built
 
@@ -272,6 +288,7 @@ beat grid; hot cues; a release image.
 
 | Branch | State |
 |---|---|
-| `audio-shape`, `tdm-trial-t2`, `tdm-trial-t2-silent` | TDM trial, parked; never for `main` as they are |
-| `review/firmware-inventory-20261124` (14 commits), `review/architecture-memory-20261124` | reviews' notes; their findings are on this board or in the specs. To archive |
-| `peer-volume` | the `peer-read` probe used for the unit's first peer readings. To archive |
+| `audio-shape`, `tdm-trial-t2`, `tdm-trial-t2-silent` | TDM trial, parked; never for `main` as they are. On `origin` |
+| `review/architecture-memory-20261124` | a review's notes; its findings are on this board or in the specs. On `origin`. To archive |
+| `review/firmware-inventory-20261124` (14 commits) | notes read out of the stock software's files. Not on `origin` and never to be: "Never in a commit or a message" ([AGENTS.md](../AGENTS.md)). Its findings are on this board or in the specs. For the owner: the notes to `../xz-vault`, and the branch deleted |
+| `load-readings`, `ninep-browser`, `runner-no-nand`, `test-budgets` | wholly in `main`, nothing to push; each is checked out in another session's worktree, to be deleted with it by that session |
