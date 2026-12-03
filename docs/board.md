@@ -13,7 +13,7 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | | |
 |---|---|
 | `fmt`, `build`, `test` on `main` | pass |
-| `fmt`, `build`, `test` and the whole `test-deck` on `origin`, by GitHub Actions on every pushed branch and on `main` once a day | pass: the checks in about four minutes, all six starts of the machine tests in about seven. The machine tests have run there once; how often they fail on a runner is not known |
+| `fmt`, `build`, `test` and the whole `test-deck` on `origin`, by GitHub Actions on every pushed branch and on `main` once a day | pass on `main`: the checks in about five minutes, all six starts of the machine tests in about seven. The machine tests have passed there twice; how often they fail on a runner is not known |
 | Whole `test-deck` on `main` | passed (all six starts) on the kernel now locked, `667da933` |
 | On the unit | `zlktr-utility-22d7a79-eb8fb1ac` (kernel `8088cc78`, never attaches the NAND): older than the sealed 9P, so it cannot open a session with today's desktop, and two kernel keys behind. The way back `zlktr-utility-5b80cdf-d089d79a` |
 | `zlktr-core` | the commit in `core.lock` |
@@ -262,6 +262,7 @@ Each is deleted with the tests that exist only for it, or given its caller.
 | The emulator's session asks that starts go through `boot`, so `direct` can go | open | — |
 | A root image, the utility and the recovery alike, is not the same bytes at every making: BusyBox's cpio writes each entry's inode number and its file system's device number, which are the container's and move from one container to the next (three makings of one utility tree gave three SHA-256s; only those two fields differed). One tree so has several keys in the root store | open (`zbuild/root.zig`, the archive's line): an archiver that numbers the entries itself | — |
 | The system volume is not the same bytes at every making: mkfs.ubifs draws the UUID at random and writes each inode's change time as the container has it, and has an option for neither (`zbuild/system.zig`'s header; the manifest says so) | open | — |
+| A package the build pins is gone from Alpine's mirror the moment Alpine publishes its successor, and then no root image can be made, here or on `origin`, until the pin moves: BusyBox 1.37.0-r14 went so, and is now pinned at r15 (`zbuild/root.zig`; the areas `root` and `recovery` passed on it). The images in the root store were made with r14 and cannot be made again | open: the pinned files kept by us (a release of this repository, fetched by SHA-256), so a pin is ours to move | — |
 | The kernel's session asks: the mute byte pinned at a sitting; names still saying `xzii` | open | — |
 
 ## The remote pipeline
@@ -273,7 +274,7 @@ here: a landing pushes it.
 |---|---|---|
 | The checks on every pushed branch (`.github/workflows/ci.yml`): `fmt`, `build`, `test`, on an arm64 runner, with zlktr-core checked out beside at its whole history | built; passes | remediation |
 | The deck's programs kept from each run (`zlktr-xz-programs-COMMIT`: `bin/deck`, `release/bin/deck`, `sbin/`; 30 days) | built; nothing picks it up yet, and a run's artifact is not a release: it needs a GitHub login to fetch and it expires | remediation |
-| The machine tests on `origin` (the job `machine`): the kernel build `kernel.lock` names fetched from ZLKTR-Linux's release by `xzk fetch`, the emulator's release `emulator.lock` names (its SHA-256 and its QEMU's commit checked), ZLKTR-Services checked out for the lease, then `zig build test-deck` | built; all six starts passed at the first run, in under seven minutes. A failed start's run directory is kept as the run's artifact | remediation |
+| The machine tests on `origin` (the job `machine`): the kernel build `kernel.lock` names fetched from ZLKTR-Linux's release by `xzk fetch`, the emulator's release `emulator.lock` names (its SHA-256 and its QEMU's commit checked), ZLKTR-Services checked out for the lease, then `zig build test-deck` | built; all six starts pass on `main`. Three runs failed before any start, none by the tests: a container image's fetch timed out, the runner's package mirror was being synchronised (both now tried again), and the BusyBox pin ("Process and build"). A failed start's run directory is kept as the run's artifact | remediation |
 | `emulator.lock` is read on `origin` only: a run here starts the emulator's checkout beside this one, whatever it holds, and says its commit in its pass line | open: the runner to check the commit against the lock, as it does the kernel's, once the emulator's session agrees a lock move is how a new emulator reaches this project | — |
 | The root images from `origin` (utility, recovery, system volume) | not built. Each holds the SSH keys' file, which is never in the tree. For the owner: images made there carry keys from a repository secret (and are then kept private), or carry none and are given their keys when the controller packages them | — |
 | A release other projects pick up: a tag, with the programs and the images under their SHA-256s, in place of the root store on this machine | not built; follows the two rows above | — |
