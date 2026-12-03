@@ -45,6 +45,11 @@ jobs:
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
+      # the tests run in a container that is given the checkout and nothing else
+      # (zbuild/container.zig), so what the build makes must lie inside it; the action
+      # above puts the build's cache beside the checkout
+      - name: The build's cache, inside the checkout
+        run: echo "ZIG_LOCAL_CACHE_DIR=$GITHUB_WORKSPACE/zlktr-xz/.zig-cache" >> "$GITHUB_ENV"
       - name: Format
         run: zig build fmt
       - name: Build
