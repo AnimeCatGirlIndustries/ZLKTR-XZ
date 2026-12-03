@@ -1,6 +1,6 @@
 #!/bin/bash
 # Land this worktree's branch on main: rebase it onto main, run the checks the change needs,
-# and fast-forward main when they pass. One landing at a time.
+# fast-forward main when they pass, and push main to origin. One landing at a time.
 #
 #   tools/land [--area AREA]...
 #
@@ -56,3 +56,9 @@ fi
 
 git -C "$main_checkout" merge --ff-only "$branch"
 echo "land: main is $(git rev-parse --short main), from $branch"
+
+# main here is the truth; origin follows it. A push that fails leaves the landing done
+git -C "$main_checkout" push origin main || {
+    echo "land: main has landed here and is not on origin; push it: git push origin main" >&2
+    exit 67
+}

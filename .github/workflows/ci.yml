@@ -1,0 +1,61 @@
+# The checks every change gets (AGENTS.md, "The checks"), on every pushed branch: the format,
+# everything compiled for the host and for the deck, and the pure and system tests in their
+# container. The machine tests (zig build test-deck) are not run here: they need the emulator
+# and the kernel build kernel.lock names, which no runner has yet (docs/board.md, "The remote
+# pipeline").
+#
+# The runner is arm64, as the development machine is: the tests' container and the reference
+# encoders' are built for that processor (zbuild/container.zig, zbuild/stick.zig).
+#
+# zlktr-core is checked out beside this repository, where the build looks for it
+# (zbuild/sibling.zig), with its whole history: the build takes core at the commit core.lock
+# names, which is not always the newest.
+name: ci
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: zlktr-xz
+    steps:
+      - name: This repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: zlktr-xz
+      - name: zlktr-core, beside it
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AnimeCatGirlIndustries/ZLKTR-Core
+          path: zlktr-core
+          fetch-depth: 0
+      - name: Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+      - name: Format
+        run: zig build fmt
+      - name: Build
+        run: zig build
+      - name: Test
+        run: zig build test
+      # what a root image takes, built for the deck: bin/deck, release/bin/deck, sbin/
+      - name: Keep the programs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zlktr-xz-programs-${{ github.sha }}
+          path: zlktr-xz/zig-out
+          if-no-files-found: error
+          retention-days: 30

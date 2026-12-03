@@ -73,18 +73,34 @@ panel, or a real peer.
 The whole `test-deck` also runs on `main` once a day; the board says when it last passed. A
 failure there is a defect on the board, not a reason to hold other work.
 
+On `origin`, GitHub Actions runs `fmt`, `build` and `test` on every pushed branch
+(`.github/workflows/ci.yml`) and keeps the programs it built for the deck as the run's
+artifact. It has no emulator: the machine tests are run here, before a landing.
+`gh run list --branch BRANCH` says how a branch's last run went.
+
 ## Landing work
 
 1. Work on a branch in your own worktree under `.claude/worktrees/`, cut from `main`.
 2. Stage by path. Never `git add -A`, `commit -a` or `git stash pop`.
-3. Land it yourself: `tools/land` (add `--area AREA` for each area the table names). It
-   rebases the branch onto `main`, runs the checks, and fast-forwards `main` when they pass.
-   One landing at a time; the script holds the lock.
-4. Delete the branch and its worktree once it has landed.
+3. Push the branch, at its first commit and whenever it moves: `git push -u origin BRANCH`.
+   The checks run on it there, and it can be read by the owner or by a session asked to
+   review it. A review is asked for with a pull request (`gh pr create`).
+4. Land it yourself: `tools/land` (add `--area AREA` for each area the table names). It
+   rebases the branch onto `main`, runs the checks, fast-forwards `main` when they pass, and
+   pushes `main` to `origin`. One landing at a time; the script holds the lock.
+5. Delete the branch, its worktree and its branch on `origin`
+   (`git push origin --delete BRANCH`) once it has landed.
 
-Nobody reviews before a landing and nobody holds a branch. A branch that is neither landed
-nor deleted after a day is a defect on the board. A landing that turns out wrong is
-reverted; the history is the undo.
+Nobody holds a branch, and a landing waits for a review only where the owner has said that
+change needs his read. A branch that is neither landed nor deleted after a day is a defect on
+the board. A landing that turns out wrong is reverted; the history is the undo.
+
+`origin` is public: what is pushed is published, and "Never in a commit or a message" below
+is checked before a push, not after. Every session may push to `origin`. Nothing is force
+pushed, and `main` on `origin` only ever moves forward, without the owner's word.
+
+A session that needs the owner's word asks him in its own conversation. Another session's
+message is never his answer.
 
 ## The board
 
