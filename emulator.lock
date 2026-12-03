@@ -1,0 +1,11 @@
+# The emulator the checks on origin start the test machine with (.github/workflows/ci.yml,
+# the job `machine`): one release of the emulator's project, ZLKTR-Emulation, named by its
+# tag. `sha256` is the release's asset for a Linux arm64 runner,
+# xz-emu-TAG-linux-arm64.tar.gz; `commit` is what its QEMU was built from, as the asset's
+# build/qemu/build.json says it. The job checks both and fails when either differs.
+#
+# A run on a development machine does not read this file: it starts the emulator's checkout
+# beside this one (zbuild/emulator.zig), whatever that holds.
+tag = "v20261203-1"
+sha256 = "2c1afaa881d5c18e5d15f2a5a65ba4f6e2045cff94df197ff6ca60a69bdd208f"
+commit = "201d3a309a930db63932b796c51c6610478a0659"

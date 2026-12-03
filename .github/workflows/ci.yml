@@ -1,19 +1,26 @@
-# The checks every change gets (AGENTS.md, "The checks"), on every pushed branch: the format,
-# everything compiled for the host and for the deck, and the pure and system tests in their
-# container. The machine tests (zig build test-deck) are not run here: they need the emulator
-# and the kernel build kernel.lock names, which no runner has yet (docs/board.md, "The remote
-# pipeline").
+# The checks every change gets (AGENTS.md, "The checks"), on every pushed branch, and on main
+# once a day. Two jobs:
+#
+#   check     the format, everything compiled for the host and for the deck, and the pure
+#             and system tests in their container; the deck's programs kept as its artifact
+#   machine   the machine tests (zig build test-deck, every start) on the emulator: the
+#             kernel build kernel.lock names, fetched from the kernel project's release by
+#             its own command (xzk fetch), and the emulator emulator.lock names, from the
+#             emulator project's release, started under the controller's lease
 #
 # The runner is arm64, as the development machine is: the tests' container and the reference
-# encoders' are built for that processor (zbuild/container.zig, zbuild/stick.zig).
+# encoders' are built for that processor (zbuild/container.zig, zbuild/stick.zig), and so is
+# the emulator's release.
 #
-# zlktr-core is checked out beside this repository, where the build looks for it
-# (zbuild/sibling.zig), with its whole history: the build takes core at the commit core.lock
-# names, which is not always the newest.
+# The projects are checked out side by side, where the build looks for them
+# (zbuild/sibling.zig): zlktr-core with its whole history, since the build takes core at the
+# commit core.lock names, which is not always the newest.
 name: ci
 
 on:
   push:
+  schedule:
+    - cron: "17 9 * * *"
   workflow_dispatch:
 
 permissions:
@@ -80,3 +87,98 @@ jobs:
           path: zlktr-xz/zig-out
           if-no-files-found: error
           retention-days: 30
+
+  machine:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      XZK_STORE: ${{ github.workspace }}/kernel-store
+      XZII_SERVICES: ${{ github.workspace }}/xzii-services
+      XZII_HOLDER: origin's checks, run ${{ github.run_id }}
+    defaults:
+      run:
+        working-directory: zlktr-xz
+    steps:
+      - name: This repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: zlktr-xz
+      - name: zlktr-core, beside it
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AnimeCatGirlIndustries/ZLKTR-Core
+          path: zlktr-core
+          fetch-depth: 0
+      # the kernel project's command alone: its builds come from its releases
+      - name: The kernel's command
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AnimeCatGirlIndustries/ZLKTR-Linux
+          path: xz-linux
+          sparse-checkout: xz
+      # the controller's project, for the lease a machine is started under
+      - name: The lease's command
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AnimeCatGirlIndustries/ZLKTR-Services
+          path: xzii-services
+      - name: Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+      - name: uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: The build's cache, inside the checkout
+        run: echo "ZIG_LOCAL_CACHE_DIR=$GITHUB_WORKSPACE/zlktr-xz/.zig-cache" >> "$GITHUB_ENV"
+      # what the emulator's QEMU links of the system's
+      - name: The emulator's libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libglib2.0-0t64 libpixman-1-0 libslirp0
+      - name: The kernel build kernel.lock names
+        run: |
+          key=$(sed -n 's/^key = "\(.*\)"$/\1/p' kernel.lock)
+          test -n "$key"
+          uv run --quiet --project "$GITHUB_WORKSPACE/xz-linux/xz" xzk fetch "$key"
+          uv run --quiet --project "$GITHUB_WORKSPACE/xz-linux/xz" xzk path "$key" utility
+      - name: The emulator emulator.lock names
+        run: |
+          tag=$(sed -n 's/^tag = "\(.*\)"$/\1/p' emulator.lock)
+          sha256=$(sed -n 's/^sha256 = "\(.*\)"$/\1/p' emulator.lock)
+          commit=$(sed -n 's/^commit = "\(.*\)"$/\1/p' emulator.lock)
+          test -n "$tag" && test -n "$sha256" && test -n "$commit"
+          asset="xz-emu-$tag-linux-arm64.tar.gz"
+          curl --fail --silent --show-error --location --retry 5 --output "$RUNNER_TEMP/$asset" \
+            "https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation/releases/download/$tag/$asset"
+          echo "$sha256  $RUNNER_TEMP/$asset" | sha256sum --check --quiet
+          mkdir "$GITHUB_WORKSPACE/xz-emu"
+          tar -x -z -f "$RUNNER_TEMP/$asset" -C "$GITHUB_WORKSPACE/xz-emu"
+          grep -q "\"commit\": \"$commit\"" "$GITHUB_WORKSPACE/xz-emu/build/qemu/build.json"
+          (cd "$GITHUB_WORKSPACE/xz-emu" && uv sync --quiet)
+          "$GITHUB_WORKSPACE/xz-emu/.venv/bin/xz-emu" --help > /dev/null
+      - name: The lease
+        run: (cd "$GITHUB_WORKSPACE/xzii-services" && uv sync --quiet) && "$GITHUB_WORKSPACE/xzii-services/.venv/bin/xs" lease status emulator
+      - name: The containers' image
+        run: |
+          for image in \
+            "$(sed -n 's/^pub const image = "\(.*\)";/\1/p' zbuild/container.zig)" \
+            "$(sed -n 's/^ *pub const container = "\(.*\)";/\1/p' zbuild/root.zig)"
+          do
+            test -n "$image"
+            for attempt in 1 2 3 4 5; do
+              docker pull --quiet --platform linux/arm64 "$image" && continue 2
+              sleep $((attempt * 10))
+            done
+            echo "the registry did not give $image" >&2
+            exit 1
+          done
+      - name: The machine tests
+        run: zig build test-deck
+      # a start that failed keeps its run directory: the machine's log and its console's
+      - name: Keep the failed starts' logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zlktr-xz-failed-starts-${{ github.sha }}
+          path: .run/zlktr-xz
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
