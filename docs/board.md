@@ -277,7 +277,7 @@ here: a landing pushes it.
 | The root images from `origin` (utility, recovery, system volume) | not built. Each holds the SSH keys' file, which is never in the tree. For the owner: images made there carry keys from a repository secret (and are then kept private), or carry none and are given their keys when the controller packages them | — |
 | A release other projects pick up: a tag, with the programs and the images under their SHA-256s, in place of the root store on this machine | not built; follows the two rows above | — |
 | `main` on `origin` protected: no force push, no deletion, the checks required | not set; the owner's setting | — |
-| zlktr-core at the commit `core.lock` names must be on core's `origin` before a branch here that moves the lock is pushed, or the checks there fail | a rule, not checked | — |
+| zlktr-core at the commit `core.lock` names must be on core's `origin` before a branch here that moves the lock is pushed, or the checks there fail | kept by core: its session pushes its `main` after each merge it verifies (core's `CLAUDE.md`), so a commit it reports as merged is there. Not checked here before a push | — |
 
 ## Not built
 
