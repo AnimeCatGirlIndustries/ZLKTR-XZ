@@ -50,6 +50,22 @@ jobs:
       # above puts the build's cache beside the checkout
       - name: The build's cache, inside the checkout
         run: echo "ZIG_LOCAL_CACHE_DIR=$GITHUB_WORKSPACE/zlktr-xz/.zig-cache" >> "$GITHUB_ENV"
+      # the tests' steps each start a container, several at once; the image is fetched once
+      # here, tried again when the registry does not answer, so that none of them fetches it
+      - name: The containers' image
+        run: |
+          for image in \
+            "$(sed -n 's/^pub const image = "\(.*\)";/\1/p' zbuild/container.zig)" \
+            "$(sed -n 's/^ *pub const container = "\(.*\)";/\1/p' zbuild/root.zig)"
+          do
+            test -n "$image"
+            for attempt in 1 2 3 4 5; do
+              docker pull --quiet --platform linux/arm64 "$image" && continue 2
+              sleep $((attempt * 10))
+            done
+            echo "the registry did not give $image" >&2
+            exit 1
+          done
       - name: Format
         run: zig build fmt
       - name: Build
