@@ -1,112 +1,428 @@
 # Architecture
 
-Two programs run on the unit: the supervisor, which is the machine's first program, and the
-deck program it starts. Each component's detail is its spec under
-`docs/components/<component>/spec/`.
+zlktr-xz is our own software for the Pioneer DJ XDJ-XZ controller. Two programs run on the
+unit, which is what this document calls the real controller: the supervisor, which is the
+machine's first program, and the deck program it starts. The programs are written in Zig
+0.17.1 and run on Linux only; the one piece of C is a vendored MP3 decoder.
 
-## The programs
+This document says how the pieces fit and how the main mechanisms work. The detail of each
+component is its spec: the deck's under `components/deck/spec/`, linked below section by
+section, the [supervisor's](components/supervisor/spec/README.md) and the
+[recovery image's](components/recovery/spec/README.md). Running things on the emulator and
+the unit is [unit.md](unit.md). What is open is [board.md](board.md). Much of this has run
+only on the emulator; the last section lists what is not proven.
+
+The sibling projects are other repositories:
+[ZLKTR-Core](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core) (the shared library),
+[ZLKTR-Linux](https://github.com/AnimeCatGirlIndustries/ZLKTR-Linux) (the kernel),
+[ZLKTR-UBoot](https://github.com/AnimeCatGirlIndustries/ZLKTR-UBoot) (the boot loader),
+[ZLKTR-Emulation](https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation) (the emulator)
+and [ZLKTR-Services](https://github.com/AnimeCatGirlIndustries/ZLKTR-Services) (packaging,
+leases and the flash writers).
+
+## 1. The programs and the modules
 
 | Program | Source | Is |
 |---|---|---|
-| supervisor | `src/supervisor/` | PID 1. Mounts, sets up the machine, starts and restarts the services and the deck program, feeds the watchdog, stops the machine. Allocates nothing. Uses `src/os` and `src/board` only |
-| deck | `src/deck/` | one process: the audio engine, the control surface, the screen, the drives and the network. Takes no arguments |
-| measure | `src/measure/` | a timing tool run by hand on the unit, made of the deck's library; in no image |
-| links-chart | `src/probes/links-chart/` | logs what each control link says, run by hand on the unit; in no image |
-| mtd-block-write, recovery-reboot | `src/recovery/` | the recovery image's own two tools, run over SSH by the controller's software on a unit booted into recovery: one raw erase block of the flash written, and the restart into the loader's second copy. In the recovery root image alone ([recovery](components/recovery/spec/README.md)) |
+| supervisor | `src/supervisor/` | PID 1. It mounts, sets the machine up, starts and restarts the services and the deck program, kicks the hardware watchdog, and stops the machine. It allocates nothing. Of this project's modules it imports only `os` and `board` |
+| deck | `src/deck/` | one process: the two decks' sound, the control surface, the screen, the drives and the network. It reads no arguments |
+| mtd-block-write, recovery-reboot | `src/recovery/` | the recovery image's two tools: one raw erase block of a NAND partition written, and a restart asked of the kernel with a word. Only in the recovery root image |
+| measure | `src/measure/` | times the deck's hot paths (`measure BLOCKS`, `measure load`). Run by hand on the unit with the deck program stopped; in no image |
+| links-chart | `src/probes/links-chart/` | says which bytes of which link's reply a control moves. Run by hand on the unit; in no image |
 
-`src/os/` is the only place a system call is made. `src/board/` holds the hardware's facts.
-`src/draw/` is the drawing library, with no I/O. `../zlktr-core` is the library shared with
-the desktop: real-time rings and published values, units, the 9P and mDNS codecs, pairing,
-the settings table.
+Three modules are shared. `src/os/` is the kernel as the programs call it: the kernel's own
+calls, with no C library. A program does not call the kernel itself where `os` has the call.
+`src/board/` holds the facts more than one program must agree on: which core is whose, the
+real-time priorities, the links' table, the USB sockets. `src/draw/` is the drawing library:
+a list of draw commands, with no I/O.
 
-## The supervisor
+The shared library, ZLKTR-Core, is imported as `zlktr_core`. The build takes its sources at
+the commit `core.lock` names (`zbuild/core.zig`). The deck program and `src/draw/` import
+these parts of it today:
 
-1. **Start.** It reads the kernel's command line for a plan (`dev` is the utility plan, the
-   one the utility image and every test but one boots; `recovery` is the recovery plan,
-   which the recovery image boots: no deck program, no audio policy, nothing of the flash
-   mounted), then in order: mounts; the watchdog; the sysctls;
-   cgroups `rt` (cores 2 and 3), `io` and `system` (cores 0 and 1); the audio interrupt's
-   thread to FIFO 85 on core 3; the unit's identity to `/run/deck.identity`; the network
-   interfaces; the control links' nodes; then its services (DHCP, link-local addressing,
-   SSH, a console) and the deck program.
-2. **Each turn.** It reaps children, reads the deck's heartbeat file, feeds the watchdog
-   unless a running deck's beat is older than 10 s, starts what is due, and sleeps at most
-   2 s.
-3. **A child that ends.** Status 0 restarts in 500 ms; failures back off.
-4. **Stop.** The power switch or SIGUSR2 is a power-off, SIGTERM a restart: TERM to every
-   child, the deck waited for 12 s then killed, sync, the sticks unmounted, `reboot(2)`.
+| Core module | Used for | Where |
+|---|---|---|
+| `rt` | `Published`, `PublishedList`, `Ring`, `Generation`: what threads share without a lock | `threads/`, `arena/arena.zig`, `engine/command.zig` |
+| `sinc` | the windowed-sinc resampler, positions and steps | `engine/block.zig`, `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`, `disk/convert.zig` |
+| `audio` | the reading side of the formats: a file's header, where its audio lies, its embedded picture | `disk/Loader.zig`, `codec/` |
+| `ninep` | the 9P server machine and protocol, the client, the link, the opening, pairing and the table of pairs | `net/tree.zig`, `net/pairing.zig`, `files/Files.zig` |
+| `discovery`, `mdns` | finding devices on the local network | `threads/Net.zig`, `net/multicast.zig` |
+| `listing` | the form of a directory's entries, the same from a drive and a peer | `files/dir.zig`, `disk/browser.zig`, `disk/Loader.zig` |
+| `settings`, `config_file` | the settings table and the codec of `deck.conf` | `disk/preferences.zig` |
+| `ids` | a device's uid | `net/identity.zig`, `net/tree.zig`, `files/Files.zig` |
+| `model`, `units`, `constants`, `Refusal` | a waveform's column, the `Device` record, colours, a length converted between rates, shared limits, the names of a load's refusals | `waveform/`, `src/draw/wave.zig`, `net/tree.zig`, `display/`, `disk/Loader.zig` |
 
-## The deck program
+The decoders (`src/deck/codec/`), the conversion to the arena's rate and the waveforms are
+still here; [board.md](board.md) says what is to move to the core next.
 
-`src/deck/app/lifecycle.zig` is its whole life. It locks its memory, maps the arena, starts
-its threads in order (disk, net, the two decks, controls, draw), and then every second:
-ends the program if a thread has ended, touches `/run/deck.heartbeat` when both decks'
-reports have moved, gathers the INFO tab's status, and drains the decks' traces.
+## 2. The deck program's life and its threads
 
-| Thread | Body | Core, class | Owns |
+`src/deck/app/lifecycle.zig` is the program from start to end. The start, in order:
+
+1. Its stop signals (TERM, INT) become a descriptor, and the main thread makes its ring.
+2. The memory the process has is locked in place. Then the arena's memory and the load
+   window are mapped. They are mapped after the lock, so they are not locked.
+3. The unit's identity record is read and the deck's uid made from it.
+4. The threads start in this order: disk, network (only with a uid), the two decks,
+   controls, draw. Each is waited for, up to 5 s, until it says it is in place.
+
+Then, every 1,000 ms, the main thread makes its beat. It ends the program if the disk
+thread, the controls thread, a deck's thread or the draw thread has ended by itself. It logs
+what each deck counted, gathers the status the settings menu shows, and drains the decks'
+traces. It touches `/run/deck.heartbeat` at the first beat, and after that only if each deck
+has published a report since the last beat. The network thread is not watched: a deck that
+cannot serve still plays.
+
+Told to stop, it asks both decks to stop, so they fade together. The controls thread waits
+for them and takes the analogue outputs down, and the decks' threads are joined. Then the
+draw thread, the network thread and the disk thread stop, in that order. The exit status is
+0 for a stop that was asked, 1 for an internal fault, 3 for the display, 4 for audio and 7
+for an event ring. Every thread starts in the same frame (`app/Thread.zig`): it is named,
+put on its core, put in its class, and then given to its body.
+
+| Thread | Body | Core | Class | Owns |
+|---|---|---|---|---|
+| main | `app/lifecycle.zig` | not set by the program; the supervisor's group holds the process to cores 2 and 3 | not set | the beat, the status, the traces |
+| `deck-1`, `deck-2` | `threads/deck.zig` | 3 | `SCHED_FIFO` 80 | one deck's state, its jog tracker, its sound device, its jog's node for reading |
+| `deck-controls` | `threads/Controls.zig` | 2 | default | the power, panel and mixer links, each jog's node for writing, the touch screen's device, the controls' state |
+| `deck-draw` | `threads/Draw.zig` | 2 | default | the display |
+| `deck-disk` | `threads/Disk.zig` | 2 | default | the drives, the files in hand, the loader, the 9P client. The arena's one writer |
+| `deck-mount` | `disk/Mounter.zig` | 2 | default | the disk thread's helper: the mount, unmount and directory calls that can block |
+| `deck-net` | `threads/Net.zig` | 2 | default | the 9P server, the mDNS socket, pairing |
+
+No thread takes a lock. Each thread but the helper waits in one place, its own io_uring;
+the helper sleeps on a futex. Threads share in three ways. A **published value**
+(`rt.Published`) is the latest state: a reader copies it in one attempt, and an attempt that
+meets a write gives nothing, so the reader tries again at its next turn. A **ring**
+(`rt.Ring`) carries events that happened once, from one sender to one receiver. An
+**eventfd** wakes a thread's io_uring when something is pushed for it.
+
+| From | To | What | Mechanism |
 |---|---|---|---|
-| `deck-1`, `deck-2` | `threads/deck.zig` | 3, FIFO 80 | a deck's state, its sound device, its jog link (read). Makes a block every 128 frames |
-| `deck-controls` | `threads/Controls.zig` | 2, default | the power, panel and mixer links, the touch screen, the jogs' displays (written), the controls' state |
-| `deck-draw` | `threads/Draw.zig` | 2, default | the panel: a frame at each refresh |
-| `deck-disk` | `threads/Disk.zig` | 2, default | the drives, the loader, the settings file, the 9P client. Its helper `deck-mount` does the calls that block |
-| `deck-net` | `threads/Net.zig` | 2, default | the 9P server, discovery, pairing. Started only when the unit has an identity |
-| main | `app/lifecycle.zig` | 2 or 3, default | the beat |
+| a jog's link | its deck | each reply the driver hands over, with its time and number | the deck's own non-blocking read, up to 16 records a turn |
+| controls | a deck | levels: SHIFT, the brake, start and lift times, the tempo the slider asks | a published `Surface`, read once a turn |
+| controls | a deck | events: `load`, `unload`, `tempo_reset` | the deck's ring of 64; up to 16 taken a turn. A full ring drops the event and counts it |
+| a deck | any thread | its report: transport, tempo, playhead, platter, device clock, phase | published once a turn |
+| a deck | main | its counts; platter episodes; the trace | published; a ring of 16; a ring of 2,048. Read and drained at the beat |
+| controls | disk | `load`, `browse` | a ring of 8, then the disk thread's eventfd |
+| controls | disk | the settings to keep in `deck.conf` | published, then the disk thread's eventfd |
+| disk | controls, draw, main | each lane's state, overview, detail rows and picture; each drive's state; the settings read; the navigator's page; the peer's connection | published |
+| a deck | disk | the playhead | the deck's report, read by the disk thread |
+| disk | its helper, and back | mount, unmount, list; the answers | a ring each way; a futex wakes the helper, an eventfd the disk thread |
+| controls | net | `pair`, `cancel` | a ring, then the network thread's eventfd |
+| net | disk | the devices found, each with its key | a published list, then the disk thread's eventfd |
+| net | controls, draw | the pairing shown | published |
+| controls | draw | each deck's settings, the menu, the browser, the jog display's mode | published |
+| main | draw | the status, each beat | published |
+| a starter | a thread | in place, ended, asked to stop | one atomic word slept on with a futex; an atomic flag |
 
-No thread takes a lock. A thread publishes what it knows as a value others read in one
-attempt (`rt.Published`), sends an event that happened once through a ring (`rt.Ring`), and
-wakes another thread through an eventfd.
+## 3. The arena and a load
 
-| From | To | What | How |
-|---|---|---|---|
-| a jog's link | its deck | every reply, with the kernel's time | the deck's own read, each turn |
-| controls | a deck | SHIFT, the brake, start and lift times, the tempo slider | a published surface, read once a turn |
-| controls | a deck | load, unload, TEMPO RESET | the deck's ring |
-| a deck | everyone | its report: transport, tempo, playhead, platter, device clock | published once a turn |
-| a deck | main | its counts, platter episodes and trace | published; rings |
-| controls | disk | load and browse requests | a ring and a wake |
-| disk | everyone | each lane's state, its overview and detail, artwork, the browser's page, the settings read | published |
-| controls | net | pair, cancel | a ring and a wake |
-| net | disk, screen | the peers found, the pairing shown | published |
-| controls | screen | the settings, the overlay, the menu, the browser's highlight | published |
+The arena (`src/deck/arena/`, [arena.md](components/deck/spec/arena.md)) is the deck's cache
+of audio: one pool of pages for both decks. A lane is one stream a deck plays; there are
+two, one a deck. The sizes are in `src/deck/config.zig`:
 
-### Sound
+| Number | Value |
+|---|---|
+| Memory (`arena.bytes`) | 512 MiB, a first value |
+| A page (`arena.page_frames`) | 4,096 frames of 6 bytes: 24,576 bytes, 93 ms |
+| Every frame (`arena.rate`) | 44,100 Hz, 24-bit, stereo |
+| A lane's share | half the pages: about 17 minutes |
+| The load window (`load.window_bytes`), one read (`load.read_bytes`) | 4 MiB, 256 KiB |
+| Pages made before a track is ready (`load.ready_pages`) | 22, about two seconds |
+| File rates taken (`arena.file_rates`) | 44,100, 48,000, 88,200 and 96,000 Hz, recorded as a proposal |
 
-A load turns a file into 44,100 Hz 24-bit pages in the arena (`disk/Loader.zig`,
-`disk/convert.zig`, `arena/`). Each turn the deck's thread reads its jog, applies what it
-learnt (`engine/deck.zig` `next`), and makes a block (`render`): the platter's state machine
-(`engine/platter.zig`) says what is heard, the block reads the arena through the
-windowed-sinc resampler at the deck's step (`engine/block.zig`, `zlktr_core.sinc`), and the thread
-writes it to its device (`audio/`).
+A load runs on the disk thread (`disk/Loader.zig`, [files.md](components/deck/spec/files.md)),
+one at a time. LOAD pressed is a request on the disk thread's ring. The loader finds a file,
+opens it, and reads it front to back into the load window. The core's `audio.parse` reads
+the header from what has arrived. The loader then commits the lane: the rate must be one
+taken, and the whole track must fit the lane's share, which it reserves. A track that does
+not fit is refused.
 
-### The jog
+Pages are then made in the file's order. `disk/convert.zig` names the frames of the file a
+page needs. A WAV's or an AIFF's are unpacked; a FLAC's or an MP3's are decoded a frame at a
+time (`src/deck/codec/`; the MP3 decoder is the vendored minimp3). A file at 44,100 Hz is
+stored as it is. A file at another rate is converted once, through the same resampler the
+decks play with. Each page is published in the arena and taken into the overview and the
+detail rows. The work has a budget of 5,000 us a turn of the thread. After 22 pages the
+lane says `ready`, the controls thread sends the deck its `load` command, and the rest of
+the pages go on being made.
 
-The jog's reply carries the platter's absolute count and the time its last two counts took.
-The tracker (`jog/tracker.zig`) keeps the platter's place and speed from every reply and
-answers for any time. The platter's state machine turns that and the touch into one of five
-states (free, nudge, held, spin, scrub) and gates every control of the deck.
+The reader and writer contract lets a deck read without waiting. The writer closes a page,
+writes it, opens it, and only then sets the lane's table entry to name it. To take a page
+back it clears the entry first, then closes the page. A reader loads the entry, begins on
+the page's generation, copies, loads the entry again, and ends on the generation. The read
+is good only if the generation did not move and the entry still names the page. Anything
+else is silence for that part of the block, and is counted. A deck is given a `Loaded`
+handle with its track; once the lane is unloaded that handle reads nothing, whatever the
+lane holds next.
 
-### The screen
+## 4. A deck's turn, the block and the resampler
 
-The scene (`scene/`) builds a list of draw commands from what the threads publish; the
-painter (`display/xdj_xz/`) turns the list into the GPU's command stream; the draw thread
-shows a frame at each refresh.
+A deck's thread (`threads/deck.zig`, [deck-thread.md](components/deck/spec/deck-thread.md))
+makes one block of 128 frames a turn: 2.9 ms. A turn, in order:
 
-## The build
+1. One wait in its ring, for the sound device to have room.
+2. Its jog's replies are read, each fed to the tracker and its edges applied to the deck.
+   The controls' surface is read once. Up to 16 commands are taken from its ring.
+3. The block is made and turned into the device's words.
+4. One write. After an underrun, one prepare and the same block written once more.
+5. The device's status is asked; the report is published; the turn's cost is counted
+   against a budget of 1,000 us, a first value.
 
-`build.zig` holds the targets and steps; `zbuild/` says how each program and test is put
-together. The host target is Linux with musl; the deck's is ARM Cortex-A9, 32-bit.
+The deck moves only by a block the device took. The thread allocates nothing and takes no
+lock. What it has to say is its report and its counts, which the main thread logs.
+
+The deck's state is a plain value (`engine/deck.zig`, [deck.md](components/deck/spec/deck.md)).
+`next` applies one event and returns the state after it: a command (a load, an unload,
+TEMPO RESET), the surface, or a jog reply's edges (the touch, PLAY, a movement). `render`
+makes a block of the deck. It reads the tracker a little before the turn's wake, lets the
+platter's state machine move by the clock, and moves the motor towards the tempo's step, or
+towards rest, over the start or brake time. The step asked depends on the platter's state
+(section 5). A block either starts at its step, which is an exact cut, or slides in a
+straight line from the step the last block ended at. An end of the track stops the deck.
+
+`engine/block.zig` makes the block ([engine.md](components/deck/spec/engine.md)). `make`
+holds each step to the greatest the resampler takes, walks the block once to find where
+each output frame is read, reads one or two runs of frames from the arena, and fills the
+block. A deck slower than one frame in 1,024 output frames makes silence. At a step of
+exactly one from a whole frame the block is the track's own frames. The resampler is the
+core's: `zlktr_core.sinc.Resampler(sinc.shape.shared)`, the shape both the deck and the
+desktop program play with. The deck calls it in `engine/block.zig` (`held`, `walk`, `fill`),
+in `engine/deck.zig` (`held`), and in `disk/convert.zig` for a file at another rate. A
+position is a whole number in 2^-32 of a frame, and a step is how far it moves in one output
+frame. The spec gives the greatest step as 8 and a run as 1,144 frames at most.
+
+The sound device (`src/deck/audio/`, [audio.md](components/deck/spec/audio.md)) is the
+kernel's PCM interface, spoken directly, with no sound library. The card is found by its
+id. Device 0 is deck 1's and device 1 is deck 2's. The stream is 44,100 Hz, two channels,
+24 bits in a 32-bit word, with a period of one block and a buffer of two. A stream the
+driver suspends is prepared again after 20 ms. At a stop the deck fades over 35 blocks.
+
+## 5. The jog
+
+Each jog wheel has a microcontroller on its own link. Its reply (`jog/reply.zig`) carries
+PLAY and CUE as levels, the direction of the last step, the touch (a pressure switch under
+the jog's top), the platter's absolute count in 16 bits, and a period: the time its last two
+counts took, in the jog's own timer's ticks.
+
+The tracker (`jog/tracker.zig`) is a model of the platter. It unwraps the count, taking each
+movement the nearer way. It takes the speed from the period, signed by the direction, and
+believes it only when the last two counts went the same way. It keeps the last 8 replies and
+answers, for any time, where the platter is and how fast it turns. Past the newest reply the
+speed falls once the next count is overdue. It also gives the edges a reply made: the touch
+on or off, PLAY down, CUE down, a gap in the replies' numbers, the counts moved.
+
+The platter's state machine (`engine/platter.zig`,
+[controls.md](components/deck/spec/controls.md)) turns that into one of five states:
+
+| State | The platter is | What is heard |
+|---|---|---|
+| `free` | not acted on | the motor |
+| `nudge` | turned untouched from rest, slowly and one way, while the motor runs | the motor, bent by the platter's speed |
+| `held` | under the hand, or followed after a let-go on a stopped deck | the platter: its speed, with a correction that keeps the track on the platter's place |
+| `spin` | let go of on a playing deck | the last step, returning to the motor's over the lift time |
+| `scrub` | turned with SHIFT held | the motor, and the playhead jumping with the count |
+
+A touch begins a hold. So does motion alone: a turn on a motor at rest, or one faster than a
+hand's speed. A held platter that rests keeps a band around its place, so a resting hand is
+not heard. One turn of a held platter moves the track 1.8 s, as a record at 33⅓ turns a
+minute. The thresholds are first values, not yet set from the real wheel. Among them, in
+`config.deck.jog`: the look-back (2 ms), the release time (25 ms), the hand's speed (a
+quarter of the record's), the grab (a quarter of the speed lost in 20 ms), the hold band
+(24 counts), the correction's numbers and the counts in a turn. The tracker and the state
+machine have not been tried on the unit since they were built. No real replies exist for a
+scratch, a fast move, a spin or a coast. CUE is decoded and ignored. CDJ mode is not built.
+
+## 6. The other parts of the deck program
+
+**The controls thread** ([controls.md](components/deck/spec/controls.md)). `deck-controls`
+waits for the power, panel and mixer links to be readable, each jog's node to be writable,
+the touch screen's device, a 10 ms tick and its wake. A reply goes to the control map's
+decoder (`links/control_map.zig`), which says what changed. Each change goes to
+`control/step.zig`, one pure function that is the only writer of the controls' state. The
+thread carries out its effects: an event on a deck's ring, a deck's surface published, a
+request to the disk or network thread, the analogue outputs up or down. The outputs are not
+brought up sooner than 10 s after the kernel's start; that time stands in for a cause that
+is not known.
+
+**The links** ([links.md](components/deck/spec/links.md),
+[jog-display.md](components/deck/spec/jog-display.md)). The control surface has five
+microcontrollers, each a device node of the kernel's link driver, which is ZLKTR-Linux's.
+`src/board/links.zig` holds the table. The power controller's reply is 36 bytes and the
+panel's 20, each exchanged every 2 ms. The mixer's is 56 bytes and each jog's 24, exchanged
+while the device says it is ready. Every frame, either way, ends in a CRC-16 check.
+
+A read gives one record: a reply, or word that the device stopped or started answering. The
+driver hands over a reply only when it differs from the last, and once after each open. A
+node has one reader, so a jog's node is opened twice: read by its deck, written by the
+controls thread, which sends the jog's display its frames. The frames written to the panel
+and the mixer at each open are copied from what was recorded on the wire. They are labelled
+as copied and are not understood. The program drives no light.
+
+**The screen** ([screen.md](components/deck/spec/screen.md)). The scene (`src/deck/scene/`)
+builds a list of draw commands from what the threads publish and from nothing else. The
+unit's display (`src/deck/display/xdj_xz/`) draws the list on the 800 by 480 panel: the
+painter turns it into the 3D core's command stream, the stream is submitted to the graphics
+cores' card, and the panel's card flips to the result at the next refresh. The draw thread
+draws a frame only when the one before was shown. After 64 late periods in a row it ends,
+and the program with it. The text face is a 5 by 7 stand-in.
+
+**The disk thread and the drives** ([files.md](components/deck/spec/files.md); what is not
+built, [library.md](components/deck/spec/library.md)). `deck-disk` waits for the kernel's
+device events, each file op in flight, its helper's answers, its wake and, while something
+is owed, a 20 ms tick. A stick plugged into one of the two USB sockets has its first sector
+read. If it holds exFAT the helper mounts it under `/run/stick/`. Every file is asked of
+through `files/Files.zig`, which never waits: a drive's ops are requests on the thread's
+ring, and a peer's go over a 9P session. The thread also keeps the settings in a drive's
+`deck.conf`, written 5 s after the last change a hand made. LOAD from a stick takes the
+first loadable file of its root; that is a stand-in until there is a browser for a stick.
+
+**The network thread** ([net.md](components/deck/spec/net.md)). `deck-net` is started only
+when the unit has a uid. It serves 9P on port 564 to two connections at most. Each is one
+of the core's server links over the deck's tree, which holds only `device`, the record of
+what this deck is. A client must prove itself: by a six-digit code shown at the deck, or by
+the session key an earlier pairing left. The code is shown only when a person at the deck
+asks. Keys are kept in memory only. From the attach on, every 9P message is a sealed record
+of the core's link; there is no unsealed mode. Discovery is the core's, over mDNS, on IPv4
+only today. The deck is also a client: the disk thread connects to the first desktop it
+holds a key for, to browse it and load from it.
+
+## 7. The supervisor
+
+The supervisor's duties are data (`src/supervisor/plan.zig`,
+[spec](components/supervisor/spec/README.md)). It first mounts `/proc` and reads the
+kernel's command line. The bare word `recovery` picks the recovery plan, `dev` the utility
+plan, and neither the release plan. `emu` says the machine is emulated. The utility plan
+adds SSH, a shell on the serial console and debugfs. The recovery plan has no deck program
+and mounts nothing of the flash.
+
+The start carries out the plan's steps in order. No step stops the start; what fails is a
+line in the log.
+
+1. Mounts: `/sys`, `/dev`, `/run`, `/tmp` and the cgroup tree; with a program, a cache and
+   `/var/log` in RAM. Then the hardware watchdog is opened, which arms it, and kicked.
+2. With a program, the kernel's command line is checked for the audio core's isolation.
+   Seven sysctls are written and the kernel's log is opened.
+3. With a program, the NAND's volumes `ubi0:config` and `ubi0:data` are mounted.
+4. Three cgroups: `rt` on cores 2 and 3 for the deck program, `io` and `system` on cores 0
+   and 1 for the services. Their memory numbers are starting values, never tried on a unit.
+   The frequency governor is set to `performance`, except on the emulator.
+5. With a program, the audio interrupt's thread is made `SCHED_FIFO` 85, above the deck
+   threads' 80, and the interrupt is put on core 3.
+6. The Ethernet interface is found. The unit's identity is read from the boot loader's
+   environment and recorded in `/run/deck.identity`. The loopback and Ethernet are brought up.
+7. The links' device nodes the plan expects are each waited for, up to 3 s. Then what wakes
+   the loop is opened: one io_uring over a signal descriptor, the power switch's input
+   device and a timer.
+
+The loop then starts what the plan lists: a DHCP client and a link-local address client in
+`io`; in the utility and recovery plans an SSH server and the serial shell in `system`; and
+the deck program in `rt`. A turn of the loop is two pure decisions (`loop.zig`) carried out
+by `turn.zig`. `begin` takes the children that ended and the deck's last beat, and says
+whether to kick the watchdog and what is due to start. `end` takes the power switch and any
+signal, and says whether a stop begins or goes on. The loop sleeps 2 s at most, and wakes
+sooner for a child's end, a signal or the switch.
+
+**The heartbeat and the watchdog.** The deck program's beat is the time
+`/run/deck.heartbeat` was last written. The watchdog is kicked every turn unless the program
+is running and its beat is 10 s old or more. Each run has 10 s of grace from its start. A
+program that is not running has not hung, so the kicks go on. When the kicks stop, the
+hardware watchdog resets the machine at its own period, which the supervisor never sets.
+
+**Restarts** (`services.zig`, `backoff.zig`). An exit with status 0 is a stop that was asked:
+the process starts again after 500 ms and nothing is counted. Any other end is a failure.
+The delay doubles from 500 ms and is held to 8 s. The fifth failure within 60 s gives the
+process up: it is not started again.
+
+**The stop** (`stop.zig`). The power switch reading off, or SIGUSR2, asks a power-off. SIGTERM
+asks a restart. SIGUSR1 is refused. A power-off is never turned into a restart.
+
+| | Step | Time |
+|---|---|---|
+| 1 | every running process is sent SIGTERM; nothing starts again | at once |
+| 2 | the deck program is waited for; the services are not | up to 12 s |
+| 3 | a program still there is sent SIGKILL | 1 s more |
+| 4 | everything is written out; what is mounted under `/run/stick/` is unmounted; then `/var/lib/data` and `/var/lib/config` | the kernel's |
+| 5 | the kernel is asked to power off or restart | the kernel's |
+
+With no program running, an end asked is step 4 at once. The watchdog is kicked through
+steps 1 to 3 and not after, so a step that never ends is ended by the reset.
+
+**The flash root.** A release kernel mounts the `system` volume of the NAND read-only as the
+root itself, and runs `/sbin/supervisor` from it with no root in RAM. No plan mounts
+`system`. The supervisor mounts the two writable volumes, `config` on `/var/lib/config` and
+`data` on `/var/lib/data`, in the release and the utility plans alike. A volume that does
+not mount is logged and the start goes on. At the stop each volume is unmounted. One that
+is busy is made read-only. One held open for writing is left mounted, already written out.
+The supervisor's spec still marks the flash root as proposed. It has been shown only on the
+emulator: [board.md](board.md) records a release kernel there booting the volume, with the
+supervisor as its first program, mounting both volumes and letting them go at a switch-off.
+None of it has run on the unit, and this project's own test runner has no start for a
+release kernel.
+
+## 8. The images, the build and the tests
+
+`build.zig` holds the targets and the steps; `zbuild/` says how each thing is made. A build
+is for two machines: the host, which is Linux with musl on the build machine's processor,
+and the deck, which is 32-bit ARM Cortex-A9, statically linked, always with the safety
+checks on.
+
+| Image | Made by | Is |
+|---|---|---|
+| The utility root | `zbuild/root.zig` | a gzip-compressed cpio archive a kernel boots as its root in RAM. It holds the supervisor as `/init`, the deck program, BusyBox, an SSH server and kexec. The packages are Alpine's, each pinned by version and SHA-256. SSH is by key only; the keys' file is never tracked |
+| The system volume | `zbuild/system.zig` | a UBIFS image of the utility root's tree, for the flash root: no `/init`, every mount point the supervisor needs, and a real `/dev/console`. No release userland exists yet, so it holds what the utility image holds |
+| The recovery root | `zbuild/recovery.zig` | the root for the kernel's `recovery` variant, from which every write to the unit's flash is made: the supervisor's recovery plan, SSH, the flash tools of mtd-utils, kexec, and the two tools of `src/recovery/` |
+
+`zbuild/flash.zig` holds the flash layout once: pages of 2 KiB, erase blocks of 128 KiB, one
+UBI partition from 25 MiB to 255 MiB, and its volumes `system` (64 MiB), `config` (8 MiB)
+and `data` (the rest). The numbers are ZLKTR-Linux's. Images are packaged, and written to a
+unit, by ZLKTR-Services. Two locks pin what is outside this repository: `core.lock` is the
+commit of ZLKTR-Core the build takes, and `kernel.lock` is the key and commit of the
+ZLKTR-Linux build the emulator's test machine boots.
 
 | Step | Does |
 |---|---|
-| `zig build` | compiles every program and every test for both targets, installs the deck's programs |
-| `zig build test` | pure and system tests in a Linux container; the build host's tool tests; the decoders against reference encoders' files |
-| `zig build test-deck` | machine tests on the emulator: six starts ([unit.md](unit.md)) |
-| `zig build root`, `root-publish` | the utility root image, and its copy to the root store |
-| `zig build recovery-root`, `recovery-root-publish` | the recovery root image, for the kernel's `recovery` variant, and its copy to the root store: the supervisor, SSH, the flash tools pinned as packages and the two of `src/recovery/`, with no deck program ([recovery](components/recovery/spec/README.md)). Both root images are one description each (`zbuild/root.zig`, `zbuild/recovery.zig`), made into an image the same way |
-| `zig build system-volume`, `system-volume-publish` | the system volume, the read-only root a release kernel mounts from the unit's flash: a UBIFS image made from the utility root image for the flash layout in `zbuild/flash.zig`, and its copy to the root store ([supervisor](components/supervisor/spec/README.md), "The root on the unit's flash") |
+| `zig build` | compiles every program and every test for both machines; installs the deck program, the supervisor and the recovery tools. Runs nothing |
+| `zig build check`, `fmt` | the same with nothing installed; the sources' format checked |
+| `zig build run` | runs the deck program on the build machine |
+| `zig build deck`, `tools`, `probes`, `measure` | install the deck program's two builds; the supervisor and the recovery tools; the probe; the measuring program |
+| `zig build test` | `test-pure` and `test-system` together |
+| `zig build test-deck` | every test, built for the deck, on the emulator |
+| `zig build root`, `system-volume`, `recovery-root` | make an image and its manifest; each has a `-publish` twin that copies it to a store under its SHA-256 |
 | `zig build stick` | a stick's image for the drive tests |
-| `zig build measure`, `probes` | the hand-run programs, for the deck |
 
-`kernel.lock` names the kernel the emulator and the images use. It moves only to a key the
-kernel's session has handed over for zlktr-xz. The hand-over comes to the session that holds
-the Integration line, which moves the lock after the whole `test-deck`.
+Each test suite has a `-compile` twin. The host suites run in a container and need Docker.
+The image steps need Docker, the network and the keys' file, and are run only when asked.
+
+A test is one of three kinds, decided by where its file is. A pure test sits beside its code
+and needs nothing of the kernel. A system test (`tests/system/<area>/`) calls the kernel.
+Both run on the host, in a Linux container. A machine test (`tests/machine/<area>/`) needs
+the whole machine and runs on the emulator only. The catalog is `zbuild/tests.zig`: 19 test
+binaries. `zig build test` also runs the build tools' own tests and checks the decoders
+against files made by reference encoders. `zig build test-deck` runs on ZLKTR-Emulation's
+32-bit machine, taking one of two places of a lease. The whole set is six starts of the
+machine, one after another:
+
+1. The tests: every test binary, run by an init that ends any still running at its budget.
+2. The boot: the supervisor as the first program, with the deck program, to a switch-off.
+3. The restart by the switch: the power switch moved back on while the program stops.
+4. The restart by SIGTERM, the switch never moved.
+5. The root: the utility root image, with an address by DHCP and questions asked over SSH.
+6. The recovery: the recovery root image on the kernel's `recovery` variant.
+
+`-Dtest-area` narrows a run to named areas and `-Dtest-filter` to named cases. The emulator
+is not the unit: the links' microcontrollers are a test's own frames, the graphics core
+runs 2D only, audio has no clock master, and timing means nothing ([unit.md](unit.md)).
+
+## 9. What is not proven
+
+Drawn from [board.md](board.md) and the specs' "Open" sections.
+
+| | |
+|---|---|
+| Only on the emulator, never on the unit | The flash root: the system volume booted, `config` and `data` mounted and let go, and the install and restore of the flash layout. The recovery root image and its two tools. The sealed 9P link: no sealed session has crossed between a unit and the desktop program |
+| Built, not tried or not measured on the unit | The jog's tracker and state machine since they were built; every jog threshold is a first value. A deck's turn as it is now: its cost was measured before it read the jog. The whole program with both decks playing on a sound buffer of two periods. The arena's read order on the unit's processor, which no test shows. On the screen: the overlay, the settings menu's values, the pairing box and the blink. Whether the jog's own display draws the frames this program sends |
+| Stand-ins | LOAD from a stick takes the first loadable file of its root. The text face is 5 by 7. The frames written to the panel and mixer at each open are copied, not understood. The 10 s wait before the analogue outputs come up stands in for an unknown cause. The system volume holds the utility image's userland, its SSH server and keys with it. The arena's size, the supervisor's cgroup memory numbers and many values in `src/deck/config.zig` are first values; the file rates taken are a proposal |
+| Not built | CUE, loops, hot cues and the beat grid; CDJ mode; stems. A track longer than a lane's share, about 17 minutes, is refused. The library database on a drive, a file browser for a stick, and eject. Lights, setting the mixer's settings, and standby. A timing thread, a MIDI clock and Link; a mixer thread. IPv6, several peers, deck to deck, and the 9P tree beyond `device`. A release userland, and a start of a release kernel in this project's test runner |
+| Known gaps in behaviour | A deck program that fails five times in a minute is given up until the machine restarts, with nothing on the screen. A hung program is never killed: the watchdog resets the machine. A deck event that finds its ring full is dropped. A refused LOAD drops the track that was playing. The network thread ending by itself is not noticed |
