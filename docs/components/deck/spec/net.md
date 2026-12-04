@@ -230,6 +230,62 @@ draw and controls threads read them.
 | Every 9P message from the attach on, both ways | sealed by zlktr-core's link (its ninep spec, "The seal"): each message a record of its length, the message under ChaCha20-Poly1305 and a tag of 16 bytes, under keys the pairing or the resume made for this connection alone. A record that does not open, bytes in the clear after the confirmation, or a sealed `Tversion` ends the connection. There is no unsealed mode |
 | mDNS | none. An announcement is believed for the address and port it gives; it cannot stand in for a paired peer, since the resume fails without the key |
 
+## Proposed: a play reported to the device that holds the file
+
+**Nothing here is built.** The deck records no play today, on a stick or anywhere. The
+rule is the owner's: each device manages the library it holds, so a deck that plays a file
+it reads over 9P asks the device holding it to count the play, and that device does the
+write. What counts as heard on this unit, below, is his to read (the board, "Waiting on the
+owner"). How the ask crosses, and what counts,
+are zlktr-core's (its `docs/ninep-plan.md`, "A play written back to the library it came
+from"; `docs/spec/ctl.md`), merged at its `2dd6b7b`: the client's `write`, the line's
+grammar (`ctl.parsePlayed`), the rule (`model.library.Play.counts`,
+`constants.play.counted_heard_ms`: heard 30 s in total, once a load) and the refusal
+`not_kept`. What follows is the deck as the player. The deck as a holder, another deck
+playing its stick, is further off (Open).
+
+### What counts, on this unit
+
+| | |
+|---|---|
+| Heard | a deck moving (its report's step is not 0) while its channel's fader is off its bottom stop. Cueing with the fader down is not heard. The crossfader and the channel's cue are not in the rule |
+| A play | a load heard for `counted_heard_ms` in total, in as many parts as it takes: counted once, however long it goes on. A track loaded again is another load |
+| What no mixer reading means | core's rule falls back to how long the track moved where a device reads no mixer. The deck reads its faders' stops, so the fallback is not used here |
+
+### Who does what
+
+| Part | Thread | Does |
+|---|---|---|
+| The meter | controls | for each deck, for the load its report names: adds the time between its turns while the deck moves and its channel's fader is off its stop. A new load starts at nothing. When core's `Play.counts` first says so, it asks the disk thread once: `played` with the deck and the load's number, on the ring it asks loads on |
+| The play made | disk | on `played`, when the lane still holds that load and it was read from a peer: makes the play (8 random bytes for its uid) and keeps it in the list, with what the lane kept at the load: the holder's uid, the library, the file's qid version at its open, and the path under the library's `audio/`. A file from a stick makes nothing: the deck writes no library to a drive, which is the disk and library line's |
+| The list | disk | `net.plays` entries (proposed: 16), in memory only, each a play not yet answered. Full, the oldest gives way and the log counts it. A restart of the program loses them, which is the owner's choice |
+| The ask | disk | when the peer present is a play's holder and no play is being asked: `ctl` opened for writing, the line `played <library> <play> file <version> <path>` written at offset 0 in one message, the file closed: three ops on the peer's volume, one play at a time, never ahead of a load's or the navigator's op |
+| The answer | disk | the whole line taken: the play is forgotten. Refused `not_kept`, `no_such_library`, `unknown_item`, `read_only` or `malformed`: forgotten and logged, since asking again changes nothing. Refused `busy`: kept, asked again after `net.reconnect_ms`. The session ended, or the op late by `load.read_within_ms`: kept, asked again on the next session with the same uid, which the holder counts once |
+
+### What the lane keeps
+
+At a load from a peer, beside the library and the path it keeps today: the uid of the
+device it was read from (the peer present then: a play is asked of that device, not of
+whichever desktop is first in the list later) and the version its open gave
+(`files/op.zig`, `Opened.version`), which the loader lets go today.
+
+### What it needs of others
+
+| Of | Needs |
+|---|---|
+| The links line | each channel's fader off its bottom stop as a control the controls thread reads. The control map charts both bytes: channel 1's is validated on the unit, channel 2's a candidate |
+| The controls line | the meter, as a pure function of a deck's report, the fader's stop and the time, beside the step; and `played` on the disk thread's ring |
+| The disk and library line | the lane keeping the holder's uid and the version (`disk/Loader.zig`), and `played` taken by the disk thread |
+| This line | the list, the three ops on the peer's volume (the peer's side of `write` in `files/Files.zig`, which is unmapped today), the answers, and `core.lock` moved to a core with the client's `write` |
+
+### Tests
+
+Pure: the meter (heard in parts, the fader down, a load changed, counted once). System:
+the list and the ask over a socket pair with core's server at the far end, its `ctl`
+taking the line; each answer; a session ended between the write and its answer, the same
+uid asked again. Machine (`drive`): a deck's load from the far end, `played` asked, the
+far end's `ctl` given the lane's library, version and path.
+
 ## Proposed: IPv6
 
 **Of this, only discovery's machine is built**: core's `discovery` announces and keeps
@@ -256,6 +312,7 @@ The kernel makes both addresses. An address made from the Ethernet address would
 in every AAAA the deck announces, and so in what a peer keeps, shows and logs, when the uid
 is a hash of that address so as not to send it. So the identifier is the kernel's stable
 one (RFC 7217; the owner's decision): a hash
+one (RFC 7217, the owner's decision): a hash
 of a secret, the prefix and the interface's permanent hardware address (the kernel's
 `perm_addr`, which an address the supervisor sets does not change), the same at every start
 while the secret and that address are, for the link-local address and the SLAAC one alike. The kernel has it with IPv6 and
@@ -383,6 +440,8 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | Keys do not survive a restart | Of the deck program, or of the desktop: the code is typed again |
 | One peer | The first desktop in the list with a key; nothing chooses among several, and no endpoint is entered by hand |
 | No deck to deck | A deck is kept as a peer of kind `deck` and never connected to: nothing pairs outward |
+| The deck as a holder of plays | For another deck playing this deck's stick to have its play counted here, three things are missing before `played`: the tree's `lib/` and `ctl` served from the disk thread's files (a request answered pending by the network thread and completed by the disk thread), a deck connecting to a deck, and a library's write on the deck. Core's plan has it as its own step (P3b) |
+| A play heard on channel 2 rests on a candidate | The fader's stop for channel 2 is charted and not validated on the unit: until it is, the right deck's plays are counted on a byte not yet shown to mean it |
 | The tree is `device` alone | `state`, `events`, `ctl` and `lib/` of core's tree are not served |
 | A unit with an address and no serial has no uid | The supervisor's record says `missing no-serial` for it, though the uid needs the address alone: the record's to change |
 | The emulator's machine has no identity | Its record says `missing`, so the program serves nothing there; the tests start the thread with a uid of their own |
