@@ -445,10 +445,11 @@ current load and whether that load is counted.
 | When it is counted | the first tick at which `Play.counts` says the heard time counts: `played { deck, request }` goes on the disk thread's ring, once |
 | Not lost, not twice | the disk thread makes a new play for every `played` it takes for a held load, with no check for one taken before, and drops a `played` for a load its lane no longer holds. So the load is marked counted only when the ring takes the request: one the ring has no room for is tried again at each tick, while the load is still the deck's, and never again once taken. (The ring holds 8 requests and is emptied at each of the disk thread's turns; a refusal is rare) |
 | Unloaded or replaced before it counts | nothing is sent; the next load starts at 0 |
+| The faders | `Control.fader_up`, a deck each, from the mixer's reply: byte 24 for CH1, the left deck (validated), and byte 25 for CH2, the right (a candidate, one sweep; its held-out reading is in [links.md](links.md)'s sitting steps). Each byte is 0 at the bottom stop and 1 anywhere above it, so a fader barely raised counts as up. The two rows are charted today and bound to nothing; they are bound in the meter's change, their only caller |
+| Which channel is which deck | CH1 is the left deck and CH2 the right only while each channel's input selector is on its deck, the stock routing. This program neither reads nor sets the selector, and no byte of it is charted: a deck routed to the other channel is counted against the wrong fader |
 
 Needs, before it is built: the `played` request on `main` (the network line's branch
-`net-played`); the channels' faders off their bottom stop as controls (the links line, a board
-row); and, for the fader's and the scratch's part only, the owner's answer on what counts as
+`net-played`); the faders' two rows bound (above); and, for the fader's and the scratch's part only, the owner's answer on what counts as
 heard (cueing with the fader down, the crossfader, a channel's cue). The meter has no XDJ-XZ
 byte in it: if the desktop wants the same meter, it moves to core with the board's "Controls:
 what a control means".
