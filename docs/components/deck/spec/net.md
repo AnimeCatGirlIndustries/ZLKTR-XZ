@@ -244,7 +244,7 @@ in total, once a load) and the refusal `not_kept`.
 
 **The disk thread's side is built; nothing asks it yet.** The disk thread takes `played`
 for a deck's load, keeps the play and reports it. What says a load was heard, the meter,
-is proposed below and not built, so the program reports no play today. The deck as a
+is the controls thread's, proposed and not built, so the program reports no play today. The deck as a
 holder, another deck playing its stick, is further off (Open).
 
 | Part | The disk thread |
@@ -262,22 +262,15 @@ What the lane keeps for it, at a load from another device: the uid of the device
 was opened on (the peer present then: a play is asked of that device, not of whichever
 desktop is first in the list later) and the version its open gave.
 
-### Proposed: the meter
+### What asks it
 
-**Not built.** What counts as heard on this unit is the owner's to read (the board,
-"Waiting on the owner").
-
-| | |
-|---|---|
-| Heard | a deck moving (its report's step is not 0) while its channel's fader is off its bottom stop. Cueing with the fader down is not heard. The crossfader and the channel's cue are not in the rule |
-| A play | a load heard for core's `constants.play.counted_heard_ms` in total, in as many parts as it takes: counted once, however long it goes on. A track loaded again is another load |
-| What no mixer reading means | core's rule falls back to how long the track moved where a device reads no mixer. The deck reads its faders' stops, so the fallback is not used here |
-| Where | the controls thread: for each deck, for the load its report names, it adds the time between its turns while the deck moves and its channel's fader is off its stop. A new load starts at nothing. When core's `Play.counts` first says so, it asks the disk thread once: `played` with the deck and the load's number, on the ring it asks loads on |
-
-| Of | Needs |
-|---|---|
-| The links line | each channel's fader off its bottom stop as a control the controls thread reads. The control map charts both bytes: channel 1's is validated on the unit, channel 2's a candidate |
-| The controls line | the meter, as a pure function of a deck's report, the fader's stop and the time, beside the step; and the one `played` it asks |
+Not built. The meter that says a load was heard is the controls thread's:
+[controls.md](controls.md#the-play-meter-proposed), "The play meter (Proposed)". It asks
+`played` once a load, when the ring has taken it, and only while the deck still holds that
+load. Two things of this side bear on it: a `played` for a load the lane no longer holds
+is dropped, and the disk thread does not look for a second `played` of one load: each it
+takes for a held load is another play with another uid. What counts as heard on this unit
+is the owner's to read (the board, "Waiting on the owner").
 
 ## Proposed: IPv6
 
@@ -435,7 +428,7 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | One peer | The first desktop in the list with a key; nothing chooses among several, and no endpoint is entered by hand |
 | No deck to deck | A deck is kept as a peer of kind `deck` and never connected to: nothing pairs outward |
 | The deck as a holder of plays | For another deck playing this deck's stick to have its play counted here, three things are missing before `played`: the tree's `lib/` and `ctl` served from the disk thread's files (a request answered pending by the network thread and completed by the disk thread), a deck connecting to a deck, and a library's write on the deck. Core's plan has it as its own step (P3b) |
-| No play is reported yet | The disk thread's side is built and nothing asks it: the meter is proposed and waits on the faders' stops as controls. The fader's stop for channel 2 is charted and not validated on the unit, so the right deck's plays would be counted on a byte not yet shown to mean it |
+| No play is reported yet | The disk thread's side is built and nothing asks it: the meter is proposed (controls.md) and waits on each channel's on-air flag as a control. Channel 2's flag is charted and not validated on the unit, so the right deck's plays would be counted on a byte not yet shown to mean it |
 | A play's ask is not shown against a real holder | The far ends in the tests are core's server machine with a `ctl` of the test's. No desktop serves `ctl` yet (core's plan, P3): against one that does not, the open is refused and the play forgotten |
 | A holder that says `busy` for long holds the plays behind it | Plays of one device are asked in order, one at a time, and the wait after `busy` is the same every time |
 | The tree is `device` alone | `state`, `events`, `ctl` and `lib/` of core's tree are not served |
