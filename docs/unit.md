@@ -156,6 +156,20 @@ are not evidence about the wheel.
 
 ### The desktop
 
-The peer is `zlktr serve` from `../zlktr-desktop`, started by the owner on his machine,
-listening on the network. No tunnel to it is ever made: ask him to start it. A reading taken
-against it says whether the path was Wi-Fi or wired.
+The peer is the desktop's application from `../zlktr-desktop`, started by the owner on his
+machine, listening on the network. No tunnel to it is ever made: ask him to start it. A
+reading taken against it says whether the path was Wi-Fi or wired.
+
+It has no window yet and is driven by lines of text. Built there with `zig build`, it is
+started as `ZLKTR_DATA=DIRECTORY zig-out/bin/zlktr` and given, on its input:
+
+```
+share FOLDER
+announce INTERFACE
+pair ADDRESS:564 CODE
+```
+
+`FOLDER` holds the audio it serves, `INTERFACE` is the network interface it announces itself
+on, and `pair` takes the deck's address and the six digits the deck shows. What it does comes
+back as lines on its output. It keeps its identity in `DIRECTORY` between runs, so a deck
+paired with it resumes. Its commands are the desktop's `docs/spec/app.md`.
