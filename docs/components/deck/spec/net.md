@@ -28,6 +28,7 @@ sockets, the threads and the tree.
 | `src/deck/net/multicast.zig` | the interface multicast leaves from, the mDNS socket and its group membership |
 | `src/deck/net/outgoing.zig` | `Outgoing`: the outgoing connection as the disk thread publishes it |
 | `src/os/net.zig` | every socket call: the listener, the stream out, the mDNS group's socket and membership, the interface found (`find`, the one way the info screen and discovery find it), and the kernel's word that the network changed (`watch`) |
+| `src/deck/net/plays.zig` | `Plays`: plays not yet answered by the device that holds their files, and the ask of one on its `ctl`. Pure |
 | `src/deck/threads/Disk.zig` (`reach`, `connected`, `told`, `browse`) | the client: the connect, the resume, the uid check, the navigator's ops |
 | `src/deck/files/Files.zig` (`attachPeer`, `pump`, `lateOnPeer`, `abandon`, `peerEnded`) | the peer as a volume: one outgoing session, zlktr-core's client link (`ninep.link.Client`: its opening, then its client machine, over bytes the thread sends and receives), its socket on the disk thread's ring, an op's deadline, the session's end |
 | `src/deck/disk/browser.zig` | the file navigator: one directory read to its end, one sorted page kept |
@@ -55,7 +56,8 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 | `net.device_bytes` | 128 | the most `device`'s record takes |
 | `net.browse_every_s` | 60 | the gap between questions for the service, after the first two |
 | `net.peers` | 8 | devices kept from their announcements |
-| `net.reconnect_ms` | 5,000 | the wait before the client tries a desktop again |
+| `net.reconnect_ms` | 5,000 | the wait before the client tries a desktop again, and before a play is asked again of a holder that said `busy` |
+| `net.plays` | 16 | plays kept until the device that holds their files has answered |
 | `net.open_within_ms` | 5,000 | what the client's connect and its session's opening may take together |
 | `net.prove_within_ms` | 60,000 | how long a connection served may go without proving itself: as long as a code shown stands |
 | `net.stop_within_ms` | 500 | what the server's stop allows for work in flight (see Open) |
@@ -174,7 +176,8 @@ has paired to it, with the key that pairing left in `Pairs`.
 | The program stops | the session is ended and its socket closed with the drives |
 
 What is read. The session is a volume beside the sticks' (`disk/io.zig`, `peer`): files
-are opened, read and closed, never written.
+are opened, read and closed. One file is written: the holder's `ctl`, with a play's line
+(below). Nothing is made, renamed or removed on another device.
 
 | Reader | Reads |
 |---|---|
@@ -230,61 +233,51 @@ draw and controls threads read them.
 | Every 9P message from the attach on, both ways | sealed by zlktr-core's link (its ninep spec, "The seal"): each message a record of its length, the message under ChaCha20-Poly1305 and a tag of 16 bytes, under keys the pairing or the resume made for this connection alone. A record that does not open, bytes in the clear after the confirmation, or a sealed `Tversion` ends the connection. There is no unsealed mode |
 | mDNS | none. An announcement is believed for the address and port it gives; it cannot stand in for a paired peer, since the resume fails without the key |
 
-## Proposed: a play reported to the device that holds the file
+## A play reported to the device that holds the file
 
-**Nothing here is built.** The deck records no play today, on a stick or anywhere. The
-rule is the owner's: each device manages the library it holds, so a deck that plays a file
+Each device manages the library it holds (the owner's rule), so a deck that plays a file
 it reads over 9P asks the device holding it to count the play, and that device does the
-write. What counts as heard on this unit, below, is his to read (the board, "Waiting on the
-owner"). How the ask crosses, and what counts,
-are zlktr-core's (its `docs/ninep-plan.md`, "A play written back to the library it came
-from"; `docs/spec/ctl.md`), merged at its `2dd6b7b`: the client's `write`, the line's
-grammar (`ctl.parsePlayed`), the rule (`model.library.Play.counts`,
-`constants.play.counted_heard_ms`: heard 30 s in total, once a load) and the refusal
-`not_kept`. What follows is the deck as the player. The deck as a holder, another deck
-playing its stick, is further off (Open).
+write. How the ask crosses and what counts are zlktr-core's (its `docs/ninep-plan.md`, "A
+play written back to the library it came from"; `docs/spec/ctl.md`): the client's `write`,
+the line's grammar (`ctl.parsePlayed`), the rule (`model.library.Play.counts`: heard 30 s
+in total, once a load) and the refusal `not_kept`.
 
-### What counts, on this unit
+**The disk thread's side is built; nothing asks it yet.** The disk thread takes `played`
+for a deck's load, keeps the play and reports it. What says a load was heard, the meter,
+is proposed below and not built, so the program reports no play today. The deck as a
+holder, another deck playing its stick, is further off (Open).
+
+| Part | The disk thread |
+|---|---|
+| It is asked `played` with a deck and its load's number | when the lane still holds that load and its file was opened on another device, under a library's `audio/`: makes the play (8 random bytes for its uid) and keeps it, with what the lane kept at the load: the device's uid, the library as its directory names it, the file's qid version as its open gave it, and the path under `audio/`. A stick's file makes nothing: the deck writes no library to a drive. A play whose line core's grammar would refuse (a name beginning with a dot, a library's name that is no uid) is not kept, and the log says so |
+| The list (`net/plays.zig`) | `net.plays` entries, oldest first, in memory only. Full, the oldest gives way and the log counts it. A restart of the program loses them, which is the owner's choice |
+| The ask | when the device reached is a play's holder, its oldest play is asked, one at a time: `ctl` opened for writing, the line `played <library> <play> file <version> <path>` written at offset 0 in one message, the file closed. Three ops on the peer's volume, each with the navigator's deadline (`load.read_within_ms`), asked after the loader's and the navigator's ops of the same turn |
+| The holder took the whole line | the play is forgotten: it is counted there |
+| The holder said no: `not_kept`, `no_such_library`, `unknown_item`, `read_only`, `malformed`, or it has no `ctl` | forgotten and logged: asking again changes nothing |
+| The holder said `busy`, took part of the line, or the op was late | kept, and asked again after `net.reconnect_ms` |
+| The session ended before the answer | kept, and asked again when that device is next reached, with the same uid, which the holder counts once |
+| The program stops | no new ask begins; one in hand closes its file |
+
+What the lane keeps for it, at a load from another device: the uid of the device its file
+was opened on (the peer present then: a play is asked of that device, not of whichever
+desktop is first in the list later) and the version its open gave.
+
+### Proposed: the meter
+
+**Not built.** What counts as heard on this unit is the owner's to read (the board,
+"Waiting on the owner").
 
 | | |
 |---|---|
 | Heard | a deck moving (its report's step is not 0) while its channel's fader is off its bottom stop. Cueing with the fader down is not heard. The crossfader and the channel's cue are not in the rule |
-| A play | a load heard for `counted_heard_ms` in total, in as many parts as it takes: counted once, however long it goes on. A track loaded again is another load |
+| A play | a load heard for core's `constants.play.counted_heard_ms` in total, in as many parts as it takes: counted once, however long it goes on. A track loaded again is another load |
 | What no mixer reading means | core's rule falls back to how long the track moved where a device reads no mixer. The deck reads its faders' stops, so the fallback is not used here |
-
-### Who does what
-
-| Part | Thread | Does |
-|---|---|---|
-| The meter | controls | for each deck, for the load its report names: adds the time between its turns while the deck moves and its channel's fader is off its stop. A new load starts at nothing. When core's `Play.counts` first says so, it asks the disk thread once: `played` with the deck and the load's number, on the ring it asks loads on |
-| The play made | disk | on `played`, when the lane still holds that load and it was read from a peer: makes the play (8 random bytes for its uid) and keeps it in the list, with what the lane kept at the load: the holder's uid, the library, the file's qid version at its open, and the path under the library's `audio/`. A file from a stick makes nothing: the deck writes no library to a drive, which is the disk and library line's |
-| The list | disk | `net.plays` entries (proposed: 16), in memory only, each a play not yet answered. Full, the oldest gives way and the log counts it. A restart of the program loses them, which is the owner's choice |
-| The ask | disk | when the peer present is a play's holder and no play is being asked: `ctl` opened for writing, the line `played <library> <play> file <version> <path>` written at offset 0 in one message, the file closed: three ops on the peer's volume, one play at a time, never ahead of a load's or the navigator's op |
-| The answer | disk | the whole line taken: the play is forgotten. Refused `not_kept`, `no_such_library`, `unknown_item`, `read_only` or `malformed`: forgotten and logged, since asking again changes nothing. Refused `busy`: kept, asked again after `net.reconnect_ms`. The session ended, or the op late by `load.read_within_ms`: kept, asked again on the next session with the same uid, which the holder counts once |
-
-### What the lane keeps
-
-At a load from a peer, beside the library and the path it keeps today: the uid of the
-device it was read from (the peer present then: a play is asked of that device, not of
-whichever desktop is first in the list later) and the version its open gave
-(`files/op.zig`, `Opened.version`), which the loader lets go today.
-
-### What it needs of others
+| Where | the controls thread: for each deck, for the load its report names, it adds the time between its turns while the deck moves and its channel's fader is off its stop. A new load starts at nothing. When core's `Play.counts` first says so, it asks the disk thread once: `played` with the deck and the load's number, on the ring it asks loads on |
 
 | Of | Needs |
 |---|---|
 | The links line | each channel's fader off its bottom stop as a control the controls thread reads. The control map charts both bytes: channel 1's is validated on the unit, channel 2's a candidate |
-| The controls line | the meter, as a pure function of a deck's report, the fader's stop and the time, beside the step; and `played` on the disk thread's ring |
-| The disk and library line | the lane keeping the holder's uid and the version (`disk/Loader.zig`), and `played` taken by the disk thread |
-| This line | the list, the three ops on the peer's volume (the peer's side of `write` in `files/Files.zig`, which is unmapped today), the answers, and `core.lock` moved to a core with the client's `write` |
-
-### Tests
-
-Pure: the meter (heard in parts, the fader down, a load changed, counted once). System:
-the list and the ask over a socket pair with core's server at the far end, its `ctl`
-taking the line; each answer; a session ended between the write and its answer, the same
-uid asked again. Machine (`drive`): a deck's load from the far end, `played` asked, the
-far end's `ctl` given the lane's library, version and path.
+| The controls line | the meter, as a pure function of a deck's report, the fader's stop and the time, beside the step; and the one `played` it asks |
 
 ## Proposed: IPv6
 
@@ -417,10 +410,11 @@ with its tests, and the deck imports it when `core.lock` reaches it, deleting it
 | Pure | `src/deck/net/pairing.zig` | the screen's `Pairing` made from core's view: a code's digits, its minute as the frame's clock has it, its tries; `paired` with the client's uid. The table's own tests are core's (`src/ninep/pairs.zig`), run in the deck's 32-bit build as well |
 | Pure | `src/deck/net/tree.zig` | over core's machine with a client of core's codec: pairing by the code and attaching; `device` as core's record; the root's listing; a name not held, a write and an unpaired attach refused |
 | Pure, core's | zlktr-core's `src/discovery.zig` | discovery's machine, with both families, run by core's own build for the host and in the deck's 32-bit build: the announcements and questions at a join; a question answered; a peer kept until its records run out; a goodbye; the peers let go when every address is lost; a TXT read strictly; vectors made field by field |
+| Pure | `src/deck/net/plays.zig` | a play's line read back by core's grammar; the ask's three ops, in order, of the play's holder alone; one play at a time, the oldest first; a no forgotten, a not now asked again after the wait, a session's end asked again with the same uid; a full list giving up its oldest; a line the grammar refuses not kept |
 | Pure | `src/deck/disk/browser.zig` | a directory read to its end and sorted; paging both ways; a stale result closed; a malformed page; an overlong path |
 | System | `tests/system/deck/net_test.zig` | the thread started as the program starts it, on the loopback: the first code asked and cancelled; a failed start leaving PAIR inactive; core's opening pairing by the code, reading `device`, resuming with the key, a key never given refused; the announcement heard on the group, a question answered, a desktop's answer published; a membership refused, left and rejoined; a failed join and a failed send retried without spinning |
-| System | `tests/system/deck/peer_test.zig` | a peer's file through `Files` on a ring; refusals; the far end going; a late read flushed; a flush unanswered ending the session; a session's flushes gone with it, so the next session is not ended by them; an op abandoned failing late at once with the session kept |
-| Machine (`drive`) | `tests/machine/drive/peer_test.zig` | the disk thread with core's server machine in the test: a desktop with a key reached, the navigator's chosen file loaded, stale and unsupported choices loading nothing; a load let go while the far end holds its read, the next load beginning at once; a far end proving another uid closed before browsing; a desktop's announcement given to the network thread's discovery, published with its key and waking an idle disk thread; a failed first connect retried |
+| System | `tests/system/deck/peer_test.zig` | a peer's file through `Files` on a ring; refusals; the far end going; a late read flushed; a flush unanswered ending the session; a session's flushes gone with it, so the next session is not ended by them; an op abandoned failing late at once with the session kept; a line written to the far end's `ctl` whole and read back by core's grammar, a file opened to read refusing a write, and the far end's `busy`, `not_kept` and half a line each said as what it is |
+| Machine (`drive`) | `tests/machine/drive/peer_test.zig` | the disk thread with core's server machine in the test: a desktop with a key reached, the navigator's chosen file loaded, `played` asked for that load and the far end's `ctl` given one line with the library, the file's version and its path, and none for a load the lane does not hold, stale and unsupported choices loading nothing; a load let go while the far end holds its read, the next load beginning at once; a far end proving another uid closed before browsing; a desktop's announcement given to the network thread's discovery, published with its key and waking an idle disk thread; a failed first connect retried |
 
 The system tests run in the container (`zig build test`) and in the 32-bit build on the
 emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
@@ -441,7 +435,9 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | One peer | The first desktop in the list with a key; nothing chooses among several, and no endpoint is entered by hand |
 | No deck to deck | A deck is kept as a peer of kind `deck` and never connected to: nothing pairs outward |
 | The deck as a holder of plays | For another deck playing this deck's stick to have its play counted here, three things are missing before `played`: the tree's `lib/` and `ctl` served from the disk thread's files (a request answered pending by the network thread and completed by the disk thread), a deck connecting to a deck, and a library's write on the deck. Core's plan has it as its own step (P3b) |
-| A play heard on channel 2 rests on a candidate | The fader's stop for channel 2 is charted and not validated on the unit: until it is, the right deck's plays are counted on a byte not yet shown to mean it |
+| No play is reported yet | The disk thread's side is built and nothing asks it: the meter is proposed and waits on the faders' stops as controls. The fader's stop for channel 2 is charted and not validated on the unit, so the right deck's plays would be counted on a byte not yet shown to mean it |
+| A play's ask is not shown against a real holder | The far ends in the tests are core's server machine with a `ctl` of the test's. No desktop serves `ctl` yet (core's plan, P3): against one that does not, the open is refused and the play forgotten |
+| A holder that says `busy` for long holds the plays behind it | Plays of one device are asked in order, one at a time, and the wait after `busy` is the same every time |
 | The tree is `device` alone | `state`, `events`, `ctl` and `lib/` of core's tree are not served |
 | A unit with an address and no serial has no uid | The supervisor's record says `missing no-serial` for it, though the uid needs the address alone: the record's to change |
 | The emulator's machine has no identity | Its record says `missing`, so the program serves nothing there; the tests start the thread with a uid of their own |

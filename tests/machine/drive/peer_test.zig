@@ -69,6 +69,11 @@ const Far = struct {
     holding: std.atomic.Value(bool) = .init(false),
     attached: std.atomic.Value(bool) = .init(false),
     walks: std.atomic.Value(u32) = .init(0),
+    /// The last line written to `ctl`, and how many were: the count is stored after the
+    /// line, so a reader that sees it sees the line whole.
+    said: [256]u8 = undefined,
+    said_len: usize = 0,
+    lines: std.atomic.Value(u32) = .init(0),
 
     pub const Node = u8;
     const root: Node = 0;
@@ -78,6 +83,7 @@ const Far = struct {
     const notes: Node = 4;
     const wav: Node = 5;
     const chosen_wav: Node = 6;
+    const ctl: Node = 7;
     const notes_text = "not a wave file";
 
     fn isDir(node: Node) bool {
@@ -92,6 +98,7 @@ const Far = struct {
             audio => "audio",
             notes => "0 notes.txt",
             chosen_wav => "b chosen.wav",
+            ctl => "ctl",
             else => "a tone.wav",
         };
     }
@@ -107,7 +114,7 @@ const Far = struct {
 
     fn children(node: Node) []const Node {
         return switch (node) {
-            root => &.{lib},
+            root => &.{ lib, ctl },
             lib => &.{lib_dir},
             lib_dir => &.{audio},
             audio => &.{ chosen_wav, wav, notes },
@@ -182,8 +189,12 @@ const Far = struct {
         return .{ .done = @intCast(n) };
     }
 
-    pub fn write(_: *Far, _: Node, _: u64, _: []const u8, _: server.Token) server.Answer(u32) {
-        return .{ .refused = .read_only };
+    pub fn write(self: *Far, node: Node, offset: u64, bytes: []const u8, _: server.Token) server.Answer(u32) {
+        if (node != ctl or offset != 0 or bytes.len > self.said.len) return .{ .refused = .read_only };
+        @memcpy(self.said[0..bytes.len], bytes);
+        self.said_len = bytes.len;
+        _ = self.lines.fetchAdd(1, .release);
+        return .{ .done = @intCast(bytes.len) };
     }
 
     pub fn remove(_: *Far, _: Node, _: server.Token) server.Answer(void) {
@@ -428,6 +439,27 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
         const want: f32 = @as(f32, @floatFromInt(@as(i32, sampleOf(2_000 + i)) * 256)) * deck.arena.sample.scale;
         try testing.expectEqual(want, frame[0]);
         try testing.expectEqual(-want, frame[1]);
+    }
+
+    // The left deck's load is heard for as long as counts as a play, as the controls
+    // thread says it once: the device the file was read from is told on its ctl, with the
+    // library, the file's version as its open gave it and its path under the library's
+    // audio. A play of a load the lane no longer holds makes nothing.
+    try testing.expect(shared.requests.push(&.{ .played = .{ .deck = .left, .request = 99 } }));
+    try testing.expect(shared.requests.push(&.{ .played = .{ .deck = .left, .request = 3 } }));
+    os.sys.signal(shared.wake);
+    {
+        const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+        while (far_end.far.lines.load(.acquire) == 0 and os.sys.monotonicNs() < until) far.sleepMs(5);
+        try testing.expectEqual(@as(u32, 1), far_end.far.lines.load(.acquire));
+        const said = try core.ctl.parsePlayed(far_end.far.said[0..far_end.far.said_len]);
+        try testing.expectEqual(try std.fmt.parseInt(u64, library, 16), said.library.value());
+        try testing.expectEqual(@as(u32, 1), said.what.file.version);
+        try testing.expectEqualStrings("b chosen.wav", said.what.file.path);
+        try testing.expectEqual(@as(u8, '\n'), far_end.far.said[far_end.far.said_len - 1]);
+        // nothing more is written for it: one play, one line
+        far.sleepMs(100);
+        try testing.expectEqual(@as(u32, 1), far_end.far.lines.load(.acquire));
     }
 
     // Selecting an unsupported file fails that file; it does not pick a nearby track.

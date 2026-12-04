@@ -33,6 +33,7 @@ const Loader = @import("../disk/Loader.zig");
 const Mounter = @import("../disk/Mounter.zig");
 const preferences = @import("../disk/preferences.zig");
 const Found = @import("../net/found.zig").Found;
+const reporting = @import("../net/plays.zig");
 const navigator = @import("../disk/browser.zig");
 
 const linux = std.os.linux;
@@ -172,6 +173,10 @@ peer_given_up: bool = false,
 /// A list the helper had no room for: handed over at a later turn.
 lists_owed: bool = false,
 browser: navigator.Browser = .{},
+/// Plays of other devices' files, until the device that holds each has answered.
+plays: reporting.Plays(config.net.plays) = .{},
+/// How many plays had given way in a full list when the log last said so.
+plays_dropped: u32 = 0,
 /// The navigator's page as last published: published again when either moves. None before
 /// the first.
 browser_said: ?struct { generation: u32, state: @FieldType(navigator.View, "state") } = null,
@@ -365,6 +370,7 @@ fn turn(self: *Disk, all: *Files) !void {
     try self.eject(all);
     try self.reach(all);
     try self.browse(all);
+    try self.report(all);
     // a drive's directory is listed by the helper: each list not yet handed to it is
     while (all.listOwed()) |owed| {
         if (self.mounter.ask(.{ .list = .{ .id = owed.id, .fd = owed.fd, .into = owed.into.ptr, .len = @intCast(owed.into.len) } })) continue;
@@ -392,6 +398,49 @@ fn dispatchRequest(self: *Disk, asked: asking.Request) void {
             // what is owed is written now, not after its wait
             self.keeper.hurry();
         },
+        .played => |r| self.counted(r.deck, r.request),
+    }
+}
+
+/// A deck's load was heard for as long as counts as a play. A file of another device's is
+/// kept to report to that device; a stick's makes nothing.
+fn counted(self: *Disk, deck: board.Deck, request: u32) void {
+    const of = self.loader.played(deck, request) orelse return;
+    var bits: [8]u8 = undefined;
+    fillRandom(&bits);
+    const play = reporting.Play.of(of.holder, of.library, std.mem.readInt(u64, &bits, .little), of.version, of.path);
+    if (play == null or !self.plays.add(&play.?)) {
+        log.warn("a play of {s} cannot be said in a line: not reported", .{of.path});
+        return;
+    }
+    log.info("a play of {s} is kept to report to the device that holds it", .{of.path});
+    if (self.plays.dropped != self.plays_dropped) {
+        self.plays_dropped = self.plays.dropped;
+        log.warn("{d} plays have given way unreported: more than {d} wait for a device not reached", .{ self.plays.dropped, config.net.plays });
+    }
+}
+
+/// The plays' turn: the next op of a play's report asked of the peer's files, after the
+/// loader's and the navigator's of this turn.
+fn report(self: *Disk, all: *Files) !void {
+    if (self.thread.stopAsked()) self.plays.reached(null);
+    const now = os.sys.monotonicNs();
+    if (self.plays.next(disk_io.peer, now)) |op| switch (try all.submit(op, .play, now + config.load.read_within_ms * std.time.ns_per_ms)) {
+        .flying => self.plays.asked(),
+        // no room now: asked again next turn
+        .full => {},
+        .refused => |fault| self.reported(self.plays.done(.{ .failed = fault }, now)),
+    };
+}
+
+/// What became of a play's report, for the log.
+fn reported(self: *Disk, outcome: reporting.Outcome) void {
+    _ = self;
+    switch (outcome) {
+        .none => {},
+        .counted => log.info("a play is counted by the device that holds its file", .{}),
+        .forgotten => |why| log.warn("a play is not kept by the device that holds its file ({t}): not asked again", .{why}),
+        .again => |why| log.info("a play could not be reported ({t}): asked again", .{why}),
     }
 }
 
@@ -553,11 +602,13 @@ fn told(self: *Disk, all: *Files, news: Files.Told) !void {
             var is = self.peer_is;
             is.state = .present;
             self.setPeer(is);
+            self.loader.peer_uid = opened.server;
             self.loader.peerPresent(true);
             log.info("the desktop {s} is reached: its files may be read", .{is.name[0..is.name_len]});
         },
         .ended => |e| {
             self.peer_attached = false;
+            self.loader.peer_uid = null;
             self.loader.peerPresent(false);
             log.info("the desktop {s} is no longer reached ({any})", .{ self.peer_is.name[0..self.peer_is.name_len], e.why });
             var is = self.peer_is;
@@ -569,6 +620,7 @@ fn told(self: *Disk, all: *Files, news: Files.Told) !void {
 
 fn setPeer(self: *Disk, is: Outgoing) void {
     self.peer_is = is;
+    self.plays.reached(if (is.state == .present and !self.thread.stopAsked()) is.uid else null);
     self.shared.peer.publish(&is);
 }
 
@@ -600,7 +652,7 @@ fn kept(self: *Disk, ended: ?preferences.Ended) void {
 
 /// Whether anything is owed that no completion will bring.
 fn owes(self: *const Disk) bool {
-    if (self.browser.waiting() or self.lists_owed) return true;
+    if (self.browser.waiting() or self.lists_owed or self.plays.waiting()) return true;
     // a peer being reached has a deadline no completion marks
     if (self.peer_is.state == .reaching) return true;
     for (std.enums.values(Socket)) |socket| {
@@ -746,6 +798,7 @@ fn done(self: *Disk, all: *Files, who: Who, result: files.Done) !void {
         .closed => {},
         .preferences => self.kept(self.keeper.done(result)),
         .browser => self.browser.done(result),
+        .play => self.reported(self.plays.done(result, os.sys.monotonicNs())),
         .lane => |of| self.loader.done(of.lane, of.epoch, of.what, result),
         .check => |socket| {
             const s = @backingInt(socket);

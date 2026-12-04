@@ -70,10 +70,18 @@ const Lane = struct {
     /// The asker's number for the load asked, and its source.
     request: u32 = 0,
     source: Source = .{ .drive = .usb_1 },
-    /// The track held: the number it answered, its source, its name.
+    /// The device the file asked was opened on, when it is another device's, and the
+    /// file's version as that open gave it.
+    holder: ?core.ids.Uid = null,
+    version: u32 = 0,
+    /// The track held: the number it answered, its source, its name; the device and the
+    /// version its file was opened with, which a play of it is reported with (spec/net.md,
+    /// a play reported to the device that holds the file).
     held_request: u32 = 0,
     held_source: Source = .{ .drive = .usb_1 },
     held_name: lane_module.Name = .{},
+    held_holder: ?core.ids.Uid = null,
+    held_version: u32 = 0,
     /// The file asked: its path on its source, from its turn for the region.
     path: [config.browser.path_bytes:0]u8 = undefined,
     path_len: u16 = 0,
@@ -241,8 +249,9 @@ lane: [lanes]Lane = @splat(.{}),
 active: ?Load = null,
 queue: [lanes]u8 = undefined,
 queued: u8 = 0,
-/// Whether the peer's files may be read: the disk thread says.
+/// Whether the peer's files may be read: the disk thread says, and which device it is.
 peer_present: bool = false,
+peer_uid: ?core.ids.Uid = null,
 peer_epoch: u32 = 0,
 /// Files to be let go of when the files' table has room for the op.
 closes: [2 * lanes]?files.File = @splat(null),
@@ -476,6 +485,29 @@ pub fn left(self: *Loader, source: Source) void {
     }
 }
 
+/// What a play of a deck's track is reported with, when its file is another device's: the
+/// device, the library as its directory names it, the file's version and its path under
+/// the library's `audio/`. A view of the lane, valid until its next load.
+pub const Played = struct { holder: core.ids.Uid, library: *const [16]u8, version: u32, path: []const u8 };
+
+/// The play of the track `deck` holds, while it is the one `request_id` named and its file
+/// was opened on another device, in a library's audio. Null for a stick's file: the deck
+/// writes no library to a drive.
+pub fn played(self: *const Loader, deck: board.Deck, request_id: u32) ?Played {
+    const lane = &self.lane[lane_module.of(deck)];
+    if (lane.holds == .none or lane.held_request != request_id) return null;
+    const holder = lane.held_holder orelse return null;
+    // lib/<library>/audio/<path>, read from the path the file was opened by
+    var names = std.mem.splitScalar(u8, lane.held_path[0..lane.held_path_len], '/');
+    if (!std.mem.eql(u8, names.next() orelse return null, "lib")) return null;
+    const library = names.next() orelse return null;
+    if (!std.mem.eql(u8, names.next() orelse return null, "audio")) return null;
+    const under = names.rest();
+    // a library is named by its uid's sixteen digits; one named otherwise has no line
+    if (library.len != 16 or under.len == 0) return null;
+    return .{ .holder = holder, .library = library[0..16], .version = lane.held_version, .path = under };
+}
+
 /// The peer's files may be read now, or may not: the disk thread says. Going, what was
 /// loaded from it is gone as a pulled drive's is.
 pub fn peerPresent(self: *Loader, present: bool) void {
@@ -504,6 +536,8 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
             .opened => |opened| {
                 load.file = opened.file;
                 if (load.refill) return self.refillOpened(l, opened.bytes);
+                lane.holder = if (lane.source == .peer) self.peer_uid else null;
+                lane.version = @truncate(opened.version);
                 // an empty file has nothing to read and nothing to wait for
                 if (opened.bytes == 0) return self.refuse(l, .empty);
                 load.file_bytes = opened.bytes;
@@ -641,6 +675,8 @@ fn parse(self: *Loader, l: u8) void {
     lane.holds = .filling;
     lane.held_request = lane.request;
     lane.held_source = lane.source;
+    lane.held_holder = lane.holder;
+    lane.held_version = lane.version;
     lane.held_info = info;
     @memcpy(lane.held_path[0 .. lane.path_len + 1], lane.path[0 .. lane.path_len + 1]);
     lane.held_path_len = lane.path_len;

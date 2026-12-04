@@ -359,7 +359,13 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                     self.release(f.slot);
                     break :closed if (done == .ok) .ok else .{ .failed = refusal(done) };
                 },
-                .write, .sync, .rename, .remove => unreachable, // never asked of a peer
+                // every byte, or it was not written: a count short of what was asked is a
+                // far end that did not take the whole of it
+                .write => |w| switch (done) {
+                    .wrote => |n| if (n == w.bytes.len) .wrote else .{ .failed = .failing },
+                    else => .{ .failed = refusal(done) },
+                },
+                .sync, .rename, .remove => unreachable, // never asked of a peer
             };
             const who = flight.who;
             _ = self.flying.end(held.id);
@@ -373,6 +379,8 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                     .no_such_file => .not_found,
                     .not_a_directory => .not_a_file,
                     .read_only => .read_only,
+                    // not now: failing, which a play's ask tries again after its wait
+                    .busy => .failing,
                     else => .refused,
                 } else .refused,
                 else => .failing,
@@ -445,10 +453,16 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                 .open => |o| open: {
                     if (self.root[o.volume.index()] != .peer) return null;
                     if (!op.wellFormed(o.path)) return .{ .refused = .refused };
-                    break :open .{ o.volume, switch (o.access) {
-                        .read, .directory => .{ .open = .{ .path = o.path, .access = .read } },
-                        .write_new, .device => null,
-                    } };
+                    break :open .{
+                        o.volume,
+                        switch (o.access) {
+                            .read, .directory => .{ .open = .{ .path = o.path, .access = .read } },
+                            // a file of the peer's that is there, its `ctl`: nothing is made or
+                            // emptied on another device
+                            .write => .{ .open = .{ .path = o.path, .access = .write } },
+                            .write_new, .device => null,
+                        },
+                    };
                 },
                 .read => |r| read: {
                     const held = self.remoteOf(r.file) orelse return null;
@@ -474,7 +488,9 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                 },
                 .write => |w| write: {
                     const held = self.remoteOf(w.file) orelse return null;
-                    break :write .{ held.volume, null };
+                    if (held.directory) return .{ .refused = .not_a_file };
+                    if (w.bytes.len == 0 or w.bytes.len > std.math.maxInt(u32)) return .{ .refused = .refused };
+                    break :write .{ held.volume, .{ .write = .{ .file = held.file, .offset = w.offset, .bytes = w.bytes } } };
                 },
                 .sync => |f| sync: {
                     const held = self.remoteOf(f) orelse return null;
@@ -483,7 +499,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                 .rename => |r| .{ r.volume, if (self.root[r.volume.index()] == .peer) null else return null },
                 .remove => |r| .{ r.volume, if (self.root[r.volume.index()] == .peer) null else return null },
             };
-            // a peer is read from, never written to
+            // what a peer is never asked: a file made, synced, renamed or removed
             const req = request orelse return .{ .refused = .read_only };
             const link = switch (self.root[volume.index()]) {
                 .peer => |l| l,
@@ -803,7 +819,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                             const is_file = facts.mode & linux.S.IFMT == linux.S.IFREG;
                             const is_device = facts.mode & linux.S.IFMT == linux.S.IFBLK;
                             const as_asked = switch (o.access) {
-                                .read, .write_new => is_file,
+                                .read, .write_new, .write => is_file,
                                 .directory => is_directory,
                                 .device => is_device,
                             };
@@ -933,6 +949,7 @@ const at_empty_path = linux.AT.EMPTY_PATH;
 
 const read_how = os.uring.beneath(.{ .ACCMODE = .RDONLY }, 0);
 const write_new_how = os.uring.beneath(.{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
+const write_how = os.uring.beneath(.{ .ACCMODE = .WRONLY }, 0);
 const directory_how = os.uring.beneath(.{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0);
 
 /// How the kernel is asked to open, an access each: values that stay where they are, as a
@@ -941,6 +958,7 @@ fn how(access: op.Access) *const os.uring.How {
     return switch (access) {
         .read => &read_how,
         .write_new => &write_new_how,
+        .write => &write_how,
         .directory => &directory_how,
         .device => &read_how,
     };
