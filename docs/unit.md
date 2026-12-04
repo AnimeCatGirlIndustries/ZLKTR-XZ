@@ -160,8 +160,10 @@ The peer is the desktop's application from `../zlktr-desktop`, started by the ow
 machine, listening on the network. No tunnel to it is ever made: ask him to start it. A
 reading taken against it says whether the path was Wi-Fi or wired.
 
-It has no window yet and is driven by lines of text. Built there with `zig build`, it is
-started as `ZLKTR_DATA=DIRECTORY zig-out/bin/zlktr` and given, on its input:
+Built there with `zig build`, on macOS it is a window, `zig-out/ZLKTR.app`: the folder to
+share, the interface to announce on, and the deck to pair with by the six digits the deck
+shows. With `zig build -Dshell=headless` it has no window and is driven by lines of text: it
+is started as `ZLKTR_DATA=DIRECTORY zig-out/bin/zlktr` and given, on its input:
 
 ```
 share FOLDER
@@ -170,6 +172,8 @@ pair ADDRESS:564 CODE
 ```
 
 `FOLDER` holds the audio it serves, `INTERFACE` is the network interface it announces itself
-on, and `pair` takes the deck's address and the six digits the deck shows. What it does comes
-back as lines on its output. It keeps its identity in `DIRECTORY` between runs, so a deck
-paired with it resumes. Its commands are the desktop's `docs/spec/app.md`.
+on, and `pair` takes the deck's address and the deck's six digits. What it does comes back as
+lines on its output. Either way it keeps its identity between runs, so a deck paired with it
+resumes; and it will not listen on its port (5640) while another server holds it, so an older
+desktop server left running is stopped first. Its commands are the desktop's
+`docs/spec/app.md`.
