@@ -16,6 +16,7 @@ States: **asked** (not specified), **specified**, **built** (in `main`, not show
 | `fmt`, `build`, `test` and the whole `test-deck` on `origin`, by GitHub Actions on every pushed branch and on `main` once a day | pass on `main`: the checks in about five minutes, all six starts of the machine tests in about seven. The machine tests have passed there twice; how often they fail on a runner is not known |
 | Whole `test-deck` on `main` | passed (all six starts) on the kernel now locked, `667da933` |
 | On the unit | `zlktr-utility-22d7a79-eb8fb1ac` (kernel `8088cc78`, never attaches the NAND): older than the sealed 9P, so it cannot open a session with today's desktop, and two kernel keys behind. The way back `zlktr-utility-5b80cdf-d089d79a` |
+| The newest utility root in the store | `af7b81f2`, made from `main` at `ac2e726` (BusyBox r15, core at `a4ba20e`, for kernel `667da933`). Not packaged into an image, and not booted as that file: the area `root` boots the same tree with the emulator's key in place of the owner's |
 | `zlktr-core` | the commit in `core.lock` |
 
 ## Work lines
