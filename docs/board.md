@@ -266,6 +266,7 @@ Each is deleted with the tests that exist only for it, or given its caller.
 | The system volume is not the same bytes at every making: mkfs.ubifs draws the UUID at random and writes each inode's change time as the container has it, and has an option for neither (`zbuild/system.zig`'s header; the manifest says so) | open | — |
 | A package the build pins is gone from Alpine's mirror the moment Alpine publishes its successor, and then no root image can be made, here or on `origin`, until the pin moves: BusyBox 1.37.0-r14 went so, and is now pinned at r15 (`zbuild/root.zig`; the areas `root` and `recovery` passed on it). The images in the root store were made with r14 and cannot be made again | open: the pinned files kept by us (a release of this repository, fetched by SHA-256), so a pin is ours to move | — |
 | The kernel's session asks: the mute byte pinned at a sitting; names still saying `xzii` | open | — |
+| [unit.md](unit.md), "The desktop", names `zlktr serve` as the peer for a sitting. The desktop is replacing it with its application's headless shell (`ZLKTR_DATA=DIR zig-out/bin/zlktr`, then `share`, `announce`, `pair` on its input): on a branch of the desktop (`4825b88`), not on its `main`, where `zlktr serve` still is; tried on loopback only | unit.md changes when that is on the desktop's `main` | remediation |
 
 ## The remote pipeline
 
