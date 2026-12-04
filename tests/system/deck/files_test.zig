@@ -150,6 +150,8 @@ test "what is not there, a directory for a file, a file for a directory, a link 
         bench.end(&.{ "file", "link" });
     }
     try bench.put("file", "x");
+    // a drive's file is not opened to write where it lies: that access is another device's
+    try testing.expectEqual(Files.Submit{ .refused = .refused }, try bench.all.submit(.{ .open = .{ .volume = drive, .path = "file", .access = .write } }, 0, never));
     try testing.expect(!os.sys.failed(linux.mkdirat(bench.dir, "sub", 0o700)));
     try bench.put("sub/inner", "y");
     try testing.expect(!os.sys.failed(linux.symlinkat("file", bench.dir, "link")));

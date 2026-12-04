@@ -561,6 +561,9 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             switch (asked) {
                 .open => |o| {
                     if (!op.wellFormed(o.path)) return .{ .refused = .refused };
+                    // a drive's file is not written where it lies: nothing asks it, and
+                    // what may is the packs' to bring with their own rules
+                    if (o.access == .write) return .{ .refused = .refused };
                     volume = o.volume;
                 },
                 .rename => |r| {
@@ -819,7 +822,8 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                             const is_file = facts.mode & linux.S.IFMT == linux.S.IFREG;
                             const is_device = facts.mode & linux.S.IFMT == linux.S.IFBLK;
                             const as_asked = switch (o.access) {
-                                .read, .write_new, .write => is_file,
+                                .read, .write_new => is_file,
+                                .write => unreachable, // refused of a drive at its submit
                                 .directory => is_directory,
                                 .device => is_device,
                             };
@@ -949,7 +953,6 @@ const at_empty_path = linux.AT.EMPTY_PATH;
 
 const read_how = os.uring.beneath(.{ .ACCMODE = .RDONLY }, 0);
 const write_new_how = os.uring.beneath(.{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
-const write_how = os.uring.beneath(.{ .ACCMODE = .WRONLY }, 0);
 const directory_how = os.uring.beneath(.{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0);
 
 /// How the kernel is asked to open, an access each: values that stay where they are, as a
@@ -958,7 +961,7 @@ fn how(access: op.Access) *const os.uring.How {
     return switch (access) {
         .read => &read_how,
         .write_new => &write_new_how,
-        .write => &write_how,
+        .write => unreachable, // refused of a drive at its submit
         .directory => &directory_how,
         .device => &read_how,
     };

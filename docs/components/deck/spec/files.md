@@ -41,7 +41,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 
 | Op | Asks | Done |
 |---|---|---|
-| `open { volume, path, access }` | a file held open. `read`: a regular file. `write_new`: made, or emptied. `write`: a file that is there, to write, neither made nor emptied. `directory`. `device`: a block device's node | `opened { file, bytes, version }`: its length, and a number that changes when its contents do |
+| `open { volume, path, access }` | a file held open. `read`: a regular file. `write_new`: made, or emptied. `write`: a file that is there, to write, neither made nor emptied; another device's only, a drive refuses it. `directory`. `device`: a block device's node | `opened { file, bytes, version }`: its length, and a number that changes when its contents do |
 | `read { file, offset, into }` | bytes from an offset. Of a directory: `not_a_file` | `read: n`, fewer than asked only at the file's end |
 | `list { file, into }` | a directory's entries from where its last list ended, a directory opened anew from its first: whole entries, as many as fit, in zlktr-core's listing form (`core.listing`), the same from a drive and from a peer, in no order. `into` holds at least one entry of the longest name (`op.list_least`). Of a file: `not_a_file` | `listed: n` bytes of entries; none at the directory's end |
 | `write { file, offset, bytes }` | the bytes at an offset | `wrote`: every byte |
