@@ -427,6 +427,32 @@ Rules:
 Needs a reading: which link and bits carry each loop key, and the names printed on the unit,
 by a charting run with each key pressed.
 
+## The play meter (Proposed)
+
+Not built. The owner's rule, relayed through zlktr-core's sessions: a deck that plays a file
+it reads over 9P has the play counted on the device that holds the file, and a load counts
+once heard 30 s in total (core's `model.library.Play.counts`, `constants.play.counted_heard_ms`).
+The disk thread's half (`played` on its ring, and what it reports to the peer) is
+[net.md](net.md)'s; this is the half that decides when.
+
+`control/meter.zig`, pure, fed by the step: for each deck, the milliseconds heard of its
+current load and whether that load is counted.
+
+| Rule | |
+|---|---|
+| Which load | the one the step last sent the deck, by its request number (`State.holds`) and the `arena.Loaded` it carried, which the step keeps beside it. A tick counts only while the deck's report names that load (`Report.of`); a report still on the old load after a new `load` counts nothing. A new load starts at 0 |
+| What a tick adds | the time since the last tick (the `decks` input's `since_start_ms`) while the deck's phase is `running`, its step is not 0, and its channel's fader is off its bottom stop. One tick adds at most 4 × `control.tick_ms`, so a thread that stalled credits nothing it did not see. A held platter moved back and forth moves the step, so it counts |
+| When it is counted | the first tick at which `Play.counts` says the heard time counts: `played { deck, request }` goes on the disk thread's ring, once |
+| Not lost, not twice | the disk thread makes a new play for every `played` it takes for a held load, with no check for one taken before, and drops a `played` for a load its lane no longer holds. So the load is marked counted only when the ring takes the request: one the ring has no room for is tried again at each tick, while the load is still the deck's, and never again once taken. (The ring holds 8 requests and is emptied at each of the disk thread's turns; a refusal is rare) |
+| Unloaded or replaced before it counts | nothing is sent; the next load starts at 0 |
+
+Needs, before it is built: the `played` request on `main` (the network line's branch
+`net-played`); the channels' faders off their bottom stop as controls (the links line, a board
+row); and, for the fader's and the scratch's part only, the owner's answer on what counts as
+heard (cueing with the fader down, the crossfader, a channel's cue). The meter has no XDJ-XZ
+byte in it: if the desktop wants the same meter, it moves to core with the board's "Controls:
+what a control means".
+
 ## Standby and wake (Proposed)
 
 Not built. The shape is the owner's, in his words as the kernel's session quoted them: "turn
