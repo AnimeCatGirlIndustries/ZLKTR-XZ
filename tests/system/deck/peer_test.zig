@@ -29,10 +29,18 @@ const key: ninep.pairing.Key = @splat(0x77);
 /// working source gives. Core refuses a zero scalar (`bad_random`).
 const resume_random: ninep.pairing.Random = @splat(0x24);
 
-/// The far end's tree: the root (0) holding `a tone.wav` (1), whose every byte says its place.
+/// The far end's tree: the root (0) holding `a tone.wav` (1), whose every byte says its
+/// place, and `ctl` (2), which keeps the last line written to it.
 const Far = struct {
     pub const Node = u32;
     const name = "a tone.wav";
+
+    /// What `ctl` does with a line.
+    ctl: enum { takes, busy, keeps_none, takes_part } = .takes,
+    said: [256]u8 = undefined,
+    said_len: usize = 0,
+    said_at: u64 = 0,
+    lines: u32 = 0,
     const length = 200_000;
     /// The offset of a read held, never answered.
     const stall_at = 100_000;
@@ -51,13 +59,14 @@ const Far = struct {
 
     pub fn walk(_: *Far, _: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, _: server.Token) server.Answer(server.Walked(Node)) {
         if (names.len == 0) return .{ .done = .{ .count = 0, .node = from } };
-        if (from != 0 or names.len != 1 or !std.mem.eql(u8, names[0], name)) return .{ .refused = .no_such_file };
-        qids[0] = qid(1);
-        return .{ .done = .{ .count = 1, .node = 1 } };
+        if (from != 0 or names.len != 1) return .{ .refused = .no_such_file };
+        const to: Node = if (std.mem.eql(u8, names[0], name)) 1 else if (std.mem.eql(u8, names[0], "ctl")) 2 else return .{ .refused = .no_such_file };
+        qids[0] = qid(to);
+        return .{ .done = .{ .count = 1, .node = to } };
     }
 
     pub fn stat(_: *Far, node: Node, text: []u8, _: server.Token) server.Answer(p.Stat) {
-        const n: []const u8 = if (node == 0) "/" else name;
+        const n: []const u8 = if (node == 0) "/" else if (node == 2) "ctl" else name;
         @memcpy(text[0..n.len], n);
         return .{ .done = .{ .type = 0, .dev = 0, .qid = qid(node), .mode = if (node == 0) p.dm.dir | 0o555 else 0o444, .atime = 0, .mtime = 0, .length = if (node == 0) 0 else length, .name = text[0..n.len], .uid = "", .gid = "", .muid = "" } };
     }
@@ -79,8 +88,18 @@ const Far = struct {
         return .{ .done = @intCast(n) };
     }
 
-    pub fn write(_: *Far, _: Node, _: u64, _: []const u8, _: server.Token) server.Answer(u32) {
-        return .{ .refused = .read_only };
+    pub fn write(self: *Far, node: Node, offset: u64, bytes: []const u8, _: server.Token) server.Answer(u32) {
+        if (node != 2) return .{ .refused = .read_only };
+        switch (self.ctl) {
+            .takes, .takes_part => {},
+            .busy => return .{ .refused = .busy },
+            .keeps_none => return .{ .refused = .not_kept },
+        }
+        self.lines += 1;
+        self.said_at = offset;
+        self.said_len = @min(bytes.len, self.said.len);
+        @memcpy(self.said[0..self.said_len], bytes[0..self.said_len]);
+        return .{ .done = if (self.ctl == .takes_part) @intCast(bytes.len / 2) else @intCast(bytes.len) };
     }
 
     pub fn remove(_: *Far, _: Node, _: server.Token) server.Answer(void) {
@@ -431,4 +450,52 @@ test "an op its asker wants no more is given up at once, however far its deadlin
     try testing.expectEqual(Done{ .read = 1024 }, try bench.do(.{ .read = .{ .file = file.file, .offset = 0, .into = read_back[0..1024] } }));
     for (read_back[0..1024], 0..) |b, i| try testing.expectEqual(Far.byteAt(i), b);
     try testing.expectEqual(Done.ok, try bench.do(.{ .close = file.file }));
+}
+
+test "a line to a peer's ctl: opened for writing, written whole in one message at its offset, closed; the far end's not now, no and half a line each said as a fault" {
+    const line = "played aaaabbbbccccdddd 0123456789abcdef file 3 a tone.wav\n";
+    {
+        var bench: Bench = undefined;
+        try bench.begin(null);
+        defer bench.end();
+        _ = try bench.told();
+        const ctl = (try bench.do(.{ .open = .{ .volume = volume, .path = "ctl", .access = .write } })).opened;
+        try testing.expectEqual(Done.wrote, try bench.do(.{ .write = .{ .file = ctl.file, .offset = 0, .bytes = line } }));
+        try testing.expectEqual(Done.ok, try bench.do(.{ .close = ctl.file }));
+        try testing.expectEqual(@as(u32, 1), far_end.far.lines);
+        try testing.expectEqual(@as(u64, 0), far_end.far.said_at);
+        try testing.expectEqualStrings(line, far_end.far.said[0..far_end.far.said_len]);
+        // what the far end kept is a line core's grammar reads
+        const read = try core.ctl.parsePlayed(far_end.far.said[0..far_end.far.said_len]);
+        try testing.expectEqualStrings("a tone.wav", read.what.file.path);
+        // a file opened to read takes no write, and nothing is sent for it
+        const tone = (try bench.do(.{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } })).opened;
+        try testing.expectEqual(Done{ .failed = .refused }, try bench.do(.{ .write = .{ .file = tone.file, .offset = 0, .bytes = line } }));
+        try testing.expectEqual(Done.ok, try bench.do(.{ .close = tone.file }));
+        // one opened to write that the far end will not have written
+        const not_ctl = (try bench.do(.{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .write } })).opened;
+        try testing.expectEqual(Done{ .failed = .read_only }, try bench.do(.{ .write = .{ .file = not_ctl.file, .offset = 0, .bytes = line } }));
+        try testing.expectEqual(Done.ok, try bench.do(.{ .close = not_ctl.file }));
+        // a peer has no file made on it
+        try testing.expectEqual(Done{ .failed = .read_only }, try bench.do(.{ .open = .{ .volume = volume, .path = "new", .access = .write_new } }));
+        // a ctl that is not there
+        try testing.expectEqual(Done{ .failed = .not_found }, try bench.do(.{ .open = .{ .volume = volume, .path = "ctl2", .access = .write } }));
+    }
+    const Case = struct { ctl: @FieldType(Far, "ctl"), want: Done };
+    for ([_]Case{
+        // not now: the deck hears it as failing, which a play's ask tries again
+        .{ .ctl = .busy, .want = .{ .failed = .failing } },
+        .{ .ctl = .keeps_none, .want = .{ .failed = .refused } },
+        // a far end that takes part of a line is asked on by the client, and takes part
+        // again until nothing is left to halve: the write ends short, and is not written
+        .{ .ctl = .takes_part, .want = .{ .failed = .failing } },
+    }) |case| {
+        var bench: Bench = undefined;
+        try bench.beginFar(.{ .fd = -1, .far = .{ .ctl = case.ctl } });
+        defer bench.end();
+        _ = try bench.told();
+        const ctl = (try bench.do(.{ .open = .{ .volume = volume, .path = "ctl", .access = .write } })).opened;
+        try testing.expectEqual(case.want, try bench.do(.{ .write = .{ .file = ctl.file, .offset = 0, .bytes = line } }));
+        try testing.expectEqual(Done.ok, try bench.do(.{ .close = ctl.file }));
+    }
 }

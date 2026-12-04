@@ -41,7 +41,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 
 | Op | Asks | Done |
 |---|---|---|
-| `open { volume, path, access }` | a file held open. `read`: a regular file. `write_new`: made, or emptied. `directory`. `device`: a block device's node | `opened { file, bytes, version }`: its length, and a number that changes when its contents do |
+| `open { volume, path, access }` | a file held open. `read`: a regular file. `write_new`: made, or emptied. `write`: a file that is there, to write, neither made nor emptied. `directory`. `device`: a block device's node | `opened { file, bytes, version }`: its length, and a number that changes when its contents do |
 | `read { file, offset, into }` | bytes from an offset. Of a directory: `not_a_file` | `read: n`, fewer than asked only at the file's end |
 | `list { file, into }` | a directory's entries from where its last list ended, a directory opened anew from its first: whole entries, as many as fit, in zlktr-core's listing form (`core.listing`), the same from a drive and from a peer, in no order. `into` holds at least one entry of the longest name (`op.list_least`). Of a file: `not_a_file` | `listed: n` bytes of entries; none at the directory's end |
 | `write { file, offset, bytes }` | the bytes at an offset | `wrote`: every byte |
@@ -57,9 +57,10 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | `not_found` | no such path | `ENOENT` |
 | `not_a_file` | a directory where a file was asked, or the reverse | `EISDIR`, `ENOTDIR`; a type that is not the access asked |
 | `no_space` | the volume is full | `ENOSPC`, `EDQUOT`; a write that takes nothing |
-| `read_only` | the volume takes no writes | `EROFS`; any write to a peer |
+| `read_only` | the volume takes no writes | `EROFS`; on a peer, a file made, synced, renamed or removed, and a write the far end refuses `read_only` |
 | `refused` | a path or an act the volume does not allow | `EXDEV`, `ELOOP`, `ENAMETOOLONG`, `EACCES`, `EPERM`, `EINVAL`; a path not well formed |
-| `failing` | the volume is there and the act failed | any other |
+| `busy` | the volume cannot now, and may later | a peer that said `busy` |
+| `failing` | the volume is there and the act failed | any other; a peer that took fewer bytes than a write gave |
 
 ### `Files(Who, shape)`
 
@@ -113,10 +114,11 @@ opening, then its client machine; the bytes to send (`pending`, `sent`), the byt
 
 | Case | |
 |---|---|
-| `open` (`read`, `directory`), `read`, `close` | the client's requests. A file that is not the type asked is closed and fails `not_a_file` |
+| `open` (`read`, `write`, `directory`), `read`, `close` | the client's requests. A file that is not the type asked is closed and fails `not_a_file` |
+| `write` | the client's write, of a file opened `write`: every byte taken, or it fails. A far end that takes fewer fails it `failing`. A file opened `read` is refused before anything is sent |
 | `list` | the directory's read, from where the last ended: a read of a directory is its entries, whole |
-| Any write, sync, rename, removal, `write_new`, `device` | refused `read_only` |
-| The far end refuses | `no_such_file` is `not_found`, `not_a_directory` is `not_a_file`, `read_only` is `read_only`, any other `refused` |
+| Any sync, rename, removal, `write_new`, `device` | refused `read_only`: nothing is made, renamed or removed on another device |
+| The far end refuses | `no_such_file` is `not_found`, `not_a_directory` is `not_a_file`, `read_only` is `read_only`, `busy` is `busy`, any other `refused` |
 | An op past its deadline, or abandoned | fails `late` at once; its request is flushed and the session goes on. A flush not answered within `config.load.read_within_ms` ends the session |
 | The session ends | every op of the volume fails `gone`, the volume is absent, the flushes it awaited are forgotten, `ended` is told; the socket is the caller's to close once `quiet` |
 

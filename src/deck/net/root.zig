@@ -8,6 +8,7 @@
 //!   request   what the network thread is asked, and the ring it is asked on
 //!   found     a device discovery heard, as it is published: with the key kept for it
 //!   outgoing  the outgoing 9P connection, as the disk thread publishes it
+//!   plays     plays to report to the device that holds the file: the list, and the ask on its ctl
 //!   multicast the mDNS group's socket and the interface it is joined on
 //!
 //! Discovery is zlktr-core's (`core.discovery`); the network thread gives it the time, the
@@ -18,6 +19,7 @@ pub const tree = @import("tree.zig");
 pub const found = @import("found.zig");
 pub const request = @import("request.zig");
 pub const outgoing = @import("outgoing.zig");
+pub const plays = @import("plays.zig");
 pub const multicast = @import("multicast.zig");
 
 pub const Request = request.Request;
@@ -30,4 +32,5 @@ test {
     _ = tree;
     _ = request;
     _ = outgoing;
+    _ = plays;
 }

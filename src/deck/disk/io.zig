@@ -19,6 +19,8 @@ pub const Who = union(enum) {
     preferences,
     /// The file navigator's one outstanding directory operation.
     browser,
+    /// An op of a play's report to the device that holds its file (`net/plays.zig`).
+    play,
     /// A file let go of: its result changes nothing.
     closed,
 

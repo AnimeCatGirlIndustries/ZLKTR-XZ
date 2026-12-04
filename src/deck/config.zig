@@ -766,8 +766,14 @@ pub const net = struct {
     /// A choice: connections waiting to be accepted.
     pub const backlog = 4;
 
-    /// A choice: how long after a peer could not be reached, or went, it is tried again.
+    /// A choice: how long after a peer could not be reached, or went, it is tried again;
+    /// and how long after a peer said `busy` to a play it is asked again.
     pub const reconnect_ms = 5000;
+
+    /// A choice: plays kept until the device that holds their files has answered. A set
+    /// of an hour is some fifteen tracks: more than that waiting means the device is not
+    /// there to ask, and the oldest gives way.
+    pub const plays = 16;
 
     /// A choice: how long a peer's connect and its session's opening may take together
     /// before the peer is given up and tried again later. On the unit over Wi-Fi the two
