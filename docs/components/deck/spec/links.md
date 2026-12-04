@@ -375,8 +375,14 @@ own.
 9. With a known-tempo track playing on each deck, then the tempo slider moved: the players'
    and the beat records.
 
-Under this program, one more: each of the eleven source-only GPIO lines written 1 and then
-0 by a probe, the owner naming what lights, which gives their polarity.
+Under this program, with the charting probe (`src/probes/links-chart/`):
+
+- Each of the eleven source-only GPIO lines written 1 and then 0 by a probe, the owner naming
+  what lights, which gives their polarity.
+- CH1's fader, then CH2's, each raised from its bottom stop and lowered back three times,
+  alone, then again in the other order: the mixer's reply bytes 24 and 25, and how far up the
+  travel each becomes 1. This is the held-out repeat CH2's row lacks, and what a control
+  reading "the channel's fader is up" stands on.
 
 ## Tests
 

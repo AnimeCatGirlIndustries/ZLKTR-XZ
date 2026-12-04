@@ -148,6 +148,7 @@ the container's code, the deck's reader) until the owner has read them.
 | Adjust the mixer's settings (the owner's request) | proposed (links.md, "The mixer's settings"): seven validated, the rest read from the stock software; the program writes the recorded frame and sets none | Jog wheel interface development |
 | Lights on the power controller need the program to write its frame, which the outputs call replaces | asked of the kernel's session as `mculink.standby`, by the controls line for standby ([controls.md](components/deck/spec/controls.md), "Standby and wake (Proposed)"); the blocks still uncharted | Jog wheel interface development |
 | The panel's reply is not charted | open | — |
+| Each channel's fader off its bottom stop as a control (mixer reply bytes 24, 25), asked by the network line for "heard" (net.md, "Proposed: the meter", branch `net-played`) | waits on its caller: the rule is the owner's question, and a control comes in the change that reads it. CH2's row is a candidate: a reading under the charting probe is listed (links.md, "What only a sitting at the unit can chart") | Jog wheel interface development |
 
 ## Screen
 
