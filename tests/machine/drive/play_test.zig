@@ -7,6 +7,11 @@
 //! As the deck's own cases, nothing here waits for a time: each step waits for what a
 //! thread says, and a take is judged over a run of blocks the deck's counts say no stall
 //! fell in (tests/machine/deck/thread_test.zig).
+//!
+//! A jog takes its far end's inputs only with a frame that passes its check, and its link
+//! sends zeros until a frame is written (xz-linux jog.md, "The transfer"): in the program the
+//! controls thread writes the jog's display, so the case writes its first frame, as that
+//! thread does, before the deck reads its jog.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -86,6 +91,24 @@ fn pressPlay(link: board.links.Id) void {
     jogPlay(link, true);
     far.sleepMs(30);
     jogPlay(link, false);
+}
+
+/// `deck_of`'s jog's display opened, write-only, and written its first frame with nothing
+/// loaded, as the controls thread does at the start. Closed by the caller.
+fn show(deck_of: board.Deck) !deck.links.Link {
+    var display = deck.links.Link.init(jogOf(deck_of), .write);
+    try testing.expect(display.open());
+    errdefer display.close();
+    var shown: [board.links.of(.jog_l).write]u8 = undefined;
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, deck_of, .simple, display.counter, &shown);
+    // refused as busy where a display's frame written before still waits: the emulator's
+    // locked model clocks a jog only when its far end has a reply for it. That frame is
+    // a display's too, and goes first
+    switch (display.write(&shown)) {
+        .wrote, .busy => {},
+        .failed => return error.TestUnexpectedResult,
+    }
+    return display;
 }
 
 /// The jog's link of a deck.
@@ -202,7 +225,10 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     var running: bench.Running = undefined;
     try running.beginWith(.{ .decks = &decks });
     defer running.end();
-    // the jog's far end from a known reply, untouched, before the deck opens it
+    // the jog's display written, as the controls thread writes it; then the jog's far end
+    // from a known reply, untouched, before the deck opens it
+    var display = try show(.left);
+    defer display.close();
     jogPlay(.jog_l, false);
     far.sleepMs(30);
     left.init(.left, &decks[0], running.arena());

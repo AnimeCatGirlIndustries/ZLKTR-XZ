@@ -92,7 +92,13 @@ const Running = struct {
         }
         var shown: [board.links.of(.jog_l).write]u8 = undefined;
         deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, self.display.counter, &shown);
-        try testing.expectEqual(deck.links.Link.Wrote.wrote, self.display.write(&shown));
+        // refused as busy where a display's frame written before still waits: the emulator's
+        // locked model clocks a jog only when its far end has a reply for it. That frame is
+        // a display's too, and goes first
+        switch (self.display.write(&shown)) {
+            .wrote, .busy => {},
+            .failed => return error.TestUnexpectedResult,
+        }
     }
 
     fn look(self: *Running) void {
