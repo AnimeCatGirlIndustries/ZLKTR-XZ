@@ -38,6 +38,7 @@ const Net = @import("../threads/Net.zig");
 const identity = @import("../net/identity.zig");
 const build_version = @import("build_version");
 const info = @import("info.zig");
+const Thread = @import("Thread.zig");
 const trace = @import("trace.zig");
 const rt = @import("zlktr_core").rt;
 
@@ -71,6 +72,36 @@ pub const Exit = enum(u8) {
 /// opened and prepared; the controls', its links opened; the draw thread's, its display had
 /// and its first frame shown.
 const in_place_ns = 5 * std.time.ns_per_s;
+/// A choice: how often the signals are looked at while a thread is being placed, so that a
+/// stop asked during the start ends it within this, not after every thread is in place.
+const look_ns = 50 * std.time.ns_per_ms;
+
+/// What a thread's placing came to, the signals looked at meanwhile.
+const Placing = union(enum) {
+    placed: Thread.Placed,
+    /// A stop was asked while it was being placed: the start ends, and what is placed is
+    /// stopped by the stops already deferred.
+    stop: linux.SIG,
+};
+
+/// Wait for a started thread to be in place, up to `in_place_ns`, the signals' descriptor
+/// looked at every `look_ns`.
+fn placing(thread: *Thread, told: i32) Placing {
+    const until = os.sys.monotonicNs() + in_place_ns;
+    while (true) {
+        const placed = thread.awaitInPlace(@min(until -| os.sys.monotonicNs(), look_ns));
+        if (placed != .late) return .{ .placed = placed };
+        if (os.signals.next(told)) |signal| return .{ .stop = signal };
+        if (os.sys.monotonicNs() >= until) return .{ .placed = .late };
+    }
+}
+
+/// The program told to stop while it starts: said, and the stopped status. The threads
+/// already started are stopped by their deferred stops as `run` returns.
+fn stoppedStarting(signal: linux.SIG) Exit {
+    log.info("told to stop ({t}) while starting: ending with status {d}", .{ signal, @backingInt(Exit.stopped) });
+    return .stopped;
+}
 
 /// A deck's thread over the deck's arena.
 const Deck = deck_thread.Of(arena.Deck);
@@ -201,11 +232,14 @@ pub fn run() Exit {
         return .event_ring;
     };
     defer disk.stop();
-    switch (disk.thread.awaitInPlace(in_place_ns)) {
-        .in_place => {},
-        .ended, .late => {
-            log.err("the disk thread is not in place", .{});
-            return .event_ring;
+    switch (placing(&disk.thread, told)) {
+        .stop => |signal| return stoppedStarting(signal),
+        .placed => |placed| switch (placed) {
+            .in_place => {},
+            .ended, .late => {
+                log.err("the disk thread is not in place", .{});
+                return .event_ring;
+            },
         },
     }
 
@@ -220,7 +254,10 @@ pub fn run() Exit {
             break :serve;
         };
         serving = true;
-        if (network.thread.awaitInPlace(in_place_ns) != .in_place) log.warn("the network thread is not in place: the deck serves nothing", .{});
+        switch (placing(&network.thread, told)) {
+            .stop => |signal| return stoppedStarting(signal),
+            .placed => |placed| if (placed != .in_place) log.warn("the network thread is not in place: the deck serves nothing", .{}),
+        }
     }
 
     // the stop of the decks and the controls, on every way out from here: the decks asked
@@ -252,11 +289,14 @@ pub fn run() Exit {
         };
         decks_started += 1;
     }
-    for (std.enums.values(board.Deck), &decks) |which, *d| switch (d.thread.awaitInPlace(in_place_ns)) {
-        .in_place => {},
-        .ended, .late => {
-            log.err("{s}'s thread is not in place", .{deck_thread.name(which)});
-            return .audio;
+    for (std.enums.values(board.Deck), &decks) |which, *d| switch (placing(&d.thread, told)) {
+        .stop => |signal| return stoppedStarting(signal),
+        .placed => |placed| switch (placed) {
+            .in_place => {},
+            .ended, .late => {
+                log.err("{s}'s thread is not in place", .{deck_thread.name(which)});
+                return .audio;
+            },
         },
     };
 
@@ -273,11 +313,14 @@ pub fn run() Exit {
         return .internal;
     };
     controls_started = true;
-    switch (controls.thread.awaitInPlace(in_place_ns)) {
-        .in_place => {},
-        .ended, .late => {
-            log.err("the controls thread is not in place", .{});
-            return .internal;
+    switch (placing(&controls.thread, told)) {
+        .stop => |signal| return stoppedStarting(signal),
+        .placed => |placed| switch (placed) {
+            .in_place => {},
+            .ended, .late => {
+                log.err("the controls thread is not in place", .{});
+                return .internal;
+            },
         },
     }
 
@@ -290,11 +333,14 @@ pub fn run() Exit {
         return .display;
     };
     draw_started = true;
-    switch (drawing.thread.awaitInPlace(in_place_ns)) {
-        .in_place => {},
-        .ended, .late => {
-            log.err("the draw thread is not in place: {s}", .{drawing.cause()});
-            return .display;
+    switch (placing(&drawing.thread, told)) {
+        .stop => |signal| return stoppedStarting(signal),
+        .placed => |placed| switch (placed) {
+            .in_place => {},
+            .ended, .late => {
+                log.err("the draw thread is not in place: {s}", .{drawing.cause()});
+                return .display;
+            },
         },
     }
 

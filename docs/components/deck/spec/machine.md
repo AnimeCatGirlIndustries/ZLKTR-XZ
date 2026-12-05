@@ -200,6 +200,13 @@ controller's power-down. So on a restart of the program, a restart of the machin
 kexec the mute is open, and the silence at those starts and stops is the audio path's. Not
 built: standby; the stop waiting on a real mute, which does not exist on a warm path.
 
+A stop during the threads' start: while `app/lifecycle.zig` waits for each thread to be
+placed (up to 5 s a thread) it looks at its signals' descriptor every 50 ms (`placing`), so a
+TERM or INT then ends the start at once, said `told to stop (TERM) while starting: ending with
+status 0`, and the threads already started are stopped by their deferred stops, the
+controls' through the owner. Once the controls thread runs, the owner's own start is
+interrupted at any step, the settle included.
+
 ### The order it is built in
 
 The owner is built against today's driver first: the outputs call as it is, and a frame
@@ -234,7 +241,6 @@ machine, by ear: the kernel's session's list.
 
 | | |
 |---|---|
-| A stop during the threads' start | is read once every thread is placed: the program first looks at its signals after it has waited for each thread in turn, up to 5 s a thread (`app/lifecycle.zig`); about 0.3 s on the unit. The owner's own start is interrupted at any step, the settle included. The supervisor ends the program 12 s after it tells it to stop, and a program ended so lets its links go without the owner's stop. To build: the start looks at its signals while it waits for a thread |
 | For the owner: what the screen shows while starting | the settle is seconds: the decks drawn at once and silent, or a word that says the outputs are not yet open |
 | For the owner: a restart of the program is a start | it takes the whole of "To running", the settle with it, however long the kernel has been up |
 | For the owner: the lights in each state | the table's row is a guess until the lights are charted ([links.md](links.md)) |
