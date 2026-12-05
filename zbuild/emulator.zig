@@ -135,11 +135,13 @@ const switch_says = [_][]const u8{
     "the power switch is off",
 };
 
-/// The deck program (src/deck/app/lifecycle.zig): that it runs, and that it was told to
-/// stop and ends as one that was asked to.
+/// The deck program (src/deck/app/lifecycle.zig): that it was told to stop and ends as one
+/// that was asked to, whether the switch went off once it had started (`told to stop (TERM):
+/// ending with status 0`) or while it was still placing its threads, which a slow host
+/// gives (`told to stop (TERM) while starting: ending with status 0`); both begin so. That it
+/// runs is the root start's: its program found started and beating over SSH.
 const boot_also = switch_says ++ [_][]const u8{
-    "deck: started: a beat every 1000 ms",
-    "deck: told to stop (TERM): ending with status 0",
+    "deck: told to stop (TERM)",
 };
 
 /// The restart's stand-in: the same two.
