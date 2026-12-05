@@ -43,14 +43,14 @@ test "the charting probe: a slider moved at the power controller's far end and a
     // its left TEMPO slider's two bytes at 0x1f 0xdc, the switch on; the left jog is sent a
     // reply with its byte 10 at 0x01
     far.sleepMs(300);
-    far.reply(.power, &replyOf(.power, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ links.power_switch_byte, 1 } }));
+    far.reply(.power, &replyOf(.power, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } }));
     far.reply(.jog_l, &replyOf(.jog_l, &.{.{ 10, 0x01 }}));
     far.sleepMs(300);
 
     // the operator says what is about to be moved, and moves it: the slider to 0x20 0x00
     _ = os.sys.write(input[1], "the left TEMPO slider, up\n");
     far.sleepMs(50);
-    far.reply(.power, &replyOf(.power, &.{ .{ 2, 0x20 }, .{ 3, 0x00 }, .{ links.power_switch_byte, 1 } }));
+    far.reply(.power, &replyOf(.power, &.{ .{ 2, 0x20 }, .{ 3, 0x00 }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } }));
     far.sleepMs(300);
     // then the left jog: its byte 10 to 0x40
     _ = os.sys.write(input[1], "the left jog, turned\n");

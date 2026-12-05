@@ -94,7 +94,8 @@ test "the power controller: a slider moved at its far end is a change of that de
     // the right deck's slider, bytes 14 and 15, with the switch still on. Every reply is
     // given to the decoder, as the program gives them: the one that was waiting from
     // before the open may come first, and changes nothing
-    const moved = replyOf(.power, &.{ .{ 14, 0x12 }, .{ 15, 0x34 }, .{ links.power_switch_byte, 1 } });
+    // with the controller's 01 00 at bytes 28 and 29, as every reply of its carries
+    const moved = replyOf(.power, &.{ .{ 14, 0x12 }, .{ 15, 0x34 }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } });
     far.reply(.power, &moved);
     var frame = try awaitFrame(&link);
     while (!std.mem.eql(u8, frame.bytes, &moved)) {
