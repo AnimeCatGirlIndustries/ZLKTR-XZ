@@ -118,7 +118,10 @@ has changed since the line was last said.
 ## What a turn costs on the unit
 
 Read by `measure BLOCKS` (`src/measure/turn.zig`): both decks' threads on the card at two
-periods of 128 frames, the deck program stopped, a 1 kHz tone, 20,000 turns a reading.
+periods of 128 frames, the deck program stopped, a 1 kHz tone, 20,000 turns a reading. With
+no controls thread, the program writes each jog its display's first frame itself before it
+asks for PLAY: a jog takes its platter's inputs only while it is written frames
+([controls.md](controls.md), "The jog's reply").
 The turn measured took commands and made its block; it did not yet read the jog's node or
 the surface, run the platter's state machine, or push a trace.
 

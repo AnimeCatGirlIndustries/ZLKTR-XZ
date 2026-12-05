@@ -246,6 +246,7 @@ the container's code, the deck's reader) until the owner has read them.
 | `ended` is counted every block while a hand turns a held platter forwards at the track's end; clips are counted twice on a block made again | open (`engine/deck.zig`, `threads/deck.zig`) | Deck thread architecture and performance |
 | Counts `held`, `missing`, `jog_lost`, `trace_dropped` are never said in the log; the report's `tempo_locked`, `slider_caught`, `platter`, `touch` have no reader: nothing shows the lock | open | Deck thread architecture and performance |
 | The turn's cost on the unit was read before the turn read its jog, ran the platter and pushed a trace | measure again | Deck thread architecture and performance |
+| The measuring program wrote no jog its display, so on the jog's firmware (and the emulator's model of it) no press of PLAY reached a deck and a reading never began | fixed: `src/measure/turn.zig` writes each jog its display's first frame before asking for PLAY; not yet run on the unit | Deck thread architecture and performance |
 
 ## Code only tests reach
 
