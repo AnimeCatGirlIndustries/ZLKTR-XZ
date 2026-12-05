@@ -1,6 +1,8 @@
 //! The links with something at their far ends: a microcontroller's reply arrives as a
-//! record, a changed one is told and a repeated one is not, a reply that fails its check is
-//! not told, and what the program wrote a link is what the link was sent.
+//! record, a changed one is told and a repeated one is not, and what the program wrote a link
+//! is what the link was sent. A reply that fails its check cannot be made at a far end: the
+//! emulated microcontrollers stamp their own (the emulator's docs/interface.md), so that is
+//! the driver's to test.
 //!
 //! These run on a machine where links have been opened before (by tests/machine/links/ and
 //! by the deck program the supervisor's cases start): the left jog's case binds its device
@@ -84,8 +86,14 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
     var link = Link.init(.mixer, .read_write);
     try testing.expect(link.open());
     defer link.close();
-    // opening writes nothing; the program's owner of the machine writes the idle frame
-    try testing.expectEqual(Link.Wrote.wrote, link.writeIdle());
+    // opening writes nothing; the program's owner of the machine writes the idle frame. On
+    // the emulator's locked model it can be refused as busy: tests/machine/links/ left its
+    // own idle frame, counter 0 as this one, waiting for a mixer that never answered it, and
+    // that frame goes first
+    switch (link.writeIdle()) {
+        .wrote, .busy => {},
+        .failed => return error.TestUnexpectedResult,
+    }
     drain(&link);
 
     const first = replyOf(.mixer, &.{.{ 3, 1 }});
@@ -135,7 +143,7 @@ test "the power controller: a slider moved at its far end is a change of that de
     try testing.expect(!changes[0].level);
 }
 
-test "the left jog's first open, read as its deck reads it and written as its display is: each reply sent is a frame, in order; one that fails its check is not told; the display's frame is what it was sent" {
+test "the left jog's first open, read as its deck reads it and written as its display is: the reply standing at the open is told first, then each one sent, in order; the display's frame is what it was sent" {
     try far.rebound(.jog_l);
     // the deck's open, for reading, and the display's, write-only, as the program has them
     var link = Link.init(.jog_l, .read);
@@ -147,32 +155,44 @@ test "the left jog's first open, read as its deck reads it and written as its di
     // nothing is written at either open: a jog's frames are its display's
     try testing.expectEqual(@as(u32, 0), link.written + display.written);
     // the display's first frame with nothing loaded, as its thread writes it, and taken:
-    // the driver was rebound, so nothing waits before it
+    // the driver was rebound, so nothing waits before it. A jog uses its far end's inputs
+    // only with a frame that passes its check, and the driver sends zeros until the first
+    // write and the frame last written from then on (xz-linux jog.md, "The transfer")
     var shown: [links.of(.jog_l).write]u8 = undefined;
     deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, display.counter, &shown);
     try testing.expectEqual(deck.links.Link.Wrote.wrote, display.write(&shown));
     try testing.expectEqual(@as(u32, 1), display.written);
 
+    // each reply the jog would build from that frame: its byte 0 the frame's bits 7, 6, 2
+    // and 0, all clear in it (no standby, no saver), and byte 1 its test, none
+    try testing.expectEqual(@as(u8, 0), shown[0] & (0x80 | 0x40 | 0x04 | 0x01));
+    const standing = replyOf(.jog_l, &.{.{ 11, 33 }});
     const a = replyOf(.jog_l, &.{ .{ 10, 0x01 }, .{ 11, 0x21 } });
     const b = replyOf(.jog_l, &.{.{ 11, 150 }});
-    var bad = replyOf(.jog_l, &.{.{ 11, 99 }});
-    bad[0] ^= 1;
     const c = replyOf(.jog_l, &.{.{ 11, 77 }});
+    // first a reply that stands, read once it is: the reply the jog held at the open, from
+    // whatever stood before, is told before it (one always is, after an open)
+    far.reply(.jog_l, &standing);
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    var seq = while (true) {
+        const frame = try awaitFrame(&link);
+        if (std.mem.eql(u8, frame.bytes, &standing)) break frame.seq;
+        if (os.sys.monotonicNs() > until) return error.TestUnexpectedResult;
+    };
+    const frames = link.reader.frames;
     far.reply(.jog_l, &a);
     far.reply(.jog_l, &b);
-    far.reply(.jog_l, &bad);
     far.reply(.jog_l, &c);
 
-    // each read as the deck reads it, through the jog's own table
-    var seq: ?u32 = null;
+    // each read as the deck reads it, through the jog's own table, one after the other
     for ([_]*const [links.of(.jog_l).read]u8{ &a, &b, &c }, [_]u16{ 289, 150, 77 }) |want, period| {
         const frame = try awaitFrame(&link);
         try testing.expectEqualSlices(u8, want, frame.bytes);
-        if (seq) |last| try testing.expectEqual(last + 1, frame.seq);
+        try testing.expectEqual(seq + 1, frame.seq);
         seq = frame.seq;
         try testing.expectEqual(@as(?u16, period), deck.jog.reply.read(frame.bytes[0..deck.jog.reply.len]).period);
     }
-    try testing.expectEqual(@as(u32, 3), link.reader.frames);
+    try testing.expectEqual(frames + 3, link.reader.frames);
     try testing.expectEqual(@as(u32, 0), link.reader.lost);
     // with a device that asks, the frame written went out: it is answering
     try testing.expectEqual(record.State.answering, link.reader.state.?);

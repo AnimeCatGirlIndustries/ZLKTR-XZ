@@ -5,6 +5,12 @@
 //! counts give; a let-go spins and comes to rest; PLAY in the reply moves the transport; the
 //! controls thread writes the jog's display to the same node while the deck reads it.
 //!
+//! A jog takes its far end's inputs only with a frame that passes its check, and its link
+//! sends zeros until a frame is written (xz-linux jog.md, "The transfer"): in the program the
+//! controls thread writes the jog's display, so each case writes its first frame, as that
+//! thread does, before the deck reads. A reply then comes two transfers after the frame it
+//! answers, which no case here waits on: each waits for what the deck says.
+//!
 //! The emulator's machine stands still for tens of milliseconds, and a reply reaches the far
 //! end when the runner has read the console: no case waits for a time, each waits for what
 //! the deck says of itself.
@@ -44,6 +50,8 @@ const Running = struct {
     report: engine.Report = undefined,
     counts: engine.report.Counts = .{},
     going: bool = false,
+    /// The jog's display, written once as the controls thread first writes it.
+    display: deck.links.Link = deck.links.Link.init(.jog_l, .write),
 
     /// The deck's thread started, its jog's far end first given its platter at rest and
     /// untouched at `count`, the count the case's platter starts at: what an earlier binary or
@@ -52,6 +60,7 @@ const Running = struct {
         self.cache.init(&memory);
         self.thread.init(.left, &self.shared, &self.cache);
         self.shared.surface.publish(&surface);
+        try self.show();
         (jog_far.Platter{ .count = count }).send(.jog_l);
         far.sleepMs(30);
         try self.thread.start();
@@ -66,6 +75,15 @@ const Running = struct {
         }
         try testing.expect(self.shared.commands.push(&.{ .load = .{ .of = self.cache.loaded(0), .frames = track_frames } }));
         try self.until(loaded, "its track loaded");
+    }
+
+    /// The jog's display opened, if it is not, and written its first frame with nothing
+    /// loaded, as the controls thread does at the start and when the node comes back.
+    fn show(self: *Running) !void {
+        try testing.expect(self.display.open());
+        var shown: [board.links.of(.jog_l).write]u8 = undefined;
+        deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, self.display.counter, &shown);
+        try testing.expectEqual(deck.links.Link.Wrote.wrote, self.display.write(&shown));
     }
 
     fn look(self: *Running) void {
@@ -113,6 +131,7 @@ const Running = struct {
     fn stop(self: *Running) void {
         if (self.going) self.thread.stop();
         self.going = false;
+        self.display.close();
     }
 };
 
@@ -392,6 +411,10 @@ test "a hold whose jog's link drops and comes back with the hand still on the pl
     try far.unbind(.jog_l);
     try running.until(untouched, "the jog's link gone, the touch taken as off");
     try far.bind(.jog_l);
+    // the display's node gone with it: opened again and written, as the controls thread does
+    // (the driver sends zeros again until a frame is written)
+    running.display.close();
+    try running.show();
     // the deck opens the node again, tried every second
     const limit = os.sys.monotonicNs() + patience_ns;
     while (running.counts.jog_opens == opens) {
