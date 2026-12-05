@@ -96,7 +96,7 @@ test "the outputs call: nothing asked since the driver bound, then up, then down
     try testing.expectEqual(@as(?Link.Outputs, null), link.outputsAsked());
 }
 
-test "the panel's first open: the state, nothing written; its idle frame, asked, taken; and no reply" {
+test "the panel's first open: the state, nothing written; its idle frame, asked, taken; any reply the echo of what it was sent" {
     try far.rebound(.panel);
     var link = Link.init(.panel, .read_write);
     try testing.expect(link.open());
@@ -106,9 +106,26 @@ test "the panel's first open: the state, nothing written; its idle frame, asked,
     try testing.expectEqual(@as(u32, 1), link.written);
     try testing.expectEqual(@as(u32, 0), link.refused);
     try expectAnswering(&link);
-    // its model has no far end here and answers zeros, which fail the driver's check
-    try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
-    try testing.expectEqual(@as(u32, 0), link.reader.frames);
+    // The panel as its firmware is answers every exchange with the echo of the last frame it
+    // accepted: zeros in its blocks until the first, then ours (the kernel's panel.md). The
+    // emulator's locked model has no far end here and answers zeros, which fail the
+    // driver's check: no reply at all. Either way, no reply is anything but that echo
+    var sent: [board.links.max_write]u8 = undefined;
+    const frame = deck.links.idle_frames.of(.panel, 0, &sent).?;
+    const until = os.sys.monotonicNs() + quiet_ms * std.time.ns_per_ms;
+    while (os.sys.monotonicNs() < until) {
+        switch (link.next()) {
+            .record => |r| switch (r) {
+                .frame => |got| {
+                    const zeros: [12]u8 = @splat(0);
+                    try testing.expect(std.mem.eql(u8, got.bytes[0..12], &zeros) or std.mem.eql(u8, got.bytes[0..12], frame[0..12]));
+                },
+                .state => {},
+            },
+            .nothing => sleepMs(1),
+            .gone => return error.TestUnexpectedResult,
+        }
+    }
 }
 
 test "a node has one reader: a second open is refused until the first is closed" {
@@ -158,7 +175,7 @@ test "a jog's node is read by one opener and written by another at once: a write
     also.close();
 }
 
-test "the mixer's first open, its device never asking: the frame waits, the device is then not answering, and a second frame is refused" {
+test "the mixer's first open: the state, nothing written; its frame, asked, taken; then the mixer answers it, or, with the emulator's locked model, which never asks, is not answering at its ready line's time and refuses a second frame" {
     try far.rebound(.mixer);
     var link = Link.init(.mixer, .read_write);
     try testing.expect(link.open());
@@ -168,21 +185,32 @@ test "the mixer's first open, its device never asking: the frame waits, the devi
     try testing.expectEqual(Link.Wrote.wrote, link.writeIdle());
     try testing.expectEqual(@as(u32, 1), link.written);
     try expectAnswering(&link);
-    try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
-    // the driver gives a ready line 500 ms from the frame's writing
+    // The mixer as its firmware is takes its ready line low within milliseconds of its reset
+    // and answers every frame (the kernel's mixer.md): its reply comes. The emulator's locked
+    // model never raises the line: the frame waits, and the driver says it is not answering
+    // 500 ms after the frame was written
     const waited = os.sys.monotonicNs();
-    try testing.expectEqual(State{ .not_answering = .ready_timeout }, (await(&link, 800)).record.state.now);
-    try testing.expect(os.sys.monotonicNs() - waited > 300 * std.time.ns_per_ms);
-    try testing.expectEqual(State{ .not_answering = .ready_timeout }, link.reader.state.?);
-
-    // opened again: told the state as it stands, and the frame of this open is refused,
-    // the first still waiting
-    link.close();
-    try testing.expect(link.open());
-    try testing.expectEqual(Link.Wrote.busy, link.writeIdle());
-    try testing.expectEqual(@as(u32, 1), link.written);
-    try testing.expectEqual(@as(u32, 1), link.refused);
-    try testing.expectEqual(State{ .not_answering = .ready_timeout }, (await(&link, 500)).record.state.now);
+    switch (await(&link, 800)) {
+        .record => |r| switch (r) {
+            .frame => |got| {
+                try testing.expectEqual(@as(usize, board.links.of(.mixer).read), got.bytes.len);
+                try testing.expectEqual(State.answering, link.reader.state.?);
+            },
+            .state => |said| {
+                try testing.expectEqual(State{ .not_answering = .ready_timeout }, said.now);
+                try testing.expect(os.sys.monotonicNs() - waited > 300 * std.time.ns_per_ms);
+                // opened again: told the state as it stands, and the frame of this open is
+                // refused, the first still waiting
+                link.close();
+                try testing.expect(link.open());
+                try testing.expectEqual(Link.Wrote.busy, link.writeIdle());
+                try testing.expectEqual(@as(u32, 1), link.written);
+                try testing.expectEqual(@as(u32, 1), link.refused);
+                try testing.expectEqual(State{ .not_answering = .ready_timeout }, (await(&link, 500)).record.state.now);
+            },
+        },
+        .nothing, .gone => return error.TestUnexpectedResult,
+    }
 }
 
 /// The right jog display's first frame with nothing loaded, carrying frame counter `counter`.
