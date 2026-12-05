@@ -143,15 +143,15 @@ deck's block, on and off every quarter second for some 5 s, then on
 
 ### Read (20 bytes)
 
-Nothing is read. The control map has no row of this link, and no control is charted on it:
-every reply seen at rest is the same.
+Nothing is read. By the panel's firmware its reply is the echo of the three blocks it is sent,
+and no control reaches this link (xz-linux, `xz/docs/mculink/spec/panel.md`). The control map
+has no row of it.
 
 ### Written (20 bytes), at each open
 
 | Bytes | Written | Standing |
 |---:|---|---|
-| 0–11 | `a5` twelve times | copied: the stock program writes this one frame from its first to its last |
-| 12–15 | `00` | copied |
+| 0–15 | `a5` twelve times, then `00` four times: three constant blocks, the two decks' and a common one, by the panel's firmware (panel.md) | copied: the stock program writes this one frame from its first to its last; what each block's bytes mean is not stated |
 | 16–17 | the check | |
 | 18–19 | `00` | |
 
@@ -163,7 +163,7 @@ every reply seen at rest is the same.
 |---:|---|---|---|
 | 0, `0x80` | known, bound to nothing | standby prepared: the mixer has begun what a standby request asks | read |
 | 0, `0x10` | known, bound to nothing | the mixer's test mode entered, its pattern in byte 1 bits 0–2 | read |
-| 0, `0x08` | known, bound to nothing | goes from 0 to 1 after the mixer's first reply; each change of it toggles the host's permission to stand by by itself | read |
+| 0, `0x08` | known, bound to nothing | the mixer idle, which permits the host to stand by by itself; 0 to 1 after its first reply | read |
 | 16, `0x01` | `browse_open` | the key printed BROWSE, 1 while down | candidate |
 | 16, `0x08` | `menu` | MENU, 1 while down | candidate |
 | 17, `0x10` | `load` left | LOAD 1, 1 while down | validated |
@@ -171,8 +171,9 @@ every reply seen at rest is the same.
 | 17, `0x80` | known, bound to nothing | DECK QUANTIZE, 1 while down | validated |
 | 19, `0x01` | `browse_push` | the rotary selector pushed, 1 while down; bit 7 of the byte also moves for a moment at a push | candidate |
 | 20–21 | `browse` | the rotary selector's counter, around `0x8000`, one a detent, rising clockwise | candidate |
-| 24 | known, bound to nothing | CH1 fader off its bottom stop: 0 at the bottom, 1 above | validated |
-| 25 | known, bound to nothing | CH2 fader off its bottom stop | candidate |
+| 24 | known, bound to nothing | channel 1's on-air flag, 1 when the mixer's own rule says the channel is on air: its fader past the curve's threshold, its EQ knobs, the crossfader and more (mixer.md). The play meter binds it as `on_air` ([controls.md](controls.md)) | validated, with a fader moved alone |
+| 25 | known, bound to nothing | channel 2's | candidate |
+| 26, 27 | | channels 3's and 4's | read |
 | 52–53 | the check | | |
 
 ### Written (96 bytes), at each open
@@ -297,7 +298,7 @@ alone; the rest have none. They are reached by five routes.
 | Route | Lights | What is known |
 |---|---|---|
 | The SoC's GPIO lines | twelve key lights | Under this program's kernel each is an LED device, `/sys/class/leds/xz:<name>/brightness` (0 off; `gpio-leds` in xz-linux's tree, active high, off at boot): `quantize`, `usb2`, `usb1`, `midi`, `rekordbox`, `browse`, `taglist`, `info`, `menu`, `enc-illumi` (the rotary selector's light), `load1`, `load2`. The stock program writes them through its own driver, `/dev/gpiodrv`, one byte at the file offset of the global line. DECK QUANTIZE is line 158, validated (1 lit). The others are source only, their visible polarity not seen: USB2 159, USB1 160, MIDI 161, rekordbox 162, BROWSE 163, TAG LIST 164, INFO 165, MENU 112, the rotary selector's light 114, LOAD 1 115, LOAD 2 116. The stock program writes all twelve every cycle, about every 20 ms, beside its power and panel frames. At rest it holds 114, 115 and 116 at 1 and the rest at 0; MENU is 1 in the utility menu |
-| A jog's frame | PLAY, CUE and the jog's ring light of that deck; its buttons', its display's and its ring's brightness | byte 6, bits 0 to 3, four output states (read): bit 0 PLAY and bit 1 CUE (candidate, below), bit 2 the jog's light (a weak candidate: it blinks while a track loads, when the owner sees the jog light flash), bit 3 always 1 once started. Byte 4 low nibble the buttons' brightness less one, byte 5 high nibble the display's brightness less one, byte 5 low nibble the ring's brightness, byte 7 bit 7 the backlight's gate (read) |
+| A jog's frame | PLAY, CUE, LOOP IN, LOOP OUT and the ring light of that deck; its buttons', its display's and its ring's brightness | header byte 6 bits 0 to 3 the PLAY, CUE, LOOP IN and LOOP OUT lights; byte 7 bit 0 the ring light (lit only with byte 5's low nibble not 0); byte 4 low nibble the buttons' brightness less one; byte 5 the display's brightness less one and the ring's; byte 7 bit 7 the backlight's gate (read: xz-linux, `xz/docs/mculink/spec/jog.md`) |
 | The power controller's frame | the deck and pad lights: the pads' colours and modes (HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP), loop in, loop out, reloop, 4 BEAT, SLIP, REVERSE, VINYL, SYNC, MASTER, MASTER TEMPO, TEMPO RESET, and the wake light | bytes 0–51 are deck 1's lights and 52–103 deck 2's (read): in each, 48 levels, one a light (the pads and the grid of lights), then byte 49 eight on/off lights, byte 51 bit 0 one more; 104 bit 0 the standby light; 105 a level for the lights. Which light each level and flag is, is not charted. The driver composes this frame from fields; the lights are asked of it, never written to the node (the kernel's spec, power-controller.md). The controller lights everything itself for its first 7 s |
 | The mixer's frame | none charted | byte 7 bits 4–5 are the buttons' brightness less one (read), agreeing with the jogs' byte 4. The mixer section's lights (each channel's CUE, SOUND COLOR FX, BEAT FX, MIC, talkover, feedback, MASTER CUE, MASTER CLIP, every meter segment) move with no byte the SoC writes: their own microcontrollers drive them, or the link between the mixer's and the panel's, which the SoC does not see. Not known |
 | The panel's frame | none | constant in every capture, while lights blink |
@@ -314,7 +315,7 @@ What the stock program does with PLAY and CUE, read from a jog's byte 6 against 
 transport byte (`20261118-jog-display-capture/jog-cue-buttons-04`, `20261117-jog-display-capture/jog-left-heat-01`).
 Candidate: each state seen once or twice, with no look at the lights themselves.
 
-| The deck | PLAY (bit 0) | CUE (bit 1) | The jog's light (bit 2) |
+| The deck | PLAY (bit 0) | CUE (bit 1) | LOOP IN (bit 2) |
 |---|---|---|---|
 | no track | off | off | on |
 | a track loading | on | off | blinking, about 0.3 s |
@@ -323,7 +324,7 @@ Candidate: each state seen once or twice, with no look at the lights themselves.
 | stopped elsewhere | blinking, 1 Hz | blinking, 2 Hz | on |
 | a cue just set or returned to | as its state | as its state | blinking, about 0.3 s, for about 1.5 s |
 
-The stock program toggles the bits itself, on its own clock: the blink is not the jog's. The
+LOOP OUT (bit 3) is on in every state seen. The stock program toggles the bits itself, on its own clock: the blink is not the jog's. The
 two decks' blinks are not in phase. Other blinks seen: USB1 at 0.25 s through a start; the
 rotary selector's light at about 0.12 s for 2 s after a setting is saved; LOAD 1 at about
 0.3 s while its track loads.
@@ -432,7 +433,8 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
 
 ## Open
 
-- The panel's reply is not charted: whether any control or state reaches it is not known.
+- The jog's standby (header byte 0 bit 7) is one way, until the jog's reset: it is a named
+  setting nothing in the program sets.
 - `Link.Use.read` and `Link.outputsAsked` are reached only by tests: the deck's thread opens
   its jog's node itself, and nothing in the program asks the outputs' state.
 - `Reader.next` loops without a count on malformed records.

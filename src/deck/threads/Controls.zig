@@ -599,7 +599,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
             record.body = .{ .status = jog_of.view };
             record.held = jog_of.view.track == .loaded;
         },
-        .zeros_2d, .zeros_30, .length, .strip_clear, .artwork_clear, .strip, .artwork => {},
+        .cue_points, .memory_hot_cues, .hot_cues, .strip_clear, .artwork_clear, .strip, .artwork => {},
     }
     const mode = self.state.jog_display;
     var frame: [jog_display.frame_len]u8 = undefined;

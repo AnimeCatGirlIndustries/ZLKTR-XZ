@@ -3,11 +3,12 @@
 //! the next (docs/components/deck/spec/links.md, "The driver"). Until a frame is written the driver
 //! sends zeros, which carry no check a microcontroller accepts.
 //!
-//! The panel's frame is bus traffic, recorded on the unit under the stock software: the
-//! frame the stock program writes the panel from its first to its last, the same in three
-//! traced starts (xzii's docs/components/bench/reference/stock-start-links.json; spec/links.md,
-//! "What a stock cold start sends"), in the driver's byte order, whole, with its check. Its
-//! meaning is not known: every byte is copied, labelled so.
+//! The panel's frame is the one the stock program writes the panel from its first frame to
+//! its last, the same in three traced starts (spec/links.md, "What a stock cold start sends"),
+//! in the driver's byte order, whole, with its check. By the panel's firmware it is three
+//! constant blocks, the two decks' and a common one, which the panel echoes in its reply; no
+//! control reaches that link (xz-linux's mculink spec, panel.md). What each block's bytes mean
+//! is not stated: they are copied, labelled so.
 //!
 //! The mixer's frame is made by field (`mixer_frame`), from the fields' defaults: the frame
 //! the stock program settles on, its settings as the unit had them.

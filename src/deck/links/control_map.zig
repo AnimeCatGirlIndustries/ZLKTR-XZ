@@ -84,9 +84,9 @@ pub const map = [_]Row{
     // the stock host's own field, read from its code (xz-linux's mculink spec, the mixer's), not
     // yet seen on the unit. Bound when the program asks standby (spec/links.md, "The mixer")
     .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x80 }, .reads = .charted },
-    // The mixer's test mode entered, its pattern in byte 1 bits 0 to 2; and a bit that goes from
-    // 0 to 1 after the mixer's first reply, each change of it toggling the host's permission to
-    // stand by by itself: the stock host's fields, read from its code, not seen on the unit
+    // The mixer's test mode entered, its pattern in byte 1 bits 0 to 2; and the mixer idle, the
+    // host then allowed to stand by by itself (0 to 1 after its first reply): the mixer's and
+    // the stock host's fields, read from their code (mixer.md), not seen on the unit
     .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x10 }, .reads = .charted },
     .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x08 }, .reads = .charted },
     // DECK QUANTIZE button, 1 while pressed: validated
@@ -95,9 +95,11 @@ pub const map = [_]Row{
     // five clockwise clicks increase the counter by five, anticlockwise returns it.
     // spec/links.md, "The mixer", gives its standing.
     .{ .link = .mixer, .offset = 20, .field = .word, .reads = .{ .control = .browse } },
-    // CH1 volume fader off its bottom stop, 0 at the bottom and 1 above it: validated
+    // Channel 1's, channel 2's on-air flag: 1 when the mixer's own rule says the channel is on
+    // air (its fader past the curve's threshold, its EQ knobs, the crossfader and more:
+    // xz-linux's mculink spec, mixer.md). Seen on the unit with a fader moved alone: 24
+    // validated, 25 a candidate. Bound as `on_air` by the play meter (controls.md)
     .{ .link = .mixer, .offset = 24, .field = .byte, .reads = .charted },
-    // CH2 volume fader off its bottom stop: candidate
     .{ .link = .mixer, .offset = 25, .field = .byte, .reads = .charted },
     // LOAD 1, LOAD 2: validated. Charted under our own program at a sitting at the unit,
     // 2026-11-23 (the charting probe, src/probes/links-chart/): each key pressed three
