@@ -1298,9 +1298,24 @@ const Stick = struct {
         return null;
     }
 
-    /// One of the stick's nodes taken away: the one named by its suffix.
+    /// One of the stick's nodes taken away: the one named by its suffix. The machine lets
+    /// go of a node a moment after the node above it has gone, not with it: asked at once it
+    /// has answered that the node is in use (seen on a loaded host). So it is asked until it
+    /// goes, to the limit the pull gives the machine to let go of the stick, and the run says
+    /// when it had to wait.
     fn del(stick: *const Stick, arena: std.mem.Allocator, io: Io, monitor: []const u8, suffix: []const u8) !?[]const u8 {
-        return Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-del\",\"arguments\":{{\"node-name\":\"stick{d}{s}\"}}}}", .{ stick.port, suffix }));
+        const command = try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-del\",\"arguments\":{{\"node-name\":\"stick{d}{s}\"}}}}", .{ stick.port, suffix });
+        const asked = Io.Timestamp.now(io, .awake);
+        while (try Qmp.tell(arena, io, monitor, command)) |why| {
+            if (std.mem.indexOf(u8, why, "is in use") == null) return why;
+            const waited_ms = @divTrunc(asked.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
+            if (waited_ms > let_go_ms) return try std.fmt.allocPrint(arena, "the machine still held the stick's node stick{d}{s} after {d} ms: {s}", .{ stick.port, suffix, let_go_ms, why });
+            try io.sleep(.fromMilliseconds(look_ms), .awake);
+        } else {
+            const waited_ms = @divTrunc(asked.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
+            if (waited_ms >= look_ms) std.debug.print("test-deck: the stick in port {d}: the machine still held its node stick{d}{s} at its pull; it let go within {d} ms\n", .{ stick.port, stick.port, suffix, waited_ms });
+        }
+        return null;
     }
 
     /// Why the stick is not clean at the run's end, or null when it is: pulled, and its
