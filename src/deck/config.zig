@@ -352,11 +352,14 @@ pub const control = struct {
     /// change at most every 2 ms.
     pub const records_a_wake = 16;
 
-    /// The analogue outputs are not brought up sooner than this after the kernel's start,
-    /// in milliseconds. Brought up at 0.7 s, 1.3 s and 2.7 s they give a transient that is
-    /// heard, at 4.9 s a mild click; at about 10 s they are clean. The cause is not known,
-    /// so the time is a stand-in for it.
-    pub const outputs_after_ms = 10_000;
+    /// How long the analogue outputs stay down after the decks are first ready (each
+    /// stream running and silent), counted from the program's own start, never from the
+    /// kernel's: brought up tens of milliseconds after the streams start and the links'
+    /// frames are written, they give a pop that is heard; 5 s after, they are clean (the
+    /// unit, a restart of the program with the kernel long up, 2026-12-05,
+    /// `../xz-vault/sittings/20261205-rollout-click/`). Shorter is not yet tried: the
+    /// least clean time is to be stepped down at the unit.
+    pub const outputs_settle_ms = 5_000;
 
     /// A choice: how long the controls thread waits at a stop for the decks to say they
     /// are done before it takes the outputs down without them, in milliseconds.

@@ -626,11 +626,25 @@ fn ask(self: *Controls, request: loader.Request) void {
     }
 }
 
-/// The outputs asked of the power controller's link; owed when its node is not open or
-/// the driver refuses.
+/// The outputs asked of the power controller's link, and said, with how long the call took;
+/// owed when its node is not open or the driver refuses, and said once until it is done.
 fn outputs(self: *Controls, up_or_down: step.Outputs) void {
     const power = &self.links[@backingInt(board.links.Id.power)];
-    self.outputs_owed = if (power.isOpen() and power.outputs(up_or_down == .up)) null else up_or_down;
+    const began = os.sys.monotonicNs();
+    if (power.isOpen() and power.outputs(up_or_down == .up)) {
+        const took_ms = (os.sys.monotonicNs() - began) / std.time.ns_per_ms;
+        switch (up_or_down) {
+            .up => log.info("the outputs are up ({d} ms)", .{took_ms}),
+            .down => log.info("the outputs are down ({d} ms)", .{took_ms}),
+        }
+        self.outputs_owed = null;
+        return;
+    }
+    if (self.outputs_owed != up_or_down) log.warn("the outputs could not be brought {s}: asked again at each tick", .{switch (up_or_down) {
+        .up => "up",
+        .down => "down",
+    }});
+    self.outputs_owed = up_or_down;
 }
 
 fn publish(self: *Controls) void {

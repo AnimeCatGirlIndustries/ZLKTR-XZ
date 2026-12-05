@@ -31,6 +31,9 @@ const net = @import("../net/root.zig");
 pub const State = struct {
     /// What was last asked of the analogue outputs.
     outputs: Outputs = .down,
+    /// The first tick, in milliseconds of the monotonic clock, since which the decks have
+    /// been ready without a break, while the outputs are down: the settle's start.
+    ready_ms: ?u64 = null,
     /// The number given to the load last asked of the disk thread, by any deck: the next
     /// is one more.
     request: u32 = 0,
@@ -239,11 +242,21 @@ pub fn step(state: *State, input: Input) Effects {
             }
         },
         .decks => |decks| {
-            // The outputs come up at the first tick the decks are ready and the kernel has
-            // been up long enough that they come up clean (config.control.outputs_after_ms).
-            if (state.outputs == .down and decks.ready and decks.since_start_ms >= config.control.outputs_after_ms) {
-                state.outputs = .up;
-                effects.add(.{ .outputs = .up });
+            // The outputs come up once the decks have been ready, without a break, for
+            // `config.control.outputs_settle_ms`, counted from the first tick they were:
+            // the program's own start, never the kernel's clock. A deck no longer ready
+            // before then starts the count again.
+            if (state.outputs == .down) {
+                if (!decks.ready) {
+                    state.ready_ms = null;
+                } else {
+                    const since = state.ready_ms orelse decks.since_start_ms;
+                    state.ready_ms = since;
+                    if (decks.since_start_ms -| since >= config.control.outputs_settle_ms) {
+                        state.outputs = .up;
+                        effects.add(.{ .outputs = .up });
+                    }
+                }
             }
             // What each knob sets, again: a cool-down of SHIFT or JOG MODE ended. It moves
             // no level the deck is given.
@@ -623,27 +636,42 @@ test "NETWORK asks for pairing, CANCEL ends it, and an overlay takes touches bef
     for (taken.slice()) |effect| try testing.expect(effect != .net);
 }
 
-test "the outputs are brought up once: at the first tick the decks are running and silent and the kernel has been up long enough, never sooner" {
-    const after = config.control.outputs_after_ms;
+test "the outputs are brought up once, the settle after the decks are first ready, however long the kernel has been up" {
+    const settle = config.control.outputs_settle_ms;
+    // a restart of the program with the kernel up three minutes: nothing at the first tick
+    // the decks are ready, as the pop at the unit needed
+    const t0: u64 = 181_000;
     var state: State = .{};
-    // the time passed and a deck not yet running silent; the decks ready too soon
-    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = 60_000 } }));
-    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 1_300 } }));
-    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = after - 1 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = t0 - 10 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = t0 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = t0 + settle - 1 } }));
     try testing.expectEqual(Outputs.down, state.outputs);
-    const up = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = after } });
+    const up = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = t0 + settle } });
     try testing.expectEqual(@as(usize, 1), up.slice().len);
     try testing.expectEqual(Effect{ .outputs = .up }, up.slice()[0]);
     // and not again, tick after tick, nor taken down by a deck no longer silent
-    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = after + 10 } }));
-    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = after + 20 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = t0 + settle + 10 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = t0 + settle + 20 } }));
     try testing.expectEqual(Outputs.up, state.outputs);
+}
+
+test "a deck no longer ready before the settle has passed starts the count again" {
+    const settle = config.control.outputs_settle_ms;
+    var state: State = .{};
+    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 1_000 } }));
+    // a deck's device lost and found again before the settle
+    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = 2_000 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 3_000 } }));
+    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 1_000 + settle } }));
+    try testing.expectEqual(Outputs.down, state.outputs);
+    try testing.expectEqual(@as(usize, 1), step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 3_000 + settle } }).slice().len);
 }
 
 test "at a stop the outputs are taken down if they were up, once" {
     var state: State = .{};
     try expectNothing(step(&state, .stopped));
     _ = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 20_000 } });
+    _ = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 20_000 + config.control.outputs_settle_ms } });
     const down = step(&state, .stopped);
     try testing.expectEqual(@as(usize, 1), down.slice().len);
     try testing.expectEqual(Effect{ .outputs = .down }, down.slice()[0]);

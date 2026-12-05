@@ -132,13 +132,15 @@ test "the controls thread: a slider moved at the power controller's far end is t
     running.reports[@backingInt(board.Deck.right)].publish(&playing);
     far.sleepMs(100);
     try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
-    // both running and silent: the outputs come up at the thread's first look once the
-    // kernel has been up `outputs_after_ms`, and not before
+    // both running and silent: the outputs come up the settle after, counted from then,
+    // however long the kernel has been up, and not before
+    const settle = deck.config.control.outputs_settle_ms;
     for (&running.reports) |*report| report.publish(&reportAt(.running));
-    if (os.sys.monotonicNs() / std.time.ns_per_ms + 500 < deck.config.control.outputs_after_ms)
-        try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
-    try running.awaitOutputs(.up, deck.config.control.outputs_after_ms + 1_000);
-    try testing.expect(os.sys.monotonicNs() / std.time.ns_per_ms >= deck.config.control.outputs_after_ms);
+    const ready_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
+    far.sleepMs(settle / 2);
+    try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
+    try running.awaitOutputs(.up, settle + 1_000);
+    try testing.expect(os.sys.monotonicNs() / std.time.ns_per_ms >= ready_ms + settle);
 
     // A stop: the decks say they are done, and the outputs are taken down
     for (&running.reports) |*report| report.publish(&reportAt(.done));

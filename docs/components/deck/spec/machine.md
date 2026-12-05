@@ -21,7 +21,7 @@ phase (`threads/deck_phase.zig`). Standby is not built.
 | 3 | Each deck's thread opens its sound device, asks its stream, prepares it and writes blocks of silence from its first turn: the card's streams run from here. It opens its jog's node to read | `threads/deck.zig`, `audio/Output.zig` `open` |
 | 4 | The controls thread opens the five links in the board's order (power, panel, mixer, the two jogs). Opening a link writes its idle frame at once: the panel's and the mixer's, recorded bus traffic. The power controller is written nothing. The jogs' display frames follow | `threads/Controls.zig` `run`, `links/Link.zig` `open`, `links/idle_frames.zig` |
 | 5 | The draw thread opens the display and shows its first frame. The backlight is as the kernel left it | `threads/Draw.zig` |
-| 6 | At the first controls tick (10 ms) at which both decks are running and silent and the kernel's clock is past `config.control.outputs_after_ms` (10 s), the outputs are asked up by one call on the power controller's node | `control/step.zig`, the `decks` event; `threads/Controls.zig` `outputs` |
+| 6 | Once both decks have been running and silent, without a break, for `config.control.outputs_settle_ms` (5 s), counted from the first controls tick (10 ms) at which they were, the outputs are asked up by one call on the power controller's node, and the call is said | `control/step.zig`, the `decks` event; `threads/Controls.zig` `outputs` |
 
 ### The stop, as it happens
 
@@ -36,7 +36,7 @@ phase (`threads/deck_phase.zig`). Standby is not built.
 
 | | Finding | Source |
 |---|---|---|
-| 1 | The 10 s that holds the outputs down is counted on the kernel's clock since its start, not from anything the program did. At a cold start the program begins near 1.7 s, so the outputs come up about 8 s after the streams and the mixer's frame. At a restart of the program with the kernel long up the guard is already past: the outputs come up at the first tick the decks are silent, tens of milliseconds after the streams were started and the idle frames written. A pop is heard at exactly that start on the unit, and none at a stop (`../xz-vault/sittings/20261205-rollout-click/`). Which event the transient follows is being found on the unit by the controls line | `threads/Controls.zig` `onTick` (`os.sys.monotonicNs`), `config.zig` `outputs_after_ms` |
+| 1 | Until 2026-12-05 the time that held the outputs down was counted on the kernel's clock since its start (10 s), not from anything the program did, so at a restart of the program with the kernel long up the outputs came up tens of milliseconds after the streams were started and the idle frames written, and a pop was heard there. With the outputs asked 5 s after the decks were ready, a restart was silent at the unit (`../xz-vault/sittings/20261205-rollout-click/`, `deck-b3-kmsg.log`). The settle is now counted from the decks' readiness; its least clean length is being stepped down at the unit | `control/step.zig`, `config.zig` `outputs_settle_ms` |
 | 2 | The reason for the 10 s was never known (`config.zig` says so): it was a time found by ear at cold starts, standing in for an order | `config.zig` |
 | 3 | Nothing is said when the outputs come up, when a link's first frame is written, or when a stream starts. The stop says its steps; the start says `started` twice | `threads/Controls.zig`, `lifecycle.zig` |
 | 4 | A link's first frame is a side effect of opening its node, in the order of the board's table. A node that goes and comes back mid-run is opened the same way: the mixer is written its idle frame again with the outputs up | `links/Link.zig` `open` |
@@ -100,7 +100,7 @@ before:
 | 3 | The panel's frame and the jogs' displays at rest | each has answered |
 | 4 | The streams, silence | each deck's stream has ended a period: its clock seen running |
 | 5 | The screen: the first frame, then the backlight | the frame's flip is done |
-| 6 | The settle | the time the outputs need after steps 2 and 4, counted from the later of them. Its length is what the controls line's builds find on the unit; until then, 8 s |
+| 6 | The settle | the time the outputs need after steps 2 and 4, counted from the later of them. Built today as `config.control.outputs_settle_ms` (5 s) from the decks' readiness, which follows both; heard clean at 5 s, the least being stepped down at the unit |
 | 7 | The outputs open | the driver's call has returned |
 | 8 | The lights, the decks, the mixer's settings | at once |
 
@@ -147,6 +147,6 @@ quiet; a killed program leaves the muted frame standing.
 | For the owner: what the screen shows while starting | the settle is seconds: the decks drawn at once and silent, or a word that says the outputs are not yet open |
 | For the owner: a restart of the program is a start | it takes the whole of "To running", the settle with it, however long the kernel has been up |
 | For the owner: the lights in each state | the table's row is a guess until the lights are charted ([links.md](links.md)) |
-| The settle's length and what it follows | the controls line's builds at the unit |
+| The settle's least clean length, and which of the streams' clocks and the mixer's frame it follows | stepped down at the unit with a build that reads it from a file |
 | Whether the streams close in standby | the table says silence; closing them saves power and costs the start of the card's clocks at a wake |
 | The off frame of the mixer, the panel and the jogs | not known: what the microcontrollers do with no traffic, and what the stock start sends first ([links.md](links.md), "What a stock cold start sends") |
