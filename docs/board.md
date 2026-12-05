@@ -231,7 +231,7 @@ the container's code, the deck's reader) until the owner has read them.
 | A deck program that fails five times in a minute is given up for good, with one log line; a service likewise | open (`supervisor/services.zig`). Waits on the owner | — |
 | A hung deck is never killed: the hardware watchdog resets the machine after about 70 s | open | — |
 | A stop: one unforced unmount; services not waited for; `reboot(2)` returning leaves the machine up and fed | open (`supervisor/turn.zig`) | — |
-| A stop once hung in the controls thread on the emulator | seen once, not reproduced | — |
+| A stop hung in the controls thread on the emulator, twice weeks apart: after `controls: stopping: the links let go`, nothing, until the supervisor killed the program at its 12 s (the `root` start on the emulator's `-10`; once before on 2026-11-25). Between that line and `controls: stopped` the thread only takes back its polls on the links' nodes, waiting on its ring with no limit | the wait now has a limit (`config.control.let_go_within_ms`, 200 ms) and a poll not taken back is said by its node, so a hang there becomes a line and the stop goes on (`threads/Controls.zig`, `letGo`). Which poll never answers is not known: the next run that says the line names it | remediation |
 | No machine test runs KILL at the deadline, power-off by SIGUSR2, the give-up, or a stalled beat | open | — |
 | The release plan exists as data; no userland of its own, and no test boots it. (The recovery plan has its image, its tools and its start on the emulator: "Process and build", the alpha row) | not built | — |
 | The heartbeat's age is judged by the wall clock: a clock set back hides a hung deck | open (`supervisor/turn.zig` `lastBeat`) | — |

@@ -356,6 +356,11 @@ pub const control = struct {
     /// are done before it takes the outputs down without them, in milliseconds.
     pub const stop_within_ms = 500;
 
+    /// A choice: how long the controls thread waits at its stop for the ring to give back the
+    /// polls it holds on the links' nodes and the touch screen's device, in milliseconds. Each
+    /// is given back at once when nothing holds it; a poll not given back is said and left.
+    pub const let_go_within_ms = 200;
+
     /// How long the brake and start overlay stays up after its last adjustment, a knob's
     /// turn or a touch on it, in milliseconds (Colin, 2026-11-24: "1.5 seconds should be
     /// enough, and maybe a setting"); and, a choice, how long it takes to pop out of its

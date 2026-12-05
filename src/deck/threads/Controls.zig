@@ -153,11 +153,13 @@ const wake_tag = polls;
 const tick_tag = polls + 1;
 /// The taking back of a poll, at the stop.
 const let_go_tag = polls + 2;
+/// The limit of the taking back, at the stop.
+const let_go_limit_tag = polls + 3;
 const ring_entries = 32;
 
 comptime {
-    // every poll and its taking back at once, with the wake and the tick
-    std.debug.assert(ring_entries >= 2 * polls + 2);
+    // every poll and its taking back at once, with the wake, the tick and the limit
+    std.debug.assert(ring_entries >= 2 * polls + 3);
 }
 
 /// What the thread holds of a deck's jog display.
@@ -360,13 +362,22 @@ fn letGo(io: *linux.IoUring, armed: *[polls]bool) !void {
         _ = try io.poll_remove(let_go_tag, i);
         waiting += 1;
     }
-    // each poll answers once, taken back or with a record that came meanwhile, and each
-    // taking back answers too: no more completions than that are waited through
-    var turns: u32 = 0;
-    while (waiting != 0 and turns < 2 * polls + 2) : (turns += 1) {
+    if (waiting == 0) return;
+    // each poll answers once, taken back or with a record that came meanwhile; and the
+    // waiting has a limit of its own, so that a poll whose answer never comes is said and
+    // left and the stop goes on, where an unbounded wait here has held a stop until the
+    // supervisor killed the program
+    const limit: linux.kernel_timespec = .{ .sec = 0, .nsec = config.control.let_go_within_ms * std.time.ns_per_ms };
+    _ = try io.timeout(let_go_limit_tag, &limit, 0, 0);
+    var limit_met = false;
+    while (waiting != 0 and !limit_met) {
         var cqes: [ring_entries]linux.io_uring_cqe = undefined;
         const n = try os.uring.wait(io, &cqes);
         for (cqes[0..n]) |cqe| {
+            if (cqe.user_data == let_go_limit_tag) {
+                limit_met = true;
+                continue;
+            }
             if (cqe.user_data >= polls) continue;
             const i: usize = @intCast(cqe.user_data);
             if (!armed[i]) continue;
@@ -374,7 +385,18 @@ fn letGo(io: *linux.IoUring, armed: *[polls]bool) !void {
             waiting -= 1;
         }
     }
-    if (waiting != 0) log.warn("{d} polls were not taken back: their nodes may not open again at once", .{waiting});
+    if (waiting == 0) return;
+    for (armed, 0..) |is, i| {
+        if (is) log.warn("the poll of {s} was not taken back within {d} ms: its node may not open again at once", .{ pollName(i), config.control.let_go_within_ms });
+    }
+}
+
+/// What a poll of the ring waits on, by its place: a link's node, the touch screen's device,
+/// or a jog's node for its display's frame.
+fn pollName(i: usize) []const u8 {
+    if (i < board.links.count) return board.links.table[i].node;
+    if (i == touch_tag) return "the touch screen's device";
+    return "a jog's node, for its display's frame";
 }
 
 /// A link's records, to a count a wake: each reply to the decoder, each change to the step.
