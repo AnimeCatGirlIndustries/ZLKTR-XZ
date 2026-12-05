@@ -228,11 +228,17 @@ A restart is the kernel's: the loader starts again and boots the image selected.
 power-off is the kernel's too: its link driver sends the power controller its power-down
 frame. By the controller's firmware, as the kernel's project reads it, the controller obeys
 a power-down whatever the switch says, takes the main supply and stays in its own standby
-(the standby light lit) until the switch is cycled or its wake key pressed. So a power-off
-with the switch on leaves the unit off with its switch on. The stop asked by the switch
-therefore reads the switch again at its end: still off, a power-off; on again (the switch
-flicked off and back), a restart, said `the power switch is on again: the stop ends in a
-restart`. SIGUSR2's power-off stays a power-off, the controller's standby.
+(the standby light lit) until the switch is cycled or its wake key pressed. So SIGUSR2's
+power-off with the switch on leaves the unit in that standby with its switch on.
+
+**A flick of the switch** (off, then on again while the machine runs) is the controller's,
+not the supervisor's: it powers the machine down at once and starts it again by itself, the
+mute closed 8 ms after the switch comes back, the supply off at 318 ms, back at 1.33 s, the
+SoC's reset released at 1.67 s (the kernel's project, in its firmware harness). The stop the
+switch's going off began is cut short by it: nothing more is stopped, synced or unmounted.
+What it costs is a power cut's: the writable volumes (`/var/lib/config`, `/var/lib/data`)
+replay their journals at the next start and lose what was written since their last commit,
+and a stick in a socket is pulled without its unmount.
 
 When ends cross:
 
@@ -240,7 +246,7 @@ When ends cross:
 |---|---|---|
 | restart | the switch off, or SIGUSR2 | the stop ends in a power-off: `the stop ends in a power-off, not a restart` |
 | restart or power-off | SIGTERM | nothing: a power-off is never turned into a restart |
-| power-off asked by the switch | the switch back on | the stop completes as a restart: `the power switch is on again: the stop ends in a restart` |
+| power-off asked by the switch | the switch back on | the power controller restarts the machine itself within 0.3 s ("A flick of the switch"): the stop goes no further |
 | none | the switch off and a signal in one turn | the switch's: a power-off |
 
 A signal sent before the wakes are open is dropped by the kernel, as any signal to PID 1
