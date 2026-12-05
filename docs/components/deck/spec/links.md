@@ -15,6 +15,7 @@ byte by byte, and who opens what. The jogs' display frames are
 | `src/deck/links/Reader.zig` | reading a node: `next`, and what is counted of the reads |
 | `src/deck/links/Link.zig` | a node owned: `open` by its `Use`, `next`, `write`, `close`, the outputs call |
 | `src/deck/links/idle_frames.zig` | the frame written to the panel and the mixer at each open |
+| `src/deck/links/mixer_frame.zig` | the mixer's frame made by field: `Frame`, `Standby`, `write` |
 | `src/deck/links/control_map.zig` | which bytes of the power controller's and the mixer's replies are which control (`map`), and the decoder that tells their changes |
 | `src/deck/links/jog_display.zig` | a jog's display frame ([jog-display.md](jog-display.md)) |
 | `src/deck/links/touch.zig` | the touch controller's input events as reports, a report as a pixel of the panel |
@@ -33,6 +34,7 @@ Every byte below has one of these.
 | validated | seen and confirmed on the unit in repeated, isolated runs |
 | candidate | seen in one run, or matched in one or two captures, with no held-out repeat |
 | published | from the vendor's published source only |
+| read | the stock host's own name and meaning for it, or the microcontroller's, read from their code; not seen moving on the unit. The kernel's mculink spec states it (xz-linux, `xz/docs/mculink/spec/`), and the reading is in `../xz-vault` |
 | copied | written as the stock program writes it; its meaning is not understood; a named constant or a recorded frame labelled so |
 | ours | a number this program counts or stamps |
 
@@ -95,7 +97,7 @@ numbers), `malformed`, `unknown`.
 
 | Bytes | Field | Is | Standing |
 |---:|---|---|---|
-| 0–1 | `vinyl_speed` left | VINYL SPEED ADJUST, 10 bits, high byte first, 0 at one stop, about 1,023 at the other; which stop is 0 is not recorded | candidate |
+| 0–1 | `vinyl_speed` left | VINYL SPEED ADJUST, 10 bits, high byte first, 0 at one stop, about 1,023 at the other; which stop is 0 is not recorded. One of the controller's two 16-bit values (0–1, 12–13), whose measure it does not say | candidate |
 | 2–3 | `tempo` left | TEMPO slider, 14 bits used, larger towards the top | validated |
 | 9, `0x08` | `jog_mode` left | JOG MODE (printed VINYL), 1 while down | candidate |
 | 9, `0x80` | `tempo_reset` left | TEMPO RESET, 1 while down | candidate |
@@ -105,26 +107,37 @@ numbers), `malformed`, `unknown`.
 | 21, `0x08` | `jog_mode` right | as 9 | candidate |
 | 21, `0x80` | `tempo_reset` right | as 9 | candidate |
 | 23, `0x01` | `shift` right | as 11 | candidate |
+| 24, `0x01` | known, bound to nothing | the second key, standby and wake (the light shared with REC), 1 while pressed, after 20 ms | read |
+| 25, `0x01` | known, bound to nothing | one more key, which not known | read |
 | 27 | the power switch | 1 on, 0 off; read by the driver, which keeps the machine on and turns it off (`board.links.power_switch_byte`) | validated |
+| 28–29 | | `01 00` | read |
 | 32–33 | the check | | |
 
-The right deck's keys are each the left's byte plus 12. Every other byte is unread.
+The right deck's keys are each the left's byte plus 12. Bytes 2–5 and 14–17 are analogue
+readings and 6–11 and 18–23 keys, 7 and 19 the eight pads of each deck; the rest of those is
+unread. No byte reports the mute, the supply or the controller's state.
 
 ### Written
 
-Nothing by the program. The driver's outputs call on this node (`Link.outputs`:
-`_IOW(0xd8, 1, int)`, 1 up, 0 down) makes the driver send its own recorded frame, the stock
-program's settled frame or its wound-down one, from the next poll. By the power controller's
-firmware, as the kernel's project reads it: "up" asks the release of the controller's mute,
-which it grants 2 s after the later of the request and its own 12 s from power-up; "down"
-darkens lights and closes nothing; once released the mute closes only at the controller's
-power-down. Nothing written, the controller is sent zeros, which fail its check and are
-ignored. The machine's owner makes the call ([machine.md](machine.md)).
+Nothing by the program: the power controller's frame is the driver's, and its fields, their
+states and timers are the kernel's spec (xz-linux, `xz/docs/mculink/spec/power-controller.md`):
+the two decks' light blocks (bytes 0–51, 52–103), the standby light (104 bit 0), a level for
+the lights (105), the request to release the analogue mute (109 bit 0), the power-down
+(111 = `53`). The controller opens its mute 2 s after the release is requested, and no
+earlier than 10 s after it releases the machine's resets; nothing sent closes it again. It
+ignores the lights for its first 7 s.
 
-The stock program writes this link 116 bytes a transfer from its start; once settled its
-frame is the driver's up frame byte for byte. Byte 51 of it turns between `01` and `00`
-about every quarter second for some 5 s after its start, then holds `01`: a light or the
-mute, not known (`../xz-vault/sittings/20261124-stock-cold-start/`).
+Under the locked kernel the program asks the driver by its outputs call on this node
+(`Link.outputs`: `_IOW(0xd8, 1, int)`, 1 up, 0 down), which makes the driver send the stock
+program's settled frame or the one with its lights dark. The dark-lights frame was taken for
+"outputs down"; it darkens the lights and does not close the mute. The controls thread makes
+the call ([machine.md](machine.md)). Nothing written, the controller is sent zeros, which
+fail its check and are ignored. The driver that composes the frame from its fields and takes
+the program's fields in place of that call is the kernel's next key.
+
+The stock program's frame moves at its start only in byte 51 bit 0, a light of the left
+deck's block, on and off every quarter second for some 5 s, then on
+(`../xz-vault/sittings/20261124-stock-cold-start/`).
 
 ## The panel
 
@@ -148,6 +161,9 @@ every reply seen at rest is the same.
 
 | Bytes | Field | Is | Standing |
 |---:|---|---|---|
+| 0, `0x80` | known, bound to nothing | standby prepared: the mixer has begun what a standby request asks | read |
+| 0, `0x10` | known, bound to nothing | the mixer's test mode entered, its pattern in byte 1 bits 0–2 | read |
+| 0, `0x08` | known, bound to nothing | goes from 0 to 1 after the mixer's first reply; each change of it toggles the host's permission to stand by by itself | read |
 | 16, `0x01` | `browse_open` | the key printed BROWSE, 1 while down | candidate |
 | 16, `0x08` | `menu` | MENU, 1 while down | candidate |
 | 17, `0x10` | `load` left | LOAD 1, 1 while down | validated |
@@ -161,20 +177,39 @@ every reply seen at rest is the same.
 
 ### Written (96 bytes), at each open
 
-The mixer's settings are bits of this frame. The program writes the frame the stock program
-settles on, with the unit's settings as they were when it was recorded; it sets none of them.
+Made by field (`mixer_frame.zig`), each field's default the value the program has always
+sent, so the frame is the one the stock program settles on, with the unit's settings as they
+were when it was recorded. The program sets no field but its defaults today.
 
-| Bytes | Written | Is | Standing |
-|---:|---|---|---|
-| 4 | `0x2c` | bit 0 equalizer curve (0 EQUALIZER, 1 ISOLATOR), 0; bit 1 master equalizer (0 MASTER OUT, 1 MASTER OUT and BOOTH), 0; bit 2 peak limiter (1 on), 1; bits 3 and 5 set and not known | validated (bits 0–2); copied (3, 5) |
-| 6 | `0x05` | bits 0–1 channel fader curve (0, 1, 2 = CURVE 1, 2, 3), 1; bits 2–3 crossfader curve, 1; bits 4–5 master attenuator (0, 1, 2 = 0, −6, −12 dB), 0; bits 6–7 booth monitor attenuator, 0 | validated |
-| 8–9 | the counter | how many frames this link has been written, big endian | ours |
-| 92–93 | the check | | |
-| every other byte | as recorded | | copied |
+| Bytes | Field | Written | Is | Standing |
+|---:|---|---|---|---|
+| 0, bit 7 | `standby` | `not_asked` | the request to stand by. Not a pause or a mute: the mixer then shuts its USB side, says it is prepared, and some 80 ms later holds its sound processor in reset, which nothing releases but a power cycle. Asked only on the way to a power-down (`before_power_down`) | read |
+| 0, bit 6 | | 0 | a change from 0 to 1 re-arms the mixer's link; the stock host never sets it, nor does this program | read |
+| 0, bit 5 | `startup` | 1 | the startup flag: the mixer starts its tasks once it is set and its own clock has run 7 s. It touches neither the sound processor nor the converters; clearing it later does nothing. The stock host sets it once its engine is up and never clears it | read |
+| 0, bit 4 | `test_mode` | 0 | asks for the mixer's test mode | read |
+| 1, bits 0–2, 3–4, 6, 7 | `test_pattern`, `port_state`, `pc_controller_ch1`, `pc_controller_ch2` | 0 | the test pattern; the host's port state; a computer's controller on channel 1, on channel 2 | read |
+| 4, bit 0 | `eq_curve` | `equalizer` | EQUALIZER or ISOLATOR | validated |
+| 4, bit 1 | `master_eq` | `master_out` | MASTER OUT, or MASTER OUT and BOOTH | validated |
+| 4, bit 2 | `peak_limiter` | on | | validated |
+| 4, bit 3 | `mic_to_booth` | on | the microphones to the booth output too | read |
+| 4, bit 4 | `talkover_mode` | 0 | one of two talkover modes, which is which not known | read |
+| 4, bit 5 | `headphones_stereo` | on | | read |
+| 6, bits 0–1, 2–3 | `channel_fader_curve`, `crossfader_curve` | `curve2`, `curve2` | CURVE 1, 2, 3 | validated |
+| 6, bits 4–5, 6–7 | `master_attenuator`, `booth_attenuator` | `db0`, `db0` | 0, −6, −12 dB: the master's are the mixer's own −6 and −12 dB lines, not its converters | validated |
+| 7, bits 0–1 | `talkover_level` | `minus18db` | −24, −18, −12, −6 dB | read |
+| 7, bits 4–5 | `brightness` | 2 | the buttons' brightness, as sent | read |
+| 7, bits 6–7 | `fx_quantize` | 2 | the FX quantize mode: the host's first mode is 2, its second 3 | read |
+| 8–9 | the counter | | how many frames this link has been written, big endian; the mixer reads bytes 10–91 only from a frame whose counter moved | ours |
+| 92–93 | the check | | | |
+| 2 bits 6–7, 4 bits 6–7, 5 bits 0–1, 7 bits 2–3 | | as recorded | a key's state and four utility settings whose meaning is not known | copied |
+| 10–91 | | as recorded | the link's and beats' flags, four players' records (play state, BPM × 100, the slider's tempo at 2^20 its own speed), four channels' beats: [The mixer's settings](#the-mixers-settings) | copied |
 
-At a stock cold start byte 33 is `0x10` in the first 49 frames and `00` after; the program
-writes `00`. With that, the stock start's frame and this one differ only in the counter and
-the check.
+No field of the frame mutes the mixer's converters.
+
+At a stock cold start byte 33 is `0x10` in the first 49 frames and `00` after: bytes 32–35
+are the second player's slider tempo, `0x00100000` its own speed, which the stock host sends
+for a player it holds invalid. The program writes `00` there. With that, the stock start's
+frame and this one differ only in the counter and the check.
 
 ## The jogs
 
@@ -191,9 +226,9 @@ From a bus trace of the stock software's cold start with nothing touched
 | Link | The stock start | This program |
 |---|---|---|
 | all | zeros on every link from the driver's binding until the first frame | the same |
-| `power` | 116 bytes a transfer; byte 51 toggling for some 5 s, then the driver's up frame byte for byte | nothing; the outputs call makes the driver send that frame |
+| `power` | 116 bytes a transfer, the release of the mute asked in its first frame; byte 51 bit 0, a light, toggling for some 5 s; then the driver's settled frame byte for byte | nothing; the outputs call makes the driver send that frame |
 | `panel` | the one frame above, from its first frame to its last | that frame |
-| `mixer` | the frame above with its counter from 1, byte 33 `0x10` in the first 49 frames | that frame, byte 33 `00` |
+| `mixer` | the frame above with its counter from 1, the second player's tempo its own speed (byte 33 `0x10`) in the first 49 frames | that frame, the tempo 0 |
 | the jogs | the first five or six frames with header byte 0 `02`, bytes 6–7 `00 80`, bytes 83–84 and 93–94 zero; then byte 0 `00`, 6–7 `0c 83`, 83–84 `01 01`, 93–94 `7f 7f`, and from about 30 ms on the display's records every 10 to 15 ms. Byte 12 is `10` on the left jog's link and `20` on the right's | at rest with nothing loaded, the stock frame at rest but for the record's number and bytes 35–36 ([jog-display.md](jog-display.md)) |
 
 At rest the stock left jog's frame differs from the right's only in bytes 12, 16 and 80 (`10`,
@@ -251,8 +286,7 @@ The evidence for the stock side is `../xzii/docs/boards/xdj-xz/panel-protocol.md
 analysis on branch `review/firmware-inventory-20261124` (`notes/controller-protocol-fields.md`,
 `notes/controller-protocol-investigation.md`, `notes/power-controller-review.md`; meanings
 only), and the captures named below in `../xz-vault/sittings/`. A light's standing is as
-above; "firmware" is a meaning read from the stock application or a controller's firmware
-and never seen moving in a capture.
+above.
 
 ### Who drives which light
 
@@ -263,9 +297,9 @@ alone; the rest have none. They are reached by five routes.
 | Route | Lights | What is known |
 |---|---|---|
 | The SoC's GPIO lines | twelve key lights | Under this program's kernel each is an LED device, `/sys/class/leds/xz:<name>/brightness` (0 off; `gpio-leds` in xz-linux's tree, active high, off at boot): `quantize`, `usb2`, `usb1`, `midi`, `rekordbox`, `browse`, `taglist`, `info`, `menu`, `enc-illumi` (the rotary selector's light), `load1`, `load2`. The stock program writes them through its own driver, `/dev/gpiodrv`, one byte at the file offset of the global line. DECK QUANTIZE is line 158, validated (1 lit). The others are source only, their visible polarity not seen: USB2 159, USB1 160, MIDI 161, rekordbox 162, BROWSE 163, TAG LIST 164, INFO 165, MENU 112, the rotary selector's light 114, LOAD 1 115, LOAD 2 116. The stock program writes all twelve every cycle, about every 20 ms, beside its power and panel frames. At rest it holds 114, 115 and 116 at 1 and the rest at 0; MENU is 1 in the utility menu |
-| A jog's frame | PLAY, CUE and the jog's ring light of that deck; its buttons', its display's and its ring's brightness | byte 6, bits 0 to 3, four output states (firmware): bit 0 PLAY and bit 1 CUE (candidate, below), bit 2 the jog's light (a weak candidate: it blinks while a track loads, when the owner sees the jog light flash), bit 3 always 1 once started. Byte 4 low nibble the buttons' brightness less one, byte 5 high nibble the display's brightness less one, byte 5 low nibble the ring's brightness, byte 7 bit 7 the backlight's gate (firmware) |
-| The power controller's frame | the deck and pad lights: the pads' colours and modes (HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP), loop in, loop out, reloop, 4 BEAT, SLIP, REVERSE, VINYL, SYNC, MASTER, MASTER TEMPO, TEMPO RESET, and the wake light | bytes 0–51 and 52–103 are two 52-byte deck blocks of light and control state (firmware); no light within them is charted. At rest each block is a 16-byte head, eight like 4-byte groups, a 4-byte tail. During a left deck's load bytes 16–19 and 32–35 changed: the first block is the left deck's (candidate). Byte 51 toggles for some 5 s at a stock start in step with USB1's light, and every 0.5 s after a load: a light or the mute, not known |
-| The mixer's frame | none charted | byte 7 bits 4–5 are the buttons' brightness less one (firmware), agreeing with the jogs' byte 4. The mixer section's lights (each channel's CUE, SOUND COLOR FX, BEAT FX, MIC, talkover, feedback, MASTER CUE, MASTER CLIP, every meter segment) move with no byte the SoC writes: their own microcontrollers drive them, or the link between the mixer's and the panel's, which the SoC does not see. Not known |
+| A jog's frame | PLAY, CUE and the jog's ring light of that deck; its buttons', its display's and its ring's brightness | byte 6, bits 0 to 3, four output states (read): bit 0 PLAY and bit 1 CUE (candidate, below), bit 2 the jog's light (a weak candidate: it blinks while a track loads, when the owner sees the jog light flash), bit 3 always 1 once started. Byte 4 low nibble the buttons' brightness less one, byte 5 high nibble the display's brightness less one, byte 5 low nibble the ring's brightness, byte 7 bit 7 the backlight's gate (read) |
+| The power controller's frame | the deck and pad lights: the pads' colours and modes (HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP), loop in, loop out, reloop, 4 BEAT, SLIP, REVERSE, VINYL, SYNC, MASTER, MASTER TEMPO, TEMPO RESET, and the wake light | bytes 0–51 are deck 1's lights and 52–103 deck 2's (read): in each, 48 levels, one a light (the pads and the grid of lights), then byte 49 eight on/off lights, byte 51 bit 0 one more; 104 bit 0 the standby light; 105 a level for the lights. Which light each level and flag is, is not charted. The driver composes this frame from fields; the lights are asked of it, never written to the node (the kernel's spec, power-controller.md). The controller lights everything itself for its first 7 s |
+| The mixer's frame | none charted | byte 7 bits 4–5 are the buttons' brightness less one (read), agreeing with the jogs' byte 4. The mixer section's lights (each channel's CUE, SOUND COLOR FX, BEAT FX, MIC, talkover, feedback, MASTER CUE, MASTER CLIP, every meter segment) move with no byte the SoC writes: their own microcontrollers drive them, or the link between the mixer's and the panel's, which the SoC does not see. Not known |
 | The panel's frame | none | constant in every capture, while lights blink |
 
 USB 1's and USB 2's access lights have no known route.
@@ -313,23 +347,22 @@ What the mixer's frame carries, besides its counter and check.
 | 4, bit 0 | equalizer curve | 0 EQUALIZER, 1 ISOLATOR | validated |
 | 4, bit 1 | master equalizer | 0 MASTER OUT, 1 MASTER OUT and BOOTH | validated |
 | 4, bit 2 | peak limiter | 1 on | validated |
-| 4, bit 3 | microphone to the booth | set at rest | firmware |
-| 4, bit 4 | talkover mode | an enumeration, labels not known | firmware |
-| 4, bit 5 | headphones in stereo | set at rest | firmware |
-| 7, bits 0–1 | talkover level | 0–3 = −24, −18, −12, −6 dB; −18 at rest | firmware |
-| 7, bits 4–5 | the buttons' brightness less one | 2 at rest | firmware |
-| 7, bits 6–7 | FX quantize | an enumeration, labels not known | firmware |
-| 0, bit 7 | standby request | | firmware |
-| 0, bit 4; 1, bits 0–2 | test pattern, and which | | firmware |
-| 4 bits 6–7, 5 bits 0–1, 7 bits 2–3, 1 bits 6–7, 2 bits 6–7 | four more utility settings and flags, not named | | firmware |
-| 11, bits 4–7 and 0–3 | which players' records are valid; a new beat of each | `30` at rest: players 1 and 2 | firmware |
-| 12–59 | four players' records, 12 bytes each: play state, BPM × 100, the slider's tempo (1,048,576 its own speed), each a big-endian word | a loaded 83 BPM track read `8000206c`, the top bit a flag not known; an empty player's BPM `7fffffff` | firmware; seen filling at a load |
-| 60–91 | four beat records, 8 bytes each: BPM and a time whose unit is not known; zero but at a new beat | | firmware |
+| 4, bit 3 | microphone to the booth | set at rest | read |
+| 4, bit 4 | talkover mode | an enumeration, labels not known | read |
+| 4, bit 5 | headphones in stereo | set at rest | read |
+| 7, bits 0–1 | talkover level | 0–3 = −24, −18, −12, −6 dB; −18 at rest | read |
+| 7, bits 4–5 | the buttons' brightness less one | 2 at rest | read |
+| 7, bits 6–7 | FX quantize | an enumeration, labels not known | read |
+| 0, bits 7, 5, 4; 1 | standby, startup, test mode; the test pattern, port state, a computer's controller | as [Written](#written-96-bytes-at-each-open) | read |
+| 2 bits 6–7, 4 bits 6–7, 5 bits 0–1, 7 bits 2–3 | a key's state and four utility settings, not known | | read |
+| 11, bits 4–7 and 0–3 | which players' records are valid; a new beat of each | `30` at rest: players 1 and 2 | read |
+| 12–59 | four players' records, 12 bytes each: play state, BPM × 100, the slider's tempo (1,048,576 its own speed), each a big-endian word | a loaded 83 BPM track read `8000206c`, the top bit a flag not known; an empty player's BPM `7fffffff` | read; seen filling at a load |
+| 60–91 | four beat records, 8 bytes each: BPM and a time whose unit is not known; zero but at a new beat | | read |
 
 Each validated setting moved in its bits within 2 ms of the utility menu's encoder being
 turned, and nothing else moved; the mixer echoes nothing
 (`2026-11-xzii-bench/stock-capture-20261116/mixer-*`). Byte 33, `0x10` early in a stock start,
-falls in the second player's tempo word: its own speed.
+is the second player's tempo word: its own speed.
 
 Proposed: the settings are the owner's to change (his words: "adjusting the mixer settings"),
 kept in `deck.conf`, shown and stepped in the menu's MIXER tab, and written in the mixer's
@@ -406,7 +439,6 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
 - The mixer's settings are written as recorded; the program sets none of them.
 - The counter and the check of the mixer's and the jogs' frames are stamped by the program,
   not by the link driver.
-- The power controller's byte 51 at a stock start, and the mixer's byte 33, are not known.
 - The rows marked candidate have had no held-out repeat; which stop of VINYL SPEED ADJUST
   reads 0 is not recorded.
 - The touch decoder's reading of a release at the greatest pressure has not been seen on the
@@ -415,8 +447,13 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
   GPIO 158); PLAY and CUE in a jog's byte 6 are candidates; the power controller's light
   blocks are not charted light by light; the mixer section's lights and the USB access lights
   have no known route.
-- The power controller is written only the driver's recorded frames, for the outputs: lights
-  on it need the program to write that frame, which the outputs call then must not replace.
-  That is a seam with the kernel's session, not yet asked.
+- The power controller's lights are the driver's fields under the kernel's next key: the
+  interface by which the program asks them, and the standby light, replaces the outputs call
+  when `kernel.lock` moves. Until then the program can light none of them.
+- The mixer's standby, startup and test bits, and the reply's standby prepared, are read from
+  the stock host's code and not tried on the unit. The program never asks standby; when it
+  does, only before a power-down.
+- The panel's frame and the jogs' fields are not yet restated from the kernel's spec, whose
+  files for them are being written.
 - The mixer's settings beyond the seven validated ones, and the players' and beat records, are
   meanings read from the stock software, never seen moving but at a load.
