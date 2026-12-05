@@ -165,11 +165,12 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     const anchor = running.at();
     const anchor_place = placeOf(&running.report);
 
-    // turned forwards, 1,600 counts in replies 10 ms apart: seven at 5.6 times the record's
+    // turned forwards, 1,600 counts in replies 10 ms apart: six at 5.6 times the record's
     // speed, then the hand slowing to a stop, through the count's wrap at 0x10000; then still
-    // under the hand. A stop from 5.6 would run the deck on one cadence of the far end's
-    // replies, 10 ms, and back at the correction's floor for over a second
-    for ([_]i32{ 200, 200, 200, 200, 200, 200, 200, 120, 60, 20 }) |counts| {
+    // under the hand. Every reply moves more than the hold's band: a pause before one, which
+    // the far end's cadence can make long enough to be a rest, then holds no movement in the
+    // band, as a resting hand's jitter would be (spec/controls.md, "Still, and the band")
+    for ([_]i32{ 200, 200, 200, 200, 200, 200, 150, 100, 75, 75 }) |counts| {
         platter.turn(counts, jog_far.rate(counts, 10));
         platter.send(.jog_l);
         far.sleepMs(10);
