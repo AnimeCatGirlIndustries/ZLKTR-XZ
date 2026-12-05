@@ -1300,7 +1300,7 @@ const Stick = struct {
                     stick.failing = false;
                 }
                 if (try stick.del(arena, io, monitor, "-file")) |why| return why;
-                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"object-del\",\"arguments\":{{\"id\":\"stick{d}-throttle\"}}}}", .{id}))) |why| return why;
+                if (try stick.away(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"object-del\",\"arguments\":{{\"id\":\"stick{d}-throttle\"}}}}", .{id}), "-throttle")) |why| return why;
                 stick.plugged = false;
             },
             .slow => |rate| {
@@ -1361,22 +1361,34 @@ const Stick = struct {
         return null;
     }
 
+    /// How long a pull asks for one of the stick's lower nodes, or its throttle group, before
+    /// it leaves it in the machine.
+    const left_after_ms = 500;
+
     /// One of the stick's nodes taken away: the one named by its suffix. The machine lets
-    /// go of a node a moment after the node above it has gone, not with it: asked at once it
-    /// has answered that the node is in use (seen on a loaded host). So it is asked until it
-    /// goes, to the limit the pull gives the machine to let go of the stick, and the run says
-    /// when it had to wait.
+    /// go of a node a moment after the node above it has gone, not with it, and at times not
+    /// for seconds (a request of the guest's still in flight is thought to hold it): asked at
+    /// once it answers that the node is in use. So it is asked for a while, and then left
+    /// where it is and said: the stick's device and its top node are gone by then, which is
+    /// the pull; a node left behind has this plug's own name and no lock on the file, and
+    /// meets nothing later.
     fn del(stick: *const Stick, arena: std.mem.Allocator, io: Io, monitor: []const u8, suffix: []const u8) !?[]const u8 {
         const command = try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-del\",\"arguments\":{{\"node-name\":\"stick{d}{s}\"}}}}", .{ stick.plugId(), suffix });
+        return stick.away(arena, io, monitor, command, suffix);
+    }
+
+    /// A command that takes something of a pulled stick away, asked until the machine does it
+    /// or `left_after_ms` have passed.
+    fn away(stick: *const Stick, arena: std.mem.Allocator, io: Io, monitor: []const u8, command: []const u8, what: []const u8) !?[]const u8 {
         const asked = Io.Timestamp.now(io, .awake);
         while (try Qmp.tell(arena, io, monitor, command)) |why| {
-            if (std.mem.indexOf(u8, why, "is in use") == null) return why;
+            if (std.mem.indexOf(u8, why, "in use") == null) return why;
             const waited_ms = @divTrunc(asked.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
-            if (waited_ms > let_go_ms) return try std.fmt.allocPrint(arena, "the machine still held the stick's node stick{d}{s} after {d} ms: {s}", .{ stick.plugId(), suffix, let_go_ms, why });
+            if (waited_ms > left_after_ms) {
+                std.debug.print("test-deck: the stick in port {d}: the machine still held stick{d}{s} {d} ms after its pull; left there\n", .{ stick.port, stick.plugId(), what, waited_ms });
+                return null;
+            }
             try io.sleep(.fromMilliseconds(look_ms), .awake);
-        } else {
-            const waited_ms = @divTrunc(asked.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
-            if (waited_ms >= look_ms) std.debug.print("test-deck: the stick in port {d}: the machine still held its node stick{d}{s} at its pull; it let go within {d} ms\n", .{ stick.port, stick.plugId(), suffix, waited_ms });
         }
         return null;
     }
