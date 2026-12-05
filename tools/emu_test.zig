@@ -1210,10 +1210,11 @@ const Stick = struct {
                 if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"object-add\",\"arguments\":{{\"qom-type\":\"throttle-group\",\"id\":\"stick{d}-throttle\"}}}}", .{n}))) |why| return why;
                 // three nodes, each named, so that a failing one can be put between the
                 // format and the file: the image's file, its format, the throttle the
-                // device reads through
-                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"file\",\"node-name\":\"stick{d}-file\",\"filename\":\"{s}\"}}}}", .{ n, stick.image.? }))) |why| return why;
-                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-file\"}}}}", .{ n, n }))) |why| return why;
-                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"throttle\",\"node-name\":\"stick{d}\",\"throttle-group\":\"stick{d}-throttle\",\"file\":\"stick{d}-fmt\"}}}}", .{ n, n, n }))) |why| return why;
+                // device reads through. A node of the stick's last pull may still be on its
+                // way out of the machine (`add`)
+                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"file\",\"node-name\":\"stick{d}-file\",\"filename\":\"{s}\"}}}}", .{ n, stick.image.? }))) |why| return why;
+                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-file\"}}}}", .{ n, n }))) |why| return why;
+                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"throttle\",\"node-name\":\"stick{d}\",\"throttle-group\":\"stick{d}-throttle\",\"file\":\"stick{d}-fmt\"}}}}", .{ n, n, n }))) |why| return why;
                 if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"device_add\",\"arguments\":{{\"driver\":\"usb-storage\",\"bus\":\"usb-bus.1\",\"port\":\"1.{d}\",\"drive\":\"stick{d}\",\"id\":\"stick{d}-device\",\"removable\":true}}}}", .{ n, n, n }))) |why| return why;
                 stick.plugged = true;
             },
@@ -1276,6 +1277,25 @@ const Stick = struct {
     fn reopen(stick: *const Stick, arena: std.mem.Allocator, io: Io, monitor: []const u8, child: []const u8) !?[]const u8 {
         const n = stick.port;
         return Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-reopen\",\"arguments\":{{\"options\":[{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-{s}\"}}]}}}}", .{ n, n, child }));
+    }
+
+    /// One of the stick's nodes added at a plug. The machine has been seen to refuse it
+    /// with a node of that name still there, just after a pull that it said had taken every
+    /// node away (twice on a loaded host, `Duplicate nodes with node-name`): the node of the
+    /// pull is then on its way out, so the plug waits for it as the pull waits for the
+    /// machine to let go, to the same limit, and says that it did.
+    fn add(stick: *const Stick, arena: std.mem.Allocator, io: Io, monitor: []const u8, command: []const u8) !?[]const u8 {
+        const asked = Io.Timestamp.now(io, .awake);
+        while (try Qmp.tell(arena, io, monitor, command)) |why| {
+            if (std.mem.indexOf(u8, why, "Duplicate nodes") == null) return why;
+            const waited_ms = @divTrunc(asked.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
+            if (waited_ms > let_go_ms) return try std.fmt.allocPrint(arena, "a node of the stick's last pull was still in the machine after {d} ms: {s}", .{ let_go_ms, why });
+            try io.sleep(.fromMilliseconds(look_ms), .awake);
+        } else {
+            const waited_ms = @divTrunc(asked.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
+            if (waited_ms >= look_ms) std.debug.print("test-deck: the stick in port {d}: a node of its last pull was still in the machine at its plug; it went within {d} ms\n", .{ stick.port, waited_ms });
+        }
+        return null;
     }
 
     /// One of the stick's nodes taken away: the one named by its suffix.
