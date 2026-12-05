@@ -80,6 +80,12 @@ pushed branch, and on `main` once a day (`.github/workflows/ci.yml`): on the ker
 it built for the deck as the run's artifact. `gh run list --branch BRANCH` says how a
 branch's last run went. The checks before a landing are still run here, by `tools/land`.
 
+Where the table asks for the whole `test-deck`, the pushed branch's run on `origin` is that
+check, and the better one: its emulator is the one `emulator.lock` names and its host is
+quiet, where a run here starts whatever the emulator's checkout holds and shares the host
+with every other session. Push the branch, wait for its run to pass on the commit to be
+landed, then `tools/land`. An area's run stays here.
+
 ## Landing work
 
 1. Work on a branch in your own worktree under `.claude/worktrees/`, cut from `main`.
