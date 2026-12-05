@@ -1,0 +1,148 @@
+# The machine's state
+
+How the machine is brought up and taken down: the outputs, the streams, the mixer, the
+lights, the screen and the jogs' displays. The first half says what the program does today.
+The second, **Proposed**, is one owner of that state; none of it is built, and what is felt
+at the unit in it is for the owner to read first.
+
+## Today
+
+No part of the program holds the machine's state. What state there is, is the order of the
+code in `src/deck/app/lifecycle.zig` (`run` and its deferred stops), one enum for the
+outputs in the controls' step (`control/step.zig`, `State.outputs`), and each deck thread's
+phase (`threads/deck_phase.zig`). Standby is not built.
+
+### The start, as it happens
+
+| | What happens to the machine | Where it is decided |
+|---|---|---|
+| 1 | The kernel's link driver clocks every link from its binding. A link nothing has written is sent zeros; the power controller, sent zeros, keeps the outputs muted | the kernel |
+| 2 | The supervisor writes the governor, places the audio interrupt, sets the identity, brings the interface up and starts the program | `src/supervisor/plan.zig` |
+| 3 | Each deck's thread opens its sound device, asks its stream, prepares it and writes blocks of silence from its first turn: the card's streams run from here. It opens its jog's node to read | `threads/deck.zig`, `audio/Output.zig` `open` |
+| 4 | The controls thread opens the five links in the board's order (power, panel, mixer, the two jogs). Opening a link writes its idle frame at once: the panel's and the mixer's, recorded bus traffic. The power controller is written nothing. The jogs' display frames follow | `threads/Controls.zig` `run`, `links/Link.zig` `open`, `links/idle_frames.zig` |
+| 5 | The draw thread opens the display and shows its first frame. The backlight is as the kernel left it | `threads/Draw.zig` |
+| 6 | At the first controls tick (10 ms) at which both decks are running and silent and the kernel's clock is past `config.control.outputs_after_ms` (10 s), the outputs are asked up by one call on the power controller's node | `control/step.zig`, the `decks` event; `threads/Controls.zig` `outputs` |
+
+### The stop, as it happens
+
+| | What happens to the machine | Where |
+|---|---|---|
+| 1 | Both decks are asked to stop: 35 blocks of fade, then two periods of silence, then each says it is done | `lifecycle.zig`'s deferred stop, `threads/deck_phase.zig` |
+| 2 | The controls thread waits for both, 500 ms at the most, asks the outputs down, and closes the links | `threads/Controls.zig` `run` |
+| 3 | The deck threads end and their devices close; the draw thread stops, the last frame left on the panel and the backlight as it was; the network and disk threads stop | `lifecycle.zig` |
+| 4 | The supervisor lets the volumes go and asks the kernel for the end; the last frame to the power controller is the kernel's | [supervisor](../../supervisor/spec/README.md), "How a run ends" |
+
+### What the review found
+
+| | Finding | Source |
+|---|---|---|
+| 1 | The 10 s that holds the outputs down is counted on the kernel's clock since its start, not from anything the program did. At a cold start the program begins near 1.7 s, so the outputs come up about 8 s after the streams and the mixer's frame. At a restart of the program with the kernel long up the guard is already past: the outputs come up at the first tick the decks are silent, tens of milliseconds after the streams were started and the idle frames written. A pop is heard at exactly that start on the unit, and none at a stop (`../xz-vault/sittings/20261205-rollout-click/`). Which event the transient follows is being found on the unit by the controls line | `threads/Controls.zig` `onTick` (`os.sys.monotonicNs`), `config.zig` `outputs_after_ms` |
+| 2 | The reason for the 10 s was never known (`config.zig` says so): it was a time found by ear at cold starts, standing in for an order | `config.zig` |
+| 3 | Nothing is said when the outputs come up, when a link's first frame is written, or when a stream starts. The stop says its steps; the start says `started` twice | `threads/Controls.zig`, `lifecycle.zig` |
+| 4 | A link's first frame is a side effect of opening its node, in the order of the board's table. A node that goes and comes back mid-run is opened the same way: the mixer is written its idle frame again with the outputs up | `links/Link.zig` `open` |
+| 5 | The outputs are a call that can be owed: with the power controller's node not open the request is kept and tried each tick. At a stop with that node closed the outputs stay up | `threads/Controls.zig` `outputs`, `outputs_owed` |
+| 6 | A program that ends by itself (a fault, a kill) takes nothing down: the outputs are left as the driver last held them, with the streams gone. The supervisor then starts it again, which is finding 1 | `lifecycle.zig`; the kernel's driver |
+| 7 | "The decks are silent" is each deck thread's own word about what it wrote. Nothing asks whether the mixer has taken its frame or the card's clocks have run a period before the outputs open | `control/step.zig` |
+| 8 | The screen and the backlight have no part in the start or the stop: the first frame is drawn when the draw thread is in place, and nothing darkens the panel at the end | `threads/Draw.zig` |
+| 9 | The lights are whatever the copied idle frames hold. Nothing sets one for a state | `links/idle_frames.zig` |
+| 10 | The numbers that stand in for facts: 10 s before the outputs, 500 ms for the decks to be done, 5 s for a thread to be in place | `config.zig`, `lifecycle.zig` |
+
+## Proposed: one owner of the machine's state
+
+### The states
+
+The machine is in one state, and each part of it has, in that state, one named setting.
+The table is the design: a state is selected, and the owner brings each part to its
+setting in a stated order.
+
+| Part | off | starting | running | standby | stopping |
+|---|---|---|---|---|---|
+| The outputs (the power controller) | muted | muted | open | muted | muted |
+| The streams | closed | silence | the decks | silence | fade, then closed |
+| The mixer's frame | the kernel's | the start's frame | its settings | standby | the start's frame |
+| The lights | off | off | the controls' | the standby light | off |
+| The screen and its backlight | dark | the first frame, lit | frames | dark | the last frame, then dark |
+| The jogs' displays | dark | at rest | the decks' | dark | dark |
+
+`off` is the machine with no program: what the kernel holds by itself. It is the state a
+program that ended by itself must leave behind, so it is asked of the kernel (below).
+
+### The owner
+
+One pure state machine, `src/deck/machine/`, in the shape of the controls' step and the
+supervisor's stop: events in, effects out, no call of the kernel in it. It holds the state
+selected, the state reached, and each part's setting as last confirmed. The controls thread
+runs it, since that thread holds the links, which carry the outputs, the mixer, the lights
+and the jogs' displays; the streams are asked of the deck threads and the screen of the
+draw thread by the commands they already take. `State.outputs` and its rule leave the
+controls' step. `lifecycle.zig` keeps the threads' start and stop and no longer orders the
+machine by the order it starts them in.
+
+A step of a transition has a condition that is observed, a limit after which it is said
+and the transition goes on or stops (stated for each), and one line in the log when it is
+done: the part, its setting, and how long the step took. A time stands in a condition only
+where the machine gives nothing to observe, and then it is counted from the step before
+it, never from the kernel's start.
+
+### The transitions
+
+**To running** (from off at a start, from standby at a wake). Each step waits for the one
+before:
+
+| | Step | Done when |
+|---|---|---|
+| 1 | The power controller's frame, muted, lights off | the link has answered a frame |
+| 2 | The mixer's start frame | the mixer has answered a frame |
+| 3 | The panel's frame and the jogs' displays at rest | each has answered |
+| 4 | The streams, silence | each deck's stream has ended a period: its clock seen running |
+| 5 | The screen: the first frame, then the backlight | the frame's flip is done |
+| 6 | The settle | the time the outputs need after steps 2 and 4, counted from the later of them. Its length is what the controls line's builds find on the unit; until then, 8 s |
+| 7 | The outputs open | the driver's call has returned |
+| 8 | The lights, the decks, the mixer's settings | at once |
+
+**To stopping, then off** (a stop, a power-off, a restart): the decks fade; the outputs
+muted and that confirmed; the lights off; the streams closed; the jogs' displays and the
+screen dark; each link left holding its off frame, then closed.
+
+**To standby and back**: the same steps, for the parts whose settings differ between
+running and standby in the table. [controls.md](controls.md), "Standby and wake
+(Proposed)", says when; this says how.
+
+A node that goes and comes back mid-run is brought to its part's setting for the state
+the machine is in, not to the start's frame.
+
+### Selecting a state
+
+In the utility plan one file, `/run/deck.machine`, read like the three files that steer the
+program: a state's name selects it; a line `PART=SETTING` holds one part at a setting
+whatever the state says (the outputs muted, the mixer's frame not written, the streams
+closed). So which part makes a noise, or what order cures it, is found by writing a line,
+not by making a build. The release plan reads no such file.
+
+### What it asks of the kernel
+
+| | |
+|---|---|
+| The power controller's frame made by named field, and a valid muted frame held from the driver's binding | so that off is a state the microcontroller accepts, not zeros |
+| The same frame held again when the node is closed, by a stop or by a program that died | finding 6: the kernel takes the outputs down when nobody holds the node |
+| For each link, that a frame written has gone out, readable by the writer | the conditions of steps 1 to 3 |
+| What the driver sends a link whose node has been closed, stated | the off column |
+
+### Tests
+
+Pure: every transition's order; a step's limit; a part held; a node returning in each
+state. Machine (`far`): the far ends see the frames in the order of "To running" at a cold
+start and at a restart of the program, the power controller's opening frame last and not
+sooner than the settle after the mixer's; at a stop the muted frame before any link goes
+quiet; a killed program leaves the muted frame standing.
+
+## Open
+
+| | |
+|---|---|
+| For the owner: what the screen shows while starting | the settle is seconds: the decks drawn at once and silent, or a word that says the outputs are not yet open |
+| For the owner: a restart of the program is a start | it takes the whole of "To running", the settle with it, however long the kernel has been up |
+| For the owner: the lights in each state | the table's row is a guess until the lights are charted ([links.md](links.md)) |
+| The settle's length and what it follows | the controls line's builds at the unit |
+| Whether the streams close in standby | the table says silence; closing them saves power and costs the start of the card's clocks at a wake |
+| The off frame of the mixer, the panel and the jogs | not known: what the microcontrollers do with no traffic, and what the stock start sends first ([links.md](links.md), "What a stock cold start sends") |
