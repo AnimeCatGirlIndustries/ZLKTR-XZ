@@ -308,7 +308,7 @@ pub fn main(init: std.process.Init) !u8 {
             else if (args.ends == .restart and args.switch_stays_on)
                 try std.fmt.bufPrint(&what, "{d} expected lines were said, the first program asked for a restart with the switch never moved, and the machine restarted", .{args.says.len + args.also.len})
             else if (args.ends == .restart)
-                try std.fmt.bufPrint(&what, "{d} expected lines were said, the switch was back on at the stop's end, a restart was asked, and the machine restarted", .{args.says.len + args.off_says.len + args.also.len})
+                try std.fmt.bufPrint(&what, "{d} expected lines were said, the switch came back on during the stop, and the power controller started the machine again", .{args.says.len + args.off_says.len + args.also.len})
             else if (args.restarted_says.len != 0)
                 try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines, the machine answered all {d} questions over SSH, restarted when the last asked it to and came back, and it was turned off at its switch", .{ args.says.len + args.restarted_says.len + args.off_says.len + args.also.len, args.ssh.len })
             else if (args.ssh.len != 0)

@@ -93,17 +93,13 @@ const boot_off_says = [_][]const u8{
     "supervisor: stopped: the kernel is asked to power off",
 };
 
-/// What the restart's start says once the power switch has gone off and come back on: the
-/// program told to stop and its end, then, the switch reading on again at the stop's end, a
-/// restart asked of the kernel. The power controller obeys a power-down whatever the switch
-/// says and stays down until the switch is cycled (its firmware, as the kernel's project reads
-/// it), so the supervisor asks a restart, not a power-off (docs/components/supervisor/spec/
-/// README.md, "How a run ends").
+/// What the restart's start says once the power switch has gone off: the program told to
+/// stop. The far end then turns the switch on again, and the power controller itself powers
+/// the machine down and starts it again, 0.3 s after the switch, whatever the host is doing
+/// (its firmware, as the kernel's project reads and has run it): the stop is not finished and
+/// nothing more of it is said. The start ends with the machine starting again.
 const restart_off_says = [_][]const u8{
     "supervisor: the power switch is off: the program is told to stop",
-    "supervisor: deck exited with status 0",
-    "supervisor: the power switch is on again: the stop ends in a restart",
-    "supervisor: stopped: the kernel is asked to restart",
 };
 
 /// What the restart asked by a signal says, in this order, with the power switch never moved:
@@ -124,8 +120,7 @@ const asked_restart_says = [_][]const u8{
 };
 
 /// When the restart's far end moves the switch back on: as soon as the supervisor has told
-/// the program to stop. The stand-in then takes a second to end, so the
-/// switch reads on well before the stop reaches its end.
+/// the program to stop.
 const restart_on_again_at = boot_off_says[0];
 
 /// And what others say, each in its own time: the kernel's link driver that it saw the
