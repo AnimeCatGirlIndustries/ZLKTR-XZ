@@ -44,11 +44,19 @@ fn firmwareOf(comptime id: links.Id) []const struct { usize, u8 } {
     };
 }
 
-/// The link's next reply, waited for; what the driver says of the device's state meanwhile
-/// is passed over. The far end acts when the test runner has read the console, which is
-/// tens of milliseconds.
-fn awaitFrame(link: *Link) !record.Frame {
-    const until = os.sys.monotonicNs() + 2 * std.time.ns_per_s;
+/// How long a reply is waited for: the far end acts when the test runner has read the
+/// console, which is tens of milliseconds.
+const reply_ms = 2000;
+
+/// A jog answers nothing for its first 6 s after its supply comes (xz-linux jog.md, "After
+/// its start"): its link is not set up and its ready line stays away. The far area's first
+/// binary can reach the left jog's case within that.
+const jog_start_ms = 6000;
+
+/// The link's next reply, waited for up to `within_ms`; what the driver says of the
+/// device's state meanwhile is passed over.
+fn awaitFrame(link: *Link, within_ms: u64) !record.Frame {
+    const until = os.sys.monotonicNs() + within_ms * std.time.ns_per_ms;
     while (os.sys.monotonicNs() < until) {
         switch (link.next()) {
             .record => |r| switch (r) {
@@ -62,7 +70,7 @@ fn awaitFrame(link: *Link) !record.Frame {
             },
         }
     }
-    std.debug.print("{s}: no reply in 2 s; {d} told since the open, {d} lost, its state {any}\n", .{ links.of(link.reader.link).label, link.reader.frames, link.reader.lost, link.reader.state });
+    std.debug.print("{s}: no reply in {d} ms; {d} told since the open, {d} lost, its state {any}\n", .{ links.of(link.reader.link).label, within_ms, link.reader.frames, link.reader.lost, link.reader.state });
     return error.TestUnexpectedResult;
 }
 
@@ -141,7 +149,7 @@ test "the power controller: a slider moved at its far end is a change of that de
     var decoder: control_map.Decoder = .{};
     var out: [control_map.max_changes]control_map.Change = undefined;
     // the reply standing: every control on the link as it stands, the sliders first, all at 0
-    const levels = decoder.feed(.power, try awaitFrame(&link), &out);
+    const levels = decoder.feed(.power, try awaitFrame(&link, reply_ms), &out);
     try testing.expectEqual(@as(usize, control_map.max_changes), levels.len);
     for (levels) |level| try testing.expect(level.level and level.value == 0);
 
@@ -151,10 +159,10 @@ test "the power controller: a slider moved at its far end is a change of that de
     // with the controller's 01 00 at bytes 28 and 29, as every reply of its carries
     const moved = replyOf(.power, &.{ .{ 14, 0x12 }, .{ 15, 0x34 }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } });
     far.reply(.power, &moved);
-    var frame = try awaitFrame(&link);
+    var frame = try awaitFrame(&link, reply_ms);
     while (!std.mem.eql(u8, frame.bytes, &moved)) {
         try testing.expectEqual(@as(usize, 0), decoder.feed(.power, frame, &out).len);
-        frame = try awaitFrame(&link);
+        frame = try awaitFrame(&link, reply_ms);
     }
     const changes = decoder.feed(.power, frame, &out);
     try testing.expectEqual(@as(usize, 1), changes.len);
@@ -195,7 +203,7 @@ test "the left jog's first open, read as its deck reads it and written as its di
     far.reply(.jog_l, &standing);
     const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     var seq = while (true) {
-        const frame = awaitFrame(&link) catch |e| {
+        const frame = awaitFrame(&link, jog_start_ms + reply_ms) catch |e| {
             std.debug.print("jog-l: the reply standing was never told\n", .{});
             return e;
         };
@@ -212,7 +220,7 @@ test "the left jog's first open, read as its deck reads it and written as its di
 
     // each read as the deck reads it, through the jog's own table, one after the other
     for ([_]*const [links.of(.jog_l).read]u8{ &a, &b, &c }, [_]u16{ 289, 150, 77 }) |want, period| {
-        const frame = try awaitFrame(&link);
+        const frame = try awaitFrame(&link, reply_ms);
         try testing.expectEqualSlices(u8, want, frame.bytes);
         try testing.expectEqual(seq + 1, frame.seq);
         seq = frame.seq;
