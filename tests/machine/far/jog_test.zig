@@ -61,8 +61,9 @@ const Running = struct {
         self.thread.init(.left, &self.shared, &self.cache);
         self.shared.surface.publish(&surface);
         try self.show();
-        (jog_far.Platter{ .count = count }).send(.jog_l);
-        far.sleepMs(30);
+        const platter: jog_far.Platter = .{ .count = count };
+        platter.send(.jog_l);
+        try standing(platter);
         try self.thread.start();
         self.going = true;
         try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -149,6 +150,33 @@ const Running = struct {
         self.display.close();
     }
 };
+
+/// Until the jog's reply stands at `platter`, read by a reader opened and closed here before
+/// the deck opens its own. A jog takes its far end's replies one a frame, at its link's own
+/// pace, and answers two transfers later, so what an earlier case sent can still be ahead
+/// of a case's first reply; the deck would open on that, and take the case's first reply
+/// for a turn of the platter from it.
+fn standing(platter: jog_far.Platter) !void {
+    var link = deck.links.Link.init(.jog_l, .read);
+    try testing.expect(link.open());
+    defer link.close();
+    const want = deck.jog.reply.read(&platter.bytes());
+    const limit = os.sys.monotonicNs() + patience_ns;
+    while (true) {
+        switch (link.next()) {
+            .record => |r| switch (r) {
+                .frame => |frame| if (std.meta.eql(deck.jog.reply.read(frame.bytes[0..deck.jog.reply.len]), want)) return,
+                .state => {},
+            },
+            .nothing => far.sleepMs(2),
+            .gone => return error.TestUnexpectedResult,
+        }
+        if (os.sys.monotonicNs() > limit) {
+            std.debug.print("the jog's reply never stood at the case's platter, count {d}\n", .{platter.count});
+            return error.TestUnexpectedResult;
+        }
+    }
+}
 
 fn loaded(r: *const engine.Report) bool {
     return r.of != null and r.platter == .free and r.transport == .stopped;
