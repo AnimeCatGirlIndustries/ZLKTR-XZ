@@ -162,27 +162,26 @@ pub fn outputs(self: *Link, up: bool) bool {
     return false;
 }
 
-pub const Outputs = enum {
-    up,
-    down,
-    /// Nothing was asked since the driver bound, or a written frame has replaced what was.
-    /// The controller ignores a frame that fails its check, such as zeros: its mute is as it
-    /// last was.
-    unasked,
+/// What the driver holds of the outputs call: what was asked, and whether a transfer has
+/// carried it to the power controller (`MCULINK_IOC_OUTPUTS_STATE`, bits 0 and 1). What the
+/// controller then does is its own: the mute released 2 s after an asked release is carried,
+/// and not before its own 10 s from its start; a release taken back closes nothing.
+pub const OutputsState = struct {
+    /// The release asked ("up"); false: not asked, or taken back ("down"). An opener that set
+    /// nothing finds what the last writer's close left: not asked.
+    up: bool,
+    /// A transfer has carried what was asked.
+    carried: bool,
 };
 
-/// What was last asked of the outputs, as the driver holds it. Null when the node is not
-/// open or the driver does not say.
-pub fn outputsAsked(self: *const Link) ?Outputs {
+/// What the driver holds of the outputs call. Null when the node is not open or the driver
+/// does not say.
+pub fn outputsState(self: *const Link) ?OutputsState {
     std.debug.assert(self.reader.link == .power);
     const fd = self.node orelse return null;
     var value: i32 = 0;
     if (os.sys.ioctl(fd, ioc_outputs_state, @intFromPtr(&value)) != .SUCCESS) return null;
-    return switch (value) {
-        1 => .up,
-        0 => .down,
-        else => .unasked,
-    };
+    return .{ .up = value & 1 != 0, .carried = value & 2 != 0 };
 }
 
 test "the outputs calls are the link driver's request numbers" {

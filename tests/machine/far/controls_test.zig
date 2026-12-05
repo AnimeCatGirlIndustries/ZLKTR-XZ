@@ -168,9 +168,10 @@ test "the controls thread: a slider moved at the power controller's far end is t
     // opener: this open was refused one run in three until the ring let go first.)
     var power = deck.links.Link.init(.power, .read_write);
     try testing.expect(power.open());
-    // and the driver holds what was last asked of the outputs: down
+    // and the driver holds no release asked: the thread took it back at its stop, and its
+    // close left the node to the next opener unheld
     defer power.close();
-    try testing.expectEqual(deck.links.Link.Outputs.down, power.outputsAsked().?);
+    try testing.expect(!power.outputsState().?.up);
 }
 
 /// A reply of a link with one row's bits set, or none: the power controller's with its

@@ -80,20 +80,35 @@ test "the power controller's node: an open is told the state, then the present r
     try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
 }
 
-test "the outputs call: nothing asked since the driver bound, then up, then down" {
+/// The outputs' state once a transfer has carried what was asked, waited for: the link is
+/// polled every 2 ms, so within a few polls.
+fn awaitCarried(link: *const Link) !Link.OutputsState {
+    const until = os.sys.monotonicNs() + 500 * std.time.ns_per_ms;
+    while (os.sys.monotonicNs() < until) {
+        const state = link.outputsState().?;
+        if (state.carried) return state;
+        os.sys.sleepNs(2 * std.time.ns_per_ms);
+    }
+    return error.TestUnexpectedResult;
+}
+
+test "the outputs call: the release not asked since the driver bound, then asked and carried, then taken back and carried" {
     try far.rebound(.power);
     var link = Link.init(.power, .read_write);
     try testing.expect(link.open());
     defer link.close();
-    try testing.expectEqual(Link.Outputs.unasked, link.outputsAsked().?);
+    // from binding the driver sends the controller a frame it accepts, no release asked
+    try testing.expect(!(try awaitCarried(&link)).up);
     try testing.expect(link.outputs(true));
-    try testing.expectEqual(Link.Outputs.up, link.outputsAsked().?);
+    try testing.expect(link.outputsState().?.up);
+    try testing.expect((try awaitCarried(&link)).up);
     try testing.expect(link.outputs(false));
-    try testing.expectEqual(Link.Outputs.down, link.outputsAsked().?);
+    try testing.expect(!link.outputsState().?.up);
+    try testing.expect(!(try awaitCarried(&link)).up);
     // closed, it asks nothing and is told nothing
     link.close();
     try testing.expect(!link.outputs(true));
-    try testing.expectEqual(@as(?Link.Outputs, null), link.outputsAsked());
+    try testing.expectEqual(@as(?Link.OutputsState, null), link.outputsState());
 }
 
 test "the panel's first open: the state, nothing written; its idle frame, asked, taken; any reply the echo of what it was sent" {
