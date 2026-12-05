@@ -20,12 +20,28 @@ const Reader = deck.links.Reader;
 const record = deck.links.record;
 const control_map = deck.links.control_map;
 
-/// A reply of `id`: zeros but what `set` writes, with its check.
+/// A reply of `id` as its microcontroller makes it: zeros but its firmware's constant bytes
+/// (`firmwareOf`) and what `set` writes, with its check. The emulator's models set those
+/// bytes whatever a far end stands; a far end's reply carries them too, so that the reply
+/// read is the one sent, byte for byte, on a model that sets them and on one that passes a
+/// far end's bytes through.
 fn replyOf(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(id).read]u8 {
     var frame: [links.of(id).read]u8 = @splat(0);
+    for (firmwareOf(id)) |s| frame[s[0]] = s[1];
     for (set) |s| frame[s[0]] = s[1];
     links.stamp(&frame);
     return frame;
+}
+
+/// The bytes of `id`'s reply its firmware sets itself, as constants (xz-linux's mixer.md and
+/// jog.md, "The reply"): the mixer's own version at 48 and 49; a jog's calibration pair at 2,
+/// 4 and 4 when its flash holds none in range, and its version at 16 and 17.
+fn firmwareOf(comptime id: links.Id) []const struct { usize, u8 } {
+    return switch (id) {
+        .mixer => &.{ .{ 48, 0x01 }, .{ 49, 0x16 } },
+        .jog_l, .jog_r => &.{ .{ 2, 0x44 }, .{ 16, 0x04 }, .{ 17, 0x08 } },
+        .power, .panel => &.{},
+    };
 }
 
 /// The link's next reply, waited for; what the driver says of the device's state meanwhile
@@ -56,7 +72,7 @@ fn drain(link: *Link) void {
 /// far end's reply (standby prepared, the echo of the link's re-arm, test mode, idle: the
 /// kernel's mixer.md), and so for the check over them.
 fn mixerSaid(got: []const u8, sent: []const u8) bool {
-    const own: u8 = 0x80 | 0x40 | 0x10 | 0x08;
+    const own: u8 = 0x80 | 0x40 | 0x10 | 0x08 | 0x01;
     const n = links.of(.mixer).read - links.tail_len;
     return got.len == sent.len and (got[0] & ~own) == (sent[0] & ~own) and std.mem.eql(u8, got[1..n], sent[1..n]);
 }
