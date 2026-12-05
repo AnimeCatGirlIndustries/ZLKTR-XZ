@@ -487,7 +487,7 @@ this order:
 | 1 | Refused while a deck plays, or the decks stopped first | the owner's to answer (the board) | |
 | 2 | The outputs muted | the outputs call down, as at a stop. The power controller holds one analogue mute, for the master and the headphones together, after the DSP; the external inputs pass through the DSP's mix, so they are muted by the same path (the kernel's session's reading of the path, not checked with an external source playing). The decks' streams go on writing silence: no device is closed, so nothing is opened again on the way out | built: the call is proven on the unit |
 | 3 | `deck.conf` written | what a hand changed published to the disk thread with its wake at once, as at a stop, not after `preferences.write_after_ms`. It goes to the stick; nothing of the unit's flash is written | built: the path is the stop's |
-| 4 | The screen dark | the drawing thread draws a frame of the ground alone and then nothing while nothing changes (screen.md, "Standby"), and the backlight goes to 0 (`/sys/class/backlight/backlight/brightness`) | the backlight is proven on the unit; going straight to 0 and back avoids its known dimming fault |
+| 4 | The screen dark | the drawing thread draws a frame of the ground alone and then nothing while nothing changes (screen.md, "Standby"). The backlight's level (`/sys/class/backlight/backlight/brightness`, 0 to 248, rising with the light) is read and kept, then set to 0: at 0 the kernel's driver stops the PWM and lowers the enable line, which is dark | the levels' sense under kernel `b430ae71` is unshown on the unit (the owner's look, the kernel's `kernel.backlight`). Whether a step of level while lit behaves is not known: a dimming was seen with the old, inverted table, not yet looked at with the new one |
 | 5 | The key lights off | the twelve `xz:*` LEDs (`quantize`, `usb1`, `usb2`, `midi`, `rekordbox`, `browse`, `taglist`, `info`, `menu`, `enc-illumi`, `load1`, `load2`) to 0 through the kernel's LED class. The program writes none of them today | QUANTIZE's polarity seen; the other eleven are the schematic's |
 | 6 | The jogs' lights off | each jog's frame, byte 6 bits 0 to 2 (PLAY, CUE, the ring) clear, bit 3 kept as stock keeps it | a candidate, never seen by eye |
 | 7 | The jogs' displays dark | one of the jog frame's fields the stock software names: header byte 0 bit 7 (a standby request, acknowledged in the jog's reply byte 0 bit 7), byte 0 bit 2 (a screen-saver flag), byte 7 bit 7 (the backlight), byte 5's high nibble (the brightness). Stopping the writes is not dark: the driver repeats the last frame. Byte 0 bit 6 is never set: its rising edge resets the jog's link | none exercised |
@@ -507,7 +507,7 @@ beats.
 |---|---|
 | 1 | What wakes it is the owner's to answer: the standby key alone, or any key. The press that wakes does nothing else |
 | 2 | The clock as it was |
-| 3 | The backlight up and the drawing thread presenting, its first frame the state as it stands |
+| 3 | The backlight back to the level read before going dark, or the tree's default 89 when none was read; never a fixed number, since a number's brightness changed with the kernel's table. The drawing thread presenting, its first frame the state as it stands |
 | 4 | The lights as the state says they are: the key lights, the jogs' frames, the power controller's and the mixer's frames back to running |
 | 5 | The outputs up at the next tick every deck is `running` and silent. Whether bringing them up late in a run gives the transient heard in the first seconds is not known |
 
