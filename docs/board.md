@@ -125,6 +125,7 @@ the container's code, the deck's reader) until the owner has read them.
 | CUE | not built; ignored. Proposed: [engine.md](components/deck/spec/engine.md#proposed-cues-and-loops), for the owner to read | Sinc engine build and design |
 | After the jog's link stops answering and returns, the count restarts from the raw 16-bit value while a hold keeps its old anchor: the track's place can jump | open (`jog/tracker.zig` `feed`, `engine/platter.zig`) | Deck thread architecture and performance |
 | A load during a touched spin judges the platter's stillness at time 0; a nudge keeps the old track's place across a load | open (`engine/platter.zig` `loaded`) | Deck thread architecture and performance |
+| A hold begun on an empty deck was anchored at a load at the count it began at, so the platter's movement while the deck was empty was followed at once after the load, to the track's end: seen in `far-jog-machine` after other binaries, whose last reply was the deck's first (`engine/platter.zig`, `loaded`) | fixed: a load anchors a hold where the platter is | Deck thread architecture and performance |
 
 ## Controls
 

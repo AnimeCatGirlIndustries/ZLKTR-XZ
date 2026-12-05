@@ -197,7 +197,7 @@ after PLAY is a running motor. **At rest** is its step at 0.
 | Spin | the step reaches the motor's | Free | coasting if the platter still moves |
 | Spin | a block finds the transport stopped | Held, let go | anchored where the deck is |
 | Spin | a load or an unload | Held if touched, anchored at the first frame; else Free, coasting | |
-| Held | a load or an unload | Held | its place is the first frame |
+| Held | a load or an unload | Held | anchored where the platter is at the load, at the first frame: a hold begun on an empty deck, whose follow point no block moved, keeps no count from before |
 | any but Scrub | SHIFT held, and a turn | Scrub | from the count before the turn |
 | Scrub | SHIFT let go | Held by the switch if touched, anchored where the deck is; else Free, coasting | |
 

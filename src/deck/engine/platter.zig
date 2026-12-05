@@ -283,9 +283,14 @@ pub fn loaded(state: State, jog_: *const Tracker) State {
     return switch (state) {
         .spin => if (jog_.touch) .{ .held = holdHere(jog_, first) } else .{ .free = .{ .coasting = true } },
         .held => |held| blk: {
+            // anchored where the platter is now: the follow point is moved only by a loaded
+            // deck's blocks, so on a deck that was empty it is the count the hold began at
             var moved = held;
+            const count = jog_.count * one;
             moved.anchor_frame = 0;
-            moved.anchor_count = moved.follow;
+            moved.anchor_count = count;
+            moved.follow = count;
+            moved.rest = if (held.rest != null) count else null;
             break :blk .{ .held = moved };
         },
         .free, .nudge, .scrub => state,

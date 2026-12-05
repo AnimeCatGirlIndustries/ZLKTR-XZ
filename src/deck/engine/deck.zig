@@ -1283,6 +1283,30 @@ test "a platter under the hand stopped dead from 5.6 times the record's speed: t
     }
 }
 
+test "a hold begun on an empty deck is anchored at a load where the platter is then, not where its last count before the load put it" {
+    var a: Small = undefined;
+    // the track's pages made, the deck empty
+    _ = longTrack(&a);
+    var deck: Deck = .{};
+    var h = handAt(&deck, 0);
+    // a stale count and then the far end's own, 20,000 counts on, before a track is loaded:
+    // untouched on a motor at rest it is a hold by motion, on a deck with nothing to follow
+    var wake: u64 = 3 * ms;
+    h.reply(&deck, 1 * ms, 20_000, periodFor(1000));
+    try testing.expect(deck.platter == .held);
+    for (0..4) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    // the track loaded: the hold goes on from where the platter is, at the track's first frame
+    deck = next(deck, &h.jog, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 64 * page_frames } } }, wake).deck;
+    for (0..20) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed()))) <= platter.count_frames);
+}
+
 test "on a running motor an untouched movement past the hand's speed is held from the reply where it left rest; a slow one-way turn is a nudge" {
     var a: Small = undefined;
     var deck = play(longTrack(&a)).deck;
