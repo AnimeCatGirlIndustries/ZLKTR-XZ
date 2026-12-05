@@ -200,6 +200,17 @@ const fell_over_status = 69;
 /// Beside the run directories: a line a start that fell over.
 const fell_over_log = "fell-over.log";
 
+/// How long the emulator holds the mixer's and the jogs' ready lines after each frame, in
+/// microseconds. On the unit those microcontrollers answer continuously, some 2,400 exchanges
+/// a second on the mixer's link, and the emulator's models do the same when not held: the
+/// kernel's driver then works under emulation at several times its cost on the unit and
+/// starves the machine's other work (on one of origin's runners, held 2 ms, the tests' start
+/// took twice its time and the pure tests met their budget). Held 10 ms the emulator costs
+/// what it did before those models (its project's measure): the driver then sees 100
+/// exchanges a second at the most on each of those links, a twenty-fourth of the unit's. So
+/// no start says anything of those links at the unit's rate.
+const link_hold_us = "10000";
+
 /// The run's own record of what it told the machine's monitor and what the monitor answered
 /// (`Qmp.tell`): `monitor.log` in the run's directory, kept with it when a start fails. A
 /// stick's plug or pull the machine refuses is read there, command by command. Set when a
@@ -493,12 +504,14 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     const wait_text = try std.fmt.allocPrint(arena, "{d}", .{args.wait});
     const asked = Io.Timestamp.now(io, .awake);
     const direct = [_][]const u8{
-        xz_emu,     "direct",
-        "--run",    run_dir,
-        "--kernel", try std.fs.path.join(arena, &.{ kernel_dir, kernel_file }),
-        "--dtb",    try std.fs.path.join(arena, &.{ kernel_dir, tree_file }),
-        "--initrd", args.initramfs,
-        "--wait",   wait_text,
+        xz_emu,           "direct",
+        "--run",          run_dir,
+        "--kernel",       try std.fs.path.join(arena, &.{ kernel_dir, kernel_file }),
+        "--dtb",          try std.fs.path.join(arena, &.{ kernel_dir, tree_file }),
+        "--initrd",       args.initramfs,
+        "--wait",         wait_text,
+        // the mixer's and the jogs' ready lines held after each frame
+        "--link-hold-us", link_hold_us,
     };
     // a start a test may ask a picture of keeps the graphics cores' logs, so that what the
     // 3D core's stand-in refused is there to be read by whoever reads the failure
