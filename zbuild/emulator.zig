@@ -607,12 +607,34 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
         run.addArgs(&.{ "--emulators", b.pathJoin(&.{ std.fs.path.dirname(sibling.directory(b)) orelse ".", "build", "emulator" }) });
     }
     run.setEnvironmentVariable("XZII_SERVICES", sibling.project(b, "xzii-services"));
+    run.addArgs(&.{ "--link-hold-us", b.fmt("{d}", .{linkHoldUs(b)}) });
     run.addArgs(&.{ "--runs", b.pathJoin(&.{ sibling.directory(b), ".run", "zlktr-xz" }) });
     run.addArg("--initramfs");
     run.addFileArg(initramfs);
     run.addArgs(&.{ "--wait", b.fmt("{d}", .{wait}) });
     run.addArgs(&.{ "--limit", b.fmt("{d}", .{limit_s}) });
     run.addArgs(&.{ "--covers", covers });
+}
+
+/// How long the emulator holds the mixer's and the jogs' ready lines after each frame, in
+/// microseconds: the option `-Dlink-hold-us`, 20,000 by default. On the unit those
+/// microcontrollers answer continuously, some 2,200 exchanges a second on the mixer's link
+/// and 1,700 on each jog's, and the emulator's models do the same when not held. The kernel's
+/// work for them then runs under emulation: on one of origin's 4-core runners the machine does
+/// its other work at about half its speed and binaries meet their budgets; on an 8-core
+/// development machine it costs about a tenth (the emulator's project's measure, its
+/// parity.md). Held 20 ms the machine is as fast on such a runner as before those models,
+/// and the kernel sees 50 exchanges a second at the most on each of those links: a start so
+/// says nothing of them at the unit's rate. `-Dlink-hold-us=0` runs them at the unit's rate.
+var link_hold_asked = false;
+var link_hold_us: u32 = 20_000;
+
+fn linkHoldUs(b: *std.Build) u32 {
+    if (!link_hold_asked) {
+        link_hold_us = b.option(u32, "link-hold-us", "How long the emulator holds the mixer's and the jogs' ready lines after each frame, in microseconds (20000; 0 for the unit's rate)") orelse 20_000;
+        link_hold_asked = true;
+    }
+    return link_hold_us;
 }
 
 /// Another build of the emulator than the one `emulator.lock` names, when one is asked for:

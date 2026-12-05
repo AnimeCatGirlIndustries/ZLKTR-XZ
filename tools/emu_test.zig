@@ -200,17 +200,6 @@ const fell_over_status = 69;
 /// Beside the run directories: a line a start that fell over.
 const fell_over_log = "fell-over.log";
 
-/// How long the emulator holds the mixer's and the jogs' ready lines after each frame, in
-/// microseconds. On the unit those microcontrollers answer continuously, some 2,400 exchanges
-/// a second on the mixer's link, and the emulator's models do the same when not held: the
-/// kernel's driver then works under emulation at several times its cost on the unit and
-/// starves the machine's other work (on one of origin's runners, held 2 ms, the tests' start
-/// took twice its time and the pure tests met their budget). Held 20 ms the machine is as
-/// fast there as before those models (the emulator's project's measure on such a runner):
-/// the driver then sees 50 exchanges a second at the most on each of those links, a
-/// forty-eighth of the unit's. So no start says anything of those links at the unit's rate.
-const link_hold_us = "20000";
-
 /// The run's own record of what it told the machine's monitor and what the monitor answered
 /// (`Qmp.tell`): `monitor.log` in the run's directory, kept with it when a start fails. A
 /// stick's plug or pull the machine refuses is read there, command by command. Set when a
@@ -236,6 +225,9 @@ const Args = struct {
     /// With no `xz_emu`: the lock that names the emulator's build, and the store its builds
     /// are kept in, one directory a tag.
     emulator_lock: []const u8 = "",
+    /// How long the emulator holds the mixer's and the jogs' ready lines after each frame,
+    /// in microseconds ("0": not held, the links at the unit's rate). The build says.
+    link_hold_us: []const u8 = "0",
     emulators: []const u8 = "",
     /// The directory the run directories are made in.
     runs: []const u8 = "",
@@ -511,7 +503,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         "--initrd",       args.initramfs,
         "--wait",         wait_text,
         // the mixer's and the jogs' ready lines held after each frame
-        "--link-hold-us", link_hold_us,
+        "--link-hold-us", args.link_hold_us,
     };
     // a start a test may ask a picture of keeps the graphics cores' logs, so that what the
     // 3D core's stand-in refused is there to be read by whoever reads the failure
@@ -2169,6 +2161,8 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.xzk = value;
         } else if (std.mem.eql(u8, arg, "--xz-emu")) {
             args.xz_emu = value;
+        } else if (std.mem.eql(u8, arg, "--link-hold-us")) {
+            args.link_hold_us = value;
         } else if (std.mem.eql(u8, arg, "--emulator-lock")) {
             args.emulator_lock = value;
         } else if (std.mem.eql(u8, arg, "--emulators")) {

@@ -88,6 +88,11 @@ for no new run: the run on `main` that follows is the landed commit's, and whoev
 looks at it. An area's run is made here, by `tools/land --area`. Here and on `origin` the
 emulator is the build `emulator.lock` names.
 
+The emulator holds the mixer's and the jogs' ready lines 20 ms a frame, which `origin`'s
+runners need: no start there is about those links at the unit's rate. This machine carries
+them unheld, so a change to `src/deck/links/`, `threads/Controls.zig` or the jog's code is
+also run here with `-Dlink-hold-us=0` on its areas.
+
 ## Landing work
 
 1. Work on a branch in your own worktree under `.claude/worktrees/`, cut from `main`.
