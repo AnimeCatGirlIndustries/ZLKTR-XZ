@@ -97,8 +97,16 @@ pub const Selection = struct {
 /// What the thread saw at its tick, or after a link's records.
 pub const Seen = struct {
     now_ms: u64,
-    /// A reply read from the power controller's link since it was opened.
-    power_answered: bool = false,
+    /// The power controller's frame carried by a transfer, as the driver says
+    /// (`OUTPUTS_STATE` bit 1): the driver's own, the release not asked, from its binding.
+    power_carried: bool = false,
+    /// The mixer's and the panel's frame written last gone out on the wire (each node
+    /// writable again: the driver's `EPOLLOUT`).
+    mixer_gone: bool = false,
+    panel_gone: bool = false,
+    /// The release of the mute asked and carried to the power controller (`OUTPUTS_STATE`
+    /// bits 0 and 1).
+    release_carried: bool = false,
     /// Every deck's stream running and its last block silent.
     decks_ready: bool = false,
     /// The draw thread has shown a frame; true where no screen is watched.
@@ -142,6 +150,7 @@ pub const Line = struct {
         held_starting,
         held_muted,
         running,
+        release_waiting,
         stopping,
         off,
         off_unanswered,
@@ -152,13 +161,13 @@ pub const Line = struct {
     pub fn words(what: What) []const u8 {
         return switch (what) {
             .starting => "starting",
-            .power_answered => "power controller: answering; its frame the driver's, nothing written by the program",
-            .power_unanswered => "power controller: no reply in the limit; going on",
-            .mixer_settled => "mixer: its frame taken by the driver",
+            .power_answered => "power controller: the driver's frame carried, the release not asked; nothing written by the program",
+            .power_unanswered => "power controller: no frame carried in the limit; going on",
+            .mixer_settled => "mixer: its frame gone out",
             .mixer_held => "mixer: held by the selection",
-            .mixer_unanswered => "mixer: its frame not taken by the driver in the limit; going on",
-            .panel => "panel: its frame taken by the driver",
-            .panel_unanswered => "panel: its frame not taken by the driver in the limit; going on",
+            .mixer_unanswered => "mixer: its frame not gone out in the limit; going on",
+            .panel => "panel: its frame gone out",
+            .panel_unanswered => "panel: its frame not gone out in the limit; going on",
             .streams => "streams: every deck running silent",
             .streams_waiting => "streams: not yet running silent; waiting",
             .screen => "screen: its first frame shown",
@@ -166,7 +175,8 @@ pub const Line = struct {
             .settle => "settle: passed",
             .held_starting => "held at starting by the selection: the mute's release not asked",
             .held_muted => "the outputs held: the mute's release not asked, by the selection",
-            .running => "running",
+            .running => "running: the release carried to the power controller, which opens its mute 2 s on and not before 10 s from its own start",
+            .release_waiting => "outputs: the release asked and not yet carried; waiting",
             .stopping => "stopping",
             .off => "off: the wound-down frame taken: the lights; the mute is not closed by it",
             .off_unanswered => "off: the wound-down frame not taken in the limit; going on",
@@ -238,10 +248,9 @@ pub const Machine = struct {
                 self.open = d.open;
                 self.asked = null;
                 switch (self.state) {
-                    .starting => if (d.open) {
-                        self.state = .running;
-                        effects.add(.{ .say = .{ .what = .running, .ms = d.now_ms -| (self.began_ms orelse d.now_ms) } });
-                    },
+                    // the call returns at once; `running` is said once a transfer has carried
+                    // the release (the tick's `release_carried`)
+                    .starting => {},
                     .stopping => if (!d.open) {
                         self.state = .off;
                         effects.add(.{ .say = .{ .what = .off, .ms = d.now_ms -| self.step_ms } });
@@ -314,7 +323,7 @@ pub const Machine = struct {
         const limit = config.machine.step_limit_ms;
         switch (self.step) {
             .power => {
-                if (seen.power_answered) {
+                if (seen.power_carried) {
                     self.done(effects, .power_answered, now, .mixer);
                 } else if (self.waited(now) >= limit) self.done(effects, .power_unanswered, now, .mixer);
             },
@@ -323,24 +332,24 @@ pub const Machine = struct {
                     self.mixer_done_ms = now;
                     self.done(effects, .mixer_held, now, .panel);
                 },
-                // done when the driver takes the frame: a reply comes only when it changes,
-                // and the mixer's follows its inputs, not our frame, so it is no sign the
-                // frame went out. A frame the driver does not take is passed at the limit
-                .settled => if (self.mixer_settled) {
+                // done when the frame the driver took has gone out on the wire (its node
+                // writable again): a reply comes only when it changes, and the mixer's
+                // follows its inputs, not our frame. Passed at the limit otherwise
+                .settled => if (self.mixer_settled and seen.mixer_gone) {
                     self.mixer_done_ms = now;
                     self.done(effects, .mixer_settled, now, .panel);
                 } else if (self.waited(now) >= limit) {
                     self.mixer_done_ms = now;
                     self.done(effects, .mixer_unanswered, now, .panel);
-                } else effects.add(.{ .write = .mixer_settled }),
+                } else if (!self.mixer_settled) effects.add(.{ .write = .mixer_settled }),
             },
             // the same: the panel echoes the frame it holds, so a frame it already had moves
             // no reply
-            .panel => if (self.panel_taken) {
+            .panel => if (self.panel_taken and seen.panel_gone) {
                 self.done(effects, .panel, now, .streams);
             } else if (self.waited(now) >= limit) {
                 self.done(effects, .panel_unanswered, now, .streams);
-            } else effects.add(.{ .write = .panel }),
+            } else if (!self.panel_taken) effects.add(.{ .write = .panel }),
             .streams => {
                 if (seen.decks_ready) {
                     self.streams_done_ms = now;
@@ -383,9 +392,16 @@ pub const Machine = struct {
                 self.asked = true;
                 effects.add(.{ .outputs = true });
             },
-            // the call is the thread's; its return is `outputs_done`. One the driver refused
-            // is asked again by the thread at each tick
-            .outputs => {},
+            // the call is the thread's, and returns at once; one the driver refused is asked
+            // again by the thread at each tick. Running once a transfer has carried the
+            // release: the controller then opens its mute itself, 2 s on
+            .outputs => if (self.open and seen.release_carried) {
+                self.state = .running;
+                effects.add(.{ .say = .{ .what = .running, .ms = now -| (self.began_ms orelse now) } });
+            } else if (!self.waiting_said and self.waited(now) >= limit) {
+                self.waiting_said = true;
+                effects.add(.{ .say = .{ .what = .release_waiting, .ms = self.waited(now) } });
+            },
         }
     }
 };
@@ -393,7 +409,7 @@ pub const Machine = struct {
 const testing = std.testing;
 
 fn seenAt(ms: u64) Seen {
-    return .{ .now_ms = ms, .power_answered = true, .decks_ready = false, .screen_shown = false };
+    return .{ .now_ms = ms, .power_carried = true, .mixer_gone = true, .panel_gone = true, .release_carried = true, .decks_ready = false, .screen_shown = false };
 }
 
 fn has(effects: Effects, effect: Effect) bool {
@@ -459,10 +475,36 @@ test "to running: the steps in their order, the outputs asked only the settle af
     const open = m.next(.{ .seen = s });
     try testing.expect(has(open, .{ .outputs = true }) and said(open, .settle));
     try testing.expectEqual(State.starting, m.state);
-    // the call returns: running
-    try testing.expect(said(m.next(.{ .outputs_done = .{ .open = true, .now_ms = s.now_ms + 5 } }), .running));
+    // the call returns at once: not yet running, the release not carried
+    try testing.expect(!said(m.next(.{ .outputs_done = .{ .open = true, .now_ms = s.now_ms + 5 } }), .running));
+    try testing.expectEqual(State.starting, m.state);
+    s.now_ms += 10;
+    s.release_carried = false;
+    try testing.expect(!said(m.next(.{ .seen = s }), .running));
+    // a transfer has carried it: running
+    s.now_ms += 10;
+    s.release_carried = true;
+    try testing.expect(said(m.next(.{ .seen = s }), .running));
     try testing.expectEqual(State.running, m.state);
     try testing.expect(m.outputsOpen());
+}
+
+test "the release never carried: said once at the limit, and the machine waits for it" {
+    var m: Machine = .{};
+    var t: u64 = 0;
+    var waits: u32 = 0;
+    while (t < 20_000) : (t += 10) {
+        const e = m.next(.{ .seen = .{ .now_ms = t, .power_carried = true, .mixer_gone = true, .panel_gone = true, .release_carried = false, .decks_ready = true, .screen_shown = true } });
+        for (e.slice()) |x| switch (x) {
+            .write => |f| _ = m.next(.{ .taken = .{ .frame = f, .now_ms = t } }),
+            .outputs => |o| _ = m.next(.{ .outputs_done = .{ .open = o, .now_ms = t } }),
+            .say => |l| if (l.what == .release_waiting) {
+                waits += 1;
+            },
+        };
+    }
+    try testing.expectEqual(@as(u32, 1), waits);
+    try testing.expectEqual(State.starting, m.state);
 }
 
 test "a restart of the program with the kernel long up takes the whole start: the outputs asked no sooner than the settle after its own streams" {
@@ -496,7 +538,7 @@ fn runMoving(m: *Machine, ready: bool, from: u64, to: u64) ?u64 {
     var t = from;
     var asked: ?u64 = null;
     while (t <= to) : (t += 10) {
-        const e = m.next(.{ .seen = .{ .now_ms = t, .power_answered = true, .decks_ready = ready, .screen_shown = true } });
+        const e = m.next(.{ .seen = .{ .now_ms = t, .power_carried = true, .mixer_gone = true, .panel_gone = true, .release_carried = true, .decks_ready = ready, .screen_shown = true } });
         for (e.slice()) |x| switch (x) {
             .write => |f| _ = m.next(.{ .taken = .{ .frame = f, .now_ms = t } }),
             .outputs => |o| if (o and asked == null) {
@@ -592,7 +634,7 @@ test "a mixer and a panel that never take their frames are passed at the limit; 
     var asked: ?u64 = null;
     while (t < 20_000) : (t += 10) {
         // the power controller answers; the mixer and the panel never take a frame
-        const e = m.next(.{ .seen = .{ .now_ms = t, .power_answered = true, .decks_ready = true, .screen_shown = true } });
+        const e = m.next(.{ .seen = .{ .now_ms = t, .power_carried = true, .mixer_gone = true, .panel_gone = true, .release_carried = true, .decks_ready = true, .screen_shown = true } });
         for (e.slice()) |x| switch (x) {
             .outputs => |o| if (o and asked == null) {
                 asked = t;
@@ -611,7 +653,7 @@ test "a step whose part never answers is said and passed after its limit; the st
     try testing.expect(said(m.next(.{ .seen = s }), .power_unanswered));
     try testing.expectEqual(Step.mixer, m.step);
     // no stream ever ready: waiting said once, the outputs never asked
-    var base: Seen = .{ .now_ms = 0, .power_answered = true };
+    var base: Seen = .{ .now_ms = 0, .power_carried = true, .mixer_gone = true, .panel_gone = true, .release_carried = true };
     var t: u64 = s.now_ms;
     var waits: u32 = 0;
     while (t < s.now_ms + 30_000) : (t += 10) {

@@ -163,25 +163,26 @@ project, and this spec and [controls.md](controls.md) point there.
 ### What is built
 
 `src/deck/machine/root.zig`, pure, run by the controls thread (`runMachine`) on its tick and
-after a link's records; `State.outputs` is gone from the controls' step. Against today's
-driver, so each step's "answered" and "gone out" have these meanings, which its log line
-says:
+after a link's records; `State.outputs` is gone from the controls' step. On the kernel's link
+driver of key `c011bf6b` (xz-linux `xz/docs/mculink/spec/README.md`): a frame has gone out
+when its node is writable again (`EPOLLOUT`, read by `Link.goneOut`), and the outputs call's
+state says what was asked and whether a transfer carried it (`Link.outputsState`).
 
 | Step | Built as | Its line, after `machine: ` |
 |---|---|---|
 | — | the first tick | `starting` |
-| 1 | the power controller's link has given a reply since it was opened; its frame is the driver's, the program writes it nothing | `power controller: answering; its frame the driver's, nothing written by the program (N ms)` |
-| 2 | the mixer's frame (its settings, the startup flag set, no standby asked), written until the driver takes it; done then. No reply is waited for: the driver delivers a reply only when it changes, the mixer's follows its inputs, so a frame it already holds moves none | `mixer: its frame taken by the driver (N ms)` |
-| 3 | the panel's frame, written until the driver takes it; done then (the panel echoes the frame it holds, so its reply need not move). The jogs' displays are written from the start, as before: they carry no sound | `panel: its frame taken by the driver (N ms)` |
+| 1 | the power controller's frame carried (`OUTPUTS_STATE` bit 1): the driver's own, sent from its binding with no release asked; the program writes the node nothing (the driver refuses a write) | `power controller: the driver's frame carried, the release not asked; nothing written by the program (N ms)` |
+| 2 | the mixer's frame (its settings, the startup flag set, no standby asked), written until the driver takes it; done when it has gone out on the wire. No reply is waited for: the driver delivers a reply only when it changes, and the mixer's follows its inputs | `mixer: its frame gone out (N ms)` |
+| 3 | the panel's frame, written until the driver takes it; done when it has gone out. The jogs' displays are written from the start, as before: they carry no sound | `panel: its frame gone out (N ms)` |
 | 4 | every deck's report says `running` and its last step 0 | `streams: every deck running silent (N ms)` |
 | 5 | the draw thread has shown a frame (`Draw.Said.frames`); passed where nothing draws | `screen: its first frame shown (N ms)` |
 | 6 | `config.machine.settle_ms` (5 s) from the later of steps 2 and 4; a deck no longer ready goes back to step 4 | `settle: passed (N ms)` |
-| 7 | the outputs call with "open" | the controls' `the running frame taken: the mute's release asked (N ms)` |
-| — | the call returned | `running (N ms)`, from the first tick |
+| 7 | the outputs call with "open", which returns at once | the controls' `the running frame taken: the mute's release asked (N ms)` |
+| — | a transfer has carried the release (`OUTPUTS_STATE` bits 0 and 1); not carried within the limit, said once, still waited for | `running: the release carried to the power controller, which opens its mute 2 s on and not before 10 s from its own start (N ms)`, from the first tick; or `outputs: the release asked and not yet carried; waiting (N ms)` |
 | stop | at the controls' stop, once the decks are done or after their wait, a sequence of steps each looked at on the tick with its limit; the controls thread lets the links go once it is `off`. Today one step: the outputs call with "muted", where they were asked open (the wound-down frame: lights) | `stopping`, then `off: the wound-down frame taken: the lights; the mute is not closed by it (N ms)`, or `off: the wound-down frame not taken in the limit; going on (N ms)` |
 
 Steps 1, 2, 3 and 5 are passed at `config.machine.step_limit_ms` (1 s) when their part says
-nothing, or the driver never takes their frame, the line then a
+nothing, or their frame never goes out, the line then a
 warning (`... in the limit; going on`); step 4 is waited
 for, said once at the limit. A node opened again mid-run is written its setting for the
 state reached: the mixer's settled frame and the panel's, once each was taken.
@@ -209,9 +210,11 @@ interrupted at any step, the settle included.
 
 ### The order it is built in
 
-The owner is built against today's driver first: the outputs call as it is, and a frame
-"gone out" taken to mean a write taken, said as that in the log. The kernel's new driver
-then changes one seam, `links/Link.zig`'s calls on the power controller's node.
+Built first against the earlier driver (a frame "gone out" taken as a write taken), then on
+key `c011bf6b`'s: a frame gone out is its node writable again, and `running` waits for the
+release to be carried. The lights by field (`MCULINK_IOC_POWER_SET`) are not used: no light
+of the power controller's frame is charted ([links.md](links.md)), so the program has none of
+its own to set, and the driver's stock lights stand.
 
 
 ### Tests

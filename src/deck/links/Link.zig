@@ -162,6 +162,13 @@ pub fn outputs(self: *Link, up: bool) bool {
     return false;
 }
 
+/// Whether the frame written last has gone out on the wire: the node writable again (the
+/// driver's `EPOLLOUT`), asked without waiting. False while the node is not open.
+pub fn goneOut(self: *const Link) bool {
+    const fd = self.node orelse return false;
+    return os.sys.writable(fd);
+}
+
 /// What the driver holds of the outputs call: what was asked, and whether a transfer has
 /// carried it to the power controller (`MCULINK_IOC_OUTPUTS_STATE`, bits 0 and 1). What the
 /// controller then does is its own: the mute released 2 s after an asked release is carried,

@@ -435,7 +435,7 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
 
 - The jog's standby (header byte 0 bit 7) is one way, until the jog's reset: it is a named
   setting nothing in the program sets.
-- `Link.Use.read` and `Link.outputsState` are reached only by tests (`outputsState` until the machine's owner reads its carried bit for `running`): the deck's thread opens
+- `Link.Use.read` is reached only by tests: the deck's thread opens
   its jog's node itself, and nothing in the program asks the outputs' state.
 - `Reader.next` loops without a count on malformed records.
 - The mixer's settings are written as recorded; the program sets none of them.

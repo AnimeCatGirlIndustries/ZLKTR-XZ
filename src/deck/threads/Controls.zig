@@ -513,6 +513,8 @@ pub fn look(self: *Controls) void {
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     self.feed(.{ .decks = .{ .since_start_ms = now_ms } });
     const power = &self.links[@backingInt(board.links.Id.power)];
+    // what the driver holds of the outputs call: the frame carried, and the release asked
+    const held = if (power.isOpen()) power.outputsState() else null;
     var shown = self.screen == null;
     if (self.screen) |published| {
         var drawn: Draw.Said = undefined;
@@ -520,7 +522,10 @@ pub fn look(self: *Controls) void {
     }
     self.runMachine(.{ .seen = .{
         .now_ms = now_ms,
-        .power_answered = power.isOpen() and power.reader.frames > 0,
+        .power_carried = if (held) |o| o.carried else false,
+        .release_carried = if (held) |o| o.up and o.carried else false,
+        .mixer_gone = self.links[@backingInt(board.links.Id.mixer)].goneOut(),
+        .panel_gone = self.links[@backingInt(board.links.Id.panel)].goneOut(),
         .decks_ready = ready,
         .screen_shown = shown,
     } });

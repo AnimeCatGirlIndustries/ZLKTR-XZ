@@ -75,6 +75,14 @@ pub fn readFile(path: [*:0]const u8, buf: []u8) ReadFile {
 pub const Write = union(enum) { wrote: usize, err: linux.E };
 
 /// Write `bytes` in one call: the count written, or the kernel's error.
+/// Whether the file would take a write now, asked without waiting (`poll` for `POLLOUT`,
+/// no time): on a link's node, that the frame written last has gone out on the wire.
+pub fn writable(fd: i32) bool {
+    var one = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.OUT, .revents = 0 }};
+    const rc = linux.poll(&one, 1, 0);
+    return !failed(rc) and rc == 1 and one[0].revents & linux.POLL.OUT != 0;
+}
+
 pub fn write(fd: i32, bytes: []const u8) Write {
     const rc = linux.write(fd, bytes.ptr, bytes.len);
     return if (failed(rc)) .{ .err = linux.errno(rc) } else .{ .wrote = rc };
