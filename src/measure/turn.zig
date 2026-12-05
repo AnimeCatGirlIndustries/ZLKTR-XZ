@@ -135,14 +135,19 @@ fn reading(blocks: u32, frames: u32, ppm: i32, what: []const u8) bool {
     }
     // each jog written its display's first frame, as the controls thread writes it in the
     // program: a jog takes its platter's inputs only while it is written frames (xz-linux,
-    // jog.md, "No frames at all"), so with none no press of PLAY reaches its deck
+    // jog.md, "No frames at all"), so with none no press of PLAY reaches its deck. Refused
+    // as busy, a frame written before still waits to go out, which is a display's frame too
     var displays: [board.decks]deck.links.Link = undefined;
     for (std.enums.values(board.Deck), &displays) |which, *d| d.* = .init(deck.links.jog_display.linkOf(which), .write);
     defer for (&displays) |*d| d.close();
     for (std.enums.values(board.Deck), &displays) |which, *d| {
         var shown: [deck.links.jog_display.frame_len]u8 = undefined;
         deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, which, .simple, d.counter, &shown);
-        if (!d.open() or d.write(&shown) != .wrote) {
+        const wrote = d.open() and switch (d.write(&shown)) {
+            .wrote, .busy => true,
+            .failed => false,
+        };
+        if (!wrote) {
             log.err("turn: {s}'s jog could not be written its display: its presses would not reach the deck", .{deck.threads.deck.name(which)});
             return false;
         }
