@@ -96,11 +96,13 @@ test "the outputs call: nothing asked since the driver bound, then up, then down
     try testing.expectEqual(@as(?Link.Outputs, null), link.outputsAsked());
 }
 
-test "the panel's first open: the state, its idle frame taken, and no reply" {
+test "the panel's first open: the state, nothing written; its idle frame, asked, taken; and no reply" {
     try far.rebound(.panel);
     var link = Link.init(.panel, .read_write);
     try testing.expect(link.open());
     defer link.close();
+    try testing.expectEqual(@as(u32, 0), link.written);
+    try testing.expectEqual(Link.Wrote.wrote, link.writeIdle());
     try testing.expectEqual(@as(u32, 1), link.written);
     try testing.expectEqual(@as(u32, 0), link.refused);
     try expectAnswering(&link);

@@ -12,6 +12,7 @@
 //!   jog         the jog wheel, read on the deck's own thread: its reply, and the tracker of the platter
 //!   arena       the deck's cache of audio: a pool of pages the disk thread fills and the decks read
 //!   control     what the controls mean: the controls thread's state and its one step
+//!   machine     the owner of the machine's state: its start and stop, the outputs, in order
 //!   files       files on a drive or a peer: what is asked of one, and the ring that asks, never waiting
 //!   engine      a deck's state, the platter's state machine, and the block made from them
 //!   codec       the decoders: a WAV's, an AIFF's, a FLAC's and an MP3's frames (their headers are core's)
@@ -33,6 +34,7 @@ pub const links = @import("links/root.zig");
 pub const jog = @import("jog/root.zig");
 pub const arena = @import("arena/root.zig");
 pub const control = @import("control/root.zig");
+pub const machine = @import("machine/root.zig");
 pub const files = @import("files/root.zig");
 pub const engine = @import("engine/root.zig");
 pub const codec = @import("codec/root.zig");
@@ -55,6 +57,7 @@ test {
     _ = jog;
     _ = arena;
     _ = control;
+    _ = machine;
     _ = files;
     _ = engine;
     _ = codec;

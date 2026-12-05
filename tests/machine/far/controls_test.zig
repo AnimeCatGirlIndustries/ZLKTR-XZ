@@ -92,7 +92,7 @@ const Running = struct {
         return error.TestUnexpectedResult;
     }
 
-    fn awaitOutputs(self: *Running, want: deck.control.step.Outputs, within_ms: u64) !void {
+    fn awaitOutputs(self: *Running, want: deck.threads.Controls.Outputs, within_ms: u64) !void {
         const until = os.sys.monotonicNs() + within_ms * std.time.ns_per_ms;
         while (os.sys.monotonicNs() < until) {
             if ((try self.said()).outputs == want) return;
@@ -123,7 +123,7 @@ test "the controls thread: a slider moved at the power controller's far end is t
     for (&running.rings) |*ring| try testing.expect(!ring.pop(&command));
 
     // The outputs stay down while no deck has published a block
-    try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
+    try testing.expectEqual(deck.threads.Controls.Outputs.down, (try running.said()).outputs);
     // Each deck publishes one, as its thread does once it has its device: one still trying
     // its device, the other running but not silent, and the outputs stay down
     var playing = reportAt(.running);
@@ -131,22 +131,24 @@ test "the controls thread: a slider moved at the power controller's far end is t
     running.reports[@backingInt(board.Deck.left)].publish(&reportAt(.trying));
     running.reports[@backingInt(board.Deck.right)].publish(&playing);
     far.sleepMs(100);
-    try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
+    try testing.expectEqual(deck.threads.Controls.Outputs.down, (try running.said()).outputs);
     // both running and silent: the outputs come up the settle after, counted from then,
     // however long the kernel has been up, and not before
-    const settle = deck.config.control.outputs_settle_ms;
+    const settle = deck.config.machine.settle_ms;
     for (&running.reports) |*report| report.publish(&reportAt(.running));
     const ready_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     far.sleepMs(settle / 2);
-    try testing.expectEqual(deck.control.step.Outputs.down, (try running.said()).outputs);
-    try running.awaitOutputs(.up, settle + 1_000);
+    try testing.expectEqual(deck.threads.Controls.Outputs.down, (try running.said()).outputs);
+    // the steps whose far ends say nothing here (the mixer, the panel) are passed at their
+    // limit, so the settle may begin after the decks' readiness
+    try running.awaitOutputs(.up, settle + 3 * deck.config.machine.step_limit_ms + 1_000);
     try testing.expect(os.sys.monotonicNs() / std.time.ns_per_ms >= ready_ms + settle);
 
     // A stop: the decks say they are done, and the outputs are taken down
     for (&running.reports) |*report| report.publish(&reportAt(.done));
     running.controls.stop();
     const last = try running.said();
-    try testing.expectEqual(deck.control.step.Outputs.down, last.outputs);
+    try testing.expectEqual(deck.threads.Controls.Outputs.down, last.outputs);
     try testing.expectEqual(@as(u32, 0), last.dropped);
     try testing.expectEqual(@as(u32, 0), last.sent);
     // no control here asks the disk thread anything: no row of the map is LOAD yet

@@ -320,7 +320,7 @@ waits `control.stop_within_ms` (500) for the decks before the outputs go down wi
 |---|---|---|
 | `surface[deck]` | SHIFT, JOG MODE, the settings, the slider | below |
 | `request`, `asked`, `holds` | each deck's load as asked of the disk thread and as sent to the deck, by number | LOAD pressed asks the disk thread for a load under the next number. A lane `ready` with the number last asked sends `load` once. A lane `empty` or `loading` after a load was sent sends `unload` once. A lane `gone` or `refused` sends nothing |
-| `outputs`, `ready_ms` | the analogue outputs as last asked; the tick since which the decks have been ready | up once every deck's phase has been `running` with its last step 0, without a break, for `control.outputs_settle_ms` (5,000), counted from the first such tick: the program's own start, never the kernel's clock. A deck no longer ready before then starts the count again. Brought up tens of milliseconds after the streams start and the links' frames are written, they give a pop that is heard. Down at the stop. Each call is said with how long it took: `the outputs are up (N ms)`, `the outputs are down (N ms)`, or `the outputs could not be brought up: asked again at each tick` |
+| (the outputs) | not the step's | the machine's owner asks them, in its order ([machine.md](machine.md), "What is built") |
 | `changed` | the changes a hand has made to what is kept on a drive | below |
 | `jog_display` | what the jogs' displays show | a setting of the menu's, kept on a drive |
 | `menu`, `browser`, `listing`, `pairing`, `browse_count` | the settings menu, the file browser and the pairing dialog | MENU, BROWSE, the browse encoder and the touch screen |
@@ -640,7 +640,7 @@ Unbuilt, or a stand-in:
 
 - The tracker and the platter's state machine move to core, decided per file in
   [deck.md](deck.md), "Open".
-- `control.outputs_settle_ms` (5,000) is the one settle heard clean at the unit after a restart of the program; the least clean time is being stepped down there. What in the start the outputs must wait for (the streams' clocks, the mixer taking its frame) is not separated: the settle is counted from the decks' readiness, which follows both. The click at a boot, before the program asks anything, is the kernel's: the power controller is sent no valid muted frame from the driver's binding ([machine.md](machine.md)).
+- The outputs' settle and what the outputs call does are the machine's ([machine.md](machine.md)).
 - CUE is decoded and ignored. The loop keys are not charted. What the controls do with both is proposed above ("CUE and the loop keys").
 - Standby and wake are not built: the shape is settled (the program's, the system running), the rest proposed above for the owner to read.
 - CDJ mode does not exist.

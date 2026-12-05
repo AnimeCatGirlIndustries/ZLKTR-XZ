@@ -5,7 +5,8 @@
 //!
 //! It is what is not the platter (spec/controls.md, "The controls thread's state"): SHIFT and
 //! its cool-down, the brake, start and lift settings with the knob and the overlay, the TEMPO
-//! slider's reading and TEMPO RESET's press, LOAD, the outputs and a drive's settings. The
+//! slider's reading and TEMPO RESET's press, LOAD and a drive's settings. The outputs are the
+//! machine's (`machine/`). The
 //! jog, PLAY and the platter's state are the deck's, read from its own link (D44, D55); the
 //! tempo and its lock are the deck's too (D51). What the deck is given goes two ways: events
 //! on its ring (load, unload, TEMPO RESET), and levels in its published surface.
@@ -29,11 +30,6 @@ const jog_display = @import("../links/jog_display.zig");
 const net = @import("../net/root.zig");
 
 pub const State = struct {
-    /// What was last asked of the analogue outputs.
-    outputs: Outputs = .down,
-    /// The first tick, in milliseconds of the monotonic clock, since which the decks have
-    /// been ready without a break, while the outputs are down: the settle's start.
-    ready_ms: ?u64 = null,
     /// The number given to the load last asked of the disk thread, by any deck: the next
     /// is one more.
     request: u32 = 0,
@@ -64,8 +60,6 @@ pub const State = struct {
     unruled: u32 = 0,
 };
 
-pub const Outputs = enum { down, up };
-
 pub const Input = union(enum) {
     /// One change the control map's decoder told: which control, its value, and whether it
     /// is the control as it stands and not a change seen.
@@ -77,7 +71,7 @@ pub const Input = union(enum) {
     /// running and its last block was silent (its report's phase `running` and its step 0);
     /// and how long it is since the kernel's start (the monotonic clock, the one a reply's
     /// time is on).
-    decks: struct { ready: bool, since_start_ms: u64 },
+    decks: struct { since_start_ms: u64 },
     /// The touch screen: a finger at a pixel of the panel, or lifted, and when it was read
     /// (the monotonic clock).
     touch: struct { at: ?touch.Point, t_ns: u64 },
@@ -89,8 +83,6 @@ pub const Input = union(enum) {
     pairing: ?net.pairing.Pairing,
     /// A navigation request found the disk ring full; keep the last page usable.
     browse_refused,
-    /// The program is stopping and the decks have said they are done.
-    stopped,
 };
 
 pub const Effect = union(enum) {
@@ -101,8 +93,6 @@ pub const Effect = union(enum) {
     /// Ask this of the disk thread.
     disk: disk.Request,
     net: net.Request,
-    /// Bring the analogue outputs up, or take them down.
-    outputs: Outputs,
 };
 
 /// What one input leaves to be done: one effect at most, but on a drive's settings, which
@@ -242,22 +232,6 @@ pub fn step(state: *State, input: Input) Effects {
             }
         },
         .decks => |decks| {
-            // The outputs come up once the decks have been ready, without a break, for
-            // `config.control.outputs_settle_ms`, counted from the first tick they were:
-            // the program's own start, never the kernel's clock. A deck no longer ready
-            // before then starts the count again.
-            if (state.outputs == .down) {
-                if (!decks.ready) {
-                    state.ready_ms = null;
-                } else {
-                    const since = state.ready_ms orelse decks.since_start_ms;
-                    state.ready_ms = since;
-                    if (decks.since_start_ms -| since >= config.control.outputs_settle_ms) {
-                        state.outputs = .up;
-                        effects.add(.{ .outputs = .up });
-                    }
-                }
-            }
             // What each knob sets, again: a cool-down of SHIFT or JOG MODE ended. It moves
             // no level the deck is given.
             for (&state.surface) |*d| d.settings.follow(d.knob(decks.since_start_ms));
@@ -374,12 +348,6 @@ pub fn step(state: *State, input: Input) Effects {
                 if (!std.meta.eql(was, d.published())) effects.add(.{ .surface = deck });
             }
         },
-        .stopped => {
-            if (state.outputs == .up) {
-                state.outputs = .down;
-                effects.add(.{ .outputs = .down });
-            }
-        },
     }
     return effects;
 }
@@ -439,7 +407,7 @@ fn changedAt(control: control_map.Control, value: u16, ms: u64) Input {
 
 /// The thread's tick at `ms`, the decks not yet running silent.
 fn tickAt(ms: u64) Input {
-    return .{ .decks = .{ .ready = false, .since_start_ms = ms } };
+    return .{ .decks = .{ .since_start_ms = ms } };
 }
 
 /// A knob's change told at `ms` milliseconds.
@@ -634,48 +602,6 @@ test "NETWORK asks for pairing, CANCEL ends it, and an overlay takes touches bef
     // The overlay covers the left of NETWORK's pair row. It must not start pairing.
     const taken = step(&state, touchAt(pair.x + 5, pair.y + 5, t + targets.pop_ns));
     for (taken.slice()) |effect| try testing.expect(effect != .net);
-}
-
-test "the outputs are brought up once, the settle after the decks are first ready, however long the kernel has been up" {
-    const settle = config.control.outputs_settle_ms;
-    // a restart of the program with the kernel up three minutes: nothing at the first tick
-    // the decks are ready, as the pop at the unit needed
-    const t0: u64 = 181_000;
-    var state: State = .{};
-    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = t0 - 10 } }));
-    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = t0 } }));
-    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = t0 + settle - 1 } }));
-    try testing.expectEqual(Outputs.down, state.outputs);
-    const up = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = t0 + settle } });
-    try testing.expectEqual(@as(usize, 1), up.slice().len);
-    try testing.expectEqual(Effect{ .outputs = .up }, up.slice()[0]);
-    // and not again, tick after tick, nor taken down by a deck no longer silent
-    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = t0 + settle + 10 } }));
-    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = t0 + settle + 20 } }));
-    try testing.expectEqual(Outputs.up, state.outputs);
-}
-
-test "a deck no longer ready before the settle has passed starts the count again" {
-    const settle = config.control.outputs_settle_ms;
-    var state: State = .{};
-    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 1_000 } }));
-    // a deck's device lost and found again before the settle
-    try expectNothing(step(&state, .{ .decks = .{ .ready = false, .since_start_ms = 2_000 } }));
-    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 3_000 } }));
-    try expectNothing(step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 1_000 + settle } }));
-    try testing.expectEqual(Outputs.down, state.outputs);
-    try testing.expectEqual(@as(usize, 1), step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 3_000 + settle } }).slice().len);
-}
-
-test "at a stop the outputs are taken down if they were up, once" {
-    var state: State = .{};
-    try expectNothing(step(&state, .stopped));
-    _ = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 20_000 } });
-    _ = step(&state, .{ .decks = .{ .ready = true, .since_start_ms = 20_000 + config.control.outputs_settle_ms } });
-    const down = step(&state, .stopped);
-    try testing.expectEqual(@as(usize, 1), down.slice().len);
-    try testing.expectEqual(Effect{ .outputs = .down }, down.slice()[0]);
-    try expectNothing(step(&state, .stopped));
 }
 
 /// A deck's lane as the disk thread publishes it.
@@ -1002,15 +928,14 @@ test "no input leaves more to be done than an input may" {
     read.deck[0].brake_ms = 700;
     read.deck[1].lift_ms = 700;
     const inputs = [_]Input{
-        level(.{ .tempo = .left }, 0),                           changed(.{ .tempo = .right }, 16383),
-        changed(.browse, 1),                                     .{ .decks = .{ .ready = true, .since_start_ms = 1 << 40 } },
-        .stopped,                                                changed(.{ .load = .left }, 1),
-        laneSaid(.left, .{ .ready = trackOf(.left, 1, 1, 10) }), laneSaid(.left, .empty),
-        changed(.{ .shift = .left }, 1),                         changedAt(.{ .shift = .right }, 0, 1),
-        changed(.{ .jog_mode = .right }, 1),                     changed(.{ .tempo_reset = .left }, 1),
-        changed(.{ .vinyl_speed = .right }, 700),                tickAt(1 << 40),
-        touchOn(.left, .lock, 1 << 40),                          lifted(1 << 40),
-        .{ .preferences = read },
+        level(.{ .tempo = .left }, 0),         changed(.{ .tempo = .right }, 16383),
+        changed(.browse, 1),                   .{ .decks = .{ .since_start_ms = 1 << 40 } },
+        changed(.{ .load = .left }, 1),        laneSaid(.left, .{ .ready = trackOf(.left, 1, 1, 10) }),
+        laneSaid(.left, .empty),               changed(.{ .shift = .left }, 1),
+        changedAt(.{ .shift = .right }, 0, 1), changed(.{ .jog_mode = .right }, 1),
+        changed(.{ .tempo_reset = .left }, 1), changed(.{ .vinyl_speed = .right }, 700),
+        tickAt(1 << 40),                       touchOn(.left, .lock, 1 << 40),
+        lifted(1 << 40),                       .{ .preferences = read },
     };
     for (inputs) |first| {
         var state: State = .{};

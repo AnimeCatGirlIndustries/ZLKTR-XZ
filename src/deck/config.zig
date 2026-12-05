@@ -352,15 +352,6 @@ pub const control = struct {
     /// change at most every 2 ms.
     pub const records_a_wake = 16;
 
-    /// How long the analogue outputs stay down after the decks are first ready (each
-    /// stream running and silent), counted from the program's own start, never from the
-    /// kernel's: brought up tens of milliseconds after the streams start and the links'
-    /// frames are written, they give a pop that is heard; 5 s after, they are clean (the
-    /// unit, a restart of the program with the kernel long up, 2026-12-05,
-    /// `../xz-vault/sittings/20261205-rollout-click/`). Shorter is not yet tried: the
-    /// least clean time is to be stepped down at the unit.
-    pub const outputs_settle_ms = 5_000;
-
     /// A choice: how long the controls thread waits at a stop for the decks to say they
     /// are done before it takes the outputs down without them, in milliseconds.
     pub const stop_within_ms = 500;
@@ -681,4 +672,30 @@ pub const net = struct {
     /// included. The old by-value mDNS decode overran 64 KiB here. MC4 places the
     /// message table in Discovery; the established thread budget is retained.
     pub const stack_bytes = 256 * 1024;
+};
+
+/// The owner of the machine's state (src/deck/machine/; docs/components/deck/spec/machine.md).
+pub const machine = struct {
+    /// How long the analogue outputs stay down after the later of the mixer's frame and the
+    /// streams running silent, counted from that moment, never from the kernel's start:
+    /// opened tens of milliseconds after the streams start and the links' frames are written,
+    /// they give a pop that is heard; 5 s after, they are clean (the unit, a restart of the
+    /// program with the kernel long up, 2026-12-05, `../xz-vault/sittings/20261205-rollout-click/`).
+    /// To be replaced by the condition the power controller's firmware gives, when the
+    /// kernel's project has it.
+    pub const settle_ms = 5_000;
+
+    /// A choice: how long a step waits for its part to answer before it is said and passed.
+    /// The streams are the one step not passed: with none running the outputs stay muted.
+    pub const step_limit_ms = 1_000;
+
+    /// How long the mixer is sent its start's frame (byte 33 at `0x10`) before its settled
+    /// frame: a stock cold start sends it in its first 49 frames, which end about 120 ms in
+    /// (spec/links.md, "What a stock cold start sends"). Today a frame gone out is not
+    /// counted, so this time stands for the 49.
+    pub const mixer_start_ms = 120;
+
+    /// A choice: how often the utility plan's program reads `/run/deck.machine`, in
+    /// milliseconds: a hold written there takes effect within this.
+    pub const selection_read_ms = 500;
 };

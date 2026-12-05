@@ -19,9 +19,9 @@ phase (`threads/deck_phase.zig`). Standby is not built.
 | 1 | The kernel's link driver clocks every link from its binding. A link nothing has written is sent zeros, which carry no check a microcontroller accepts. The power controller is assumed to keep the outputs muted on them: it is not known what it does with frames it refuses, and it may hold the last frame it accepted | the kernel |
 | 2 | The supervisor writes the governor, places the audio interrupt, sets the identity, brings the interface up and starts the program | `src/supervisor/plan.zig` |
 | 3 | Each deck's thread opens its sound device, asks its stream, prepares it and writes blocks of silence from its first turn: the card's streams run from here. It opens its jog's node to read | `threads/deck.zig`, `audio/Output.zig` `open` |
-| 4 | The controls thread opens the five links in the board's order (power, panel, mixer, the two jogs). Opening a link writes its idle frame at once: the panel's and the mixer's, recorded bus traffic. The power controller is written nothing. The jogs' display frames follow | `threads/Controls.zig` `run`, `links/Link.zig` `open`, `links/idle_frames.zig` |
+| 4 | The controls thread opens the five links in the board's order (power, panel, mixer, the two jogs). Opening writes nothing: the panel's and the mixer's frames are the machine's owner's to write, in its steps; the jogs' displays are written from its panel step. The power controller is written nothing | `threads/Controls.zig` `run`, `links/Link.zig` `open` |
 | 5 | The draw thread opens the display and shows its first frame. The backlight is as the kernel left it | `threads/Draw.zig` |
-| 6 | Once both decks have been running and silent, without a break, for `config.control.outputs_settle_ms` (5 s), counted from the first controls tick (10 ms) at which they were, the outputs are asked up by one call on the power controller's node, and the call is said | `control/step.zig`, the `decks` event; `threads/Controls.zig` `outputs` |
+| 6 | The machine's owner takes the start's steps in order (below, "What is built") and asks the outputs open after the settle | `machine/root.zig`, run by `threads/Controls.zig` |
 
 ### The stop, as it happens
 
@@ -36,7 +36,7 @@ phase (`threads/deck_phase.zig`). Standby is not built.
 
 | | Finding | Source |
 |---|---|---|
-| 1 | The time that held the outputs down was counted on the kernel's clock since its start (10 s), not from anything the program did, so at a restart of the program with the kernel long up the outputs came up tens of milliseconds after the streams were started and the idle frames written, and a pop was heard there. With the outputs asked 5 s after the decks were ready, a restart was silent at the unit (`../xz-vault/sittings/20261205-rollout-click/`, `deck-b3-kmsg.log`). The settle is now counted from the decks' readiness; its least clean length is being stepped down at the unit | `control/step.zig`, `config.zig` `outputs_settle_ms` |
+| 1 | The time that held the outputs down was counted on the kernel's clock since its start (10 s), not from anything the program did, so at a restart of the program with the kernel long up the outputs came up tens of milliseconds after the streams were started and the idle frames written, and a pop was heard there. With the outputs asked 5 s after the decks were ready, a restart was silent at the unit (`../xz-vault/sittings/20261205-rollout-click/`, `deck-b3-kmsg.log`). The settle is now counted from the decks' readiness; its least clean length is being stepped down at the unit | `control/step.zig`, `config.zig` `machine.settle_ms` |
 | 2 | The reason for the 10 s was never known (`config.zig` says so): it was a time found by ear at cold starts, standing in for an order | `config.zig` |
 | 3 | Nothing is said when the outputs come up, when a link's first frame is written, or when a stream starts. The stop says its steps; the start says `started` twice | `threads/Controls.zig`, `lifecycle.zig` |
 | 4 | A link's first frame is a side effect of opening its node, in the order of the board's table. A node that goes and comes back mid-run is opened the same way: the mixer is written its idle frame again with the outputs up | `links/Link.zig` `open` |
@@ -111,7 +111,7 @@ before:
 | 3 | The panel's frame and the jogs' displays at rest | each has answered |
 | 4 | The streams, silence | each deck's stream has ended a period: its clock seen running |
 | 5 | The screen: the first frame, then the backlight | the frame's flip is done |
-| 6 | The settle | the time the outputs need after steps 2 and 4, counted from the later of them. Built today as `config.control.outputs_settle_ms` (5 s) from the decks' readiness, which follows both; heard clean at 5 s, the least being stepped down at the unit |
+| 6 | The settle | the time the outputs need after steps 2 and 4, counted from the later of them. Built today as `config.machine.settle_ms` (5 s) from the decks' readiness, which follows both; heard clean at 5 s, the least being stepped down at the unit |
 | 7 | The outputs open | the driver's call has returned |
 | 8 | The lights, the decks, the mixer's settings | at once |
 
@@ -159,6 +159,45 @@ What the owner needs of the driver's calls:
 
 The power controller's frame, its states and its timers are described once, by the kernel's
 project, and this spec and [controls.md](controls.md) point there.
+
+### What is built
+
+`src/deck/machine/root.zig`, pure, run by the controls thread (`runMachine`) on its tick and
+after a link's records; `State.outputs` is gone from the controls' step. Against today's
+driver, so each step's "answered" and "gone out" have these meanings, which its log line
+says:
+
+| Step | Built as | Its line, after `machine: ` |
+|---|---|---|
+| — | the first tick | `starting` |
+| 1 | the power controller's link has given a reply since it was opened; its frame is the driver's, the program writes it nothing | `power controller: answering; its frame the driver's, nothing written by the program (N ms)` |
+| 2 | the mixer's start frame (byte 33 at `0x10`) written until the driver takes it; after `config.machine.mixer_start_ms` (120 ms, standing for the stock start's 49 frames, which are not counted) the settled frame, until taken; done at the mixer's next reply | `mixer: the start's frame taken by the driver (N ms)`, `mixer: its settled frame taken by the driver (N ms)` |
+| 3 | the panel's frame until taken; done at its next reply; from then the jogs' displays are written | `panel: its frame taken by the driver; the jogs' displays written (N ms)` |
+| 4 | every deck's report says `running` and its last step 0 | `streams: every deck running silent (N ms)` |
+| 5 | the draw thread has shown a frame (`Draw.Said.frames`); passed where nothing draws | `screen: its first frame shown (N ms)` |
+| 6 | `config.machine.settle_ms` (5 s) from the later of steps 2 and 4; a deck no longer ready goes back to step 4 | `settle: passed (N ms)` |
+| 7 | the outputs call with "open" | the controls' `the running frame taken: the mute's release asked (N ms)` |
+| — | the call returned | `running (N ms)`, from the first tick |
+| stop | at the controls' stop, once the decks are done or after their wait: the outputs call with "muted", where they were asked open | `stopping`, then `off: the wound-down frame taken: the lights; the mute is not closed by it (N ms)` |
+
+Steps 1, 2, 3 and 5 are passed at `config.machine.step_limit_ms` (1 s) when their part says
+nothing, the line then a warning (`... no reply in the limit; going on`); step 4 is waited
+for, said once at the limit. A node opened again mid-run is written its setting for the
+state reached: the mixer's settled frame and the panel's, once each was taken.
+
+In the utility plan (`dev` on the kernel's line) `/run/deck.machine` is read every
+`config.machine.selection_read_ms` (500): `starting` holds the machine short of asking the
+outputs open; `outputs=muted` the same, said as the outputs held; `mixer=start`, `mixer=settled`
+or `mixer=none` the mixer's frames held; `running`, `outputs=open` and `mixer=stock` undo them.
+The release plan reads no such file.
+
+What the outputs call does, by the power controller's firmware as the kernel's project
+reads it: "open" asks the controller to release its mute, which it does 2 s after the later
+of that request and its own 10 s from releasing the SoC's reset; "muted" is the wound-down
+frame, which darkens lights and closes nothing. Once released the mute is closed only by the
+controller's power-down. So on a restart of the program, a restart of the machine or a
+kexec the mute is open, and the silence at those starts and stops is the audio path's. Not
+built: standby; the stop waiting on a real mute, which does not exist on a warm path.
 
 ### The order it is built in
 

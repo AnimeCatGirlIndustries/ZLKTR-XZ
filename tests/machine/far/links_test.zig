@@ -53,6 +53,8 @@ fn drain(link: *Link) void {
 test "the panel: a reply at its far end is told once; the same again is not; a changed one is" {
     var link = Link.init(.panel, .read_write);
     try testing.expect(link.open());
+    // opening writes nothing; the program's owner of the machine writes the idle frame
+    try testing.expectEqual(Link.Wrote.wrote, link.writeIdle());
     defer link.close();
     drain(&link);
     const before = link.reader.frames;
@@ -73,7 +75,7 @@ test "the panel: a reply at its far end is told once; the same again is not; a c
     try testing.expectEqual(before + 2, link.reader.frames);
     try testing.expectEqual(@as(u32, 0), link.reader.lost);
 
-    // and the frame this program wrote the panel at an open is what the panel was sent
+    // and the idle frame written after the open is what the panel was sent
     var buf: [links.max_write]u8 = undefined;
     far.sent(.panel, deck.links.idle_frames.of(.panel, 0, &buf).?);
 }

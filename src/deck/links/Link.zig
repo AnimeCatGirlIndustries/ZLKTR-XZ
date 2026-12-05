@@ -60,31 +60,31 @@ fn of(self: *const Link) board.links.Link {
     return board.links.of(self.reader.link);
 }
 
-/// Open the node: at start and after it was added again, the same way, and write the link
-/// its idle frame at once: until a frame is written the driver sends zeros. The power
-/// controller has none and is written nothing, so the machine's outputs stay as they were;
-/// nor have the jogs, whose frames are their displays', written by their owner after the
-/// open (`jog_display`). An opener that only reads writes nothing; one that only writes is
-/// told no state and reads nothing.
+/// Open the node: at start and after it was added again, the same way. Opening writes
+/// nothing: what a link is sent first, and when, is its writer's to say (the owner of the
+/// machine's state for the mixer and the panel, `writeIdle` or a frame of its own; the jogs'
+/// displays for the jogs). Until a frame is written the driver sends zeros. An opener that
+/// only reads writes nothing; one that only writes is told no state and reads nothing.
 /// False when the node does not open; a link that is open stays as it is.
 pub fn open(self: *Link) bool {
     if (self.node != null) return true;
     self.node = os.sys.open(self.of().node, .{ .ACCMODE = self.use.accMode(), .NONBLOCK = true }, 0) orelse return false;
     if (self.use.reads()) self.reader.begin();
-    if (self.use.writes()) self.writeIdle();
     return true;
 }
 
-fn writeIdle(self: *Link) void {
+/// Write the link its idle frame (`idle_frames`), not waiting: what the write came to. A
+/// link with none (the power controller, the jogs) is written nothing, and that is `wrote`.
+/// A refusal for another reason than the frame before still waiting is said.
+pub fn writeIdle(self: *Link) Wrote {
     var buf: [board.links.max_write]u8 = undefined;
-    const frame = idle_frames.of(self.reader.link, self.counter, &buf) orelse return;
-    // refused because the frame written before still waits to go out: that frame stands,
-    // which is an idle frame too, and the count says it happened. Anything else is a fault
-    // of the node
-    switch (self.write(frame)) {
+    const frame = idle_frames.of(self.reader.link, self.counter, &buf) orelse return .wrote;
+    const wrote = self.write(frame);
+    switch (wrote) {
         .wrote, .busy => {},
         .failed => |e| log.err("{s}: the idle frame was not written: {t}", .{ self.of().node, e }),
     }
+    return wrote;
 }
 
 pub const Wrote = union(enum) {

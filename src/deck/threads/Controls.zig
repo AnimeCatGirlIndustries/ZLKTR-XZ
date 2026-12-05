@@ -38,11 +38,16 @@ const settings = @import("../control/settings.zig");
 const targets = @import("../scene/targets.zig");
 const jog_view = @import("../control/jog_view.zig");
 const waveform = @import("../waveform/overview.zig");
+const machine = @import("../machine/root.zig");
+const Draw = @import("Draw.zig");
 const touch_input = control_links.touch;
 const TouchDevice = control_links.TouchDevice;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.controls);
+/// The owner of the machine's state says its steps under its own name: the runner waits on
+/// `machine: running` and `machine: stopping` by the console.
+const machine_log = std.log.scoped(.machine);
 const Link = control_links.Link;
 const control_map = control_links.control_map;
 const jog_display = control_links.jog_display;
@@ -85,6 +90,8 @@ pub const Net = struct {
 };
 
 /// What the thread says of itself, published at each tick.
+pub const Outputs = enum { down, up };
+
 pub const Said = struct {
     /// Each deck's brake, start and lift, BEAT, the lock, the knob's place and the overlay's
     /// times: what the screen's overlay is drawn from. The tempo and its lock are the deck's,
@@ -99,8 +106,9 @@ pub const Said = struct {
     jog_display: control_links.jog_display.Mode = .simple,
     /// Whether the touch screen's input device is open.
     touch: bool = false,
-    /// What was last asked of the analogue outputs.
-    outputs: step.Outputs = .down,
+    /// The analogue outputs as last confirmed, and the machine's state.
+    outputs: Outputs = .down,
+    machine: machine.State = .starting,
     /// Events put on a deck's ring, and events a ring had no room for.
     sent: u32 = 0,
     dropped: u32 = 0,
@@ -188,8 +196,19 @@ touch: TouchDevice = .{},
 touch_sought_ns: u64 = 0,
 decoder: control_map.Decoder = .{},
 state: step.State = .{},
-/// What is still to be asked of the outputs: the power controller's node was not open.
-outputs_owed: ?step.Outputs = null,
+/// What is still to be asked of the outputs, open or muted: the power controller's node was
+/// not open, or the driver refused.
+outputs_owed: ?bool = null,
+/// The owner of the machine's state, which this thread runs.
+owner: machine.Machine = .{},
+/// The draw thread's published state, for the screen's step: null where nothing draws.
+screen: ?*rt.Published(Draw.Said) = null,
+/// The jogs' displays may be written: the machine's panel step is done.
+jogs_on: bool = false,
+/// The utility plan's: `dev` on the kernel's command line, so `/run/deck.machine` is read.
+dev: bool = false,
+/// When `/run/deck.machine` was last read.
+selection_read_ns: u64 = 0,
 /// Each deck's phase as its report last gave it; null until it has published one.
 phase: [board.decks]?engine.report.Phase = @splat(null),
 /// Whether each deck's last report was of a silent block: its step 0.
@@ -248,6 +267,8 @@ fn run(self: *Controls, thread: *Thread) !void {
     if (!self.touch.open()) log.warn("no input device \"{s}\" opens: touches are not read until it does", .{config.touch.name});
     self.touch_sought_ns = os.sys.monotonicNs();
     defer self.touch.close();
+    self.dev = utilityPlan();
+    self.readSelection();
     self.viewJogs();
     self.publish();
     self.publishPreferences();
@@ -264,8 +285,8 @@ fn run(self: *Controls, thread: *Thread) !void {
             const late = os.sys.monotonicNs() >= by;
             if (self.decksDone() or late) {
                 if (late) log.warn("the decks did not say they were done within {d} ms: the outputs are taken down without it", .{config.control.stop_within_ms}) else log.info("stopping: the decks are done", .{});
-                self.feed(.stopped);
-                log.info("stopping: the outputs taken down; the links let go", .{});
+                self.runMachine(.{ .stopping = os.sys.monotonicNs() / std.time.ns_per_ms });
+                log.info("stopping: the links let go", .{});
                 break;
             }
         }
@@ -435,7 +456,9 @@ fn onTick(self: *Controls) void {
                 jog_of.budget = 0;
                 jog_of.fault_said = false;
             },
-            .power, .panel, .mixer => {},
+            .panel => self.runMachine(.{ .reopened = .panel }),
+            .mixer => self.runMachine(.{ .reopened = .mixer }),
+            .power => {},
         };
     }
     self.viewJogs();
@@ -445,12 +468,13 @@ fn onTick(self: *Controls) void {
         self.touch_sought_ns = now;
         if (self.touch.open()) log.info("the touch screen's device is open", .{});
     }
+    if (self.dev and now -% self.selection_read_ns >= config.machine.selection_read_ms * std.time.ns_per_ms) self.readSelection();
     self.look();
     self.publish();
 }
 
 /// Each deck's lane as the disk thread last published it, and the decks as their reports
-/// say, each fed to the step; then what is owed the outputs.
+/// say, each fed to the step; then what the machine sees, and what is owed the outputs.
 pub fn look(self: *Controls) void {
     const page = self.disk.browser;
     if (self.browser_seen != page.generation()) {
@@ -484,7 +508,22 @@ pub fn look(self: *Controls) void {
         }
         if (phase.* != .running or !silent.*) ready = false;
     }
-    self.feed(.{ .decks = .{ .ready = ready, .since_start_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
+    const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
+    self.feed(.{ .decks = .{ .since_start_ms = now_ms } });
+    const power = &self.links[@backingInt(board.links.Id.power)];
+    var shown = self.screen == null;
+    if (self.screen) |published| {
+        var drawn: Draw.Said = undefined;
+        if (published.read(&drawn) != null) shown = drawn.frames > 0;
+    }
+    self.runMachine(.{ .seen = .{
+        .now_ms = now_ms,
+        .power_answered = power.isOpen() and power.reader.frames > 0,
+        .mixer_replies = self.links[@backingInt(board.links.Id.mixer)].reader.frames,
+        .panel_replies = self.links[@backingInt(board.links.Id.panel)].reader.frames,
+        .decks_ready = ready,
+        .screen_shown = shown,
+    } });
     if (self.outputs_owed) |owed| self.outputs(owed);
 }
 
@@ -494,7 +533,8 @@ fn viewJogs(self: *Controls) void {
     for (self.decks, &self.jogs, std.enums.values(board.Deck)) |deck, *jog_of, which| {
         var report: engine.Report = undefined;
         if (deck.report.read(&report) != null) jog_of.view = jog_view.of(report);
-        jog_of.budget = config.control.jog_frames_a_tick;
+        // nothing is written to a jog before the machine's panel step lets it
+        jog_of.budget = if (self.jogs_on) config.control.jog_frames_a_tick else 0;
         // the strip, made again only when the overview has moved and is whole
         const published = &self.disk.overviews[loader.lane.of(which, 0)];
         const generation = published.generation();
@@ -598,8 +638,74 @@ fn apply(self: *Controls, effects: step.Effects) void {
                 os.sys.signal(n.wake);
             } else self.refused +%= 1;
         },
-        .outputs => |up_or_down| self.outputs(up_or_down),
     };
+}
+
+/// One event to the owner of the machine's state, and what it says carried out: a frame
+/// written (and told when the driver took it), the outputs asked, the jogs let write, a
+/// line said.
+fn runMachine(self: *Controls, event: machine.Event) void {
+    const effects = self.owner.next(event);
+    for (effects.slice()) |effect| switch (effect) {
+        .write => |frame| {
+            const link = &self.links[
+                @backingInt(switch (frame) {
+                    .mixer_start, .mixer_settled => board.links.Id.mixer,
+                    .panel => board.links.Id.panel,
+                })
+            ];
+            if (!link.isOpen()) continue;
+            const wrote = switch (frame) {
+                .mixer_settled, .panel => link.writeIdle(),
+                .mixer_start => wrote: {
+                    var buf: [board.links.max_write]u8 = undefined;
+                    const settled = control_links.idle_frames.of(.mixer, link.counter, &buf).?;
+                    var opening: [board.links.max_write]u8 = undefined;
+                    const frame_bytes = opening[0..settled.len];
+                    @memcpy(frame_bytes, settled);
+                    // the stock cold start's first 49 frames: byte 33 at 0x10 (links.md)
+                    frame_bytes[33] = 0x10;
+                    board.links.stamp(frame_bytes);
+                    break :wrote link.write(frame_bytes);
+                },
+            };
+            // one the driver did not take yet is asked again at the next tick
+            if (wrote == .wrote) self.runMachine(.{ .taken = .{ .frame = frame, .now_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
+        },
+        .outputs => |open| self.outputs(open),
+        .jogs => self.jogs_on = true,
+        .say => |line| switch (line.what) {
+            .starting, .stopping => machine_log.info("{s}", .{machine.Line.words(line.what)}),
+            .power_unanswered, .mixer_unanswered, .panel_unanswered, .streams_waiting, .screen_unseen => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
+            else => machine_log.info("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
+        },
+    };
+}
+
+/// Whether the kernel's command line has the word `dev`: the utility plan, whose program
+/// reads `/run/deck.machine`. The release plan reads no such file.
+fn utilityPlan() bool {
+    var text: [4096]u8 = undefined;
+    const line = switch (os.sys.readFile("/proc/cmdline", &text)) {
+        .whole => |t| t,
+        .too_long, .err => return false,
+    };
+    var words = std.mem.tokenizeAny(u8, line, " \n");
+    while (words.next()) |word| if (std.mem.eql(u8, word, "dev")) return true;
+    return false;
+}
+
+/// `/run/deck.machine`, read in the utility plan: what the machine is held at.
+fn readSelection(self: *Controls) void {
+    self.selection_read_ns = os.sys.monotonicNs();
+    if (!self.dev) return;
+    var text: [512]u8 = undefined;
+    const selected: machine.Selection = switch (os.sys.readFile("/run/deck.machine", &text)) {
+        .whole => |t| .parse(t),
+        .too_long, .err => .{},
+    };
+    if (!std.meta.eql(selected, self.owner.selection)) machine_log.info("/run/deck.machine: held at starting {}, the outputs muted {}, the mixer {t}", .{ selected.hold_starting, selected.outputs_muted, selected.mixer });
+    _ = self.owner.next(.{ .selected = selected });
 }
 
 /// An event onto its deck's ring. One it has no room for is counted: an event happened
@@ -626,25 +732,23 @@ fn ask(self: *Controls, request: loader.Request) void {
     }
 }
 
-/// The outputs asked of the power controller's link, and said, with how long the call took;
-/// owed when its node is not open or the driver refuses, and said once until it is done.
-fn outputs(self: *Controls, up_or_down: step.Outputs) void {
+/// The outputs asked open or muted on the power controller's link, and said, with how long
+/// the call took; the machine told when it returned. Owed when its node is not open or the
+/// driver refuses, and said once until it is done.
+fn outputs(self: *Controls, open: bool) void {
     const power = &self.links[@backingInt(board.links.Id.power)];
     const began = os.sys.monotonicNs();
-    if (power.isOpen() and power.outputs(up_or_down == .up)) {
-        const took_ms = (os.sys.monotonicNs() - began) / std.time.ns_per_ms;
-        switch (up_or_down) {
-            .up => log.info("the outputs are up ({d} ms)", .{took_ms}),
-            .down => log.info("the outputs are down ({d} ms)", .{took_ms}),
-        }
+    if (power.isOpen() and power.outputs(open)) {
+        const now = os.sys.monotonicNs();
+        // what the call does, by the power controller's firmware: the running frame asks the
+        // mute's release; the wound-down frame darkens lights and closes nothing
+        log.info("{s} ({d} ms)", .{ if (open) "the running frame taken: the mute's release asked" else "the wound-down frame taken: the lights; the mute is not closed by it", (now - began) / std.time.ns_per_ms });
         self.outputs_owed = null;
+        self.runMachine(.{ .outputs_done = .{ .open = open, .now_ms = now / std.time.ns_per_ms } });
         return;
     }
-    if (self.outputs_owed != up_or_down) log.warn("the outputs could not be brought {s}: asked again at each tick", .{switch (up_or_down) {
-        .up => "up",
-        .down => "down",
-    }});
-    self.outputs_owed = up_or_down;
+    if (self.outputs_owed != open) log.warn("the outputs could not be brought {s}: asked again at each tick", .{if (open) "up" else "down"});
+    self.outputs_owed = open;
 }
 
 fn publish(self: *Controls) void {
@@ -655,7 +759,8 @@ fn publish(self: *Controls) void {
         .menu = self.state.menu,
         .browser = self.state.browser,
         .jog_display = self.state.jog_display,
-        .outputs = self.state.outputs,
+        .outputs = if (self.owner.outputsOpen()) .up else .down,
+        .machine = self.owner.state,
         .sent = self.sent,
         .dropped = self.dropped,
         .asked = self.asked,
