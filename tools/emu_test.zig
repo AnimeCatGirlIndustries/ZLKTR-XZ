@@ -32,8 +32,9 @@
 //! the holders as the lease names them and how long it will wait, and says again when it has
 //! its place.
 //!
-//! Each start has a run directory of its own, made in `--runs`: the machine's sockets and its
-//! console's log. A pass removes it, and so does a start that got no place of the lease,
+//! Each start has a run directory of its own, made in `--runs`: the machine's sockets, its
+//! console's log, and what this program told the machine's monitor with each answer
+//! (`monitor.log`). A pass removes it, and so does a start that got no place of the lease,
 //! which had no machine; any other failure keeps it. The machine is given no NAND image: the
 //! emulator then gives it a blank chip in memory, forgotten when the machine stops: what a
 //! start's machine writes there, as the recovery's start does, is that start's alone.
@@ -193,6 +194,12 @@ const fell_over_status = 69;
 
 /// Beside the run directories: a line a start that fell over.
 const fell_over_log = "fell-over.log";
+
+/// The run's own record of what it told the machine's monitor and what the monitor answered
+/// (`Qmp.tell`): `monitor.log` in the run's directory, kept with it when a start fails. A
+/// stick's plug or pull the machine refuses is read there, command by command. Set when a
+/// start has its directory.
+var monitor_log: ?[]const u8 = null;
 
 /// How long the machine's SSH server is waited for, from the first command's first try.
 const ssh_ready_seconds = 30;
@@ -447,6 +454,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         return 1;
     }
     try cwd.createDirPath(io, run_dir);
+    monitor_log = try std.fs.path.join(arena, &.{ run_dir, "monitor.log" });
     const console_path = try std.fs.path.join(arena, &.{ run_dir, "console.log" });
     const machine_log = try std.fs.path.join(arena, &.{ run_dir, "machine.log" });
     // what is left behind, once the machine is stopped (the deferred steps below run before
@@ -1808,9 +1816,20 @@ const Qmp = struct {
         try writer.interface.writeAll("\n");
         try writer.interface.flush();
         const line = try arena.dupe(u8, try answer(&reader.interface));
+        told(arena, io, command, line);
         const Refused = struct { @"error": ?struct { desc: []const u8 } = null };
         const parsed = try std.json.parseFromSliceLeaky(Refused, arena, line, .{ .ignore_unknown_fields = true });
         return if (parsed.@"error") |refused| refused.desc else null;
+    }
+
+    /// A command and its answer added to the run's record. A record that cannot be written
+    /// changes nothing of the run.
+    fn told(arena: std.mem.Allocator, io: Io, command: []const u8, line: []const u8) void {
+        const path = monitor_log orelse return;
+        const text = std.fmt.allocPrint(arena, "{s}\n    {s}", .{ command, line }) catch return;
+        const file = Io.Dir.cwd().createFile(io, path, .{ .truncate = false }) catch return;
+        defer file.close(io);
+        file.writePositionalAll(io, text, file.length(io) catch return) catch {};
     }
 
     /// The next line that answers a command: what the machine says unasked (an event) is
