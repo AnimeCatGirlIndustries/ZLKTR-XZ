@@ -43,7 +43,11 @@ fn reported(loaded: ?Loaded, transport: engine.deck.Transport, tempo: i32) engin
     return .{ .clock = std.mem.zeroes(@FieldType(engine.Report, "clock")), .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = loaded, .frames = 44_100, .tempo = tempo, .transport = transport, .starved = 0, .phase = .running };
 }
 
-/// The draw thread's frames shown since `from`, waited for until there are `more`.
+/// The draw thread's frames given to the display since `from`, waited for until there are
+/// `more`. Three after a change is published: the first may have been made from what the
+/// thread read before the change; the second is made after it; and the thread gives the
+/// third only once the second was shown, which the kernel kernel.lock names says at the
+/// frame's end at which the panel takes it. So at the third the change is on the panel.
 fn awaitFrames(from: u32, more: u32) !void {
     const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
     while (os.sys.monotonicNs() < until) {
