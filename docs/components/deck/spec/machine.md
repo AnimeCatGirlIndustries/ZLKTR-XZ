@@ -36,7 +36,7 @@ phase (`threads/deck_phase.zig`). Standby is not built.
 
 | | Finding | Source |
 |---|---|---|
-| 1 | Until 2026-12-05 the time that held the outputs down was counted on the kernel's clock since its start (10 s), not from anything the program did, so at a restart of the program with the kernel long up the outputs came up tens of milliseconds after the streams were started and the idle frames written, and a pop was heard there. With the outputs asked 5 s after the decks were ready, a restart was silent at the unit (`../xz-vault/sittings/20261205-rollout-click/`, `deck-b3-kmsg.log`). The settle is now counted from the decks' readiness; its least clean length is being stepped down at the unit | `control/step.zig`, `config.zig` `outputs_settle_ms` |
+| 1 | The time that held the outputs down was counted on the kernel's clock since its start (10 s), not from anything the program did, so at a restart of the program with the kernel long up the outputs came up tens of milliseconds after the streams were started and the idle frames written, and a pop was heard there. With the outputs asked 5 s after the decks were ready, a restart was silent at the unit (`../xz-vault/sittings/20261205-rollout-click/`, `deck-b3-kmsg.log`). The settle is now counted from the decks' readiness; its least clean length is being stepped down at the unit | `control/step.zig`, `config.zig` `outputs_settle_ms` |
 | 2 | The reason for the 10 s was never known (`config.zig` says so): it was a time found by ear at cold starts, standing in for an order | `config.zig` |
 | 3 | Nothing is said when the outputs come up, when a link's first frame is written, or when a stream starts. The stop says its steps; the start says `started` twice | `threads/Controls.zig`, `lifecycle.zig` |
 | 4 | A link's first frame is a side effect of opening its node, in the order of the board's table. A node that goes and comes back mid-run is opened the same way: the mixer is written its idle frame again with the outputs up | `links/Link.zig` `open` |
@@ -46,6 +46,17 @@ phase (`threads/deck_phase.zig`). Standby is not built.
 | 8 | The screen and the backlight have no part in the start or the stop: the first frame is drawn when the draw thread is in place, and nothing darkens the panel at the end | `threads/Draw.zig` |
 | 9 | The lights are whatever the copied idle frames hold. Nothing sets one for a state | `links/idle_frames.zig` |
 | 10 | The numbers that stand in for facts: 10 s before the outputs, 500 ms for the decks to be done, 5 s for a thread to be in place | `config.zig`, `lifecycle.zig` |
+
+### What is heard on the unit
+
+Three noises, one class: the outputs are not muted when they must be. As the kernel's
+session reports them from the unit, by the owner's ear.
+
+| | Heard | Why | Whose |
+|---|---|---|---|
+| A start of the machine | a click just before the main screen, at every restart | the driver sends the power controller zeros from its binding, not a frame it accepts, so nothing is known to hold the outputs muted while the program's start goes by (the start's step 1) | the kernel's: muted from binding |
+| A restart of the program | a pop as it starts | finding 1. Ended: the settle is counted from the decks' readiness | the program's |
+| A restart of the machine | a pop as the screen goes dark | the reset comes 90 ms after the outputs are asked down: the program ends as soon as it has asked, before the mute is known to have taken effect | both: the program leaves only when the mute is confirmed; the kernel makes it effective before any reset, kexec or power-off |
 
 ## Proposed: one owner of the machine's state
 
@@ -123,22 +134,54 @@ whatever the state says (the outputs muted, the mixer's frame not written, the s
 closed). So which part makes a noise, or what order cures it, is found by writing a line,
 not by making a build. The release plan reads no such file.
 
-### What it asks of the kernel
+### The kernel's part and the program's
+
+The kernel's driver holds what must be true with no program, and nothing else:
 
 | | |
 |---|---|
-| The power controller's frame made by named field, and a valid muted frame held from the driver's binding | so that off is a state the microcontroller accepts, not zeros |
-| The same frame held again when the node is closed, by a stop or by a program that died | finding 6: the kernel takes the outputs down when nobody holds the node |
+| Muted from the driver's binding | a frame the power controller accepts, made by named field, from the first transfer |
+| Muted whenever nobody holds the node | at a stop, and when a program dies: finding 6 is then nobody's to handle here |
+| The mute given its time before a reset, a kexec or a power-off | whatever the program did or did not ask |
+
+The driver's states are the power controller's link's: unheld, held, ending. The machine's
+states (starting, running, standby, stopping) are this owner's alone, since they take in the
+mixer, the streams, the lights and the screen, of which the driver knows nothing.
+
+What the owner needs of the driver's calls:
+
+| | |
+|---|---|
+| A request returns at once, and its taking effect is observed: the state readable, and the node readable or a count moved when the state asked for holds | the controls thread reads the knobs, the touch screen and the jogs' displays in the loop that would otherwise wait. At a stop the program may wait in the call: it is leaving |
 | For each link, that a frame written has gone out, readable by the writer | the conditions of steps 1 to 3 |
+| The lights and the standby light set by field, and no whole frame written to the power controller's node | a frame of bytes there can ask the controller for more than a light |
 | What the driver sends a link whose node has been closed, stated | the off column |
+
+The power controller's frame, its states and its timers are described once, by the kernel's
+project, and this spec and [controls.md](controls.md) point there.
+
+### The order it is built in
+
+The owner is built against today's driver first: the outputs call as it is, and a frame
+"gone out" taken to mean a write taken, said as that in the log. The kernel's new driver
+then changes one seam, `links/Link.zig`'s calls on the power controller's node.
+
 
 ### Tests
 
 Pure: every transition's order; a step's limit; a part held; a node returning in each
-state. Machine (`far`): the far ends see the frames in the order of "To running" at a cold
-start and at a restart of the program, the power controller's opening frame last and not
-sooner than the settle after the mixer's; at a stop the muted frame before any link goes
-quiet; a killed program leaves the muted frame standing.
+state.
+
+Machine. The far end of every link in a start is the runner (`tools/emu_test.zig`), which
+sees each frame the machine sends: it holds the invariant, that no frame which asks the
+outputs open is sent before `running` is reached or after `stopping` begins, and that the
+asking frame comes no sooner than the settle after the mixer's. In four starts: a start
+of the machine; a restart of the program by the supervisor; the program killed (`KILL`),
+where the muted frame must stand until the next start reaches `running`; a restart of the
+machine, where the muted frame is seen before the machine goes.
+
+At the unit: the same four, by ear, the kernel's session's list.
+
 
 ## Open
 
@@ -147,6 +190,7 @@ quiet; a killed program leaves the muted frame standing.
 | For the owner: what the screen shows while starting | the settle is seconds: the decks drawn at once and silent, or a word that says the outputs are not yet open |
 | For the owner: a restart of the program is a start | it takes the whole of "To running", the settle with it, however long the kernel has been up |
 | For the owner: the lights in each state | the table's row is a guess until the lights are charted ([links.md](links.md)) |
+| Whether the outputs can be closed again once they have been opened | not established: whether the power controller mutes again on the host's word, short of a power-down. If it does not, standby and the stop cannot mute by it, the table's `muted` in those columns is made by another part (the mixer's frame, the streams), and the pop at a restart of the machine has that cause. Being settled by the kernel's session; the stop and standby wait on it |
 | The settle's least clean length, and which of the streams' clocks and the mixer's frame it follows | stepped down at the unit with a build that reads it from a file |
 | Whether the streams close in standby | the table says silence; closing them saves power and costs the start of the card's clocks at a wake |
 | The off frame of the mixer, the panel and the jogs | not known: what the microcontrollers do with no traffic, and what the stock start sends first ([links.md](links.md), "What a stock cold start sends") |
