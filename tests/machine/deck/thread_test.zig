@@ -6,6 +6,11 @@
 //! The arena is one of a few pages, so that a test can fill it; the thread, the device, the
 //! block and the sinc engine are the program's own.
 //!
+//! A jog takes its far end's inputs only with a frame that passes its check, and its link
+//! sends zeros until a frame is written (xz-linux jog.md, "The transfer"): in the program the
+//! controls thread writes the jog's display, so each case writes its first frame, as that
+//! thread does, before the deck reads its jog.
+//!
 //! The emulator's machine stands still for tens of milliseconds, more on a loaded host,
 //! and then the card underruns or its driver suspends the stream. So no case says that
 //! neither happened, and none waits for a time: each waits for what the deck says of
@@ -89,9 +94,12 @@ const Running = struct {
     which: board.Deck = .left,
     /// The slider's readings published.
     readings: u32 = 0,
+    /// The jog's display, written once as the controls thread first writes it.
+    display: deck.links.Link = undefined,
 
     fn begin(self: *Running, which: board.Deck) !void {
         self.which = which;
+        try self.show();
         // the jog's far end from a known reply, untouched at count 1000, before the deck opens
         // it: what an earlier binary left there is not this case's
         jogPlay(jogOf(which), false);
@@ -121,6 +129,16 @@ const Running = struct {
             std.debug.assert(self.cache.publish(ticket) == .done);
         }
         return .{ .of = self.cache.loaded(0), .frames = track_frames };
+    }
+
+    /// The jog's display opened and written its first frame with nothing loaded, as the
+    /// controls thread does at the start.
+    fn show(self: *Running) !void {
+        self.display = deck.links.Link.init(jogOf(self.which), .write);
+        try testing.expect(self.display.open());
+        var shown: [board.links.of(.jog_l).write]u8 = undefined;
+        deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, self.which, .simple, self.display.counter, &shown);
+        try testing.expectEqual(deck.links.Link.Wrote.wrote, self.display.write(&shown));
     }
 
     fn send(self: *Running, command: engine.Command) !void {
@@ -207,6 +225,7 @@ const Running = struct {
         if (!self.started) return .not_started;
         if (self.going) self.thread.stop();
         self.going = false;
+        self.display.close();
         self.look();
         return self.thread.thread.current();
     }
