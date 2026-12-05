@@ -157,7 +157,10 @@ pub const specs = [_]Spec{
     // run alone, soon after the start, that is up to seven seconds of waiting; in the
     // whole set the tenth second has passed before this binary begins. 5.9 to 6.1 s at the
     // host's load 6 to 8 (2026-11-25, three runs), its jog cases moved to far-jog-machine
-    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 20, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
+    // far-machine's budget: 13.5 s on one of origin's runners with the emulator's power
+    // controller as its firmware is read, and each controls case's start now waits on a part
+    // or two; about three times that
+    .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 40, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
     // a deck's thread reading its jog, the runner sending the platter's replies: each case
     // waits for the deck to say where it has come to rest, at the correction's floor after a
     // stop. 7.6 to 11.3 s at the host's load 6 to 8 (2026-11-25, three runs)

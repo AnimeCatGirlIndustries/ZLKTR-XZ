@@ -139,10 +139,11 @@ const boot_also = switch_says ++ [_][]const u8{
     "deck: told to stop (TERM)",
 };
 
-/// The restart's stand-in: the same two.
+/// The restart's stand-in: the switch's two, and that it started. That it was told to stop is
+/// not asked: the machine is started again 0.3 s after the switch, and its word may not have
+/// reached the console.
 const restart_also = switch_says ++ [_][]const u8{
     "standin: started",
-    "standin: told to stop",
 };
 
 /// What the root's start says, in this order, while the switch is on: the supervisor finds
