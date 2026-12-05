@@ -57,10 +57,13 @@ zig build test       # the tests that need no machine, in a Linux container (nee
 ```
 
 The machine tests run on the emulated XDJ-XZ and need more than this repository: the
-emulator ([ZLKTR-Emulation](https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation))
-and the kernel build `kernel.lock` names
-([ZLKTR-Linux](https://github.com/AnimeCatGirlIndustries/ZLKTR-Linux)). The build looks for
-them in directories `xz-emu` and `xz-linux` beside this one. The emulator's own command
+emulator's release `emulator.lock` names
+([ZLKTR-Emulation](https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation)), unpacked as
+`build/emulator/TAG` beside the directory this one is in; the kernel build `kernel.lock`
+names ([ZLKTR-Linux](https://github.com/AnimeCatGirlIndustries/ZLKTR-Linux)), fetched by
+that project's command in `xz-linux` beside this one; and the lease's command
+([ZLKTR-Services](https://github.com/AnimeCatGirlIndustries/ZLKTR-Services)) in
+`xzii-services`. `.github/workflows/ci.yml` is the whole of it, step by step. The emulator's own command
 takes a place of the emulator's lease for each start, and `XZII_HOLDER` names who holds it.
 
 ```sh

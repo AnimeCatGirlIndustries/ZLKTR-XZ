@@ -14,6 +14,8 @@ A session drives the unit itself: it builds, loads, restarts and reads without a
 ## The emulator
 
 `zig build test-deck` starts the kernel named by `kernel.lock` on xz-emu's 32-bit machine,
+the build of the emulator `emulator.lock` names (out of `/Volumes/PMD/build/emulator/TAG`,
+where the emulator's project keeps each tagged build),
 taking one of the `emulator` lease's two places for the run. The whole set is six starts:
 every test binary; the boot (the supervisor as the first program, with the deck program, to
 its switch-off); the restart by the switch; the restart by SIGTERM; the root image; and the
@@ -29,7 +31,7 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 | `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `display`, `recovery`, `boot`, `restart`, `root` |
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
-| `-Dxz-emu=PATH` | the emulator's checkout to start (by default `xz-emu` beside the main checkout): for a start on a build its project has not tagged |
+| `-Dxz-emu=PATH` | a checkout of the emulator to start in place of the build `emulator.lock` names: for a build its project has not tagged |
 
 A failure names its kind. A finding (a status, a signal, a timeout, a line never said, a
 panic) is ours and is not retried. A machine that was not there to test (the emulator did

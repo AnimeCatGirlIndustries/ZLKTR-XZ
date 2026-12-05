@@ -596,7 +596,17 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
     run.addFileArg(b.path("kernel.lock"));
     run.addArgs(&.{ "--variant", variant });
     run.addArgs(&.{ "--xzk", b.pathJoin(&.{ sibling.project(b, "xz-linux"), "xz" }) });
-    run.addArgs(&.{ "--xz-emu", b.pathJoin(&.{ emulatorCheckout(b), ".venv", "bin", "xz-emu" }) });
+    // the emulator: the build emulator.lock names, out of the emulators' store; or the
+    // checkout `-Dxz-emu` names. Started outside its project's checkout it cannot find the
+    // lease's command beside itself, so it is told where the controller's project is
+    if (emulatorCheckout(b)) |checkout| {
+        run.addArgs(&.{ "--xz-emu", b.pathJoin(&.{ checkout, ".venv", "bin", "xz-emu" }) });
+    } else {
+        run.addArg("--emulator-lock");
+        run.addFileArg(b.path("emulator.lock"));
+        run.addArgs(&.{ "--emulators", b.pathJoin(&.{ std.fs.path.dirname(sibling.directory(b)) orelse ".", "build", "emulator" }) });
+    }
+    run.setEnvironmentVariable("XZII_SERVICES", sibling.project(b, "xzii-services"));
     run.addArgs(&.{ "--runs", b.pathJoin(&.{ sibling.directory(b), ".run", "zlktr-xz" }) });
     run.addArg("--initramfs");
     run.addFileArg(initramfs);
@@ -605,17 +615,18 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
     run.addArgs(&.{ "--covers", covers });
 }
 
-/// The emulator's checkout, found on first use: the option `-Dxz-emu=PATH`, by default
-/// `xz-emu` beside the main checkout. The option is for a start on another build of the
-/// emulator than that checkout holds: one its project has not yet tagged.
+/// Another build of the emulator than the one `emulator.lock` names, when one is asked for:
+/// the option `-Dxz-emu=PATH`, a checkout of the emulator's project (one it has not tagged,
+/// say). Asked of the build once.
+var emulator_asked = false;
 var emulator_checkout: ?[]const u8 = null;
 
-fn emulatorCheckout(b: *std.Build) []const u8 {
-    if (emulator_checkout) |known| return known;
-    const chosen = b.option([]const u8, "xz-emu", "The emulator's checkout (default: xz-emu beside the main checkout)") orelse
-        sibling.project(b, "xz-emu");
-    emulator_checkout = chosen;
-    return chosen;
+fn emulatorCheckout(b: *std.Build) ?[]const u8 {
+    if (!emulator_asked) {
+        emulator_checkout = b.option([]const u8, "xz-emu", "A checkout of the emulator to start in place of the build emulator.lock names");
+        emulator_asked = true;
+    }
+    return emulator_checkout;
 }
 
 /// The runner's own tests, of how it reads a console: run on the machine the build runs on,

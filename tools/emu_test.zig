@@ -5,15 +5,20 @@
 //! and the status at the end is a failure if any start failed. Two kinds of start, by what
 //! it is given:
 //!
-//!   --lock kernel.lock --variant NAME --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE
+//!   --lock kernel.lock --variant NAME --xzk DIR EMULATOR --runs DIR --initramfs FILE
 //!   --wait SECONDS --limit SECONDS --covers TEXT (--area AREA NAME...)...
 //!   [--stick IMAGE --stick-tools APK --stick-container NAME] [--sound yes] [--picture yes]
 //!
-//!   --lock kernel.lock --variant NAME --xzk DIR --xz-emu FILE --runs DIR --initramfs FILE
+//!   --lock kernel.lock --variant NAME --xzk DIR EMULATOR --runs DIR --initramfs FILE
 //!   --wait SECONDS --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...]
 //!   [--also TEXT...] [--ends restart (--on-again-at TEXT | --switch stays-on)] [--never TEXT...]
 //!   [--ssh-key FILE ((--ssh | --ssh-tty) COMMAND --ssh-says TEXT)... [--restarted-says TEXT...]]
 //!
+//! EMULATOR is `--emulator-lock emulator.lock --emulators DIR`: the emulator's command is the
+//! build of the tag the lock names, in the store DIR (one directory a tag, each a checkout's
+//! layout with its `.venv/bin/xz-emu`), and the run fails unless that build was made from the
+//! lock's commit. Or `--xz-emu FILE`, the command itself: another build, which the lock does
+//! not name.
 //! `--variant` is which of the kernel build's variants the start boots (`utility`,
 //! `recovery`): its kernel, and the emulator's device tree of that variant, whose
 //! `/chosen/bootargs` is the command line.
@@ -217,6 +222,10 @@ const Args = struct {
     variant: []const u8 = "",
     xzk: []const u8 = "",
     xz_emu: []const u8 = "",
+    /// With no `xz_emu`: the lock that names the emulator's build, and the store its builds
+    /// are kept in, one directory a tag.
+    emulator_lock: []const u8 = "",
+    emulators: []const u8 = "",
     /// The directory the run directories are made in.
     runs: []const u8 = "",
     initramfs: []const u8 = "",
@@ -465,18 +474,31 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     var refused = false;
     defer if (passed or refused) cwd.deleteTree(io, run_dir) catch {};
 
+    // the emulator's command: the one named, or the store's build of the tag emulator.lock
+    // names, which must be the build of the commit the lock gives
+    const locked: ?struct { tag: []const u8, commit: []const u8 } = if (args.xz_emu.len != 0) null else .{
+        .tag = try lockValue(arena, io, args.emulator_lock, "tag"),
+        .commit = try lockValue(arena, io, args.emulator_lock, "commit"),
+    };
+    const xz_emu = if (locked) |l| try std.fs.path.join(arena, &.{ args.emulators, l.tag, ".venv", "bin", "xz-emu" }) else args.xz_emu;
+    if (locked) |l| cwd.access(io, xz_emu, .{}) catch {
+        refused = true;
+        try say.print("test-deck: the emulators' store has no build {s} ({s}): emulator.lock names it, and the emulator's project keeps each tagged build there\n", .{ l.tag, xz_emu });
+        return 1;
+    };
+
     // the machine: what it and the lease's command say goes to a file, read if it fails
     const log = try cwd.createFile(io, machine_log, .{});
     defer log.close(io);
     const wait_text = try std.fmt.allocPrint(arena, "{d}", .{args.wait});
     const asked = Io.Timestamp.now(io, .awake);
     const direct = [_][]const u8{
-        args.xz_emu, "direct",
-        "--run",     run_dir,
-        "--kernel",  try std.fs.path.join(arena, &.{ kernel_dir, kernel_file }),
-        "--dtb",     try std.fs.path.join(arena, &.{ kernel_dir, tree_file }),
-        "--initrd",  args.initramfs,
-        "--wait",    wait_text,
+        xz_emu,     "direct",
+        "--run",    run_dir,
+        "--kernel", try std.fs.path.join(arena, &.{ kernel_dir, kernel_file }),
+        "--dtb",    try std.fs.path.join(arena, &.{ kernel_dir, tree_file }),
+        "--initrd", args.initramfs,
+        "--wait",   wait_text,
     };
     // a start a test may ask a picture of keeps the graphics cores' logs, so that what the
     // 3D core's stand-in refused is there to be read by whoever reads the failure
@@ -495,7 +517,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // command could not do it
     defer {
         if (!waiter.gone.load(.acquire)) {
-            const stopped = std.process.run(arena, io, .{ .argv = &.{ args.xz_emu, "stop", "--run", run_dir } }) catch null;
+            const stopped = std.process.run(arena, io, .{ .argv = &.{ xz_emu, "stop", "--run", run_dir } }) catch null;
             if (stopped == null or !stopped.?.term.success()) std.posix.kill(machine_pid, .TERM) catch {};
         }
         waiting.join();
@@ -536,6 +558,12 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     facts.lease_wait_ms = @divTrunc(asked.durationTo(started).nanoseconds, std.time.ns_per_ms);
     if (queued) std.debug.print("test-deck: a place of the emulator's lease after {d} ms\n", .{facts.lease_wait_ms});
     facts.emulator = try qemuBuild(arena, io, run_dir);
+    // the store's build is the lock's by its tag; that it was made from the lock's commit is
+    // checked, so the lock's `commit` is true or the run fails
+    if (locked) |l| if (!std.mem.startsWith(u8, facts.emulator, l.commit)) {
+        try say.print("test-deck: emulator.lock says commit {s}; the build {s} in the store says {s}\n", .{ l.commit, l.tag, facts.emulator });
+        return 1;
+    };
     try say.print("lease wait {d} ms\nemulator build {s}\n", .{ facts.lease_wait_ms, facts.emulator });
 
     // the far end of each link; the power controller's with the switch on from the start
@@ -2102,6 +2130,10 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.xzk = value;
         } else if (std.mem.eql(u8, arg, "--xz-emu")) {
             args.xz_emu = value;
+        } else if (std.mem.eql(u8, arg, "--emulator-lock")) {
+            args.emulator_lock = value;
+        } else if (std.mem.eql(u8, arg, "--emulators")) {
+            args.emulators = value;
         } else if (std.mem.eql(u8, arg, "--runs")) {
             args.runs = value;
         } else if (std.mem.eql(u8, arg, "--initramfs")) {
@@ -2163,7 +2195,9 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     args.ssh = ssh.items;
     // a group that only says something has nothing else in it
     if (args.say.len != 0) return if (argv.len == 2) args else error.Usage;
-    if (args.lock.len == 0 or args.variant.len == 0 or args.xzk.len == 0 or args.xz_emu.len == 0 or args.runs.len == 0 or args.initramfs.len == 0) return error.Usage;
+    if (args.lock.len == 0 or args.variant.len == 0 or args.xzk.len == 0 or args.runs.len == 0 or args.initramfs.len == 0) return error.Usage;
+    // the emulator: a command named outright, or the lock and the store its build is taken from
+    if ((args.xz_emu.len != 0) == (args.emulator_lock.len != 0) or (args.emulator_lock.len != 0) != (args.emulators.len != 0)) return error.Usage;
     if (args.covers.len == 0 or args.area.len == 0 or args.limit == 0) return error.Usage;
     // one kind of start or the other
     if ((args.names.len == 0) == (args.says.len == 0)) return error.Usage;
@@ -2308,6 +2342,16 @@ test "a start names the kernel's variant it boots; a restart on the way is asked
     try testing.expectError(error.Usage, parse(arena, &(head ++ asked ++ [_][]const u8{ "--restarted-says", "b", "--ends", "restart", "--switch", "stays-on" })));
     // a start with no variant named boots nothing
     try testing.expectError(error.Usage, parse(arena, &.{ "emu_test", "--lock", "l", "--xzk", "x", "--xz-emu", "e", "--runs", "r", "--initramfs", "i", "--limit", "60", "--covers", "c", "--area", "boot", "--says", "a" }));
+    // the emulator is a command named outright, or the lock and the store together: never
+    // both ways, never neither, never the lock without the store
+    const rest = [_][]const u8{ "--runs", "r", "--initramfs", "i", "--limit", "60", "--covers", "c", "--area", "boot", "--says", "a" };
+    const before = [_][]const u8{ "emu_test", "--lock", "l", "--variant", "utility", "--xzk", "x" };
+    const by_lock = try parse(arena, &(before ++ [_][]const u8{ "--emulator-lock", "e.lock", "--emulators", "store" } ++ rest));
+    try testing.expectEqualStrings("e.lock", by_lock[0].emulator_lock);
+    try testing.expectEqualStrings("store", by_lock[0].emulators);
+    try testing.expectError(error.Usage, parse(arena, &(before ++ rest)));
+    try testing.expectError(error.Usage, parse(arena, &(before ++ [_][]const u8{ "--emulator-lock", "e.lock" } ++ rest)));
+    try testing.expectError(error.Usage, parse(arena, &(before ++ [_][]const u8{ "--xz-emu", "e", "--emulator-lock", "e.lock", "--emulators", "store" } ++ rest)));
 }
 
 test "a start that fell over is one line: when, why, who held it, what it was of, where it is" {

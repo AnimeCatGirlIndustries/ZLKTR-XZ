@@ -6,7 +6,8 @@
 #   machine   the machine tests (zig build test-deck, every start) on the emulator: the
 #             kernel build kernel.lock names, fetched from the kernel project's release by
 #             its own command (xzk fetch), and the emulator emulator.lock names, from the
-#             emulator project's release, started under the controller's lease
+#             emulator project's release, unpacked where the build keeps its emulators (one
+#             directory a tag), started under the controller's lease
 #
 # The runner is arm64, as the development machine is: the tests' container and the reference
 # encoders' are built for that processor (zbuild/container.zig, zbuild/stick.zig), and so is
@@ -158,11 +159,12 @@ jobs:
           curl --fail --silent --show-error --location --retry 5 --output "$RUNNER_TEMP/$asset" \
             "https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation/releases/download/$tag/$asset"
           echo "$sha256  $RUNNER_TEMP/$asset" | sha256sum --check --quiet
-          mkdir "$GITHUB_WORKSPACE/xz-emu"
-          tar -x -z -f "$RUNNER_TEMP/$asset" -C "$GITHUB_WORKSPACE/xz-emu"
-          grep -q "\"commit\": \"$commit\"" "$GITHUB_WORKSPACE/xz-emu/build/qemu/build.json"
-          (cd "$GITHUB_WORKSPACE/xz-emu" && uv sync --quiet)
-          "$GITHUB_WORKSPACE/xz-emu/.venv/bin/xz-emu" --help > /dev/null
+          store="$GITHUB_WORKSPACE/../build/emulator/$tag"
+          mkdir -p "$store"
+          tar -x -z -f "$RUNNER_TEMP/$asset" -C "$store"
+          grep -q "\"commit\": \"$commit\"" "$store/build/qemu/build.json"
+          (cd "$store" && uv sync --quiet)
+          "$store/.venv/bin/xz-emu" --help > /dev/null
       - name: The lease
         run: (cd "$GITHUB_WORKSPACE/xzii-services" && uv sync --quiet) && "$GITHUB_WORKSPACE/xzii-services/.venv/bin/xs" lease status emulator
       - name: The containers' image

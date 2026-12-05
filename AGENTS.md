@@ -81,14 +81,12 @@ it built for the deck as the run's artifact. `gh run list --branch BRANCH` says 
 branch's last run went. The checks before a landing are still run here, by `tools/land`.
 
 Where the table asks for the whole `test-deck`, the pushed branch's run on `origin` is that
-check, and the better one: its emulator is the one `emulator.lock` names and its host is
-quiet, where a run here starts whatever the emulator's checkout holds and shares the host
-with every other session. Push the branch, wait for its run to pass on the commit to be
-landed, then `tools/land`. When `main` has moved meanwhile by commits that touch other
-files, the landing's rebase over them asks for no new run: the run on `main` that follows
-is the landed commit's, and whoever landed looks at it. An area's run is made here, by `tools/land --area`; while the
-emulator's checkout here holds another build than the lock names (its `build/qemu/build.json`
-says its commit), the branch's run on `origin` stands for the areas too.
+check: its host is quiet, where a run here shares the host with every other session. Push the
+branch, wait for its run to pass on the commit to be landed, then `tools/land`. When `main`
+has moved meanwhile by commits that touch other files, the landing's rebase over them asks
+for no new run: the run on `main` that follows is the landed commit's, and whoever landed
+looks at it. An area's run is made here, by `tools/land --area`. Here and on `origin` the
+emulator is the build `emulator.lock` names.
 
 ## Landing work
 
