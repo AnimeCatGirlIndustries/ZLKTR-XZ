@@ -26,10 +26,10 @@ on:
 permissions:
   contents: read
 
-# a branch's newer push ends the run of its older one; main's runs are each seen through,
-# one after another, so every landing has its answer
+# a branch's newer push ends the run of its older one; on main every commit has a run of
+# its own, seen through, so every landing has its answer however close the next one is
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
