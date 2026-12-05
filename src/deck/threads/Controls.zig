@@ -521,8 +521,6 @@ pub fn look(self: *Controls) void {
     self.runMachine(.{ .seen = .{
         .now_ms = now_ms,
         .power_answered = power.isOpen() and power.reader.frames > 0,
-        .mixer_replies = self.links[@backingInt(board.links.Id.mixer)].reader.frames,
-        .panel_replies = self.links[@backingInt(board.links.Id.panel)].reader.frames,
         .decks_ready = ready,
         .screen_shown = shown,
     } });

@@ -99,10 +99,6 @@ pub const Seen = struct {
     now_ms: u64,
     /// A reply read from the power controller's link since it was opened.
     power_answered: bool = false,
-    /// Replies read from the mixer's link, and from the panel's, since each was opened: a
-    /// count, so that one after a frame was taken is told from one before.
-    mixer_replies: u32 = 0,
-    panel_replies: u32 = 0,
     /// Every deck's stream running and its last block silent.
     decks_ready: bool = false,
     /// The draw thread has shown a frame; true where no screen is watched.
@@ -160,9 +156,9 @@ pub const Line = struct {
             .power_unanswered => "power controller: no reply in the limit; going on",
             .mixer_settled => "mixer: its frame taken by the driver",
             .mixer_held => "mixer: held by the selection",
-            .mixer_unanswered => "mixer: its frame not taken, or no reply, in the limit; going on",
+            .mixer_unanswered => "mixer: its frame not taken by the driver in the limit; going on",
             .panel => "panel: its frame taken by the driver",
-            .panel_unanswered => "panel: its frame not taken, or no reply, in the limit; going on",
+            .panel_unanswered => "panel: its frame not taken by the driver in the limit; going on",
             .streams => "streams: every deck running silent",
             .streams_waiting => "streams: not yet running silent; waiting",
             .screen => "screen: its first frame shown",
@@ -209,11 +205,9 @@ pub const Machine = struct {
     /// When the program's start began, and when the step under way began.
     began_ms: ?u64 = null,
     step_ms: u64 = 0,
-    /// The mixer's frame: the replies counted when it was asked, and whether it is taken.
-    mixer_replies_at: u32 = 0,
+    /// Whether the mixer's frame, and the panel's, were taken by the driver.
     mixer_settled: bool = false,
     panel_taken: bool = false,
-    panel_replies_at: u32 = 0,
     /// When steps 2 and 4 were done: the settle is counted from the later.
     mixer_done_ms: ?u64 = null,
     streams_done_ms: ?u64 = null,
@@ -329,41 +323,24 @@ pub const Machine = struct {
                     self.mixer_done_ms = now;
                     self.done(effects, .mixer_held, now, .panel);
                 },
-                .settled => {
-                    if (!self.mixer_settled) {
-                        // a mixer that never asks for a frame leaves it waiting: the limit
-                        // covers the write as well as the reply
-                        if (self.waited(now) >= limit) {
-                            self.mixer_done_ms = now;
-                            self.done(effects, .mixer_unanswered, now, .panel);
-                            return;
-                        }
-                        effects.add(.{ .write = .mixer_settled });
-                        self.mixer_replies_at = seen.mixer_replies;
-                        return;
-                    }
-                    const answered = seen.mixer_replies != self.mixer_replies_at;
-                    if (answered or self.waited(now) >= limit) {
-                        self.mixer_done_ms = now;
-                        self.done(effects, if (answered) .mixer_settled else .mixer_unanswered, now, .panel);
-                    }
-                },
+                // done when the driver takes the frame: a reply comes only when it changes,
+                // and the mixer's follows its inputs, not our frame, so it is no sign the
+                // frame went out. A frame the driver does not take is passed at the limit
+                .settled => if (self.mixer_settled) {
+                    self.mixer_done_ms = now;
+                    self.done(effects, .mixer_settled, now, .panel);
+                } else if (self.waited(now) >= limit) {
+                    self.mixer_done_ms = now;
+                    self.done(effects, .mixer_unanswered, now, .panel);
+                } else effects.add(.{ .write = .mixer_settled }),
             },
-            .panel => {
-                if (!self.panel_taken) {
-                    if (self.waited(now) >= limit) {
-                        self.done(effects, .panel_unanswered, now, .streams);
-                        return;
-                    }
-                    effects.add(.{ .write = .panel });
-                    self.panel_replies_at = seen.panel_replies;
-                    return;
-                }
-                const answered = seen.panel_replies != self.panel_replies_at;
-                if (answered or self.waited(now) >= limit) {
-                    self.done(effects, if (answered) .panel else .panel_unanswered, now, .streams);
-                }
-            },
+            // the same: the panel echoes the frame it holds, so a frame it already had moves
+            // no reply
+            .panel => if (self.panel_taken) {
+                self.done(effects, .panel, now, .streams);
+            } else if (self.waited(now) >= limit) {
+                self.done(effects, .panel_unanswered, now, .streams);
+            } else effects.add(.{ .write = .panel }),
             .streams => {
                 if (seen.decks_ready) {
                     self.streams_done_ms = now;
@@ -416,7 +393,7 @@ pub const Machine = struct {
 const testing = std.testing;
 
 fn seenAt(ms: u64) Seen {
-    return .{ .now_ms = ms, .power_answered = true, .mixer_replies = 0, .panel_replies = 0, .decks_ready = false, .screen_shown = false };
+    return .{ .now_ms = ms, .power_answered = true, .decks_ready = false, .screen_shown = false };
 }
 
 fn has(effects: Effects, effect: Effect) bool {
@@ -455,20 +432,17 @@ test "to running: the steps in their order, the outputs asked only the settle af
     const first = m.next(.{ .seen = seenAt(1_000) });
     try testing.expect(said(first, .starting) and said(first, .power_answered));
     try testing.expectEqual(Step.mixer, m.step);
-    // the mixer's frame asked, then taken; not done until the mixer answers after it
+    // the mixer's frame asked; done at the tick after the driver took it, with no reply
+    // waited for: a frame the mixer already holds moves no reply
     try testing.expect(has(m.next(.{ .seen = seenAt(1_010) }), .{ .write = .mixer_settled }));
     _ = m.next(.{ .taken = .{ .frame = .mixer_settled, .now_ms = 1_010 } });
-    try testing.expect(!said(m.next(.{ .seen = seenAt(1_200) }), .mixer_settled));
-    // the mixer answers after its frame: done, then the panel
     var s = seenAt(1_210);
-    s.mixer_replies = 1;
     try testing.expect(said(m.next(.{ .seen = s }), .mixer_settled));
     try testing.expectEqual(Step.panel, m.step);
     s.now_ms = 1_220;
     try testing.expect(has(m.next(.{ .seen = s }), .{ .write = .panel }));
     _ = m.next(.{ .taken = .{ .frame = .panel, .now_ms = 1_220 } });
     s.now_ms = 1_230;
-    s.panel_replies = 1;
     const panel = m.next(.{ .seen = s });
     try testing.expect(said(panel, .panel));
     // the streams ready at 1,500, the screen at 1,600
@@ -495,17 +469,14 @@ test "a restart of the program with the kernel long up takes the whole start: th
     var m: Machine = .{};
     const t0: u64 = 181_000;
     var base = seenAt(t0);
-    base.mixer_replies = 0;
     base.decks_ready = true;
     base.screen_shown = true;
-    // replies come as frames are taken
+    // each frame taken at once, as a driver that takes it does
     var t = t0;
     var asked_at: ?u64 = null;
     while (t < t0 + 20_000) : (t += 10) {
         var s = base;
         s.now_ms = t;
-        s.mixer_replies = @intCast((t - t0) / 10);
-        s.panel_replies = @intCast((t - t0) / 10);
         const e = m.next(.{ .seen = s });
         for (e.slice()) |x| switch (x) {
             .write => |f| _ = m.next(.{ .taken = .{ .frame = f, .now_ms = t } }),
@@ -518,14 +489,14 @@ test "a restart of the program with the kernel long up takes the whole start: th
     try testing.expect(asked_at.? >= t0 + config.machine.settle_ms);
 }
 
-/// Feed ticks from `from` to `to`, every 10 ms, the links answering at each (their replies
-/// counted on), the decks ready as `ready` says, the screen shown; each write taken at once.
+/// Feed ticks from `from` to `to`, every 10 ms, the power controller answering, the decks
+/// ready as `ready` says, the screen shown; each write taken at once.
 /// Returns the time the outputs were first asked open, if they were.
 fn runMoving(m: *Machine, ready: bool, from: u64, to: u64) ?u64 {
     var t = from;
     var asked: ?u64 = null;
     while (t <= to) : (t += 10) {
-        const e = m.next(.{ .seen = .{ .now_ms = t, .power_answered = true, .mixer_replies = @intCast(t / 10), .panel_replies = @intCast(t / 10), .decks_ready = ready, .screen_shown = true } });
+        const e = m.next(.{ .seen = .{ .now_ms = t, .power_answered = true, .decks_ready = ready, .screen_shown = true } });
         for (e.slice()) |x| switch (x) {
             .write => |f| _ = m.next(.{ .taken = .{ .frame = f, .now_ms = t } }),
             .outputs => |o| if (o and asked == null) {
@@ -559,7 +530,6 @@ test "the selection: held at starting, the outputs held muted, the mixer's frame
     var base = seenAt(0);
     base.decks_ready = true;
     base.screen_shown = true;
-    base.panel_replies = 1;
     var t: u64 = 0;
     var muted_said = false;
     var mixer_written = false;
@@ -567,7 +537,6 @@ test "the selection: held at starting, the outputs held muted, the mixer's frame
     while (t < 20_000) : (t += 10) {
         var s = base;
         s.now_ms = t;
-        s.panel_replies = @intCast(t / 10);
         const e = m.next(.{ .seen = s });
         for (e.slice()) |x| switch (x) {
             .write => |f| {
