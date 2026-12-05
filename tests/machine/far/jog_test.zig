@@ -78,9 +78,18 @@ const Running = struct {
     }
 
     /// The jog's display opened, if it is not, and written its first frame with nothing
-    /// loaded, as the controls thread does at the start and when the node comes back.
+    /// loaded, as the controls thread does at the start and when the node comes back. The
+    /// open is tried again until the node is there, as that thread tries at its tick: a
+    /// driver told to bind adds its node when it gets to it.
     fn show(self: *Running) !void {
-        try testing.expect(self.display.open());
+        const limit = os.sys.monotonicNs() + patience_ns;
+        while (!self.display.open()) {
+            if (os.sys.monotonicNs() > limit) {
+                std.debug.print("the jog's display never opened\n", .{});
+                return error.TestUnexpectedResult;
+            }
+            far.sleepMs(10);
+        }
         var shown: [board.links.of(.jog_l).write]u8 = undefined;
         deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, self.display.counter, &shown);
         try testing.expectEqual(deck.links.Link.Wrote.wrote, self.display.write(&shown));
