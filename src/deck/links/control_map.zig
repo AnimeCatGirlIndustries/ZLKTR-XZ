@@ -131,6 +131,8 @@ pub const map = [_]Row{
     // power-controller.md, "The reply"). Bound when standby and wake are built
     .{ .link = .power, .offset = 24, .field = .{ .bits = 0x01 }, .reads = .charted },
     .{ .link = .power, .offset = 25, .field = .{ .bits = 0x01 }, .reads = .charted },
+    // 01 at byte 28 and 00 at 29 in every reply the controller makes (power-controller.md)
+    .{ .link = .power, .offset = 28, .field = .byte, .reads = .charted },
     // VINYL SPEED ADJUST: 10 bits, high byte first, 0 at one stop and about 1,023 at the
     // other, turned slowly to each and back. Which stop is 0 is not recorded
     .{ .link = .power, .offset = 0, .field = .word, .reads = .{ .control = .{ .vinyl_speed = .left } } },

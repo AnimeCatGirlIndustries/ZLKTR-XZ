@@ -26,6 +26,8 @@ fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
     std.mem.writeInt(u16, frame[2..4], left, .big);
     std.mem.writeInt(u16, frame[14..16], right, .big);
     frame[links.power_switch_byte] = 1;
+    // the controller's 01 00 at bytes 28 and 29, as every reply of its carries
+    frame[28] = 0x01;
     links.stamp(&frame);
     return frame;
 }
@@ -175,7 +177,10 @@ test "the controls thread: a slider moved at the power controller's far end is t
 /// switch on, as every reply of it is in these cases.
 fn replyWith(link: links.Id, row: ?deck.links.control_map.Row) [links.max_read]u8 {
     var frame: [links.max_read]u8 = @splat(0);
-    if (link == .power) frame[links.power_switch_byte] = 1;
+    if (link == .power) {
+        frame[links.power_switch_byte] = 1;
+        frame[28] = 0x01;
+    }
     if (row) |r| switch (r.field) {
         .bits => |mask| frame[r.offset] |= mask,
         .byte => frame[r.offset] = 1,
@@ -530,6 +535,8 @@ fn knobReply(reading: u16) [links.of(.power).read]u8 {
     var frame: [links.of(.power).read]u8 = @splat(0);
     std.mem.writeInt(u16, frame[0..2], reading, .big);
     frame[links.power_switch_byte] = 1;
+    // the controller's 01 00 at bytes 28 and 29, as every reply of its carries
+    frame[28] = 0x01;
     links.stamp(&frame);
     return frame;
 }
