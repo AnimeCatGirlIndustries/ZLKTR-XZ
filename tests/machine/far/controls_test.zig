@@ -295,14 +295,6 @@ fn powerRead(running: *Running, frame: []const u8) !void {
     return error.TestUnexpectedResult;
 }
 
-/// A jog's reply that moves only its period, which no rule reads: the jog's inputs for a
-/// frame, where nothing the controls thread does may change. The jog's transfers come at
-/// its link's own pace, whatever its far end sends.
-fn periodReply(comptime id: links.Id, period: u16) [links.of(id).read]u8 {
-    const p: jog_far.Platter = .{ .period = period };
-    return p.bytes();
-}
-
 test "each jog is written its deck's display: the left, holding a track, the records of a load and then its status; the right, empty, the status of no track" {
     var running: Running = .{};
     // the left deck holds a track before the thread starts: 90 s long, stopped at 2 s, its
@@ -439,18 +431,11 @@ test "the right jog's device removed while its display's frame waits to go out, 
         os.sys.close(running.disk_wake);
     }
     const jog_r = @backingInt(links.Id.jog_r);
-    // the thread writes the right jog once the node takes a frame: once a frame an earlier
-    // case's thread wrote, which stands across opens, has gone out with a transfer, which a
-    // reply at the far end asks for. Then the frame it writes waits, nothing at the far end
-    // asking for another transfer, and the poll for the next stays armed
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    var period: u16 = 1500;
-    while ((try running.said()).written[jog_r] == 0) : (period += 1) {
-        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
-        far.reply(.jog_r, &periodReply(.jog_r, period));
-        far.sleepMs(50);
-    }
-    far.sleepMs(50);
+    // the thread writes the right jog its status records one after another, each once the
+    // frame before has gone out: so from its first on, a frame of its waits for the jog's
+    // next transfer (the link held between transfers) and the thread's poll for room is
+    // armed, nearly all the time. The device is taken away in that state
+    try running.written(.jog_r, 2);
     const before = try running.said();
     // the thread reads no jog: none of its replies is counted
     try testing.expectEqual(@as(u32, 0), before.replies[jog_r]);
@@ -461,17 +446,7 @@ test "the right jog's device removed while its display's frame waits to go out, 
     far.sleepMs(100);
     try far.bind(.jog_r);
     // opened again on a tick, it is written again
-    var i: u16 = 0;
-    while (true) : (i += 1) {
-        const now = try running.said();
-        if (now.written[jog_r] > before.written[jog_r]) break;
-        if (os.sys.monotonicNs() >= until + 15 * std.time.ns_per_s) {
-            std.debug.print("the right jog after its device came back: frames written {d} (were {d})\n", .{ now.written[jog_r], before.written[jog_r] });
-            return error.TestUnexpectedResult;
-        }
-        far.reply(.jog_r, &periodReply(.jog_r, 2000 + i));
-        far.sleepMs(50);
-    }
+    try running.written(.jog_r, before.written[jog_r] + 1);
     // and its one reader is free for the deck, beside the thread's write-only open
     var reads = deck.links.Link.init(.jog_r, .read);
     try testing.expect(reads.open());

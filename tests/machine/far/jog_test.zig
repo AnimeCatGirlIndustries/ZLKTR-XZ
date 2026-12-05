@@ -61,9 +61,7 @@ const Running = struct {
         self.thread.init(.left, &self.shared, &self.cache);
         self.shared.surface.publish(&surface);
         try self.show();
-        const platter: jog_far.Platter = .{ .count = count };
-        platter.send(.jog_l);
-        try standing(platter);
+        (jog_far.Platter{ .count = count }).send(.jog_l);
         try self.thread.start();
         self.going = true;
         try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -74,8 +72,29 @@ const Running = struct {
             arena.sample.store(self.cache.bytes(ticket).?, &silence);
             std.debug.assert(self.cache.publish(ticket) == .done);
         }
+        try self.readAt(count);
         try testing.expect(self.shared.commands.push(&.{ .load = .{ .of = self.cache.loaded(0), .frames = track_frames } }));
         try self.until(loaded, "its track loaded");
+    }
+
+    /// Until the deck has read a reply of its jog at `count`, the case's first platter, as its
+    /// trace says: a jog takes its far end's replies one a frame, at its link's own pace, and
+    /// answers two transfers later, so the deck can read what an earlier case left before
+    /// it. The load waits for it: a load anchors the platter where the tracker's count is.
+    fn readAt(self: *Running, count: u16) !void {
+        const limit = os.sys.monotonicNs() + patience_ns;
+        while (true) {
+            var line: engine.report.Trace = undefined;
+            while (self.shared.trace.pop(&line)) switch (line) {
+                .reply => |reply| if (reply.count == count) return,
+                .block => {},
+            };
+            if (os.sys.monotonicNs() > limit) {
+                std.debug.print("the deck never read its jog's reply at count {d}\n", .{count});
+                return error.TestUnexpectedResult;
+            }
+            far.sleepMs(2);
+        }
     }
 
     /// The jog's display opened, if it is not, and written its first frame with nothing
@@ -150,33 +169,6 @@ const Running = struct {
         self.display.close();
     }
 };
-
-/// Until the jog's reply stands at `platter`, read by a reader opened and closed here before
-/// the deck opens its own. A jog takes its far end's replies one a frame, at its link's own
-/// pace, and answers two transfers later, so what an earlier case sent can still be ahead
-/// of a case's first reply; the deck would open on that, and take the case's first reply
-/// for a turn of the platter from it.
-fn standing(platter: jog_far.Platter) !void {
-    var link = deck.links.Link.init(.jog_l, .read);
-    try testing.expect(link.open());
-    defer link.close();
-    const want = deck.jog.reply.read(&platter.bytes());
-    const limit = os.sys.monotonicNs() + patience_ns;
-    while (true) {
-        switch (link.next()) {
-            .record => |r| switch (r) {
-                .frame => |frame| if (std.meta.eql(deck.jog.reply.read(frame.bytes[0..deck.jog.reply.len]), want)) return,
-                .state => {},
-            },
-            .nothing => far.sleepMs(2),
-            .gone => return error.TestUnexpectedResult,
-        }
-        if (os.sys.monotonicNs() > limit) {
-            std.debug.print("the jog's reply never stood at the case's platter, count {d}\n", .{platter.count});
-            return error.TestUnexpectedResult;
-        }
-    }
-}
 
 fn loaded(r: *const engine.Report) bool {
     return r.of != null and r.platter == .free and r.transport == .stopped;
