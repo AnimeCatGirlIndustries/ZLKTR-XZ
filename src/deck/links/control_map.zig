@@ -80,6 +80,15 @@ pub const map = [_]Row{
     // Left TEMPO slider, Right TEMPO slider: validated
     .{ .link = .power, .offset = 2, .field = .word, .reads = .{ .control = .{ .tempo = .left } } },
     .{ .link = .power, .offset = 14, .field = .word, .reads = .{ .control = .{ .tempo = .right } } },
+    // The mixer's standby prepared, 1 once it has done the first of what a standby request asks:
+    // the stock host's own field, read from its code (xz-linux's mculink spec, the mixer's), not
+    // yet seen on the unit. Bound when the program asks standby (spec/links.md, "The mixer")
+    .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x80 }, .reads = .charted },
+    // The mixer's test mode entered, its pattern in byte 1 bits 0 to 2; and a bit that goes from
+    // 0 to 1 after the mixer's first reply, each change of it toggling the host's permission to
+    // stand by by itself: the stock host's fields, read from its code, not seen on the unit
+    .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x10 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x08 }, .reads = .charted },
     // DECK QUANTIZE button, 1 while pressed: validated
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x80 }, .reads = .charted },
     // Browse rotation: candidate, with sign confirmed in the marked 2026-11-23 capture:
@@ -117,6 +126,11 @@ pub const map = [_]Row{
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .right } } },
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .left } } },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .right } } },
+    // The second key, standby and wake, 1 while pressed (after 20 ms), and one more key, which
+    // not known: the power controller's firmware (xz-linux's mculink spec,
+    // power-controller.md, "The reply"). Bound when standby and wake are built
+    .{ .link = .power, .offset = 24, .field = .{ .bits = 0x01 }, .reads = .charted },
+    .{ .link = .power, .offset = 25, .field = .{ .bits = 0x01 }, .reads = .charted },
     // VINYL SPEED ADJUST: 10 bits, high byte first, 0 at one stop and about 1,023 at the
     // other, turned slowly to each and back. Which stop is 0 is not recorded
     .{ .link = .power, .offset = 0, .field = .word, .reads = .{ .control = .{ .vinyl_speed = .left } } },

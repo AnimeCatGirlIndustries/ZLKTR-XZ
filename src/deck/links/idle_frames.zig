@@ -3,38 +3,24 @@
 //! the next (docs/components/deck/spec/links.md, "The driver"). Until a frame is written the driver
 //! sends zeros, which carry no check a microcontroller accepts.
 //!
-//! The two frames are bus traffic, recorded on the unit under the stock software: what
-//! the stock program was sending each microcontroller, read off the wire. Nothing here is
-//! from the deck's software or its storage, and what a field means is not known unless
-//! said. They are taken as xzii tracked them at bfd982e7 (deck/input/outframe.zig, which
-//! its tests held to the two records below), in the driver's byte order, whole, with the
-//! counter and the check each was recorded with.
+//! The panel's frame is bus traffic, recorded on the unit under the stock software: the
+//! frame the stock program writes the panel from its first to its last, the same in three
+//! traced starts (xzii's docs/components/bench/reference/stock-start-links.json; spec/links.md,
+//! "What a stock cold start sends"), in the driver's byte order, whole, with its check. Its
+//! meaning is not known: every byte is copied, labelled so.
 //!
-//!   panel, mixer   the frame the stock program settles on after its start, the same in
-//!                  two traced starts (2026-11-16 and 2026-11-17): xzii's
-//!                  docs/components/bench/reference/stock-start-links.json, the last phase
-//!                  of each link, made by its bus-trace analysis. In the mixer's only the
-//!                  counter and the check move from one frame to the next. A third traced
-//!                  cold start (2026-11-24) sends the panel's from its first frame and the
-//!                  mixer's from its first but for one byte (spec/links.md, "What a stock
-//!                  cold start sends").
+//! The mixer's frame is made by field (`mixer_frame`), from the fields' defaults: the frame
+//! the stock program settles on, its settings as the unit had them.
 //!
-//! Every byte not named below is copied as observed and not understood: Colin allowed
-//! copied bytes, labelled as copied, until a capture explains them (2026-11-24).
+//! The power controller has no idle frame and is written nothing: its frame is the
+//! driver's. Nor have the jogs: a jog's frames are its display's, made by `jog_display` and
+//! written by the thread that owns its link from what its deck holds.
 //!
-//! The power controller has no idle frame and is written nothing: the frames that open
-//! and close the machine's outputs are the driver's (Link.zig, `outputs`). Nor have the
-//! jogs: a jog's frames are its display's, made by `jog_display` and written by the thread
-//! that owns its link from what its deck holds. With nothing loaded the first is the stock
-//! cold start's frame at rest but for the record's number and a display value (spec/links.md,
-//! "What a stock cold start sends"), where the frames from the middle of a stock session
-//! that stood here were not.
-//!
-//! The counter and the check are stamped here as xzii's program stamped them. Both are to
-//! be the driver's (spec/links.md, Open); this file loses them in the change that takes that
-//! kernel.
+//! The mixer's counter and every frame's check are stamped by the program until the driver
+//! stamps them (spec/links.md, Open).
 const std = @import("std");
 const board = @import("board");
+const mixer_frame = @import("mixer_frame.zig");
 
 const links = board.links;
 
@@ -57,48 +43,27 @@ fn hex(comptime h: []const u8) [h.len / 2]u8 {
 ///   18, 19     zero
 const panel = hex("a5a5a5a5a5a5a5a5a5a5a5a500000000b04a0000");
 
-/// The mixer's, 96 bytes. It carries the mixer's settings as the unit had them when it was
-/// recorded; the program does not set them yet. A cold start sends this frame from its first,
-/// with byte 33 `0x10` in its first 49 frames (to 11.04 s of uptime) and `00` after.
-///   4          0x2c: bit 0 the equalizer curve (0, EQUALIZER), bit 1 the master equalizer
-///              (0, MASTER OUT), bit 2 the peak limiter (1, on); bits 3 and 5 are set at
-///              rest and not assigned
-///   6          0x05: bits 0 and 1 the channel fader curve (1, the second), bits 2 and 3 the
-///              crossfader curve (1, the second), bits 4 and 5 the master attenuator (0, 0
-///              dB), bits 6 and 7 the booth monitor attenuator (0, 0 dB)
-///   8, 9       the counter, 0x002d as recorded: `counterAt`
-///   92, 93     the check of bytes 0 to 91
-///   94, 95     zero
-const mixer = hex("200000002c0105a1002d0330000000007fffffff00000000000000007fffffff" ++
-    "0000000000000000000000000000000000000000000000000000000000000000" ++
-    "00000000000000000000000000000000000000000000000000000000b8a50000");
-
 fn recorded(id: links.Id) ?[]const u8 {
     return switch (id) {
         .power => null,
         .panel => &panel,
-        .mixer => &mixer,
+        .mixer => null,
         .jog_l, .jog_r => null,
     };
 }
 
-/// Where a link's frames carry a counter, high byte first: in the stock program's frames
-/// it moves with every frame written.
-fn counterAt(id: links.Id) ?usize {
-    return switch (id) {
-        .mixer => 8,
-        .power, .panel, .jog_l, .jog_r => null,
-    };
-}
-
-/// The frame to write to `id` at an open, its counter (where it has one) set to `counter`
-/// and its check stamped. Null for the power controller, which is written nothing, and for
-/// the jogs, whose frames are `jog_display`'s.
+/// The frame to write to `id` at an open, the mixer's carrying `counter`, its check stamped.
+/// The mixer's is made by field from its defaults (`mixer_frame`). Null for the power
+/// controller, which is written nothing, and for the jogs, whose frames are `jog_display`'s.
 pub fn of(id: links.Id, counter: u16, out: *[links.max_write]u8) ?[]const u8 {
+    if (id == .mixer) {
+        const frame = out[0..mixer_frame.frame_len];
+        mixer_frame.write(.{}, counter, frame);
+        return frame;
+    }
     const stock = recorded(id) orelse return null;
     const frame = out[0..stock.len];
     @memcpy(frame, stock);
-    if (counterAt(id)) |at| std.mem.writeInt(u16, frame[at..][0..2], counter, .big);
     links.stamp(frame);
     return frame;
 }
@@ -114,17 +79,16 @@ test "the recorded frames are as long as the driver's write length and pass the 
     }
 }
 
-test "a frame with its counter moved carries the counter and a check that passes; the rest is as recorded" {
+test "the mixer's frame at an open is its defaults' with the counter given; the panel's is the recorded one whatever is asked" {
     var buf: [links.max_write]u8 = undefined;
     const frame = of(.mixer, 0x1234, &buf).?;
+    try testing.expectEqual(@as(usize, links.of(.mixer).write), frame.len);
     try testing.expectEqual(@as(u16, 0x1234), std.mem.readInt(u16, frame[8..10], .big));
     try testing.expect(links.checked(frame));
-    try testing.expectEqualSlices(u8, mixer[0..8], frame[0..8]);
-    try testing.expectEqualSlices(u8, mixer[10..92], frame[10..92]);
-    // with the counter it was recorded with, the mixer's frame is the recorded one
+    var made: [mixer_frame.frame_len]u8 = undefined;
+    mixer_frame.write(.{}, 0x1234, &made);
+    try testing.expectEqualSlices(u8, &made, frame);
     var again: [links.max_write]u8 = undefined;
-    try testing.expectEqualSlices(u8, &mixer, of(.mixer, 0x002d, &again).?);
-    // the panel's has no counter: whatever is asked, the recorded frame
     try testing.expectEqualSlices(u8, &panel, of(.panel, 7, &again).?);
 }
 
