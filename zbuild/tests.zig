@@ -137,8 +137,12 @@ pub const specs = [_]Spec{
     .{ .name = "links-chart", .kind = .pure, .area = .links, .budget_s = 2, .root = .{ .module = .links_chart } },
     .{ .name = "os-system", .kind = .system, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
     // deck-system's budget: 1,865 ms on main and 1,958 to 2,434 ms with the jog rebuilt, at the
-    // host's load 6 to 10 (2026-11-25): about three times its time, as before the rebuild
-    .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 6, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .deck } } } },
+    // host's load 6 to 10 (2026-11-25). A budget is for a binary that hangs, on the slowest
+    // host the tests run on, and that is one of origin's runners, not the development
+    // machine: there every binary before this one took three to four times its time here
+    // (os 181 ms, os-system 587), and this one was still running at 6 s. So about twice its
+    // time there
+    .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 15, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .deck } } } },
     .{ .name = "os-machine", .kind = .machine, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
     // its turn cases start the deck program four times, and the program now starts its
     // threads whole (its memory locked, both decks' devices prepared, the controls' links
