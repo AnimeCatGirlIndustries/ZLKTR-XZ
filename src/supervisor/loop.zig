@@ -16,6 +16,7 @@ const wake = @import("wake.zig");
 const Plan = @import("plan.zig").Plan;
 const Stop = @import("stop.zig").Stop;
 const Ending = @import("stop.zig").End;
+const Asked = @import("stop.zig").Asked;
 const Watchdog = @import("watchdog.zig").Watchdog;
 
 const Supervised = services.Supervised;
@@ -91,8 +92,12 @@ pub const Loop = struct {
     /// power switch's level; `signaled` is the end PID 1 was asked for by a signal since the
     /// last turn (SIGUSR2 a power-off, SIGTERM a restart), if any.
     pub fn end(l: *Loop, now: u64, switch_off: bool, signaled: ?Ending, report: *Report) End {
-        // the switch off is a power-off, whatever a signal asked
-        const asked: ?Ending = if (switch_off) .power_off else signaled;
+        // the switch off is asked as such, whatever a signal asked: it ends in a power-off,
+        // or a restart if the switch reads on again at the stop's end
+        const asked: ?Asked = if (switch_off) .switch_off else if (signaled) |sig| switch (sig) {
+            .power_off => .power_off,
+            .restart => .restart,
+        } else null;
         var out: End = .{ .action = l.stop.step(asked, l.programRunning(), now), .sleep_until = 0 };
         switch (out.action) {
             .none => {},
@@ -129,6 +134,10 @@ pub const Loop = struct {
             .finish => |then| switch (then) {
                 .power_off => report.say("stopped: the kernel is asked to power off", .{}),
                 .restart => report.say("stopped: the kernel is asked to restart", .{}),
+            },
+            .restart_switch_on => {
+                report.say("the power switch is on again: the stop ends in a restart", .{});
+                report.say("stopped: the kernel is asked to restart", .{});
             },
         }
         var next: ?u64 = l.stop.nextDue();
@@ -273,16 +282,25 @@ test "the power switch off: every running process is told once, the program's ex
     for (0..m.loop.n) |i| try testing.expect(!waiting.begin.due[i]);
     // long past the heartbeat's limit, and still kicked
     try testing.expect(m.turn(t0 + 16 * s, t0 + 5 * s, &.{}, true).begin.kick);
-    // the program exits: the power-off
+    // the program exits with the switch still off: the power-off
     var n: Machine = .{ .loop = .init(plans.of(.release, false)) };
     _ = n.turn(t0, null, &.{}, false);
     _ = n.turn(t0 + 5 * s, t0 + 5 * s, &.{}, true);
-    const off = n.turn(t0 + 8 * s, t0 + 5 * s, &.{.{ .pid = deck, .how = .{ .exited = 0 } }}, false);
+    const off = n.turn(t0 + 8 * s, t0 + 5 * s, &.{.{ .pid = deck, .how = .{ .exited = 0 } }}, true);
     try testing.expectEqual(Stop.Action{ .finish = .power_off }, off.end.action);
     try testing.expect(n.said("deck exited with status 0"));
     try testing.expect(n.said("stopped: the kernel is asked to power off"));
     try testing.expect(off.end.signal == null);
     for (0..n.loop.n) |i| try testing.expect(!off.begin.due[i]);
+
+    // the switch back on before the program exits: a restart, said
+    var o: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    _ = o.turn(t0, null, &.{}, false);
+    _ = o.turn(t0 + 5 * s, t0 + 5 * s, &.{}, true);
+    const back = o.turn(t0 + 8 * s, t0 + 5 * s, &.{.{ .pid = deck, .how = .{ .exited = 0 } }}, false);
+    try testing.expectEqual(Stop.Action.restart_switch_on, back.end.action);
+    try testing.expect(o.said("the power switch is on again: the stop ends in a restart"));
+    try testing.expect(o.said("stopped: the kernel is asked to restart"));
 }
 
 test "a program that does not exit is ended at the deadline, it alone, and the watchdog is kicked to the end" {

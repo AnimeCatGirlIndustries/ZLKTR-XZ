@@ -225,10 +225,14 @@ unmount or a driver's shutdown that does not end is ended by the watchdog's rese
 the line that does not come says where the end waited.
 
 A restart is the kernel's: the loader starts again and boots the image selected. A
-power-off is the kernel's too: its link driver sends the power controller its last frame,
-and the controller takes the supply while its switch is off. With the switch on the
-supply stays and the kernel restarts the machine, so `poweroff` with the switch on is a
-restart.
+power-off is the kernel's too: its link driver sends the power controller its power-down
+frame. By the controller's firmware, as the kernel's project reads it, the controller obeys
+a power-down whatever the switch says, takes the main supply and stays in its own standby
+(the standby light lit) until the switch is cycled or its wake key pressed. So a power-off
+with the switch on leaves the unit off with its switch on. The stop asked by the switch
+therefore reads the switch again at its end: still off, a power-off; on again (the switch
+flicked off and back), a restart, said `the power switch is on again: the stop ends in a
+restart`. SIGUSR2's power-off stays a power-off, the controller's standby.
 
 When ends cross:
 
@@ -236,7 +240,7 @@ When ends cross:
 |---|---|---|
 | restart | the switch off, or SIGUSR2 | the stop ends in a power-off: `the stop ends in a power-off, not a restart` |
 | restart or power-off | SIGTERM | nothing: a power-off is never turned into a restart |
-| power-off | the switch back on | nothing: the stop completes, and the kernel restarts the machine |
+| power-off asked by the switch | the switch back on | the stop completes as a restart: `the power switch is on again: the stop ends in a restart` |
 | none | the switch off and a signal in one turn | the switch's: a power-off |
 
 A signal sent before the wakes are open is dropped by the kernel, as any signal to PID 1

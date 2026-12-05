@@ -109,6 +109,7 @@ pub fn main() void {
         if (end.signal) |sig| turn.signal(end.pids[0..end.n_pids], sig);
         switch (end.action) {
             .finish => |then| turn.finish(then, duties.sticks_dir, duties.volumes),
+            .restart_switch_on => turn.finish(.restart, duties.sticks_dir, duties.volumes),
             .none, .tell, .end, .to_power_off => {},
         }
         waking.wait(end.sleep_until);

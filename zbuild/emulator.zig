@@ -24,11 +24,11 @@
 //!               supervises, and then, the power switch moved off, as it stops the program
 //!               and turns the machine off
 //!   the restart the same, with the power switch moved back on while the program is being
-//!               stopped: the stop completes, the kernel is asked to power off with the
-//!               switch on, the supply stays, and the kernel restarts the machine. Its
+//!               stopped: the stop completes, the supervisor finds the switch on again and
+//!               asks the kernel to restart, and the machine restarts. Its
 //!               program is a stand-in (tests/emulator/standin_deck.zig) that takes a second
 //!               to stop, which the deck program must not: the switch has to be back on
-//!               before the kernel is asked to power off, and the far end moves it when it
+//!               before the stop reaches its end, and the far end moves it when it
 //!               reads the console, which it looks at every 10 ms; and a second start, the
 //!               restart asked by a signal: a stand-in (tests/emulator/standin_restart.zig)
 //!               mounts a file system under the sticks' directory and sends the supervisor
@@ -94,13 +94,16 @@ const boot_off_says = [_][]const u8{
 };
 
 /// What the restart's start says once the power switch has gone off and come back on: the
-/// stop as in the boot, to its end; then the kernel's link driver, which sends the power
-/// controller its last frame, finds the supply still on after its wait because the switch is
-/// on, and restarts the machine (xz-linux 25b8cfe5, by Colin's word: a restart, not a panic
-/// at the end of the first program).
-const restart_off_says = boot_off_says ++ [_][]const u8{
-    "power-off: the last frame is going to the power controller",
-    "power-off: the supply is still on after 3000 ms: restarting",
+/// program told to stop and its end, then, the switch reading on again at the stop's end, a
+/// restart asked of the kernel. The power controller obeys a power-down whatever the switch
+/// says and stays down until the switch is cycled (its firmware, as the kernel's project reads
+/// it), so the supervisor asks a restart, not a power-off (docs/components/supervisor/spec/
+/// README.md, "How a run ends").
+const restart_off_says = [_][]const u8{
+    "supervisor: the power switch is off: the program is told to stop",
+    "supervisor: deck exited with status 0",
+    "supervisor: the power switch is on again: the stop ends in a restart",
+    "supervisor: stopped: the kernel is asked to restart",
 };
 
 /// What the restart asked by a signal says, in this order, with the power switch never moved:
@@ -122,7 +125,7 @@ const asked_restart_says = [_][]const u8{
 
 /// When the restart's far end moves the switch back on: as soon as the supervisor has told
 /// the program to stop. The stand-in then takes a second to end, so the
-/// switch reads on well before the kernel is asked to power off.
+/// switch reads on well before the stop reaches its end.
 const restart_on_again_at = boot_off_says[0];
 
 /// And what others say, each in its own time: the kernel's link driver that it saw the

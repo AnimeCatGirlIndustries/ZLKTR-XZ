@@ -308,7 +308,7 @@ pub fn main(init: std.process.Init) !u8 {
             else if (args.ends == .restart and args.switch_stays_on)
                 try std.fmt.bufPrint(&what, "{d} expected lines were said, the first program asked for a restart with the switch never moved, and the machine restarted", .{args.says.len + args.also.len})
             else if (args.ends == .restart)
-                try std.fmt.bufPrint(&what, "{d} expected lines were said, the kernel was asked to power off with the switch on, and the machine restarted", .{args.says.len + args.off_says.len + args.also.len})
+                try std.fmt.bufPrint(&what, "{d} expected lines were said, the switch was back on at the stop's end, a restart was asked, and the machine restarted", .{args.says.len + args.off_says.len + args.also.len})
             else if (args.restarted_says.len != 0)
                 try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines, the machine answered all {d} questions over SSH, restarted when the last asked it to and came back, and it was turned off at its switch", .{ args.says.len + args.restarted_says.len + args.off_says.len + args.also.len, args.ssh.len })
             else if (args.ssh.len != 0)
@@ -695,7 +695,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             // controller has taken the supply, which is the one thing its `shutdown` means.
             if (to_go_off and done_at == null and !args.switch_stays_on) try power.reply(&powerReply(.off));
             // and, where the start is to end in a restart, back on at the console's word: the
-            // stop goes on to its end, and the kernel is asked to power off with the switch on
+            // stop goes on to its end, and the supervisor, finding the switch on again, asks a restart
             if (args.on_again_at.len != 0 and !on_again and std.mem.indexOf(u8, console, args.on_again_at) != null) {
                 try power.reply(&powerReply(.on));
                 on_again = true;
