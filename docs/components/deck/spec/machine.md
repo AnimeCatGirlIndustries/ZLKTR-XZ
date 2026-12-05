@@ -209,27 +209,32 @@ then changes one seam, `links/Link.zig`'s calls on the power controller's node.
 
 ### Tests
 
-Pure: every transition's order; a step's limit; a part held; a node returning in each
-state.
+| Kind | Where | Checks |
+|---|---|---|
+| Pure | `src/deck/machine/root.zig` | "To running" in its order, the outputs asked only the settle after the later of the mixer's frame and the streams, and `running` said when the call has returned; a restart of the program with the kernel long up taking the whole start; a deck no longer ready in the settle; the selection's three holds; the stop; a node coming back mid-run; a part that never takes its frame or never answers passed at its limit |
+| Machine (`far`) | `tests/machine/far/controls_test.zig` | the controls thread with the owner in it: the outputs asked the settle after both decks are running and silent, counted from then |
+| The emulator, `boot`, `restart`, `root` | `zbuild/emulator.zig` | the program with the owner started, stopped at the switch, and in `root` told to stop and then killed, each time started again by the supervisor and beating |
 
-Machine. The far end of every link in a start is the runner (`tools/emu_test.zig`), which
-sees each frame the machine sends: it holds the invariant, that no frame which asks the
-outputs open is sent before `running` is reached or after `stopping` begins, and that the
-asking frame comes no sooner than the settle after the mixer's. In four starts: a start
-of the machine; a restart of the program by the supervisor; the program killed (`KILL`),
-where the muted frame must stand until the next start reaches `running`; a restart of the
-machine, where the muted frame is seen before the machine goes.
+Not built, the runner's (`tools/emu_test.zig`), which is the far end of every link in a
+start and sees each frame the machine sends. What it can hold follows from the hardware:
+the mute opens once and is not closed again short of a power-down, so the invariant is of
+what is asked and of the first opening, not of a mute at every stop.
 
-Built of this: the `root` start tells the program to stop and then kills it, and each time
-finds it started again and beating. The frames are not yet judged in any start.
+| | Held by | In |
+|---|---|---|
+| The release is asked of the power controller only once `machine: running` is near: no frame that asks it is sent before the owner's step 7 | the frames at the power controller's far end, read by the kernel's project's description of the frame, against the console's lines | a start of the machine; a restart of the program; the program killed |
+| The mute line is never raised before a start's first `machine: running` | the emulator's power controller model, its mute line read over the monitor | the same, on the emulator's release that has the model |
+| After a power-off nothing asks the release again until a start | the frames | a restart of the machine; a power-off |
 
-At the unit: the same four, by ear, the kernel's session's list.
+At the unit: a start and a stop by the switch, a restart of the program, a restart of the
+machine, by ear: the kernel's session's list.
 
 
 ## Open
 
 | | |
 |---|---|
+| A stop during the threads' start | is read once every thread is placed: the program first looks at its signals after it has waited for each thread in turn, up to 5 s a thread (`app/lifecycle.zig`); about 0.3 s on the unit. The owner's own start is interrupted at any step, the settle included. The supervisor ends the program 12 s after it tells it to stop, and a program ended so lets its links go without the owner's stop. To build: the start looks at its signals while it waits for a thread |
 | For the owner: what the screen shows while starting | the settle is seconds: the decks drawn at once and silent, or a word that says the outputs are not yet open |
 | For the owner: a restart of the program is a start | it takes the whole of "To running", the settle with it, however long the kernel has been up |
 | For the owner: the lights in each state | the table's row is a guess until the lights are charted ([links.md](links.md)) |
