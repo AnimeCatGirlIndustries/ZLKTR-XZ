@@ -28,7 +28,7 @@ pub const Step = enum(u8) {
     power,
     /// 2: the mixer's start frame, then its settled frame
     mixer,
-    /// 3: the panel's frame, and the jogs' displays let write
+    /// 3: the panel's frame (the jogs' displays are written from the start: they carry no sound)
     panel,
     /// 4: the streams running silent
     streams,
@@ -160,9 +160,9 @@ pub const Line = struct {
             .power_unanswered => "power controller: no reply in the limit; going on",
             .mixer_settled => "mixer: its frame taken by the driver",
             .mixer_held => "mixer: held by the selection",
-            .mixer_unanswered => "mixer: no reply in the limit; going on",
-            .panel => "panel: its frame taken by the driver; the jogs' displays written",
-            .panel_unanswered => "panel: no reply in the limit; going on",
+            .mixer_unanswered => "mixer: its frame not taken, or no reply, in the limit; going on",
+            .panel => "panel: its frame taken by the driver",
+            .panel_unanswered => "panel: its frame not taken, or no reply, in the limit; going on",
             .streams => "streams: every deck running silent",
             .streams_waiting => "streams: not yet running silent; waiting",
             .screen => "screen: its first frame shown",
@@ -182,8 +182,6 @@ pub const Effect = union(enum) {
     write: Frame,
     /// Ask the outputs open or muted.
     outputs: bool,
-    /// The jogs' displays may be written from now.
-    jogs,
     say: Line,
 };
 
@@ -333,6 +331,13 @@ pub const Machine = struct {
                 },
                 .settled => {
                     if (!self.mixer_settled) {
+                        // a mixer that never asks for a frame leaves it waiting: the limit
+                        // covers the write as well as the reply
+                        if (self.waited(now) >= limit) {
+                            self.mixer_done_ms = now;
+                            self.done(effects, .mixer_unanswered, now, .panel);
+                            return;
+                        }
                         effects.add(.{ .write = .mixer_settled });
                         self.mixer_replies_at = seen.mixer_replies;
                         return;
@@ -346,13 +351,16 @@ pub const Machine = struct {
             },
             .panel => {
                 if (!self.panel_taken) {
+                    if (self.waited(now) >= limit) {
+                        self.done(effects, .panel_unanswered, now, .streams);
+                        return;
+                    }
                     effects.add(.{ .write = .panel });
                     self.panel_replies_at = seen.panel_replies;
                     return;
                 }
                 const answered = seen.panel_replies != self.panel_replies_at;
                 if (answered or self.waited(now) >= limit) {
-                    effects.add(.jogs);
                     self.done(effects, if (answered) .panel else .panel_unanswered, now, .streams);
                 }
             },
@@ -462,7 +470,7 @@ test "to running: the steps in their order, the outputs asked only the settle af
     s.now_ms = 1_230;
     s.panel_replies = 1;
     const panel = m.next(.{ .seen = s });
-    try testing.expect(has(panel, .jogs) and said(panel, .panel));
+    try testing.expect(said(panel, .panel));
     // the streams ready at 1,500, the screen at 1,600
     s.now_ms = 1_500;
     s.decks_ready = true;
@@ -572,7 +580,6 @@ test "the selection: held at starting, the outputs held muted, the mixer's frame
             .say => |l| if (l.what == .held_muted) {
                 muted_said = true;
             },
-            else => {},
         };
     }
     try testing.expect(muted_said and !mixer_written and !opened);
@@ -610,6 +617,23 @@ test "a node that comes back mid-run is given its part's setting, not the start'
     try testing.expectEqual(@as(usize, 0), early.next(.{ .reopened = .mixer }).slice().len);
 }
 
+test "a mixer and a panel that never take their frames are passed at the limit; the outputs then come" {
+    var m: Machine = .{};
+    var t: u64 = 0;
+    var asked: ?u64 = null;
+    while (t < 20_000) : (t += 10) {
+        // the power controller answers; the mixer and the panel never take a frame
+        const e = m.next(.{ .seen = .{ .now_ms = t, .power_answered = true, .decks_ready = true, .screen_shown = true } });
+        for (e.slice()) |x| switch (x) {
+            .outputs => |o| if (o and asked == null) {
+                asked = t;
+            },
+            else => {},
+        };
+    }
+    try testing.expect(asked.? <= 3 * config.machine.step_limit_ms + config.machine.settle_ms + 100);
+}
+
 test "a step whose part never answers is said and passed after its limit; the streams are waited for, said once" {
     var m: Machine = .{};
     var s: Seen = .{ .now_ms = 0 };
@@ -630,7 +654,6 @@ test "a step whose part never answers is said and passed after its limit; the st
             .say => |l| if (l.what == .streams_waiting) {
                 waits += 1;
             },
-            else => {},
         };
     }
     try testing.expectEqual(@as(u32, 1), waits);

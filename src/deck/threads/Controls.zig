@@ -203,8 +203,6 @@ outputs_owed: ?bool = null,
 owner: machine.Machine = .{},
 /// The draw thread's published state, for the screen's step: null where nothing draws.
 screen: ?*rt.Published(Draw.Said) = null,
-/// The jogs' displays may be written: the machine's panel step is done.
-jogs_on: bool = false,
 /// The utility plan's: `dev` on the kernel's command line, so `/run/deck.machine` is read.
 dev: bool = false,
 /// When `/run/deck.machine` was last read.
@@ -537,8 +535,7 @@ fn viewJogs(self: *Controls) void {
     for (self.decks, &self.jogs, std.enums.values(board.Deck)) |deck, *jog_of, which| {
         var report: engine.Report = undefined;
         if (deck.report.read(&report) != null) jog_of.view = jog_view.of(report);
-        // nothing is written to a jog before the machine's panel step lets it
-        jog_of.budget = if (self.jogs_on) config.control.jog_frames_a_tick else 0;
+        jog_of.budget = config.control.jog_frames_a_tick;
         // the strip, made again only when the overview has moved and is whole
         const published = &self.disk.overviews[loader.lane.of(which, 0)];
         const generation = published.generation();
@@ -664,7 +661,6 @@ fn runMachine(self: *Controls, event: machine.Event) void {
             if (wrote == .wrote) self.runMachine(.{ .taken = .{ .frame = frame, .now_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
         },
         .outputs => |open| self.outputs(open),
-        .jogs => self.jogs_on = true,
         .say => |line| switch (line.what) {
             .starting, .stopping => machine_log.info("{s}", .{machine.Line.words(line.what)}),
             .power_unanswered, .mixer_unanswered, .panel_unanswered, .streams_waiting, .screen_unseen => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),

@@ -163,6 +163,9 @@ test "the mixer's first open, its device never asking: the frame waits, the devi
     var link = Link.init(.mixer, .read_write);
     try testing.expect(link.open());
     defer link.close();
+    // an open writes nothing; the machine's owner writes the mixer its frame
+    try testing.expectEqual(@as(u32, 0), link.written);
+    try testing.expectEqual(Link.Wrote.wrote, link.writeIdle());
     try testing.expectEqual(@as(u32, 1), link.written);
     try expectAnswering(&link);
     try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
@@ -176,6 +179,7 @@ test "the mixer's first open, its device never asking: the frame waits, the devi
     // the first still waiting
     link.close();
     try testing.expect(link.open());
+    try testing.expectEqual(Link.Wrote.busy, link.writeIdle());
     try testing.expectEqual(@as(u32, 1), link.written);
     try testing.expectEqual(@as(u32, 1), link.refused);
     try testing.expectEqual(State{ .not_answering = .ready_timeout }, (await(&link, 500)).record.state.now);

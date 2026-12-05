@@ -105,6 +105,9 @@ const Running = struct {
 test "the controls thread: a slider moved at the power controller's far end is the tempo it asks in its deck's surface, and in no other; the outputs come up as soon as the decks are running and silent, and go down at the stop" {
     var running: Running = .{};
     try running.begin();
+    // a failure below must not leave the thread running on this case's stack
+    var stopped = false;
+    errdefer if (!stopped) running.controls.stop();
 
     // The left slider at its top stop (16,354), the right at rest in its centre (7,678):
     // the left deck asked a tenth slower, the right the track's own speed
@@ -147,6 +150,7 @@ test "the controls thread: a slider moved at the power controller's far end is t
     // A stop: the decks say they are done, and the outputs are taken down
     for (&running.reports) |*report| report.publish(&reportAt(.done));
     running.controls.stop();
+    stopped = true;
     const last = try running.said();
     try testing.expectEqual(deck.threads.Controls.Outputs.down, last.outputs);
     try testing.expectEqual(@as(u32, 0), last.dropped);

@@ -172,7 +172,7 @@ says:
 | — | the first tick | `starting` |
 | 1 | the power controller's link has given a reply since it was opened; its frame is the driver's, the program writes it nothing | `power controller: answering; its frame the driver's, nothing written by the program (N ms)` |
 | 2 | the mixer's frame (its settings, the startup flag set, no standby asked) until the driver takes it; done at the mixer's next reply | `mixer: its frame taken by the driver (N ms)` |
-| 3 | the panel's frame until taken; done at its next reply; from then the jogs' displays are written | `panel: its frame taken by the driver; the jogs' displays written (N ms)` |
+| 3 | the panel's frame until taken; done at its next reply. The jogs' displays are written from the start, as before: they carry no sound | `panel: its frame taken by the driver (N ms)` |
 | 4 | every deck's report says `running` and its last step 0 | `streams: every deck running silent (N ms)` |
 | 5 | the draw thread has shown a frame (`Draw.Said.frames`); passed where nothing draws | `screen: its first frame shown (N ms)` |
 | 6 | `config.machine.settle_ms` (5 s) from the later of steps 2 and 4; a deck no longer ready goes back to step 4 | `settle: passed (N ms)` |
@@ -181,7 +181,8 @@ says:
 | stop | at the controls' stop, once the decks are done or after their wait, a sequence of steps each looked at on the tick with its limit; the controls thread lets the links go once it is `off`. Today one step: the outputs call with "muted", where they were asked open (the wound-down frame: lights) | `stopping`, then `off: the wound-down frame taken: the lights; the mute is not closed by it (N ms)`, or `off: the wound-down frame not taken in the limit; going on (N ms)` |
 
 Steps 1, 2, 3 and 5 are passed at `config.machine.step_limit_ms` (1 s) when their part says
-nothing, the line then a warning (`... no reply in the limit; going on`); step 4 is waited
+nothing, a write it never took included (a mixer whose device never asks), the line then a
+warning (`... in the limit; going on`); step 4 is waited
 for, said once at the limit. A node opened again mid-run is written its setting for the
 state reached: the mixer's settled frame and the panel's, once each was taken.
 
