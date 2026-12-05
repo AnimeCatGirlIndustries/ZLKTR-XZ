@@ -84,6 +84,24 @@ const Running = struct {
     /// What the thread last said of itself. A read is one attempt and gives nothing when it
     /// meets the thread publishing, which on a machine that stalls can be for a while: it
     /// is read until it is whole.
+    /// Until the thread has written `id` `frames` frames: a link takes a frame only once the
+    /// one written before it has gone out, and a jog's transfers come at the link's own pace
+    /// (the firmware's ready line and the driver's hold), not at a far end's word. What the
+    /// thread wrote is judged at the run's end, so it must all be written before the case
+    /// stops the thread.
+    fn written(self: *Running, id: links.Id, frames: u32) !void {
+        const until = os.sys.monotonicNs() + 30 * std.time.ns_per_s;
+        while (true) {
+            const now = (try self.said()).written[@backingInt(id)];
+            if (now >= frames) return;
+            if (os.sys.monotonicNs() >= until) {
+                std.debug.print("{s}: the thread wrote {d} frames of {d}\n", .{ links.of(id).label, now, frames });
+                return error.TestUnexpectedResult;
+            }
+            far.sleepMs(10);
+        }
+    }
+
     fn said(self: *Running) !Controls.Said {
         const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
         while (os.sys.monotonicNs() < until) {
@@ -277,9 +295,9 @@ fn powerRead(running: *Running, frame: []const u8) !void {
     return error.TestUnexpectedResult;
 }
 
-/// A jog's reply that moves only its period, which no rule reads: each is a transfer of the
-/// jog's link, which carries the frame last written to the jog; the far end of a gated link
-/// exchanges only when it has something to send.
+/// A jog's reply that moves only its period, which no rule reads: the jog's inputs for a
+/// frame, where nothing the controls thread does may change. The jog's transfers come at
+/// its link's own pace, whatever its far end sends.
 fn periodReply(comptime id: links.Id, period: u16) [links.of(id).read]u8 {
     const p: jog_far.Platter = .{ .period = period };
     return p.bytes();
@@ -302,14 +320,11 @@ test "each jog is written its deck's display: the left, holding a track, the rec
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
-    // a transfer of each jog's link a reply: each takes out the frame written last, and the
-    // thread writes the next when the node says it has gone
+    // each jog's transfers take out the frame written last, and the thread writes the next
+    // when the node says it has gone
     const frames = 9;
-    for (0..frames + 1) |i| {
-        far.reply(.jog_l, &periodReply(.jog_l, @intCast(1000 + i)));
-        if (i < 2) far.reply(.jog_r, &periodReply(.jog_r, @intCast(1000 + i)));
-        far.sleepMs(50);
-    }
+    try running.written(.jog_l, frames);
+    try running.written(.jog_r, 1);
     // what each jog's far end was sent, judged by the runner at the run's end: the records
     // in the sender's order, each with its own number and the link's frame counter, which
     // move together from 0 on a link this thread opened
@@ -355,17 +370,7 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
         os.sys.close(running.disk_wake);
     }
     // the load's records, the first round, and the strip's 73 fragments three a round: about
-    // 105 frames, each taken out by a transfer. Replies in bunches, so that transfers come no
-    // faster than the thread writes four a tick: a transfer with no new frame sends the last
-    // again, and no written frame is passed over
-    var period: u16 = 3000;
-    for (0..40) |_| {
-        for (0..4) |_| {
-            far.reply(.jog_l, &periodReply(.jog_l, period));
-            period += 1;
-        }
-        far.sleepMs(20);
-    }
+    // 105 frames, each taken out by a transfer; all of them written before the case ends
     const jd = deck.links.jog_display;
     const mode = (deck.control.step.State{}).jog_display;
     const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(load), .transport = .paused, .playhead = 0, .length = 60_000 } } };
@@ -381,6 +386,7 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
         jd.frame(record, .left, mode, k, &buf);
         far.sent(.jog_l, &buf);
     }
+    try running.written(.jog_l, k);
 }
 
 test "a deck whose loaded file holds a picture of the jog's form has its jog sent it as artwork, after the load's records, between the statuses" {
@@ -406,14 +412,6 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
-    var period: u16 = 4000;
-    for (0..6) |_| {
-        for (0..4) |_| {
-            far.reply(.jog_l, &periodReply(.jog_l, period));
-            period += 1;
-        }
-        far.sleepMs(20);
-    }
     // the records the sender gives with that picture, the first taken (its number 1), up to
     // and with its one fragment, in the default mode
     const jd = deck.links.jog_display;
@@ -429,6 +427,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
         far.sent(.jog_l, &buf);
         if (record.body == .artwork) break;
     }
+    try running.written(.jog_l, k + 1);
 }
 
 test "the right jog's device removed while its display's frame waits to go out, and added again: the thread opens its node again, write-only, and writes it its display; the node's reader stays free for the deck" {
