@@ -16,7 +16,7 @@ phase (`threads/deck_phase.zig`). Standby is not built.
 
 | | What happens to the machine | Where it is decided |
 |---|---|---|
-| 1 | The kernel's link driver clocks every link from its binding. A link nothing has written is sent zeros; the power controller, sent zeros, keeps the outputs muted | the kernel |
+| 1 | The kernel's link driver clocks every link from its binding. A link nothing has written is sent zeros, which carry no check a microcontroller accepts. The power controller is assumed to keep the outputs muted on them: it is not known what it does with frames it refuses, and it may hold the last frame it accepted | the kernel |
 | 2 | The supervisor writes the governor, places the audio interrupt, sets the identity, brings the interface up and starts the program | `src/supervisor/plan.zig` |
 | 3 | Each deck's thread opens its sound device, asks its stream, prepares it and writes blocks of silence from its first turn: the card's streams run from here. It opens its jog's node to read | `threads/deck.zig`, `audio/Output.zig` `open` |
 | 4 | The controls thread opens the five links in the board's order (power, panel, mixer, the two jogs). Opening a link writes its idle frame at once: the panel's and the mixer's, recorded bus traffic. The power controller is written nothing. The jogs' display frames follow | `threads/Controls.zig` `run`, `links/Link.zig` `open`, `links/idle_frames.zig` |
@@ -41,7 +41,7 @@ phase (`threads/deck_phase.zig`). Standby is not built.
 | 3 | Nothing is said when the outputs come up, when a link's first frame is written, or when a stream starts. The stop says its steps; the start says `started` twice | `threads/Controls.zig`, `lifecycle.zig` |
 | 4 | A link's first frame is a side effect of opening its node, in the order of the board's table. A node that goes and comes back mid-run is opened the same way: the mixer is written its idle frame again with the outputs up | `links/Link.zig` `open` |
 | 5 | The outputs are a call that can be owed: with the power controller's node not open the request is kept and tried each tick. At a stop with that node closed the outputs stay up | `threads/Controls.zig` `outputs`, `outputs_owed` |
-| 6 | A program that ends by itself (a fault, a kill) takes nothing down: the outputs are left as the driver last held them, with the streams gone. The supervisor then starts it again, which is finding 1 | `lifecycle.zig`; the kernel's driver |
+| 6 | A program that ends by itself (a fault, a kill) takes nothing down: the outputs are left as the driver last held them, open, with the streams gone, which may itself be heard. The supervisor then starts it again, which is finding 1 | `lifecycle.zig`; the kernel's driver |
 | 7 | "The decks are silent" is each deck thread's own word about what it wrote. Nothing asks whether the mixer has taken its frame or the card's clocks have run a period before the outputs open | `control/step.zig` |
 | 8 | The screen and the backlight have no part in the start or the stop: the first frame is drawn when the draw thread is in place, and nothing darkens the panel at the end | `threads/Draw.zig` |
 | 9 | The lights are whatever the copied idle frames hold. Nothing sets one for a state | `links/idle_frames.zig` |
@@ -82,7 +82,11 @@ A step of a transition has a condition that is observed, a limit after which it 
 and the transition goes on or stops (stated for each), and one line in the log when it is
 done: the part, its setting, and how long the step took. A time stands in a condition only
 where the machine gives nothing to observe, and then it is counted from the step before
-it, never from the kernel's start.
+it, never from the kernel's start. The controls thread looks at each condition on its
+tick, so a step's time is said to within 10 ms.
+
+Steps 1 to 3 below wait on a frame seen to have gone out. Today the thread sees only that
+a write was taken; the rest is the kernel's third ask.
 
 ### The transitions
 
@@ -92,7 +96,7 @@ before:
 | | Step | Done when |
 |---|---|---|
 | 1 | The power controller's frame, muted, lights off | the link has answered a frame |
-| 2 | The mixer's start frame | the mixer has answered a frame |
+| 2 | The mixer's start frame: the settled frame with byte 33 at `0x10` for its first 49 frames, then `00`, as a stock cold start sends it ([links.md](links.md), "What a stock cold start sends"). Today the program sends the settled frame from the first | the mixer has answered a frame |
 | 3 | The panel's frame and the jogs' displays at rest | each has answered |
 | 4 | The streams, silence | each deck's stream has ended a period: its clock seen running |
 | 5 | The screen: the first frame, then the backlight | the frame's flip is done |
