@@ -203,6 +203,13 @@ const root_asks = [_]Asked{
     // what is mounted where, in the plan's order; and /tmp has room for an image
     .{ .command = "awk '$2 == \"/run\" || $2 == \"/tmp\" || $2 == \"/sys/fs/cgroup\" || $2 == \"/dev/pts\" { printf \"%s=%s \", $2, $3 }' /proc/mounts", .says = "/run=tmpfs /tmp=tmpfs /sys/fs/cgroup=cgroup2 /dev/pts=devpts" },
     .{ .command = "df -k /tmp | awk 'NR == 2 { print ($4 >= 16384) ? \"room\" : \"short\" }'", .says = "room" },
+    // the program started again by the supervisor, twice: told to stop, which is a stop that
+    // was asked for; then killed, which is a failure. Each time another process named deck
+    // is there within the supervisor's delay, in the application's group, still the same
+    // one four seconds on, and beating: a program that dies takes nothing down itself, and
+    // the next must find the sound devices and the links' nodes free
+    .{ .command = "a=$(pidof deck); kill -TERM $a; i=0; while b=$(pidof deck); [ -z \"$b\" -o \"$b\" = \"$a\" ] && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done; sleep 4; [ -n \"$b\" ] && [ \"$(pidof deck)\" = \"$b\" ] && [ $(( $(date +%s) - $(stat -c %Y /run/deck.heartbeat) )) -le 2 ] && cat /proc/$b/cgroup", .says = "0::/rt" },
+    .{ .command = "a=$(pidof deck); kill -KILL $a; i=0; while b=$(pidof deck); [ -z \"$b\" -o \"$b\" = \"$a\" ] && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done; sleep 4; [ -n \"$b\" ] && [ \"$(pidof deck)\" = \"$b\" ] && [ $(( $(date +%s) - $(stat -c %Y /run/deck.heartbeat) )) -le 2 ] && cat /proc/$b/cgroup", .says = "0::/rt" },
     // a login that asks for a terminal is given one
     .{ .command = "tty", .says = "/dev/pts/0", .terminal = true },
 };

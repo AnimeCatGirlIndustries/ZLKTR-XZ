@@ -180,6 +180,9 @@ of the machine; a restart of the program by the supervisor; the program killed (
 where the muted frame must stand until the next start reaches `running`; a restart of the
 machine, where the muted frame is seen before the machine goes.
 
+Built of this: the `root` start tells the program to stop and then kills it, and each time
+finds it started again and beating. The frames are not yet judged in any start.
+
 At the unit: the same four, by ear, the kernel's session's list.
 
 
