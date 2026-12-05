@@ -595,13 +595,26 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
     run.addFileArg(b.path("kernel.lock"));
     run.addArgs(&.{ "--variant", variant });
     run.addArgs(&.{ "--xzk", b.pathJoin(&.{ sibling.project(b, "xz-linux"), "xz" }) });
-    run.addArgs(&.{ "--xz-emu", b.pathJoin(&.{ sibling.project(b, "xz-emu"), ".venv", "bin", "xz-emu" }) });
+    run.addArgs(&.{ "--xz-emu", b.pathJoin(&.{ emulatorCheckout(b), ".venv", "bin", "xz-emu" }) });
     run.addArgs(&.{ "--runs", b.pathJoin(&.{ sibling.directory(b), ".run", "zlktr-xz" }) });
     run.addArg("--initramfs");
     run.addFileArg(initramfs);
     run.addArgs(&.{ "--wait", b.fmt("{d}", .{wait}) });
     run.addArgs(&.{ "--limit", b.fmt("{d}", .{limit_s}) });
     run.addArgs(&.{ "--covers", covers });
+}
+
+/// The emulator's checkout, found on first use: the option `-Dxz-emu=PATH`, by default
+/// `xz-emu` beside the main checkout. The option is for a start on another build of the
+/// emulator than that checkout holds: one its project has not yet tagged.
+var emulator_checkout: ?[]const u8 = null;
+
+fn emulatorCheckout(b: *std.Build) []const u8 {
+    if (emulator_checkout) |known| return known;
+    const chosen = b.option([]const u8, "xz-emu", "The emulator's checkout (default: xz-emu beside the main checkout)") orelse
+        sibling.project(b, "xz-emu");
+    emulator_checkout = chosen;
+    return chosen;
 }
 
 /// The runner's own tests, of how it reads a console: run on the machine the build runs on,
