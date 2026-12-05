@@ -56,9 +56,13 @@ fn awaitFrame(link: *Link) !record.Frame {
                 .state => {},
             },
             .nothing => far.sleepMs(1),
-            .gone => return error.TestUnexpectedResult,
+            .gone => {
+                std.debug.print("{s}: the node went while a reply was awaited\n", .{links.of(link.reader.link).label});
+                return error.TestUnexpectedResult;
+            },
         }
     }
+    std.debug.print("{s}: no reply in 2 s; {d} told since the open, {d} lost, its state {any}\n", .{ links.of(link.reader.link).label, link.reader.frames, link.reader.lost, link.reader.state });
     return error.TestUnexpectedResult;
 }
 
@@ -191,9 +195,15 @@ test "the left jog's first open, read as its deck reads it and written as its di
     far.reply(.jog_l, &standing);
     const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     var seq = while (true) {
-        const frame = try awaitFrame(&link);
+        const frame = awaitFrame(&link) catch |e| {
+            std.debug.print("jog-l: the reply standing was never told\n", .{});
+            return e;
+        };
         if (std.mem.eql(u8, frame.bytes, &standing)) break frame.seq;
-        if (os.sys.monotonicNs() > until) return error.TestUnexpectedResult;
+        if (os.sys.monotonicNs() > until) {
+            std.debug.print("jog-l: the reply standing was never told; the last told {x}\n", .{frame.bytes});
+            return error.TestUnexpectedResult;
+        }
     };
     const frames = link.reader.frames;
     far.reply(.jog_l, &a);
