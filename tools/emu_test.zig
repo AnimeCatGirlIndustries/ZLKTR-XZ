@@ -1224,6 +1224,18 @@ const Stick = struct {
     /// Reads go through a node that answers some of them with an error: one a test asked
     /// for since the stick was plugged.
     failing: bool = false,
+    /// How many times a stick has been plugged in this port.
+    plugs: u32 = 0,
+
+    /// The number in this plug's names in the machine: its nodes, its device, its throttle
+    /// group. A new one each plug: the machine has answered that it took a pulled stick's
+    /// node away and then, for more than five seconds, refused the next plug's node of the
+    /// same name as a duplicate (its monitor's record, one of origin's runs). With names of
+    /// its own a plug meets nothing of the last one; and the image's file is opened without
+    /// the machine's lock on it, which a node still on its way out would hold.
+    fn plugId(stick: *const Stick) u32 {
+        return @as(u32, stick.port) * 1000 + stick.plugs;
+    }
 
     const Act = union(enum) {
         plug,
@@ -1247,6 +1259,9 @@ const Stick = struct {
     fn do(stick: *Stick, arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8, monitor: []const u8, act: Act) !?[]const u8 {
         if (args.stick.len == 0) return "this start was given no stick (--stick)";
         const n = stick.port;
+        // each plug's nodes have names of their own (`plugId`)
+        if (act == .plug and !stick.plugged) stick.plugs += 1;
+        const id = stick.plugId();
         switch (act) {
             .plug => {
                 if (stick.plugged) return "a stick is in that port already";
@@ -1256,24 +1271,24 @@ const Stick = struct {
                     try Io.Dir.cwd().copyFile(args.stick, Io.Dir.cwd(), copy, io, .{});
                     stick.image = copy;
                 }
-                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"object-add\",\"arguments\":{{\"qom-type\":\"throttle-group\",\"id\":\"stick{d}-throttle\"}}}}", .{n}))) |why| return why;
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"object-add\",\"arguments\":{{\"qom-type\":\"throttle-group\",\"id\":\"stick{d}-throttle\"}}}}", .{id}))) |why| return why;
                 // three nodes, each named, so that a failing one can be put between the
                 // format and the file: the image's file, its format, the throttle the
                 // device reads through. A node of the stick's last pull may still be on its
                 // way out of the machine (`add`)
-                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"file\",\"node-name\":\"stick{d}-file\",\"filename\":\"{s}\"}}}}", .{ n, stick.image.? }))) |why| return why;
-                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-file\"}}}}", .{ n, n }))) |why| return why;
-                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"throttle\",\"node-name\":\"stick{d}\",\"throttle-group\":\"stick{d}-throttle\",\"file\":\"stick{d}-fmt\"}}}}", .{ n, n, n }))) |why| return why;
-                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"device_add\",\"arguments\":{{\"driver\":\"usb-storage\",\"bus\":\"usb-bus.1\",\"port\":\"1.{d}\",\"drive\":\"stick{d}\",\"id\":\"stick{d}-device\",\"removable\":true}}}}", .{ n, n, n }))) |why| return why;
+                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"file\",\"locking\":\"off\",\"node-name\":\"stick{d}-file\",\"filename\":\"{s}\"}}}}", .{ id, stick.image.? }))) |why| return why;
+                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-file\"}}}}", .{ id, id }))) |why| return why;
+                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"throttle\",\"node-name\":\"stick{d}\",\"throttle-group\":\"stick{d}-throttle\",\"file\":\"stick{d}-fmt\"}}}}", .{ id, id, id }))) |why| return why;
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"device_add\",\"arguments\":{{\"driver\":\"usb-storage\",\"bus\":\"usb-bus.1\",\"port\":\"1.{d}\",\"drive\":\"stick{d}\",\"id\":\"stick{d}-device\",\"removable\":true}}}}", .{ n, id, id }))) |why| return why;
                 stick.plugged = true;
             },
             .pull => {
                 if (!stick.plugged) return "no stick is in that port";
-                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"device_del\",\"arguments\":{{\"id\":\"stick{d}-device\"}}}}", .{n}))) |why| return why;
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"device_del\",\"arguments\":{{\"id\":\"stick{d}-device\"}}}}", .{id}))) |why| return why;
                 // the block device goes once the device has let go of it, which the machine
                 // does in its own time: asked until it does
                 const asked = Io.Timestamp.now(io, .awake);
-                const gone = try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-del\",\"arguments\":{{\"node-name\":\"stick{d}\"}}}}", .{n});
+                const gone = try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-del\",\"arguments\":{{\"node-name\":\"stick{d}\"}}}}", .{id});
                 while (try Qmp.tell(arena, io, monitor, gone)) |why| {
                     if (asked.untilNow(io, .awake).nanoseconds > let_go_ms * std.time.ns_per_ms) return try std.fmt.allocPrint(arena, "the machine did not let go of the pulled stick within {d} ms: {s}", .{ let_go_ms, why });
                     try io.sleep(.fromMilliseconds(look_ms), .awake);
@@ -1285,12 +1300,12 @@ const Stick = struct {
                     stick.failing = false;
                 }
                 if (try stick.del(arena, io, monitor, "-file")) |why| return why;
-                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"object-del\",\"arguments\":{{\"id\":\"stick{d}-throttle\"}}}}", .{n}))) |why| return why;
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"object-del\",\"arguments\":{{\"id\":\"stick{d}-throttle\"}}}}", .{id}))) |why| return why;
                 stick.plugged = false;
             },
             .slow => |rate| {
                 if (!stick.plugged) return "no stick is in that port";
-                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-set\",\"arguments\":{{\"path\":\"/objects/stick{d}-throttle\",\"property\":\"limits\",\"value\":{{\"bps-total\":0,\"bps-read\":{d},\"bps-write\":{d},\"iops-total\":0,\"iops-read\":0,\"iops-write\":0}}}}}}", .{ n, rate.read, rate.write }))) |why| return why;
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-set\",\"arguments\":{{\"path\":\"/objects/stick{d}-throttle\",\"property\":\"limits\",\"value\":{{\"bps-total\":0,\"bps-read\":{d},\"bps-write\":{d},\"iops-total\":0,\"iops-read\":0,\"iops-write\":0}}}}}}", .{ id, rate.read, rate.write }))) |why| return why;
             },
             .fail => |fail| {
                 if (!stick.plugged) return "no stick is in that port";
@@ -1309,7 +1324,7 @@ const Stick = struct {
                 // emulator project's word)
                 var rules: std.ArrayList(u8) = .empty;
                 for (0..fail.reads) |i| try rules.print(arena, "{s}{{\"event\":\"read_aio\",\"errno\":5,\"sector\":{d},\"once\":true}}", .{ if (i == 0) "" else ",", fail.sector });
-                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"blkdebug\",\"node-name\":\"stick{d}-failing\",\"image\":\"stick{d}-file\",\"inject-error\":[{s}]}}}}", .{ n, n, rules.items }))) |why| return why;
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"blkdebug\",\"node-name\":\"stick{d}-failing\",\"image\":\"stick{d}-file\",\"inject-error\":[{s}]}}}}", .{ id, id, rules.items }))) |why| return why;
                 stick.failing = true;
                 if (try stick.reopen(arena, io, monitor, "failing")) |why| return why;
             },
@@ -1324,8 +1339,7 @@ const Stick = struct {
     /// The format's node reading through another of the stick's nodes, `file` (the image)
     /// or `failing`, while the machine has the stick: it only drains what is in flight.
     fn reopen(stick: *const Stick, arena: std.mem.Allocator, io: Io, monitor: []const u8, child: []const u8) !?[]const u8 {
-        const n = stick.port;
-        return Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-reopen\",\"arguments\":{{\"options\":[{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-{s}\"}}]}}}}", .{ n, n, child }));
+        return Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-reopen\",\"arguments\":{{\"options\":[{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-{s}\"}}]}}}}", .{ stick.plugId(), stick.plugId(), child }));
     }
 
     /// One of the stick's nodes added at a plug. The machine has been seen to refuse it
@@ -1353,16 +1367,16 @@ const Stick = struct {
     /// goes, to the limit the pull gives the machine to let go of the stick, and the run says
     /// when it had to wait.
     fn del(stick: *const Stick, arena: std.mem.Allocator, io: Io, monitor: []const u8, suffix: []const u8) !?[]const u8 {
-        const command = try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-del\",\"arguments\":{{\"node-name\":\"stick{d}{s}\"}}}}", .{ stick.port, suffix });
+        const command = try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-del\",\"arguments\":{{\"node-name\":\"stick{d}{s}\"}}}}", .{ stick.plugId(), suffix });
         const asked = Io.Timestamp.now(io, .awake);
         while (try Qmp.tell(arena, io, monitor, command)) |why| {
             if (std.mem.indexOf(u8, why, "is in use") == null) return why;
             const waited_ms = @divTrunc(asked.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
-            if (waited_ms > let_go_ms) return try std.fmt.allocPrint(arena, "the machine still held the stick's node stick{d}{s} after {d} ms: {s}", .{ stick.port, suffix, let_go_ms, why });
+            if (waited_ms > let_go_ms) return try std.fmt.allocPrint(arena, "the machine still held the stick's node stick{d}{s} after {d} ms: {s}", .{ stick.plugId(), suffix, let_go_ms, why });
             try io.sleep(.fromMilliseconds(look_ms), .awake);
         } else {
             const waited_ms = @divTrunc(asked.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
-            if (waited_ms >= look_ms) std.debug.print("test-deck: the stick in port {d}: the machine still held its node stick{d}{s} at its pull; it let go within {d} ms\n", .{ stick.port, stick.port, suffix, waited_ms });
+            if (waited_ms >= look_ms) std.debug.print("test-deck: the stick in port {d}: the machine still held its node stick{d}{s} at its pull; it let go within {d} ms\n", .{ stick.port, stick.plugId(), suffix, waited_ms });
         }
         return null;
     }
