@@ -6,6 +6,6 @@
 #
 # A run on a development machine does not read this file: it starts the emulator's checkout
 # beside this one (zbuild/emulator.zig), whatever that holds.
-tag = "v20261203-1"
-sha256 = "2c1afaa881d5c18e5d15f2a5a65ba4f6e2045cff94df197ff6ca60a69bdd208f"
-commit = "201d3a309a930db63932b796c51c6610478a0659"
+tag = "v20261205-1"
+sha256 = "55edea0d6717d7f17517a751d66a46827e2569b7dae25bd03d4180dbcf297a78"
+commit = "1a48cc93b9f43d7d62721de130e0177e60faf978"
