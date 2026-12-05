@@ -121,14 +121,16 @@ pub const Strip = struct {
 /// record's kind byte comes from one switch.
 pub const Body = union(enum) {
     status: View,
-    /// copied: a record of kind `2d`, one fragment of zeros. The stock program sends it at
-    /// a load and in every round while a track is loaded; it was zeros in every capture.
-    zeros_2d,
-    /// copied: as `zeros_2d`, of kind `30`.
-    zeros_30,
-    /// The track's length (kind `3f`, a candidate): sent with the length once after it
-    /// changes, and with null, zeros, otherwise.
-    length: ?Ms,
+    /// The cue points' list (kind `2d`): a reference time, a count, entries of five bytes. Sent
+    /// empty, all zeros: the program has no cue points. A count above ten would overrun the
+    /// jog's own storage: never sent.
+    cue_points,
+    /// The memory's hot cues (kind `30`): the track's whole time, then eight entries of six
+    /// bytes. Sent empty.
+    memory_hot_cues,
+    /// The current hot cues (kind `3f`): the track's whole time in its first four bytes, then
+    /// eight entries, empty. Null sends all zeros.
+    hot_cues: ?Ms,
     /// The waveform strip cleared: one fragment of `80` and zeros (documented).
     strip_clear,
     /// The artwork cleared: one fragment, a length of zero (documented).
@@ -219,9 +221,9 @@ pub const Record = struct {
 fn kindOf(body: Body) u8 {
     return switch (body) {
         .status => 0x21,
-        .zeros_2d => 0x2d,
-        .zeros_30 => 0x30,
-        .length => 0x3f,
+        .cue_points => 0x2d,
+        .memory_hot_cues => 0x30,
+        .hot_cues => 0x3f,
         .strip_clear => 0x2c,
         .artwork_clear => 0x33,
         .strip => 0x2c,
@@ -236,16 +238,17 @@ fn sideOf(deck: board.Deck) u8 {
     };
 }
 
+/// The display mode's two bits, header byte 4 bits 4 and 5 (`setJogDispMode`).
 fn modeOf(mode: Mode) u8 {
     return switch (mode) {
-        .info => 0x02,
-        .simple => 0x12,
-        .artwork => 0x22,
+        .info => 0,
+        .simple => 1,
+        .artwork => 2,
     };
 }
 
-/// Candidate: byte 14 of a status record. With no track the stock program sends `08`, as
-/// it does playing.
+/// Status byte 14: bit 3 always set, bit 2 standing at the cue, bit 1 paused, bit 0 slip on
+/// (never: slip is not built). With no track, as the stock program sends it, `08`.
 fn transportOf(track: Track) u8 {
     return switch (track) {
         .empty => 0x08,
@@ -257,80 +260,124 @@ fn transportOf(track: Track) u8 {
     };
 }
 
-// The frame's header, bytes 0 to 7, bar the mode at 4.
-/// copied: `00` in every frame but the first few of a stock start, which send `02`.
-const header_0 = 0x00;
-/// copied: `00` in the captures of a track loaded; `20` in the frames of 2026-11-13 and
-/// one stock start.
-const header_1 = 0x00;
-/// copied: `22` (one day's captures sent `21`).
-const header_5 = 0x22;
-/// copied: byte 6, once the stock start has set up: `0c` with no track, as the cold start
-/// and the right jog all through the load capture hold it (spec/links.md, "What a stock
-/// cold start sends"); `0e` with a track loaded, where the stock program
-/// toggles bit 0 every half second and clears bit 2 for a moment during the load. Neither
-/// is reproduced until it is understood.
-fn header6(held: bool) u8 {
-    return if (held) 0x0e else 0x0c;
+// The header, bytes 0 to 7 (xz-linux, xz/docs/mculink/spec/jog.md, "The header"): each
+// field named, its value what the program sends.
+
+/// Header byte 0 bit 7: the jog's standby. One way: the jog then puts out its backlight, its
+/// ring and its four lights and ends its display's task, and nothing brings the display back
+/// short of the jog's reset, which is a power cycle. Nothing in this program asks it.
+pub const JogStandby = enum(u1) { not_asked = 0, before_power_down = 1 };
+const jog_standby: JogStandby = .not_asked;
+
+/// Header byte 0: the standby (bit 7). Bit 6, a change of which re-arms the jog's link, is
+/// never set; the test pattern (bit 4) and the screen saver (bit 2) are off; bit 1, the Jog
+/// light has a value, is 0 (the stock program sets it in its first few frames only); bit 0,
+/// a display mode, 0.
+fn header0() u8 {
+    return @as(u8, @backingInt(jog_standby)) << 7;
 }
-/// copied: `83` once the stock start has set up; SLIP adds `04`, which is not built.
-const header_7 = 0x83;
+
+/// Header byte 1: PC control, the PC's application certified, USB-B connected, PC control's
+/// deck 3 or 4, the calibration's save, the test pattern's number: all 0, as the stock
+/// program runs alone. Byte 2, the calibration values, and byte 3, the Jog light's value: 0.
+const header_1: u8 = 0;
+
+/// Header byte 4 bits 0 to 3: the pads' and buttons' brightness less one; 2, as captured
+/// (2 and 3 light the four key lights fully, any other value half).
+const button_brightness_less_one: u8 = 2;
+/// Header byte 5: the display's brightness less one (bits 4 to 7) and the ring's brightness
+/// (bits 0 to 3): 2 and 2, as captured.
+const display_brightness_less_one: u8 = 2;
+const ring_brightness: u8 = 2;
+
+/// Header byte 6 bits 0 to 3: the PLAY, CUE, LOOP IN and LOOP OUT lights.
+pub const Lights = packed struct(u8) {
+    play: bool = false,
+    cue: bool = false,
+    loop_in: bool = false,
+    loop_out: bool = false,
+    _: u4 = 0,
+};
+
+/// The lights as the program has always sent them, the stock program's at rest: LOOP IN and
+/// LOOP OUT with no track, and CUE too with one. copied: the program does not yet light them
+/// from the deck's state (the stock program blinks PLAY on a paused deck, among others).
+fn lightsOf(held: bool) Lights {
+    return .{ .cue = held, .loop_in = true, .loop_out = true };
+}
+
+/// Header byte 7: the JogRing light (bit 0), the Vinyl light (bit 1), slip on (bit 2, never:
+/// slip is not built), and the "RT display" flag (bit 7), which the jog takes for its
+/// backlight's gate: 0 forces the backlight off.
+const header_7: u8 = 0x01 | 0x02 | 0x80;
 
 /// The first record's header, documented.
 const record_head = [2]u8{ 0x01, 0x40 };
-/// The second record's header.
+/// The second record's header: its place (bit 0), the second path (byte 77 bit 7), length 64.
 const second_head = [2]u8{ 0x01, 0xc0 };
 
-// The status record's bytes whose meaning is not known.
-/// copied: byte 15, `04`. The stock program toggles bit 1 about every quarter second.
-const status_15 = 0x04;
-/// copied: byte 16, one value a side as the load capture sent it: `40` left (`20` in
-/// another capture), `24` right.
+// The status record's fields (jog.md, "The status record"), named, with the values the
+// program sends; those the program has no source for yet are as the stock program sent them.
+
+/// Status byte 15: on air (bit 1, the mixer's on-air flag blinking every 500 ms), auto cue
+/// (bit 2), the remaining-time mode (bit 3), the jog touched (bit 4). Auto cue set, as at rest.
+const status_15: u8 = 0x04;
+/// Status byte 16: master tempo (bit 2) and the tempo range (bits 4 to 6: 6, 10, 16, 100 %
+/// as 1 to 4). copied: as the load capture had them, the left deck at 100 % and the right at
+/// 10 % with master tempo on; the decks' own are not sent yet.
 fn status16(deck: board.Deck) u8 {
     return switch (deck) {
         .left => 0x40,
         .right => 0x24,
     };
 }
-/// copied: byte 17, `41` (`81` on the right in one capture); SLIP adds `08`.
-const status_17 = 0x41;
-/// copied: byte 18, `01` (`29` in the earliest capture).
-const status_18 = 0x01;
-/// copied: byte 21, `5e` with no track and `fe` with one (`de` while a load is under way).
+/// Status byte 17: vinyl mode (bits 0, 1), slip on (bit 3), synced (bits 4, 5), the master's
+/// colour mode (bits 6, 7; `01` not the master). Vinyl mode 1 and not the master.
+const status_17: u8 = 0x41;
+/// Status byte 18: the cue countdown running (bits 0, 1), quantize (bit 3), its beat value
+/// (bits 4 to 7). copied: `01`, as captured; the jog does not read it.
+const status_18: u8 = 0x01;
+/// Status byte 21, the validity flags: bits 1, 2, 3 and 6 always set; bit 5 the BPM is
+/// valid; bit 7 a track's device is chosen and the times are valid. Bit 4, which the host
+/// names "no tempo BPM", is set in every frame captured, with a BPM or without (`5e` no
+/// track, `de` a track before its BPM, `fe` with one): set, as captured.
 fn status21(track: Track) u8 {
+    const always: u8 = 0x02 | 0x04 | 0x08 | 0x40 | 0x10;
     return switch (track) {
-        .empty => 0x5e,
-        .loaded => 0xfe,
+        .empty => always,
+        .loaded => |l| always | 0x80 | (if (l.bpm != null) @as(u8, 0x20) else 0),
     };
 }
-/// copied: byte 22, `80` with no loop; it moved as a loop was halved (14, 13, 12, 10),
-/// which loops will explain.
-const status_22 = 0x80;
-/// copied: byte 51, `95` with no tempo; with one it was 9, 6 and 2 for three tracks, which
-/// nothing here can make. Written 0 then.
-fn status51(bpm: ?u16) u8 {
-    return if (bpm == null) 0x95 else 0x00;
-}
-/// copied: bytes 55 and 56, `ff ff` in every capture.
-const status_55 = [2]u8{ 0xff, 0xff };
-/// copied: byte 72, 0 with no track, 2 with one (`10` for one track).
-fn status72(track: Track) u8 {
+/// Status byte 22: the beat loop's index, 1 to 22, bits 0 to 6; bit 7 set when there is none.
+const no_beat_loop: u8 = 0x80;
+/// Status bytes 31 and 32: the track's number, low byte first. copied: 1, the program has no
+/// track numbers; the jog does not read it.
+const track_number: u16 = 1;
+/// Status bytes 50 and 51: the BPM in another form, and with none `99 95`; 59 and 60, the
+/// track's own BPM, with none `99 59`. The jog reads neither.
+const no_bpm_50 = [2]u8{ 0x99, 0x95 };
+const no_bpm_59 = [2]u8{ 0x99, 0x59 };
+/// Status bytes 55 and 56: the cue countdown's value; none.
+const no_cue_countdown = [2]u8{ 0xff, 0xff };
+/// Status byte 72: the key's index (bits 0 to 5) and two bits of its table. copied: 0 with no
+/// track, 2 with one, as captured; the program has no key.
+fn keyIndex(track: Track) u8 {
     return switch (track) {
         .empty => 0x00,
         .loaded => 0x02,
     };
 }
-/// copied: byte 73, `0d` in every capture.
-const status_73 = 0x0d;
+/// Status byte 73: always 13.
+const status_73: u8 = 13;
 
-// The second record's bytes, the same in every frame seen bar SLIP.
-/// copied: byte 82, `20`; SLIP adds `01`.
-const second_82 = 0x20;
-/// copied: bytes 83 and 84, `01 01`; 84 blinks with SLIP.
-const second_83 = [2]u8{ 0x01, 0x01 };
-/// copied: bytes 93 and 94, `7f 7f`, set in the same phase of a stock start as header
-/// bytes 6 and 7.
-const second_93 = [2]u8{ 0x7f, 0x7f };
+// The second record's fields (jog.md, "The second record"): drawn by the jog only in its PC
+// control view, sent and kept as the stock program runs alone.
+/// Byte 82: the logo on (bit 5); the Slip light (bit 0), off.
+const logo_and_slip: u8 = 0x20;
+/// Byte 83 bit 0 the Vinyl light, byte 84 bit 0 the JogRing light: both on.
+const vinyl_and_ring = [2]u8{ 0x01, 0x01 };
+/// Bytes 93 and 94: the Jog light's value, 7 bits a byte, low first; `7f 7f` none.
+const no_jog_light = [2]u8{ 0x7f, 0x7f };
 
 /// The minute, second and millisecond form of a time: the playhead's, the length's and
 /// the `3f` record's. Minutes past 255 are not measured; a longer time is held there.
@@ -352,7 +399,7 @@ fn writeThree(out: *[3]u8, ms: Ms, flag: bool) void {
 
 const none_three = [3]u8{ 0xff, 0xff, 0xff };
 
-/// The tempo heard, in hundredths of a BPM: the track's own at the slider's offset.
+/// The tempo heard, in hundredths of a BPM: the track's own at the deck's tempo.
 fn heard(bpm: u16, tempo: i16) u32 {
     const scaled = @as(i64, bpm) * (10_000 + @as(i64, tempo));
     return @intCast(@max(0, @divTrunc(scaled, 10_000)));
@@ -366,25 +413,26 @@ fn writeStatus(r: *[frame_len]u8, deck: board.Deck, view: View) void {
     r[17] = status_17;
     r[18] = status_18;
     r[21] = status21(view.track);
-    r[22] = status_22;
+    r[22] = no_beat_loop;
+    // 35 and 36: the tempo's rate, signed hundredths of a percent, low byte first
     std.mem.writeInt(i16, r[35..37], view.tempo, .little);
-    r[55..57].* = status_55;
-    r[72] = status72(view.track);
+    r[55..57].* = no_cue_countdown;
+    r[72] = keyIndex(view.track);
     r[73] = status_73;
     switch (view.track) {
         .empty => {
             r[37..40].* = none_three;
             r[40..43].* = none_three;
             r[43..46].* = none_three;
-            r[50] = 0x99;
-            r[51] = status51(null);
-            r[59..61].* = .{ 0x99, 0x59 };
+            r[50..52].* = no_bpm_50;
+            r[59..61].* = no_bpm_59;
             r[67..70].* = none_three;
         },
         .loaded => |l| {
+            // 23 to 26: the time shown; 27 to 30: the track's whole time
             writeClock(r[23..27], l.playhead);
             writeClock(r[27..31], l.length);
-            r[31] = 1;
+            std.mem.writeInt(u16, r[31..33], track_number, .little);
             // The loop's start; with no loop the cue point and the flag (two captures),
             // or none.
             if (l.loop) |loop| {
@@ -395,27 +443,30 @@ fn writeStatus(r: *[frame_len]u8, deck: board.Deck, view: View) void {
                 r[40..43].* = none_three;
             }
             if (l.cue) |cue| writeThree(r[43..46], cue, false) else r[43..46].* = none_three;
-            // The second playhead: the slip's when there is one, the playhead until then.
+            // 46 to 49: the slip time, where the track would be; the jog reads it only with
+            // slip on. The stock program sends the playhead there with slip off
             writeClock(r[46..50], l.playhead);
             if (l.bpm) |bpm| {
-                // 33 and 34: the tempo heard, whole and its hundredths as two decimal
-                // digits; 50: the whole again; 59 and 60: the track's own in tenths, in
-                // the low 12 bits, the top four 5. Candidates.
+                // 33 and 34: the BPM heard, its whole part in 12 bits low byte first, its
+                // tenths digit in 34's high nibble
                 const h = heard(bpm, view.tempo);
-                r[33] = @intCast(@min(h / 100, 255));
-                const hundredths: u8 = @intCast(h % 100);
-                r[34] = (hundredths / 10) << 4 | hundredths % 10;
+                const whole: u16 = @intCast(@min(h / 100, 0x0fff));
+                const tenths_digit: u8 = @intCast(h / 10 % 10);
+                r[33] = @truncate(whole);
+                r[34] = @as(u8, @intCast(whole >> 8)) | tenths_digit << 4;
+                // 50 and 51: the BPM in the other form, whole part first; 51 not known,
+                // written 0. 59 and 60: the track's own in tenths, 12 bits low byte first,
+                // and `5` in 60's high nibble as every capture had it
                 r[50] = @intCast(@min(bpm / 100, 255));
-                r[51] = status51(bpm);
-                const tenths: u16 = @min(bpm / 10, 0x0fff);
-                std.mem.writeInt(u16, r[59..61], 0x5000 | tenths, .little);
+                r[51] = 0;
+                const own_tenths: u16 = @min(bpm / 10, 0x0fff);
+                std.mem.writeInt(u16, r[59..61], 0x5000 | own_tenths, .little);
             } else {
-                r[50] = 0x99;
-                r[51] = status51(null);
-                r[59..61].* = .{ 0x99, 0x59 };
+                r[50..52].* = no_bpm_50;
+                r[59..61].* = no_bpm_59;
             }
-            // 67 to 69 and 70: the stock program writes the cue point here, and 2 at 70,
-            // once a cue is set by hand with CUE; zeros until CUE is bound.
+            // 67 to 69, 70, 71: the cue marker's place, kind and colour; zeros, as the stock
+            // program sent them with no cue set by hand, until CUE is bound
         },
     }
 }
@@ -431,11 +482,11 @@ fn writeOneFragment(r: *[frame_len]u8) void {
 /// `counter`, its check stamped.
 pub fn frame(record: Record, deck: board.Deck, mode: Mode, counter: u16, out: *[frame_len]u8) void {
     out.* = @splat(0);
-    out[0] = header_0;
+    out[0] = header0();
     out[1] = header_1;
-    out[4] = modeOf(mode);
-    out[5] = header_5;
-    out[6] = header6(record.held);
+    out[4] = button_brightness_less_one | modeOf(mode) << 4;
+    out[5] = display_brightness_less_one << 4 | ring_brightness;
+    out[6] = @bitCast(lightsOf(record.held));
     out[7] = header_7;
 
     switch (record.body) {
@@ -448,10 +499,10 @@ pub fn frame(record: Record, deck: board.Deck, mode: Mode, counter: u16, out: *[
     out[13] = kindOf(record.body);
     switch (record.body) {
         .status => |view| writeStatus(out, deck, view),
-        .zeros_2d, .zeros_30, .artwork_clear => writeOneFragment(out),
-        .length => |length| {
+        .cue_points, .memory_hot_cues, .artwork_clear => writeOneFragment(out),
+        .hot_cues => |whole| {
             writeOneFragment(out);
-            if (length) |ms| writeClock(out[18..22], ms);
+            if (whole) |ms| writeClock(out[18..22], ms);
         },
         .strip_clear => {
             writeOneFragment(out);
@@ -467,9 +518,9 @@ pub fn frame(record: Record, deck: board.Deck, mode: Mode, counter: u16, out: *[
     out[76..78].* = second_head;
     std.mem.writeInt(u16, out[78..80], counter, .big);
     out[80] = sideOf(deck);
-    out[82] = second_82;
-    out[83..85].* = second_83;
-    out[93..95].* = second_93;
+    out[82] = logo_and_slip;
+    out[83..85].* = vinyl_and_ring;
+    out[93..95].* = no_jog_light;
     links.stamp(out);
 }
 
@@ -518,8 +569,8 @@ pub const Sender = struct {
         round: Round,
     };
 
-    pub const Change = enum { zeros_2d, zeros_30, length, strip_clear, artwork_clear, unloading_strip, unloading_artwork };
-    pub const Round = enum { status, zeros_2d, zeros_30, length };
+    pub const Change = enum { cue_points, memory_hot_cues, hot_cues, strip_clear, artwork_clear, unloading_strip, unloading_artwork };
+    pub const Round = enum { status, cue_points, memory_hot_cues, hot_cues };
 
     /// What there is to send beside the status, each when it is ready.
     pub const Sends = struct {
@@ -556,16 +607,16 @@ pub const Sender = struct {
                 self.strip_begun = false;
                 self.art_run = null;
                 self.art_begun = null;
-                self.at = .{ .changing = .zeros_2d };
+                self.at = .{ .changing = .cue_points };
             },
         }
     }
 
     fn change(self: *Sender, c: Change) Body {
         const body: Body, const after: At = switch (c) {
-            .zeros_2d => .{ .zeros_2d, .{ .changing = .zeros_30 } },
-            .zeros_30 => .{ .zeros_30, .{ .changing = .length } },
-            .length => .{ .{ .length = null }, .{ .changing = .strip_clear } },
+            .cue_points => .{ .cue_points, .{ .changing = .memory_hot_cues } },
+            .memory_hot_cues => .{ .memory_hot_cues, .{ .changing = .hot_cues } },
+            .hot_cues => .{ .{ .hot_cues = null }, .{ .changing = .strip_clear } },
             .strip_clear => .{ .strip_clear, .{ .changing = .artwork_clear } },
             .artwork_clear => .{ .artwork_clear, .{ .round = .status } },
             .unloading_strip => .{ .strip_clear, .{ .changing = .unloading_artwork } },
@@ -589,16 +640,16 @@ pub const Sender = struct {
             self.art_run = 0;
         };
         const after: Round, const own: Body = switch (r) {
-            .status => .{ .zeros_2d, .{ .status = view } },
-            .zeros_2d => .{ .zeros_30, .zeros_2d },
-            .zeros_30 => .{ .length, .zeros_30 },
-            .length => .{ .status, .{ .length = null } },
+            .status => .{ .cue_points, .{ .status = view } },
+            .cue_points => .{ .memory_hot_cues, .cue_points },
+            .memory_hot_cues => .{ .hot_cues, .memory_hot_cues },
+            .hot_cues => .{ .status, .{ .hot_cues = null } },
         };
         self.at = .{ .round = after };
         return switch (r) {
             .status => own,
-            .length => if (!self.length_told) .{ .length = self.lengthOnce(view.track) } else self.fragment(sends) orelse own,
-            .zeros_2d, .zeros_30 => self.fragment(sends) orelse own,
+            .hot_cues => if (!self.length_told) .{ .hot_cues = self.lengthOnce(view.track) } else self.fragment(sends) orelse own,
+            .cue_points, .memory_hot_cues => self.fragment(sends) orelse own,
         };
     }
 
@@ -674,7 +725,7 @@ test "the captured status frame is rebuilt from its view, but for the two bytes 
     // byte 6: the stock program's half-second toggle of bit 0, caught set; byte 51: the
     // byte not known that moves with the track
     var expected = witness;
-    expected[6] = header6(true);
+    expected[6] = @bitCast(lightsOf(true));
     expected[51] = 0x00;
     links.stamp(&expected);
     try testing.expectEqualSlices(u8, &expected, &out);
@@ -759,7 +810,7 @@ test "each transport its byte; a loop held its start and end with no flag; a sli
 
 test "a record of one fragment: its kind, fragment 1 of 1, its data; the second record and the check in every frame" {
     var out: [frame_len]u8 = undefined;
-    frame(.{ .number = 0x6b12, .held = true, .body = .zeros_2d }, .left, .simple, 0x1234, &out);
+    frame(.{ .number = 0x6b12, .held = true, .body = .cue_points }, .left, .simple, 0x1234, &out);
     try testing.expectEqualSlices(u8, &.{ 0x01, 0x40, 0x6b, 0x12, 0x10, 0x2d, 0x01, 0x00, 0x01, 0x00 }, out[8..18]);
     try testing.expectEqualSlices(u8, &@as([58]u8, @splat(0)), out[18..76]);
     try testing.expectEqualSlices(u8, &.{ 0x01, 0xc0, 0x12, 0x34, 0x10, 0x00, 0x20, 0x01, 0x01 }, out[76..85]);
@@ -767,7 +818,7 @@ test "a record of one fragment: its kind, fragment 1 of 1, its data; the second 
     try testing.expect(links.checked(&out));
     try testing.expectEqualSlices(u8, &.{ 0, 0 }, out[146..148]);
 
-    frame(.{ .number = 1, .held = true, .body = .{ .length = 5 * 60_000 + 19_713 } }, .left, .simple, 0, &out);
+    frame(.{ .number = 1, .held = true, .body = .{ .hot_cues = 5 * 60_000 + 19_713 } }, .left, .simple, 0, &out);
     try testing.expectEqual(@as(u8, 0x3f), out[13]);
     try testing.expectEqualSlices(u8, &.{ 0x05, 0x13, 0xc9, 0x02, 0 }, out[18..23]);
     frame(.{ .number = 1, .held = true, .body = .strip_clear }, .right, .simple, 0, &out);
@@ -791,9 +842,9 @@ test "the sender: a status every frame with no track; the records of a load; the
     try testing.expectEqualSlices(std.meta.Tag(Body), &.{ .status, .status, .status }, &kinds(&s, empty, 3));
     const loaded: View = .{ .track = .{ .loaded = .{ .id = 4, .transport = .cued, .playhead = 0, .length = 90_000 } } };
     try testing.expectEqualSlices(std.meta.Tag(Body), &.{
-        .zeros_2d, .zeros_30, .length,   .strip_clear, .artwork_clear,
-        .status,   .zeros_2d, .zeros_30, .length,      .status,
-        .zeros_2d, .zeros_30, .length,
+        .cue_points, .memory_hot_cues, .hot_cues,        .strip_clear, .artwork_clear,
+        .status,     .cue_points,      .memory_hot_cues, .hot_cues,    .status,
+        .cue_points, .memory_hot_cues, .hot_cues,
     }, &kinds(&s, loaded, 13));
 
     // the length goes once, in the first round's 3f; the load's own 3f is empty
@@ -801,7 +852,7 @@ test "the sender: a status every frame with no track; the records of a load; the
     var lengths: [3]?Ms = .{ 1, 1, 1 };
     var i: usize = 0;
     for (0..13) |_| switch (t.next(loaded, .{}).body) {
-        .length => |l| {
+        .hot_cues => |l| {
             lengths[i] = l;
             i += 1;
         },
@@ -815,11 +866,11 @@ test "the sender: a new load midway through a round starts the load's records ag
     const first: View = .{ .track = .{ .loaded = .{ .id = 1, .transport = .playing, .playhead = 0, .length = 1000 } } };
     _ = kinds(&s, first, 7);
     const second: View = .{ .track = .{ .loaded = .{ .id = 2, .transport = .cued, .playhead = 0, .length = 2000 } } };
-    try testing.expectEqualSlices(std.meta.Tag(Body), &.{ .zeros_2d, .zeros_30, .length, .strip_clear, .artwork_clear, .status }, &kinds(&s, second, 6));
+    try testing.expectEqualSlices(std.meta.Tag(Body), &.{ .cue_points, .memory_hot_cues, .hot_cues, .strip_clear, .artwork_clear, .status }, &kinds(&s, second, 6));
     try testing.expectEqualSlices(std.meta.Tag(Body), &.{ .strip_clear, .artwork_clear, .status, .status }, &kinds(&s, .{}, 4));
     // loaded again, then the same load told again: the round goes on, nothing is cleared
     _ = kinds(&s, second, 6);
-    try testing.expectEqualSlices(std.meta.Tag(Body), &.{ .zeros_2d, .zeros_30, .length, .status, .zeros_2d }, &kinds(&s, second, 5));
+    try testing.expectEqualSlices(std.meta.Tag(Body), &.{ .cue_points, .memory_hot_cues, .hot_cues, .status, .cue_points }, &kinds(&s, second, 5));
 }
 
 test "the sender says in every record whether the jog holds a track, fragments too" {
@@ -874,7 +925,7 @@ test "the sender: a strip of the load shown takes the round's places but the sta
     try testing.expect(s.next(loaded, .{ .strip = &strip }).body == .status);
     try testing.expectEqual(@as(u16, 0), s.next(loaded, .{ .strip = &strip }).body.strip.index);
     try testing.expectEqual(@as(u16, 1), s.next(loaded, .{ .strip = &strip }).body.strip.index);
-    try testing.expectEqual(@as(?Ms, 90_000), s.next(loaded, .{ .strip = &strip }).body.length);
+    try testing.expectEqual(@as(?Ms, 90_000), s.next(loaded, .{ .strip = &strip }).body.hot_cues);
     // then three fragments a round until the 73rd, the status in each round
     var index: u16 = 2;
     var statuses: u32 = 0;
@@ -991,4 +1042,35 @@ test "the artwork: after the strip, its record a three-byte length then the JPEG
         else => {},
     };
     try testing.expect(first_art.? > last_strip);
+}
+
+test "the header by name: brightness and mode in byte 4, the display's and ring's in 5, LOOP IN and LOOP OUT lit with no track and CUE with one, the ring, Vinyl and RT display in 7, standby never; a track with no BPM says no BPM is valid" {
+    var out: [frame_len]u8 = undefined;
+    frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .artwork, 0, &out);
+    try testing.expectEqual(@as(u8, 0x00), out[0]);
+    try testing.expectEqual(@as(u8, 0x22), out[4]);
+    try testing.expectEqual(@as(u8, 0x22), out[5]);
+    const lights: Lights = @bitCast(out[6]);
+    try testing.expect(!lights.play and !lights.cue and lights.loop_in and lights.loop_out);
+    try testing.expectEqual(@as(u8, 0x83), out[7]);
+    try testing.expectEqual(@as(u8, 0x5e), out[21]);
+    const held: View = .{ .track = .{ .loaded = .{ .id = 1, .transport = .cued, .playhead = 0, .length = 60_000 } } };
+    frame(.{ .number = 1, .held = true, .body = .{ .status = held } }, .left, .simple, 0, &out);
+    try testing.expectEqual(@as(u8, 0x12), out[4]);
+    try testing.expectEqual(@as(u8, 0x0e), out[6]);
+    try testing.expectEqual(@as(u8, 0xde), out[21]);
+    try testing.expectEqual(@as(u16, 1), std.mem.readInt(u16, out[31..33], .little));
+}
+
+test "the BPM heard: its whole part in 12 bits, low byte first, and its tenths digit in byte 34's high nibble" {
+    var out: [frame_len]u8 = undefined;
+    // 250.00 BPM at +100 %: 500.0, past a byte
+    const v: View = .{ .tempo = 10_000, .track = .{ .loaded = .{ .id = 1, .transport = .playing, .playhead = 0, .length = 1, .bpm = 25_000 } } };
+    frame(.{ .number = 0, .held = true, .body = .{ .status = v } }, .left, .simple, 0, &out);
+    try testing.expectEqual(@as(u8, 0xf4), out[33]);
+    try testing.expectEqual(@as(u8, 0x01), out[34]);
+    // 120.00 at +0.25 %: 120.3
+    const w: View = .{ .tempo = 25, .track = .{ .loaded = .{ .id = 1, .transport = .playing, .playhead = 0, .length = 1, .bpm = 12_000 } } };
+    frame(.{ .number = 0, .held = true, .body = .{ .status = w } }, .left, .simple, 0, &out);
+    try testing.expectEqualSlices(u8, &.{ 0x78, 0x30 }, out[33..35]);
 }

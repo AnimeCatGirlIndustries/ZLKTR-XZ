@@ -21,73 +21,68 @@ thread. The jog's replies (the wheel, its touch) are read by the deck's thread a
 
 ## Standing
 
-Every field below has one of these.
+What each field is, its name and what the jog does with it is xz-linux's spec of the jog's
+protocol, `xz/docs/mculink/spec/jog.md` (the one statement of it; this file does not restate
+it). Here, for each field: what the program sends, its name in the code, and one of these.
 
 | Standing | Means |
 |---|---|
-| understood | in the protocol reference, `../xzii/docs/boards/xdj-xz/panel-protocol.md`; written by name |
-| candidate | matched against prepared tracks in one or two captures, with no held-out repeat; written by name |
-| copied | sent as the stock program sent it; its meaning is not understood; a named constant labelled `copied` |
+| named | sent by name, as jog.md names it, from what the deck holds |
+| as captured | sent by name, at the value the stock program sent, because the program has no source for it yet |
 | ours | a number this program counts |
 
 Offsets are of the frame in the link driver's byte order.
 
 ## The frame
 
-| Offset | Width | Written | Name in the code | Standing |
-|---:|---:|---|---|---|
-| 0 | 1 | `00` | `header_0` | copied: stock sends `02` in the first frames of a start, then `00` |
-| 1 | 1 | `00` | `header_1` | copied: `20` in one day's captures and one stock start |
-| 2 | 2 | zero | | not written |
-| 4 | 1 | the mode: `02` INFO, `12` SIMPLE, `22` ARTWORK | `modeOf` | understood (bits 4 and 5); the other bits copied |
-| 5 | 1 | `22` | `header_5` | copied: `21` in one day's captures |
-| 6 | 1 | `0c` with no track, `0e` with one | `header6` | copied: stock toggles bit 0 every half second and clears bit 2 for a moment during a load; neither is reproduced |
-| 7 | 1 | `83` | `header_7` | copied: SLIP adds `04`, not built |
-| 8 | 2 | `01 40`, the first record's header | `record_head` | understood |
-| 10 | 2 | the record's number, big endian | `Record.number` | understood; ours |
-| 12 | 1 | the side: `10` left, `20` right | `sideOf` | understood |
-| 13 | 1 | the record's kind | `kindOf` | see the kinds |
-| 14 | 62 | the record's body | | see each record |
-| 76 | 2 | `01 c0`, the second record's header | `second_head` | copied |
-| 78 | 2 | the link's frame counter, big endian | `Link.counter` | ours |
-| 80 | 1 | the side again | `sideOf` | copied |
-| 81 | 1 | zero | | not written |
-| 82 | 1 | `20` | `second_82` | copied: SLIP adds `01` |
-| 83 | 2 | `01 01` | `second_83` | copied: byte 84 blinks with SLIP |
-| 85 | 8 | zero | | not written |
-| 93 | 2 | `7f 7f` | `second_93` | copied |
-| 95 | 49 | zero | | zero in every capture |
-| 144 | 2 | CRC-16/X-25 of bytes 0 to 143, big endian | `links.stamp` | understood |
-| 146 | 2 | zero | | understood |
+| Offset | Written | Name in the code | Standing |
+|---:|---|---|---|
+| 0 | `00`: the standby (bit 7) not asked; the link re-arm (bit 6) never; no test pattern, no screen saver | `jog_standby`, `JogStandby`, `header0` | named. The standby is one way, until the jog's reset; nothing in the program asks it |
+| 1 to 3 | zero: no PC control, calibration or test number; no Jog light value | `header_1` | as captured |
+| 4 | the buttons' brightness less one, 2, in bits 0 to 3; the display mode in bits 4 and 5 (0 INFO, 1 SIMPLE, 2 ARTWORK) | `button_brightness_less_one`, `modeOf` | as captured; the mode named |
+| 5 | `22`: the display's brightness less one, 2, and the ring's brightness, 2 | `display_brightness_less_one`, `ring_brightness` | as captured |
+| 6 | the PLAY, CUE, LOOP IN and LOOP OUT lights: LOOP IN and LOOP OUT with no track, CUE too with one | `Lights`, `lightsOf` | as captured: the program does not light them from the deck's state |
+| 7 | `83`: the JogRing light, the Vinyl light, the RT display flag (the backlight's gate); slip never | `header_7` | as captured |
+| 8 | `01 40`: the first record there, its length 64 | `record_head` | named |
+| 10 | the record's number, big endian | `Record.number` | ours |
+| 12 | the deck: `10` left, `20` right | `sideOf` | named |
+| 13 | the record's kind | `kindOf` | named |
+| 14 | the record's body, 62 bytes | | below |
+| 76 | `01 c0`: the second record there, on its second path, length 64 | `second_head` | named |
+| 78 | the link's frame counter, big endian | `Link.counter` | ours |
+| 80 | the deck again | `sideOf` | named |
+| 82 | `20`: the logo on; the Slip light off | `logo_and_slip` | as captured |
+| 83, 84 | `01 01`: the Vinyl light, the JogRing light | `vinyl_and_ring` | as captured |
+| 93, 94 | `7f 7f`: no Jog light value | `no_jog_light` | named |
+| 144 | CRC-16/X-25 of bytes 0 to 143, big endian | `links.stamp` | named |
 
-The second record (76 to 143) is the same in every frame the program sends, but for the
-counter and the side.
+Every other byte is zero. The jog draws the second record only in its PC-control view.
 
 ### The kinds
 
-| Kind | `Body` | Carries | Standing |
-|---|---|---|---|
-| `21` | `status` | the status record | understood |
-| `2c` | `strip`, `strip_clear` | the waveform strip, in fragments; or one fragment that clears it | understood |
-| `33` | `artwork`, `artwork_clear` | a picture, in fragments; or one fragment that clears it | understood |
-| `2d` | `zeros_2d` | one fragment of zeros | copied |
-| `30` | `zeros_30` | one fragment of zeros | copied |
-| `3f` | `length` | one fragment: the track's length, or zeros | candidate |
+| Kind | `Body` | Carries |
+|---|---|---|
+| `21` | `status` | the status record |
+| `2c` | `strip`, `strip_clear` | the waveform strip, in fragments; or one fragment that clears it |
+| `33` | `artwork`, `artwork_clear` | a picture, in fragments; or one fragment that clears it |
+| `2d` | `cue_points` | the cue points' list, sent empty: all zeros. A count above ten would overrun the jog's storage and is never sent |
+| `30` | `memory_hot_cues` | the memory's hot cues, sent empty |
+| `3f` | `hot_cues` | the current hot cues: the track's whole time in bytes 18 to 21 once after a load, the entries empty; zeros otherwise |
 
 ### A record in fragments
 
 Every kind but the status.
 
-| Offset | Width | Written | Standing |
-|---:|---:|---|---|
-| 14 | 2 | the fragment's number from 1, little endian | understood |
-| 16 | 2 | the count of fragments, little endian | understood |
-| 18 | 58 | the fragment's data; the record's data is the fragments' in order, the last padded with zeros | understood |
+| Offset | Width | Written |
+|---:|---:|---|
+| 14 | 2 | the fragment's number from 1, little endian |
+| 16 | 2 | the count of fragments, little endian |
+| 18 | 58 | the fragment's data; the record's data is the fragments' in order, the last padded with zeros |
 
 | Record | Fragments | Data |
 |---|---|---|
 | `2d`, `30` | 1 of 1 | zeros |
-| `3f` | 1 of 1 | bytes 18 to 21 the length in the clock form, once after a load; zeros otherwise |
+| `3f` | 1 of 1 | the whole time in the clock form, once after a load; zeros otherwise |
 | `2c` clear | 1 of 1 | byte 18 `80`, then zeros |
 | `33` clear | 1 of 1 | zeros: a length of zero |
 | `2c` strip | 73 of 58 bytes (`strip_fragments`) | the strip's 4,201 bytes |
@@ -104,38 +99,31 @@ Two encodings of a time:
 
 | Offset | Width | No track | A track | Name in the code | Standing |
 |---:|---:|---|---|---|---|
-| 14 | 1 | `08` | `0c` cued, `08` playing, `0a` paused | `transportOf` | candidate, against PLAY and CUE pressed in one capture; SLIP adds `01`, not built |
-| 15 | 1 | `04` | `04` | `status_15` | copied: stock toggles bit 1 about every quarter second, not reproduced |
-| 16 | 1 | `40` left, `24` right | the same | `status16` | copied: `20` on the left in another capture |
-| 17 | 1 | `41` | `41` | `status_17` | copied: `81` on the right in one capture; SLIP adds `08` |
-| 18 | 1 | `01` | `01` | `status_18` | copied: `29` in the earliest capture |
-| 19 | 2 | zero | zero | | not written |
-| 21 | 1 | `5e` | `fe` | `status21` | copied: `de` while a stock load is under way |
-| 22 | 1 | `80` | `80` | `status_22` | copied: it moved as a loop was halved |
-| 23 | 4 | zero | the playhead, clock form | `Loaded.playhead` | understood |
-| 27 | 4 | zero | the track's length, clock form | `Loaded.length` | candidate: three tracks against their prepared lengths |
-| 31 | 1 | zero | `01` | a literal | candidate: 1 with a track loaded |
-| 32 | 1 | zero | zero | | not written |
-| 33 | 1 | zero | the tempo heard, whole BPM; zero with no BPM | `Loaded.bpm`, `heard` | candidate: three tracks |
-| 34 | 1 | zero | the tempo heard's hundredths as two decimal digits; zero with no BPM | the same | candidate: one value |
-| 35 | 2 | the deck's tempo offset, hundredths of a percent, signed, little endian | the same | `View.tempo` | candidate: one value; the sign and scale are doubtful, since a stock cold start at rest sent values that read as -56.50% and +1.25% |
-| 37 | 3 | `ff ff ff` | the loop's start; with no loop the cue with the flag set; `ff ff ff` with neither | `Loaded.loop`, `Loaded.cue` | understood for a loop; the cue with the flag a candidate from two captures |
-| 40 | 3 | `ff ff ff` | the loop's end; `ff ff ff` with no loop | `Loaded.loop` | understood |
-| 43 | 3 | `ff ff ff` | the cue point; `ff ff ff` with none | `Loaded.cue` | understood |
-| 46 | 4 | zero | the playhead again, clock form | `Loaded.playhead` | understood as a second playhead; its own role is not known |
-| 50 | 1 | `99` | the track's whole BPM; `99` with no BPM | a literal; `Loaded.bpm` | candidate: three tracks |
-| 51 | 1 | `95` | `95` with no BPM, `00` with one | `status51` | copied: 9, 6 and 2 for three tracks, which nothing here can make |
-| 52 | 3 | zero | zero | | not written |
-| 55 | 2 | `ff ff` | `ff ff` | `status_55` | copied |
-| 57 | 2 | zero | zero | | not written |
-| 59 | 2 | `99 59` | little-endian u16: the track's BPM in tenths in the low 12 bits, the top four `5`; `99 59` with no BPM | literals; `Loaded.bpm` | candidate: three tracks |
-| 61 | 6 | zero | zero | | not written |
-| 67 | 3 | `ff ff ff` | zero | | understood as a second copy of the cue point; not written for a track |
-| 70 | 1 | zero | zero | | not written; candidate: stock sends 1, then 2 once a cue is set |
-| 71 | 1 | zero | zero | | not written |
-| 72 | 1 | `00` | `02` | `status72` | copied: `10` for one track |
-| 73 | 1 | `0d` | `0d` | `status_73` | copied |
-| 74 | 2 | zero | zero | | not written |
+| 14 | 1 | `08` | `0c` at the cue, `08` playing, `0a` paused | `transportOf` | named; slip (bit 0) not built |
+| 15 | 1 | `04`: auto cue | the same | `status_15` | as captured; on air, the time mode and the touch not sent |
+| 16 | 1 | master tempo and the tempo range: `40` left, `24` right | the same | `status16` | as captured: the decks' own are not sent |
+| 17 | 1 | `41`: vinyl mode, not the master | the same | `status_17` | as captured |
+| 18 | 1 | `01` | the same | `status_18` | as captured; the jog does not read it |
+| 21 | 1 | `5e` | `de`; `fe` with a BPM | `status21` | named: the BPM valid (bit 5) and the times valid (bit 7) from the view; bit 4 set, as in every capture |
+| 22 | 1 | `80`: no beat loop | the same | `no_beat_loop` | named |
+| 23 | 4 | zero | the time shown, the playhead, clock form | `Loaded.playhead` | named |
+| 27 | 4 | zero | the track's whole time, clock form | `Loaded.length` | named |
+| 31 | 2 | zero | 1, the track's number, low byte first | `track_number` | as captured; the jog does not read it |
+| 33 | 2 | zero | the BPM heard: its whole part in 12 bits low byte first, its tenths digit in 34's high nibble; zero with no BPM | `Loaded.bpm`, `heard` | named |
+| 35 | 2 | the deck's tempo rate, signed hundredths of a percent, low byte first | the same | `View.tempo` | named |
+| 37 | 3 | `ff ff ff` | the loop's in time; with no loop the cue with bit 23 set; `ff ff ff` with neither | `Loaded.loop`, `Loaded.cue` | named |
+| 40 | 3 | `ff ff ff` | the loop's out time; `ff ff ff` with none | `Loaded.loop` | named |
+| 43 | 3 | `ff ff ff` | the cue's time; `ff ff ff` with none | `Loaded.cue` | named |
+| 46 | 4 | zero | the playhead, clock form, in the slip time's place | `Loaded.playhead` | as captured: the jog reads it only with slip on |
+| 50 | 2 | `99 95`: no BPM | the track's whole BPM and `00`; `99 95` with none | `no_bpm_50` | the whole BPM named; 51's meaning not known, written 0 |
+| 55 | 2 | `ff ff`: no cue countdown | the same | `no_cue_countdown` | named |
+| 59 | 2 | `99 59`: no BPM | the track's own BPM in tenths, 12 bits low byte first, `5` in 60's high nibble; `99 59` with none | `no_bpm_59` | named; the `5` as captured; the jog does not read it |
+| 67 | 3 | `ff ff ff` | zero | | the cue marker's place: as captured with no cue set by hand |
+| 70, 71 | 1, 1 | zero | zero | | the cue marker's kind and colour: as captured |
+| 72 | 1 | `00` | `02` | `keyIndex` | as captured: the program has no key |
+| 73 | 1 | 13 | 13 | `status_73` | named |
+
+Every other byte is zero.
 
 One captured frame is kept in `jog_display.zig` (`witness`): a status the stock program
 sent a jog. The test rebuilds it from its view byte for byte, but for bytes 6 and 51.
@@ -192,7 +180,7 @@ decoded. Any other picture is not sent, and the jog keeps the load's cleared art
 |---|---|
 | No track | a status every frame |
 | A load the jog was not told of | `2d`, `30`, an empty `3f`, the strip cleared, the artwork cleared; then rounds |
-| A track held | rounds of four: the status, `2d`, `30`, `3f`; the first round's `3f` carries the length |
+| A track held | rounds of four: the status, `2d`, `30`, `3f`; the first round's `3f` carries the track's whole time |
 | A strip ready, once a load | its 73 fragments take the places of `2d`, `30` and `3f`; the status and the first `3f` keep theirs |
 | A picture ready | its fragments follow the strip's in the same places; one taken again for the same load is sent again from its start |
 | A track let go | the strip cleared, the artwork cleared; then a status every frame |
@@ -256,39 +244,33 @@ One setting for both jogs.
 A test's bytes are made in the test with the field named. `witness` is the one captured
 sample.
 
-## What the firmware analysis reads differently
+## Where the program and jog.md differ
 
-An analysis of the jog's firmware, on the branch `review/firmware-inventory-20261124` and
-not in this tree, reads these fields. The code's names and constants do not follow it.
-
-| Field | The code | The analysis |
+| | The program | jog.md |
 |---|---|---|
-| Kind `2d` | `zeros_2d`, copied | the cue-point list: a reference time, a count, entries of five bytes |
-| Kind `30` | `zeros_30`, copied | the hot-cue list: a reference time, eight entries of six bytes |
-| Kind `3f` | `length`, the track's length | a second bank of eight entries in the hot-cue list's layout (the memory bank); the four bytes the code writes are its reference time |
-| Header 0 | `header_0`, copied | bit 7 a standby request, bit 4 the test pattern on, bit 2 a screen-saver flag |
-| Header 1 | `header_1`, copied | bits 0 to 2 which test pattern, bit 3 a calibration request |
-| Header 4, low nibble | part of the mode's byte, `2` | the pads' and buttons' brightness, less one |
-| Header 5 | `header_5`, `22` | high nibble the jog's LCD brightness less one; low nibble the ring's brightness |
-| Header 6 | `header6`, `0c` or `0e` by whether a track is held | bits 0 to 3 four outputs, their lamps not identified |
-| Header 7 | `header_7`, `83` | bit 7 gates the backlight |
-| The second record | copied whole | parsed on its own path: status bits and pairs of seven-bit values used as positions |
+| Kinds `2d`, `30`, `3f` | rounds of four after a load, from the left jog's load capture (`../xz-vault/sittings/20261117-jog-display-capture/`, `jog-left-heat-01`), where the stock program cycles them with new record numbers | the stock host sends them on a change only, and two captures of 45 s and 112 s hold none in rounds. Not changed until the two are reconciled |
+| Status 46 to 49 | the playhead, as captured | the slip time, read only with slip on |
 
 ## Open
 
-- `zeros_2d`, `zeros_30` and `length`, and header bytes 0, 1, 4, 5, 6 and 7, are named against what the firmware analysis reads (the table above); nothing is renamed.
-- The second record is copied and nothing of it is parsed or named.
-- Literals in `writeStatus` and `frame` that are neither named nor labelled copied: `0x99` at byte 50, `99 59` at bytes 59 and 60, `1` at byte 31, `0x5000` in bytes 59 and 60, and the `0x80` of the strip's clear, which repeats `strip_prefix`.
-- The cue, the loop and the BPM are written only by tests: `jog_view.of` never sets them, so bytes 33, 34, 37 to 45, 50 and 59 always carry their values for none.
-- The transport is `paused` for any stop: `cued` is never sent, and nothing shows the end of a track.
-- The playhead sent is the report's next block, not where the deck is heard; the main screen draws where it is heard.
-- `config.control.jog_frames_a_tick` (4) is the stock program's pace from a capture; it is unproven on the unit under this program.
+- The lights in header byte 6 are sent as the stock program sent them at rest, not from the
+  deck's state: PLAY does not blink on a paused deck, and LOOP IN and LOOP OUT stay lit.
+- The kinds `2d`, `30` and `3f` go in rounds, where jog.md has them on a change only.
+- The cue, the loop and the BPM are written only by tests: `jog_view.of` never sets them, so
+  bytes 33, 34, 37 to 45, 50 and 59 always carry their values for none.
+- The transport is `paused` for any stop: `cued` is never sent, and nothing shows the end of
+  a track.
+- The playhead sent is the report's next block, not where the deck is heard; the main screen
+  draws where it is heard.
+- `config.control.jog_frames_a_tick` (4) is unproven on the unit under this program.
 - Whether the unit's jog has ever drawn this program's frames, strip or artwork is not known.
-- The strip is sent once a load, when the overview is whole: it is not sent again as the overview grows, and every column has one colour.
+- The strip is sent once a load, when the overview is whole: it is not sent again as the
+  overview grows, and every column has one colour.
 - A picture of any other form than the one `pictureFits` takes is not shown.
-- The tempo offset's sign and scale at byte 35 are doubtful.
-- The stock program's toggles (header 6 bit 0, status 15 bit 1) and SLIP's bits are not sent.
+- The status fields sent as captured (tempo range, master tempo, vinyl mode, the track's
+  number, the key) are the capture's values, not the deck's.
 - The frame counter and the check are stamped by the program, not by the link driver.
-- Positions past 18 s and times past a minute were in no capture: the three-byte form's width and flags, and the clock form's rollover, are unmeasured.
+- Times past a minute were in no capture.
 - What each mode draws on the jog is not stated anywhere in the code.
-- No test steps the mode by a touch (`step.zig`, the `.jog_display` case), and no machine case sees byte 4 change: the far cases send the mode at its start value.
+- No test steps the mode by a touch (`step.zig`, the `.jog_display` case), and no machine
+  case sees byte 4 change: the far cases send the mode at its start value.
