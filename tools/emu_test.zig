@@ -205,11 +205,11 @@ const fell_over_log = "fell-over.log";
 /// a second on the mixer's link, and the emulator's models do the same when not held: the
 /// kernel's driver then works under emulation at several times its cost on the unit and
 /// starves the machine's other work (on one of origin's runners, held 2 ms, the tests' start
-/// took twice its time and the pure tests met their budget). Held 10 ms the emulator costs
-/// what it did before those models (its project's measure): the driver then sees 100
-/// exchanges a second at the most on each of those links, a twenty-fourth of the unit's. So
-/// no start says anything of those links at the unit's rate.
-const link_hold_us = "10000";
+/// took twice its time and the pure tests met their budget). Held 20 ms the machine is as
+/// fast there as before those models (the emulator's project's measure on such a runner):
+/// the driver then sees 50 exchanges a second at the most on each of those links, a
+/// forty-eighth of the unit's. So no start says anything of those links at the unit's rate.
+const link_hold_us = "20000";
 
 /// The run's own record of what it told the machine's monitor and what the monitor answered
 /// (`Qmp.tell`): `monitor.log` in the run's directory, kept with it when a start fails. A
