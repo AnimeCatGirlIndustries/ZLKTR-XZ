@@ -689,12 +689,6 @@ pub const machine = struct {
     /// The streams are the one step not passed: with none running the outputs stay muted.
     pub const step_limit_ms = 1_000;
 
-    /// How long the mixer is sent its start's frame (byte 33 at `0x10`) before its settled
-    /// frame: a stock cold start sends it in its first 49 frames, which end about 120 ms in
-    /// (spec/links.md, "What a stock cold start sends"). Today a frame gone out is not
-    /// counted, so this time stands for the 49.
-    pub const mixer_start_ms = 120;
-
     /// A choice: how often the utility plan's program reads `/run/deck.machine`, in
     /// milliseconds: a hold written there takes effect within this.
     pub const selection_read_ms = 500;

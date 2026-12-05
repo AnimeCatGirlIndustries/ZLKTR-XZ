@@ -112,11 +112,14 @@ The right deck's keys are each the left's byte plus 12. Every other byte is unre
 
 ### Written
 
-Nothing by the program. The analogue outputs are brought up and taken down by the driver's
-outputs call on this node (`Link.outputs`: `_IOW(0xd8, 1, int)`, 1 up, 0 down), which makes
-the driver send its own recorded frame, the stock program's settled frame or its wound-down
-one, from the next poll. Nothing written, the controller is sent zeros and the outputs are
-muted. The controls thread makes the call ([controls.md](controls.md)).
+Nothing by the program. The driver's outputs call on this node (`Link.outputs`:
+`_IOW(0xd8, 1, int)`, 1 up, 0 down) makes the driver send its own recorded frame, the stock
+program's settled frame or its wound-down one, from the next poll. By the power controller's
+firmware, as the kernel's project reads it: "up" asks the release of the controller's mute,
+which it grants 2 s after the later of the request and its own 12 s from power-up; "down"
+darkens lights and closes nothing; once released the mute closes only at the controller's
+power-down. Nothing written, the controller is sent zeros, which fail its check and are
+ignored. The machine's owner makes the call ([machine.md](machine.md)).
 
 The stock program writes this link 116 bytes a transfer from its start; once settled its
 frame is the driver's up frame byte for byte. Byte 51 of it turns between `01` and `00`

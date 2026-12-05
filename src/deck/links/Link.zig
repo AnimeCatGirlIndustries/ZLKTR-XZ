@@ -140,14 +140,17 @@ pub fn next(self: *Link) Reader.Next {
     return got;
 }
 
-/// The outputs call, on the power controller's node alone: the machine's analogue outputs
-/// are muted until the power controller is sent the frame that opens them, and the driver
-/// holds that frame and the one that closes them (the spec, "The outputs call").
+/// The outputs call, on the power controller's node alone: the driver sends one of its two
+/// recorded frames. By the power controller's firmware, as the kernel's project reads it,
+/// "up" (the running frame) asks the controller to release its mute, which it does 2 s after
+/// the later of the request and its own 12 s from power-up; "down" (the wound-down frame)
+/// darkens lights and closes nothing. Once released, the mute closes only at the
+/// controller's power-down (the spec, "The outputs call").
 const ioc_outputs = os.ioctl.number(.write, 0xd8, 1, @sizeOf(i32));
 const ioc_outputs_state = os.ioctl.number(.read, 0xd8, 2, @sizeOf(i32));
 
-/// Bring the machine's outputs up, or take them down. The call returns when the frame is
-/// what the link is sent, not when it has gone out. False, and said, when the node is not
+/// Ask the mute's release ("up"), or send the wound-down frame ("down"). The call returns
+/// when the frame is what the link is sent, not when it has gone out. False, and said, when the node is not
 /// open or the driver refuses.
 pub fn outputs(self: *Link, up: bool) bool {
     std.debug.assert(self.reader.link == .power and self.use.writes());
@@ -162,8 +165,9 @@ pub fn outputs(self: *Link, up: bool) bool {
 pub const Outputs = enum {
     up,
     down,
-    /// Nothing was asked since the driver bound, or a written frame has replaced what was:
-    /// the outputs are as that frame leaves them, muted when it is zeros.
+    /// Nothing was asked since the driver bound, or a written frame has replaced what was.
+    /// The controller ignores a frame that fails its check, such as zeros: its mute is as it
+    /// last was.
     unasked,
 };
 

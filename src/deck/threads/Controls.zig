@@ -283,9 +283,13 @@ fn run(self: *Controls, thread: *Thread) !void {
         if (thread.stopAsked() and stop_by == null) stop_by = os.sys.monotonicNs() + config.control.stop_within_ms * std.time.ns_per_ms;
         if (stop_by) |by| {
             const late = os.sys.monotonicNs() >= by;
-            if (self.decksDone() or late) {
-                if (late) log.warn("the decks did not say they were done within {d} ms: the outputs are taken down without it", .{config.control.stop_within_ms}) else log.info("stopping: the decks are done", .{});
+            if (self.owner.state != .stopping and self.owner.state != .off and (self.decksDone() or late)) {
+                if (late) log.warn("the decks did not say they were done within {d} ms: the machine stops without it", .{config.control.stop_within_ms}) else log.info("stopping: the decks are done", .{});
                 self.runMachine(.{ .stopping = os.sys.monotonicNs() / std.time.ns_per_ms });
+            }
+            // the machine's stop is steps, each looked at on the tick, each with its limit: the
+            // links are let go once it is off
+            if (self.owner.state == .off) {
                 log.info("stopping: the links let go", .{});
                 break;
             }
@@ -650,25 +654,12 @@ fn runMachine(self: *Controls, event: machine.Event) void {
         .write => |frame| {
             const link = &self.links[
                 @backingInt(switch (frame) {
-                    .mixer_start, .mixer_settled => board.links.Id.mixer,
+                    .mixer_settled => board.links.Id.mixer,
                     .panel => board.links.Id.panel,
                 })
             ];
             if (!link.isOpen()) continue;
-            const wrote = switch (frame) {
-                .mixer_settled, .panel => link.writeIdle(),
-                .mixer_start => wrote: {
-                    var buf: [board.links.max_write]u8 = undefined;
-                    const settled = control_links.idle_frames.of(.mixer, link.counter, &buf).?;
-                    var opening: [board.links.max_write]u8 = undefined;
-                    const frame_bytes = opening[0..settled.len];
-                    @memcpy(frame_bytes, settled);
-                    // the stock cold start's first 49 frames: byte 33 at 0x10 (links.md)
-                    frame_bytes[33] = 0x10;
-                    board.links.stamp(frame_bytes);
-                    break :wrote link.write(frame_bytes);
-                },
-            };
+            const wrote = link.writeIdle();
             // one the driver did not take yet is asked again at the next tick
             if (wrote == .wrote) self.runMachine(.{ .taken = .{ .frame = frame, .now_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
         },

@@ -40,11 +40,20 @@ pub const Step = enum(u8) {
     outputs,
 };
 
+/// The steps of "To stopping, then off", in their order, once the decks are done (the
+/// controls thread waits for them before it tells the owner). Where the mixer's standby is
+/// to go, by the firmware's reading and untested (machine.md, "Open"): a step before
+/// `lights`, done when the mixer's reply says standby is prepared, or at its limit.
+pub const StopStep = enum(u8) {
+    /// the outputs call with "muted": the wound-down frame, which darkens lights
+    lights,
+};
+
 /// A frame the owner asks the thread to write.
 pub const Frame = enum(u8) {
-    /// the mixer's settled frame with byte 33 at `0x10`, as a stock cold start begins
-    mixer_start,
-    /// the mixer's settled frame: its settings
+    /// the mixer's frame: its settings, the startup flag set (byte 0 bit 5), no standby
+    /// asked. The flag only lets the mixer start its tasks, no sooner than 7 s of its own
+    /// clock, and touches neither the DSP nor the converters (the mixer's firmware, as read)
     mixer_settled,
     panel,
 };
@@ -56,21 +65,17 @@ pub const Selection = struct {
     hold_starting: bool = false,
     /// The outputs held muted.
     outputs_muted: bool = false,
-    mixer: Mixer = .stock,
+    mixer: Mixer = .settled,
 
     pub const Mixer = enum(u8) {
-        /// the start's frame, then the settled one
-        stock,
-        /// the start's frame and nothing after
-        start,
-        /// the settled frame from the first, as before the owner
+        /// its frame written
         settled,
         /// nothing written
         none,
     };
 
     /// The file's text: one word a line, `starting`, `running`, `outputs=muted`,
-    /// `outputs=open`, `mixer=stock`, `mixer=start`, `mixer=settled`, `mixer=none`. A line
+    /// `outputs=open`, `mixer=settled`, `mixer=none`. A line
     /// it does not know is passed over; a later line wins over an earlier.
     pub fn parse(text: []const u8) Selection {
         var out: Selection = .{};
@@ -128,7 +133,6 @@ pub const Line = struct {
         starting,
         power_answered,
         power_unanswered,
-        mixer_start,
         mixer_settled,
         mixer_held,
         mixer_unanswered,
@@ -144,6 +148,7 @@ pub const Line = struct {
         running,
         stopping,
         off,
+        off_unanswered,
     };
 
     /// The words said, after `machine: `. The runner waits on `running` and `stopping` by
@@ -153,8 +158,7 @@ pub const Line = struct {
             .starting => "starting",
             .power_answered => "power controller: answering; its frame the driver's, nothing written by the program",
             .power_unanswered => "power controller: no reply in the limit; going on",
-            .mixer_start => "mixer: the start's frame taken by the driver",
-            .mixer_settled => "mixer: its settled frame taken by the driver",
+            .mixer_settled => "mixer: its frame taken by the driver",
             .mixer_held => "mixer: held by the selection",
             .mixer_unanswered => "mixer: no reply in the limit; going on",
             .panel => "panel: its frame taken by the driver; the jogs' displays written",
@@ -169,6 +173,7 @@ pub const Line = struct {
             .running => "running",
             .stopping => "stopping",
             .off => "off: the wound-down frame taken: the lights; the mute is not closed by it",
+            .off_unanswered => "off: the wound-down frame not taken in the limit; going on",
         };
     }
 };
@@ -206,9 +211,7 @@ pub const Machine = struct {
     /// When the program's start began, and when the step under way began.
     began_ms: ?u64 = null,
     step_ms: u64 = 0,
-    /// The mixer's frames: when the start's frame was taken, and the replies counted then;
-    /// whether the settled frame is taken.
-    mixer_start_ms: ?u64 = null,
+    /// The mixer's frame: the replies counted when it was asked, and whether it is taken.
     mixer_replies_at: u32 = 0,
     mixer_settled: bool = false,
     panel_taken: bool = false,
@@ -222,6 +225,8 @@ pub const Machine = struct {
     open: bool = false,
     /// Asked open or muted and not yet confirmed.
     asked: ?bool = null,
+    /// The step of the stop under way.
+    stop_step: StopStep = .lights,
 
     /// Whether the outputs are open, as last confirmed.
     pub fn outputsOpen(self: *const Machine) bool {
@@ -234,9 +239,6 @@ pub const Machine = struct {
             .selected => |s| self.selection = s,
             .seen => |seen| self.advance(seen, &effects),
             .taken => |t| switch (t.frame) {
-                .mixer_start => if (self.mixer_start_ms == null) {
-                    self.mixer_start_ms = t.now_ms;
-                },
                 .mixer_settled => self.mixer_settled = true,
                 .panel => self.panel_taken = true,
             },
@@ -264,15 +266,10 @@ pub const Machine = struct {
             .stopping => |now_ms| {
                 if (self.state == .stopping or self.state == .off) return effects;
                 self.state = .stopping;
+                self.stop_step = .lights;
                 self.step_ms = now_ms;
                 effects.add(.{ .say = .{ .what = .stopping, .ms = 0 } });
-                if (self.open or self.asked == true) {
-                    self.asked = false;
-                    effects.add(.{ .outputs = false });
-                } else {
-                    self.state = .off;
-                    effects.add(.{ .say = .{ .what = .off, .ms = 0 } });
-                }
+                self.stopStep(now_ms, &effects);
             },
         }
         return effects;
@@ -290,7 +287,31 @@ pub const Machine = struct {
         return now_ms -| self.step_ms;
     }
 
+    /// The stop's step under way: begun, or looked at again on a tick. A step whose part
+    /// does not answer is said and passed at its limit, so the stop always ends.
+    fn stopStep(self: *Machine, now_ms: u64, effects: *Effects) void {
+        switch (self.stop_step) {
+            .lights => {
+                if (!self.open and self.asked != true) {
+                    self.state = .off;
+                    effects.add(.{ .say = .{ .what = .off, .ms = now_ms -| self.step_ms } });
+                    return;
+                }
+                if (self.asked != false) {
+                    self.asked = false;
+                    effects.add(.{ .outputs = false });
+                    return;
+                }
+                if (now_ms -| self.step_ms >= config.machine.step_limit_ms) {
+                    self.state = .off;
+                    effects.add(.{ .say = .{ .what = .off_unanswered, .ms = now_ms -| self.step_ms } });
+                }
+            },
+        }
+    }
+
     fn advance(self: *Machine, seen: Seen, effects: *Effects) void {
+        if (self.state == .stopping) return self.stopStep(seen.now_ms, effects);
         if (self.state != .starting) return;
         const now = seen.now_ms;
         if (self.began_ms == null) {
@@ -313,27 +334,7 @@ pub const Machine = struct {
                 .settled => {
                     if (!self.mixer_settled) {
                         effects.add(.{ .write = .mixer_settled });
-                    } else {
-                        self.mixer_done_ms = now;
-                        self.done(effects, .mixer_settled, now, .panel);
-                    }
-                },
-                .stock, .start => {
-                    const started = self.mixer_start_ms orelse {
-                        effects.add(.{ .write = .mixer_start });
                         self.mixer_replies_at = seen.mixer_replies;
-                        return;
-                    };
-                    if (self.selection.mixer == .start) {
-                        self.mixer_done_ms = now;
-                        self.done(effects, .mixer_held, now, .panel);
-                        return;
-                    }
-                    // the start's frame stands for the stock start's 49 frames; today a
-                    // frame gone out is not counted, so its time stands for them
-                    if (now -| started < config.machine.mixer_start_ms) return;
-                    if (!self.mixer_settled) {
-                        effects.add(.{ .write = .mixer_settled });
                         return;
                     }
                     const answered = seen.mixer_replies != self.mixer_replies_at;
@@ -446,14 +447,10 @@ test "to running: the steps in their order, the outputs asked only the settle af
     const first = m.next(.{ .seen = seenAt(1_000) });
     try testing.expect(said(first, .starting) and said(first, .power_answered));
     try testing.expectEqual(Step.mixer, m.step);
-    // the mixer's start frame asked, then taken
-    const asked = m.next(.{ .seen = seenAt(1_010) });
-    try testing.expect(has(asked, .{ .write = .mixer_start }));
-    _ = m.next(.{ .taken = .{ .frame = .mixer_start, .now_ms = 1_010 } });
-    // not the settled frame before the start's time
-    try testing.expect(!has(m.next(.{ .seen = seenAt(1_010 + config.machine.mixer_start_ms - 10) }), .{ .write = .mixer_settled }));
-    try testing.expect(has(m.next(.{ .seen = seenAt(1_010 + config.machine.mixer_start_ms) }), .{ .write = .mixer_settled }));
-    _ = m.next(.{ .taken = .{ .frame = .mixer_settled, .now_ms = 1_200 } });
+    // the mixer's frame asked, then taken; not done until the mixer answers after it
+    try testing.expect(has(m.next(.{ .seen = seenAt(1_010) }), .{ .write = .mixer_settled }));
+    _ = m.next(.{ .taken = .{ .frame = .mixer_settled, .now_ms = 1_010 } });
+    try testing.expect(!said(m.next(.{ .seen = seenAt(1_200) }), .mixer_settled));
     // the mixer answers after its frame: done, then the panel
     var s = seenAt(1_210);
     s.mixer_replies = 1;
@@ -566,7 +563,7 @@ test "the selection: held at starting, the outputs held muted, the mixer's frame
         const e = m.next(.{ .seen = s });
         for (e.slice()) |x| switch (x) {
             .write => |f| {
-                if (f == .mixer_start or f == .mixer_settled) mixer_written = true;
+                if (f == .mixer_settled) mixer_written = true;
                 _ = m.next(.{ .taken = .{ .frame = f, .now_ms = t } });
             },
             .outputs => |o| if (o) {
@@ -582,12 +579,20 @@ test "the selection: held at starting, the outputs held muted, the mixer's frame
     try testing.expectEqual(State.starting, m.state);
 }
 
-test "a stop: the outputs muted if open or asked, then off said when the call returns; with them never asked, off at once" {
+test "a stop: the wound-down frame asked if the outputs were open or asked, then off said when the call returns; with them never asked, off at once" {
     var m: Machine = .{ .state = .running, .open = true };
     const e = m.next(.{ .stopping = 10_000 });
     try testing.expect(said(e, .stopping) and has(e, .{ .outputs = false }));
     try testing.expect(said(m.next(.{ .outputs_done = .{ .open = false, .now_ms = 10_002 } }), .off));
     try testing.expectEqual(State.off, m.state);
+
+    // a call the driver refused: asked once, the tick does not ask again (the thread owes
+    // it), and the stop ends at its limit
+    var refused: Machine = .{ .state = .running, .open = true };
+    _ = refused.next(.{ .stopping = 20_000 });
+    try testing.expectEqual(@as(usize, 0), refused.next(.{ .seen = .{ .now_ms = 20_010 } }).slice().len);
+    try testing.expect(said(refused.next(.{ .seen = .{ .now_ms = 20_000 + config.machine.step_limit_ms } }), .off_unanswered));
+    try testing.expectEqual(State.off, refused.state);
 
     var early: Machine = .{};
     const at_once = early.next(.{ .stopping = 500 });

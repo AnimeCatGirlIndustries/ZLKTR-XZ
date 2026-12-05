@@ -107,7 +107,7 @@ before:
 | | Step | Done when |
 |---|---|---|
 | 1 | The power controller's frame, muted, lights off | the link has answered a frame |
-| 2 | The mixer's start frame: the settled frame with byte 33 at `0x10` for its first 49 frames, then `00`, as a stock cold start sends it ([links.md](links.md), "What a stock cold start sends"). Today the program sends the settled frame from the first | the mixer has answered a frame |
+| 2 | The mixer's frame: its settings, the startup flag set, no standby asked. By the mixer's firmware byte 33 is part of player 2's slider tempo, not a start flag, and the startup flag only starts its tasks, no sooner than 7 s of its own clock, touching neither the DSP nor the converters | the mixer has answered a frame |
 | 3 | The panel's frame and the jogs' displays at rest | each has answered |
 | 4 | The streams, silence | each deck's stream has ended a period: its clock seen running |
 | 5 | The screen: the first frame, then the backlight | the frame's flip is done |
@@ -171,14 +171,14 @@ says:
 |---|---|---|
 | — | the first tick | `starting` |
 | 1 | the power controller's link has given a reply since it was opened; its frame is the driver's, the program writes it nothing | `power controller: answering; its frame the driver's, nothing written by the program (N ms)` |
-| 2 | the mixer's start frame (byte 33 at `0x10`) written until the driver takes it; after `config.machine.mixer_start_ms` (120 ms, standing for the stock start's 49 frames, which are not counted) the settled frame, until taken; done at the mixer's next reply | `mixer: the start's frame taken by the driver (N ms)`, `mixer: its settled frame taken by the driver (N ms)` |
+| 2 | the mixer's frame (its settings, the startup flag set, no standby asked) until the driver takes it; done at the mixer's next reply | `mixer: its frame taken by the driver (N ms)` |
 | 3 | the panel's frame until taken; done at its next reply; from then the jogs' displays are written | `panel: its frame taken by the driver; the jogs' displays written (N ms)` |
 | 4 | every deck's report says `running` and its last step 0 | `streams: every deck running silent (N ms)` |
 | 5 | the draw thread has shown a frame (`Draw.Said.frames`); passed where nothing draws | `screen: its first frame shown (N ms)` |
 | 6 | `config.machine.settle_ms` (5 s) from the later of steps 2 and 4; a deck no longer ready goes back to step 4 | `settle: passed (N ms)` |
 | 7 | the outputs call with "open" | the controls' `the running frame taken: the mute's release asked (N ms)` |
 | — | the call returned | `running (N ms)`, from the first tick |
-| stop | at the controls' stop, once the decks are done or after their wait: the outputs call with "muted", where they were asked open | `stopping`, then `off: the wound-down frame taken: the lights; the mute is not closed by it (N ms)` |
+| stop | at the controls' stop, once the decks are done or after their wait, a sequence of steps each looked at on the tick with its limit; the controls thread lets the links go once it is `off`. Today one step: the outputs call with "muted", where they were asked open (the wound-down frame: lights) | `stopping`, then `off: the wound-down frame taken: the lights; the mute is not closed by it (N ms)`, or `off: the wound-down frame not taken in the limit; going on (N ms)` |
 
 Steps 1, 2, 3 and 5 are passed at `config.machine.step_limit_ms` (1 s) when their part says
 nothing, the line then a warning (`... no reply in the limit; going on`); step 4 is waited
@@ -187,8 +187,8 @@ state reached: the mixer's settled frame and the panel's, once each was taken.
 
 In the utility plan (`dev` on the kernel's line) `/run/deck.machine` is read every
 `config.machine.selection_read_ms` (500): `starting` holds the machine short of asking the
-outputs open; `outputs=muted` the same, said as the outputs held; `mixer=start`, `mixer=settled`
-or `mixer=none` the mixer's frames held; `running`, `outputs=open` and `mixer=stock` undo them.
+outputs open; `outputs=muted` the same, said as the outputs held; `mixer=none` the mixer's frame
+not written; `running`, `outputs=open` and `mixer=settled` undo them.
 The release plan reads no such file.
 
 What the outputs call does, by the power controller's firmware as the kernel's project
@@ -232,7 +232,8 @@ At the unit: the same four, by ear, the kernel's session's list.
 | For the owner: what the screen shows while starting | the settle is seconds: the decks drawn at once and silent, or a word that says the outputs are not yet open |
 | For the owner: a restart of the program is a start | it takes the whole of "To running", the settle with it, however long the kernel has been up |
 | For the owner: the lights in each state | the table's row is a guess until the lights are charted ([links.md](links.md)) |
-| Whether the outputs can be closed again once they have been opened | not established: whether the power controller mutes again on the host's word, short of a power-down. If it does not, standby and the stop cannot mute by it, the table's `muted` in those columns is made by another part (the mixer's frame, the streams), and the pop at a restart of the machine has that cause. Being settled by the kernel's session; the stop and standby wait on it |
+| No mute on a warm path | by the power controller's firmware (the kernel's project) its mute, once released, closes only at its power-down, and nothing the SoC sends closes it; by the mixer's firmware (`../xz-vault/vendor/pioneer-dj/xdj-xz/extracted/v1.26-review-20261124/mixer-protocol-20261205/findings.md`) no field mutes its converters, the master attenuator goes to −12 dB at most, and its standby request (byte 0 bit 7) holds the DSP in reset about 82 ms later, which nothing found releases. So a restart of the program, a reboot, a kexec or a program that died have no mute to close: their quiet is the SoC's audio lines' and the streams' order. Read in the firmware; untested at the unit |
+| The mixer's standby at a power-off | the stop's step for it (the request, then "standby prepared" in the reply's byte 0 bit 7 within a limit) goes before the power controller's power-down, only on a stop that ends in a power-off: never at a restart, since the DSP would stay in reset. The kernel's driver puts it in its own power-off path too, for a machine with no program; done twice it is harmless. Not built |
 | The settle's least clean length, and which of the streams' clocks and the mixer's frame it follows | stepped down at the unit with a build that reads it from a file |
 | Whether the streams close in standby | the table says silence; closing them saves power and costs the start of the card's clocks at a wake |
 | The off frame of the mixer, the panel and the jogs | not known: what the microcontrollers do with no traffic, and what the stock start sends first ([links.md](links.md), "What a stock cold start sends") |
