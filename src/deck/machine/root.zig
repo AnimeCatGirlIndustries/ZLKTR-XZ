@@ -9,9 +9,9 @@
 //! write the driver took, which each step's line says.
 //!
 //! What the outputs call does, by the power controller's firmware (the kernel's project):
-//! "open" asks the controller to release its mute, which it does 2 s after the later of
-//! that request and its own 10 s from releasing the SoC's reset; "muted" is the wound-down
-//! frame, which darkens lights and closes nothing. Once released the mute closes only at
+//! "open" asks the controller to release its mute, and the driver says when the request has
+//! carried; when the mute opens is the controller's and the driver's, not this owner's.
+//! "muted" is the wound-down frame, which darkens lights and closes nothing. Once released the mute closes only at
 //! the controller's power-down. So on a warm path (a restart of the program or the machine,
 //! a kexec) the mute is open, and silence is the audio path's: the mixer's frame and the
 //! streams, which this owner orders.
@@ -175,7 +175,7 @@ pub const Line = struct {
             .held_starting => "held at starting by the selection: the mute's release not asked",
             .held_muted => "the outputs held: the mute's release not asked, by the selection",
             .release_asked => "outputs: the release asked: every deck running silent, the mixer's frame gone out",
-            .running => "running: the release carried; the controller opens its mute 2 s on, and on a cold start not before about 12.4 s from the supply",
+            .running => "running: the release carried to the power controller",
             .release_waiting => "outputs: the release asked and not yet carried; waiting",
             .stopping => "stopping",
             .off => "off: the wound-down frame taken: the lights; the mute is not closed by it",
@@ -360,8 +360,8 @@ pub const Machine = struct {
             // asked at the first tick on which the conditions hold: every deck still running
             // silent (one no longer ready sends the machine back to waiting for the streams),
             // nothing held by the selection. The call is the thread's, and returns at once;
-            // one the driver refused is asked again by the thread at each tick. Running once a
-            // transfer has carried the release: the controller then opens its mute itself, 2 s on
+            // one the driver refused is asked again by the thread at each tick. Running once the
+            // driver says the release has carried
             .outputs => if (self.asked == null and !self.open) {
                 if (!seen.decks_ready) {
                     self.step = .streams;

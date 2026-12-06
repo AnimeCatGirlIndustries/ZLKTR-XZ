@@ -203,7 +203,7 @@ state says what was asked and whether a transfer carried it (`Link.outputsState`
 | 5 | the draw thread has shown a frame (`Draw.Said.frames`); passed where nothing draws | `screen: its first frame shown (N ms)` |
 | 6 | the outputs asked at the first tick on which steps 1 to 5 are done, every deck still running silent and nothing held by the selection; a deck no longer ready goes back to step 4 | `outputs: the release asked: every deck running silent, the mixer's frame gone out (N ms)`, N from the first tick |
 | 7 | the outputs call with "open", which returns at once | the controls' `the running frame taken: the mute's release asked (N ms)` |
-| — | a transfer has carried the release (`OUTPUTS_STATE` bits 0 and 1); not carried within the limit, said once, still waited for | `running: the release carried to the power controller, which opens its mute 2 s on and not before 10 s from its own start (N ms)`, from the first tick; or `outputs: the release asked and not yet carried; waiting (N ms)` |
+| — | a transfer has carried the release (`OUTPUTS_STATE` bits 0 and 1); not carried within the limit, said once, still waited for | `running: the release carried to the power controller (N ms)`, from the first tick; or `outputs: the release asked and not yet carried; waiting (N ms)` |
 | stop | at the controls' stop, once the decks are done or after their wait, a sequence of steps each looked at on the tick with its limit; the controls thread lets the links go once it is `off`. Today one step: the outputs call with "muted", where they were asked open (the wound-down frame: lights) | `stopping`, then `off: the wound-down frame taken: the lights; the mute is not closed by it (N ms)`, or `off: the wound-down frame not taken in the limit; going on (N ms)` |
 
 Steps 1, 2, 3 and 5 are passed at `config.machine.step_limit_ms` (1 s) when their part says
@@ -219,8 +219,9 @@ not written; `running`, `outputs=open` and `mixer=settled` undo them.
 The release plan reads no such file.
 
 What the outputs call does, by the power controller's firmware as the kernel's project
-reads it: "open" asks the controller to release its mute, which it does 2 s after the later
-of that request and its own 10 s from releasing the SoC's reset; "muted" is the wound-down
+reads it: "open" asks the controller to release its mute, and the driver says when the
+request has carried; when the mute opens is the controller's and the driver's (the kernel's
+link spec), and the program waits on the driver's word, never on a time; "muted" is the wound-down
 frame, which darkens lights and closes nothing. Once released the mute is closed only by the
 controller's power-down. So on a restart of the program, a restart of the machine or a
 kexec the mute is open, and the silence at those starts and stops is the audio path's. Not

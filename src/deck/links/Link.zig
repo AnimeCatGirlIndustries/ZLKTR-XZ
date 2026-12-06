@@ -170,9 +170,8 @@ pub fn goneOut(self: *const Link) bool {
 }
 
 /// What the driver holds of the outputs call: what was asked, and whether a transfer has
-/// carried it to the power controller (`MCULINK_IOC_OUTPUTS_STATE`, bits 0 and 1). What the
-/// controller then does is its own: the mute released 2 s after an asked release is carried,
-/// and not before its own 10 s from its start; a release taken back closes nothing.
+/// carried it to the power controller (`MCULINK_IOC_OUTPUTS_STATE`, bits 0 and 1). When the
+/// mute then opens is the controller's and the driver's; a release taken back closes nothing.
 pub const OutputsState = struct {
     /// The release asked ("up"); false: not asked, or taken back ("down"). An opener that set
     /// nothing finds what the last writer's close left: not asked.
