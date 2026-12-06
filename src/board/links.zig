@@ -41,13 +41,17 @@ pub const Link = struct {
     /// Bytes in a frame written to it.
     write: u16,
     pacing: Pacing,
+    /// Where in a written frame the driver puts its own two-byte counter, big endian, on
+    /// every transfer; null where it puts none. The driver also stamps every written frame's
+    /// tail (the check and its two zeros) on the links that have a counter.
+    counter: ?u16 = null,
 };
 
 pub const table = [count]Link{
     .{ .id = .power, .label = "power", .node = "/dev/mcu-power", .read = 36, .write = 116, .pacing = .polled },
-    .{ .id = .mixer, .label = "mixer", .node = "/dev/mcu-mixer", .read = 56, .write = 96, .pacing = .gated },
-    .{ .id = .jog_l, .label = "jog-l", .node = "/dev/mcu-jog-l", .read = 24, .write = 148, .pacing = .gated },
-    .{ .id = .jog_r, .label = "jog-r", .node = "/dev/mcu-jog-r", .read = 24, .write = 148, .pacing = .gated },
+    .{ .id = .mixer, .label = "mixer", .node = "/dev/mcu-mixer", .read = 56, .write = 96, .pacing = .gated, .counter = 8 },
+    .{ .id = .jog_l, .label = "jog-l", .node = "/dev/mcu-jog-l", .read = 24, .write = 148, .pacing = .gated, .counter = 78 },
+    .{ .id = .jog_r, .label = "jog-r", .node = "/dev/mcu-jog-r", .read = 24, .write = 148, .pacing = .gated, .counter = 78 },
 };
 
 comptime {

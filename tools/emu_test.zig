@@ -801,7 +801,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     for (to_be_sent.items) |frame| {
         const f = &far[@backingInt(frame.link)];
         const received = try f.receivedSoFar(arena);
-        if (wasSent(received, frame.bytes)) continue;
+        if (wasSent(links.of(frame.link), received, frame.bytes)) continue;
         passed = false;
         if (received.len == 0) {
             try say.print("test-deck: {s} was to be sent {x} and was sent nothing at all\n", .{ f.link.label, frame.bytes });
@@ -1800,13 +1800,25 @@ fn nextMark(console: []const u8, from: *usize) ?[]const u8 {
 }
 
 /// Whether `frame` is one of the whole frames in what a far end received: the SoC's
-/// transfers are each a frame's length, from the first byte received.
-fn wasSent(received: []const u8, frame: []const u8) bool {
+/// transfers are each a frame's length, from the first byte received. On a link where the
+/// driver stamps its counter and the tail on every transfer, those bytes are the driver's and
+/// are not compared: the rest is what the program wrote.
+fn wasSent(link: links.Link, received: []const u8, frame: []const u8) bool {
     var at: usize = 0;
     while (at + frame.len <= received.len) : (at += frame.len) {
-        if (std.mem.eql(u8, received[at..][0..frame.len], frame)) return true;
+        if (sameContent(link, received[at..][0..frame.len], frame)) return true;
     }
     return false;
+}
+
+fn sameContent(link: links.Link, got: []const u8, frame: []const u8) bool {
+    const counter = link.counter orelse return std.mem.eql(u8, got, frame);
+    const tail = frame.len -| links.tail_len;
+    for (got, frame, 0..) |a, b, i| {
+        if (i >= tail or (i >= counter and i < counter + 2)) continue;
+        if (a != b) return false;
+    }
+    return true;
 }
 
 /// The last whole frame of `len` bytes in what a far end received, or what there is when
@@ -2871,15 +2883,40 @@ test "the far ends' marks are found a whole line at a time, each once, among the
     try testing.expect(nextMark(more, &at) == null);
 }
 
+test "on a link with the driver's counter, a frame was sent whatever the counter and the tail the driver stamped" {
+    const mixer = links.of(.mixer);
+    var written: [96]u8 = @splat(0x11);
+    written[8] = 0;
+    written[9] = 0;
+    @memset(written[92..], 0);
+    var sent = written;
+    sent[8] = 0x01;
+    sent[9] = 0x2c;
+    sent[92] = 0xab;
+    sent[93] = 0xcd;
+    try testing.expect(wasSent(mixer, &sent, &written));
+    // a byte of the program's own differs: not sent
+    sent[7] = 0x12;
+    try testing.expect(!wasSent(mixer, &sent, &written));
+    // on the power controller, which has no counter, every byte is compared
+    var whole: [116]u8 = @splat(0);
+    var other = whole;
+    other[8] = 1;
+    try testing.expect(!wasSent(links.of(.power), &other, &whole));
+    whole[8] = 1;
+    try testing.expect(wasSent(links.of(.power), &other, &whole));
+}
+
 test "a frame was sent when it is one of the whole frames received; the last is what is shown when it was not" {
+    const power = links.of(.power);
     const received = [_]u8{ 0, 0, 0, 0, 1, 2, 3, 4, 9, 9 };
-    try testing.expect(wasSent(&received, &.{ 1, 2, 3, 4 }));
-    try testing.expect(wasSent(&received, &.{ 0, 0, 0, 0 }));
+    try testing.expect(wasSent(power, &received, &.{ 1, 2, 3, 4 }));
+    try testing.expect(wasSent(power, &received, &.{ 0, 0, 0, 0 }));
     // across two frames is not a frame
-    try testing.expect(!wasSent(&received, &.{ 0, 0, 1, 2 }));
+    try testing.expect(!wasSent(power, &received, &.{ 0, 0, 1, 2 }));
     // nor is what is still arriving
-    try testing.expect(!wasSent(&received, &.{ 3, 4, 9, 9 }));
-    try testing.expect(!wasSent(&.{}, &.{ 1, 2, 3, 4 }));
+    try testing.expect(!wasSent(power, &received, &.{ 3, 4, 9, 9 }));
+    try testing.expect(!wasSent(power, &.{}, &.{ 1, 2, 3, 4 }));
     try testing.expectEqualSlices(u8, &.{ 1, 2, 3, 4 }, lastSent(&received, 4));
     try testing.expectEqualSlices(u8, &.{ 0, 0 }, lastSent(&.{ 0, 0 }, 4));
 }
