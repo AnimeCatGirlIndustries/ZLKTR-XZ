@@ -11,6 +11,25 @@ the deck program it starts. Zig 0.17.1, Linux only.
 | How to run something on the unit or the emulator | [docs/unit.md](docs/unit.md) |
 | Evidence never checked in (captures, firmware, the unit's identity) | `../xz-vault/README.md` |
 
+## How this project moves
+
+This is a beta system under active development, not a safety-critical one. Build what the
+owner asks, ship it, and fix forward.
+
+- **The owner's architectural decisions stand.** No session reverts one, works around it or
+  waters it down, whatever a test, a measurement or a sound at the unit seems to say. A
+  problem found is fixed inside the decision. If the evidence really says the decision
+  cannot work, tell the owner what and why, and keep building on the decision until he
+  changes it.
+- **Behaviour follows state, not timers.** A fixed wait put in to make a symptom go away is a
+  revert in disguise. Find the state that says the thing is ready and act on it. Example:
+  the analogue outputs are released as soon as the audio is running and silent, with no fixed
+  wait (the owner, 2026-11-25).
+- **Don't hedge.** No stand-ins, safety gates or "unproven" holds that the owner did not ask
+  for. A first value is a value: use it, and change it when the unit says so.
+- **Each decision is written once,** where it applies: in the spec, as the owner's, with his
+  words. A spec that stops matching his decision is the defect; the decision is not.
+
 ## The tree
 
 | Path | Is |
