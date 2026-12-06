@@ -36,8 +36,8 @@ pub fn hasWord(text: []const u8, word: []const u8) bool {
 }
 
 /// The kinds of file system that hold nothing on a device: the root in RAM and the
-/// kernel's own.
-pub const ram_kinds = [_][]const u8{ "rootfs", "ramfs", "tmpfs", "devtmpfs", "proc", "sysfs", "devpts", "cgroup2", "debugfs", "tracefs", "configfs" };
+/// kernel's own (`pstore`'s records are in RAM the kernel reserves, ramoops).
+pub const ram_kinds = [_][]const u8{ "rootfs", "ramfs", "tmpfs", "devtmpfs", "proc", "sysfs", "devpts", "cgroup2", "pstore", "debugfs", "tracefs", "configfs" };
 
 /// Whether everything in the kernel's list of mounts (the text of /proc/mounts, whose third
 /// field is the kind) is of a kind that holds nothing on a device. A line with fewer than
@@ -79,6 +79,7 @@ const ram_mounts =
     \\tmpfs /run tmpfs rw,nosuid,nodev,relatime,mode=755 0 0
     \\tmpfs /tmp tmpfs rw,relatime,size=32768k 0 0
     \\cgroup2 /sys/fs/cgroup cgroup2 rw,relatime 0 0
+    \\pstore /sys/fs/pstore pstore rw,relatime 0 0
     \\devpts /dev/pts devpts rw,relatime,mode=600,ptmxmode=000 0 0
     \\debugfs /sys/kernel/debug debugfs rw,relatime 0 0
     \\

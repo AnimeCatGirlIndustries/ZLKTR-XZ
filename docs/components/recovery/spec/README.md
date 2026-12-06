@@ -135,7 +135,7 @@ these hold:
 - for `secondary`: the driver's list of words
   (`/sys/class/reboot-mode/syscon-reboot-mode/reboot_modes`) has the whole word `secondary`
 - every file system in `/proc/mounts` is of a kind that holds nothing on a device:
-  `rootfs`, `ramfs`, `tmpfs`, `devtmpfs`, `proc`, `sysfs`, `devpts`, `cgroup2`, `debugfs`,
+  `rootfs`, `ramfs`, `tmpfs`, `devtmpfs`, `proc`, `sysfs`, `devpts`, `cgroup2`, `pstore` (its records in RAM the kernel reserves), `debugfs`,
   `tracefs`, `configfs`
 
 Each of the three files must be shorter than 8 KiB, or it is not judged.

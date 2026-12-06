@@ -202,7 +202,7 @@ const root_asks = [_]Asked{
     .{ .command = "cat /sys/kernel/kexec_loaded", .says = "0" },
     .{ .command = "test -s /proc/device-tree/model && echo there", .says = "there" },
     // what is mounted where, in the plan's order; and /tmp has room for an image
-    .{ .command = "awk '$2 == \"/run\" || $2 == \"/tmp\" || $2 == \"/sys/fs/cgroup\" || $2 == \"/dev/pts\" { printf \"%s=%s \", $2, $3 }' /proc/mounts", .says = "/run=tmpfs /tmp=tmpfs /sys/fs/cgroup=cgroup2 /dev/pts=devpts" },
+    .{ .command = "awk '$2 == \"/run\" || $2 == \"/tmp\" || $2 == \"/sys/fs/cgroup\" || $2 == \"/sys/fs/pstore\" || $2 == \"/dev/pts\" { printf \"%s=%s \", $2, $3 }' /proc/mounts", .says = "/run=tmpfs /tmp=tmpfs /sys/fs/cgroup=cgroup2 /sys/fs/pstore=pstore /dev/pts=devpts" },
     .{ .command = "df -k /tmp | awk 'NR == 2 { print ($4 >= 16384) ? \"room\" : \"short\" }'", .says = "room" },
     // the program started again by the supervisor, twice: told to stop, which is a stop that
     // was asked for; then killed, which is a failure. Each time another process named deck
@@ -320,7 +320,7 @@ fn recoveryAsks(b: *std.Build) []const Asked {
         .{ .command = "ls -l /proc/1/fd | awk '/ \\/dev\\/watchdog$/ { n++ } END { print n + 0 }'", .says = "1" },
         // everything mounted, in the plan's order: the root in RAM and the kernel's own, and
         // nothing of the flash. It is also what `recovery-reboot` restarts from
-        .{ .command = "awk '{ printf \"%s=%s \", $2, $3 }' /proc/mounts", .says = "/=rootfs /proc=proc /sys=sysfs /dev=devtmpfs /run=tmpfs /tmp=tmpfs /sys/fs/cgroup=cgroup2 /dev/pts=devpts /sys/kernel/debug=debugfs" },
+        .{ .command = "awk '{ printf \"%s=%s \", $2, $3 }' /proc/mounts", .says = "/=rootfs /proc=proc /sys=sysfs /dev=devtmpfs /run=tmpfs /tmp=tmpfs /sys/fs/cgroup=cgroup2 /sys/fs/pstore=pstore /dev/pts=devpts /sys/kernel/debug=debugfs" },
         // /tmp has room for what the controller stages there
         .{ .command = "df -k /tmp | awk 'NR == 2 { print ($4 >= 16384) ? \"room\" : \"short\" }'", .says = "room" },
         // the kernel has UBI, for a writer to attach the flash with, and has attached nothing
