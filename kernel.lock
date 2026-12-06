@@ -4,5 +4,5 @@
 # which checks the variant against the build's manifest and says where it is. A build is
 # named by this key, never as "the latest". `commit` is what the build was made from: the
 # run checks it against the build's own manifest and fails when they differ.
-key = "ce0a06dd55e402a40ceadbad349e9ae0640a3529577abac5cd604a0eede62931"
-commit = "570624170ae0790df01b6bfa8926871ed0e2629f"
+key = "146fb08699e168b979230e5166e1f471f8a61cbb6f9e204e30e0d4c2f5acb556"
+commit = "51d63bf24d668a6542ee418a757070ff7f0c6fe1"
