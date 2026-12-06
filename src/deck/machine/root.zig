@@ -9,8 +9,9 @@
 //! write the driver took, which each step's line says.
 //!
 //! What the outputs call does, by the power controller's firmware (the kernel's project):
-//! "open" asks the controller to release its mute, and the driver says when the request has
-//! carried; when the mute opens is the controller's and the driver's, not this owner's.
+//! "open" asks the controller to release its mute, and the driver says when the mute is open
+//! (`OUTPUTS_STATE` bit 2); when it opens is the controller's and the driver's, not this
+//! owner's, which waits on that word and on no time.
 //! "muted" is the wound-down frame, which darkens lights and closes nothing. Once released the mute closes only at
 //! the controller's power-down. So on a warm path (a restart of the program or the machine,
 //! a kexec) the mute is open, and silence is the audio path's: the mixer's frame and the
@@ -104,9 +105,9 @@ pub const Seen = struct {
     /// writable again: the driver's `EPOLLOUT`).
     mixer_gone: bool = false,
     panel_gone: bool = false,
-    /// The release of the mute asked and carried to the power controller (`OUTPUTS_STATE`
-    /// bits 0 and 1).
-    release_carried: bool = false,
+    /// The power controller's mute open, by the driver's word (`OUTPUTS_STATE` bit 2): by
+    /// the controller's own rule once the release is carried, or already open at a warm start.
+    mute_open: bool = false,
     /// Every deck's stream running and its last block silent.
     decks_ready: bool = false,
     /// The draw thread has shown a frame; true where no screen is watched.
@@ -150,7 +151,6 @@ pub const Line = struct {
         held_muted,
         release_asked,
         running,
-        release_waiting,
         stopping,
         off,
         off_unanswered,
@@ -175,8 +175,7 @@ pub const Line = struct {
             .held_starting => "held at starting by the selection: the mute's release not asked",
             .held_muted => "the outputs held: the mute's release not asked, by the selection",
             .release_asked => "outputs: the release asked: every deck running silent, the mixer's frame gone out",
-            .running => "running: the release carried to the power controller",
-            .release_waiting => "outputs: the release asked and not yet carried; waiting",
+            .running => "running: the mute open, by the driver's word",
             .stopping => "stopping",
             .off => "off: the wound-down frame taken: the lights; the mute is not closed by it",
             .off_unanswered => "off: the wound-down frame not taken in the limit; going on",
@@ -245,8 +244,8 @@ pub const Machine = struct {
                 self.open = d.open;
                 self.asked = null;
                 switch (self.state) {
-                    // the call returns at once; `running` is said once a transfer has carried
-                    // the release (the tick's `release_carried`)
+                    // the call returns at once; `running` is said once the driver says the
+                    // mute is open (the tick's `mute_open`)
                     .starting => {},
                     .stopping => if (!d.open) {
                         self.state = .off;
@@ -361,7 +360,7 @@ pub const Machine = struct {
             // silent (one no longer ready sends the machine back to waiting for the streams),
             // nothing held by the selection. The call is the thread's, and returns at once;
             // one the driver refused is asked again by the thread at each tick. Running once the
-            // driver says the release has carried
+            // driver says the mute is open, waited for with no limit: when is the driver's
             .outputs => if (self.asked == null and !self.open) {
                 if (!seen.decks_ready) {
                     self.step = .streams;
@@ -388,12 +387,9 @@ pub const Machine = struct {
                 self.waiting_said = false;
                 self.asked = true;
                 effects.add(.{ .outputs = true });
-            } else if (self.open and seen.release_carried) {
+            } else if (self.open and seen.mute_open) {
                 self.state = .running;
                 effects.add(.{ .say = .{ .what = .running, .ms = now -| (self.began_ms orelse now) } });
-            } else if (!self.waiting_said and self.waited(now) >= limit) {
-                self.waiting_said = true;
-                effects.add(.{ .say = .{ .what = .release_waiting, .ms = self.waited(now) } });
             },
         }
     }
@@ -402,7 +398,7 @@ pub const Machine = struct {
 const testing = std.testing;
 
 fn seenAt(ms: u64) Seen {
-    return .{ .now_ms = ms, .power_carried = true, .mixer_gone = true, .panel_gone = true, .release_carried = true, .decks_ready = false, .screen_shown = false };
+    return .{ .now_ms = ms, .power_carried = true, .mixer_gone = true, .panel_gone = true, .mute_open = true, .decks_ready = false, .screen_shown = false };
 }
 
 fn has(effects: Effects, effect: Effect) bool {
@@ -435,7 +431,7 @@ fn run(m: *Machine, base: Seen, from: u64, to: u64) Effects {
     return last;
 }
 
-test "to running: the steps in their order, the outputs asked at the first tick every condition holds, and running said when a transfer has carried the release" {
+test "to running: the steps in their order, the outputs asked at the first tick every condition holds, and running said when the driver says the mute is open" {
     var m: Machine = .{};
     // the first tick: starting said, the power controller answered
     const first = m.next(.{ .seen = seenAt(1_000) });
@@ -469,36 +465,65 @@ test "to running: the steps in their order, the outputs asked at the first tick 
     const open = m.next(.{ .seen = s });
     try testing.expect(has(open, .{ .outputs = true }));
     try testing.expectEqual(State.starting, m.state);
-    // the call returns at once: not yet running, the release not carried
+    // the call returns at once: not yet running, the mute not open
     try testing.expect(!said(m.next(.{ .outputs_done = .{ .open = true, .now_ms = s.now_ms + 5 } }), .running));
     try testing.expectEqual(State.starting, m.state);
     s.now_ms += 10;
-    s.release_carried = false;
+    s.mute_open = false;
     try testing.expect(!said(m.next(.{ .seen = s }), .running));
-    // a transfer has carried it: running
+    // the driver says the mute is open: running
     s.now_ms += 10;
-    s.release_carried = true;
+    s.mute_open = true;
     try testing.expect(said(m.next(.{ .seen = s }), .running));
     try testing.expectEqual(State.running, m.state);
     try testing.expect(m.outputsOpen());
 }
 
-test "the release never carried: said once at the limit, and the machine waits for it" {
+test "the mute not yet open: the machine waits for the driver's word, with nothing said and no limit, then runs" {
     var m: Machine = .{};
     var t: u64 = 0;
-    var waits: u32 = 0;
-    while (t < 20_000) : (t += 10) {
-        const e = m.next(.{ .seen = .{ .now_ms = t, .power_carried = true, .mixer_gone = true, .panel_gone = true, .release_carried = false, .decks_ready = true, .screen_shown = true } });
+    var asked: u32 = 0;
+    var seen: Seen = .{ .now_ms = 0, .power_carried = true, .mixer_gone = true, .panel_gone = true, .mute_open = false, .decks_ready = true, .screen_shown = true };
+    while (t < 60_000) : (t += 10) {
+        seen.now_ms = t;
+        const e = m.next(.{ .seen = seen });
         for (e.slice()) |x| switch (x) {
             .write => |f| _ = m.next(.{ .taken = .{ .frame = f, .now_ms = t } }),
-            .outputs => |o| _ = m.next(.{ .outputs_done = .{ .open = o, .now_ms = t } }),
-            .say => |l| if (l.what == .release_waiting) {
-                waits += 1;
+            .outputs => |o| {
+                asked += 1;
+                _ = m.next(.{ .outputs_done = .{ .open = o, .now_ms = t } });
+            },
+            .say => |l| try testing.expect(l.what != .running),
+        };
+    }
+    try testing.expectEqual(@as(u32, 1), asked);
+    try testing.expectEqual(State.starting, m.state);
+    seen.now_ms = t;
+    seen.mute_open = true;
+    try testing.expect(said(m.next(.{ .seen = seen }), .running));
+}
+
+test "a warm start with the mute already open: the release still asked once the streams run silent, and running at the tick after" {
+    var m: Machine = .{};
+    var t: u64 = 0;
+    var ran_at: ?u64 = null;
+    var asked_at: ?u64 = null;
+    while (t < 5_000 and ran_at == null) : (t += 10) {
+        const e = m.next(.{ .seen = .{ .now_ms = t, .power_carried = true, .mixer_gone = true, .panel_gone = true, .mute_open = true, .decks_ready = t >= 2_000, .screen_shown = true } });
+        for (e.slice()) |x| switch (x) {
+            .write => |f| _ = m.next(.{ .taken = .{ .frame = f, .now_ms = t } }),
+            .outputs => |o| {
+                asked_at = t;
+                _ = m.next(.{ .outputs_done = .{ .open = o, .now_ms = t } });
+            },
+            .say => |l| if (l.what == .running) {
+                ran_at = t;
             },
         };
     }
-    try testing.expectEqual(@as(u32, 1), waits);
-    try testing.expectEqual(State.starting, m.state);
+    // an open mute moves nothing ahead of the streams: the release follows them, as cold
+    try testing.expect(asked_at.? >= 2_000);
+    try testing.expectEqual(asked_at.? + 10, ran_at.?);
 }
 
 test "a restart of the program with the kernel long up takes the whole start: the outputs asked only once its own streams run silent, never on the kernel's clock" {
@@ -542,7 +567,7 @@ fn runMoving(m: *Machine, ready: bool, from: u64, to: u64) ?u64 {
     var t = from;
     var asked: ?u64 = null;
     while (t <= to) : (t += 10) {
-        const e = m.next(.{ .seen = .{ .now_ms = t, .power_carried = true, .mixer_gone = true, .panel_gone = true, .release_carried = true, .decks_ready = ready, .screen_shown = true } });
+        const e = m.next(.{ .seen = .{ .now_ms = t, .power_carried = true, .mixer_gone = true, .panel_gone = true, .mute_open = true, .decks_ready = ready, .screen_shown = true } });
         for (e.slice()) |x| switch (x) {
             .write => |f| _ = m.next(.{ .taken = .{ .frame = f, .now_ms = t } }),
             .outputs => |o| if (o and asked == null) {
@@ -640,7 +665,7 @@ test "a mixer and a panel that never take their frames are passed at the limit; 
     var asked: ?u64 = null;
     while (t < 20_000) : (t += 10) {
         // the power controller answers; the mixer and the panel never take a frame
-        const e = m.next(.{ .seen = .{ .now_ms = t, .power_carried = true, .mixer_gone = true, .panel_gone = true, .release_carried = true, .decks_ready = true, .screen_shown = true } });
+        const e = m.next(.{ .seen = .{ .now_ms = t, .power_carried = true, .mixer_gone = true, .panel_gone = true, .mute_open = true, .decks_ready = true, .screen_shown = true } });
         for (e.slice()) |x| switch (x) {
             .outputs => |o| if (o and asked == null) {
                 asked = t;
@@ -659,7 +684,7 @@ test "a step whose part never answers is said and passed after its limit; the st
     try testing.expect(said(m.next(.{ .seen = s }), .power_unanswered));
     try testing.expectEqual(Step.mixer, m.step);
     // no stream ever ready: waiting said once, the outputs never asked
-    var base: Seen = .{ .now_ms = 0, .power_carried = true, .mixer_gone = true, .panel_gone = true, .release_carried = true };
+    var base: Seen = .{ .now_ms = 0, .power_carried = true, .mixer_gone = true, .panel_gone = true, .mute_open = true };
     var t: u64 = s.now_ms;
     var waits: u32 = 0;
     while (t < s.now_ms + 30_000) : (t += 10) {

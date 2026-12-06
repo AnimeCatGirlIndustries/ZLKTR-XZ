@@ -169,15 +169,22 @@ pub fn goneOut(self: *const Link) bool {
     return os.sys.writable(fd);
 }
 
-/// What the driver holds of the outputs call: what was asked, and whether a transfer has
-/// carried it to the power controller (`MCULINK_IOC_OUTPUTS_STATE`, bits 0 and 1). When the
-/// mute then opens is the controller's and the driver's; a release taken back closes nothing.
+/// What the driver holds of the outputs call (`MCULINK_IOC_OUTPUTS_STATE`): what was asked,
+/// whether a transfer has carried it to the power controller, and the controller's mute as
+/// the driver knows it. When the mute opens is the controller's and the driver's; a release
+/// taken back closes nothing.
 pub const OutputsState = struct {
     /// The release asked ("up"); false: not asked, or taken back ("down"). An opener that set
     /// nothing finds what the last writer's close left: not asked.
     up: bool,
-    /// A transfer has carried what was asked.
+    /// A transfer has carried what was asked (bit 1).
     carried: bool,
+    /// The controller's mute open, by its firmware's rule as the driver follows it (bit 2):
+    /// the driver's word, valid from the node's existence.
+    mute_open: bool,
+    /// A warm start: the controller kept its state across this boot's reset, the mute as the
+    /// last run left it (bit 3).
+    warm: bool,
 };
 
 /// What the driver holds of the outputs call. Null when the node is not open or the driver
@@ -187,7 +194,7 @@ pub fn outputsState(self: *const Link) ?OutputsState {
     const fd = self.node orelse return null;
     var value: i32 = 0;
     if (os.sys.ioctl(fd, ioc_outputs_state, @intFromPtr(&value)) != .SUCCESS) return null;
-    return .{ .up = value & 1 != 0, .carried = value & 2 != 0 };
+    return .{ .up = value & 1 != 0, .carried = value & 2 != 0, .mute_open = value & 4 != 0, .warm = value & 8 != 0 };
 }
 
 test "the outputs calls are the link driver's request numbers" {

@@ -45,8 +45,7 @@ const TouchDevice = control_links.TouchDevice;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.controls);
-/// The owner of the machine's state says its steps under its own name: the runner waits on
-/// `machine: running` and `machine: stopping` by the console.
+/// The owner of the machine's state says its steps under its own name, `machine:`.
 const machine_log = std.log.scoped(.machine);
 const Link = control_links.Link;
 const control_map = control_links.control_map;
@@ -550,7 +549,7 @@ pub fn look(self: *Controls) void {
     self.runMachine(.{ .seen = .{
         .now_ms = now_ms,
         .power_carried = if (held) |o| o.carried else false,
-        .release_carried = if (held) |o| o.up and o.carried else false,
+        .mute_open = if (held) |o| o.mute_open else false,
         .mixer_gone = self.links[@backingInt(board.links.Id.mixer)].goneOut(),
         .panel_gone = self.links[@backingInt(board.links.Id.panel)].goneOut(),
         .decks_ready = ready,

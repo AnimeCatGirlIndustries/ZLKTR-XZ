@@ -108,13 +108,14 @@ deck's stream running with its block silent and the sound processor's clock taki
 (the bit and frame clocks are the processor's, the SoC's port answers them, so frames taken
 are the stream running in fact), and the screen's first frame. Each is state the program
 reads; no time stands in for any of them. A step whose part never answers is said at its
-limit, which is a report, not a wait. Two moments are said, so the unit shows the gap the
-power controller itself imposes: the release asked (`outputs: the release asked`) and the
-release carried to it (`running`), after which the controller opens its mute by its own rule:
-2 s after the later of the request and its own 10.44 s from releasing the SoC's reset (the
-kernel's project, `xz/docs/mculink/spec/power-controller.md`, "The release"). No reply byte and
-no SoC line reports the mute itself, so `running` is the request carried (`OUTPUTS_STATE` bit
-1), not the mute open.
+limit, which is a report, not a wait. Two moments are said: the release asked (`outputs: the
+release asked`) and the mute open (`running`), on the driver's word (`OUTPUTS_STATE` bit 2),
+waited for with no limit. When the mute opens is the power controller's rule, which the
+driver follows (the kernel's project, `xz/docs/mculink/spec/power-controller.md`, "The
+release"); the program holds no time of its own for it. At a warm start whose last run left
+the mute open the driver says so from its binding (bit 3, warm; bit 2, open), and `running`
+follows the release at once; the release is still asked only once the start's conditions
+hold.
 
 On a warm path (a restart of the program or of the machine, a kexec) the mute is already open
 and no SoC line, codec register or amplifier enable exists to close it (the kernel's project:
@@ -191,7 +192,9 @@ project, and this spec and [controls.md](controls.md) point there.
 after a link's records; `State.outputs` is gone from the controls' step. On the kernel's link
 driver of key `c011bf6b` (xz-linux `xz/docs/mculink/spec/README.md`): a frame has gone out
 when its node is writable again (`EPOLLOUT`, read by `Link.goneOut`), and the outputs call's
-state says what was asked and whether a transfer carried it (`Link.outputsState`).
+state says what was asked, whether a transfer carried it, whether the mute is open and
+whether the start is warm (`Link.outputsState`, bits 0 to 3; the mute's two bits from key
+`ce0a06dd`).
 
 | Step | Built as | Its line, after `machine: ` |
 |---|---|---|
@@ -203,7 +206,7 @@ state says what was asked and whether a transfer carried it (`Link.outputsState`
 | 5 | the draw thread has shown a frame (`Draw.Said.frames`); passed where nothing draws | `screen: its first frame shown (N ms)` |
 | 6 | the outputs asked at the first tick on which steps 1 to 5 are done, every deck still running silent and nothing held by the selection; a deck no longer ready goes back to step 4 | `outputs: the release asked: every deck running silent, the mixer's frame gone out (N ms)`, N from the first tick |
 | 7 | the outputs call with "open", which returns at once | the controls' `the running frame taken: the mute's release asked (N ms)` |
-| — | a transfer has carried the release (`OUTPUTS_STATE` bits 0 and 1); not carried within the limit, said once, still waited for | `running: the release carried to the power controller (N ms)`, from the first tick; or `outputs: the release asked and not yet carried; waiting (N ms)` |
+| — | the driver says the mute is open (`OUTPUTS_STATE` bit 2), waited for with no limit and nothing said while it is not | `running: the mute open, by the driver's word (N ms)`, from the first tick |
 | stop | at the controls' stop, once the decks are done or after their wait, a sequence of steps each looked at on the tick with its limit; the controls thread lets the links go once it is `off`. Today one step: the outputs call with "muted", where they were asked open (the wound-down frame: lights) | `stopping`, then `off: the wound-down frame taken: the lights; the mute is not closed by it (N ms)`, or `off: the wound-down frame not taken in the limit; going on (N ms)` |
 
 Steps 1, 2, 3 and 5 are passed at `config.machine.step_limit_ms` (1 s) when their part says
@@ -237,8 +240,10 @@ interrupted at any step.
 ### The order it is built in
 
 Built first against the earlier driver (a frame "gone out" taken as a write taken), then on
-key `c011bf6b`'s: a frame gone out is its node writable again, and `running` waits for the
-release to be carried. The lights by field (`MCULINK_IOC_POWER_SET`) are not used: no light
+key `c011bf6b`'s: a frame gone out is its node writable again; on key `ce0a06dd`'s, `running`
+waits for the mute open. The mute is read at the controls' tick, not by the blocking wait
+(`OUTPUTS_WAIT` 2): the thread that reads it holds the jogs, the panel and the mixer, which
+must not stop for it. The lights by field (`MCULINK_IOC_POWER_SET`) are not used: no light
 of the power controller's frame is charted ([links.md](links.md)), so the program has none of
 its own to set, and the driver's stock lights stand.
 
@@ -247,7 +252,7 @@ its own to set, and the driver's stock lights stand.
 
 | Kind | Where | Checks |
 |---|---|---|
-| Pure | `src/deck/machine/root.zig` | "To running" in its order, the outputs asked at the first tick every condition holds and never before the streams run silent, and `running` said when a transfer has carried the release; a restart of the program with the kernel long up taking the whole start; a deck no longer ready before the outputs are asked; the selection's three holds; the stop; a node coming back mid-run; a part that never takes its frame or never answers passed at its limit |
+| Pure | `src/deck/machine/root.zig` | "To running" in its order, the outputs asked at the first tick every condition holds and never before the streams run silent, and `running` said when the driver says the mute is open, waited for with no limit; a warm start with the mute open running at the tick after the release; a restart of the program with the kernel long up taking the whole start; a deck no longer ready before the outputs are asked; the selection's three holds; the stop; a node coming back mid-run; a part that never takes its frame or never answers passed at its limit |
 | Machine (`far`) | `tests/machine/far/controls_test.zig` | the controls thread with the owner in it: the outputs down while a deck's stream is not running silent or its clock has taken no frames, and asked once both are, with no wait of a fixed time |
 | The emulator, `boot`, `restart`, `root` | `zbuild/emulator.zig` | the program with the owner started, stopped at the switch, and in `root` told to stop and then killed, each time started again by the supervisor and beating |
 
@@ -259,7 +264,7 @@ what is asked and of the first opening, not of a mute at every stop.
 | | Held by | In |
 |---|---|---|
 | The release is asked of the power controller only once `machine: running` is near: no frame that asks it is sent before the owner's step 7 | the frames at the power controller's far end, read by the kernel's project's description of the frame, against the console's lines | a start of the machine; a restart of the program; the program killed |
-| The mute line is never raised before a start's first `machine: running` | the emulator's power controller model, its mute line read over the monitor | the same, on the emulator's release that has the model |
+| `machine: running` is never said before the mute line is raised | the emulator's power controller model, its mute line read over the monitor | the same, on the emulator's release that has the model |
 | After a power-off nothing asks the release again until a start | the frames | a restart of the machine; a power-off |
 
 At the unit: a start and a stop by the switch, a restart of the program, a restart of the
