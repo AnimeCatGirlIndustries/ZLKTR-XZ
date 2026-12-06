@@ -31,6 +31,15 @@ pub fn mount(m: plan.Mount) linux.E {
     return e;
 }
 
+/// A directory made where it is not there, with those above it; said when it is not there
+/// after (a volume that did not mount leaves its directory on the read-only root).
+pub fn directory(path: [:0]const u8) bool {
+    os.mount.makeDirs(path);
+    if (exists(path)) return true;
+    log.warn("the directory {s} cannot be made", .{path});
+    return false;
+}
+
 /// What the kernel's command line lacks of the isolation the threads on `cpu` rely on, said
 /// in the log: warnings, the start goes on.
 pub fn checkIsolation(cpu: u8) cmdline.Missing {

@@ -101,6 +101,9 @@ pub const Step = union(enum) {
     /// journal takes a while) and after the kernel's log is open (a volume that is not
     /// there, on a unit not laid out, is said there). Its failure stops nothing.
     volume: Mount,
+    /// A directory made where it is not there, with those above it: one on a volume, made
+    /// once the volume is mounted.
+    directory: [:0]const u8,
     /// Say what the kernel's command line lacks of the isolation this core's threads rely on.
     check_isolation: u8,
     write: Write,
@@ -266,6 +269,12 @@ const program_nodes = [_][:0]const u8{ power_node, "/dev/mcu-panel", "/dev/mcu-m
 // discovery needs one); each script touches only its own addresses.
 const dhcp: Service = .{ .name = "udhcpc", .path = "/sbin/udhcpc", .args = &.{ "-f", "-i", ethernet, "-x", "hostname:" ++ hostname, "-s", "/usr/share/deck/udhcpc.script" }, .cgroup = "io" };
 const link_local: Service = .{ .name = "zcip", .path = "/sbin/zcip", .args = &.{ "-f", ethernet, "/usr/share/deck/zcip.script" }, .cgroup = "io" };
+/// Where the SSH server's host keys are kept when the root is the flash's: on `config`, which
+/// /etc/dropbear is a link to there (zbuild/system.zig); the server cannot make them on a
+/// read-only root. A root in RAM keeps them in its own /etc/dropbear and this directory is
+/// unused.
+pub const host_keys = "/var/lib/config/dropbear";
+
 /// Key-only SSH as root.
 const dropbear: Service = .{ .name = "dropbear", .path = "/usr/sbin/dropbear", .args = &.{ "-F", "-E", "-s", "-g", "-R" }, .cgroup = "system" };
 /// A root shell on the serial console, for a machine that is off the network. Whoever holds
@@ -294,6 +303,7 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
         if (has_program) for (volumes) |v| {
             list = list ++ [_]Step{.{ .volume = v }};
         };
+        if (has_program and has_tools) list = list ++ [_]Step{.{ .directory = host_keys }};
         list = list ++ [_]Step{.{ .write = .{ .path = cgroup_root ++ "/cgroup.subtree_control", .value = "+cpu +cpuset +memory +io +pids" } }};
         for (groups) |g| {
             const dir = cgroup_root ++ "/" ++ g.name;
@@ -473,8 +483,9 @@ test "the utility plan is the release plan with SSH and its terminals, the seria
         try testing.expectEqualStrings("/run/deck.args", program.args_file.?);
         try testing.expectEqualStrings("/run/deck.path", program.path_file.?);
         try testing.expectEqualStrings("/run/deck.hold", program.hold_file.?);
-        // what the two add, and nothing else: the two mounts, the two services
-        try testing.expectEqual(of(.release, emulator).steps.len + 4, plan.steps.len);
+        // what the two add, and nothing else: the two mounts, the host keys' directory, the
+        // two services
+        try testing.expectEqual(of(.release, emulator).steps.len + 5, plan.steps.len);
     }
 }
 
@@ -597,6 +608,35 @@ test "the plans with a program keep their logs in RAM" {
         };
         try testing.expect(found);
     }
+}
+
+test "the plan with SSH and the volumes makes the host keys' directory on config, after config is mounted and before the server starts" {
+    for (either) |emulator| {
+        const plan = of(.utility, emulator);
+        var config_at: ?usize = null;
+        var directory_at: ?usize = null;
+        var server_at: ?usize = null;
+        for (plan.steps, 0..) |step, i| switch (step) {
+            .volume => |v| if (std.mem.eql(u8, v.target, "/var/lib/config")) {
+                config_at = i;
+            },
+            .directory => |path| {
+                try testing.expectEqualStrings(host_keys, path);
+                try testing.expect(std.mem.startsWith(u8, path, "/var/lib/config/"));
+                directory_at = i;
+            },
+            .service => |sv| if (std.mem.eql(u8, sv.name, "dropbear")) {
+                server_at = i;
+            },
+            else => {},
+        };
+        try testing.expect(config_at.? < directory_at.?);
+        try testing.expect(directory_at.? < server_at.?);
+    }
+    // the plans without the server or without the volumes make nothing on them
+    for ([_]Kind{ .release, .recovery }) |kind| for (either) |emulator| {
+        for (of(kind, emulator).steps) |step| try testing.expect(step != .directory);
+    };
 }
 
 test "the numbers the loop runs by are every plan's" {

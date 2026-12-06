@@ -17,7 +17,7 @@
 //! as the stick's formatter is (zbuild/stick.zig).
 //!
 //! What it holds is the utility root image's tree (zbuild/root.zig), unpacked from the image
-//! itself, with three changes a root on the flash needs:
+//! itself, with four changes a root on the flash needs:
 //!
 //!   - no /init: that is the link a kernel runs of a root in RAM (`rdinit=/init`); of this
 //!     one it runs /sbin/supervisor (`init=/sbin/supervisor`)
@@ -25,6 +25,10 @@
 //!     read-only, and a mount cannot make its own target on it
 //!   - /dev/console, a real node: with no root in RAM the kernel opens it on this root to
 //!     give the first program its descriptors, before anything is mounted on /dev
+//!   - /etc/dropbear, where the SSH server makes its host keys at its first connection, a
+//!     link to a directory on the `config` volume (`host_keys`), which the supervisor makes
+//!     there after mounting it: on a read-only root the server cannot make them, and every
+//!     connection is refused
 //!
 //! A release userland that is not the utility's does not exist yet: this volume holds
 //! everything the utility image holds, its SSH server, its shell and the keys it lets in
@@ -79,6 +83,11 @@ const without = [_][]const u8{root.ram_init};
 /// already; the list is whole, so that the volume does not lean on what else the image is
 /// for.
 const mount_points = [_][]const u8{ "dev", "proc", "sys", "run", "tmp", "mnt/cache", "var/log", "var/lib/config", "var/lib/data" };
+
+/// Where the SSH server's host keys are kept on the flash: on `config`, so a key made at the
+/// first connection is the same at every start. The supervisor's plan makes the directory
+/// (src/supervisor/plan.zig, `host_keys`).
+const host_keys = "/var/lib/config/dropbear";
 
 /// A device node, made by mkfs.ubifs from its device table: nothing has to be root, or
 /// make a node, to put one in the image.
@@ -186,6 +195,7 @@ fn script(b: *std.Build) []const u8 {
         \\gunzip -c "$archive" | cpio -idm 2>/dev/null || fail "the root image does not unpack"
         \\for f in {s}; do [ -e "$f" ] || [ -L "$f" ] || fail "the root image has no /$f to leave out"; rm "$f"; done
         \\mkdir -p {s}
+        \\rm -r etc/dropbear && ln -s {s} etc/dropbear || fail "the root image's /etc/dropbear cannot be made a link to {s}"
         \\find . -exec touch -h -d @0 {{}} +
         \\printf '%s\n'{s} > /table
         \\mkfs.ubifs -r /tree -m {d} -e {d} -c {d} -x {s} -D /table -o /{s} >&2 || fail "mkfs.ubifs refused"
@@ -194,6 +204,8 @@ fn script(b: *std.Build) []const u8 {
         pinned_in,
         std.mem.join(b.allocator, " ", &without) catch @panic("OOM"),
         std.mem.join(b.allocator, " ", &mount_points) catch @panic("OOM"),
+        host_keys,
+        host_keys,
         table.items,
         ubifs.min_io_unit_bytes,
         ubifs.logical_erase_block_bytes,

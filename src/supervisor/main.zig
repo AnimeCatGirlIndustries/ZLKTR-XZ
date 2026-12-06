@@ -61,6 +61,7 @@ pub fn main() void {
     var waking: wakes = undefined;
     for (duties.steps) |step| switch (step) {
         .mount, .volume => |m| _ = start.mount(m),
+        .directory => |path| _ = start.directory(path),
         .watchdog => {
             device = os.watchdog.open();
             if (device) |fd| os.watchdog.kick(fd);
