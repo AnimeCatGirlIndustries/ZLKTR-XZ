@@ -49,7 +49,7 @@ takes no lock and has one wait.
 | A block refused (no room, a stream suspended) | is made again next turn from the same place; what step 3 learnt stays applied, and the report's step is 0 |
 | An empty deck, a stopped one | make their block of silence by the same turn |
 | A jog's reply | traced, fed to the tracker (`jog/tracker.zig`), counted, a gap in its number counted; its edges go to `engine.deck.next`. A frame of another length is passed over |
-| The jog's link not answering, or its node gone | counted in `jog_lost`; the tracker's speed 0 and its touch let go, applied to the deck, which plays on under its motor |
+| The jog's link not answering (the driver's word that a transfer failed), or its node gone | counted in `jog_lost`; the tracker's speed 0 and its touch let go, applied to the deck, which plays on under its motor |
 | The jog's node | the deck's own (`jog_l`, `jog_r`), opened read-only and never waiting, the thread its one reader. Gone, or not there at the start, it is tried again every `config.deck.jog.reopen_ms` (1,000), each open counted |
 
 ## The phase
@@ -89,7 +89,7 @@ has changed since the line was last said.
 | `over_budget`, `turn_us_most` | turns over the budget; the longest turn | said; brings the line |
 | `turns`, `turn_us_total` | every turn, and its time | said as their mean |
 | `jog_replies`, `jog_gaps`, `jog_opens` | replies read, gaps in their numbers, opens of the node | not said; the screen's INFO shows replies a second, gaps and opens |
-| `jog_lost` | the jog's link not answering, or its node gone | not said |
+| `jog_lost` | a transfer of the jog's link failed, or its node went | not said |
 | `jog_past_newest` | blocks whose time on the platter fell past the newest reply while it moved | said |
 | `holds_by_motion`, `holds_unconfirmed`, `letgos_taken_back`, `given_up` | what the platter's state machine noted; frames of a held platter's place given up | said; brings the line |
 | `episodes_dropped`, `trace_dropped` | an episode, or a trace line, that found its ring full | `episodes_dropped` said, and brings the line; `trace_dropped` not said |

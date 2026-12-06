@@ -150,7 +150,8 @@ moved are counted (`Counts.jog_past_newest`).
 |---|---|
 | The wrap at 16 bits | nothing to see: each movement is taken the nearer way round |
 | A gap in the numbers | the count taken the nearer way: exact unless the platter moved more than 32,767 counts unseen. Counted (`Counts.jog_gaps`) |
-| The link not answering (`lost`) | the speed is 0 at once, the kept replies are dropped, the touch is taken as off and its edge given. Counted (`Counts.jog_lost`) |
+| The link not answering (`lost`): the driver's word that a transfer failed | the speed is 0 at once, the kept replies are dropped, the touch is taken as off and its edge given. Counted (`Counts.jog_lost`) |
+| No reply comes | nothing: a jog at rest, starting or busy is silence, and the driver does not call a ready line that does not come a loss. A hold with the touch down stays held until a reply, a failed transfer or the node's going: no time ends it, since the platter's state follows the jog's state and not a clock |
 | The first reply after an open, or after not answering | the count taken as it is, with no movement and no speed; PLAY and CUE are levels, not presses; a touch found down is given as the touch going on |
 
 ## The platter's state machine

@@ -204,8 +204,8 @@ turn's wake. What `next` applied stands; the deck `render` returns is kept only 
 device took the block.
 
 The jog's node is opened before the thread is in place. When it is not there, or goes, it is
-tried again every `deck.jog.reopen_ms` (1,000); meanwhile, and when the driver says the jog
-is not answering, the tracker is told (`lost`): the platter's speed is 0, the touch is off,
+tried again every `deck.jog.reopen_ms` (1,000); meanwhile, and when the driver says a transfer
+failed (it says nothing of a ready line that does not come), the tracker is told (`lost`): the platter's speed is 0, the touch is off,
 and the deck plays on under its motor.
 
 ## What a deck says
