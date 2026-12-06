@@ -263,9 +263,10 @@ const identity: Identity = .{ .partition = "env", .sectors = 8, .interface = eth
 /// `ip` need be in the image for it.
 const interfaces = [_][:0]const u8{ "lo", identity.interface };
 
-/// The nodes of the microcontroller links.
+/// The nodes of the microcontroller links the program opens. The panel's update port
+/// (`/dev/mcu-panel-update`) is not one: the program has no link to it.
 const power_node = "/dev/mcu-power";
-const program_nodes = [_][:0]const u8{ power_node, "/dev/mcu-panel", "/dev/mcu-mixer", "/dev/mcu-jog-l", "/dev/mcu-jog-r" };
+const program_nodes = [_][:0]const u8{ power_node, "/dev/mcu-mixer", "/dev/mcu-jog-l", "/dev/mcu-jog-r" };
 
 // The global address by DHCP (BusyBox's client, in the foreground), and beside it an IPv4
 // link-local one, so a deck on a cable with no DHCP server still has an address (Link's
@@ -516,14 +517,14 @@ test "recovery starts the network, SSH and the shell, and has no program, no aud
     }
 }
 
-test "a plan with a program has it last, in the rt group, after the five links' nodes are waited for" {
+test "a plan with a program has it last, in the rt group, after the four links' nodes are waited for" {
     for ([_]Kind{ .release, .utility }) |kind| for (either) |emulator| {
         const plan = of(kind, emulator);
         try testing.expectEqual(plan.steps.len - 1, first(plan, .program).?);
         const program = plan.steps[plan.steps.len - 1].program;
         try testing.expectEqualStrings("/usr/bin/deck", program.path);
         try testing.expectEqualStrings("rt", program.cgroup);
-        try testing.expectEqual(@as(usize, 5), last(plan, .expect).? - first(plan, .expect).? + 1);
+        try testing.expectEqual(@as(usize, 4), last(plan, .expect).? - first(plan, .expect).? + 1);
         try testing.expectEqualStrings("/dev/mcu-jog-r", plan.steps[last(plan, .expect).?].expect);
     };
 }

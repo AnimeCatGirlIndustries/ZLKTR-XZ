@@ -1,7 +1,6 @@
 //! A link over its real node: the kernel's link driver on the emulator's machine, whose
 //! microcontrollers are models. The power controller's has a far end, the test runner,
-//! which holds one good reply on it; the panel's has none, so its reply is zeros; the
-//! mixer's and the jogs' never raise their ready lines, so they never exchange.
+//! which holds one good reply on it; the mixer's and the jogs' never raise their ready lines, so they never exchange.
 //!
 //! What is shown is the node's contract as the program meets it: what an open is told, a
 //! device at rest, the frame written at an open, the one reader, the outputs call, a frame
@@ -111,41 +110,9 @@ test "the outputs call: the release not asked since the driver bound, then asked
     try testing.expectEqual(@as(?Link.OutputsState, null), link.outputsState());
 }
 
-test "the panel's first open: the state, nothing written; its idle frame, asked, taken; any reply the echo of what it was sent" {
-    try far.rebound(.panel);
-    var link = Link.init(.panel, .read_write);
-    try testing.expect(link.open());
-    defer link.close();
-    try testing.expectEqual(@as(u32, 0), link.written);
-    try testing.expectEqual(Link.Wrote.wrote, link.writeIdle());
-    try testing.expectEqual(@as(u32, 1), link.written);
-    try testing.expectEqual(@as(u32, 0), link.refused);
-    try expectAnswering(&link);
-    // The panel as its firmware is answers every exchange with the echo of the last frame it
-    // accepted: zeros in its blocks until the first, then ours (the kernel's panel.md). The
-    // emulator's locked model has no far end here and answers zeros, which fail the
-    // driver's check: no reply at all. Either way, no reply is anything but that echo
-    var sent: [board.links.max_write]u8 = undefined;
-    const frame = deck.links.idle_frames.of(.panel, 0, &sent).?;
-    const until = os.sys.monotonicNs() + quiet_ms * std.time.ns_per_ms;
-    while (os.sys.monotonicNs() < until) {
-        switch (link.next()) {
-            .record => |r| switch (r) {
-                .frame => |got| {
-                    const zeros: [12]u8 = @splat(0);
-                    try testing.expect(std.mem.eql(u8, got.bytes[0..12], &zeros) or std.mem.eql(u8, got.bytes[0..12], frame[0..12]));
-                },
-                .state => {},
-            },
-            .nothing => sleepMs(1),
-            .gone => return error.TestUnexpectedResult,
-        }
-    }
-}
-
 test "a node has one reader: a second open is refused until the first is closed" {
-    var first = Link.init(.panel, .read_write);
-    var second = Link.init(.panel, .read_write);
+    var first = Link.init(.power, .read_write);
+    var second = Link.init(.power, .read_write);
     try testing.expect(first.open());
     try testing.expect(!second.open());
     try testing.expect(!second.isOpen());

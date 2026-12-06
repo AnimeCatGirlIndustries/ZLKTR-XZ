@@ -143,7 +143,7 @@ test "what is not a record of this link is malformed; a kind not known is passed
     const short = written(&buf, 0, 0, kind_frame, board.links.of(.power).read);
     try testing.expectEqual(Read.malformed, parse(.power, short[0 .. short.len - 1]));
     // another link's reply
-    try testing.expectEqual(Read.malformed, parse(.power, written(&buf, 0, 0, kind_frame, board.links.of(.panel).read)));
+    try testing.expectEqual(Read.malformed, parse(.power, written(&buf, 0, 0, kind_frame, board.links.of(.jog_l).read)));
     // a state of the wrong length
     try testing.expectEqual(Read.malformed, parse(.power, written(&buf, 0, 0, kind_state, state_len + 1)));
     try testing.expectEqual(Read.unknown, parse(.power, written(&buf, 0, 0, 2, 4)));

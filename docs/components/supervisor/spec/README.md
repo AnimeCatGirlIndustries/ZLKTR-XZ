@@ -63,7 +63,7 @@ The steps, in this order (`plan.steps`). A step that fails is said and the start
 | 9 | Ethernet | all | the interface run by the driver `fec` (`board.ethernet_drivers`) is found by `/sys/class/net/<name>/device/driver`; `@ethernet` in a later step or a service's arguments is its name |
 | 10 | identity | all | below |
 | 11 | links up | all | `lo`, then the Ethernet interface. Addresses are the services' to get |
-| 12 | device nodes | release, utility | `/dev/mcu-power`, `/dev/mcu-panel`, `/dev/mcu-mixer`, `/dev/mcu-jog-l`, `/dev/mcu-jog-r`, each waited for up to 3 s (`main.expect_ns`) and said when missing |
+| 12 | device nodes | release, utility | `/dev/mcu-power`, `/dev/mcu-mixer`, `/dev/mcu-jog-l`, `/dev/mcu-jog-r` (not the panel's update port, `/dev/mcu-panel-update`, which the program never opens), each waited for up to 3 s (`main.expect_ns`) and said when missing |
 | | | recovery | `/dev/mcu-power` alone |
 | 13 | wakes | all | below. Before anything is started that can exit |
 | 14 | services, program | all | handed to the loop, which starts them at its first turn |

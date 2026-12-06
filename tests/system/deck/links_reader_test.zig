@@ -66,11 +66,11 @@ test "what is not a record of the link is counted and passed over" {
     defer for (fds) |fd| {
         _ = linux.close(fd);
     };
-    var reader: Reader = .{ .link = .panel };
+    var reader: Reader = .{ .link = .power };
     // another link's reply, a kind not known, then a reply of this link
     try send(fds[1], 0, 0, 24, 0);
     try send(fds[1], 0, 9, 4, 0);
-    try send(fds[1], 3, 0, 20, 0x11);
+    try send(fds[1], 3, 0, 36, 0x11);
     try testing.expectEqual(@as(u8, 0x11), reader.next(fds[0]).record.frame.bytes[10]);
     try testing.expectEqual(@as(u32, 1), reader.malformed);
     try testing.expectEqual(@as(u32, 1), reader.unknown);

@@ -175,7 +175,6 @@ pub fn labelOf(row: InfoRow) []const u8 {
         .loader => "BOOT LOADER",
         .hardware => "HARDWARE",
         .link_power => "LINK POWER",
-        .link_panel => "LINK PANEL",
         .link_mixer => "LINK MIXER",
         .link_jog_l => "LINK JOG L",
         .link_jog_r => "LINK JOG R",
@@ -203,7 +202,7 @@ pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairi
         .build => .{ .text = print(buf, "{s}{s}", .{ v.build.slice(), if (v.changed) " CHANGED" else "" }) },
         .kernel => if (v.kernel.len == 0) none() else .{ .text = v.kernel.slice() },
         .loader => if (v.loader) |*l| .{ .text = if (v.loader_build) |*b| print(buf, "{s} {s}", .{ std.mem.trimEnd(u8, l.slice(), " "), b.slice() }) else l.slice() } else none(),
-        .link_power, .link_panel, .link_mixer => link(s.replies[@backingInt(linkOf(row))], buf),
+        .link_power, .link_mixer => link(s.replies[@backingInt(linkOf(row))], buf),
         .link_jog_l => jogLink(s.jogs[0], buf),
         .link_jog_r => jogLink(s.jogs[1], buf),
         .sound => .{ .text = print(buf, "{s} {s} UNDERRUNS {d}", .{ phaseName(s.sound[0].phase), phaseName(s.sound[1].phase), s.sound[0].underruns +| s.sound[1].underruns }) },
@@ -240,7 +239,6 @@ fn print(buf: []u8, comptime fmt: []const u8, args: anytype) []const u8 {
 fn linkOf(row: InfoRow) board.links.Id {
     return switch (row) {
         .link_power => .power,
-        .link_panel => .panel,
         .link_mixer => .mixer,
         else => unreachable,
     };
@@ -373,19 +371,19 @@ test "open on INFO: its ground, the tabs with INFO's marked, and its rows from t
     list.reset();
     build(&list, .{ .menu = .{ .tab = .info }, .versions = &built, .status = &.{} });
     try testing.expectEqualStrings("2026.10-xdj-xz-dev386283b6", rowTexts(&list, 3, &buf)[1].?);
-    // fifteen rows shown, the last the second USB socket's
-    try testing.expectEqualStrings("USB2", rowTexts(&list, 14, &buf)[0].?);
+    // fifteen rows shown, the last the temperature's
+    try testing.expectEqualStrings("TEMPERATURE", rowTexts(&list, 14, &buf)[0].?);
 }
 
 test "scrolled, INFO's rows move up; a scroll past the furthest is held to it" {
     var list: List = .empty;
     var buf: [2][draw.text.run_most]u8 = undefined;
-    build(&list, .{ .menu = .{ .tab = .info, .scroll = 4 }, .versions = &versions, .status = &.{} });
-    try testing.expectEqualStrings("HARDWARE", rowTexts(&list, 0, &buf)[0].?);
+    build(&list, .{ .menu = .{ .tab = .info, .scroll = 3 }, .versions = &versions, .status = &.{} });
+    try testing.expectEqualStrings("BOOTLOADER", rowTexts(&list, 0, &buf)[0].?);
     try testing.expectEqualStrings("ADDRESS", rowTexts(&list, 14, &buf)[0].?);
     list.reset();
     build(&list, .{ .menu = .{ .tab = .info, .scroll = 400 }, .versions = &versions, .status = &.{} });
-    try testing.expectEqualStrings("LINKPOWER", rowTexts(&list, 0, &buf)[0].?);
+    try testing.expectEqualStrings("HARDWARE", rowTexts(&list, 0, &buf)[0].?);
     try testing.expectEqualStrings("PEER", rowTexts(&list, 14, &buf)[0].?);
 }
 

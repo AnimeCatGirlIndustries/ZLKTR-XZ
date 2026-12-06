@@ -135,7 +135,6 @@ pub const InfoRow = enum(u8) {
     loader,
     hardware,
     link_power,
-    link_panel,
     link_mixer,
     link_jog_l,
     link_jog_r,
@@ -499,14 +498,14 @@ test "a touch on the open menu is on the tab it falls in; between tabs, under th
     try testing.expectEqual(@as(?Tab, null), tab(60, 80));
 }
 
-test "the rows under the tabs, fifteen at once; INFO's twenty scroll five, the empty tabs none" {
+test "the rows under the tabs, fifteen at once; INFO's nineteen scroll four, the empty tabs none" {
     try testing.expectEqual(@as(u16, 15), rows_fit);
     try testing.expectEqual(Box{ .x = 128, .y = 112, .w = 544, .h = 24 }, rowBox(0));
     try testing.expectEqual(Box{ .x = 128, .y = 112 + 14 * 24, .w = 544, .h = 24 }, rowBox(14));
     // the last row ends inside the menu, the space at its foot
     try testing.expect(@as(i32, rowBox(rows_fit - 1).y) + screen.menu_row <= @as(i32, menu.y) + menu.h - screen.menu_pad);
-    try testing.expectEqual(@as(u16, 20), rows(.info));
-    try testing.expectEqual(@as(u16, 5), scrollMost(.info));
+    try testing.expectEqual(@as(u16, 19), rows(.info));
+    try testing.expectEqual(@as(u16, 4), scrollMost(.info));
     for ([_]Tab{ .deck, .mixer, .system }) |t| try testing.expectEqual(@as(u16, 0), scrollMost(t));
     try testing.expectEqual(@as(u16, 1), rows(.system));
     try testing.expectEqual(@as(u16, 1), rows(.deck));

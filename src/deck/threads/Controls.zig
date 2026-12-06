@@ -13,8 +13,8 @@
 //! reads each deck's lane as the disk thread published it and the decks' reports, for the
 //! step's sake, and opens again a link whose node went.
 //!
-//! It opens all five links, each once, with its idle frame written at the open: the power
-//! controller's, the panel's and the mixer's to read and write, and each jog's write-only.
+//! It opens the four links (board/links.zig), each once: the power controller's and the
+//! mixer's to read and write, and each jog's write-only.
 //! A jog is read by its deck, the node's one reader, which the driver allows beside a
 //! writer (spec/controls.md, "The node's two opens"). This thread writes each jog its
 //! display's frames (`links/jog_display.zig`): a view of each deck made from its report at
@@ -483,8 +483,7 @@ fn onTick(self: *Controls) void {
                 jog_of.budget = 0;
                 jog_of.fault_said = false;
             },
-            .panel => self.runMachine(.{ .reopened = .panel }),
-            .mixer => self.runMachine(.{ .reopened = .mixer }),
+            .mixer => self.runMachine(.mixer_reopened),
             .power => {},
         };
     }
@@ -551,7 +550,6 @@ pub fn look(self: *Controls) void {
         .power_carried = if (held) |o| o.carried else false,
         .mute_open = if (held) |o| o.mute_open else false,
         .mixer_gone = self.links[@backingInt(board.links.Id.mixer)].goneOut(),
-        .panel_gone = self.links[@backingInt(board.links.Id.panel)].goneOut(),
         .decks_ready = ready,
         .screen_shown = shown,
     } });
@@ -593,12 +591,12 @@ fn takeArt(self: *Controls, jog_of: *JogDisplay, deck: board.Deck) void {
     jog_of.art_taken +%= 1;
 }
 
-/// What this thread does with each link: it reads and writes the power controller's, the
-/// panel's and the mixer's; a jog's it only writes, the display's frames, since the jog is
+/// What this thread does with each link: it reads and writes the power controller's and the
+/// mixer's; a jog's it only writes, the display's frames, since the jog is
 /// read by its deck (spec/controls.md, "The node's two opens").
 fn useOf(id: board.links.Id) Link.Use {
     return switch (id) {
-        .power, .panel, .mixer => .read_write,
+        .power, .mixer => .read_write,
         .jog_l, .jog_r => .write,
     };
 }
@@ -607,7 +605,7 @@ fn deckOfJog(id: board.links.Id) board.Deck {
     return switch (id) {
         .jog_l => .left,
         .jog_r => .right,
-        .power, .panel, .mixer => unreachable,
+        .power, .mixer => unreachable,
     };
 }
 
@@ -681,7 +679,6 @@ fn runMachine(self: *Controls, event: machine.Event) void {
             const link = &self.links[
                 @backingInt(switch (frame) {
                     .mixer_settled => board.links.Id.mixer,
-                    .panel => board.links.Id.panel,
                 })
             ];
             if (!link.isOpen()) continue;
@@ -692,7 +689,7 @@ fn runMachine(self: *Controls, event: machine.Event) void {
         .outputs => |open| self.outputs(open),
         .say => |line| switch (line.what) {
             .starting, .stopping => machine_log.info("{s}", .{machine.Line.words(line.what)}),
-            .power_unanswered, .mixer_unanswered, .panel_unanswered, .streams_waiting, .screen_unseen => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
+            .power_unanswered, .mixer_unanswered, .streams_waiting, .screen_unseen => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
             else => machine_log.info("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
         },
     };

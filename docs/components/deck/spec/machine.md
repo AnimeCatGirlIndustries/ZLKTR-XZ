@@ -19,7 +19,7 @@ phase (`threads/deck_phase.zig`). Standby is not built.
 | 1 | The kernel's link driver clocks every link from its binding. A link nothing has written is sent zeros, which carry no check a microcontroller accepts. The power controller is assumed to keep the outputs muted on them: it is not known what it does with frames it refuses, and it may hold the last frame it accepted | the kernel |
 | 2 | The supervisor writes the governor, places the audio interrupt, sets the identity, brings the interface up and starts the program | `src/supervisor/plan.zig` |
 | 3 | Each deck's thread opens its sound device, asks its stream, prepares it and writes blocks of silence from its first turn: the card's streams run from here. It opens its jog's node to read | `threads/deck.zig`, `audio/Output.zig` `open` |
-| 4 | The controls thread opens the five links in the board's order (power, panel, mixer, the two jogs). Opening writes nothing: the panel's and the mixer's frames are the machine's owner's to write, in its steps; the jogs' displays are written from its panel step. The power controller is written nothing | `threads/Controls.zig` `run`, `links/Link.zig` `open` |
+| 4 | The controls thread opens the four links in the board's order (power, mixer, the two jogs). Opening writes nothing: the mixer's frame is the machine's owner's to write, in its steps; the jogs' displays are written from the start. The power controller is written nothing. The panel's update port is not opened: the program has no link to it ([links.md](links.md)) | `threads/Controls.zig` `run`, `links/Link.zig` `open` |
 | 5 | The draw thread opens the display and shows its first frame. The backlight is as the kernel left it | `threads/Draw.zig` |
 | 6 | The machine's owner takes the start's steps in order (below, "What is built") and asks the outputs open at the first tick on which their conditions all hold, with no wait of a fixed time | `machine/root.zig`, run by `threads/Controls.zig` |
 
@@ -103,7 +103,7 @@ a write was taken; the rest is the kernel's third ask.
 
 The owner's decision (D113, 2026-11-25): "The program unmutes through the driver as soon as
 its audio is running and silent, with no fixed wait." So the release is asked at the first
-tick on which the start's conditions all hold: the mixer's frame gone out, the panel's, every
+tick on which the start's conditions all hold: the mixer's frame gone out, every
 deck's stream running with its block silent and the sound processor's clock taking its frames
 (the bit and frame clocks are the processor's, the SoC's port answers them, so frames taken
 are the stream running in fact), and the screen's first frame. Each is state the program
@@ -134,10 +134,9 @@ before:
 |---|---|---|
 | 1 | The power controller's frame, muted, lights off | the link has answered a frame |
 | 2 | The mixer's frame: its settings, the startup flag set, no standby asked. By the mixer's firmware byte 33 is part of player 2's slider tempo, not a start flag, and the startup flag only starts its tasks, no sooner than 7 s of its own clock, touching neither the DSP nor the converters | the mixer has answered a frame |
-| 3 | The panel's frame and the jogs' displays at rest | each has answered |
-| 4 | The streams, silence | each deck's stream has ended a period: its clock seen running |
-| 5 | The screen: the first frame, then the backlight | the frame's flip is done |
-| 6 | The outputs | asked at the first tick on which steps 1 to 5 are done and every deck still runs silent: no wait of a fixed time |
+| 3 | The streams, silence | each deck's stream has ended a period: its clock seen running |
+| 4 | The screen: the first frame, then the backlight | the frame's flip is done |
+| 5 | The outputs | asked at the first tick on which steps 1 to 4 are done and every deck still runs silent: no wait of a fixed time |
 | 7 | The outputs open | the driver's call has returned |
 | 8 | The lights, the decks, the mixer's settings | at once |
 
@@ -201,19 +200,18 @@ whether the start is warm (`Link.outputsState`, bits 0 to 3; the mute's two bits
 | — | the first tick | `starting` |
 | 1 | the power controller's frame carried (`OUTPUTS_STATE` bit 1): the driver's own, sent from its binding with no release asked; the program writes the node nothing (the driver refuses a write) | `power controller: the driver's frame carried, the release not asked; nothing written by the program (N ms)` |
 | 2 | the mixer's frame (its settings, the startup flag set, no standby asked), written until the driver takes it; done when it has gone out on the wire. No reply is waited for: the driver delivers a reply only when it changes, and the mixer's follows its inputs | `mixer: its frame gone out (N ms)` |
-| 3 | the panel's frame, written until the driver takes it; done when it has gone out. The jogs' displays are written from the start, as before: they carry no sound | `panel: its frame gone out (N ms)` |
-| 4 | every deck's report says `running` and its last step 0 | `streams: every deck running silent (N ms)` |
-| 5 | the draw thread has shown a frame (`Draw.Said.frames`); passed where nothing draws | `screen: its first frame shown (N ms)` |
-| 6 | the outputs asked at the first tick on which steps 1 to 5 are done, every deck still running silent and nothing held by the selection; a deck no longer ready goes back to step 4 | `outputs: the release asked: every deck running silent, the mixer's frame gone out (N ms)`, N from the first tick |
-| 7 | the outputs call with "open", which returns at once | the controls' `the running frame taken: the mute's release asked (N ms)` |
+| 3 | every deck's report says `running` and its last step 0. The jogs' displays are written from the start: they carry no sound | `streams: every deck running silent (N ms)` |
+| 4 | the draw thread has shown a frame (`Draw.Said.frames`); passed where nothing draws | `screen: its first frame shown (N ms)` |
+| 5 | the outputs asked at the first tick on which steps 1 to 4 are done, every deck still running silent and nothing held by the selection; a deck no longer ready goes back to step 3 | `outputs: the release asked: every deck running silent, the mixer's frame gone out (N ms)`, N from the first tick |
+| 6 | the outputs call with "open", which returns at once | the controls' `the running frame taken: the mute's release asked (N ms)` |
 | — | the driver says the mute is open (`OUTPUTS_STATE` bit 2), waited for with no limit and nothing said while it is not | `running: the mute open, by the driver's word (N ms)`, from the first tick |
 | stop | at the controls' stop, once the decks are done or after their wait, a sequence of steps each looked at on the tick with its limit; the controls thread lets the links go once it is `off`. Today one step: the outputs call with "muted", where they were asked open (the wound-down frame: lights) | `stopping`, then `off: the wound-down frame taken: the lights; the mute is not closed by it (N ms)`, or `off: the wound-down frame not taken in the limit; going on (N ms)` |
 
-Steps 1, 2, 3 and 5 are passed at `config.machine.step_limit_ms` (1 s) when their part says
+Steps 1, 2 and 4 are passed at `config.machine.step_limit_ms` (1 s) when their part says
 nothing, or their frame never goes out, the line then a
-warning (`... in the limit; going on`); step 4 is waited
-for, said once at the limit. A node opened again mid-run is written its setting for the
-state reached: the mixer's settled frame and the panel's, once each was taken.
+warning (`... in the limit; going on`); step 3 is waited
+for, said once at the limit. The mixer's node opened again mid-run is written its setting
+for the state reached: its settled frame, once it was taken.
 
 In the utility plan (`dev` on the kernel's line) `/run/deck.machine` is read every
 `config.machine.selection_read_ms` (500): `starting` holds the machine short of asking the
@@ -242,7 +240,7 @@ interrupted at any step.
 Built first against the earlier driver (a frame "gone out" taken as a write taken), then on
 key `c011bf6b`'s: a frame gone out is its node writable again; on key `ce0a06dd`'s, `running`
 waits for the mute open. The mute is read at the controls' tick, not by the blocking wait
-(`OUTPUTS_WAIT` 2): the thread that reads it holds the jogs, the panel and the mixer, which
+(`OUTPUTS_WAIT` 2): the thread that reads it holds the jogs and the mixer, which
 must not stop for it. The lights by field (`MCULINK_IOC_POWER_SET`) are not used: no light
 of the power controller's frame is charted ([links.md](links.md)), so the program has none of
 its own to set, and the driver's stock lights stand.
@@ -263,7 +261,7 @@ what is asked and of the first opening, not of a mute at every stop.
 
 | | Held by | In |
 |---|---|---|
-| The release is asked of the power controller only once `machine: running` is near: no frame that asks it is sent before the owner's step 7 | the frames at the power controller's far end, read by the kernel's project's description of the frame, against the console's lines | a start of the machine; a restart of the program; the program killed |
+| The release is asked of the power controller only once `machine: running` is near: no frame that asks it is sent before the owner's step 6 | the frames at the power controller's far end, read by the kernel's project's description of the frame, against the console's lines | a start of the machine; a restart of the program; the program killed |
 | `machine: running` is never said before the mute line is raised | the emulator's power controller model, its mute line read over the monitor | the same, on the emulator's release that has the model |
 | After a power-off nothing asks the release again until a start | the frames | a restart of the machine; a power-off |
 
@@ -283,4 +281,4 @@ machine, by ear: the kernel's session's list.
 | The mixer's standby at a power-off | the stop's step for it (the request, then "standby prepared" in the reply's byte 0 bit 7 within a limit) goes before the power controller's power-down, only on a stop that ends in a power-off: never at a restart, since the DSP would stay in reset. The kernel's driver puts it in its own power-off path too, for a machine with no program; done twice it is harmless. Not built |
 | What keeps a warm start silent with the mute already open | the kernel's and audio sessions are asked what hardware or codec mute exists, owned by the driver and exposed to the program; it becomes a condition of the start when named |
 | Whether the streams close in standby | the table says silence; closing them saves power and costs the start of the card's clocks at a wake |
-| The off frame of the mixer, the panel and the jogs | not known: what the microcontrollers do with no traffic, and what the stock start sends first ([links.md](links.md), "What a stock cold start sends") |
+| The off frame of the mixer and the jogs | not known: what the microcontrollers do with no traffic, and what the stock start sends first ([links.md](links.md), "What a stock cold start sends") |

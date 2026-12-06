@@ -1,6 +1,10 @@
-//! The five microcontrollers of the control surface and the links to them: the power
-//! controller, the panel, the mixer and the two jogs. Each is a node of the kernel's link
-//! driver; a read gives one reply of the microcontroller's, a write is one frame to it.
+//! The microcontrollers of the control surface the deck talks to, and the links to them: the
+//! power controller, the mixer and the two jogs. Each is a node of the kernel's link driver;
+//! a read gives one reply of the microcontroller's, a write is one frame to it. The panel's
+//! microcontroller has a port from the SoC too, but for its firmware's update only (the
+//! service manual's schematic, "PNL_xCS1: For Update from i.MX"): its keys, knobs and lights
+//! travel on the mixer's link, so the deck has no link to it, and the kernel transfers on
+//! that port only when an update tool writes (its node `/dev/mcu-panel-update`).
 //!
 //! The authority for every number here is the driver's own table: xz-linux,
 //! xz/docs/mculink/spec/README.md, "The table of kinds" and "Device tree". The driver is
@@ -11,7 +15,6 @@ const std = @import("std");
 
 pub const Id = enum(u3) {
     power,
-    panel,
     mixer,
     jog_l,
     jog_r,
@@ -42,7 +45,6 @@ pub const Link = struct {
 
 pub const table = [count]Link{
     .{ .id = .power, .label = "power", .node = "/dev/mcu-power", .read = 36, .write = 116, .pacing = .polled },
-    .{ .id = .panel, .label = "panel", .node = "/dev/mcu-panel", .read = 20, .write = 20, .pacing = .polled },
     .{ .id = .mixer, .label = "mixer", .node = "/dev/mcu-mixer", .read = 56, .write = 96, .pacing = .gated },
     .{ .id = .jog_l, .label = "jog-l", .node = "/dev/mcu-jog-l", .read = 24, .write = 148, .pacing = .gated },
     .{ .id = .jog_r, .label = "jog-r", .node = "/dev/mcu-jog-r", .read = 24, .write = 148, .pacing = .gated },
@@ -105,8 +107,8 @@ test "the check is CRC-16/X-25" {
 }
 
 test "the bytes each reply's check covers are the driver's table's" {
-    // xz-linux, the table of kinds: 0 to 31, 0 to 15, 0 to 51, 0 to 19
-    const covered = [count]usize{ 32, 16, 52, 20, 20 };
+    // xz-linux, the table of kinds: 0 to 31, 0 to 51, 0 to 19
+    const covered = [count]usize{ 32, 52, 20, 20 };
     for (table, covered) |link, n| try testing.expectEqual(n, link.read - tail_len);
     try testing.expectEqual(@as(u16, 56), max_read);
     try testing.expectEqual(@as(u16, 148), max_write);

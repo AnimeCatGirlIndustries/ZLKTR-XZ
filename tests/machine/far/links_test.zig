@@ -40,7 +40,7 @@ fn firmwareOf(comptime id: links.Id) []const struct { usize, u8 } {
     return switch (id) {
         .mixer => &.{ .{ 48, 0x01 }, .{ 49, 0x16 } },
         .jog_l, .jog_r => &.{ .{ 2, 0x44 }, .{ 16, 0x04 }, .{ 17, 0x08 } },
-        .power, .panel => &.{},
+        .power => &.{},
     };
 }
 
@@ -107,10 +107,7 @@ fn awaitMixer(link: *Link, sent: []const u8) !record.Frame {
 }
 
 test "the mixer: a reply at its far end is told once; the same again is not; a changed one is" {
-    // The mixer, not the panel: the panel has no control and its replies are the echo of
-    // what it was sent (the kernel's panel.md), where the mixer takes a far end's reply as
-    // its inputs. Both the emulator's locked model and the one from the kernel's documents
-    // pass it
+    // The mixer takes a far end's reply as its inputs
     var link = Link.init(.mixer, .read_write);
     try testing.expect(link.open());
     defer link.close();

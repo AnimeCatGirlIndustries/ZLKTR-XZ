@@ -1,8 +1,14 @@
 # The links
 
-The control surface's five microcontrollers, each behind a node of the kernel's link driver,
-and the touch controller behind an input device: what this program reads and writes on each,
-byte by byte, and who opens what. The jogs' display frames are
+The control surface's microcontrollers this program talks to (the power controller, the
+mixer and the two jogs), each behind a node of the kernel's link driver, and the touch
+controller behind an input device: what this program reads and writes on each, byte by byte,
+and who opens what. The panel's microcontroller has a port from the SoC for its firmware's
+update only (the service manual's schematic: "PNL_xCS1: For Update from i.MX / PNL_xCS2: For
+Normal operation from MIXER UCOM"; its block diagram: "SPI/CS For only update"). Its keys,
+knobs and lights travel on the mixer's link, its firmware only echoes what that port is sent,
+and the kernel transfers on it only when a frame is written (its node
+`/dev/mcu-panel-update`, the pacing "written"). The program never opens it. The jogs' display frames are
 [jog-display.md](jog-display.md); what a jog's reply means to its deck is
 [controls.md](controls.md), "The jog's reply".
 
@@ -14,13 +20,13 @@ byte by byte, and who opens what. The jogs' display frames are
 | `src/deck/links/record.zig` | one read of a node as a `Record`: a reply (`Frame`) or the device's `State` |
 | `src/deck/links/Reader.zig` | reading a node: `next`, and what is counted of the reads |
 | `src/deck/links/Link.zig` | a node owned: `open` by its `Use`, `next`, `write`, `close`, the outputs call |
-| `src/deck/links/idle_frames.zig` | the frame written to the panel and the mixer at each open |
+| `src/deck/links/idle_frames.zig` | the frame written to the mixer at each open |
 | `src/deck/links/mixer_frame.zig` | the mixer's frame made by field: `Frame`, `Standby`, `write` |
 | `src/deck/links/control_map.zig` | which bytes of the power controller's and the mixer's replies are which control (`map`), and the decoder that tells their changes |
 | `src/deck/links/jog_display.zig` | a jog's display frame ([jog-display.md](jog-display.md)) |
 | `src/deck/links/touch.zig` | the touch controller's input events as reports, a report as a pixel of the panel |
 | `src/deck/links/TouchDevice.zig` | the touch controller's input device, found by its name, read, closed |
-| `src/deck/threads/Controls.zig` | the thread that opens the power controller's, the panel's and the mixer's links to read and write, each jog's to write, and the touch device |
+| `src/deck/threads/Controls.zig` | the thread that opens the power controller's and the mixer's links to read and write, each jog's to write, and the touch device |
 | `src/deck/threads/deck.zig` | each deck's thread, which opens its own jog's node to read ([controls.md](controls.md)) |
 | `src/deck/config.zig` | `touch` (the device's name, the line to the panel's pixels, the greatest pressure), `control.records_a_wake` |
 | `src/probes/links-chart/` | a probe, not part of the program: every link opened and each changed byte said as a line, for charting at the unit |
@@ -52,7 +58,7 @@ The kernel's link driver is xz-linux's (`drivers/misc/mculink/`; its spec
 | One reader a node | a second open for reading is refused (`EBUSY`). Writers are not counted: one thread reads a node while another writes it, on one file or two |
 | What goes out | zeros on every transfer until the first write since the driver bound; then the frame last written, on every transfer, until the next write, across every close and open |
 | When a write is taken | only while no frame written before it waits to go out: the node is writable (`EPOLLOUT`) exactly then, and a non-blocking write is otherwise refused with `EAGAIN` |
-| Pacing | `power` and `panel` are polled every 2 ms from the driver's binding. `mixer` and the jogs exchange while their microcontroller asserts its ready line, at least 1 ms apart. A write starts no exchange |
+| Pacing | `power` is polled every 2 ms from the driver's binding. `mixer` and the jogs exchange while their microcontroller asserts its ready line, at least 1 ms apart. A write starts no exchange |
 | What is read | a reply only when it differs from the last delivered, once after every open, and once after the device answers again. A reader needs to write nothing to be answered |
 | A node that goes | its driver unbound: a read gives `ENODEV` or nothing, a write `ENODEV`, a poll `EPOLLHUP` |
 | The check | CRC-16/X-25 (reflected `0x8408`, initial and final XOR `0xffff`), big endian, over every byte but the last four of a frame or reply; the last two are zero. The driver drops a reply that fails it |
@@ -62,7 +68,6 @@ The kernel's link driver is xz-linux's (`drivers/misc/mculink/`; its spec
 | Link | Node | Read | Written | Pacing | Opened by, for |
 |---|---:|---:|---:|---|---|
 | `power` | `/dev/mcu-power` | 36 | 116 | polled | the controls thread: read, and the outputs call |
-| `panel` | `/dev/mcu-panel` | 20 | 20 | polled | the controls thread: read and write |
 | `mixer` | `/dev/mcu-mixer` | 56 | 96 | gated | the controls thread: read and write |
 | `jog-l`, `jog-r` | `/dev/mcu-jog-l`, `/dev/mcu-jog-r` | 24 | 148 | gated | its deck's thread, read; the controls thread, write-only |
 
@@ -139,22 +144,6 @@ The stock program's frame moves at its start only in byte 51 bit 0, a light of t
 deck's block, on and off every quarter second for some 5 s, then on
 (`../xz-vault/sittings/20261124-stock-cold-start/`).
 
-## The panel
-
-### Read (20 bytes)
-
-Nothing is read. By the panel's firmware its reply is the echo of the three blocks it is sent,
-and no control reaches this link (xz-linux, `xz/docs/mculink/spec/panel.md`). The control map
-has no row of it.
-
-### Written (20 bytes), at each open
-
-| Bytes | Written | Standing |
-|---:|---|---|
-| 0–15 | `a5` twelve times, then `00` four times: three constant blocks, the two decks' and a common one, by the panel's firmware (panel.md) | copied: the stock program writes this one frame from its first to its last; what each block's bytes mean is not stated |
-| 16–17 | the check | |
-| 18–19 | `00` | |
-
 ## The mixer
 
 ### Read (56 bytes)
@@ -228,7 +217,7 @@ From a bus trace of the stock software's cold start with nothing touched
 |---|---|---|
 | all | zeros on every link from the driver's binding until the first frame | the same |
 | `power` | 116 bytes a transfer, the release of the mute asked in its first frame; byte 51 bit 0, a light, toggling for some 5 s; then the driver's settled frame byte for byte | nothing; the outputs call makes the driver send that frame |
-| `panel` | the one frame above, from its first frame to its last | that frame |
+| the panel's update port | one frame of twelve `a5`, from its first frame to its last, which the panel's firmware only echoes | nothing: not opened |
 | `mixer` | the frame above with its counter from 1, the second player's tempo its own speed (byte 33 `0x10`) in the first 49 frames | that frame, the tempo 0 |
 | the jogs | the first five or six frames with header byte 0 `02`, bytes 6–7 `00 80`, bytes 83–84 and 93–94 zero; then byte 0 `00`, 6–7 `0c 83`, 83–84 `01 01`, 93–94 `7f 7f`, and from about 30 ms on the display's records every 10 to 15 ms. Byte 12 is `10` on the left jog's link and `20` on the right's | at rest with nothing loaded, the stock frame at rest but for the record's number and bytes 35–36 ([jog-display.md](jog-display.md)) |
 
@@ -276,8 +265,8 @@ thread publishes the replies and frames written per link in its `Said`.
 The names under which xzii's `/run/deck.stats` printed these are kept for when the stats are
 built here: `mcu.<label>.frames`, `.lost`, `.malformed`, `.unknown`, `.open`, `.answering`,
 `.written`, `.refused`; `jog.ok`, `jog.bad_crc`, `jog.period.0`, `jog.period.1`;
-`panel.uncharted`; `touch.open`, `touch.reports`. `<label>` is `power`, `panel`, `mixer`,
-`jog-l` or `jog-r`. A published name is never renamed.
+`touch.open`, `touch.reports`. `<label>` is `power`, `mixer`, `jog-l` or `jog-r`; `panel` and
+`panel.uncharted` are retired with the panel's link. A published name is never renamed.
 
 ## Proposed: the lights and the mixer's settings
 
@@ -301,7 +290,6 @@ alone; the rest have none. They are reached by five routes.
 | A jog's frame | PLAY, CUE, LOOP IN, LOOP OUT and the ring light of that deck; its buttons', its display's and its ring's brightness | header byte 6 bits 0 to 3 the PLAY, CUE, LOOP IN and LOOP OUT lights; byte 7 bit 0 the ring light (lit only with byte 5's low nibble not 0); byte 4 low nibble the buttons' brightness less one; byte 5 the display's brightness less one and the ring's; byte 7 bit 7 the backlight's gate (read: xz-linux, `xz/docs/mculink/spec/jog.md`) |
 | The power controller's frame | the deck and pad lights: the pads' colours and modes (HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP), loop in, loop out, reloop, 4 BEAT, SLIP, REVERSE, VINYL, SYNC, MASTER, MASTER TEMPO, TEMPO RESET, and the wake light | bytes 0–51 are deck 1's lights and 52–103 deck 2's (read): in each, 48 levels, one a light (the pads and the grid of lights), then byte 49 eight on/off lights, byte 51 bit 0 one more; 104 bit 0 the standby light; 105 a level for the lights. Which light each level and flag is, is not charted. The driver composes this frame from fields; the lights are asked of it, never written to the node (the kernel's spec, power-controller.md). The controller lights everything itself for its first 7 s |
 | The mixer's frame | none charted | byte 7 bits 4–5 are the buttons' brightness less one (read), agreeing with the jogs' byte 4. The mixer section's lights (each channel's CUE, SOUND COLOR FX, BEAT FX, MIC, talkover, feedback, MASTER CUE, MASTER CLIP, every meter segment) move with no byte the SoC writes: their own microcontrollers drive them, or the link between the mixer's and the panel's, which the SoC does not see. Not known |
-| The panel's frame | none | constant in every capture, while lights blink |
 
 USB 1's and USB 2's access lights have no known route.
 
@@ -427,7 +415,7 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
 |---|---|
 | `record.zig`, `control_map.zig`, `idle_frames.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every row told alone when its bytes change, no two rows on one bit, a reply off the unit witnessing the sliders; the recorded frames' lengths and checks, the mixer's counter; the touch decoder and the line |
 | `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the outputs call, one reader, a write-only open beside a reader, a frame waiting on a device that never asks, a node unbound and bound again |
-| `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a panel reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
+| `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |
 | `tests/machine/far/chart_test.zig` (`far`) | the charting probe's lines |
 
@@ -455,7 +443,7 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
 - The mixer's standby, startup and test bits, and the reply's standby prepared, are read from
   the stock host's code and not tried on the unit. The program never asks standby; when it
   does, only before a power-down.
-- The panel's frame and the jogs' fields are not yet restated from the kernel's spec, whose
+- The jogs' fields are not yet restated from the kernel's spec, whose
   files for them are being written.
 - The mixer's settings beyond the seven validated ones, and the players' and beat records, are
   meanings read from the stock software, never seen moving but at a load.

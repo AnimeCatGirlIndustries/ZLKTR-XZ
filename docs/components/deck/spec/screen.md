@@ -416,7 +416,7 @@ A key found already down at a link's first reply is not a press.
 | NETWORK | 6 | `PORT` | its port, or `--` | |
 | NETWORK | 7 | `FILES` (a cell) | `BROWSE SERVER`; `NO SERVER` dim | opens the file browser |
 
-INFO's twenty rows (`targets.InfoRow`, `menu.value`). A heading is its label in `chosen`.
+INFO's nineteen rows (`targets.InfoRow`, `menu.value`). A heading is its label in `chosen`.
 A value that could not be had is dim.
 
 | Row | Label | Value | From |
@@ -426,17 +426,17 @@ A value that could not be had is dim.
 | 2 | `KERNEL` | the release, or `--` | `uname` |
 | 3 | `BOOT LOADER` | the version, then our build of it when the tree names one; `--` | `/proc/device-tree/chosen/u-boot,version`, `.../xzii,u-boot-build` |
 | 4 | `HARDWARE` | heading | |
-| 5 to 7 | `LINK POWER`, `LINK PANEL`, `LINK MIXER` | `N/S`, or `SILENT` | the controls thread's count of replies, over a beat |
-| 8, 9 | `LINK JOG L`, `LINK JOG R` | `N/S`, then `REOPENED N` and `GAPS N` when not 0; `SILENT` | the deck's own counts |
-| 10 | `SOUND` | each deck's phase (`RUNNING`, `SUSPENDED`, `TRYING`, `FADING`, `DONE`, `FAILED`, `--`), then `UNDERRUNS N`, both decks' summed | the decks' reports and counts |
-| 11 | `DISPLAY` | `60.0 HZ REPEATED N`, or `--` | `Draw.Said` |
-| 12 | `TOUCH` | `FOUND`, or `NOT FOUND` | `Controls.Said.touch` |
-| 13, 14 | `USB 1`, `USB 2` | `EMPTY`, or `CHECKING`, `REFUSED` (with `NOT EXFAT`, `UNREADABLE` or `NOT MOUNTED`), `MOUNTING`, `PRESENT`, `LEAVING`, `EJECTED`, `STUCK` and the volume's name | the disk thread's `volume.State` |
-| 15 | `TEMPERATURE` | `48.3 C`, or `--` | `/sys/class/thermal/thermal_zone0/temp` |
-| 16 | `NETWORK` | heading | |
-| 17 | `ETHERNET` | the interface, then `UP N MB/S`, `UP`, `DOWN` or `NOT READY`; `NOT FOUND` | `/sys/class/net/<name>/operstate`, `speed` |
-| 18 | `ADDRESS` | the deck's IPv4 address as discovery announces it (the DHCP lease while there is one, else the link-local address), `NONE`, or `--` | `os.net.sourceTo` |
-| 19 | `PEER` | the last desktop paired, folded; `UNNAMED`; `NONE`; `NOT SERVING` | `net.pairing.Pairing` |
+| 5, 6 | `LINK POWER`, `LINK MIXER` | `N/S`, or `SILENT` | the controls thread's count of replies, over a beat |
+| 7, 8 | `LINK JOG L`, `LINK JOG R` | `N/S`, then `REOPENED N` and `GAPS N` when not 0; `SILENT` | the deck's own counts |
+| 9 | `SOUND` | each deck's phase (`RUNNING`, `SUSPENDED`, `TRYING`, `FADING`, `DONE`, `FAILED`, `--`), then `UNDERRUNS N`, both decks' summed | the decks' reports and counts |
+| 10 | `DISPLAY` | `60.0 HZ REPEATED N`, or `--` | `Draw.Said` |
+| 11 | `TOUCH` | `FOUND`, or `NOT FOUND` | `Controls.Said.touch` |
+| 12, 13 | `USB 1`, `USB 2` | `EMPTY`, or `CHECKING`, `REFUSED` (with `NOT EXFAT`, `UNREADABLE` or `NOT MOUNTED`), `MOUNTING`, `PRESENT`, `LEAVING`, `EJECTED`, `STUCK` and the volume's name | the disk thread's `volume.State` |
+| 14 | `TEMPERATURE` | `48.3 C`, or `--` | `/sys/class/thermal/thermal_zone0/temp` |
+| 15 | `NETWORK` | heading | |
+| 16 | `ETHERNET` | the interface, then `UP N MB/S`, `UP`, `DOWN` or `NOT READY`; `NOT FOUND` | `/sys/class/net/<name>/operstate`, `speed` |
+| 17 | `ADDRESS` | the deck's IPv4 address as discovery announces it (the DHCP lease while there is one, else the link-local address), `NONE`, or `--` | `os.net.sourceTo` |
+| 18 | `PEER` | the last desktop paired, folded; `UNNAMED`; `NONE`; `NOT SERVING` | `net.pairing.Pairing` |
 
 The status is made whole by the main thread at each beat (`lifecycle.gather`). A rate is
 the count's move since the last beat, as a second's worth (`info.perSecond`).

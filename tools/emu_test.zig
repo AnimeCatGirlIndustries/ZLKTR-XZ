@@ -44,9 +44,10 @@
 //! emulator then gives it a blank chip in memory, forgotten when the machine stops: what a
 //! start's machine writes there, as the recovery's start does, is that start's alone.
 //!
-//! Every start has this program at the far end of each of the machine's five microcontroller
-//! links (the run directory's sockets `power`, `panel`, `mixer`, `jog-l`, `jog-r`), standing
-//! in for the microcontrollers. The power controller's reply says the power switch is on from
+//! Every start has this program at the far end of each of the deck's microcontroller links
+//! (the run directory's sockets `power`, `mixer`, `jog-l`, `jog-r`), standing in for the
+//! microcontrollers. The panel's update port has a socket too, which nothing here speaks on:
+//! the deck has no link to it. The power controller's reply says the power switch is on from
 //! the start, and off once what the start is for has been said. The machine's first program
 //! then turns the machine off, and the machine itself is asked whether its power is off (over
 //! its monitor, the run directory's `qmp` socket).
@@ -981,7 +982,7 @@ const FarEnd = struct {
 
     /// A reply of the microcontroller's, whole, in one write.
     ///
-    /// A polled model (the power controller, the panel) takes a whole reply written here as
+    /// A polled model (the power controller) takes a whole reply written here as
     /// what it answers from now on.
     ///
     /// A gated model (the mixer, the jogs) is a byte pipe: what is written here is queued,
@@ -2406,12 +2407,12 @@ test "the command that runs a failure again: its area, each once, and the case t
 
     const output =
         \\1/3 link_test.test.the first case...OK
-        \\2/3 link_test.test.the panel's first open: the state...expected 1, found 2
+        \\2/3 link_test.test.the power controller's first open: the state...expected 1, found 2
         \\FAIL (TestExpectedEqual)
         \\3/3 link_test.test.another...FAIL (TestUnexpectedResult)
         \\1 passed; 0 skipped; 2 failed.
     ;
-    try testing.expectEqualStrings("the panel's first open: the state", failedCase(output).?);
+    try testing.expectEqualStrings("the power controller's first open: the state", failedCase(output).?);
     // nothing that says a case failed, and a name that cannot go between double quotes as it is
     try testing.expect(failedCase("All 3 tests passed.\n") == null);
     try testing.expect(failedCase("some output 1/2 of the way\n") == null);
@@ -2483,11 +2484,11 @@ test "what a test asks of the far ends: a reply, a frame to have been sent, a to
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const panel_reply = hexRun("00", 19) ++ "7f";
-    const reply = (try Mark.parse(arena, "reply panel " ++ panel_reply)).reply;
-    try testing.expectEqual(links.Id.panel, reply.link);
-    try testing.expectEqual(@as(usize, 20), reply.bytes.len);
-    try testing.expectEqual(@as(u8, 0x7f), reply.bytes[19]);
+    const jog_reply = hexRun("00", 23) ++ "7f";
+    const reply = (try Mark.parse(arena, "reply jog-r " ++ jog_reply)).reply;
+    try testing.expectEqual(links.Id.jog_r, reply.link);
+    try testing.expectEqual(@as(usize, 24), reply.bytes.len);
+    try testing.expectEqual(@as(u8, 0x7f), reply.bytes[23]);
     // a frame sent a jog is its written length, not its reply's
     const sent = (try Mark.parse(arena, "sent jog-l " ++ hexRun("ab", 148))).sent;
     try testing.expectEqual(links.Id.jog_l, sent.link);
@@ -2735,25 +2736,26 @@ test "a marked line that is anything else is malformed" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const good = hexRun("00", 20);
+    const good = hexRun("00", 24);
     for ([_][]const u8{
         "",
-        "replies panel " ++ good,
+        "replies jog-r " ++ good,
         "reply",
-        "reply panel",
-        // a link there is none of
+        "reply jog-r",
+        // a link there is none of, and the panel's, which the deck has no link to
         "reply jog " ++ good,
+        "reply panel " ++ hexRun("00", 20),
         // not the link's length: one byte short, one over, the written length for a reply
-        "reply panel " ++ hexRun("00", 19),
-        "reply panel " ++ good ++ "00",
+        "reply jog-r " ++ hexRun("00", 23),
+        "reply jog-r " ++ good ++ "00",
         "reply jog-l " ++ hexRun("00", 148),
         "sent jog-l " ++ hexRun("00", 24),
         // not hex
-        "reply panel " ++ "0g" ++ hexRun("00", 19),
+        "reply jog-r " ++ "0g" ++ hexRun("00", 23),
         // more than was asked for, and a second space
-        "reply panel " ++ good ++ " 00",
-        "reply  panel " ++ good,
-        "reply panel " ++ good ++ " ",
+        "reply jog-r " ++ good ++ " 00",
+        "reply  jog-r " ++ good,
+        "reply jog-r " ++ good ++ " ",
         "touch",
         "touch down",
         "touch up now",
@@ -2802,8 +2804,8 @@ test "a line broken in its middle, and by two kernel lines, is joined; the kerne
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     // a long mark sent in three pieces, a kernel line after the first and another after the second
-    const m = try mendedOf(arena, &.{"zlktr-far: reply panel 0011[    7.000001] usb 1-1.1: USB disconnect\r\n2233[    7.000002] sd 0:0:0:0: gone\r\n4455\r\nafter\r\n"});
-    try testing.expectEqualStrings("[    7.000001] usb 1-1.1: USB disconnect\n[    7.000002] sd 0:0:0:0: gone\nzlktr-far: reply panel 001122334455\nafter\n", m.text.items);
+    const m = try mendedOf(arena, &.{"zlktr-far: reply mixer 0011[    7.000001] usb 1-1.1: USB disconnect\r\n2233[    7.000002] sd 0:0:0:0: gone\r\n4455\r\nafter\r\n"});
+    try testing.expectEqualStrings("[    7.000001] usb 1-1.1: USB disconnect\n[    7.000002] sd 0:0:0:0: gone\nzlktr-far: reply mixer 001122334455\nafter\n", m.text.items);
     // one of our lines was broken, however many times
     try testing.expectEqual(@as(u32, 1), m.count);
 }

@@ -153,11 +153,11 @@ test "a later reply names each byte that changed: its place, what it was, what i
 test "a reply's check is not a change: a reply that differs only there is the same" {
     var chart: Chart = .{ .origin_ns = 0 };
     var buf: [line_max]u8 = undefined;
-    const reply = replyOf(.panel, &.{.{ 3, 9 }});
-    _ = chart.reply(&buf, .panel, .{ .t_ns = 0, .seq = 1, .bytes = &reply });
-    const line = chart.reply(&buf, .panel, .{ .t_ns = at(0, 2), .seq = 2, .bytes = &reply });
-    try testing.expectEqualStrings("     0.002 panel reply 2 same\n", line);
-    try testing.expectEqual(@as(u32, 0), chart.changed[@backingInt(links.Id.panel)]);
+    const reply = replyOf(.mixer, &.{.{ 3, 9 }});
+    _ = chart.reply(&buf, .mixer, .{ .t_ns = 0, .seq = 1, .bytes = &reply });
+    const line = chart.reply(&buf, .mixer, .{ .t_ns = at(0, 2), .seq = 2, .bytes = &reply });
+    try testing.expectEqualStrings("     0.002 mixer reply 2 same\n", line);
+    try testing.expectEqual(@as(u32, 0), chart.changed[@backingInt(links.Id.mixer)]);
 }
 
 test "a reply that fails its check is said to, and the next is compared with the last good one" {

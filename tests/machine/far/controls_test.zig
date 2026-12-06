@@ -162,10 +162,10 @@ test "the controls thread: a slider moved at the power controller's far end is t
     far.sleepMs(300);
     try testing.expectEqual(deck.threads.Controls.Outputs.down, (try running.said()).outputs);
     // their clocks taking frames: the outputs asked at the first tick the conditions hold,
-    // with no wait of a fixed time; the steps whose far ends say nothing here (the mixer, the
-    // panel) are passed at their limit, which is the only time in it
+    // with no wait of a fixed time; the step whose far end says nothing here (the mixer) is
+    // passed at its limit, which is the only time in it
     for (&running.reports) |*report| report.publish(&reportAt(.running));
-    try running.awaitOutputs(.up, 3 * deck.config.machine.step_limit_ms + 1_000);
+    try running.awaitOutputs(.up, 2 * deck.config.machine.step_limit_ms + 1_000);
 
     // A stop: the decks say they are done, and the outputs are taken down
     for (&running.reports) |*report| report.publish(&reportAt(.done));
