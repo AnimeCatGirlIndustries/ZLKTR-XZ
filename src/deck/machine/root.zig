@@ -30,13 +30,13 @@ pub const Step = enum(u8) {
     mixer,
     /// 3: the panel's frame (the jogs' displays are written from the start: they carry no sound)
     panel,
-    /// 4: the streams running silent
+    /// 4: the streams running silent, the sound processor's clock taking their frames
     streams,
     /// 5: the screen's first frame
     screen,
-    /// 6: the settle
-    settle,
-    /// 7: the outputs open
+    /// 6: the outputs open: asked at the first tick on which every condition above holds,
+    /// with no wait of a fixed time (the owner's rule: the program unmutes as soon as its
+    /// audio is running and silent)
     outputs,
 };
 
@@ -61,7 +61,7 @@ pub const Frame = enum(u8) {
 /// What `/run/deck.machine` holds (the utility plan's alone): a state the machine is held
 /// at, and parts held at a setting whatever the state says.
 pub const Selection = struct {
-    /// Held at `starting`: the transition goes no further than the settle.
+    /// Held at `starting`: the transition goes no further than asking the outputs.
     hold_starting: bool = false,
     /// The outputs held muted.
     outputs_muted: bool = false,
@@ -146,9 +146,9 @@ pub const Line = struct {
         streams_waiting,
         screen,
         screen_unseen,
-        settle,
         held_starting,
         held_muted,
+        release_asked,
         running,
         release_waiting,
         stopping,
@@ -168,14 +168,14 @@ pub const Line = struct {
             .mixer_unanswered => "mixer: its frame not gone out in the limit; going on",
             .panel => "panel: its frame gone out",
             .panel_unanswered => "panel: its frame not gone out in the limit; going on",
-            .streams => "streams: every deck running silent",
+            .streams => "streams: every deck running silent, the sound processor's clock taking its frames",
             .streams_waiting => "streams: not yet running silent; waiting",
             .screen => "screen: its first frame shown",
             .screen_unseen => "screen: no frame in the limit; going on",
-            .settle => "settle: passed",
             .held_starting => "held at starting by the selection: the mute's release not asked",
             .held_muted => "the outputs held: the mute's release not asked, by the selection",
-            .running => "running: the release carried to the power controller, which opens its mute 2 s on and not before 10 s from its own start",
+            .release_asked => "outputs: the release asked: every deck running silent, the mixer's frame gone out",
+            .running => "running: the release carried; the controller opens its mute 2 s on, and on a cold start not before about 12.4 s from the supply",
             .release_waiting => "outputs: the release asked and not yet carried; waiting",
             .stopping => "stopping",
             .off => "off: the wound-down frame taken: the lights; the mute is not closed by it",
@@ -218,9 +218,6 @@ pub const Machine = struct {
     /// Whether the mixer's frame, and the panel's, were taken by the driver.
     mixer_settled: bool = false,
     panel_taken: bool = false,
-    /// When steps 2 and 4 were done: the settle is counted from the later.
-    mixer_done_ms: ?u64 = null,
-    streams_done_ms: ?u64 = null,
     /// A waiting line said once.
     waiting_said: bool = false,
     /// The outputs as last confirmed open.
@@ -329,17 +326,14 @@ pub const Machine = struct {
             },
             .mixer => switch (self.selection.mixer) {
                 .none => {
-                    self.mixer_done_ms = now;
                     self.done(effects, .mixer_held, now, .panel);
                 },
                 // done when the frame the driver took has gone out on the wire (its node
                 // writable again): a reply comes only when it changes, and the mixer's
                 // follows its inputs, not our frame. Passed at the limit otherwise
                 .settled => if (self.mixer_settled and seen.mixer_gone) {
-                    self.mixer_done_ms = now;
                     self.done(effects, .mixer_settled, now, .panel);
                 } else if (self.waited(now) >= limit) {
-                    self.mixer_done_ms = now;
                     self.done(effects, .mixer_unanswered, now, .panel);
                 } else if (!self.mixer_settled) effects.add(.{ .write = .mixer_settled }),
             },
@@ -352,7 +346,6 @@ pub const Machine = struct {
             } else if (!self.panel_taken) effects.add(.{ .write = .panel }),
             .streams => {
                 if (seen.decks_ready) {
-                    self.streams_done_ms = now;
                     self.done(effects, .streams, now, .screen);
                 } else if (!self.waiting_said and self.waited(now) >= limit) {
                     self.waiting_said = true;
@@ -361,19 +354,21 @@ pub const Machine = struct {
             },
             .screen => {
                 if (seen.screen_shown) {
-                    self.done(effects, .screen, now, .settle);
-                } else if (self.waited(now) >= limit) self.done(effects, .screen_unseen, now, .settle);
+                    self.done(effects, .screen, now, .outputs);
+                } else if (self.waited(now) >= limit) self.done(effects, .screen_unseen, now, .outputs);
             },
-            .settle => {
-                // a deck no longer ready: back to waiting for the streams
+            // asked at the first tick on which the conditions hold: every deck still running
+            // silent (one no longer ready sends the machine back to waiting for the streams),
+            // nothing held by the selection. The call is the thread's, and returns at once;
+            // one the driver refused is asked again by the thread at each tick. Running once a
+            // transfer has carried the release: the controller then opens its mute itself, 2 s on
+            .outputs => if (self.asked == null and !self.open) {
                 if (!seen.decks_ready) {
-                    self.streams_done_ms = null;
                     self.step = .streams;
                     self.step_ms = now;
+                    self.waiting_said = false;
                     return;
                 }
-                const from = @max(self.mixer_done_ms orelse now, self.streams_done_ms orelse now);
-                if (now -| from < config.machine.settle_ms) return;
                 if (self.selection.hold_starting) {
                     if (!self.waiting_said) {
                         self.waiting_said = true;
@@ -388,14 +383,12 @@ pub const Machine = struct {
                     }
                     return;
                 }
-                self.done(effects, .settle, now, .outputs);
+                effects.add(.{ .say = .{ .what = .release_asked, .ms = now -| (self.began_ms orelse now) } });
+                self.step_ms = now;
+                self.waiting_said = false;
                 self.asked = true;
                 effects.add(.{ .outputs = true });
-            },
-            // the call is the thread's, and returns at once; one the driver refused is asked
-            // again by the thread at each tick. Running once a transfer has carried the
-            // release: the controller then opens its mute itself, 2 s on
-            .outputs => if (self.open and seen.release_carried) {
+            } else if (self.open and seen.release_carried) {
                 self.state = .running;
                 effects.add(.{ .say = .{ .what = .running, .ms = now -| (self.began_ms orelse now) } });
             } else if (!self.waiting_said and self.waited(now) >= limit) {
@@ -442,7 +435,7 @@ fn run(m: *Machine, base: Seen, from: u64, to: u64) Effects {
     return last;
 }
 
-test "to running: the steps in their order, the outputs asked only the settle after the later of the mixer's frame and the streams, and running said when the call returns" {
+test "to running: the steps in their order, the outputs asked at the first tick every condition holds, and running said when a transfer has carried the release" {
     var m: Machine = .{};
     // the first tick: starting said, the power controller answered
     const first = m.next(.{ .seen = seenAt(1_000) });
@@ -461,6 +454,9 @@ test "to running: the steps in their order, the outputs asked only the settle af
     s.now_ms = 1_230;
     const panel = m.next(.{ .seen = s });
     try testing.expect(said(panel, .panel));
+    // the streams not yet running silent: no outputs, however long
+    s.now_ms = 1_400;
+    try testing.expect(!has(m.next(.{ .seen = s }), .{ .outputs = true }));
     // the streams ready at 1,500, the screen at 1,600
     s.now_ms = 1_500;
     s.decks_ready = true;
@@ -468,12 +464,10 @@ test "to running: the steps in their order, the outputs asked only the settle af
     s.now_ms = 1_600;
     s.screen_shown = true;
     try testing.expect(said(m.next(.{ .seen = s }), .screen));
-    // the settle from the streams' 1,500 (later than the mixer's 1,210): nothing before
-    s.now_ms = 1_500 + config.machine.settle_ms - 10;
-    try testing.expect(!has(m.next(.{ .seen = s }), .{ .outputs = true }));
-    s.now_ms = 1_500 + config.machine.settle_ms;
+    // the next tick, with every condition holding: the outputs asked, no time waited
+    s.now_ms = 1_610;
     const open = m.next(.{ .seen = s });
-    try testing.expect(has(open, .{ .outputs = true }) and said(open, .settle));
+    try testing.expect(has(open, .{ .outputs = true }));
     try testing.expectEqual(State.starting, m.state);
     // the call returns at once: not yet running, the release not carried
     try testing.expect(!said(m.next(.{ .outputs_done = .{ .open = true, .now_ms = s.now_ms + 5 } }), .running));
@@ -507,28 +501,38 @@ test "the release never carried: said once at the limit, and the machine waits f
     try testing.expectEqual(State.starting, m.state);
 }
 
-test "a restart of the program with the kernel long up takes the whole start: the outputs asked no sooner than the settle after its own streams" {
+test "a restart of the program with the kernel long up takes the whole start: the outputs asked only once its own streams run silent, never on the kernel's clock" {
     var m: Machine = .{};
     const t0: u64 = 181_000;
     var base = seenAt(t0);
-    base.decks_ready = true;
     base.screen_shown = true;
-    // each frame taken at once, as a driver that takes it does
+    // its streams not yet running silent for a second: nothing asked
     var t = t0;
-    var asked_at: ?u64 = null;
-    while (t < t0 + 20_000) : (t += 10) {
+    while (t < t0 + 1_000) : (t += 10) {
         var s = base;
         s.now_ms = t;
         const e = m.next(.{ .seen = s });
         for (e.slice()) |x| switch (x) {
             .write => |f| _ = m.next(.{ .taken = .{ .frame = f, .now_ms = t } }),
+            .outputs => return error.TestUnexpectedResult,
+            else => {},
+        };
+    }
+    // then ready: asked at once
+    base.decks_ready = true;
+    var asked_at: ?u64 = null;
+    while (t < t0 + 1_100) : (t += 10) {
+        var s = base;
+        s.now_ms = t;
+        const e = m.next(.{ .seen = s });
+        for (e.slice()) |x| switch (x) {
             .outputs => |o| if (o and asked_at == null) {
                 asked_at = t;
             },
             else => {},
         };
     }
-    try testing.expect(asked_at.? >= t0 + config.machine.settle_ms);
+    try testing.expect(asked_at.? <= t0 + 1_020);
 }
 
 /// Feed ticks from `from` to `to`, every 10 ms, the power controller answering, the decks
@@ -550,17 +554,19 @@ fn runMoving(m: *Machine, ready: bool, from: u64, to: u64) ?u64 {
     return asked;
 }
 
-test "a deck no longer ready in the settle sends the machine back to waiting for the streams, and the settle starts again from them" {
+test "a deck no longer ready before the outputs are asked sends the machine back to waiting for the streams, and they are asked once it is ready again" {
     var m: Machine = .{};
-    // the start's steps done, the settle under way, 1 s into it
-    try testing.expectEqual(@as(?u64, null), runMoving(&m, true, 0, 2_000));
-    try testing.expectEqual(Step.settle, m.step);
-    // a deck's device lost at 2,010
-    try testing.expectEqual(@as(?u64, null), runMoving(&m, false, 2_010, 2_500));
+    // held at starting by the selection: every step done, the outputs not asked
+    _ = m.next(.{ .selected = .{ .hold_starting = true } });
+    try testing.expectEqual(@as(?u64, null), runMoving(&m, true, 0, 4_000));
+    try testing.expectEqual(Step.outputs, m.step);
+    // a deck's device lost at 4,010
+    try testing.expectEqual(@as(?u64, null), runMoving(&m, false, 4_010, 4_500));
     try testing.expectEqual(Step.streams, m.step);
-    // ready again at 2,510: nothing sooner than the settle after that
-    const asked = runMoving(&m, true, 2_510, 2_510 + config.machine.settle_ms + 100).?;
-    try testing.expect(asked >= 2_510 + config.machine.settle_ms);
+    // the hold let go, and the deck ready again at 4,510: asked within two ticks
+    _ = m.next(.{ .selected = .{} });
+    const asked = runMoving(&m, true, 4_510, 5_000).?;
+    try testing.expect(asked <= 4_530);
 }
 
 test "the selection: held at starting, the outputs held muted, the mixer's frame held" {
@@ -642,7 +648,7 @@ test "a mixer and a panel that never take their frames are passed at the limit; 
             else => {},
         };
     }
-    try testing.expect(asked.? <= 3 * config.machine.step_limit_ms + config.machine.settle_ms + 100);
+    try testing.expect(asked.? <= 3 * config.machine.step_limit_ms + 100);
 }
 
 test "a step whose part never answers is said and passed after its limit; the streams are waited for, said once" {

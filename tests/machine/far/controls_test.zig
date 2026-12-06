@@ -34,7 +34,7 @@ fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
 
 /// A deck's report as its thread publishes it once a block, at `phase`.
 fn reportAt(phase: engine.report.Phase) engine.Report {
-    return .{ .clock = .{}, .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = null, .frames = 0, .tempo = 0, .transport = .stopped, .starved = 0, .phase = phase };
+    return .{ .clock = .{ .stream = 1, .edge_frames = 4096, .edge_ns = 1 }, .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = null, .frames = 0, .tempo = 0, .transport = .stopped, .starved = 0, .phase = phase };
 }
 
 /// The thread with what the program's start hands it: a ring, a surface and a report a
@@ -155,17 +155,17 @@ test "the controls thread: a slider moved at the power controller's far end is t
     running.reports[@backingInt(board.Deck.right)].publish(&playing);
     far.sleepMs(100);
     try testing.expectEqual(deck.threads.Controls.Outputs.down, (try running.said()).outputs);
-    // both running and silent: the outputs come up the settle after, counted from then,
-    // however long the kernel has been up, and not before
-    const settle = deck.config.machine.settle_ms;
-    for (&running.reports) |*report| report.publish(&reportAt(.running));
-    const ready_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
-    far.sleepMs(settle / 2);
+    // both running and silent, but neither stream's clock seen taking frames: still down
+    var unclocked = reportAt(.running);
+    unclocked.clock = .{};
+    for (&running.reports) |*report| report.publish(&unclocked);
+    far.sleepMs(300);
     try testing.expectEqual(deck.threads.Controls.Outputs.down, (try running.said()).outputs);
-    // the steps whose far ends say nothing here (the mixer, the panel) are passed at their
-    // limit, so the settle may begin after the decks' readiness
-    try running.awaitOutputs(.up, settle + 3 * deck.config.machine.step_limit_ms + 1_000);
-    try testing.expect(os.sys.monotonicNs() / std.time.ns_per_ms >= ready_ms + settle);
+    // their clocks taking frames: the outputs asked at the first tick the conditions hold,
+    // with no wait of a fixed time; the steps whose far ends say nothing here (the mixer, the
+    // panel) are passed at their limit, which is the only time in it
+    for (&running.reports) |*report| report.publish(&reportAt(.running));
+    try running.awaitOutputs(.up, 3 * deck.config.machine.step_limit_ms + 1_000);
 
     // A stop: the decks say they are done, and the outputs are taken down
     for (&running.reports) |*report| report.publish(&reportAt(.done));

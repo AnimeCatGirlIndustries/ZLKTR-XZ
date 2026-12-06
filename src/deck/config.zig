@@ -680,16 +680,10 @@ pub const net = struct {
 };
 
 /// The owner of the machine's state (src/deck/machine/; docs/components/deck/spec/machine.md).
+/// The outputs are asked open at the first tick on which every condition of the start holds,
+/// with no wait of a fixed time: the owner's rule, the program unmutes as soon as its audio is
+/// running and silent.
 pub const machine = struct {
-    /// How long the analogue outputs stay down after the later of the mixer's frame and the
-    /// streams running silent, counted from that moment, never from the kernel's start:
-    /// opened tens of milliseconds after the streams start and the links' frames are written,
-    /// they give a pop that is heard; 5 s after, they are clean (the unit, a restart of the
-    /// program with the kernel long up, 2026-12-05, `../xz-vault/sittings/20261205-rollout-click/`).
-    /// To be replaced by the condition the power controller's firmware gives, when the
-    /// kernel's project has it.
-    pub const settle_ms = 5_000;
-
     /// A choice: how long a step waits for its part to answer before it is said and passed.
     /// The streams are the one step not passed: with none running the outputs stay muted.
     pub const step_limit_ms = 1_000;

@@ -21,7 +21,7 @@ phase (`threads/deck_phase.zig`). Standby is not built.
 | 3 | Each deck's thread opens its sound device, asks its stream, prepares it and writes blocks of silence from its first turn: the card's streams run from here. It opens its jog's node to read | `threads/deck.zig`, `audio/Output.zig` `open` |
 | 4 | The controls thread opens the five links in the board's order (power, panel, mixer, the two jogs). Opening writes nothing: the panel's and the mixer's frames are the machine's owner's to write, in its steps; the jogs' displays are written from its panel step. The power controller is written nothing | `threads/Controls.zig` `run`, `links/Link.zig` `open` |
 | 5 | The draw thread opens the display and shows its first frame. The backlight is as the kernel left it | `threads/Draw.zig` |
-| 6 | The machine's owner takes the start's steps in order (below, "What is built") and asks the outputs open after the settle | `machine/root.zig`, run by `threads/Controls.zig` |
+| 6 | The machine's owner takes the start's steps in order (below, "What is built") and asks the outputs open at the first tick on which their conditions all hold, with no wait of a fixed time | `machine/root.zig`, run by `threads/Controls.zig` |
 
 ### The stop, as it happens
 
@@ -36,7 +36,7 @@ phase (`threads/deck_phase.zig`). Standby is not built.
 
 | | Finding | Source |
 |---|---|---|
-| 1 | The time that held the outputs down was counted on the kernel's clock since its start (10 s), not from anything the program did, so at a restart of the program with the kernel long up the outputs came up tens of milliseconds after the streams were started and the idle frames written, and a pop was heard there. With the outputs asked 5 s after the decks were ready, a restart was silent at the unit (`../xz-vault/sittings/20261205-rollout-click/`, `deck-b3-kmsg.log`). The settle is now counted from the decks' readiness; its least clean length is being stepped down at the unit | `control/step.zig`, `config.zig` `machine.settle_ms` |
+| 1 | The time that held the outputs down was counted on the kernel's clock since its start (10 s), not from anything the program did: a timer standing in for the machine's state, against the owner's decision (below, "When the outputs are released"). The outputs are now asked on the state alone | `control/step.zig`, `config.zig` |
 | 2 | The reason for the 10 s was never known (`config.zig` says so): it was a time found by ear at cold starts, standing in for an order | `config.zig` |
 | 3 | Nothing is said when the outputs come up, when a link's first frame is written, or when a stream starts. The stop says its steps; the start says `started` twice | `threads/Controls.zig`, `lifecycle.zig` |
 | 4 | A link's first frame is a side effect of opening its node, in the order of the board's table. A node that goes and comes back mid-run is opened the same way: the mixer is written its idle frame again with the outputs up | `links/Link.zig` `open` |
@@ -55,7 +55,7 @@ session reports them from the unit, by the owner's ear.
 | | Heard | Why | Whose |
 |---|---|---|---|
 | A start of the machine | a click just before the main screen, at every restart | the driver sends the power controller zeros from its binding, not a frame it accepts, so nothing is known to hold the outputs muted while the program's start goes by (the start's step 1) | the kernel's: muted from binding |
-| A restart of the program | a pop as it starts | finding 1. Ended: the settle is counted from the decks' readiness | the program's |
+| A restart of the program | a pop as it starts | finding 1 | the program's: the release asked on the state alone |
 | A restart of the machine | a pop as the screen goes dark | the reset comes 90 ms after the outputs are asked down: the program ends as soon as it has asked, before the mute is known to have taken effect | both: the program leaves only when the mute is confirmed; the kernel makes it effective before any reset, kexec or power-off |
 
 ## Proposed: one owner of the machine's state
@@ -99,6 +99,31 @@ tick, so a step's time is said to within 10 ms.
 Steps 1 to 3 below wait on a frame seen to have gone out. Today the thread sees only that
 a write was taken; the rest is the kernel's third ask.
 
+### When the outputs are released
+
+The owner's decision (D113, 2026-11-25): "The program unmutes through the driver as soon as
+its audio is running and silent, with no fixed wait." So the release is asked at the first
+tick on which the start's conditions all hold: the mixer's frame gone out, the panel's, every
+deck's stream running with its block silent and the sound processor's clock taking its frames
+(the bit and frame clocks are the processor's, the SoC's port answers them, so frames taken
+are the stream running in fact), and the screen's first frame. Each is state the program
+reads; no time stands in for any of them. A step whose part never answers is said at its
+limit, which is a report, not a wait. Two moments are said, so the unit shows the gap the
+power controller itself imposes: the release asked (`outputs: the release asked`) and the
+release carried to it (`running`), after which the controller opens its mute by its own rule:
+2 s after the later of the request and its own 10.44 s from releasing the SoC's reset (the
+kernel's project, `xz/docs/mculink/spec/power-controller.md`, "The release"). No reply byte and
+no SoC line reports the mute itself, so `running` is the request carried (`OUTPUTS_STATE` bit
+1), not the mute open.
+
+On a warm path (a restart of the program or of the machine, a kexec) the mute is already open
+and no SoC line, codec register or amplifier enable exists to close it (the kernel's project:
+the service manual's schematic, the tree's lines, its codec driver). What keeps such a start
+silent is what the sound processor is fed: the streams silent and continuous from their first
+block, and the mixer written the frame it already holds, never settings that move the
+processor (`xz/docs/mculink/spec/mixer.md`). The mixer's standby is the kernel's, at a
+power-off alone: the program never asks it.
+
 ### The transitions
 
 **To running** (from off at a start, from standby at a wake). Each step waits for the one
@@ -111,7 +136,7 @@ before:
 | 3 | The panel's frame and the jogs' displays at rest | each has answered |
 | 4 | The streams, silence | each deck's stream has ended a period: its clock seen running |
 | 5 | The screen: the first frame, then the backlight | the frame's flip is done |
-| 6 | The settle | the time the outputs need after steps 2 and 4, counted from the later of them. Built today as `config.machine.settle_ms` (5 s) from the decks' readiness, which follows both; heard clean at 5 s, the least being stepped down at the unit |
+| 6 | The outputs | asked at the first tick on which steps 1 to 5 are done and every deck still runs silent: no wait of a fixed time |
 | 7 | The outputs open | the driver's call has returned |
 | 8 | The lights, the decks, the mixer's settings | at once |
 
@@ -176,7 +201,7 @@ state says what was asked and whether a transfer carried it (`Link.outputsState`
 | 3 | the panel's frame, written until the driver takes it; done when it has gone out. The jogs' displays are written from the start, as before: they carry no sound | `panel: its frame gone out (N ms)` |
 | 4 | every deck's report says `running` and its last step 0 | `streams: every deck running silent (N ms)` |
 | 5 | the draw thread has shown a frame (`Draw.Said.frames`); passed where nothing draws | `screen: its first frame shown (N ms)` |
-| 6 | `config.machine.settle_ms` (5 s) from the later of steps 2 and 4; a deck no longer ready goes back to step 4 | `settle: passed (N ms)` |
+| 6 | the outputs asked at the first tick on which steps 1 to 5 are done, every deck still running silent and nothing held by the selection; a deck no longer ready goes back to step 4 | `outputs: the release asked: every deck running silent, the mixer's frame gone out (N ms)`, N from the first tick |
 | 7 | the outputs call with "open", which returns at once | the controls' `the running frame taken: the mute's release asked (N ms)` |
 | — | a transfer has carried the release (`OUTPUTS_STATE` bits 0 and 1); not carried within the limit, said once, still waited for | `running: the release carried to the power controller, which opens its mute 2 s on and not before 10 s from its own start (N ms)`, from the first tick; or `outputs: the release asked and not yet carried; waiting (N ms)` |
 | stop | at the controls' stop, once the decks are done or after their wait, a sequence of steps each looked at on the tick with its limit; the controls thread lets the links go once it is `off`. Today one step: the outputs call with "muted", where they were asked open (the wound-down frame: lights) | `stopping`, then `off: the wound-down frame taken: the lights; the mute is not closed by it (N ms)`, or `off: the wound-down frame not taken in the limit; going on (N ms)` |
@@ -206,7 +231,7 @@ placed (up to 5 s a thread) it looks at its signals' descriptor every 50 ms (`pl
 TERM or INT then ends the start at once, said `told to stop (TERM) while starting: ending with
 status 0`, and the threads already started are stopped by their deferred stops, the
 controls' through the owner. Once the controls thread runs, the owner's own start is
-interrupted at any step, the settle included.
+interrupted at any step.
 
 ### The order it is built in
 
@@ -221,8 +246,8 @@ its own to set, and the driver's stock lights stand.
 
 | Kind | Where | Checks |
 |---|---|---|
-| Pure | `src/deck/machine/root.zig` | "To running" in its order, the outputs asked only the settle after the later of the mixer's frame and the streams, and `running` said when the call has returned; a restart of the program with the kernel long up taking the whole start; a deck no longer ready in the settle; the selection's three holds; the stop; a node coming back mid-run; a part that never takes its frame or never answers passed at its limit |
-| Machine (`far`) | `tests/machine/far/controls_test.zig` | the controls thread with the owner in it: the outputs asked the settle after both decks are running and silent, counted from then |
+| Pure | `src/deck/machine/root.zig` | "To running" in its order, the outputs asked at the first tick every condition holds and never before the streams run silent, and `running` said when a transfer has carried the release; a restart of the program with the kernel long up taking the whole start; a deck no longer ready before the outputs are asked; the selection's three holds; the stop; a node coming back mid-run; a part that never takes its frame or never answers passed at its limit |
+| Machine (`far`) | `tests/machine/far/controls_test.zig` | the controls thread with the owner in it: the outputs down while a deck's stream is not running silent or its clock has taken no frames, and asked once both are, with no wait of a fixed time |
 | The emulator, `boot`, `restart`, `root` | `zbuild/emulator.zig` | the program with the owner started, stopped at the switch, and in `root` told to stop and then killed, each time started again by the supervisor and beating |
 
 Not built, the runner's (`tools/emu_test.zig`), which is the far end of every link in a
@@ -244,12 +269,12 @@ machine, by ear: the kernel's session's list.
 
 | | |
 |---|---|
-| For the owner: what the screen shows while starting | the settle is seconds: the decks drawn at once and silent, or a word that says the outputs are not yet open |
-| For the owner: a restart of the program is a start | it takes the whole of "To running", the settle with it, however long the kernel has been up |
+| For the owner: what the screen shows while starting | the decks drawn at once and silent until the outputs are released |
+| For the owner: a restart of the program is a start | it takes the whole of "To running", however long the kernel has been up |
 | For the owner: the lights in each state | the table's row is a guess until the lights are charted ([links.md](links.md)) |
 | No mute on a warm path | by the power controller's firmware (the kernel's project) its mute, once released, closes only at its power-down, and nothing the SoC sends closes it; by the mixer's firmware (`../xz-vault/vendor/pioneer-dj/xdj-xz/extracted/v1.26-review-20261124/mixer-protocol-20261205/findings.md`) no field mutes its converters, the master attenuator goes to −12 dB at most, and its standby request (byte 0 bit 7) holds the DSP in reset about 82 ms later, which nothing found releases. So a restart of the program, a reboot, a kexec or a program that died have no mute to close: their quiet is the SoC's audio lines' and the streams' order. Read in the firmware; untested at the unit |
 | A flick of the power switch | off and on again while the machine runs: the power controller powers the machine down and starts it again by itself, the supply off 318 ms after the switch comes back (the kernel's project, its firmware harness). Nothing of the program's stop runs past that: the writable volumes replay their journals at the next start ([supervisor](../../supervisor/spec/README.md), "A flick of the switch") |
 | The mixer's standby at a power-off | the stop's step for it (the request, then "standby prepared" in the reply's byte 0 bit 7 within a limit) goes before the power controller's power-down, only on a stop that ends in a power-off: never at a restart, since the DSP would stay in reset. The kernel's driver puts it in its own power-off path too, for a machine with no program; done twice it is harmless. Not built |
-| The settle's least clean length, and which of the streams' clocks and the mixer's frame it follows | stepped down at the unit with a build that reads it from a file |
+| What keeps a warm start silent with the mute already open | the kernel's and audio sessions are asked what hardware or codec mute exists, owned by the driver and exposed to the program; it becomes a condition of the start when named |
 | Whether the streams close in standby | the table says silence; closing them saves power and costs the start of the card's clocks at a wake |
 | The off frame of the mixer, the panel and the jogs | not known: what the microcontrollers do with no traffic, and what the stock start sends first ([links.md](links.md), "What a stock cold start sends") |

@@ -213,6 +213,10 @@ selection_read_ns: u64 = 0,
 phase: [board.decks]?engine.report.Phase = @splat(null),
 /// Whether each deck's last report was of a silent block: its step 0.
 silent: [board.decks]bool = @splat(false),
+/// Each deck's stream as its last report said: whether the sound processor's clock has taken
+/// frames of it, which is the stream running in fact (the bit and frame clocks are the
+/// processor's; the SoC's port only answers them).
+clocked: [board.decks]bool = @splat(false),
 jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
 /// the loader publishing, and then what it copied is not used.
@@ -524,13 +528,14 @@ pub fn look(self: *Controls) void {
         self.feed(.{ .preferences = kept });
     };
     var ready = true;
-    for (self.decks, &self.phase, &self.silent) |deck, *phase, *silent| {
+    for (self.decks, &self.phase, &self.silent, &self.clocked) |deck, *phase, *silent, *clocked| {
         var report: engine.Report = undefined;
         if (deck.report.read(&report) != null) {
             phase.* = report.phase;
             silent.* = report.step == 0;
+            clocked.* = report.clock.edge_frames > 0;
         }
-        if (phase.* != .running or !silent.*) ready = false;
+        if (phase.* != .running or !silent.* or !clocked.*) ready = false;
     }
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     self.feed(.{ .decks = .{ .since_start_ms = now_ms } });
