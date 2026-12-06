@@ -183,6 +183,9 @@ const system = [_]Mount{
     .{ .source = "tmpfs", .target = "/run", .fstype = "tmpfs", .flags = .{ .nosuid = true, .nodev = true }, .data = "mode=0755" },
     .{ .source = "tmpfs", .target = "/tmp", .fstype = "tmpfs", .data = "size=32m" },
     .{ .source = "cgroup2", .target = "/sys/fs/cgroup", .fstype = "cgroup2" },
+    // the kernel's persistent store (ramoops): the previous boot's console and any panic's
+    // record, read after a restart nothing else explains
+    .{ .source = "pstore", .target = "/sys/fs/pstore", .fstype = "pstore" },
 };
 /// Logs, in RAM, never written to the flash: the plans that have a program.
 const logs: Mount = .{ .source = "tmpfs", .target = "/var/log", .fstype = "tmpfs", .flags = .{ .nosuid = true, .nodev = true }, .data = "size=8m,mode=0755" };
@@ -401,6 +404,12 @@ test "the plan's words count wherever they are on the line, after an rdinit= as 
     try testing.expectEqual(Asked{ .kind = .recovery, .emulator = true }, asked("recovery emu rdinit=/init"));
     // recovery is recovery whatever else the line says
     try testing.expectEqual(Asked{ .kind = .recovery, .emulator = false }, asked("dev recovery"));
+}
+
+test "every plan mounts the kernel's persistent store, so a restart's record can be read" {
+    inline for (.{ Kind.release, Kind.utility, Kind.recovery }) |kind| {
+        try testing.expect(mounts(of(kind, false), "pstore"));
+    }
 }
 
 test "every plan opens the watchdog right after its mounts, before anything that can take time" {
