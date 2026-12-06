@@ -69,8 +69,10 @@ pub const Exit = enum(u8) {
 };
 
 /// How long a thread may take to be in place: the disk thread; a deck's, its device found,
-/// opened and prepared; the controls', its links opened; the draw thread's, its display had
-/// and its first frame shown.
+/// opened and prepared; the controls', its links opened. Not the draw thread: its start ends
+/// in one of two states by itself, in place with its first frame on the panel or ended with
+/// why, since its display's calls return and its first frame is given
+/// `Display.first_frame_ms`; it is waited on for that state, not for a time.
 const in_place_ns = 5 * std.time.ns_per_s;
 /// A choice: how often the signals are looked at while a thread is being placed, so that a
 /// stop asked during the start ends it within this, not after every thread is in place.
@@ -84,15 +86,16 @@ const Placing = union(enum) {
     stop: linux.SIG,
 };
 
-/// Wait for a started thread to be in place, up to `in_place_ns`, the signals' descriptor
-/// looked at every `look_ns`.
-fn placing(thread: *Thread, told: i32) Placing {
-    const until = os.sys.monotonicNs() + in_place_ns;
+/// Wait for a started thread to be in place, up to `limit_ns` or, with none, until it is in
+/// place or has ended, the signals' descriptor looked at every `look_ns`.
+fn placing(thread: *Thread, told: i32, limit_ns: ?u64) Placing {
+    const until: ?u64 = if (limit_ns) |limit| os.sys.monotonicNs() + limit else null;
     while (true) {
-        const placed = thread.awaitInPlace(@min(until -| os.sys.monotonicNs(), look_ns));
+        const wait = if (until) |u| @min(u -| os.sys.monotonicNs(), look_ns) else look_ns;
+        const placed = thread.awaitInPlace(wait);
         if (placed != .late) return .{ .placed = placed };
         if (os.signals.next(told)) |signal| return .{ .stop = signal };
-        if (os.sys.monotonicNs() >= until) return .{ .placed = .late };
+        if (until) |u| if (os.sys.monotonicNs() >= u) return .{ .placed = .late };
     }
 }
 
@@ -232,7 +235,7 @@ pub fn run() Exit {
         return .event_ring;
     };
     defer disk.stop();
-    switch (placing(&disk.thread, told)) {
+    switch (placing(&disk.thread, told, in_place_ns)) {
         .stop => |signal| return stoppedStarting(signal),
         .placed => |placed| switch (placed) {
             .in_place => {},
@@ -254,7 +257,7 @@ pub fn run() Exit {
             break :serve;
         };
         serving = true;
-        switch (placing(&network.thread, told)) {
+        switch (placing(&network.thread, told, in_place_ns)) {
             .stop => |signal| return stoppedStarting(signal),
             .placed => |placed| if (placed != .in_place) log.warn("the network thread is not in place: the deck serves nothing", .{}),
         }
@@ -289,7 +292,7 @@ pub fn run() Exit {
         };
         decks_started += 1;
     }
-    for (std.enums.values(board.Deck), &decks) |which, *d| switch (placing(&d.thread, told)) {
+    for (std.enums.values(board.Deck), &decks) |which, *d| switch (placing(&d.thread, told, in_place_ns)) {
         .stop => |signal| return stoppedStarting(signal),
         .placed => |placed| switch (placed) {
             .in_place => {},
@@ -313,7 +316,7 @@ pub fn run() Exit {
         return .internal;
     };
     controls_started = true;
-    switch (placing(&controls.thread, told)) {
+    switch (placing(&controls.thread, told, in_place_ns)) {
         .stop => |signal| return stoppedStarting(signal),
         .placed => |placed| switch (placed) {
             .in_place => {},
@@ -333,14 +336,17 @@ pub fn run() Exit {
         return .display;
     };
     draw_started = true;
-    switch (placing(&drawing.thread, told)) {
+    // waited on until it is in place or has ended: its own start bounds itself
+    switch (placing(&drawing.thread, told, null)) {
         .stop => |signal| return stoppedStarting(signal),
         .placed => |placed| switch (placed) {
             .in_place => {},
-            .ended, .late => {
+            .ended => {
                 log.err("the draw thread is not in place: {s}", .{drawing.cause()});
                 return .display;
             },
+            // no limit was given
+            .late => unreachable,
         },
     }
 

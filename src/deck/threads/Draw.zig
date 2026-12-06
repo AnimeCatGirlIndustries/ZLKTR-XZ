@@ -303,10 +303,9 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     self.dropped +%= list.dropped;
 }
 
-/// Why the thread is not drawing, in words, for whoever says so: once it has ended, or
-/// when it was not in place in time.
+/// Why the thread is not drawing, in words, for whoever says so, once it has ended.
 pub fn cause(self: *const Draw) []const u8 {
-    if (self.thread.current() != .ended) return "it was not in place in time";
+    std.debug.assert(self.thread.current() == .ended);
     const e = self.failure orelse return "it was asked to stop";
     return switch (e) {
         error.HeldByAnotherProgram => "the display is held by another program",

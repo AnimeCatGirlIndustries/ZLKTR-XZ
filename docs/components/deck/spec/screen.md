@@ -176,7 +176,7 @@ The first frame may take 1000 ms (`first_frame_ms` in `Display.zig`) before
 
 | Step | Detail |
 |---|---|
-| Start | opens the display, builds and shows the first frame, publishes, then says it is in place |
+| Start | opens the display, builds and shows the first frame, publishes, then says it is in place. The main thread waits for it to be in place or to have ended, with no limit of its own: the display's calls return, and the first frame is given 1000 ms (`first_frame_ms`) before `FirstFrameNotDrawn` ends the thread |
 | Each turn | draws a frame if the last was shown; waits on its ring for the card to be readable or the watch to end; then looks whether it was asked to stop |
 | The watch | the panel's period times `config.display.watch_frames` (2); one that ends with no frame shown is a late period |
 | Lost | `config.display.late_limit` (64) late periods in a row end the thread with `NothingShown` |
