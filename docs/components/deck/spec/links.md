@@ -8,9 +8,9 @@ update only (the service manual's schematic: "PNL_xCS1: For Update from i.MX / P
 Normal operation from MIXER UCOM"; its block diagram: "SPI/CS For only update"). Its keys,
 knobs and lights travel on the mixer's link, its firmware only echoes what that port is sent,
 and the kernel transfers on it only when a frame is written (its node
-`/dev/mcu-panel-update`, the pacing "written"). The program never opens it. The jogs' display frames are
-[jog-display.md](jog-display.md); what a jog's reply means to its deck is
-[controls.md](controls.md), "The jog's reply".
+`/dev/mcu-panel-update`, the pacing "written"). The program never opens it. The jogs'
+display frames are [jog-display.md](jog-display.md); what a jog's reply means to its deck
+is [controls.md](controls.md), "The jog's reply".
 
 ## Where things are
 
@@ -413,7 +413,7 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
 
 | Test | Shows |
 |---|---|
-| `record.zig`, `control_map.zig`, `idle_frames.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every row told alone when its bytes change, no two rows on one bit, a reply off the unit witnessing the sliders; the recorded frames' lengths and checks, the mixer's counter; the touch decoder and the line |
+| `record.zig`, `control_map.zig`, `idle_frames.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every row told alone when its bytes change, no two rows on one bit, a reply off the unit witnessing the sliders; the mixer's frame at an open, its counter and its check; no idle frame for the power controller or the jogs; the touch decoder and the line |
 | `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the outputs call, one reader, a write-only open beside a reader, a frame waiting on a device that never asks, a node unbound and bound again |
 | `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |

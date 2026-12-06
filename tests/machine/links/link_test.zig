@@ -1,6 +1,7 @@
 //! A link over its real node: the kernel's link driver on the emulator's machine, whose
 //! microcontrollers are models. The power controller's has a far end, the test runner,
-//! which holds one good reply on it; the mixer's and the jogs' never raise their ready lines, so they never exchange.
+//! which holds one good reply on it; the mixer and the jogs answer only once a frame is
+//! written them.
 //!
 //! What is shown is the node's contract as the program meets it: what an open is told, a
 //! device at rest, the frame written at an open, the one reader, the outputs call, a frame
