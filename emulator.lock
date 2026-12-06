@@ -5,6 +5,6 @@
 # origin unpack the release's asset into the same place), and fails unless that build was
 # made from `commit`. `sha256` is the release's asset for a Linux arm64 runner,
 # xz-emu-TAG-linux-arm64.tar.gz, which the checks on origin download and check.
-tag = "v20261205-13"
-sha256 = "de7166ccbc5220a0a4a06866cf52f5d8326f45ea66332cff0fdeeca82127f6d9"
-commit = "b625a2b61fc8555173c5140b6a159dbde886e70f"
+tag = "v20261205-14"
+sha256 = "81d17ef2139171619252190777c2b2fca3ff1c98fd429f03d5c4cbde7f395b11"
+commit = "84c37dfb75db8a5c8c29fbf63836691161a19ca0"
