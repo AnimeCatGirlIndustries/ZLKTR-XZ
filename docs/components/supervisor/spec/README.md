@@ -14,8 +14,9 @@ C library. Linux only.
 |---|---|
 | `src/supervisor/main.zig` | `main`: the plan chosen, its steps carried out by one switch, then the loop, a turn at a time |
 | `plan.zig` | the duties as data: each plan's list of steps and the loop's numbers. Nothing here does anything |
-| `start.zig` | each kind of step carried out against the kernel; what goes wrong is a line in the log, and no step stops the start |
-| `cmdline.zig` | a word or a key's value on the kernel's command line; what the line lacks of the audio core's isolation |
+| `start.zig` | each kind of step carried out against the kernel; what goes wrong is a line in the log, no step stops the start, and none answers |
+| `kernel.zig` | the kernel's files and tasks as the steps and the turns read and write them: a small file's text, a value written, a task by its name, the Ethernet interface's name once found |
+| `cmdline.zig` | what the kernel's command line lacks of the audio core's isolation. Pure; the line is read once, by `os.cmdline` |
 | `identity.zig` | the unit's Ethernet address and serial number from one sector of the loader's environment. Pure |
 | `irq.zig` | the audio interrupt's number and its thread's name. Pure |
 | `wakes.zig` | what wakes the loop: one io_uring over the signal descriptor, the power switch's input device and a timer |
@@ -23,22 +24,23 @@ C library. Linux only.
 | `turn.zig` | what the decisions need found out and what they say done: the reaping, the beat, the spawn, the signals, the end |
 | `services.zig` | one supervised process as a machine: when it is started, what its exit means, the report of a turn. Pure |
 | `backoff.zig` | the restart policy. Pure |
+| `units.zig` | the unit of time, nanoseconds of the monotonic clock: `ms`, `s` |
 | `watchdog.zig` | whether the watchdog is kicked. Pure |
 | `wake.zig` | how long the loop sleeps. Pure |
 | `stop.zig` | the end of a run as a state machine. Pure |
-| `src/os/` | the kernel's calls: `process` (fork and exec, reap, kill), `signals` (a signalfd), `watchdog`, `heartbeat`, `power` (`reboot(2)`), `mount`, `net`, `sched`, `log`, `sys`, `uring` |
-| `src/board/root.zig`, `usb.zig` | the cores, the priorities, the Ethernet driver's name, the sticks' directory |
+| `src/os/` | the kernel's calls: `process` (fork and exec, reap, kill), `signals` (a signalfd), `watchdog`, `heartbeat` (the beat's age), `identity` (the record's path, an address read), `power` (`reboot(2)`), `mount` (and the list of mounts), `net`, `dir` (a directory's entries), `cmdline` (a word, a key's value), `input` (an input device by its name), `sched`, `log`, `sys`, `uring` |
+| `src/board/root.zig`, `usb.zig`, `links.zig` | the cores, the priorities, the Ethernet driver's name, the sticks' directory, the links' nodes and labels |
 
 ## The plan
 
-`main` mounts `/proc`, reads `/proc/cmdline` (4,096 bytes) and picks one plan by whole
-words anywhere on the line, bare or as a key (`plan.asked`). The line is the kernel
-tree's: its `/chosen/bootargs`, which the kernel project owns.
+`main` mounts `/proc`, reads `/proc/cmdline` once (4,096 bytes, `os.cmdline`) and picks
+one plan by bare words anywhere on the line, each a whole word (`plan.asked`); the
+isolation check reads the same line. The line is the kernel tree's: its `/chosen/bootargs`, which the kernel project owns.
 
 | Word | Plan | Is |
 |---|---|---|
 | `recovery` | recovery | the network, SSH and the serial shell; no program, no audio policy. It wins over `dev` |
-| `dev` | utility | the release plan with SSH, the serial shell, debugfs, and the three files that steer the program |
+| `dev` | utility | the release plan with SSH, the serial shell, debugfs, and the two files that steer the program |
 | neither | release | the network and the program |
 | `emu`, with any | the same plan | an emulated machine: the frequency governor is not written |
 
@@ -135,7 +137,6 @@ At most 8 processes are supervised (`loop.max_supervised`). The program's files:
 | `/run/deck.exit` | with a program | how the last run ended, one line replaced at every exit: `exited with status N at S.mmm s` or `killed by signal N (NAME) at S.mmm s` |
 | `/run/deck.hold` | utility | while it exists the program is not started, uncounted; started at the first turn after it is gone |
 | `/run/deck.path` | utility | one absolute path of at most 255 bytes: an executable regular file named `deck` is started in the program's place. Anything else is refused and said |
-| `/run/deck.args` | utility | arguments, one a line, at most 1,023 bytes and 16 arguments, used in place of the plan's. More is refused and said |
 
 ## The wakes
 
@@ -145,7 +146,7 @@ descriptor; there is no signal handler. The loop sleeps in one io_uring and nowh
 | Wake | From |
 |---|---|
 | A child ended, or a signal PID 1 takes | the signal descriptor |
-| The power switch's key moved | the input device named `xdj-xz power switch`, looked for among `event0` to `event31`. One that goes away is closed and looked for again each turn |
+| The power switch's key moved | the input device named `xdj-xz power switch`, looked for among `event0` to `event31` (`os.input`). One that goes away is closed and looked for again each turn |
 | The clock | a timer to the turn's deadline, never more than `kick_period_ms` (2,000) away |
 
 A kernel with no signal descriptor or no ring is not ours: the start ends at
@@ -160,7 +161,7 @@ read.
 | 1 | reaps up to 16 ended children (`turn.max_reaped`); reads the time of the program's last beat, the heartbeat file's modification time | `turn.reap`, `turn.lastBeat` |
 | 2 | kicks the watchdog, or not; takes each exit; finds what is due | `Loop.begin` |
 | 3 | says the turn's lines, writes the exit file | `turn.carryOut` |
-| 4 | for each process due: looks at its hold, arguments and path files, starts it, puts it in its group | `Supervised.launch`, `turn.spawn` |
+| 4 | for each process due: looks at its hold and path files, starts it, puts it in its group | `Supervised.launch`, `turn.spawn` |
 | 5 | reads the switch's level (`/sys/class/misc/mcu-power/switch` reading `off`), takes the end a signal asked; steps the stop; sends its signals; at its end, finishes | `Loop.end`, `turn.finish` |
 | 6 | sleeps until the soonest of: `kick_period_ms` on, a restart that is due, the stop's deadline | `wake.deadline`, `wakes.wait` |
 
@@ -191,7 +192,6 @@ The policy's numbers (`backoff.Policy`):
 | Field | Value | Is |
 |---|---|---|
 | `base` | 500 ms | the delay after a first failure, doubled at each one remembered: 500, 1,000, 2,000, 4,000 ms |
-| `cap` | 8 s | the longest delay |
 | `window` | 60 s | how long a failure is remembered |
 | `max_in_window` | 5 | failures remembered at once that give it up |
 
@@ -399,10 +399,11 @@ Nothing beyond what runs today: the kernel's session finds all of it in the rele
 | Kind | Where | Checks |
 |---|---|---|
 | Pure | `plan.zig` | the words on the line; each plan's steps and their order; the services, the groups, the mounts, the NAND's volumes and their order at the stop, the loop's numbers |
-| Pure | `loop.zig`, `stop.zig`, `services.zig`, `backoff.zig`, `watchdog.zig`, `wake.zig` | the gate; restarts, back-off and the give-up; the hold, path and arguments files; each end asked, the deadline, the kill, the ends that cross; the report's lines |
+| Pure | `loop.zig`, `stop.zig`, `services.zig`, `backoff.zig`, `watchdog.zig`, `wake.zig` | the gate; restarts, back-off and the give-up; the hold and path files; each end asked, the deadline, the kill, the ends that cross; the report's lines |
 | Pure | `identity.zig`, `irq.zig`, `cmdline.zig` | an environment sector's identity and each reason for none; the interrupt and its thread by name; the isolation check |
+| Pure | `src/os/cmdline.zig`, `identity.zig`, `mount.zig` | a word and a key's value on the command line; an address read; what is mounted at and under a place |
 | System | `tests/system/os/process_test.zig`, `signals_test.zig` | a program that cannot be run ends with 127; a signal and a child's end read from the descriptor |
-| Machine (`supervisor`) | `tests/machine/supervisor/start_test.zig` | a mount, a write, a node waited for, the isolation check, the audio interrupt placed, the identity's record, the Ethernet interface found and brought up |
+| Machine (`supervisor`) | `tests/machine/supervisor/start_test.zig` | a mount, a directory, a write, a node waited for, the isolation check, the audio interrupt placed, the identity's record, the Ethernet interface found and brought up |
 | Machine (`supervisor`) | `tests/machine/supervisor/turn_test.zig` | a program started in its group and reaped; the path file; the beat's time; what a due process finds; the switch's level; the unmount under the sticks' directory; the NAND's volumes let go (one unmounted, one held by a reader made read-only, one held by a writer left mounted, a place with nothing mounted passed over, tmpfs standing in for UBIFS); the loop's sleep |
 | Machine (`os`) | `tests/machine/os/` | the watchdog opened and kicked; mounts and unmounts; an interface's address and bringing it up |
 | The emulator, `boot` | `zbuild/emulator.zig` | the supervisor as `/init` with the deck program: the plan carried out, a service that cannot be run started again after 500 and 1,000 ms; the switch off, the program stopped with status 0, the power-off asked |
@@ -425,9 +426,8 @@ recovery plan with `emu`. What a change here needs before it is merged is in `AG
 | Services are not waited for | They are sent SIGTERM with the program and may still be running when the kernel is asked for the end |
 | A failed fork spins | A process waiting to be started again whose fork fails stays due: the loop turns without sleeping, a line each turn, until one succeeds |
 | No session | A child is not made a session's leader and has no controlling terminal from the supervisor |
-| `/proc/mounts` is read into 4,096 bytes | A longer list is read as empty: nothing under the sticks' directory is unmounted and nothing is said |
-| More than 16 exits at once | The rest are reaped at the next turn, up to `kick_period_ms` later: their signal was read before the first 16 were taken. The comment at `turn.zig:16` says the turn comes at once |
-| The arguments file feeds nothing | `/run/deck.args` is passed to a program that reads no arguments (`src/deck/main.zig`) |
+| `/proc/mounts` is read into 4,096 bytes | A longer list is not read: nothing under the sticks' directory and none of the volumes is let go of, and that is said |
+| More than 16 exits at once | The rest are reaped at the next turn, up to `kick_period_ms` later: their signal was read before the first 16 were taken. The comment on `turn.max_reaped` says the turn comes at once |
 | The release plan is data alone | For the release plan only its root's volume is built, from the utility image's tree (`zig build system-volume`); no start boots that plan; only its pure tests read it |
 | The system volume is checked by its superblock alone | The build holds the image to the layout's sizes and the compressor; that it holds the root's files, the mount points and `/dev/console` is not checked by the build or by a test, and no start boots it |
 | The beat's age is by the wall clock | `turn.lastBeat` compares the file's time with the wall clock and counts a beat in the future as fresh: a clock set back hides a hung program for as long as it was set back |

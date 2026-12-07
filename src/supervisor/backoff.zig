@@ -2,9 +2,10 @@
 //! diagnostic state when it keeps dying, instead of a boot loop on the deck's screen.
 //! Times are nanoseconds of the monotonic clock.
 const std = @import("std");
+const units = @import("units.zig");
 
-pub const ms: u64 = 1_000_000;
-pub const s: u64 = 1_000_000_000;
+const ms = units.ms;
+const s = units.s;
 
 pub const Decision = union(enum) {
     /// Restart after this delay.
@@ -14,22 +15,23 @@ pub const Decision = union(enum) {
 };
 
 pub const Policy = struct {
-    // the four numbers are xzii's (supervisor/src/backoff.zig:17-20)
-    /// The delay after a first exit; doubled at each exit after it.
-    base: u64 = 500 * ms,
-    /// The longest delay.
-    cap: u64 = 8 * s,
+    // the three numbers are xzii's (supervisor/src/backoff.zig:17-20)
+    /// The delay after a first exit; doubled at each exit after it. The longest is the one
+    /// before the give-up: 4 s.
+    pub const base: u64 = 500 * ms;
     /// How long an exit is remembered.
-    window: u64 = 60 * s,
-    /// This many exits remembered at once is giving up.
-    max_in_window: usize = 5,
-    exits: [8]u64 = undefined,
+    pub const window: u64 = 60 * s;
+    /// This many exits remembered at once is giving up. A process given up is never
+    /// started again, so no exit is recorded after it.
+    pub const max_in_window = 5;
+
+    exits: [max_in_window]u64 = undefined,
     n: usize = 0,
 
     fn forget(p: *Policy, now: u64) void {
         var kept: usize = 0;
         for (p.exits[0..p.n]) |t| {
-            if (now - t < p.window) {
+            if (now - t < window) {
                 p.exits[kept] = t;
                 kept += 1;
             }
@@ -40,15 +42,10 @@ pub const Policy = struct {
     /// Record an exit at `now` and decide.
     pub fn onExit(p: *Policy, now: u64) Decision {
         p.forget(now);
-        if (p.n == p.exits.len) {
-            std.mem.copyForwards(u64, p.exits[0 .. p.n - 1], p.exits[1..p.n]);
-            p.n -= 1;
-        }
         p.exits[p.n] = now;
         p.n += 1;
-        if (p.n >= p.max_in_window) return .escalate;
-        const shift: u6 = @intCast(@min(p.n - 1, 10));
-        return .{ .restart = @min(p.base << shift, p.cap) };
+        if (p.n == max_in_window) return .escalate;
+        return .{ .restart = base << @intCast(p.n - 1) };
     }
 
     /// A long clean run forgets the history.

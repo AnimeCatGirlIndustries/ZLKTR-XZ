@@ -6,7 +6,7 @@
 //! The program's beat is the time of its heartbeat file (`os.heartbeat`); the device that is
 //! kicked is the kernel's. Neither is touched here: this is the decision alone.
 const std = @import("std");
-const backoff = @import("backoff.zig");
+const units = @import("units.zig");
 
 pub const Watchdog = struct {
     timeout: u64,
@@ -26,7 +26,7 @@ pub const Watchdog = struct {
     }
 };
 
-const s = backoff.s;
+const s = units.s;
 
 test "kicks while the running program beats and stops when it stalls" {
     var w: Watchdog = .{ .timeout = 10 * s };

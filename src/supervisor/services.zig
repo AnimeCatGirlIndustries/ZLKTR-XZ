@@ -4,48 +4,15 @@
 //! starts, reads or writes anything: whoever performs a turn of the loop finds out what a
 //! decision needs (`Found`), asks, and does what the answer says.
 const std = @import("std");
+const os = @import("os");
 const backoff = @import("backoff.zig");
+const units = @import("units.zig");
 const Service = @import("plan.zig").Service;
 
-/// The most arguments a started process is given.
-pub const max_args = 16;
-/// The longest arguments file taken, in bytes.
-pub const args_file_max = 1023;
+const Ended = os.process.Ended;
+
 /// The longest path a path file may name.
 pub const path_max = 255;
-
-/// Arguments from a file: one per line, empty lines passed over.
-pub const FileArgs = struct {
-    text: [args_file_max + 1]u8 = undefined,
-    words: [max_args][:0]const u8 = undefined,
-    n: usize = 0,
-
-    pub const Parsed = enum {
-        /// no file, or no argument in it
-        none,
-        taken,
-        /// longer than `args_file_max` or more than `max_args` arguments
-        refused,
-    };
-
-    pub fn parse(f: *FileArgs, file: []const u8) Parsed {
-        f.n = 0;
-        if (file.len > args_file_max) return .refused;
-        @memcpy(f.text[0..file.len], file);
-        var start: usize = 0;
-        for (0..file.len + 1) |i| {
-            if (i < file.len and f.text[i] != '\n') continue;
-            if (i > start) {
-                if (f.n == f.words.len) return .refused;
-                f.text[i] = 0;
-                f.words[f.n] = f.text[start..i :0];
-                f.n += 1;
-            }
-            start = i + 1;
-        }
-        return if (f.n == 0) .none else .taken;
-    }
-};
 
 /// The absolute path a path file names: its one line without the line's end, into `out`.
 /// Null for an empty file, or one that is not one absolute path that fits.
@@ -60,31 +27,21 @@ pub fn namedBinary(file: []const u8, out: *[path_max + 1]u8) ?[:0]const u8 {
 /// What a supervised process is sent when the machine switches off: asked, then ended.
 pub const Signal = enum { term, kill };
 
-/// A child the supervisor reaped, and how it ended.
-pub const Exit = struct {
-    pid: u32,
-    how: How,
+/// Status 0: a stop that was asked for.
+fn clean(how: Ended.How) bool {
+    return how == .exited and how.exited == 0;
+}
 
-    pub const How = union(enum) {
-        /// It exited with this status.
-        exited: u8,
-        /// A signal ended it.
-        killed: u8,
-    };
+/// The longest account of how a process ended: `describe`'s.
+const how_max = 48;
 
-    /// Status 0: a stop that was asked for.
-    pub fn clean(e: Exit) bool {
-        return e.how == .exited and e.how.exited == 0;
-    }
-
-    /// `exited with status <n>` or `killed by signal <n> (<NAME>)`.
-    fn describe(e: Exit, buf: []u8) []const u8 {
-        return switch (e.how) {
-            .exited => |n| std.fmt.bufPrint(buf, "exited with status {d}", .{n}),
-            .killed => |n| std.fmt.bufPrint(buf, "killed by signal {d} ({s})", .{ n, signalName(n) }),
-        } catch buf[0..0];
-    }
-};
+/// `exited with status <n>` or `killed by signal <n> (<NAME>)`.
+fn describe(how: Ended.How, buf: *[how_max]u8) []const u8 {
+    return switch (how) {
+        .exited => |n| std.fmt.bufPrint(buf, "exited with status {d}", .{n}),
+        .killed => |n| std.fmt.bufPrint(buf, "killed by signal {d} ({s})", .{ n, signalName(n) }),
+    } catch buf[0..0];
+}
 
 /// A signal's name, without SIG; `?` for one this list does not name.
 fn signalName(n: u8) []const u8 {
@@ -100,20 +57,22 @@ pub const Report = struct {
     pub const max_lines = 20;
     pub const line_max = path_max + 64;
     pub const max_files = 8;
+    /// The longest diagnostic, and the longest value written to a file.
+    pub const text_max = 96;
 
     lines: [max_lines][line_max]u8 = undefined,
     line_len: [max_lines]u16 = undefined,
     n_lines: usize = 0,
     files: [max_files]File = undefined,
     n_files: usize = 0,
-    diagnostic_text: [96]u8 = undefined,
+    diagnostic_text: [text_max]u8 = undefined,
     diagnostic_len: usize = 0,
     /// Lines, file writes and diagnostics that did not fit, or were too long to hold.
     left_out: usize = 0,
 
     pub const File = struct {
         path: [:0]const u8,
-        text: [96]u8 = undefined,
+        text: [text_max]u8 = undefined,
         len: usize = 0,
 
         pub fn value(f: *const File) []const u8 {
@@ -170,8 +129,6 @@ pub const State = union(enum) {
 pub const Found = struct {
     /// Its hold file exists.
     held: bool = false,
-    /// Its arguments file's contents; empty with no file.
-    args_text: []const u8 = "",
     /// The file its path file names (`namedBinary`), and whether that is an executable file;
     /// null when the path file names none.
     binary: ?Binary = null,
@@ -183,7 +140,7 @@ pub const Found = struct {
 pub const Launch = union(enum) {
     /// Nothing: it is held.
     held,
-    /// Start this, with these arguments, in its service's group; then tell `ran`.
+    /// Start this, with its service's arguments, in its service's group; then tell `ran`.
     start: struct { path: [:0]const u8, args: []const [:0]const u8 },
 };
 
@@ -206,11 +163,9 @@ pub const Supervised = struct {
     }
 
     /// One that is due: held while its hold file exists, with one line on entering the hold
-    /// and one on leaving it; else started with its file's arguments when it has a file and
-    /// the file has any, and with the binary its path file names when that is usable. A file
-    /// that is refused is said and the service's own stands. `args` holds the arguments
-    /// taken from a file until the process is started.
-    pub fn launch(it: *Supervised, found: Found, args: *FileArgs, report: *Report) Launch {
+    /// and one on leaving it; else started, with the binary its path file names when that
+    /// is usable. A path file that is refused is said and the service's own binary stands.
+    pub fn launch(it: *Supervised, found: Found, report: *Report) Launch {
         const sv = it.service;
         if (sv.hold_file) |hold| {
             if (found.held) {
@@ -221,11 +176,6 @@ pub const Supervised = struct {
             if (it.state == .held) report.say("{s}: {s} is gone; starting", .{ sv.name, hold });
         }
         var start: @FieldType(Launch, "start") = .{ .path = sv.path, .args = sv.args };
-        if (sv.args_file) |file| switch (args.parse(found.args_text)) {
-            .none => {},
-            .taken => start.args = args.words[0..args.n],
-            .refused => report.say("{s}: {s} refused (over {d} bytes or {d} arguments)", .{ sv.name, file, args_file_max, max_args }),
-        };
         if (sv.path_file) |file| if (found.binary) |binary| {
             // the process is named after its file, and the program is found by that name
             // (`pidof deck`, the checks): a file of another name is refused
@@ -250,24 +200,24 @@ pub const Supervised = struct {
     /// off, what follows: only a failure counts toward giving it up; a clean exit (status 0)
     /// is a stop that was asked for, and it is started again after the shortest delay
     /// without being counted.
-    pub fn exited(it: *Supervised, exit: Exit, now: u64, switching_off: bool, report: *Report) bool {
+    pub fn exited(it: *Supervised, exit: Ended, now: u64, switching_off: bool, report: *Report) bool {
         if (it.state != .running or it.state.running != exit.pid) return false;
         const name = it.service.name;
-        var how: [48]u8 = undefined;
-        const said = exit.describe(&how);
+        var how: [how_max]u8 = undefined;
+        const said = describe(exit.how, &how);
         report.say("{s} {s}", .{ name, said });
         if (it.service.exit_file) |path| {
-            const up = now / backoff.ms;
+            const up = now / units.ms;
             report.write(path, "{s} at {d}.{d:0>3} s\n", .{ said, up / 1000, up % 1000 });
         }
         if (switching_off) {
             it.state = .stopped;
             return true;
         }
-        const decision: backoff.Decision = if (exit.clean()) .{ .restart = it.policy.base } else it.policy.onExit(now);
+        const decision: backoff.Decision = if (clean(exit.how)) .{ .restart = backoff.Policy.base } else it.policy.onExit(now);
         switch (decision) {
             .restart => |delay| {
-                report.say("{s} {s}; restart in {d} ms", .{ name, if (exit.clean()) "exited cleanly" else "failed", delay / backoff.ms });
+                report.say("{s} {s}; restart in {d} ms", .{ name, if (clean(exit.how)) "exited cleanly" else "failed", delay / units.ms });
                 it.state = .{ .pending = now + delay };
             },
             .escalate => {
@@ -281,14 +231,13 @@ pub const Supervised = struct {
 };
 
 const testing = std.testing;
-const s = backoff.s;
-const ms = backoff.ms;
+const s = units.s;
+const ms = units.ms;
 
 /// What the performer of a turn does with one that is due, with a process number of the
 /// test's own.
 const Starter = struct {
     pids: u32 = 0,
-    args: FileArgs = .{},
     report: Report = .{},
     /// What the last start was given.
     path: []const u8 = "",
@@ -296,7 +245,7 @@ const Starter = struct {
 
     fn start(st: *Starter, it: *Supervised, found: Found, now: u64) void {
         st.report = .{};
-        switch (it.launch(found, &st.args, &st.report)) {
+        switch (it.launch(found, &st.report)) {
             .held => {},
             .start => |launch| {
                 st.path = launch.path;
@@ -449,16 +398,6 @@ test "an exit that is another process's is not this one's" {
     try testing.expectEqual(@as(usize, 0), report.n_lines);
 }
 
-/// One argument more than is taken, one to a line.
-const lines: [2 * (max_args + 1)]u8 = blk: {
-    var out: [2 * (max_args + 1)]u8 = undefined;
-    for (0..max_args + 1) |i| {
-        out[2 * i] = 'a';
-        out[2 * i + 1] = '\n';
-    }
-    break :blk out;
-};
-
 test "a path file starts another binary with the same arguments, and an unusable one is refused" {
     var st: Starter = .{};
     var it: Supervised = .{ .service = .{ .name = "deck", .path = "/usr/bin/deck", .args = &.{"--tone"}, .path_file = "/run/deck.path", .cgroup = "rt" }, .is_program = true };
@@ -496,45 +435,12 @@ test "a path file names one absolute path, or nothing" {
     try testing.expect(namedBinary(long[0..path_max], &named) != null);
 }
 
-test "arguments from a file: one per line" {
-    var f: FileArgs = .{};
-    try testing.expectEqual(FileArgs.Parsed.none, f.parse(""));
-    try testing.expectEqual(FileArgs.Parsed.none, f.parse("\n\n"));
-    try testing.expectEqual(FileArgs.Parsed.taken, f.parse("--play=/tmp/stick/a b.wav\n\n--tone"));
-    try testing.expectEqual(@as(usize, 2), f.n);
-    try testing.expectEqualStrings("--play=/tmp/stick/a b.wav", f.words[0]);
-    try testing.expectEqualStrings("--tone", f.words[1]);
-    try testing.expectEqual(FileArgs.Parsed.taken, f.parse(lines[0 .. 2 * max_args]));
-    try testing.expectEqual(FileArgs.Parsed.refused, f.parse(&lines));
-    const long: [args_file_max + 1]u8 = @splat('a');
-    try testing.expectEqual(FileArgs.Parsed.taken, f.parse(long[0..args_file_max]));
-    try testing.expectEqual(FileArgs.Parsed.refused, f.parse(&long));
-}
-
-test "a service with an arguments file is started with the file's arguments, each time" {
+test "a service with no hold file is never held, nor given another binary by a path file it does not have" {
     var st: Starter = .{};
-    var it: Supervised = .{ .service = .{ .name = "deck", .path = "/usr/bin/deck", .args = &.{"--tone"}, .args_file = "/run/deck.args", .cgroup = "rt" }, .is_program = true };
-    // no file: its own arguments
-    st.start(&it, .{}, 0);
-    try testing.expectEqualStrings("--tone", st.first_arg);
-    // the file appears; the next start takes its arguments
-    st.start(&it, .{ .args_text = "--play=/tmp/stick/position.wav\n" }, 1 * s);
-    try testing.expectEqualStrings("--play=/tmp/stick/position.wav", st.first_arg);
-    // the file goes; its own arguments again
-    st.start(&it, .{}, 2 * s);
-    try testing.expectEqualStrings("--tone", st.first_arg);
-    // a file that is refused: one line, and its own arguments
-    st.start(&it, .{ .args_text = &lines }, 3 * s);
-    try testing.expect(st.said("deck: /run/deck.args refused (over 1023 bytes or 16 arguments)"));
-    try testing.expectEqualStrings("--tone", st.first_arg);
-}
-
-test "a service with no arguments file is never given a file's arguments" {
-    var st: Starter = .{};
-    var it: Supervised = .{ .service = .{ .name = "deck", .path = "/usr/bin/deck", .args = &.{"--tone"}, .cgroup = "rt" }, .is_program = true };
-    st.start(&it, .{ .args_text = "--play=x\n", .held = true }, 0);
-    try testing.expectEqualStrings("--tone", st.first_arg);
-    try testing.expect(it.state == .running); // nor held by a file it does not have
+    var it: Supervised = .{ .service = deck, .is_program = true };
+    st.start(&it, .{ .held = true, .binary = .{ .path = "/tmp/dev/deck", .executable = true } }, 0);
+    try testing.expect(it.state == .running);
+    try testing.expectEqualStrings("/usr/bin/deck", st.path);
 }
 
 test "a report that is full counts what it leaves out, a line too long for it included" {

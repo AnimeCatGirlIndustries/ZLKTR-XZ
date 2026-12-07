@@ -4,22 +4,22 @@
 //! off; so the order here is the whole of what happens between the switch and the supply
 //! going. The spec: docs/components/supervisor/spec/README.md, "How a run ends".
 const std = @import("std");
-const backoff = @import("backoff.zig");
+const units = @import("units.zig");
 
 /// How long the program has from the switch to its exit before it is ended (xzii
 /// supervisor/src/stop.zig:9).
-const deadline_ns: u64 = 12 * backoff.s;
+const deadline_ns: u64 = 12 * units.s;
 /// How long an ended program is waited for before the stop goes on without its exit (xzii
 /// supervisor/src/stop.zig:11).
-const kill_wait_ns: u64 = 1 * backoff.s;
+const kill_wait_ns: u64 = 1 * units.s;
 
 /// What a run ends in, once its stop is done.
-pub const End = enum {
+pub const Ending = enum {
     power_off,
     restart,
 
     /// The end of two asked together: a power-off is never turned into a restart.
-    fn with(a: End, b: End) End {
+    fn with(a: Ending, b: Ending) Ending {
         return if (a == .power_off or b == .power_off) .power_off else .restart;
     }
 };
@@ -29,7 +29,7 @@ pub const Stop = union(enum) {
     running,
     /// The program has been told to stop; since when, whether it has been ended, and what
     /// the run ends in.
-    stopping: struct { since: u64, ended: bool = false, then: End },
+    stopping: struct { since: u64, ended: bool = false, then: Ending },
     /// Everything of ours is down and the kernel has been asked for the end.
     off,
 
@@ -37,18 +37,18 @@ pub const Stop = union(enum) {
         none,
         /// Tell the program and the services to stop.
         tell,
-        /// The deadline passed: end the program.
-        end,
+        /// The deadline passed: kill the program.
+        kill,
         /// A stop to restart is now a stop to power off.
         to_power_off,
         /// Sync, unmount, ask the kernel for the end.
-        finish: End,
+        finish: Ending,
     };
 
     /// One turn of the loop. `asked` is the end asked at this turn, if any (the power
     /// switch off and SIGUSR2 a power-off, SIGTERM a restart); `running` is whether the
     /// program is still there.
-    pub fn step(st: *Stop, asked: ?End, running: bool, now: u64) Action {
+    pub fn step(st: *Stop, asked: ?Ending, running: bool, now: u64) Action {
         switch (st.*) {
             .running => {
                 const then = asked orelse return .none;
@@ -69,7 +69,7 @@ pub const Stop = union(enum) {
                 }
                 if (!s.ended and now >= s.since + deadline_ns) {
                     s.ended = true;
-                    return .end;
+                    return .kill;
                 }
                 return if (s.then != was) .to_power_off else .none;
             },
@@ -96,38 +96,38 @@ test "with nothing asked nothing happens" {
 }
 
 test "an end asked: the program is told once, and its exit is the end asked" {
-    for ([_]End{ .power_off, .restart }) |asked| {
+    for ([_]Ending{ .power_off, .restart }) |asked| {
         var st: Stop = .running;
-        try testing.expectEqual(Stop.Action.tell, st.step(asked, true, 5 * backoff.s));
-        try testing.expectEqual(Stop.Action.none, st.step(asked, true, 6 * backoff.s));
+        try testing.expectEqual(Stop.Action.tell, st.step(asked, true, 5 * units.s));
+        try testing.expectEqual(Stop.Action.none, st.step(asked, true, 6 * units.s));
         // nothing asked any more changes nothing: the stop completes. (The switch back on is
         // the power controller's: it restarts the machine itself within 0.3 s)
-        try testing.expectEqual(Stop.Action.none, st.step(null, true, 7 * backoff.s));
-        try testing.expectEqual(Stop.Action{ .finish = asked }, st.step(null, false, 8 * backoff.s));
+        try testing.expectEqual(Stop.Action.none, st.step(null, true, 7 * units.s));
+        try testing.expectEqual(Stop.Action{ .finish = asked }, st.step(null, false, 8 * units.s));
         try testing.expect(st == .off);
-        try testing.expectEqual(Stop.Action.none, st.step(asked, false, 9 * backoff.s));
+        try testing.expectEqual(Stop.Action.none, st.step(asked, false, 9 * units.s));
     }
 }
 
 test "a stop to restart becomes a stop to power off when one is asked, said once; a power-off never becomes a restart" {
     var st: Stop = .running;
     try testing.expectEqual(Stop.Action.tell, st.step(.restart, true, 0));
-    try testing.expectEqual(Stop.Action.none, st.step(.restart, true, 1 * backoff.s));
-    try testing.expectEqual(Stop.Action.to_power_off, st.step(.power_off, true, 2 * backoff.s));
-    try testing.expectEqual(Stop.Action.none, st.step(.power_off, true, 3 * backoff.s));
-    try testing.expectEqual(Stop.Action.none, st.step(.restart, true, 4 * backoff.s));
-    try testing.expectEqual(Stop.Action{ .finish = .power_off }, st.step(null, false, 5 * backoff.s));
+    try testing.expectEqual(Stop.Action.none, st.step(.restart, true, 1 * units.s));
+    try testing.expectEqual(Stop.Action.to_power_off, st.step(.power_off, true, 2 * units.s));
+    try testing.expectEqual(Stop.Action.none, st.step(.power_off, true, 3 * units.s));
+    try testing.expectEqual(Stop.Action.none, st.step(.restart, true, 4 * units.s));
+    try testing.expectEqual(Stop.Action{ .finish = .power_off }, st.step(null, false, 5 * units.s));
     var off: Stop = .running;
     _ = off.step(.power_off, true, 0);
-    try testing.expectEqual(Stop.Action.none, off.step(.restart, true, 1 * backoff.s));
-    try testing.expectEqual(Stop.Action{ .finish = .power_off }, off.step(.restart, false, 2 * backoff.s));
+    try testing.expectEqual(Stop.Action.none, off.step(.restart, true, 1 * units.s));
+    try testing.expectEqual(Stop.Action{ .finish = .power_off }, off.step(.restart, false, 2 * units.s));
 }
 
 test "a program that does not exit is ended at the deadline, and the end does not wait for it for ever" {
     var st: Stop = .running;
     try testing.expectEqual(Stop.Action.tell, st.step(.restart, true, 0));
     try testing.expectEqual(Stop.Action.none, st.step(null, true, deadline_ns - 1));
-    try testing.expectEqual(Stop.Action.end, st.step(null, true, deadline_ns));
+    try testing.expectEqual(Stop.Action.kill, st.step(null, true, deadline_ns));
     try testing.expectEqual(Stop.Action.none, st.step(null, true, deadline_ns + kill_wait_ns - 1));
     try testing.expectEqual(Stop.Action{ .finish = .restart }, st.step(null, true, deadline_ns + kill_wait_ns));
 }
@@ -135,11 +135,11 @@ test "a program that does not exit is ended at the deadline, and the end does no
 test "a stop is due at its deadline, then at the end of the wait for an ended program" {
     var st: Stop = .running;
     try testing.expectEqual(@as(?u64, null), st.nextDue());
-    _ = st.step(.power_off, true, 3 * backoff.s);
-    try testing.expectEqual(@as(?u64, 3 * backoff.s + deadline_ns), st.nextDue());
-    _ = st.step(null, true, 3 * backoff.s + deadline_ns);
-    try testing.expectEqual(@as(?u64, 3 * backoff.s + deadline_ns + kill_wait_ns), st.nextDue());
-    _ = st.step(null, false, 3 * backoff.s + deadline_ns + kill_wait_ns);
+    _ = st.step(.power_off, true, 3 * units.s);
+    try testing.expectEqual(@as(?u64, 3 * units.s + deadline_ns), st.nextDue());
+    _ = st.step(null, true, 3 * units.s + deadline_ns);
+    try testing.expectEqual(@as(?u64, 3 * units.s + deadline_ns + kill_wait_ns), st.nextDue());
+    _ = st.step(null, false, 3 * units.s + deadline_ns + kill_wait_ns);
     try testing.expectEqual(@as(?u64, null), st.nextDue());
 }
 

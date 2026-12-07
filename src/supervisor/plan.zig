@@ -17,7 +17,6 @@
 const std = @import("std");
 const board = @import("board");
 const os = @import("os");
-const cmdline = @import("cmdline.zig");
 
 pub const Kind = enum { release, utility, recovery };
 
@@ -29,13 +28,13 @@ pub const Asked = struct {
 };
 
 /// The plan the command line asks for, by bare words anywhere on it: `recovery`, `dev` and
-/// `emu`. They are read from the line and never from this program's arguments: the kernel
-/// drops every bare word before an `rdinit=` from init's arguments. `dev` is the kernel
-/// project's word for the utility image, spelt here and nowhere else.
+/// `emu`, each a whole word. They are read from the line and never from this program's
+/// arguments: the kernel drops every bare word before an `rdinit=` from init's arguments.
+/// `dev` is the kernel project's word for the utility image, spelt here and nowhere else.
 pub fn asked(line: []const u8) Asked {
     return .{
-        .kind = if (cmdline.get(line, "recovery") != null) .recovery else if (cmdline.get(line, "dev") != null) .utility else .release,
-        .emulator = cmdline.get(line, "emu") != null,
+        .kind = if (os.cmdline.has(line, "recovery")) .recovery else if (os.cmdline.has(line, "dev")) .utility else .release,
+        .emulator = os.cmdline.has(line, "emu"),
     };
 }
 
@@ -73,13 +72,15 @@ pub const Identity = struct {
     record: []const u8,
 };
 
+/// The most arguments a supervised process is given.
+pub const max_args = 8;
+
 /// A supervised process: started, and started again when it exits.
 pub const Service = struct {
     name: []const u8,
     path: [:0]const u8,
+    /// At most `max_args`.
     args: []const [:0]const u8 = &.{},
-    /// A file read at each start: when it holds arguments, they are used in place of `args`.
-    args_file: ?[:0]const u8 = null,
     /// A file read at each start: when it names an executable file by its absolute path, that
     /// is started in place of `path`, with the same arguments and group.
     path_file: ?[:0]const u8 = null,
@@ -94,13 +95,10 @@ pub const Service = struct {
 
 /// One thing the start does. The order of a plan's steps is the order they are done in.
 pub const Step = union(enum) {
+    /// A file system mounted. Its failure stops nothing.
     mount: Mount,
     /// Open the hardware watchdog, which arms it, and kick it.
     watchdog,
-    /// A writable volume of the NAND mounted, after the watchdog (a mount that replays a
-    /// journal takes a while) and after the kernel's log is open (a volume that is not
-    /// there, on a unit not laid out, is said there). Its failure stops nothing.
-    volume: Mount,
     /// A directory made where it is not there, with those above it: one on a volume, made
     /// once the volume is mounted.
     directory: [:0]const u8,
@@ -141,12 +139,12 @@ pub const Plan = struct {
     /// period (the kernel driver's 60 s) and a fifth of the heartbeat's limit.
     kick_period_ms: u64 = 2000,
     /// The power switch's level, as the link driver shows it: `off` starts the stop.
-    switch_level: [:0]const u8 = "/sys/class/misc/mcu-power/switch",
+    switch_level: [:0]const u8 = "/sys/class/misc/mcu-" ++ board.links.of(.power).label ++ "/switch",
     /// What is unmounted before the power-off: everything mounted under it.
     sticks_dir: []const u8 = board.usb.sticks_dir,
-    /// The NAND's writable volumes, unmounted at the stop after the sticks, in this order;
-    /// one still held is made read-only. None in a plan with no program.
-    volumes: []const [:0]const u8 = &.{},
+    /// The NAND's writable volumes, unmounted at the stop after the sticks, in the reverse
+    /// of their mounting; one still held is made read-only. None in a plan with no program.
+    volumes: []const Mount = &.{},
 };
 
 /// Mounted before anything else, and before the plan is chosen: the plan's words are read
@@ -157,13 +155,11 @@ pub const proc: Mount = .{ .source = "proc", .target = "/proc", .fstype = "proc"
 pub fn of(kind: Kind, emulator: bool) Plan {
     return switch (kind) {
         inline else => |k| switch (emulator) {
-            inline else => |e| .{ .steps = comptime steps(k, e), .volumes = if (k == .recovery) &.{} else &volume_targets },
+            inline else => |e| .{ .steps = comptime steps(k, e), .volumes = if (k == .recovery) &.{} else &volumes },
         },
     };
 }
 
-/// Where a test leaves arguments for the program, in the utility image only.
-pub const program_args_path = "/run/deck.args";
 /// Where a test or a development host names another binary for the program, in the utility
 /// image only.
 pub const program_binary_path = "/run/deck.path";
@@ -192,14 +188,14 @@ const logs: Mount = .{ .source = "tmpfs", .target = "/var/log", .fstype = "tmpfs
 /// The NAND's writable volumes in the `ubi` partition the kernel attaches: the system's
 /// configuration, and what the program keeps. The plans that have a program mount them, the
 /// release on its flash root and the utility on its RAM root alike, since the program writes
-/// the NAND in its use and development is to exercise that. On a unit not laid out there is
-/// no such volume, and the mount is refused and said.
+/// the NAND in its use and development is to exercise that. They are mounted after the
+/// watchdog, since a mount that replays a journal takes a while, and after the kernel's log
+/// is open, since on a unit not laid out there is no such volume, and the mount is refused
+/// and said there.
 const volumes = [_]Mount{
     .{ .source = "ubi0:config", .target = "/var/lib/config", .fstype = "ubifs", .flags = .{ .nosuid = true, .nodev = true, .noexec = true } },
     .{ .source = "ubi0:data", .target = "/var/lib/data", .fstype = "ubifs", .flags = .{ .nosuid = true, .nodev = true, .noexec = true } },
 };
-/// The order they are let go of at the stop: the reverse of their mounting.
-const volume_targets = [_][:0]const u8{ volumes[1].target, volumes[0].target };
 /// The program's scratch space: the plans that have a program.
 const cache: Mount = .{ .source = "tmpfs", .target = "/mnt/cache", .fstype = "tmpfs", .data = "size=64m,mode=0755" };
 /// The pseudo-terminals an SSH login is given: the plans that have the SSH server. The
@@ -233,12 +229,21 @@ const Group = struct {
 
 const cgroup_root = "/sys/fs/cgroup";
 
-/// Three groups, fixed: `rt` for the program, whose real-time threads have cores 2 and 3;
-/// `io` for the network's services and `system` for everything else, on cores 0 and 1.
+/// The program's cores, as a cgroup's list writes them, and every core below them.
+const program_cpus = std.fmt.comptimePrint("{d}-{d}", .{ board.cores.program, board.cores.audio });
+const other_cpus = std.fmt.comptimePrint("0-{d}", .{board.cores.program - 1});
+
+comptime {
+    // the program's two cores side by side, as the range above writes them
+    std.debug.assert(board.cores.audio == board.cores.program + 1);
+}
+
+/// Three groups, fixed: `rt` for the program, whose real-time threads have its cores; `io`
+/// for the network's services and `system` for everything else, on the other cores.
 const groups = [_]Group{
-    .{ .name = "rt", .cpus = "2-3", .memory_min = "256M" },
-    .{ .name = "io", .cpus = "0-1", .memory_high = "256M" },
-    .{ .name = "system", .cpus = "0-1", .memory_max = "96M" },
+    .{ .name = "rt", .cpus = program_cpus, .memory_min = "256M" },
+    .{ .name = "io", .cpus = other_cpus, .memory_high = "256M" },
+    .{ .name = "system", .cpus = other_cpus, .memory_max = "96M" },
 };
 
 /// One frequency policy covers all four cores. An emulated machine has none to set.
@@ -256,7 +261,7 @@ pub const ethernet = "@ethernet";
 /// a network (the packaging project's tools look for it).
 pub const hostname = "xdj-xz";
 
-const identity: Identity = .{ .partition = "env", .sectors = 8, .interface = ethernet, .record = "/run/deck.identity" };
+const identity: Identity = .{ .partition = "env", .sectors = 8, .interface = ethernet, .record = os.identity.record_path };
 
 /// The interfaces brought up, in this order: the loopback, which the kernel creates down,
 /// and the Ethernet, which BusyBox's DHCP client does not bring up itself. The supervisor
@@ -264,10 +269,14 @@ const identity: Identity = .{ .partition = "env", .sectors = 8, .interface = eth
 /// `ip` need be in the image for it.
 const interfaces = [_][:0]const u8{ "lo", identity.interface };
 
-/// The nodes of the microcontroller links the program opens. The panel's update port
-/// (`/dev/mcu-panel-update`) is not one: the program has no link to it.
-const power_node = "/dev/mcu-power";
-const program_nodes = [_][:0]const u8{ power_node, "/dev/mcu-mixer", "/dev/mcu-jog-l", "/dev/mcu-jog-r" };
+/// The nodes of the microcontroller links the program opens, in the links' order. The
+/// panel's update port (`/dev/mcu-panel-update`) is not one: the program has no link to it.
+const power_node = board.links.of(.power).node;
+const program_nodes = blk: {
+    var nodes: [board.links.count][:0]const u8 = undefined;
+    for (board.links.table, &nodes) |link, *node| node.* = link.node;
+    break :blk nodes;
+};
 
 // The global address by DHCP (BusyBox's client, in the foreground), and beside it an IPv4
 // link-local one, so a deck on a cable with no DHCP server still has an address (Link's
@@ -306,7 +315,7 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
         // with the kernel's limit on user lines off (the last sysctl), every line from here
         list = list ++ [_]Step{.open_log};
         if (has_program) for (volumes) |v| {
-            list = list ++ [_]Step{.{ .volume = v }};
+            list = list ++ [_]Step{.{ .mount = v }};
         };
         if (has_program and has_tools) list = list ++ [_]Step{.{ .directory = host_keys }};
         list = list ++ [_]Step{.{ .write = .{ .path = cgroup_root ++ "/cgroup.subtree_control", .value = "+cpu +cpuset +memory +io +pids" } }};
@@ -341,13 +350,16 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
             .name = "deck",
             .path = "/usr/bin/deck",
             .args = &.{},
-            .args_file = if (kind == .utility) program_args_path else null,
             .path_file = if (kind == .utility) program_binary_path else null,
             .hold_file = if (kind == .utility) program_hold_path else null,
             .exit_file = program_exit_path,
             .cgroup = "rt",
         } }};
 
+        for (list) |step| switch (step) {
+            .service, .program => |sv| std.debug.assert(sv.args.len <= max_args),
+            else => {},
+        };
         const final = list[0..list.len].*;
         return &final;
     }
@@ -414,11 +426,12 @@ test "every plan mounts the kernel's persistent store, so a restart's record can
     }
 }
 
-test "every plan opens the watchdog right after its mounts, before anything that can take time" {
+test "every plan opens the watchdog right after its first mounts, before anything that can take time" {
     for (kinds) |kind| for (either) |emulator| {
         const plan = of(kind, emulator);
-        try testing.expectEqual(last(plan, .mount).? + 1, first(plan, .watchdog).?);
-        try testing.expectEqual(@as(usize, 0), first(plan, .mount).?);
+        const watchdog = first(plan, .watchdog).?;
+        try testing.expect(watchdog > 0);
+        for (plan.steps[0..watchdog]) |step| try testing.expect(step == .mount);
         try testing.expectEqualStrings("devtmpfs", plan.steps[1].mount.fstype);
     };
 }
@@ -478,12 +491,12 @@ test "the release plan has no SSH, no terminals for it, no shell, no debugfs and
         try testing.expect(!mounts(plan, "debugfs"));
         try testing.expect(!mounts(plan, "devpts"));
         const program = started(plan, "deck").?;
-        try testing.expect(program.args_file == null and program.path_file == null and program.hold_file == null);
+        try testing.expect(program.path_file == null and program.hold_file == null);
         try testing.expectEqualStrings(program_exit_path, program.exit_file.?);
     }
 }
 
-test "the utility plan is the release plan with SSH and its terminals, the serial shell, debugfs and the program's three files" {
+test "the utility plan is the release plan with SSH and its terminals, the serial shell, debugfs and the program's two files" {
     for (either) |emulator| {
         const plan = of(.utility, emulator);
         try testing.expect(started(plan, "dropbear") != null);
@@ -491,7 +504,6 @@ test "the utility plan is the release plan with SSH and its terminals, the seria
         try testing.expect(mounts(plan, "debugfs"));
         try testing.expect(mounts(plan, "devpts"));
         const program = started(plan, "deck").?;
-        try testing.expectEqualStrings("/run/deck.args", program.args_file.?);
         try testing.expectEqualStrings("/run/deck.path", program.path_file.?);
         try testing.expectEqualStrings("/run/deck.hold", program.hold_file.?);
         // what the two add, and nothing else: the two mounts, the host keys' directory, the
@@ -572,38 +584,47 @@ test "the cgroup tree: its controllers first, then four cores split and one giga
     try testing.expect(writes(plan, "/sys/fs/cgroup/system/memory.max", "96M"));
 }
 
+/// The place of the first mount of a NAND volume in a plan's list, or null.
+fn firstVolume(plan: Plan) ?usize {
+    for (plan.steps, 0..) |step, i| switch (step) {
+        .mount => |m| if (std.mem.eql(u8, m.fstype, "ubifs")) return i,
+        else => {},
+    };
+    return null;
+}
+
 test "the plans with a program mount the NAND's config and data volumes after the kernel's log, and let go of data then config at the stop; recovery mounts nothing of the NAND; no plan mounts the root's volume" {
     for (kinds) |kind| for (either) |emulator| {
         const plan = of(kind, emulator);
-        // nothing of the NAND among the mounts made before the watchdog
-        for (plan.steps) |step| switch (step) {
-            .mount => |m| {
+        // nothing of the NAND among the mounts made before the watchdog, and the volumes
+        // writable but guarded
+        for (plan.steps, 0..) |step, i| switch (step) {
+            .mount => |m| if (i < first(plan, .watchdog).?) {
                 try testing.expect(!std.mem.startsWith(u8, m.source, "ubi"));
                 try testing.expect(!std.mem.eql(u8, m.fstype, "ubifs"));
-            },
-            .volume => |v| {
-                try testing.expect(!std.mem.eql(u8, v.source, "ubi0:system"));
-                try testing.expect(!v.flags.read_only and v.flags.nosuid and v.flags.nodev and v.flags.noexec);
+            } else if (std.mem.eql(u8, m.fstype, "ubifs")) {
+                try testing.expect(!std.mem.eql(u8, m.source, "ubi0:system"));
+                try testing.expect(!m.flags.read_only and m.flags.nosuid and m.flags.nodev and m.flags.noexec);
             },
             else => {},
         };
         if (kind == .recovery) {
-            try testing.expectEqual(@as(?usize, null), first(plan, .volume));
+            try testing.expectEqual(@as(?usize, null), firstVolume(plan));
             try testing.expectEqual(@as(usize, 0), plan.volumes.len);
             continue;
         }
-        const at = first(plan, .volume).?;
+        const at = firstVolume(plan).?;
         try testing.expect(first(plan, .open_log).? < at and first(plan, .watchdog).? < at);
-        try testing.expectEqual(at + 1, last(plan, .volume).?);
-        try testing.expectEqualStrings("ubi0:config", plan.steps[at].volume.source);
-        try testing.expectEqualStrings("/var/lib/config", plan.steps[at].volume.target);
-        try testing.expectEqualStrings("ubi0:data", plan.steps[at + 1].volume.source);
-        try testing.expectEqualStrings("/var/lib/data", plan.steps[at + 1].volume.target);
+        try testing.expectEqualStrings("ubi0:config", plan.steps[at].mount.source);
+        try testing.expectEqualStrings("/var/lib/config", plan.steps[at].mount.target);
+        try testing.expectEqualStrings("ubi0:data", plan.steps[at + 1].mount.source);
+        try testing.expectEqualStrings("/var/lib/data", plan.steps[at + 1].mount.target);
         // before anything is started that could write there
-        try testing.expect(last(plan, .volume).? < first(plan, .service).?);
+        try testing.expect(at + 1 < first(plan, .service).?);
+        // let go of in the reverse of their mounting
         try testing.expectEqual(@as(usize, 2), plan.volumes.len);
-        try testing.expectEqualStrings("/var/lib/data", plan.volumes[0]);
-        try testing.expectEqualStrings("/var/lib/config", plan.volumes[1]);
+        try testing.expectEqualStrings(plan.steps[at].mount.target, plan.volumes[0].target);
+        try testing.expectEqualStrings(plan.steps[at + 1].mount.target, plan.volumes[1].target);
     };
 }
 
@@ -628,7 +649,7 @@ test "the plan with SSH and the volumes makes the host keys' directory on config
         var directory_at: ?usize = null;
         var server_at: ?usize = null;
         for (plan.steps, 0..) |step, i| switch (step) {
-            .volume => |v| if (std.mem.eql(u8, v.target, "/var/lib/config")) {
+            .mount => |m| if (std.mem.eql(u8, m.target, "/var/lib/config")) {
                 config_at = i;
             },
             .directory => |path| {

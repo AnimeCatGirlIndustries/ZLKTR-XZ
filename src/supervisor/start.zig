@@ -1,143 +1,86 @@
 //! The start's steps, carried out: each function here does one kind of step of a plan
-//! (plan.zig) against the kernel, says in the log what went wrong, and answers with what it
-//! did. No step stops the start: the supervisor goes on with what it has, and what is
-//! missing is a line in the log.
-//!
-//! Every call into the kernel that src/os/ has is made through it. What is asked of the
-//! kernel directly here is this program's own business and has no call there: a directory
-//! made, a path looked for, a partition read at an offset, a link made.
+//! (plan.zig) against the kernel and says in the log what went wrong. No step stops the
+//! start, and none answers: the supervisor goes on with what it has, and what is missing is
+//! a line in the log.
 const std = @import("std");
 const os = @import("os");
 const cmdline = @import("cmdline.zig");
 const identity = @import("identity.zig");
 const irq = @import("irq.zig");
+const kernel = @import("kernel.zig");
 const plan = @import("plan.zig");
 
-const linux = std.os.linux;
 const log = std.log.scoped(.supervisor);
 
-/// The longest path this program makes up.
-const path_max = 192;
-
-/// What a started program is told of where programs are: the first program starts with no
-/// environment of its own.
-pub const environment = [_:null]?[*:0]const u8{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"};
-
-/// A file system mounted, its directory made first. The kernel's error.
-pub fn mount(m: plan.Mount) linux.E {
+/// A file system mounted, its directory made first.
+pub fn mount(m: plan.Mount) void {
     os.mount.makeDirs(m.target);
     const e = os.mount.mount(m.source, m.target, m.fstype, m.flags, if (m.data) |d| d.ptr else null);
     if (e != .SUCCESS) log.warn("mount {s} on {s}: {t}", .{ m.source, m.target, e });
-    return e;
 }
 
 /// A directory made where it is not there, with those above it; said when it is not there
 /// after (a volume that did not mount leaves its directory on the read-only root).
-pub fn directory(path: [:0]const u8) bool {
+pub fn directory(path: [:0]const u8) void {
     os.mount.makeDirs(path);
-    if (exists(path)) return true;
-    log.warn("the directory {s} cannot be made", .{path});
-    return false;
+    if (!os.sys.exists(path)) log.warn("the directory {s} cannot be made", .{path});
 }
 
-/// What the kernel's command line lacks of the isolation the threads on `cpu` rely on, said
-/// in the log: warnings, the start goes on.
-pub fn checkIsolation(cpu: u8) cmdline.Missing {
-    var buf: [4096]u8 = undefined;
-    const missing = cmdline.check(readText("/proc/cmdline", &buf), cpu);
+/// What the kernel's command line, `line`, lacks of the isolation the threads on `cpu` rely
+/// on, said in the log: warnings, the start goes on.
+pub fn checkIsolation(line: []const u8, cpu: u8) void {
+    const missing = cmdline.check(line, cpu);
     if (missing.isolcpus) log.warn("isolcpus does not isolate cpu{d}: the audio core shares the scheduler", .{cpu});
     if (missing.nohz_full) log.warn("nohz_full not set: the audio core takes the scheduler tick", .{});
     if (missing.irqaffinity) log.warn("irqaffinity not set: interrupts may land on the audio core", .{});
-    return missing;
 }
 
-/// A value written to a file, the file made when it is not there and its directories with
-/// it. The kernel's error.
-pub fn write(path: []const u8, value: []const u8) linux.E {
-    var buf: [path_max]u8 = undefined;
-    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return .NAMETOOLONG;
-    if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| os.mount.makeDirs(path[0..slash]);
-    const e: linux.E = if (os.sys.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644)) |fd| written: {
-        defer os.sys.close(fd);
-        break :written switch (os.sys.write(fd, value)) {
-            .wrote => .SUCCESS,
-            .err => |err| err,
-        };
-    } else .NOENT;
-    if (e != .SUCCESS) log.warn("write {s}: {t}", .{ path, e });
-    return e;
-}
-
-pub const AudioInterrupt = enum {
-    /// Its thread is in its class and the interrupt is on its core.
-    placed,
-    /// No interrupt of that name: nothing is moved.
-    no_interrupt,
-    /// The interrupt has no thread of the name the kernel would give it: nothing is moved.
-    no_thread,
-    /// Its thread could not be given the class: the interrupt stays where the kernel put it.
-    class_refused,
-};
+/// The most of /proc/interrupts read: a line an interrupt, a column a core.
+const interrupts_max = 16384;
 
 /// The audio interrupt's thread above the deck threads, then the interrupt on the audio
 /// core. The class first: on the audio core below the deck threads it is slower than where
 /// the kernel put it, so if the class cannot be set the interrupt is left there.
-pub fn audioInterrupt(a: plan.AudioInterrupt) AudioInterrupt {
+pub fn audioInterrupt(a: plan.AudioInterrupt) void {
     const Text = struct {
-        var interrupts: [16384]u8 = undefined;
+        var interrupts: [interrupts_max]u8 = undefined;
     };
-    const n = irq.number(readText("/proc/interrupts", &Text.interrupts), a.name) orelse {
+    const n = irq.number(kernel.readText("/proc/interrupts", &Text.interrupts), a.name) orelse {
         log.warn("the audio interrupt {s} is not in /proc/interrupts: left where the kernel put it", .{a.name});
-        return .no_interrupt;
+        return;
     };
     var name: [irq.thread_name_max]u8 = undefined;
-    const thread = irq.threadName(&name, n, a.name) orelse return .no_thread;
-    const tid = findTask(thread) orelse {
+    const thread = irq.threadName(&name, n, a.name) orelse {
+        log.warn("the audio interrupt {s}'s thread has a name too long to look for: left where the kernel put it", .{a.name});
+        return;
+    };
+    const tid = kernel.findTask(thread) orelse {
         log.warn("the audio interrupt's thread {s} was not found: left where the kernel put it", .{thread});
-        return .no_thread;
+        return;
     };
     os.sched.setFifo(tid, a.priority) catch {
         log.warn("the audio interrupt's thread could not be made FIFO {d}: left where the kernel put it", .{a.priority});
-        return .class_refused;
+        return;
     };
-    var path: [48]u8 = undefined;
+    var path: [kernel.path_max]u8 = undefined;
     var value: [4]u8 = undefined;
-    _ = write(std.fmt.bufPrint(&path, "/proc/irq/{d}/smp_affinity_list", .{n}) catch unreachable, std.fmt.bufPrint(&value, "{d}", .{a.cpu}) catch unreachable);
-    return .placed;
+    kernel.write(std.fmt.bufPrint(&path, "/proc/irq/{d}/smp_affinity_list", .{n}) catch unreachable, std.fmt.bufPrint(&value, "{d}", .{a.cpu}) catch unreachable);
+    log.info("the audio interrupt {d}'s thread is FIFO {d}, the interrupt on cpu{d}", .{ n, a.priority, a.cpu });
 }
 
-/// The Ethernet interface's name, once it has been found.
-var ethernet_name: [16:0]u8 = undefined;
-var ethernet: ?[:0]const u8 = null;
-
 /// Find the Ethernet interface: the one run by the first of `drivers` that runs any
-/// (`/sys/class/net/<name>/device/driver`). Its name, which `interface` gives from here
-/// wherever the plan has `plan.ethernet`; null, and said, when no interface is any of
-/// those drivers'.
-pub fn findEthernet(drivers: []const []const u8) ?[:0]const u8 {
-    ethernet = null;
+/// (`/sys/class/net/<name>/device/driver`). Its name is `kernel.interface`'s from here
+/// wherever the plan has `plan.ethernet`; said either way.
+pub fn findEthernet(drivers: []const []const u8) void {
+    kernel.ethernet = null;
     for (drivers) |driver| {
-        if (runBy(driver)) |name| {
+        kernel.ethernet = os.net.runBy(driver, &kernel.ethernet_name);
+        if (kernel.ethernet) |name| {
             log.info("the Ethernet interface is {s}: the one the driver {s} runs", .{ name, driver });
-            return name;
+            return;
         }
     }
     log.warn("no network interface is run by any of the plan's drivers: the network has no interface", .{});
-    return null;
-}
-
-/// The interface the kernel's driver named `driver` runs, kept as the Ethernet interface;
-/// null when it runs none.
-fn runBy(driver: []const u8) ?[:0]const u8 {
-    ethernet = os.net.runBy(driver, &ethernet_name);
-    return ethernet;
-}
-
-/// The interface a plan's word means: the Ethernet interface's name for `plan.ethernet`
-/// once it has been found, and every other word as it is.
-pub fn interface(name: [:0]const u8) [:0]const u8 {
-    if (!std.mem.eql(u8, name, plan.ethernet)) return name;
-    return ethernet orelse name;
 }
 
 /// The unit's identity, before anything uses the network: read from the loader's
@@ -147,30 +90,31 @@ pub fn interface(name: [:0]const u8) [:0]const u8 {
 /// IPv6 addresses are made from is the unit's. It is checked against the environment's and a
 /// difference said; nothing is set here. Without an identity the record says why: nothing is
 /// made up here.
-pub fn applyIdentity(source: plan.Identity) identity.Result {
-    const result = readIdentity(source);
-    const name = interface(source.interface);
-    switch (result) {
+pub fn applyIdentity(source: plan.Identity) void {
+    switch (readIdentity(source)) {
         .found => |id| {
             var record: [identity.record_max]u8 = undefined;
-            checkAddress(name, id.mac);
-            _ = write(source.record, identity.record(&id, &record));
+            checkAddress(kernel.interface(source.interface), id.mac);
+            kernel.write(source.record, identity.record(&id, &record));
         },
         .missing => |why| {
-            var line: [64]u8 = undefined;
-            _ = write(source.record, std.fmt.bufPrint(&line, "missing {t}\n", .{why}) catch unreachable);
+            var line: [identity.record_max]u8 = undefined;
+            log.warn("identity: missing {t}", .{why});
+            kernel.write(source.record, std.fmt.bufPrint(&line, "missing {t}\n", .{why}) catch unreachable);
         },
     }
-    return result;
 }
+
+/// The longest address line read from sysfs: six pairs, five colons and the line's end.
+const address_max = 32;
 
 /// Whether the interface's address is the environment's, said either way. The address
 /// itself is never logged.
 fn checkAddress(name: [:0]const u8, mac: [6]u8) void {
-    var path: [64]u8 = undefined;
-    var text: [32]u8 = undefined;
+    var path: [kernel.path_max]u8 = undefined;
+    var text: [address_max]u8 = undefined;
     const file = std.fmt.bufPrintSentinel(&path, "/sys/class/net/{s}/address", .{name}, 0) catch return;
-    const got = identity.parseMac(std.mem.trimEnd(u8, readText(file, &text), "\n")) orelse {
+    const got = os.identity.parseMac(std.mem.trimEnd(u8, kernel.readText(file, &text), "\n")) orelse {
         log.warn("identity: {s} has no address the kernel says", .{name});
         return;
     };
@@ -179,79 +123,31 @@ fn checkAddress(name: [:0]const u8, mac: [6]u8) void {
     } else log.warn("identity: {s} has not the address the loader's environment holds: the tree's local-mac-address was not the unit's", .{name});
 }
 
-/// Bring a network interface up. False, and said, when the kernel refuses: the services
-/// that get it an address then find it down and say so themselves.
-pub fn linkUp(named: [:0]const u8) bool {
-    const name = interface(named);
+/// Bring a network interface up; said when the kernel refuses: the services that get it an
+/// address then find it down and say so themselves.
+pub fn linkUp(named: [:0]const u8) void {
+    const name = kernel.interface(named);
     const e = os.net.bringUp(name);
-    if (e == .SUCCESS) return true;
-    log.warn("{s} was not brought up: {t}", .{ name, e });
-    return false;
+    if (e != .SUCCESS) log.warn("{s} was not brought up: {t}", .{ name, e });
 }
+
+/// How often a node `expect` waits for is looked for.
+const look_again_ns = 50 * std.time.ns_per_ms;
 
 /// A device node the program expects: waited for up to `limit_ns` (devices are found by
-/// the kernel in their own time). False, and a line in the log, when it has not appeared;
-/// the program finds the node missing and says so itself.
-pub fn expect(node: [:0]const u8, limit_ns: u64) bool {
+/// the kernel in their own time), and a line in the log when it has not appeared; the
+/// program finds the node missing and says so itself.
+pub fn expect(node: [:0]const u8, limit_ns: u64) void {
     const deadline = os.sys.monotonicNs() + limit_ns;
-    while (!exists(node) and os.sys.monotonicNs() < deadline) {
-        const nap: linux.timespec = .{ .sec = 0, .nsec = 50 * std.time.ns_per_ms };
-        _ = linux.nanosleep(&nap, null);
-    }
-    if (exists(node)) return true;
-    log.warn("{s} did not appear within {d} ms", .{ node, limit_ns / std.time.ns_per_ms });
-    return false;
-}
-
-/// Whether there is anything at `path`.
-pub fn exists(path: [*:0]const u8) bool {
-    return !os.sys.failed(linux.faccessat(linux.AT.FDCWD, path, linux.F_OK, 0));
-}
-
-/// Whether `path` is a regular file this process may run.
-pub fn isExecutable(path: [*:0]const u8) bool {
-    if (os.sys.failed(linux.faccessat(linux.AT.FDCWD, path, linux.X_OK, 0))) return false;
-    var sx: linux.Statx = undefined;
-    if (os.sys.failed(linux.statx(linux.AT.FDCWD, path, 0, .{ .TYPE = true }, &sx))) return false;
-    return sx.mode & linux.S.IFMT == linux.S.IFREG;
-}
-
-/// The file's text; empty when it cannot be read or does not fit: for the kernel's own
-/// files, each read into a buffer made for it.
-pub fn readText(path: [*:0]const u8, buf: []u8) []const u8 {
-    return switch (os.sys.readFile(path, buf)) {
-        .whole => |text| text,
-        .too_long, .err => "",
-    };
-}
-
-/// The number of the task whose name is `name`, the kernel's threads among them; null when
-/// none is. Read from each /proc/<number>/comm in turn.
-pub fn findTask(name: []const u8) ?u32 {
-    const dir = os.sys.open("/proc", .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse return null;
-    defer os.sys.close(dir);
-    var entries: [4096]u8 align(@alignOf(linux.dirent64)) = undefined;
-    var path: [32]u8 = undefined;
-    var comm: [80]u8 = undefined;
-    while (true) {
-        const got = linux.getdents64(dir, &entries, entries.len);
-        if (os.sys.failed(got) or got == 0) return null;
-        var at: usize = 0;
-        while (at < got) {
-            const entry: *align(1) linux.dirent64 = @ptrCast(&entries[at]);
-            at += entry.reclen;
-            const number = std.fmt.parseInt(u32, std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0), 10) catch continue;
-            const file = std.fmt.bufPrintSentinel(&path, "/proc/{d}/comm", .{number}, 0) catch continue;
-            if (std.mem.eql(u8, std.mem.trimEnd(u8, readText(file, &comm), "\n"), name)) return number;
-        }
-    }
+    while (!os.sys.exists(node) and os.sys.monotonicNs() < deadline) os.sys.sleepNs(look_again_ns);
+    if (!os.sys.exists(node)) log.warn("{s} did not appear within {d} ms", .{ node, limit_ns / std.time.ns_per_ms });
 }
 
 /// The number of the MTD partition with this name, from /proc/mtd
 /// (`mtd2: 00100000 00020000 "env"`).
 fn mtdNumber(name: []const u8) ?u32 {
-    var buf: [4096]u8 = undefined;
-    var lines = std.mem.tokenizeScalar(u8, readText("/proc/mtd", &buf), '\n');
+    var buf: [kernel.text_max]u8 = undefined;
+    var lines = std.mem.tokenizeScalar(u8, kernel.readText("/proc/mtd", &buf), '\n');
     while (lines.next()) |line| {
         if (!std.mem.startsWith(u8, line, "mtd")) continue;
         const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
@@ -273,7 +169,7 @@ fn readIdentity(source: plan.Identity) identity.Result {
         log.warn("identity: no mtd partition named {s}", .{source.partition});
         return first;
     };
-    var path: [32]u8 = undefined;
+    var path: [kernel.path_max]u8 = undefined;
     const device = std.fmt.bufPrintSentinel(&path, "/dev/mtd{d}", .{number}, 0) catch return first;
     const fd = os.sys.open(device, .{ .ACCMODE = .RDONLY }, 0) orelse {
         log.warn("identity: {s} cannot be opened", .{device});
@@ -283,9 +179,13 @@ fn readIdentity(source: plan.Identity) identity.Result {
     for (0..source.sectors) |i| {
         var got: usize = 0;
         while (got < Sector.bytes.len) {
-            const n = linux.pread(fd, Sector.bytes[got..].ptr, Sector.bytes.len - got, @intCast(i * identity.sector_bytes + got));
-            if (os.sys.failed(n) or n == 0) break;
-            got += n;
+            switch (os.sys.readAt(fd, Sector.bytes[got..], i * identity.sector_bytes + got)) {
+                .bytes => |bytes| {
+                    if (bytes.len == 0) break;
+                    got += bytes.len;
+                },
+                .err => break,
+            }
         }
         // a sector that cannot be read whole (an uncorrectable page, the partition's end)
         // is no environment

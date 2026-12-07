@@ -1,8 +1,10 @@
 //! The unit's identity: its Ethernet address and serial number, as the U-Boot environment
 //! holds them.
 //!
-//! A function of the environment's bytes; nothing is read or written here.
+//! A function of the environment's bytes; nothing is read or written here. The record it
+//! makes is the one at `os.identity.record_path`.
 const std = @import("std");
+const os = @import("os");
 
 /// One environment sector: a little-endian CRC-32 of the rest, then `name=value` strings,
 /// each ended by a zero byte, the list ended by a second one.
@@ -56,17 +58,6 @@ fn value(strings: []const u8, name: []const u8) ?[]const u8 {
     return null;
 }
 
-/// An address as the loader and sysfs write it: six hex pairs between colons.
-pub fn parseMac(text: []const u8) ?[6]u8 {
-    if (text.len != 17) return null;
-    var mac: [6]u8 = undefined;
-    for (0..6) |i| {
-        if (i > 0 and text[i * 3 - 1] != ':') return null;
-        mac[i] = std.fmt.parseInt(u8, text[i * 3 ..][0..2], 16) catch return null;
-    }
-    return mac;
-}
-
 /// The identity one environment sector holds.
 pub fn fromSector(sector: []const u8) Result {
     if (sector.len != sector_bytes) return .{ .missing = .@"no-environment" };
@@ -74,7 +65,7 @@ pub fn fromSector(sector: []const u8) Result {
         return .{ .missing = .@"no-environment" };
     }
     const strings = sector[4..];
-    const mac = parseMac(value(strings, "ethaddr") orelse return .{ .missing = .@"no-address" }) orelse
+    const mac = os.identity.parseMac(value(strings, "ethaddr") orelse return .{ .missing = .@"no-address" }) orelse
         return .{ .missing = .@"no-address" };
     // the group bit, or all zeros: not an address a station has
     if (std.mem.eql(u8, &mac, &default_mac) or mac[0] & 1 != 0 or std.mem.allEqual(u8, &mac, 0)) {

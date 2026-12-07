@@ -10,12 +10,13 @@
 //! The loop turns when a child exits, when PID 1 is sent a signal it takes, when the power
 //! switch's key moves, and when the clock says something is due.
 const std = @import("std");
-const backoff = @import("backoff.zig");
+const os = @import("os");
 const services = @import("services.zig");
+const units = @import("units.zig");
 const wake = @import("wake.zig");
 const Plan = @import("plan.zig").Plan;
 const Stop = @import("stop.zig").Stop;
-const Ending = @import("stop.zig").End;
+const Ending = @import("stop.zig").Ending;
 const Watchdog = @import("watchdog.zig").Watchdog;
 
 const Supervised = services.Supervised;
@@ -34,8 +35,8 @@ pub const Loop = struct {
     /// The loop of a plan: its services and its program, none started yet.
     pub fn init(plan: Plan) Loop {
         var l: Loop = .{
-            .watchdog = .{ .timeout = plan.heartbeat_limit_s * backoff.s },
-            .kick_period = plan.kick_period_ms * backoff.ms,
+            .watchdog = .{ .timeout = plan.heartbeat_limit_s * units.s },
+            .kick_period = plan.kick_period_ms * units.ms,
         };
         for (plan.steps) |step| switch (step) {
             .service, .program => |sv| {
@@ -56,7 +57,7 @@ pub const Loop = struct {
 
     /// The first half of a turn. `beat` is the time of the program's heartbeat, when it has
     /// one; `exits` are the children reaped since the last turn.
-    pub fn begin(l: *Loop, now: u64, beat: ?u64, exits: []const services.Exit, report: *Report) Begin {
+    pub fn begin(l: *Loop, now: u64, beat: ?u64, exits: []const os.process.Ended, report: *Report) Begin {
         if (beat) |at| l.watchdog.beat(at);
         // while the program is being stopped its heartbeat means nothing; one that is not
         // running has not hung
@@ -114,7 +115,7 @@ pub const Loop = struct {
                     .stopped, .failed => {},
                 };
             },
-            .end => {
+            .kill => {
                 report.say("the program did not exit in time: ended", .{});
                 out.signal = .kill;
                 for (l.items[0..l.n]) |it| if (it.is_program) switch (it.state) {
@@ -154,8 +155,8 @@ pub const Loop = struct {
 
 const testing = std.testing;
 const plans = @import("plan.zig");
-const s = backoff.s;
-const ms = backoff.ms;
+const s = units.s;
+const ms = units.ms;
 
 /// What the performer of a turn does between the two halves, with nothing found for any
 /// start and process numbers counted from 1.
@@ -166,13 +167,12 @@ const Machine = struct {
     /// The end a signal asks for at the next turn, taken by it.
     signaled: ?Ending = null,
 
-    fn turn(m: *Machine, now: u64, beat: ?u64, exits: []const services.Exit, switch_off: bool) struct { begin: Loop.Begin, end: Loop.End } {
+    fn turn(m: *Machine, now: u64, beat: ?u64, exits: []const os.process.Ended, switch_off: bool) struct { begin: Loop.Begin, end: Loop.End } {
         m.report = .{};
         const begun = m.loop.begin(now, beat, exits, &m.report);
-        var args: services.FileArgs = .{};
         for (m.loop.items[0..m.loop.n], 0..) |*it, i| {
             if (!begun.due[i]) continue;
-            switch (it.launch(.{}, &args, &m.report)) {
+            switch (it.launch(.{}, &m.report)) {
                 .held => {},
                 .start => {
                     m.pids += 1;
@@ -296,7 +296,7 @@ test "a program that does not exit is ended at the deadline, it alone, and the w
     try testing.expect(late.begin.kick);
     try testing.expectEqual(Stop.Action.none, late.end.action);
     const ended = m.turn(t0 + 13 * s, t0 + 1 * s, &.{}, true);
-    try testing.expectEqual(Stop.Action.end, ended.end.action);
+    try testing.expectEqual(Stop.Action.kill, ended.end.action);
     try testing.expectEqual(@as(?services.Signal, .kill), ended.end.signal);
     try testing.expectEqual(@as(usize, 1), ended.end.n_pids);
     try testing.expectEqual(deck, ended.end.pids[0]);

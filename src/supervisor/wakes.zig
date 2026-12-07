@@ -12,8 +12,7 @@
 //! way of running the loop.
 const std = @import("std");
 const os = @import("os");
-const start = @import("start.zig");
-const Ending = @import("stop.zig").End;
+const Ending = @import("stop.zig").Ending;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.supervisor);
@@ -38,13 +37,12 @@ const Tag = enum(u8) { other, signal, power_switch, timer };
 /// A wait queues at most two polls and its timer; an earlier wait's timer, never more than
 /// a kick period long, may still be outstanding.
 const ring_entries = 8;
-/// The input devices looked through for the power switch's.
-const input_devices = 32;
 
 /// Open what wakes the loop, before anything is started that can exit: from here SIGCHLD,
-/// SIGTERM, SIGUSR1 and SIGUSR2 are blocked and read from a descriptor. `switch_input` is the name of the input device the
-/// power switch's key is reported on; without it the switch's level is still read at each
-/// turn. Null when the kernel gives no signal descriptor or no ring.
+/// SIGTERM, SIGUSR1 and SIGUSR2 are blocked and read from a descriptor. `switch_input` is
+/// the name of the input device the power switch's key is reported on; without it the
+/// switch's level is still read at each turn. Null when the kernel gives no signal
+/// descriptor or no ring.
 pub fn open(switch_input: []const u8) ?Wakes {
     const signal_fd = os.signals.open(&.{ .CHLD, .TERM, .USR1, .USR2 }) catch |e| {
         log.warn("child exits cannot be waited for ({t}): this kernel is not one of ours", .{e});
@@ -54,7 +52,7 @@ pub fn open(switch_input: []const u8) ?Wakes {
         log.warn("io_uring cannot be set up ({t}): this kernel is not one of ours", .{e});
         return null;
     };
-    const switch_fd = findInput(switch_input);
+    const switch_fd = os.input.findByName(switch_input);
     if (switch_fd == null) {
         log.warn("no input device named '{s}': the power switch's level is read at each deadline", .{switch_input});
     } else log.info("the loop wakes on child exits and the power switch's key", .{});
@@ -74,16 +72,16 @@ pub fn wait(w: *Wakes, deadline: u64) void {
     if (!w.signal_armed) w.signal_armed = w.poll(w.signal_fd, .signal);
     // a switch device that went away is looked for again at each turn until it is back
     if (w.switch_fd == null) {
-        w.switch_fd = findInput(w.switch_name);
+        w.switch_fd = os.input.findByName(w.switch_name);
         if (w.switch_fd != null) log.info("the power switch's input device is back", .{});
     }
     if (w.switch_fd) |fd| {
         if (!w.switch_armed) w.switch_armed = w.poll(fd, .power_switch);
     }
     w.timer +%= 1;
-    const ts: linux.kernel_timespec = .{ .sec = @intCast(left / std.time.ns_per_s), .nsec = @intCast(left % std.time.ns_per_s) };
+    const ts = os.sys.timespec(linux.kernel_timespec, left);
     const timer_data = @as(u64, w.timer) << 8 | @backingInt(Tag.timer);
-    const sqe = w.io.get_sqe() catch return sleep(left);
+    const sqe = w.io.get_sqe() catch return os.sys.sleepNs(left);
     sqe.prep_timeout(&ts, 0, 0);
     sqe.user_data = timer_data;
     // The wait ends at the first completion that is news: a child, the power switch's key,
@@ -93,7 +91,7 @@ pub fn wait(w: *Wakes, deadline: u64) void {
     var cqes: [2 * ring_entries]linux.io_uring_cqe = undefined;
     while (true) {
         // without its ring the wait is the sleep alone
-        const n = os.uring.wait(&w.io, &cqes) catch return sleep(left);
+        const n = os.uring.wait(&w.io, &cqes) catch return os.sys.sleepNs(left);
         var news = false;
         for (cqes[0..n]) |cqe| switch (@as(Tag, @fromBackingInt(@intCast(@as(u8, @truncate(cqe.user_data)))))) {
             .other => {},
@@ -143,23 +141,4 @@ fn drain(fd: i32) void {
         .bytes => |got| if (got.len == 0) return,
         .err => return,
     };
-}
-
-fn sleep(ns: u64) void {
-    const t: linux.timespec = .{ .sec = @intCast(ns / std.time.ns_per_s), .nsec = @intCast(ns % std.time.ns_per_s) };
-    _ = linux.nanosleep(&t, null);
-}
-
-/// The input device with this name, opened for reading without blocking; null when there
-/// is none.
-fn findInput(name: []const u8) ?i32 {
-    var path: [64]u8 = undefined;
-    var buf: [96]u8 = undefined;
-    for (0..input_devices) |i| {
-        const sys = std.fmt.bufPrintSentinel(&path, "/sys/class/input/event{d}/device/name", .{i}, 0) catch unreachable;
-        if (!std.mem.eql(u8, std.mem.trimEnd(u8, start.readText(sys, &buf), "\n"), name)) continue;
-        const device = std.fmt.bufPrintSentinel(&path, "/dev/input/event{d}", .{i}, 0) catch unreachable;
-        return os.sys.open(device, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
-    }
-    return null;
 }

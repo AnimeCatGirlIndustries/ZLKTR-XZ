@@ -1,15 +1,7 @@
-//! The kernel command line: checked once for the isolation the engine relies on.
+//! What the kernel's command line lacks of the isolation the engine relies on, checked once
+//! at the start. The line is read by `os.cmdline`; this is the check alone.
 const std = @import("std");
-
-/// The value of `key` on the line: "" for a bare word, null when it is not there.
-pub fn get(line: []const u8, key: []const u8) ?[]const u8 {
-    var it = std.mem.tokenizeAny(u8, line, " \t\n");
-    while (it.next()) |tok| {
-        if (std.mem.eql(u8, tok, key)) return "";
-        if (tok.len > key.len and tok[key.len] == '=' and std.mem.startsWith(u8, tok, key)) return tok[key.len + 1 ..];
-    }
-    return null;
-}
+const os = @import("os");
 
 /// Does a CPU list ("3", "2-3", "0,2-3") contain `cpu`?
 fn lists(value: []const u8, cpu: u8) bool {
@@ -35,20 +27,13 @@ pub const Missing = struct {
 /// `audio_cpu` is the core the program's audio threads have to themselves.
 pub fn check(line: []const u8, audio_cpu: u8) Missing {
     return .{
-        .isolcpus = if (get(line, "isolcpus")) |v| !lists(v, audio_cpu) else true,
-        .nohz_full = get(line, "nohz_full") == null,
-        .irqaffinity = get(line, "irqaffinity") == null,
+        .isolcpus = if (os.cmdline.value(line, "isolcpus")) |v| !lists(v, audio_cpu) else true,
+        .nohz_full = os.cmdline.value(line, "nohz_full") == null,
+        .irqaffinity = os.cmdline.value(line, "irqaffinity") == null,
     };
 }
 
 const testing = std.testing;
-
-test "a key's value is read, a bare word is there with no value, and part of a key is not the key" {
-    const line = "console=ttymxc0,115200 root=/dev/nfs isolcpus=3 nohz_full=3 irqaffinity=0-1 quiet";
-    try testing.expectEqualStrings("3", get(line, "isolcpus").?);
-    try testing.expectEqualStrings("", get(line, "quiet").?);
-    try testing.expect(get(line, "iso") == null);
-}
 
 test "a line that isolates the audio core lacks nothing; each thing it lacks is named" {
     const nothing: Missing = .{ .isolcpus = false, .nohz_full = false, .irqaffinity = false };
