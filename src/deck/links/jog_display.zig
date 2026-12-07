@@ -691,11 +691,7 @@ pub const Sender = struct {
 
 const testing = std.testing;
 
-fn hex(comptime h: []const u8) [h.len / 2]u8 {
-    var out: [h.len / 2]u8 = undefined;
-    _ = std.fmt.hexToBytes(&out, h) catch unreachable;
-    return out;
-}
+const hex = @import("hex.zig").hex;
 
 /// The one captured sample, and why it is here: the only honest witness that the status
 /// record's fields are where this file writes them is a frame the stock program sent to a

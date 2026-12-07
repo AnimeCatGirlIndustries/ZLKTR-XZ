@@ -39,12 +39,12 @@ phase (`threads/deck_phase.zig`). Standby is not built.
 | 1 | The time that held the outputs down was counted on the kernel's clock since its start (10 s), not from anything the program did: a timer standing in for the machine's state, against the owner's decision (below, "When the outputs are released"). The outputs are now asked on the state alone | `control/step.zig`, `config.zig` |
 | 2 | The reason for the 10 s was never known (`config.zig` says so): it was a time found by ear at cold starts, standing in for an order | `config.zig` |
 | 3 | Nothing is said when the outputs come up, when a link's first frame is written, or when a stream starts. The stop says its steps; the start says `started` twice | `threads/Controls.zig`, `lifecycle.zig` |
-| 4 | A link's first frame is a side effect of opening its node, in the order of the board's table. A node that goes and comes back mid-run is opened the same way: the mixer is written its idle frame again with the outputs up | `links/Link.zig` `open` |
+| 4 | A link's first frame is a side effect of opening its node, in the order of the board's table. A node that goes and comes back mid-run is opened the same way: the mixer is written its frame again with the outputs up | `links/Link.zig` `open` |
 | 5 | The outputs are a call that can be owed: with the power controller's node not open the request is kept and tried each tick. At a stop with that node closed the outputs stay up | `threads/Controls.zig` `outputs`, `outputs_owed` |
 | 6 | A program that ends by itself (a fault, a kill) takes nothing down: the outputs are left as the driver last held them, open, with the streams gone, which may itself be heard. The supervisor then starts it again, which is finding 1 | `lifecycle.zig`; the kernel's driver |
 | 7 | "The decks are silent" is each deck thread's own word about what it wrote. Nothing asks whether the mixer has taken its frame or the card's clocks have run a period before the outputs open | `control/step.zig` |
 | 8 | The screen and the backlight have no part in the start or the stop: the first frame is drawn when the draw thread is in place, and nothing darkens the panel at the end | `threads/Draw.zig` |
-| 9 | The lights are whatever the copied idle frames hold. Nothing sets one for a state | `links/idle_frames.zig` |
+| 9 | The lights are whatever the copied frames hold. Nothing sets one for a state | `links/mixer_frame.zig` |
 | 10 | The numbers that stand in for facts: 10 s before the outputs, 500 ms for the decks to be done, 5 s for a thread to be in place | `config.zig`, `lifecycle.zig` |
 
 ### What is heard on the unit

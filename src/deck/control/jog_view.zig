@@ -17,6 +17,13 @@ const overview = @import("../waveform/overview.zig");
 const View = jog_display.View;
 const Ms = jog_display.Ms;
 
+/// Parts a million in a hundredth of a percent: the report's tempo is the first, the jog's
+/// the second.
+const ppm_a_hundredth = 100;
+
+/// An overview column's greatest peak (`overview`'s level is a byte).
+const peak_most: u32 = std.math.maxInt(u8);
+
 /// The milliseconds of `frames` of the arena's, rounded down.
 fn msOf(frames: u32) Ms {
     return @intCast(@as(u64, frames) * 1000 / config.arena.rate);
@@ -25,7 +32,7 @@ fn msOf(frames: u32) Ms {
 /// The view of the deck `report` describes.
 pub fn of(report: engine.Report) View {
     // a tempo is held to the deck's limit, 100%: in hundredths of a percent it fits
-    const tempo: i16 = @intCast(std.math.clamp(@divTrunc(report.tempo, 100), std.math.minInt(i16), std.math.maxInt(i16)));
+    const tempo: i16 = @intCast(std.math.clamp(@divTrunc(report.tempo, ppm_a_hundredth), std.math.minInt(i16), std.math.maxInt(i16)));
     const loaded = report.of orelse return .{ .tempo = tempo };
     // where the next block starts: before the first frame is the start, past the end the end
     const at = if (report.at.frame == Position.before_start.frame) 0 else @min(report.at.frame, report.frames);
@@ -53,7 +60,7 @@ pub fn stripOf(made: *const overview.Overview, out: *jog_display.Strip) bool {
         const end = (i + 1) * overview.columns / jog_display.strip_columns;
         var peak: u8 = 0;
         for (made.columns[first..end]) |c| peak = @max(peak, c.peak);
-        h.* = @intCast((@as(u32, peak) * jog_display.strip_height_most + 127) / 255);
+        h.* = @intCast((@as(u32, peak) * jog_display.strip_height_most + peak_most / 2) / peak_most);
     }
     out.init(@bitCast(load), &heights);
     return true;

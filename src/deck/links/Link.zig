@@ -10,7 +10,6 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const Reader = @import("Reader.zig");
-const idle_frames = @import("idle_frames.zig");
 
 const Link = @This();
 const log = std.log.scoped(.links);
@@ -20,32 +19,25 @@ reader: Reader,
 use: Use,
 /// The node's descriptor while it is open.
 node: ?i32 = null,
-/// Frames written, and writes the driver refused because the frame before still waited to
-/// go out.
+/// Frames written.
 written: u32 = 0,
-refused: u32 = 0,
 
-/// What an opener does with a node: read it, write it, or both. Only an opener that reads
-/// takes the node's one reader; a second is refused by the driver.
+/// What an opener does with a node: read and write it, or write it alone. Only an opener
+/// that reads takes the node's one reader; a second is refused by the driver. A deck reads
+/// its jog's node itself (threads/deck.zig), not through a link.
 pub const Use = enum {
     read_write,
-    read,
     write,
 
     fn accMode(use: Use) std.posix.ACCMODE {
         return switch (use) {
             .read_write => .RDWR,
-            .read => .RDONLY,
             .write => .WRONLY,
         };
     }
 
     pub fn reads(use: Use) bool {
-        return use != .write;
-    }
-
-    pub fn writes(use: Use) bool {
-        return use != .read;
+        return use == .read_write;
     }
 };
 
@@ -59,29 +51,15 @@ fn of(self: *const Link) board.links.Link {
 
 /// Open the node: at start and after it was added again, the same way. Opening writes
 /// nothing: what a link is sent first, and when, is its writer's to say (the owner of the
-/// machine's state for the mixer, `writeIdle` or a frame of its own; the jogs' displays for
-/// the jogs). Until a frame is written the driver sends zeros. An opener that
-/// only reads writes nothing; one that only writes is told no state and reads nothing.
+/// machine's state for the mixer, `mixer_frame.frame`; the jogs' displays for the jogs).
+/// Until a frame is written the driver sends zeros. One that only writes is told no state
+/// and reads nothing.
 /// False when the node does not open; a link that is open stays as it is.
 pub fn open(self: *Link) bool {
     if (self.node != null) return true;
     self.node = os.sys.open(self.of().node, .{ .ACCMODE = self.use.accMode(), .NONBLOCK = true }, 0) orelse return false;
     if (self.use.reads()) self.reader.begin();
     return true;
-}
-
-/// Write the link its idle frame (`idle_frames`), not waiting: what the write came to. A
-/// link with none (the power controller, the jogs) is written nothing, and that is `wrote`.
-/// A refusal for another reason than the frame before still waiting is said.
-pub fn writeIdle(self: *Link) Wrote {
-    var buf: [board.links.max_write]u8 = undefined;
-    const frame = idle_frames.of(self.reader.link, &buf) orelse return .wrote;
-    const wrote = self.write(frame);
-    switch (wrote) {
-        .wrote, .busy => {},
-        .failed => |e| log.err("{s}: the idle frame was not written: {t}", .{ self.of().node, e }),
-    }
-    return wrote;
 }
 
 pub const Wrote = union(enum) {
@@ -95,12 +73,11 @@ pub const Wrote = union(enum) {
 };
 
 /// Write one frame, not waiting: taken only while no frame written before it waits to go
-/// out (the link's spec, "When a write is taken"). A frame taken is counted, and a refusal.
-/// The frame's counter and check, where it has them, are left to the driver. A node that has gone (`ENODEV`) is
-/// closed here, as `next` closes it, so a link that only writes is opened again when its
-/// device is added again. Says nothing: what to make of a refusal is the caller's.
+/// out (the link's spec, "When a write is taken"). A frame taken is counted. The frame's
+/// counter and check, where it has them, are left to the driver. A node that has gone
+/// (`ENODEV`) is closed here, as `next` closes it, so a link that only writes is opened again
+/// when its device is added again. Says nothing: what to make of a refusal is the caller's.
 pub fn write(self: *Link, frame: []const u8) Wrote {
-    std.debug.assert(self.use.writes());
     std.debug.assert(frame.len == self.of().write);
     const fd = self.node orelse return .{ .failed = .BADF };
     switch (os.sys.write(fd, frame)) {
@@ -109,7 +86,6 @@ pub fn write(self: *Link, frame: []const u8) Wrote {
             return .wrote;
         },
         .err => |e| {
-            self.refused += 1;
             if (e == .AGAIN) return .busy;
             if (e == .NODEV) self.close();
             return .{ .failed = e };
@@ -149,7 +125,7 @@ const ioc_outputs_state = os.ioctl.number(.read, 0xd8, 2, @sizeOf(i32));
 /// when the frame is what the link is sent, not when it has gone out. False, and said, when the node is not
 /// open or the driver refuses.
 pub fn outputs(self: *Link, up: bool) bool {
-    std.debug.assert(self.reader.link == .power and self.use.writes());
+    std.debug.assert(self.reader.link == .power);
     const fd = self.node orelse return false;
     var value: i32 = @intFromBool(up);
     const e = os.sys.ioctl(fd, ioc_outputs, @intFromPtr(&value));

@@ -111,11 +111,10 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
     var link = Link.init(.mixer, .read_write);
     try testing.expect(link.open());
     defer link.close();
-    // opening writes nothing; the program's owner of the machine writes the idle frame. On
-    // the emulator's locked model it can be refused as busy: tests/machine/links/ left its
-    // own idle frame, counter 0 as this one, waiting for a mixer that never answered it, and
-    // that frame goes first
-    switch (link.writeIdle()) {
+    // opening writes nothing; the program's owner of the machine writes the mixer its frame,
+    // refused as busy only while a frame an earlier case wrote still waits for its transfer,
+    // which is the same frame
+    switch (link.write(&deck.links.mixer_frame.frame)) {
         .wrote, .busy => {},
         .failed => return error.TestUnexpectedResult,
     }
@@ -134,9 +133,8 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
     try testing.expect(next.seq > told.seq);
     try testing.expectEqual(@as(u32, 0), link.reader.lost);
 
-    // and the idle frame written after the open is what the mixer was sent
-    var buf: [links.max_write]u8 = undefined;
-    far.sent(.mixer, deck.links.idle_frames.of(.mixer, &buf).?);
+    // and the frame written after the open is what the mixer was sent
+    far.sent(.mixer, &deck.links.mixer_frame.frame);
 }
 
 test "the power controller: a slider moved at its far end is a change of that deck's tempo control" {
@@ -170,8 +168,8 @@ test "the power controller: a slider moved at its far end is a change of that de
 
 test "the left jog's first open, read as its deck reads it and written as its display is: the reply standing at the open is told first, then each one sent, in order; the display's frame is what it was sent" {
     try far.rebound(.jog_l);
-    // the deck's open, for reading, and the display's, write-only, as the program has them
-    var link = Link.init(.jog_l, .read);
+    // a reader's open, as the deck's, and the display's, write-only, as the program has it
+    var link = Link.init(.jog_l, .read_write);
     try testing.expect(link.open());
     defer link.close();
     var display = Link.init(.jog_l, .write);

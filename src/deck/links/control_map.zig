@@ -272,9 +272,8 @@ fn reply(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(id)
 const unit_reply = "dc1f000000009f1f00000000000000000000f01e00000000010000000000000100007b7c";
 
 /// A recorded reply in the wire's order.
-fn onTheWire(comptime hex: []const u8) [hex.len / 2]u8 {
-    var bytes: [hex.len / 2]u8 = undefined;
-    _ = std.fmt.hexToBytes(&bytes, hex) catch unreachable;
+fn onTheWire(comptime spelled: []const u8) [spelled.len / 2]u8 {
+    var bytes = @import("hex.zig").hex(spelled);
     var i: usize = 0;
     while (i + 4 <= bytes.len) : (i += 4) std.mem.reverse(u8, bytes[i..][0..4]);
     return bytes;

@@ -709,9 +709,12 @@ fn runMachine(self: *Controls, event: machine.Event) void {
                 })
             ];
             if (!link.isOpen()) continue;
-            const wrote = link.writeIdle();
             // one the driver did not take yet is asked again at the next tick
-            if (wrote == .wrote) self.runMachine(.{ .taken = .{ .frame = frame, .now_ms = os.sys.monotonicNs() / std.time.ns_per_ms } });
+            switch (link.write(&control_links.mixer_frame.frame)) {
+                .wrote => self.runMachine(.{ .taken = .{ .frame = frame, .now_ms = os.sys.monotonicNs() / std.time.ns_per_ms } }),
+                .busy => {},
+                .failed => |e| log.err("{s}: the mixer's frame was not written: {t}", .{ board.links.of(.mixer).node, e }),
+            }
         },
         .outputs => |open| self.outputs(open),
         .say => |line| switch (line.what) {

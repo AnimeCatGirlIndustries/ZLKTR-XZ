@@ -20,8 +20,8 @@ is [controls.md](controls.md), "The jog's reply".
 | `src/deck/links/record.zig` | one read of a node as a `Record`: a reply (`Frame`) or the device's `State` |
 | `src/deck/links/Reader.zig` | reading a node: `next`, and what is counted of the reads |
 | `src/deck/links/Link.zig` | a node owned: `open` by its `Use`, `next`, `write`, `close`, the outputs call |
-| `src/deck/links/idle_frames.zig` | the frame written to the mixer at each open |
-| `src/deck/links/mixer_frame.zig` | the mixer's frame made by field: `Frame`, `Standby`, `write` |
+| `src/deck/links/mixer_frame.zig` | the mixer's frame as recorded (`frame`), and what is known of its bytes, named |
+| `src/deck/links/hex.zig` | a recorded frame or reply written as hexadecimal, as its bytes |
 | `src/deck/links/control_map.zig` | which bytes of the power controller's and the mixer's replies are which control (`map`), and the decoder that tells their changes |
 | `src/deck/links/jog_display.zig` | a jog's display frame ([jog-display.md](jog-display.md)) |
 | `src/deck/links/touch.zig` | the touch controller's input events as reports, a report as a pixel of the panel |
@@ -87,13 +87,14 @@ Anything else is `malformed`; a kind not known is passed over and counted `unkno
 
 ### Reading and owning a node
 
-`Link` owns a node as a descriptor it has or has not. It is made with its `Use`: `read_write`,
-`read` or `write`, which is the open's access mode; only an opener that reads takes the
-node's one reader. `open` writes the link's idle frame where it writes and has one, and
-begins the reader where it reads. `next` reads one record without waiting; a node that has
-gone is closed there. `write` writes one frame without waiting: taken, refused `busy` while
-the frame before waits, or `failed`; a write refused with `ENODEV` closes the link. A closed
-link is opened again by its owner's tick.
+`Link` owns a node as a descriptor it has or has not. It is made with its `Use`, `read_write`
+or `write`, which is the open's access mode; only an opener that reads takes the node's one
+reader. A deck reads its jog's node itself, not through a link ([controls.md](controls.md),
+"The node's two opens"). `open` writes nothing, and begins the reader where it reads. `next`
+reads one record without waiting; a node that has gone is closed there. `write` writes one
+frame without waiting: taken, refused `busy` while the frame before waits, or `failed`; a
+write refused with `ENODEV` closes the link. A closed link is opened again by its owner's
+tick.
 
 `Reader` holds no descriptor and counts what it reads: `frames`, `lost` (gaps in the
 numbers), `malformed`, `unknown`.
@@ -169,30 +170,30 @@ deck's block, on and off every quarter second for some 5 s, then on
 
 ### Written (96 bytes), at each open
 
-Made by field (`mixer_frame.zig`), each field's default the value the program has always
-sent, so the frame is the one the stock program settles on, with the unit's settings as they
-were when it was recorded. The program sets no field but its defaults today.
+As recorded (`mixer_frame.frame`): the frame the stock program settles on, with the unit's
+settings as they were when it was recorded. The program sets none of them. What is known of
+its bytes is named in `mixer_frame.zig`, and its test holds the recording to those names.
 
-| Bytes | Field | Written | Is | Standing |
+| Bytes | Name in the code | Written | Is | Standing |
 |---:|---|---|---|---|
-| 0, bit 7 | `standby` | `not_asked` | the request to stand by. Not a pause or a mute: the mixer then shuts its USB side, says it is prepared, and some 80 ms later holds its sound processor in reset, which nothing releases but a power cycle. Asked only on the way to a power-down (`before_power_down`) | read |
-| 0, bit 6 | | 0 | a change from 0 to 1 re-arms the mixer's link; the stock host never sets it, nor does this program | read |
+| 0, bit 7 | `standby` | 0 | the request to stand by. Not a pause or a mute: the mixer then shuts its USB side, says it is prepared, and some 80 ms later holds its sound processor in reset, which nothing releases but a power cycle. The kernel asks it at its power-off; the program never does | read |
+| 0, bit 6 | `rearm` | 0 | a change from 0 to 1 re-arms the mixer's link; the stock host never sets it, nor does this program | read |
 | 0, bit 5 | `startup` | 1 | the startup flag: the mixer starts its tasks once it is set and its own clock has run 7 s. It touches neither the sound processor nor the converters; clearing it later does nothing. The stock host sets it once its engine is up and never clears it | read |
 | 0, bit 4 | `test_mode` | 0 | asks for the mixer's test mode | read |
-| 1, bits 0–2, 3–4, 6, 7 | `test_pattern`, `port_state`, `pc_controller_ch1`, `pc_controller_ch2` | 0 | the test pattern; the host's port state; a computer's controller on channel 1, on channel 2 | read |
-| 4, bit 0 | `eq_curve` | `equalizer` | EQUALIZER or ISOLATOR | validated |
-| 4, bit 1 | `master_eq` | `master_out` | MASTER OUT, or MASTER OUT and BOOTH | validated |
-| 4, bit 2 | `peak_limiter` | on | | validated |
-| 4, bit 3 | `mic_to_booth` | on | the microphones to the booth output too | read |
-| 4, bit 4 | `talkover_mode` | 0 | one of two talkover modes, which is which not known | read |
-| 4, bit 5 | `headphones_stereo` | on | | read |
-| 6, bits 0–1, 2–3 | `channel_fader_curve`, `crossfader_curve` | `curve2`, `curve2` | CURVE 1, 2, 3 | validated |
-| 6, bits 4–5, 6–7 | `master_attenuator`, `booth_attenuator` | `db0`, `db0` | 0, −6, −12 dB: the master's are the mixer's own −6 and −12 dB lines, not its converters | validated |
-| 7, bits 0–1 | `talkover_level` | `minus18db` | −24, −18, −12, −6 dB | read |
-| 7, bits 4–5 | `brightness` | 2 | the buttons' brightness, as sent | read |
-| 7, bits 6–7 | `fx_quantize` | 2 | the FX quantize mode: the host's first mode is 2, its second 3 | read |
-| 8–9 | the counter | zero | the driver's; the mixer reads bytes 10–91 only from a frame whose counter moved | the driver's |
-| 92–95 | the check, two zeros | zero | | the driver's |
+| 1, bits 0–2, 3–4, 6, 7 | `host_at` | 0 | the test pattern; the host's port state; a computer's controller on channel 1, on channel 2 | read |
+| 4, bit 0 | `settings_at` | 0 | EQUALIZER or ISOLATOR | validated |
+| 4, bit 1 | `settings_at` | 0 | MASTER OUT, or MASTER OUT and BOOTH | validated |
+| 4, bit 2 | `settings_at` | 1 | | validated |
+| 4, bit 3 | `settings_at` | 1 | the microphones to the booth output too | read |
+| 4, bit 4 | `settings_at` | 0 | one of two talkover modes, which is which not known | read |
+| 4, bit 5 | `settings_at` | 1 | | read |
+| 6, bits 0–1, 2–3 | `curves_at` | 1, 1 | the channel faders' and the crossfader's curve: CURVE 1, 2, 3 as 0, 1, 2 | validated |
+| 6, bits 4–5, 6–7 | `curves_at` | 0, 0 | the master's and the booth's attenuation, 0, −6, −12 dB as 0, 1, 2: the master's are the mixer's own −6 and −12 dB lines, not its converters | validated |
+| 7, bits 0–1 | `levels_at` | 1 | the talkover's level, −24, −18, −12, −6 dB as 0 to 3 | read |
+| 7, bits 4–5 | `levels_at` | 2 | the buttons' brightness, as sent | read |
+| 7, bits 6–7 | `levels_at` | 2 | the FX quantize mode: the host's first mode is 2, its second 3 | read |
+| 8–9 | `counter_at` | zero | the driver's; the mixer reads bytes 10–91 only from a frame whose counter moved | the driver's |
+| 92–95 | | zero | the check, two zeros | the driver's |
 | 2 bits 6–7, 4 bits 6–7, 5 bits 0–1, 7 bits 2–3 | | as recorded | a key's state and four utility settings whose meaning is not known | copied |
 | 10–91 | | as recorded | the link's and beats' flags, four players' records (play state, BPM × 100, the slider's tempo at 2^20 its own speed), four channels' beats: [The mixer's settings](#the-mixers-settings) | copied |
 
@@ -261,14 +262,15 @@ panel's edges.
 ## Counted, and the published names
 
 What is counted is the reader's and the link's: replies read, lost, malformed and unknown;
-frames written and refused; the decoder's `ok`, `bad_check` and `uncharted`. The controls
+frames written; the decoder's `ok`, `bad_check` and `uncharted`. The controls
 thread publishes the replies and frames written per link in its `Said`.
 
 The names under which xzii's `/run/deck.stats` printed these are kept for when the stats are
 built here: `mcu.<label>.frames`, `.lost`, `.malformed`, `.unknown`, `.open`, `.answering`,
 `.written`, `.refused`; `jog.ok`, `jog.bad_crc`, `jog.period.0`, `jog.period.1`;
 `touch.open`, `touch.reports`. `<label>` is `power`, `mixer`, `jog-l` or `jog-r`; `panel` and
-`panel.uncharted` are retired with the panel's link. A published name is never renamed.
+`panel.uncharted` are retired with the panel's link, and `.refused` with the count of refused
+writes. A published name is never renamed.
 
 ## Proposed: the lights and the mixer's settings
 
@@ -415,7 +417,7 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
 
 | Test | Shows |
 |---|---|
-| `record.zig`, `control_map.zig`, `idle_frames.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every row told alone when its bytes change, no two rows on one bit, a reply off the unit witnessing the sliders; the mixer's frame at an open, its counter and check left zero for the driver; no idle frame for the power controller or the jogs; the touch decoder and the line |
+| `record.zig`, `control_map.zig`, `mixer_frame.zig`, `hex.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every row told alone when its bytes change, no two rows on one bit, a reply off the unit witnessing the sliders; the mixer's frame as recorded, held to its names, its counter and check left zero for the driver; the touch decoder and the line |
 | `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the outputs call, one reader, a write-only open beside a reader, a frame waiting on a device that never asks, a node unbound and bound again |
 | `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |

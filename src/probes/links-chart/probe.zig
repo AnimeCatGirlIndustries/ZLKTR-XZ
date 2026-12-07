@@ -60,9 +60,9 @@ pub fn run(in: i32, out_fd: i32) void {
     for (&all, links.table) |*link, of| {
         link.* = .init(of.id, .read_write);
         const opened = link.open();
-        // the charting run sends the mixer its idle frame from the open, as
-        // the program did before its start was the machine's: a reply is asked for
-        if (opened) _ = link.writeIdle();
+        // the charting run sends the mixer its frame from the open, as the program did
+        // before its start was the machine's: a reply is asked for
+        if (opened and of.id == .mixer) _ = link.write(&deck.links.mixer_frame.frame);
         out.say(said.note(&buf, of.id, os.sys.monotonicNs(), if (opened) "open" else "not open"));
         if (opened) poll(&io, link.node.?, @backingInt(of.id)) catch return out.print("links-chart: the ring is full\n", .{});
     }

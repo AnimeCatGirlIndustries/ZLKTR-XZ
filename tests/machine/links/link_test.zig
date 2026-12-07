@@ -75,7 +75,7 @@ test "the power controller's node: an open is told the state, then the present r
     try testing.expectEqual(@as(u32, 0), link.reader.malformed);
     try testing.expectEqual(@as(u32, 0), link.reader.unknown);
     // and it was written nothing
-    try testing.expectEqual(@as(u32, 0), link.written + link.refused);
+    try testing.expectEqual(@as(u32, 0), link.written);
     // a device at rest: the reply is polled every 2 ms and told only when it changes
     try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
 }
@@ -119,7 +119,7 @@ test "a node has one reader: a second open is refused until the first is closed"
     try testing.expect(!second.isOpen());
     try testing.expectEqual(Reader.Next.nothing, second.next());
     // a link that did not open wrote nothing
-    try testing.expectEqual(@as(u32, 0), second.written + second.refused);
+    try testing.expectEqual(@as(u32, 0), second.written);
     first.close();
     try testing.expect(second.open());
     second.close();
@@ -128,13 +128,13 @@ test "a node has one reader: a second open is refused until the first is closed"
 test "a jog's node is read by one opener and written by another at once: a write-only open is no reader, a second reader is refused" {
     // a first open since the driver bound: nothing an earlier case wrote waits on the node
     try far.rebound(.jog_l);
-    // the deck's open: its jog, for reading, the node's one reader
-    var reads = Link.init(.jog_l, .read);
+    // a reader's open: the node's one reader
+    var reads = Link.init(.jog_l, .read_write);
     try testing.expect(reads.open());
     defer reads.close();
     try expectAnswering(&reads);
     // a reader writes nothing at its open
-    try testing.expectEqual(@as(u32, 0), reads.written + reads.refused);
+    try testing.expectEqual(@as(u32, 0), reads.written);
     // the display's open, write-only, beside it: the driver counts no writer
     var writes = Link.init(.jog_l, .write);
     try testing.expect(writes.open());
@@ -147,9 +147,7 @@ test "a jog's node is read by one opener and written by another at once: a write
         .wrote, .busy => {},
         .failed => return error.TestUnexpectedResult,
     }
-    // a second reader is refused while the first holds the node, read-write or read alone
-    var other = Link.init(.jog_l, .read);
-    try testing.expect(!other.open());
+    // a second reader is refused while the first holds the node
     var both = Link.init(.jog_l, .read_write);
     try testing.expect(!both.open());
     // and a second writer is not
@@ -165,7 +163,7 @@ test "the mixer's first open: the state, nothing written; its frame, asked, take
     defer link.close();
     // an open writes nothing; the machine's owner writes the mixer its frame
     try testing.expectEqual(@as(u32, 0), link.written);
-    try testing.expectEqual(Link.Wrote.wrote, link.writeIdle());
+    try testing.expectEqual(Link.Wrote.wrote, link.write(&deck.links.mixer_frame.frame));
     try testing.expectEqual(@as(u32, 1), link.written);
     try expectAnswering(&link);
     // the mixer as its firmware is takes its ready line low within milliseconds of its reset
@@ -223,7 +221,6 @@ test "the right jog's first open, its device unbound under its reader: the link 
     // a driver newly bound has been written nothing: the frame is taken
     try testing.expectEqual(Link.Wrote.wrote, link.write(&displayFirst()));
     try testing.expectEqual(@as(u32, 2), link.written);
-    try testing.expectEqual(@as(u32, 0), link.refused);
 
     // and the device that was not touched is as it was
     var power = Link.init(.power, .read_write);

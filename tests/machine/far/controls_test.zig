@@ -452,7 +452,7 @@ test "the right jog's device removed while its display's frame waits to go out, 
     // opened again on a tick, it is written again
     try running.written(.jog_r, before.written[jog_r] + 1);
     // and its one reader is free for the deck, beside the thread's write-only open
-    var reads = deck.links.Link.init(.jog_r, .read);
+    var reads = deck.links.Link.init(.jog_r, .read_write);
     try testing.expect(reads.open());
     reads.close();
 }
@@ -467,7 +467,7 @@ test "a jog read by its deck while the controls thread writes it its display: th
     }
     const jog_l = @backingInt(links.Id.jog_l);
     // the deck's open: the node's one reader, beside the thread's write-only open
-    var reads = deck.links.Link.init(.jog_l, .read);
+    var reads = deck.links.Link.init(.jog_l, .read_write);
     try testing.expect(reads.open());
     defer reads.close();
     // a platter turned at the record's own speed, then backwards, then through the wrap,
