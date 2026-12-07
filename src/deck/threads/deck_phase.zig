@@ -10,10 +10,11 @@
 //!              `config.audio.retry_ms` the device is prepared again
 //!   trying     prepared again: silence is written, the deck still held, until a period of
 //!              the new stream has ended, which is the clock seen running
-//!   fading     asked to stop: the deck's last blocks, each quieter, then the device's
+//!   fading     told to fade (by the owner of the machine's state at a stop, or the thread
+//!              asked to stop): the deck's last blocks, each quieter, then the device's
 //!              buffer of silence, so that what the card plays once the stream is written
 //!              no more is silence
-//!   done       the thread returns: it was asked to stop
+//!   done       the thread returns: its fade is written
 //!   failed     the thread returns: the device said what it cannot go on from
 const std = @import("std");
 const config = @import("../config.zig");
@@ -70,10 +71,10 @@ fn level(left: u16) f32 {
     return @as(f32, @floatFromInt(left)) / config.audio.fade_blocks;
 }
 
-/// The state a turn is made in, and what the turn does. A stop asked is taken here, at a
+/// The state a turn is made in, and what the turn does. A fade told is taken here, at a
 /// turn's start: a deck that is heard fades; one that is not is done.
-pub fn turn(state: State, stop_asked: bool) struct { State, Turn } {
-    const now: State = if (!stop_asked) state else switch (state) {
+pub fn turn(state: State, fade: bool) struct { State, Turn } {
+    const now: State = if (!fade) state else switch (state) {
         .running => .{ .fading = stop_blocks },
         .suspended, .trying => .done,
         .fading, .done, .failed => state,

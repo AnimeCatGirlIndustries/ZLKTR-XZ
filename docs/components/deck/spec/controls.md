@@ -322,7 +322,7 @@ waits `control.stop_within_ms` (500) for the decks before the outputs go down wi
 |---|---|---|
 | `surface[deck]` | SHIFT, JOG MODE, the settings, the slider | below |
 | `request`, `asked`, `holds` | each deck's load as asked of the disk thread and as sent to the deck, by number | LOAD pressed asks the disk thread for a load under the next number. A lane `ready` with the number last asked sends `load` once. A lane `empty` or `loading` after a load was sent sends `unload` once. A lane `gone` or `refused` sends nothing |
-| (the outputs) | not the step's | the machine's owner asks them, in its order ([machine.md](machine.md), "What is built") |
+| (the outputs) | not the step's | the machine's owner asks them, in its order ([machine.md](machine.md), "The start") |
 | `changed` | the changes a hand has made to what is kept on a drive | below |
 | `jog_display` | what the jogs' displays show | a setting of the menu's, kept on a drive |
 | `menu`, `browser`, `listing`, `pairing`, `browse_count` | the settings menu, the file browser and the pairing dialog | MENU, BROWSE, the browse encoder and the touch screen |

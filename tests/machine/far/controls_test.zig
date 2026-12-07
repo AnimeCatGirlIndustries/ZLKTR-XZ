@@ -116,6 +116,13 @@ const Running = struct {
         return error.TestUnexpectedResult;
     }
 
+    /// The thread stopped as the program's stop does it: the owner tells each deck to fade,
+    /// and here, with no deck thread, each deck's report says its fade is done.
+    fn stop(self: *Running) void {
+        for (&self.reports) |*report| report.publish(&reportAt(.done));
+        self.controls.stop();
+    }
+
     fn awaitOutputs(self: *Running, want: deck.threads.Controls.Outputs, within_ms: u64) !void {
         const until = os.sys.monotonicNs() + within_ms * std.time.ns_per_ms;
         while (os.sys.monotonicNs() < until) {
@@ -131,7 +138,7 @@ test "the controls thread: a slider moved at the power controller's far end is t
     try running.begin();
     // a failure below must not leave the thread running on this case's stack
     var stopped = false;
-    errdefer if (!stopped) running.controls.stop();
+    errdefer if (!stopped) running.stop();
 
     // The left slider at its top stop (16,354), the right at rest in its centre (7,678):
     // the left deck asked a tenth slower, the right the track's own speed
@@ -165,20 +172,26 @@ test "the controls thread: a slider moved at the power controller's far end is t
     for (&running.reports) |*report| report.publish(&unclocked);
     far.sleepMs(300);
     try testing.expectEqual(deck.threads.Controls.Outputs.down, (try running.said()).outputs);
-    // their clocks taking frames: the outputs asked at the first tick the conditions hold,
-    // with no wait of a fixed time; the step whose far end says nothing here (the mixer) is
-    // passed at its limit, which is the only time in it
+    // their clocks taking frames: the outputs asked at the first tick the conditions hold
+    // with the mixer's frame gone out, with no wait of a fixed time (the bound here is the
+    // test's patience, not the program's)
     for (&running.reports) |*report| report.publish(&reportAt(.running));
-    try running.awaitOutputs(.up, 2 * deck.config.machine.step_limit_ms + 1_000);
+    try running.awaitOutputs(.up, 3_000);
 
-    // A stop: the decks say they are done, and the outputs are taken down
+    // A stop: the owner tells each deck to fade, once; with each saying it is done, the
+    // outputs are taken down and the thread ends
     for (&running.reports) |*report| report.publish(&reportAt(.done));
-    running.controls.stop();
+    running.stop();
     stopped = true;
     const last = try running.said();
     try testing.expectEqual(deck.threads.Controls.Outputs.down, last.outputs);
     try testing.expectEqual(@as(u32, 0), last.events_dropped);
-    for (&running.rings) |*ring| try testing.expectEqual(@as(u32, 0), ring.len());
+    // each deck told to fade once, and nothing else
+    for (&running.rings) |*ring| {
+        try testing.expect(ring.pop(&command));
+        try testing.expectEqual(engine.Command.fade, command);
+        try testing.expect(!ring.pop(&command));
+    }
     // no control here asks the disk thread anything: no row of the map is LOAD yet
     try testing.expectEqual(@as(u32, 0), running.requests.len());
     running.shared.deinit();
@@ -270,7 +283,7 @@ test "LOAD pressed at its link's far end is a load asked of the disk thread, wit
     var running: Running = .{};
     try running.begin();
     defer {
-        running.controls.stop();
+        running.stop();
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
@@ -312,7 +325,7 @@ test "each jog is written its deck's display: the left, holding a track, the rec
     running.reports[@backingInt(board.Deck.left)].publish(&held);
     try running.begin();
     defer {
-        running.controls.stop();
+        running.stop();
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
@@ -361,7 +374,7 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
     running.overviews[deck.disk.lane.of(.left, 0)].publish(&overview);
     try running.begin();
     defer {
-        running.controls.stop();
+        running.stop();
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
@@ -404,7 +417,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     running.artworks[deck.disk.lane.of(.left, 0)].publish(&slot);
     try running.begin();
     defer {
-        running.controls.stop();
+        running.stop();
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
@@ -430,7 +443,7 @@ test "the right jog's device removed while its display's frame waits to go out, 
     var running: Running = .{};
     try running.begin();
     defer {
-        running.controls.stop();
+        running.stop();
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
@@ -461,7 +474,7 @@ test "a jog read by its deck while the controls thread writes it its display: th
     var running: Running = .{};
     try running.begin();
     defer {
-        running.controls.stop();
+        running.stop();
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
@@ -568,7 +581,7 @@ test "MENU and BROWSE at the mixer open their screens; selector and pressure-bea
     try running.begin();
     defer {
         far.touchUp();
-        running.controls.stop();
+        running.stop();
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
@@ -608,7 +621,7 @@ test "the left deck's knob turned at the power controller's far end shows its ov
     var running: Running = .{};
     try running.begin();
     defer {
-        running.controls.stop();
+        running.stop();
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }

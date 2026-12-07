@@ -216,9 +216,6 @@ touch: TouchDevice = .{},
 touch_sought_ns: u64 = 0,
 decoder: control_map.Decoder = .{},
 state: step.State = .{},
-/// What is still to be asked of the outputs, open or muted: the power controller's node was
-/// not open, or the driver refused.
-outputs_owed: ?bool = null,
 /// The owner of the machine's state, which this thread runs.
 owner: machine.Machine = .{},
 /// The draw thread's published state, for the screen's step.
@@ -227,14 +224,11 @@ screen: *rt.Published(Draw.Said),
 dev: bool = false,
 /// When `/run/deck.machine` was last read.
 selection_read_ns: u64 = 0,
-/// Each deck's phase as its report last gave it; null until it has published one.
-phase: [board.decks]?engine.report.Phase = @splat(null),
-/// Whether each deck's last report was of a silent block: its step 0.
-silent: [board.decks]bool = @splat(false),
-/// Each deck's stream as its last report said: whether the sound processor's clock has taken
-/// frames of it, which is the stream running in fact (the bit and frame clocks are the
-/// processor's; the SoC's port only answers them).
-clocked: [board.decks]bool = @splat(false),
+/// Each deck as its last report said, for the owner: its phase, whether its block was
+/// silent, and whether the sound processor's clock has taken frames of its stream, which is
+/// the stream running in fact (the bit and frame clocks are the processor's; the SoC's port
+/// only answers them). A report that cannot be read whole this time leaves it as it was.
+decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
 jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
 /// the loader publishing, and then what it copied is not used.
@@ -303,17 +297,11 @@ fn run(self: *Controls, thread: *Thread) !void {
 
     var armed: struct { poll: [polls]bool = @splat(false), wake: bool = false, tick: bool = false } = .{};
     const tick: linux.kernel_timespec = .{ .sec = 0, .nsec = config.control.tick_ms * std.time.ns_per_ms };
-    var stop_by: ?u64 = null;
     while (true) {
-        if (thread.stopAsked() and stop_by == null) stop_by = os.sys.monotonicNs() + config.control.stop_within_ms * std.time.ns_per_ms;
-        if (stop_by) |by| {
-            const late = os.sys.monotonicNs() >= by;
-            if (self.owner.state != .stopping and self.owner.state != .off and (self.decksDone() or late)) {
-                if (late) log.warn("the decks did not say they were done within {d} ms: the machine stops without it", .{config.control.stop_within_ms}) else log.info("stopping: the decks are done", .{});
-                self.runMachine(.{ .stopping = os.sys.monotonicNs() / std.time.ns_per_ms });
-            }
-            // the machine's stop is steps, each looked at on the tick, each with its limit: the
-            // links are let go once it is off
+        // the stop is the owner's: the decks told to fade, the lights once they are done; the
+        // links are let go once it says the machine is off
+        if (thread.stopAsked()) {
+            if (self.owner.state == .starting or self.owner.state == .running) self.runMachine(.{ .stop_asked = os.sys.monotonicNs() / std.time.ns_per_ms });
             if (self.owner.state == .off) {
                 log.info("stopping: the links let go", .{});
                 break;
@@ -549,15 +537,9 @@ pub fn look(self: *Controls) void {
         self.read_seen = generation;
         self.feed(.{ .preferences = kept });
     };
-    var ready = true;
-    for (self.decks, &self.phase, &self.silent, &self.clocked) |deck, *phase, *silent, *clocked| {
+    for (self.decks, &self.decks_seen) |deck, *seen| {
         var report: engine.Report = undefined;
-        if (deck.report.read(&report) != null) {
-            phase.* = report.phase;
-            silent.* = report.step == 0;
-            clocked.* = report.clock.edge_frames > 0;
-        }
-        if (phase.* != .running or !silent.* or !clocked.*) ready = false;
+        if (deck.report.read(&report) != null) seen.* = .{ .phase = report.phase, .silent = report.step == 0, .clocked = report.clock.edge_frames > 0 };
     }
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     self.feed(.{ .decks = .{ .since_start_ms = now_ms } });
@@ -569,13 +551,13 @@ pub fn look(self: *Controls) void {
     if (self.screen.read(&drawn) != null) shown = drawn.frames > 0;
     self.runMachine(.{ .seen = .{
         .now_ms = now_ms,
+        .power_open = power.isOpen(),
         .power_carried = if (held) |o| o.carried else false,
         .mute_open = if (held) |o| o.mute_open else false,
         .mixer_gone = self.links[@backingInt(board.links.Id.mixer)].goneOut(),
-        .decks_ready = ready,
+        .decks = self.decks_seen,
         .screen_shown = shown,
     } });
-    if (self.outputs_owed) |owed| self.outputs(owed);
 }
 
 /// Each deck's jog view made from its report, and each jog given this tick's frames. A
@@ -673,16 +655,6 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     }
 }
 
-/// Whether every deck that has ever published has said its last: nothing is waited for
-/// from a deck that never ran.
-fn decksDone(self: *const Controls) bool {
-    for (self.phase) |phase| {
-        const at = phase orelse continue;
-        if (at != .done and at != .failed) return false;
-    }
-    return true;
-}
-
 fn apply(self: *Controls, effects: step.Effects) void {
     for (effects.slice()) |effect| switch (effect) {
         .deck => |to| self.send(to.deck, to.command),
@@ -711,15 +683,16 @@ fn runMachine(self: *Controls, event: machine.Event) void {
             if (!link.isOpen()) continue;
             // one the driver did not take yet is asked again at the next tick
             switch (link.write(&control_links.mixer_frame.frame)) {
-                .wrote => self.runMachine(.{ .taken = .{ .frame = frame, .now_ms = os.sys.monotonicNs() / std.time.ns_per_ms } }),
+                .wrote => self.runMachine(.{ .taken = frame }),
                 .busy => {},
                 .failed => |e| log.err("{s}: the mixer's frame was not written: {t}", .{ board.links.of(.mixer).node, e }),
             }
         },
         .outputs => |open| self.outputs(open),
+        .fade => for (std.enums.values(board.Deck)) |deck| self.send(deck, .fade),
         .say => |line| switch (line.what) {
             .starting, .stopping => machine_log.info("{s}", .{machine.Line.words(line.what)}),
-            .power_unanswered, .mixer_unanswered, .streams_waiting, .screen_unseen => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
+            .power_waiting, .mixer_waiting, .streams_waiting, .screen_waiting, .release_refused, .decks_waiting => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
             else => machine_log.info("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
         },
     };
@@ -786,8 +759,7 @@ fn ask(self: *Controls, request: loader.Request) void {
 }
 
 /// The outputs asked open or muted on the power controller's link, and said, with how long
-/// the call took; the machine told when it returned. Owed when its node is not open or the
-/// driver refuses, and said once until it is done.
+/// the call took; the owner told whether it was made. Asking again is the owner's.
 fn outputs(self: *Controls, open: bool) void {
     const power = &self.links[@backingInt(board.links.Id.power)];
     const began = os.sys.monotonicNs();
@@ -796,12 +768,10 @@ fn outputs(self: *Controls, open: bool) void {
         // what the call does, by the power controller's firmware: the running frame asks the
         // mute's release; the wound-down frame darkens lights and closes nothing
         log.info("{s} ({d} ms)", .{ if (open) "the running frame taken: the mute's release asked" else "the wound-down frame taken: the lights; the mute is not closed by it", (now - began) / std.time.ns_per_ms });
-        self.outputs_owed = null;
         self.runMachine(.{ .outputs_done = .{ .open = open, .now_ms = now / std.time.ns_per_ms } });
         return;
     }
-    if (self.outputs_owed != open) log.warn("the outputs could not be brought {s}: asked again at each tick", .{if (open) "up" else "down"});
-    self.outputs_owed = open;
+    self.runMachine(.outputs_refused);
 }
 
 fn publish(self: *Controls) void {

@@ -401,10 +401,6 @@ pub const control = struct {
     /// change at most every 2 ms.
     pub const records_a_wake = 16;
 
-    /// A choice: how long the controls thread waits at a stop for the decks to say they
-    /// are done before it takes the outputs down without them, in milliseconds.
-    pub const stop_within_ms = 500;
-
     /// A choice: how long the controls thread waits at its stop for the ring to give back the
     /// polls it holds on the links' nodes and the touch screen's device, in milliseconds. Each
     /// is given back at once when nothing holds it; a poll not given back is said and left.
@@ -734,13 +730,12 @@ pub const net = struct {
 };
 
 /// The owner of the machine's state (src/deck/machine/; docs/components/deck/spec/machine.md).
-/// The outputs are asked open at the first tick on which every condition of the start holds,
-/// with no wait of a fixed time: the owner's rule, the program unmutes as soon as its audio is
-/// running and silent.
+/// Every decision there follows a state a part says, never a time: the owner's rule, the
+/// program unmutes as soon as its audio is running and silent.
 pub const machine = struct {
-    /// A choice: how long a step waits for its part to answer before it is said and passed.
-    /// The streams are the one step not passed: with none running the outputs stay muted.
-    pub const step_limit_ms = 1_000;
+    /// A choice: how long after the start, or the stop, a part not yet ready is said once in
+    /// the log, in milliseconds. It is a report: the part is still waited for.
+    pub const say_waiting_after_ms = 1_000;
 
     /// A choice: how often the utility plan's program reads `/run/deck.machine`, in
     /// milliseconds: a hold written there takes effect within this.

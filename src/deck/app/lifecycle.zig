@@ -20,10 +20,12 @@
 //!      last, so that its first frame, on the panel before it is in place, is of decks
 //!      that are in place
 //!
-//! The stop, in order: both decks asked to stop, which fade and say they are done; the
-//! controls thread, which waits for that, takes the outputs down and ends; the decks waited
-//! for; the draw thread, whose frames go on through the decks' fade; the network thread,
-//! its connections closed; the disk thread, its drives let go.
+//! The stop, in order: the controls thread, whose owner of the machine's state tells each
+//! deck to fade, waits for each to say it is done, darkens the lights and ends; the decks'
+//! threads, done by then, asked to end and waited for; the draw thread, whose frames go on
+//! through the decks' fade; the network thread, its connections closed; the disk thread, its
+//! drives let go. Where the controls thread never started, the decks are asked to end
+//! themselves, and a deck that is heard fades as it does.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -263,18 +265,20 @@ pub fn run() Exit {
         }
     }
 
-    // the stop of the decks and the controls, on every way out from here: the decks asked
-    // first, all of them, so that they fade together; the controls thread, which waits for
-    // the decks to have said they are done and takes the outputs down; then each deck
-    // waited for
+    // the stop of the decks and the controls, on every way out from here: the controls
+    // thread first, whose owner of the machine's state fades the decks together and waits for
+    // them; then each deck's thread asked to end and waited for
     var decks_started: usize = 0;
     var controls_started = false;
     var draw_started = false;
     defer {
         // each step of the stop said, so that a stop that does not end says where it waits
-        log.info("stopping: the decks asked to stop", .{});
+        if (controls_started) {
+            log.info("stopping: the machine's owner asked to stop", .{});
+            controls.stop();
+        }
+        log.info("stopping: the decks asked to end", .{});
         for (decks[0..decks_started]) |*d| d.thread.askToStop();
-        if (controls_started) controls.stop();
         for (decks[0..decks_started], 0..) |*d, i| {
             d.thread.join();
             log.info("{s}'s thread has ended", .{deck_thread.name(@fromBackingInt(@intCast(i)))});

@@ -294,6 +294,7 @@ pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
             },
             .loop_out => return loopOut(to),
             .reloop => return reloop(to),
+            .fade => return .{ .deck = to },
         },
         .surface => |surface| {
             to.settings = .{ .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms };

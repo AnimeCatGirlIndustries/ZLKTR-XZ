@@ -145,6 +145,8 @@ pub fn Of(comptime A: type) type {
             var surface_seen: ?u32 = null;
             var watch: engine.report.Watch = .{};
             var state: phase.State = .running;
+            // told to fade by the owner of the machine's state, by a command in its ring
+            var fade_told = false;
             var counts = opened;
             var published = counts;
             var clock: timing.Report = .{};
@@ -165,7 +167,7 @@ pub fn Of(comptime A: type) type {
 
                 // 2: the turn the phase names
                 const woke = os.sys.monotonicNs();
-                const now, const does = phase.turn(state, thread.stopAsked());
+                const now, const does = phase.turn(state, fade_told or thread.stopAsked());
                 state = now;
 
                 // 3: what the deck learns: its jog's replies, the controls' surface, its ring
@@ -178,6 +180,7 @@ pub fn Of(comptime A: type) type {
                 var taken: u32 = 0;
                 var sent: engine.Command = undefined;
                 while (taken < config.deck.commands_a_turn and self.shared.commands.pop(&sent)) : (taken += 1) {
+                    if (sent == .fade) fade_told = true;
                     applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, .{ .command = sent }, woke));
                 }
                 // the platter's episode, when what was learnt ended one

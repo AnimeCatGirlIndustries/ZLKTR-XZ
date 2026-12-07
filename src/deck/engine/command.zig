@@ -60,6 +60,10 @@ pub const Command = union(enum) {
     loop_out,
     /// RELOOP/EXIT pressed: out of the loop, or back into it at its start.
     reloop,
+    /// The deck's sound faded to silence and its thread ended, as the owner of the machine's
+    /// state tells every deck at a stop: the deck's thread takes it (`threads/deck_phase.zig`),
+    /// and the deck itself is unchanged by it.
+    fade,
 };
 
 /// The ring a deck's commands come by: pushed by the one thread that sends, popped by the
