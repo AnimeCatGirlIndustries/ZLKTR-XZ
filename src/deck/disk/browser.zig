@@ -21,10 +21,12 @@ pub const Selection = struct { generation: u32, row: u8 };
 pub const Action = union(enum) { up, refresh, previous, next, enter: Selection };
 pub const Row = struct { name: lane.Name, directory: bool, bytes: u64 };
 
-/// Which sources may be entered now: each socket's drive present, the peer reached.
+/// Which sources may be entered now: each socket's drive present, the peer reached; and
+/// each socket's drive ejected, let go and still in its socket.
 pub const Present = struct {
     drives: [sockets]bool = @splat(false),
     peer: bool = false,
+    ejected: [sockets]bool = @splat(false),
 
     pub fn of(self: Present, source: Source) bool {
         return switch (source) {

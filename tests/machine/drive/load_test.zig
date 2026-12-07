@@ -242,6 +242,16 @@ test "LOAD of a WAV chosen on the stick: exactly that file is loaded and ready; 
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.rmdir("/run/stick/1/+ folder.wav")));
     try bench.takeFile("/run/stick/1/0 notes.txt");
     try bench.takeFile("/run/stick/1/a tone.wav");
+
+    // ejected as asked: let go and unmounted, still in its socket, the browser's first page
+    // saying so; then pulled
+    try ask(shared, .{ .eject = .{ .socket = .usb_1 } });
+    _ = try bench.awaitState(shared, .usb_1, .ejected);
+    try testing.expect(!bench.mountedAt("/run/stick/1"));
+    const said_by = os.sys.monotonicNs() + within_ns;
+    var first = try bench.awaitPage(shared, null);
+    while (!first.present.ejected[0] and os.sys.monotonicNs() < said_by) : (far.sleepMs(5)) first = try bench.awaitPage(shared, null);
+    try testing.expect(first.place == null and first.present.ejected[0] and !first.present.drives[0]);
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }

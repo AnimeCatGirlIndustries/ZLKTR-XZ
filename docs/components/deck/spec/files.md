@@ -146,7 +146,8 @@ cannot start or ends by itself the program ends with status 7. It is the arena's
 | A drive says `check` | opens the device under `/dev` as a `device`, reads 512 bytes, closes, each op within 10 s (`check_within_ns`), and answers what the sector holds |
 | A drive says `mount`, `unmount` | asks the helper and feeds its answer back |
 | A drive says `attach`, `detach` | attaches its root to `Files`; or tells the loader the drive left, then detaches it |
-| It is woken | pops every request: `browse` to the navigator, `load` with its choice resolved by the navigator, `unload` to the loader |
+| It is woken | pops every request: `browse` to the navigator, `load` with its choice resolved by the navigator, `unload` to the loader, `eject` of a present drive marked owed, and the settings' keeper hurried (`Keeper.hurry`: what is owed written now, not after its wait) |
+| An eject is owed | once the keeper holds nothing of that drive (`Keeper.holds`: its read or write in hand, or a write owed going to it), the drive is told `eject`: let go as at a pull, its files closed, unmounted, and `ejected`. A load reading it is let go as at a pull: a track whole in the arena plays on, one still loading is gone |
 | It is asked to stop | writes owed settings, for at most `config.preferences.at_stop_within_ms` (3,000); then tells each drive `stop` and lets the peer go; ends when every drive is at rest or `config.disk.stop_within_ms` (4,000) has passed; stops the helper |
 
 `Disk.Shared`, placed once by the program. Every `rt.Published` is written by the disk
@@ -211,6 +212,7 @@ says effects (`check`, `mount`, `attach`, `detach`, `unmount`).
 | `load { deck, request, choice }` | the file a row of the navigator's page names, into the deck's lane. `request` is the asker's number and comes back in the lane's state. `choice` is the navigator's `{ generation, row }` |
 | `browse action` | the navigator: `up`, `refresh`, `previous`, `next`, `enter { generation, row }` |
 | `unload { deck }` | the lane lets its track go |
+| `eject { socket }` | the socket's drive let go and left in its socket: what is owed it written first |
 
 `lane.Said` is all another thread hears of a load: two parts, `held` (the track the lane
 holds, which a deck may play) and `asked` (the load asked that it does not hold as ready).
@@ -419,7 +421,7 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | A peer's session through the ring: opened, read, refused, ended, late and flushed, an op abandoned, a session's flushes gone with it | `tests/system/deck/peer_test.zig`; the session itself is zlktr-core's, tested there |
 | A first sector; a drive's life | `disk/drive.zig`, `disk/volume.zig` |
 | The helper: mount, unmount held and made, sweep | `tests/machine/drive/mounter_test.zig` |
-| The thread: a stick plugged, pulled, already in, two sticks; `deck.conf` written after the wait and at the stop, and a pull's leavings repaired | `tests/machine/drive/disk_test.zig` |
+| The thread: a stick plugged, pulled, already in, two sticks, ejected as asked; `deck.conf` written after the wait and at the stop, and a pull's leavings repaired | `tests/machine/drive/disk_test.zig` |
 | exFAT under the ring, a file written whole and read back after a pull, a pull under an open file | `tests/machine/drive/stick_test.zig` |
 | A file written whole; the keeper | `disk/whole.zig`, `disk/preferences.zig` |
 | A lane's name, `lane.of`, the request ring, the volumes | `disk/lane.zig`, `disk/request.zig`, `disk/io.zig` |
@@ -473,7 +475,7 @@ Unbuilt, or a stand-in:
 - Waveform bands are 0; one stem (`config.deck.stems`).
 - An MP3 with no Xing or Info tag, and a header with more than the window before its audio, are refused `incomplete`.
 - The rates taken (`config.arena.file_rates`) are recorded in `config.zig` as a proposal.
-- No sender in the deck program: `Request.unload` (the measuring program and the tests send it), `volume.Event.eject`. No caller: `Op.volume()`.
+- No sender in the deck program: `Request.unload` (the measuring program and the tests send it). No caller: `Op.volume()`.
 - `tests/encoded/` runs its own decode loop, not the loader's. Through the loader an MP3 is decoded only as silent frames and a FLAC only as the test's own verbatim frames.
 - Not run by a test: a pull at each step of the settings' write; a read in flight when a stick is pulled; a peer that takes the connection and says nothing, given up at `config.net.open_within_ms`; a list asked again after it found no room.
 - Not known: whether a cancel brings back a read a stick holds up before the stick answers.

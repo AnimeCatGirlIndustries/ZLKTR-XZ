@@ -264,10 +264,23 @@ pub fn browserRow(n: u8) Box {
     };
 }
 
-pub const BrowserHit = union(enum) { button: BrowserPart, row: u8 };
+/// A row's right end, where what it is is drawn: on the browser's first page a present
+/// stick's `EJECT`.
+pub const browser_row_end_w = 96;
+
+pub fn browserRowEnd(n: u8) Box {
+    const row = browserRow(n);
+    return .{ .x = row.x + @as(i16, @intCast(row.w - browser_row_end_w)), .y = row.y, .w = browser_row_end_w, .h = row.h };
+}
+
+/// A touch on the browser: a toolbar button, a row's right end, or the rest of a row.
+pub const BrowserHit = union(enum) { button: BrowserPart, row: u8, row_end: u8 };
 pub fn browserHit(x: i32, y: i32) ?BrowserHit {
     for (std.enums.values(BrowserPart)) |part| if (browserButton(part).holds(x, y)) return .{ .button = part };
-    for (0..browser_rows_fit) |n| if (browserRow(@intCast(n)).holds(x, y)) return .{ .row = @intCast(n) };
+    for (0..browser_rows_fit) |n| {
+        if (browserRowEnd(@intCast(n)).holds(x, y)) return .{ .row_end = @intCast(n) };
+        if (browserRow(@intCast(n)).holds(x, y)) return .{ .row = @intCast(n) };
+    }
     return null;
 }
 

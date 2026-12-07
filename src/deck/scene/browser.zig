@@ -61,16 +61,20 @@ pub fn build(list: *List, shown: Shown) void {
         var name: [64]u8 = undefined;
         const y = b.y + @as(i16, @intCast((b.h - face.line) / 2));
         list.text(&face.face, b.x + face.advance, y, face.fold(row.name.slice(), &name), b.w - 7 * face.advance, if (chosen) palette.chosen else palette.label, whole);
-        list.text(&face.face, b.x + @as(i16, @intCast(b.w - 9 * face.advance)), y, kind(page, index), 9 * face.advance, palette.dim, whole);
+        // a present stick's EJECT is a target: in a cell of its own, in the label's ink
+        const eject = page.place == null and std.mem.eql(u8, kind(page, index), "EJECT");
+        if (eject) list.fill(rect(targets.browserRowEnd(@intCast(n))), palette.panel, whole);
+        list.text(&face.face, b.x + @as(i16, @intCast(b.w - 9 * face.advance)), y, kind(page, index), 9 * face.advance, if (eject) palette.label else palette.dim, whole);
     }
 }
 
-/// What a row is, at its right: on the first page whether its source is there, else a
-/// folder or a file.
+/// What a row is, at its right: on the first page a present stick's `EJECT`, an ejected
+/// one's `EJECTED` (it may be pulled), or whether the source is there; else a folder or a
+/// file.
 fn kind(page: *const listing.View, index: usize) []const u8 {
     if (page.place != null) return if (page.rows[index].directory) "DIR" else "FILE";
     return switch (listing.Source.all[index]) {
-        .drive => if (page.rows[index].directory) "PRESENT" else "EMPTY",
+        .drive => |socket| if (page.present.drives[@backingInt(socket)]) "EJECT" else if (page.present.ejected[@backingInt(socket)]) "EJECTED" else "EMPTY",
         .peer => if (page.rows[index].directory) "PRESENT" else "NO SERVER",
     };
 }
@@ -101,8 +105,14 @@ fn rect(b: targets.Box) draw.Rect {
 test "the first page names each source and whether it is there; OPEN enters a present one" {
     var page: listing.View = .{ .generation = 3, .state = .ready, .count = listing.Source.all.len };
     for (listing.Source.all, page.rows[0..listing.Source.all.len]) |source, *row| row.* = .{ .name = .of(listing.label(source)), .directory = source == .peer, .bytes = 0 };
+    page.present.peer = true;
     try std.testing.expectEqualStrings("EMPTY", kind(&page, 0));
+    page.present.ejected[1] = true;
+    try std.testing.expectEqualStrings("EJECTED", kind(&page, 1));
+    page.present.drives[0] = true;
+    try std.testing.expectEqualStrings("EJECT", kind(&page, 0));
     try std.testing.expectEqualStrings("PRESENT", kind(&page, listing.Source.all.len - 1));
+    page.rows[0].directory = false;
     try std.testing.expect(!enabled(.open, .{ .selection = .{ .generation = 3, .selected = 0 }, .page = &page }));
     try std.testing.expect(enabled(.open, .{ .selection = .{ .generation = 3, .selected = listing.Source.all.len - 1 }, .page = &page }));
     try std.testing.expect(!enabled(.up, .{ .selection = .{ .generation = 3 }, .page = &page }));

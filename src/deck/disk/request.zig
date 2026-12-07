@@ -15,6 +15,9 @@ pub const Request = union(enum) {
     browse: browser.Action,
     /// The deck's lane lets its track go: its state is `empty`.
     unload: struct { deck: board.Deck },
+    /// The socket's drive let go and left in its socket, to be pulled: what is owed it
+    /// written first, then its files closed and it unmounted.
+    eject: struct { socket: board.usb.Socket },
 };
 
 comptime {

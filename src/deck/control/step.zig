@@ -306,6 +306,15 @@ pub fn step(state: *State, input: Input) Effects {
             if (state.browser) |*b| {
                 const hit = targets.browserHit(at.x, at.y) orelse return effects;
                 switch (hit) {
+                    // On the first page a present stick's row's right end ejects it; any
+                    // other row's end is the row.
+                    .row_end => |row| {
+                        if (ejected(state, b.*, row)) |socket| {
+                            effects.add(.{ .disk = .{ .eject = .{ .socket = socket } } });
+                            return effects;
+                        }
+                        if (!b.pending and state.listing.state == .ready and b.generation == state.listing.generation and b.scroll + row < state.listing.count) b.selected = b.scroll + row;
+                    },
                     .row => |row| {
                         if (!b.pending and state.listing.state == .ready and b.generation == state.listing.generation and b.scroll + row < state.listing.count) b.selected = b.scroll + row;
                     },
@@ -371,6 +380,19 @@ pub fn step(state: *State, input: Input) Effects {
 /// What a deck is given in its published surface.
 fn openBrowser(state: *State) void {
     state.browser = .{ .generation = state.listing.generation };
+}
+
+/// The stick a touch on a row's right end ejects: a present drive's row of the first page
+/// shown; none for any other.
+fn ejected(state: *const State, b: targets.Browser, row: u8) ?board.usb.Socket {
+    const page = &state.listing;
+    if (page.place != null or b.pending or b.generation != page.generation) return null;
+    const index = b.scroll + row;
+    if (index >= disk.browser.Source.all.len) return null;
+    return switch (disk.browser.Source.all[index]) {
+        .drive => |socket| if (page.present.drives[@backingInt(socket)]) socket else null,
+        .peer => null,
+    };
 }
 
 fn selection(state: *const State, b: targets.Browser) ?disk.browser.Selection {
@@ -657,6 +679,32 @@ test "LOAD pressed with the browser closed opens it on the source last used and 
     try expectDisk(.{ .load = .{ .deck = .right, .request = 2, .choice = chosen_row } }, step(&state, changed(.{ .load = .right }, 1)));
     try expectNothing(step(&state, level(.{ .load = .right }, 1)));
     try testing.expectEqual([board.decks]?u32{ 1, 2 }, state.asked);
+}
+
+test "on the browser's first page a touch on a present stick's row end ejects it; on an absent one, the desktop's, or a folder's row, it chooses the row" {
+    var state: State = .{};
+    var page = listedPage(12);
+    page.place = null;
+    page.count = 3;
+    page.present = .{ .drives = .{ true, false }, .peer = true };
+    _ = step(&state, .{ .listing = &page });
+    _ = step(&state, changed(.browse_open, 1));
+    const end_0 = targets.browserRowEnd(0);
+    try expectDisk(.{ .eject = .{ .socket = .usb_1 } }, step(&state, touchAt(end_0.x + 5, end_0.y + 5, 1)));
+    _ = step(&state, touchAt(-1, -1, 2));
+    _ = step(&state, .{ .touch = .{ .at = null, .t_ns = 2 } });
+    const end_1 = targets.browserRowEnd(1);
+    try expectNothing(step(&state, touchAt(end_1.x + 5, end_1.y + 5, 3)));
+    try testing.expectEqual(@as(u8, 1), state.browser.?.selected);
+    _ = step(&state, .{ .touch = .{ .at = null, .t_ns = 4 } });
+    const end_2 = targets.browserRowEnd(2);
+    try expectNothing(step(&state, touchAt(end_2.x + 5, end_2.y + 5, 5)));
+    try testing.expectEqual(@as(u8, 2), state.browser.?.selected);
+    // in a stick's folder a row's end is the row
+    _ = step(&state, .{ .touch = .{ .at = null, .t_ns = 6 } });
+    const files = listedPage(13);
+    _ = step(&state, .{ .listing = &files });
+    try expectNothing(step(&state, touchAt(end_0.x + 5, end_0.y + 5, 7)));
 }
 
 test "LOAD on the browser's first page, the sources, asks nothing" {

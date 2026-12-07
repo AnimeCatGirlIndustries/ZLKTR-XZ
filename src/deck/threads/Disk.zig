@@ -154,6 +154,8 @@ passed_over: u32 = 0,
 said: [sockets]std.meta.Tag(volume.State) = @splat(.absent),
 /// The settings kept on a drive.
 keeper: preferences.Keeper = .{},
+/// An eject asked of a socket's drive, carried out once nothing owed it is in hand.
+ejecting: [sockets]bool = @splat(false),
 /// The peer: its session and socket, what it is, the key it resumes with (borrowed by the
 /// opening), the address connected to (read by the ring's connect), and when it may next be
 /// tried.
@@ -361,6 +363,7 @@ fn turn(self: *Disk, all: *Files) !void {
         }
     }
     try self.keep(all);
+    try self.eject(all);
     try self.reach(all);
     try self.browse(all);
     // a drive's directory is listed by the helper: each list not yet handed to it is
@@ -386,12 +389,21 @@ fn dispatchRequest(self: *Disk, asked: asking.Request) void {
             self.loader.refuseAsked(r.deck, r.request, .unknown_item);
         },
         .unload => |r| self.loader.unloadDeck(r.deck),
+        .eject => |r| if (self.drives[@backingInt(r.socket)].state == .present) {
+            self.ejecting[@backingInt(r.socket)] = true;
+            // what is owed is written now, not after its wait
+            self.keeper.hurry();
+        },
     }
 }
 
 fn browse(self: *Disk, all: *Files) !void {
     var present: navigator.Present = .{ .peer = self.peer_is.state == .present and !self.thread.stopAsked() };
-    for (std.enums.values(Socket)) |socket| present.drives[@backingInt(socket)] = self.drives[@backingInt(socket)].state == .present and !self.thread.stopAsked();
+    for (std.enums.values(Socket)) |socket| {
+        const s = @backingInt(socket);
+        present.drives[s] = self.drives[s].state == .present and !self.thread.stopAsked();
+        present.ejected[s] = self.drives[s].state == .ejected;
+    }
     self.browser.sources(present);
     if (self.browser.next()) |op| switch (try all.submit(op, .browser, os.sys.monotonicNs() + config.load.read_within_ms * std.time.ns_per_ms)) {
         .flying => self.browser.asked(),
@@ -403,6 +415,26 @@ fn browse(self: *Disk, all: *Files) !void {
     if (moved) {
         self.shared.browser.publish(view);
         self.browser_said = .{ .generation = view.generation, .state = view.state };
+    }
+}
+
+/// Each eject asked: the drive let go once the settings' read or write it holds, or one
+/// owed it, is done. A load reading it is let go as at a pull: a track whole in the arena
+/// plays on, one still loading is gone.
+fn eject(self: *Disk, all: *Files) !void {
+    var present: [sockets]bool = undefined;
+    for (std.enums.values(Socket)) |socket| present[@backingInt(socket)] = self.drives[@backingInt(socket)].state == .present;
+    for (std.enums.values(Socket)) |socket| {
+        const s = @backingInt(socket);
+        if (!self.ejecting[s]) continue;
+        if (!present[s]) {
+            self.ejecting[s] = false;
+            continue;
+        }
+        if (self.keeper.holds(socket, present)) continue;
+        self.ejecting[s] = false;
+        log.info("USB {d}: ejected as asked", .{socket.label()});
+        try self.apply(all, socket, self.drives[s].on(.eject));
     }
 }
 
@@ -575,7 +607,7 @@ fn owes(self: *const Disk) bool {
     if (self.peer_is.state == .reaching) return true;
     for (std.enums.values(Socket)) |socket| {
         const s = @backingInt(socket);
-        if (self.owed[s] != null or self.closing[s]) return true;
+        if (self.owed[s] != null or self.closing[s] or self.ejecting[s]) return true;
         if (self.checks[s].step != .idle and !self.checks[s].flying) return true;
     }
     return false;

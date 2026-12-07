@@ -448,7 +448,7 @@ beginning `.` never shown (`disk/browser.zig`).
 | The toolbar | six cells 84 by 40 at y 64: `UP` x 128, `OPEN` x 220, `PREV` x 312, `NEXT` x 404, `REFRESH` x 496, `CLOSE` x 588; a label is dim when its button does nothing now |
 | The path | one dim line at y 112: `SOURCES` on the first page, else the source's name and the folders below its root (`USB 1/a folder`, `DESKTOP/a library/audio`), folded, cut to 544 pixels |
 | The rows | eight at once (`targets.browser_rows_fit`), each 544 by 40 (`config.screen.overlay_row`) from y 136 |
-| A row | a `cell`; the name folded, 38 characters at most; at its right, dim, `DIR` or `FILE`, or on the first page `PRESENT`, else `EMPTY` (a socket) or `NO SERVER` (the desktop) |
+| A row | a `cell`; the name folded, 38 characters at most; at its right, dim, `DIR` or `FILE`; on the first page a present stick's `EJECT` in the label's ink, in a panel-grey cell 96 wide at the row's right end (`targets.browserRowEnd`), an ejected one's `EJECTED`, else `EMPTY`; the desktop `PRESENT` or `NO SERVER` |
 | The row chosen | a bar 4 wide in `chosen` at its left, its name in `chosen` |
 
 A message takes the first row's place, dim, and no rows are drawn:
@@ -465,6 +465,7 @@ A message takes the first row's place, dim, and no rows are drawn:
 | The browse knob turned | moves the choice by its steps, held to the page; the rows scroll to keep it in sight |
 | The browse knob pushed, or `OPEN` | enters the chosen folder, or on the first page the chosen source when it is there |
 | A touch on a row | chooses it |
+| A touch on a present stick's `EJECT` (the first page) | ejects it: what is owed it written, then let go; its row then says `EJECTED`, and it may be pulled |
 | `UP` | the folder above; at a source's root, the first page |
 | `PREV`, `NEXT` | the page before or after, when there is one |
 | `REFRESH` | reads the folder again, when a source is entered |

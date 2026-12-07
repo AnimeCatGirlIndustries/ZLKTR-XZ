@@ -81,7 +81,7 @@ generation and the choice are the same.
 
 | | |
 |---|---|
-| Eject | asked by a control (**for the owner** which). The disk thread writes what is owed (settings, plays), lets any load reading that drive finish or refuses it, closes its files, unmounts, and says `ejected`: the screen says it may be pulled. A track loaded from it plays on: it is whole in the arena. `volume.Event.eject` exists and has no sender today |
+| Eject | **built** for the settings (the plays wait on the library): a touch on `EJECT`, at the right end of a present stick's row on the browser's first page (chosen by this line, as the owner asked for a control and named none; he reads it at the unit). The disk thread writes what is owed it (the settings, at once, not after their wait), closes its files, unmounts, and says `ejected`: the row says `EJECTED`, and the stick may be pulled. A track whole in the arena plays on; one still loading from it is gone, as at a pull |
 | A pull | as today: what is in flight fails `gone`, the drive is let go; a library open on it is closed with nothing written; tracks whole in the arena play on, a track still loading is `gone` |
 | Space | a drive's free space read at mount and after each write, through the helper (`statfs`), and published with the drive's state; a write that would not fit is not begun |
 | Read-only | a drive the kernel mounted read-only, or turned read-only on an error, plays and is written nothing; said on the screen |
@@ -113,8 +113,8 @@ generation and the choice are the same.
 
 ## Open
 
-- Unbuilt: everything here but the file browser for a stick.
+- Unbuilt: everything here but the file browser for a stick and eject.
 - For the owner: the library's tables and columns and the container's layout, as core proposes them; this spec's reading and writing follow whatever he settles.
-- For the owner, at the unit: the file browser and LOAD with it closed, as built; which control ejects; whether a deck ever creates a library; what the screen shows for a full, read-only or dirty drive.
+- For the owner, at the unit: the file browser, LOAD with it closed, and `EJECT`, as built; whether a deck ever creates a library; what the screen shows for a full, read-only or dirty drive.
 - Not measured on the unit: a library query's step behind playing lanes; the SQLite buffer's size; a write batch's cost on the deck's stick with the arena whole; a pack entry's read and write on the stick.
 - Waits on core: the `library` module's statements and batch, the container's code, the fold.

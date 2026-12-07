@@ -107,7 +107,7 @@ the container's code, the deck's reader) until the owner has read them.
 | With a preset chosen, does the knob take the time over from its first turn (the value jumps to the knob's place), or keep the catch-up? | the preset row below |
 | A deck program that keeps failing: retried for ever at a capped interval, with the failure on the screen? | the supervisor's give-up row |
 | Standby ([controls.md](components/deck/spec/controls.md), "Standby and wake (Proposed)"): the shape is settled (below, Supervisor). Still to answer: refused while a deck plays, or the decks stopped? Woken by any key, or the standby key alone? An idle time, and its default? | building standby |
-| Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
+| What the screen shows for a full, read-only or unchecked drive | the drive's states on the screen |
 | Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
 | The library's tables and columns and the container's layout, as proposed in core (`../zlktr-core/docs/spec/schema.md`, `tables.md`, `container.md`): to be read and settled by the owner. The shape (one file a library, assets a table, a container under `.zlktr`) is settled | everything built on the library: core's statements and batch, the deck's reader, the desktop's scanner |
 
@@ -182,6 +182,7 @@ the container's code, the deck's reader) until the owner has read them.
 | A LOAD that is refused drops the track that was playing | fixed: a lane says the track it holds and the load asked apart (`lane.Said` `held`, `asked`); the track held stays until the new file is committed, and a refusal leaves it (`disk/Loader.zig`, the drive area's case); not seen on the unit | Filesystem and cache abstraction layer |
 | A LOAD on a stale browser row blanks that deck's screen while it plays | fixed: refused in `asked`, the track held staying (`Loader.refuseAsked`; `peer_test`'s case checks the lane still holds it); not seen on the unit | Filesystem and cache abstraction layer |
 | A USB file browser: its first page the sources (USB 1, USB 2, the desktop); LOAD loads the file chosen; LOAD with the browser closed opens it on the last source. The first-loadable-file stand-in is deleted | built ([library.md](components/deck/spec/library.md), "A file browser for a stick"); the owner reads it at the unit | Filesystem and cache abstraction layer |
+| Eject a stick | built: `EJECT` at the right end of a present stick's row on the browser's first page (this line's choice, the owner having named no control); the settings owed it written first, then let go; its row says `EJECTED`; the owner reads it at the unit | Filesystem and cache abstraction layer |
 | A track over about 17 minutes is refused | open | Filesystem and cache abstraction layer |
 | Cover art is dropped when the last page is made before the file's tail arrives. (The other half, a picture whose bytes straddle a read, is fixed in core's `audio.picture`: it waits) | open (`disk/Loader.zig` `endLoad`) | Filesystem and cache abstraction layer |
 | A listing read refused for want of room is never asked again: the load hangs | fixed: asked again at the loader's next turn (`disk/Loader.zig`, `advance`). No test fills the table at that moment | 9p and network code audit |
@@ -256,7 +257,7 @@ Each is deleted with the tests that exist only for it, or given its caller.
 | The arena's spare class and eviction: `giveUp`, `demote`, `classOf`, `freePages`, `residentFrom`, `setPlayhead`'s effect (`arena/arena.zig`) | — |
 | The jog display's cue, loop and BPM path (`links/jog_display.zig`) | — |
 | `Said.outputs` and `Said.written` of the controls thread, read by the far tests alone | — |
-| `Request.unload`, `volume.Event.eject`, `browser.Action.root`, `Op.volume`, `Peer.forget`; the `Shape.peer = null` branch of `files/Files.zig` | — |
+| `Request.unload`, `Op.volume`, `Peer.forget`; the `Shape.peer = null` branch of `files/Files.zig` | — |
 | `List.line`, `Op.wave_down`, the unused `Limits` fields (`src/draw/`) | — |
 | `Thread.start`'s `setup` parameter | — |
 | `board.links.Pacing` | — |
