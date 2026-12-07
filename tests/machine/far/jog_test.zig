@@ -67,8 +67,9 @@ const Running = struct {
         try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
         // every page placed, silence: what the disk thread does for a track
         const silence: [page_frames][2]i32 = @splat(.{ 0, 0 });
+        try testing.expectEqual(arena.Deck.Reserved.reserved, self.cache.reserve(0, pages));
         for (0..pages) |page| {
-            const ticket = self.cache.take(0, @intCast(page), .spare).fresh;
+            const ticket = self.cache.take(0, @intCast(page)).fresh;
             arena.sample.store(self.cache.bytes(ticket).?, &silence);
             std.debug.assert(self.cache.publish(ticket) == .done);
         }

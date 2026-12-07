@@ -102,9 +102,8 @@ const nodes_dir = "/dev";
 /// The ring's own requests: every other word on it is a file's op (`files.files.mark`).
 const Tag = enum(u64) { events = 1, wake = 2, helper = 3, tick = 4, now = 5, connect = 6, retry = 7, give_up = 8 };
 
-/// What is queued at once: the ops in flight and their givings up, and the tags above. A
-/// ring's size is a power of two.
-const ring_entries = 32;
+/// What is queued at once: the ops in flight and their givings up, and the tags above.
+const ring_entries = config.disk.ring_entries;
 
 comptime {
     std.debug.assert(std.math.isPowerOfTwo(ring_entries));
@@ -388,7 +387,6 @@ fn dispatchRequest(self: *Disk, asked: asking.Request) void {
             // staying
             self.loader.refuseAsked(r.deck, r.request, .unknown_item);
         },
-        .unload => |r| self.loader.unloadDeck(r.deck),
         .eject => |r| if (self.drives[@backingInt(r.socket)].state == .present) {
             self.ejecting[@backingInt(r.socket)] = true;
             // what is owed is written now, not after its wait

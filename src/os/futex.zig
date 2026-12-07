@@ -13,6 +13,12 @@ pub fn wait(word: *const std.atomic.Value(u32), expected: u32, limit_ns: u64) vo
     _ = linux.futex_4arg(&word.raw, .{ .cmd = .WAIT, .private = true }, expected, &timeout);
 }
 
+/// Sleep while `word` holds `expected`, until a `wake`: no time limit. A change of the word
+/// before the call returns at once.
+pub fn waitWoken(word: *const std.atomic.Value(u32), expected: u32) void {
+    _ = linux.futex_4arg(&word.raw, .{ .cmd = .WAIT, .private = true }, expected, null);
+}
+
 /// Wake every thread sleeping on `word`.
 pub fn wake(word: *const std.atomic.Value(u32)) void {
     _ = linux.futex_3arg(&word.raw, .{ .cmd = .WAKE, .private = true }, std.math.maxInt(i32));

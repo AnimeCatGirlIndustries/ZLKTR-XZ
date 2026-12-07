@@ -168,11 +168,6 @@ pub const touch = struct {
 
 /// A deck's audio: what one deck plays at once.
 pub const deck = struct {
-    /// A choice: the stems of a deck's set, each a lane of the arena. One, a stereo file,
-    /// until a set of stems is loaded (docs/components/deck/notes/prototype-plan.md, A set
-    /// of stems): the code is the same at eight.
-    pub const stems = 1;
-
     /// A choice: a deck moving slower than one frame in this many output frames makes
     /// silence, its position still moving: a record held still, or all but, has nothing
     /// to say. Colin, 2026-11-22, of a speed of 0 (the sinc plan's S4): "we can tun this
@@ -535,6 +530,15 @@ pub const disk = struct {
     /// How long the thread's stop may take to let its drives go: xzii gave a stick four
     /// seconds, an estimate (its docs/components/deck/notes/stick-plan.md).
     pub const stop_within_ms = 4000;
+
+    /// A choice: requests that may wait for the thread on its ring (disk/request.zig). A
+    /// deck asks one thing at a time, and the thread takes every one that waits at each turn.
+    pub const requests = 8;
+
+    /// The thread's ring: what is queued on it at once, the ops in flight and their givings
+    /// up and the thread's own requests (threads/Disk.zig holds it to that). A ring's size
+    /// is a power of two.
+    pub const ring_entries = 32;
 };
 
 /// The files the disk thread has in hand (src/deck/files/, src/deck/threads/Disk.zig).
@@ -570,6 +574,10 @@ pub const waveform = struct {
 
 /// The loader: a track read from a drive into the arena (src/deck/disk/Loader.zig).
 pub const load = struct {
+    /// The most of a file's frames one page needs: a page at the highest rate taken, with
+    /// the conversion's reach either side (a test of the loader's holds it to that).
+    pub const source_frames = 9 * 1024;
+
     /// The load region: a window of a file's bytes, read ahead of the decoder, one load at
     /// a time (Colin, 2026-11-23: "I would rather a window if that's feasible", and one
     /// load at a time). A choice: room for sixteen reads, and for a header whose chunks

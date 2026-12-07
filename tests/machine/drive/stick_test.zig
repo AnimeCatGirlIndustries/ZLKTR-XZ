@@ -27,7 +27,7 @@ const hub = "1-1";
 /// 480, both ports high speed; xz-emu's docs/reference/usb-hub.md).
 const high_speed = "480";
 
-const Files = files.Files(u8, .{ .flights = 4, .volumes = 1, .open = 4 });
+const Files = files.Files(u8, .{ .flights = 4, .volumes = 1, .open = 4, .peer = .{ .files = 1, .requests = 1, .msize = deck.config.net.msize, .flush_within_ns = std.time.ns_per_s } });
 const volume = files.Volume.of(0);
 const never = std.math.maxInt(u64);
 

@@ -72,12 +72,8 @@ pub fn Builder(comptime max_pages: usize, comptime page_frames: u32) type {
                 if (covers.first >= first + frames.len) break;
                 const from = @max(covers.first, first) - first;
                 const to = @min(covers.end, first + @as(u32, @intCast(frames.len))) -| first;
-                var peak: f32 = 0;
-                if (to > from) for (frames[from..to]) |frame| {
-                    peak = @max(peak, @max(@abs(frame[0]), @abs(frame[1])));
-                };
-                const level: u8 = @intFromFloat(@min(255.0, peak * 256.0));
-                self.view.columns[column].peak = @max(self.view.columns[column].peak, level);
+                const peak = if (to > from) level(frames[from..to]) else 0;
+                self.view.columns[column].peak = @max(self.view.columns[column].peak, peak);
             }
             self.seen.set(track_page);
             return self.settle();
@@ -104,15 +100,23 @@ pub fn Builder(comptime max_pages: usize, comptime page_frames: u32) type {
     };
 }
 
+/// The largest sample of some frames, either channel, as a column's peak: 256 a full scale,
+/// held to 255. A column's and a detail row's alike.
+pub fn level(frames: []const [2]f32) u8 {
+    var peak: f32 = 0;
+    for (frames) |frame| peak = @max(peak, @max(@abs(frame[0]), @abs(frame[1])));
+    return @intFromFloat(@min(255.0, peak * 256.0));
+}
+
 const testing = std.testing;
 
 /// Pages of 256 frames, in a track of at most 64 pages.
 const Small = Builder(64, 256);
 const of_a: arena.Loaded = .{ .lane = 0, .load = 1 };
 
-/// A page whose every frame is `level` on the left and nothing on the right.
-fn pageOf(level: f32) [256][2]f32 {
-    return @splat(.{ level, 0 });
+/// A page whose every frame is `value` on the left and nothing on the right.
+fn pageOf(value: f32) [256][2]f32 {
+    return @splat(.{ value, 0 });
 }
 
 test "a track's pages in order: the columns fill from the start, each the largest sample of its frames" {

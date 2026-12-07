@@ -65,9 +65,10 @@ pub fn prepare() bool {
     const r = prng.random();
     {
         const lane: u8 = 0;
+        if (cache.reserve(lane, track_pages) != .reserved) return false;
         for (0..track_pages) |page| {
             for (&noise) |*frame| frame.* = .{ r.intRangeAtMost(i32, -noise_most, noise_most - 1), r.intRangeAtMost(i32, -noise_most, noise_most - 1) };
-            switch (cache.take(lane, @intCast(page), .spare)) {
+            switch (cache.take(lane, @intCast(page))) {
                 .fresh => |ticket| {
                     arena.sample.store(cache.bytes(ticket) orelse return false, &noise);
                     if (cache.publish(ticket) != .done) return false;

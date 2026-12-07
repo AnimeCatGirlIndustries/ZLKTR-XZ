@@ -670,9 +670,10 @@ fn counting() [track_frames][2]i32 {
 
 /// What the loader does: the whole track placed in lane 0.
 fn place(a: *Small, track: []const [2]i32) void {
+    _ = a.reserve(0, @intCast(track.len / page_frames));
     var page: u32 = 0;
     while (page < track.len / page_frames) : (page += 1) {
-        const ticket = a.take(0, page, .spare).fresh;
+        const ticket = a.take(0, page).fresh;
         sample.store(a.bytes(ticket).?, track[page * page_frames ..][0..page_frames]);
         std.debug.assert(a.publish(ticket) == .done);
     }
@@ -1015,8 +1016,9 @@ fn longTrack(a: *Small) Deck {
     a.init(&memory);
     var page: u32 = 0;
     const quiet: [page_frames][2]i32 = @splat(.{ 1000, 1000 });
+    _ = a.reserve(0, 64);
     while (page < 64) : (page += 1) {
-        const ticket = a.take(0, page, .spare).fresh;
+        const ticket = a.take(0, page).fresh;
         sample.store(a.bytes(ticket).?, &quiet);
         std.debug.assert(a.publish(ticket) == .done);
     }

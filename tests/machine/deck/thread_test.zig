@@ -122,9 +122,10 @@ const Running = struct {
         }
         var page: u32 = 0;
         var frames: [page_frames][2]i32 = undefined;
+        std.debug.assert(self.cache.reserve(0, track_frames / page_frames) == .reserved);
         while (page < track_frames / page_frames) : (page += 1) {
             for (&frames, 0..) |*f, i| f.* = cycle[(@as(usize, page) * page_frames + i) % tone_period];
-            const ticket = self.cache.take(0, page, .spare).fresh;
+            const ticket = self.cache.take(0, page).fresh;
             arena.sample.store(self.cache.bytes(ticket).?, &frames);
             std.debug.assert(self.cache.publish(ticket) == .done);
         }

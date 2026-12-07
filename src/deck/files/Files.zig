@@ -32,9 +32,8 @@ pub const Shape = struct {
     volumes: u8,
     /// Files held open at once.
     open: u16,
-    /// Another device's session, when the thread reads one: its files and requests at
-    /// once, and its message size.
-    peer: ?PeerShape = null,
+    /// Another device's session: its files and requests at once, and its message size.
+    peer: PeerShape,
 };
 
 pub const PeerShape = struct {
@@ -113,9 +112,9 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         /// A peer's session: core's link (its opening, then its client machine, over a
         /// socket's bytes), with what of its socket is in flight. The caller's, placed once and
         /// not moved while its volume is attached.
-        pub const Session = if (shape.peer) |ps| ninep_link.Client(.{ .files = ps.files, .requests = ps.requests }, ps.msize) else void;
+        pub const Session = ninep_link.Client(.{ .files = shape.peer.files, .requests = shape.peer.requests }, shape.peer.msize);
         pub const Link = struct {
-            session: Session = if (shape.peer != null) .{} else {},
+            session: Session = .{},
             fd: i32 = -1,
             volume: op.Volume = .of(0),
             sending: bool = false,
@@ -123,7 +122,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             /// The session is open: ops may be asked of it.
             opened: bool = false,
         };
-        const requests_most = if (shape.peer) |ps| ps.requests else 0;
+        const requests_most = shape.peer.requests;
 
         /// What the thread is told of a peer, beside each op's result.
         pub const Told = union(enum) {
@@ -180,12 +179,12 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         /// caller's to close. The root that was attached, to close once they are.
         pub fn detach(self: *Self, volume: op.Volume) !?i32 {
             const was = self.root[volume.index()];
-            if (comptime shape.peer != null) if (was == .peer) {
+            if (was == .peer) {
                 // a peer let go: its session ended here, said as any end is
                 was.peer.session.closed();
                 self.drain(was.peer);
                 return was.peer.fd;
-            };
+            }
             self.root[volume.index()] = .absent;
             while (self.flying.leaving(volume)) |id| {
                 self.left += 1;
@@ -206,7 +205,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         /// shows the far one it may attach, `random` 32 fresh bytes, `asked` the message size.
         /// The volume takes ops once `opened` is told.
         pub fn attachPeer(self: *Self, volume: op.Volume, link: *Link, fd: i32, ours: Uid, proof: opening.Proof, random: [32]u8, asked: u32) void {
-            std.debug.assert(self.root[volume.index()] == .absent and shape.peer != null);
+            std.debug.assert(self.root[volume.index()] == .absent);
             link.* = .{ .fd = fd, .volume = volume };
             link.session.begin(ours, "", proof, random, asked);
             self.root[volume.index()] = .{ .peer = link };
@@ -410,7 +409,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             _ = self.flying.end(id);
             self.put(.{ .done = .{ .who = who, .done = .{ .failed = .late } } });
             for (&self.flushing) |*entry| if (entry.* == null) {
-                entry.* = .{ .token = token, .deadline_ns = now_ns + shape.peer.?.flush_within_ns };
+                entry.* = .{ .token = token, .deadline_ns = now_ns + shape.peer.flush_within_ns };
                 break;
             };
             self.drain(link);
@@ -539,7 +538,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         /// Hand an op over. `deadline_ns` is the monotonic clock's time past which it is
         /// given up (`overdue`).
         pub fn submit(self: *Self, asked: op.Op, who: Who, deadline_ns: u64) !Submit {
-            if (comptime shape.peer != null) if (self.submitPeer(asked, who, deadline_ns)) |s| return s;
+            if (self.submitPeer(asked, who, deadline_ns)) |s| return s;
             // which volume, which descriptor, and whether it may be asked at all
             var volume: op.Volume = undefined;
             var fd: i32 = undefined;
@@ -656,12 +655,10 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         /// A completion the thread took from the ring.
         pub fn completed(self: *Self, cqe: linux.io_uring_cqe) !Completed {
             if (cqe.user_data & mark_mask != mark) return .other;
-            if (comptime shape.peer != null) {
-                const part: Part = @fromBackingInt(@as(u8, @truncate(cqe.user_data >> 32)));
-                if (part == .send or part == .receive) {
-                    self.linkCompleted(cqe, part);
-                    return .nothing;
-                }
+            const part: Part = @fromBackingInt(@as(u8, @truncate(cqe.user_data >> 32)));
+            if (part == .send or part == .receive) {
+                self.linkCompleted(cqe, part);
+                return .nothing;
             }
             if (@as(u8, @truncate(cqe.user_data >> 32)) != @backingInt(Part.op)) return .nothing;
             const id: flights.Id = @bitCast(@as(u32, @truncate(cqe.user_data)));
@@ -677,10 +674,10 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         pub fn overdue(self: *Self, now_ns: u64) !void {
             while (self.flying.overdue(now_ns)) |id| {
                 self.late += 1;
-                if (comptime shape.peer != null) if (self.lateOnPeer(id, now_ns)) continue;
+                if (self.lateOnPeer(id, now_ns)) continue;
                 try self.giveUp(id);
             }
-            if (comptime shape.peer != null) self.flushesOverdue(now_ns);
+            self.flushesOverdue(now_ns);
         }
 
         /// Whoever asked wants its op no more: every op of `who` in flight is given up now,
@@ -694,7 +691,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                 if (flight.given_up or !std.meta.eql(flight.who, who)) continue;
                 flight.given_up = true;
                 const id: flights.Id = .{ .slot = @intCast(i), .generation = s.generation };
-                if (comptime shape.peer != null) if (self.lateOnPeer(id, now_ns)) continue;
+                if (self.lateOnPeer(id, now_ns)) continue;
                 try self.giveUp(id);
             }
         }

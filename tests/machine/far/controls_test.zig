@@ -371,7 +371,7 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
     const Overview = deck.waveform.overview.Overview;
     var overview: Overview = .{ .of = load, .filled = deck.waveform.overview.columns };
     for (&overview.columns, 0..) |*c, i| c.peak = @intCast(i * 255 / (deck.waveform.overview.columns - 1));
-    running.overviews[deck.disk.lane.of(.left, 0)].publish(&overview);
+    running.overviews[deck.disk.lane.of(.left)].publish(&overview);
     try running.begin();
     defer {
         running.stop();
@@ -414,7 +414,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     };
     var slot: deck.disk.lane.Artwork = .{ .of = load, .len = head.len };
     @memcpy(slot.bytes[0..head.len], &head);
-    running.artworks[deck.disk.lane.of(.left, 0)].publish(&slot);
+    running.artworks[deck.disk.lane.of(.left)].publish(&slot);
     try running.begin();
     defer {
         running.stop();

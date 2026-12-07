@@ -89,9 +89,10 @@ fn place(blocks: u32) u32 {
     const track_pages: u32 = @intCast(@min(Cache.max_track_pages, (std.math.divCeil(u64, walked, page_frames) catch unreachable) + margin_pages));
     var frames: [page_frames][2]i32 = undefined;
     for (0..board.decks) |lane| {
+        std.debug.assert(cache.reserve(@intCast(lane), track_pages) == .reserved);
         for (0..track_pages) |page| {
             for (&frames, 0..) |*f, i| f.* = cycle[(page * page_frames + i) % tone_period];
-            const ticket = cache.take(@intCast(lane), @intCast(page), .spare).fresh;
+            const ticket = cache.take(@intCast(lane), @intCast(page)).fresh;
             arena.sample.store(cache.bytes(ticket).?, &frames);
             std.debug.assert(cache.publish(ticket) == .done);
         }

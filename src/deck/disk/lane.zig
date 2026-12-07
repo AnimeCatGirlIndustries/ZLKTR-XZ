@@ -93,11 +93,9 @@ pub const Asked = union(enum) {
     refused: struct { request: u32, why: core.Refusal },
 };
 
-/// The arena's lane of a deck's stem: a deck's lanes lie together, its stems in order.
-/// With one stem a deck it is the deck's own number.
-pub fn of(deck: board.Deck, stem: u8) u8 {
-    std.debug.assert(stem < config.deck.stems);
-    return @as(u8, @backingInt(deck)) * config.deck.stems + stem;
+/// The arena's lane of a deck: the deck's own number.
+pub fn of(deck: board.Deck) u8 {
+    return @backingInt(deck);
 }
 
 const testing = std.testing;
@@ -122,17 +120,11 @@ test "a name that fits is whole; one that does not is cut at the end of a charac
     try testing.expectEqual(@as(usize, Name.max), Name.of(fits).slice().len);
 }
 
-test "a deck's lanes lie together, and every lane is one deck's stem" {
-    try testing.expectEqual(@as(u8, 0), of(.left, 0));
-    try testing.expectEqual(@as(u8, config.deck.stems), of(.right, 0));
-    // every lane of the arena is reached, once
+test "every deck has a lane of the arena, and every lane is one deck's" {
     var seen: [arena.Deck.lanes]bool = @splat(false);
     for (std.enums.values(board.Deck)) |deck| {
-        for (0..config.deck.stems) |stem| {
-            const lane = of(deck, @intCast(stem));
-            try testing.expect(!seen[lane]);
-            seen[lane] = true;
-        }
+        try testing.expect(!seen[of(deck)]);
+        seen[of(deck)] = true;
     }
     for (seen) |was| try testing.expect(was);
 }

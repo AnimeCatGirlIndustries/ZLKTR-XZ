@@ -223,7 +223,7 @@ pub fn browseTo(shared: *Disk.Shared, source: browser.Source) !browser.View {
         view = try awaitPage(shared, null);
     }
     const row: u8 = for (browser.Source.all, 0..) |s, i| {
-        if (s.eql(source)) break @intCast(i);
+        if (std.meta.eql(s, source)) break @intCast(i);
     } else unreachable;
     return browse(shared, .{ .enter = .{ .generation = view.generation, .row = row } }, view.generation);
 }

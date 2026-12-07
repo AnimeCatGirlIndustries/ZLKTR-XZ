@@ -61,8 +61,12 @@ pub const name = "deck-mount";
 
 requests: rt.Ring(Request, .{ .capacity = waiting, .element_bytes = @sizeOf(Request) }) = .{},
 answers: rt.Ring(Answer, .{ .capacity = waiting, .element_bytes = @sizeOf(Answer) }) = .{},
-/// How many requests have been asked: the helper sleeps while it has seen them all.
+/// How many requests have been asked, and the stop counted as one: the helper sleeps while
+/// it has seen them all.
 asked: std.atomic.Value(u32) = .init(0),
+/// Requests asked and their answers not yet taken: the asker's alone. Never more than the
+/// answers' ring holds, so the helper always has room for an answer.
+outstanding: u32 = 0,
 /// The counter the asker's ring wakes on when an answer waits.
 answered: i32,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.disk.helper_stack_bytes }),
@@ -83,9 +87,10 @@ pub fn start(self: *Mounter) std.Thread.SpawnError!void {
     try self.thread.start(Mounter, self, null, body);
 }
 
-/// Ask. False, with nothing asked, when as many wait as may.
+/// Ask. False, with nothing asked, when as many wait as may, asked or answered and not taken.
 pub fn ask(self: *Mounter, request: Request) bool {
-    if (!self.requests.push(&request)) return false;
+    if (self.outstanding == waiting or !self.requests.push(&request)) return false;
+    self.outstanding += 1;
     _ = self.asked.fetchAdd(1, .release);
     os.futex.wake(&self.asked);
     return true;
@@ -95,12 +100,16 @@ pub fn ask(self: *Mounter, request: Request) bool {
 /// (`os.sys.taken`) when its ring wakes on it, then every answer there is.
 pub fn answer(self: *Mounter) ?Answer {
     var given: Answer = undefined;
-    return if (self.answers.pop(&given)) given else null;
+    if (!self.answers.pop(&given)) return null;
+    self.outstanding -= 1;
+    return given;
 }
 
 /// Stop the helper and wait for it: at most the call it is in. Then its counter is closed.
 pub fn stop(self: *Mounter) void {
     self.thread.askToStop();
+    // the word moves, so a helper about to sleep on it does not
+    _ = self.asked.fetchAdd(1, .release);
     os.futex.wake(&self.asked);
     self.thread.join();
     os.sys.close(self.answered);
@@ -112,8 +121,8 @@ fn body(self: *Mounter, thread: *Thread) Thread.Ended {
     while (!thread.stopAsked()) {
         var request: Request = undefined;
         if (!self.requests.pop(&request)) {
-            // nothing asked since it last looked: asleep until something is, or a while
-            os.futex.wait(&self.asked, seen, idle_ns);
+            // nothing asked since it last looked: asleep until something is, or the stop
+            os.futex.waitWoken(&self.asked, seen);
             seen = self.asked.load(.acquire);
             continue;
         }
@@ -126,19 +135,13 @@ fn body(self: *Mounter, thread: *Thread) Thread.Ended {
                 .failed => |e| -@as(i32, @backingInt(e)),
             } } },
         };
-        // an answer for every request asked, and no more requests than answers have room
-        // for: there is room unless the asker has not taken what was given
-        while (!self.answers.push(&given)) {
-            if (thread.stopAsked()) return .requested;
-            os.sys.sleepNs(std.time.ns_per_ms);
-        }
+        // an answer for every request asked, and never more asked than answers have room
+        // for (`ask`): there is room
+        std.debug.assert(self.answers.push(&given));
         os.sys.signal(self.answered);
     }
     return .requested;
 }
-
-/// How long the helper sleeps with nothing asked before it looks whether it is to stop.
-const idle_ns = 200 * std.time.ns_per_ms;
 
 /// Where a socket's drive is mounted.
 pub fn dirOf(socket: Socket) [:0]const u8 {
@@ -172,10 +175,15 @@ fn mount(socket: Socket, device_name: *const volume.Name) ?i32 {
 /// True when nothing is mounted there at the end.
 fn unmount(dir: [*:0]const u8) bool {
     const until = os.sys.monotonicNs() + config.disk.unmount_within_ms * std.time.ns_per_ms;
-    while (true) {
+    var tries: u32 = 1;
+    while (true) : (tries += 1) {
         switch (os.mount.unmount(dir)) {
-            // unmounted; or nothing was mounted there, which is the same end
-            .SUCCESS, .INVAL => return true,
+            // unmounted; or nothing was mounted there, which is the same end. How often the
+            // kernel said busy first is said: whether the retry is needed at all
+            .SUCCESS, .INVAL => {
+                if (tries > 1) log.info("{s} unmounted at its try {d}", .{ dir, tries });
+                return true;
+            },
             .BUSY => if (os.sys.monotonicNs() >= until) {
                 log.warn("{s} is still busy after {d} ms: not unmounted", .{ dir, config.disk.unmount_within_ms });
                 return false;

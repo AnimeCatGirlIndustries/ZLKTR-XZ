@@ -410,7 +410,8 @@ test "a playing deck's report: its load, its length, where its next block starts
     var a: Small = undefined;
     a.init(&memory);
     // a track of 3,000 frames, its first page of silence resident: enough for one block
-    const ticket = a.take(0, 0, .spare).fresh;
+    _ = a.reserve(0, 1);
+    const ticket = a.take(0, 0).fresh;
     sample.store(a.bytes(ticket).?, &@as([256][2]i32, @splat(.{ 0, 0 })));
     std.debug.assert(a.publish(ticket) == .done);
     var d = sent(.{}, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 3000 } } }).deck;

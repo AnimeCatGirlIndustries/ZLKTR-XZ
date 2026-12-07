@@ -27,7 +27,7 @@ pub const Loaded = arena.Loaded;
 pub const Deck = Arena(.{
     .pages = config.arena.bytes / (config.arena.page_frames * sample.frame_bytes),
     .page_bytes = config.arena.page_frames * sample.frame_bytes,
-    .lanes = board.decks * config.deck.stems,
+    .lanes = board.decks,
     .max_track_pages = std.math.divCeil(u32, config.arena.max_track_frames, config.arena.page_frames) catch unreachable,
     .filling = config.arena.filling,
 });

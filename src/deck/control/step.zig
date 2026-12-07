@@ -649,7 +649,7 @@ fn laneSaid(deck: board.Deck, said: disk.lane.Said) Input {
 /// A track a lane holds, answering the request numbered `request`: the load numbered
 /// `load` of the deck's lane, `frames` long.
 fn trackOf(deck: board.Deck, request: u32, load: u24, frames: u32) disk.lane.Track {
-    return .{ .request = request, .loaded = .{ .lane = disk.lane.of(deck, 0), .load = load }, .frames = frames, .name = .of("a track.wav") };
+    return .{ .request = request, .loaded = .{ .lane = disk.lane.of(deck), .load = load }, .frames = frames, .name = .of("a track.wav") };
 }
 
 fn expectDisk(request: disk.Request, effects: Effects) !void {

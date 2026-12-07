@@ -48,9 +48,8 @@ const page_frames = arena_module.read.pageFrames(Arena);
 const Overview = waveform.Builder(Arena.max_track_pages, page_frames);
 const Rows = detail.Builder(config.waveform.detail_rows, detail.row_frames, page_frames);
 
-/// The most of a file's frames one page needs: a page at the highest rate taken, with the
-/// conversion's reach either side (a test below holds it to that).
-const source_most = 9 * 1024;
+/// The most of a file's frames one page needs (`config.load.source_frames`).
+const source_most = config.load.source_frames;
 
 /// A compressed file's decoded frames held at once: what a page needs and one frame more,
 /// so the frames a page needs are there with what the last frame decoded held past them.
@@ -89,8 +88,6 @@ const Lane = struct {
     frames: u32 = 0,
     pages: u32 = 0,
     loaded: arena_module.Loaded = undefined,
-    /// The page the deck's playhead is in.
-    playhead: u32 = 0,
     /// When the load was asked: what the log says of how fast a drive fills a lane.
     asked_ns: u64 = 0,
     overview: Overview = .{},
@@ -240,7 +237,7 @@ pub fn holding(self: *const Loader) bool {
 /// Whether a load is reading a socket's drive now: a write to it waits.
 pub fn reading(self: *const Loader, socket: Socket) bool {
     const load = self.active orelse return false;
-    return self.lane[load.lane].source.eql(.{ .drive = socket }) and (!load.read_end or load.flying);
+    return std.meta.eql(self.lane[load.lane].source, Source{ .drive = socket }) and (!load.read_end or load.flying);
 }
 
 /// Whether there is work to do now: a moved window's rows, a page being made, or one that
@@ -253,21 +250,12 @@ pub fn busy(self: *const Loader) bool {
     return !load.stalled and load.next_page < self.lane[load.lane].pages;
 }
 
-/// The deck's lane lets its track go, and any load asked of it.
-pub fn unloadDeck(self: *Loader, deck: board.Deck) void {
-    const l = lane_module.of(deck, 0);
-    self.dropAsked(l);
-    self.lane[l].refused = null;
-    self.release(l);
-    self.tell(l);
-}
-
 /// A file chosen in the browser, for this deck: copied before the browser can change. The
 /// file is loaded, or refused with why; no other file is tried. The track the lane holds
 /// stays until the file is known to load. One still being made stops being made: kept,
 /// `gone`, if it was ready, else let go.
 pub fn loadFile(self: *Loader, deck: board.Deck, request_id: u32, chosen: *const browser.Chosen) void {
-    const l = lane_module.of(deck, 0);
+    const l = lane_module.of(deck);
     self.dropAsked(l);
     self.stopMaking(l);
     const lane = &self.lane[l];
@@ -284,7 +272,7 @@ pub fn loadFile(self: *Loader, deck: board.Deck, request_id: u32, chosen: *const
 /// A load asked of this deck refused before it is begun: a choice of a page the browser no
 /// longer shows. The track held stays; a load asked before it is let go.
 pub fn refuseAsked(self: *Loader, deck: board.Deck, request_id: u32, why: core.Refusal) void {
-    const l = lane_module.of(deck, 0);
+    const l = lane_module.of(deck);
     self.dropAsked(l);
     self.lane[l].request = request_id;
     self.refuse(l, why);
@@ -381,7 +369,7 @@ fn readEnded(self: *Loader, load: *Load) void {
 /// A drive is leaving: what was loaded from it is gone, and a load from it is refused or
 /// goes on with the bytes that arrived.
 pub fn left(self: *Loader, source: Source) void {
-    if (self.active) |*load| if (!load.over and self.lane[load.lane].source.eql(source)) {
+    if (self.active) |*load| if (!load.over and std.meta.eql(self.lane[load.lane].source, source)) {
         // a load not committed is refused, the track held staying; a committed one gets
         // nothing more: what has arrived is made into pages, and the lane is gone at the
         // first page it does not hold. A read in flight still comes back, given up by
@@ -389,7 +377,7 @@ pub fn left(self: *Loader, source: Source) void {
         if (load.info == null) self.refuse(load.lane, .no_stick) else self.readEnded(load);
     };
     for (&self.lane, 0..) |*lane, i| {
-        if (!lane.held_source.eql(source)) continue;
+        if (!std.meta.eql(lane.held_source, source)) continue;
         const holds_region = if (self.active) |load| load.lane == i and !load.over and load.info != null else false;
         if (holds_region) continue;
         if (lane.holds == .ready) {
@@ -582,8 +570,6 @@ fn parse(self: *Loader, l: u8) void {
     lane.frames = frames;
     lane.pages = pages;
     lane.loaded = self.arena.loaded(l);
-    lane.playhead = 0;
-    self.arena.setPlayhead(l, 0);
     lane.overview.begin(lane.loaded, frames);
     self.overviews[l].publish(&lane.overview.view);
     lane.rows.begin(lane.loaded, frames);
@@ -688,7 +674,7 @@ const One = enum { more, wait, lost, end };
 fn decodeOne(self: *Loader, load: *Load, header: core.audio.Header) One {
     // the audio's start not arrived yet: the bytes before it are read through, and kept
     // while the picture is looked for in them
-    if (load.cursor > load.arrived) return self.short(load);
+    if (load.cursor > load.arrived) return short(load);
     std.debug.assert(load.base <= load.cursor);
     const at: usize = @intCast(load.cursor - load.base);
     const bytes = self.region[at..@intCast(load.arrived - load.base)];
@@ -696,7 +682,7 @@ fn decodeOne(self: *Loader, load: *Load, header: core.audio.Header) One {
         .pcm => unreachable,
         .flac => |info| {
             const frame = codec.flac.decode(&info, bytes, &self.block) catch |e| switch (e) {
-                error.Truncated => return self.short(load),
+                error.Truncated => return short(load),
                 error.BadFrame, error.BadChecksum, error.Mismatch => {
                     log.warn("lane {d}: the frame at byte {d} does not decode ({t}): nothing more of the file is read", .{ load.lane, load.cursor, e });
                     return .lost;
@@ -718,7 +704,7 @@ fn decodeOne(self: *Loader, load: *Load, header: core.audio.Header) One {
             return .more;
         },
         .mp3 => |info| {
-            const frame = self.mp3.frame(bytes, load.read_end) orelse return self.short(load);
+            const frame = self.mp3.frame(bytes, load.read_end) orelse return short(load);
             load.cursor += frame.bytes;
             // bytes passed over that held no frame
             if (frame.samples == 0) return .more;
@@ -745,8 +731,7 @@ fn decodeOne(self: *Loader, load: *Load, header: core.audio.Header) One {
 
 /// The window ends inside a frame: more of the file is wanted, or there is no more of it,
 /// or the file ends there.
-fn short(self: *const Loader, load: *const Load) One {
-    _ = self;
+fn short(load: *const Load) One {
     if (!load.read_end) return .wait;
     if (load.arrived < load.file_bytes) return .lost;
     return .end;
@@ -788,10 +773,10 @@ fn makePages(self: *Loader, until: u64) void {
                 .later => return,
                 .lost => return self.lost(l),
             };
-            const ticket = switch (self.arena.take(l, p, .guaranteed)) {
+            const ticket = switch (self.arena.take(l, p)) {
                 .fresh => |ticket| ticket,
                 // being made already, or as many are being made as may be: asked again later
-                .held, .filling, .later, .none, .over_reservation => return,
+                .held, .filling, .later, .over_reservation => return,
             };
             load.making = .{ .page = p, .named = named, .source = source, .ticket = ticket };
         }
@@ -859,15 +844,15 @@ fn lost(self: *Loader, l: u8) void {
 }
 
 /// Where each deck's playhead is, from what the decks publish: a lane's detail rows are
-/// those around it, and the arena keeps what is nearest it. A window that moves owes the
-/// rows it gained, made in the turns' budget (`remakeRows`).
+/// those around it. A window that moves owes the rows it gained, made in the turns' budget
+/// (`remakeRows`).
 pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engine.Report)) void {
     for (std.enums.values(board.Deck)) |deck| {
         const published = reports[@backingInt(deck)] orelse continue;
         var report: engine.Report = undefined;
         // a report that cannot be read whole is no report this tick
         if (published.read(&report) == null) continue;
-        const l = lane_module.of(deck, 0);
+        const l = lane_module.of(deck);
         const lane = &self.lane[l];
         if (lane.holds == .none) continue;
         // a playhead of another load is not this lane's
@@ -879,10 +864,6 @@ pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engi
             lane.remake_from = if (window_first < lane.frames) window_first / page_frames else null;
             lane.rows_changed = true;
         }
-        const page = @min(report.at.frame / page_frames, lane.pages - 1);
-        if (page == lane.playhead) continue;
-        lane.playhead = page;
-        self.arena.setPlayhead(l, page);
     }
 }
 

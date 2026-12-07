@@ -248,7 +248,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         if (deck.report.read(&read_report) != null) {
             report.* = read_report;
         } else if (deck.report.generation() != 0) self.missed +%= 1;
-        const of_lane = &self.disk.lanes[loader.lane.of(which, 0)];
+        const of_lane = &self.disk.lanes[loader.lane.of(which)];
         var read_said: loader.lane.Said = undefined;
         if (of_lane.read(&read_said) != null) {
             said.* = read_said;
@@ -318,7 +318,7 @@ pub fn cause(self: *const Draw) []const u8 {
 /// generation has moved, and that copy taken when the read met no write.
 fn overviewOf(self: *Draw, which: board.Deck) *const waveform.Overview {
     const d = @backingInt(which);
-    const published = &self.disk.overviews[loader.lane.of(which, 0)];
+    const published = &self.disk.overviews[loader.lane.of(which)];
     const generation = published.generation();
     if (generation != self.overview_generation[d]) {
         const into = self.overview_now[d] +% 1;
@@ -333,7 +333,7 @@ fn overviewOf(self: *Draw, which: board.Deck) *const waveform.Overview {
 /// A deck's lane's rows about its playhead as last read whole, read as the overview is.
 fn detailOf(self: *Draw, which: board.Deck) *const detail.Detail {
     const d = @backingInt(which);
-    const published = &self.disk.details[loader.lane.of(which, 0)];
+    const published = &self.disk.details[loader.lane.of(which)];
     const generation = published.generation();
     if (generation != self.detail_generation[d]) {
         const into = self.detail_now[d] +% 1;

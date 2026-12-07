@@ -144,9 +144,10 @@ fn noise(seed: u64) [track_frames][2]i32 {
 
 /// What the loader does for pages `first` up to `end` of a lane's track.
 fn place(a: *Small, lane: u8, track: []const [2]i32, first: u32, end: u32) void {
+    _ = a.reserve(lane, a.held(lane).held + (end - first));
     var page = first;
     while (page < end) : (page += 1) {
-        const ticket = a.take(lane, page, .spare).fresh;
+        const ticket = a.take(lane, page).fresh;
         sample.store(a.bytes(ticket).?, track[page * page_frames ..][0..page_frames]);
         std.debug.assert(a.publish(ticket) == .done);
     }

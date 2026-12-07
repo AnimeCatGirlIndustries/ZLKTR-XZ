@@ -89,9 +89,15 @@ fn stamp(l: u8, frame: u32) i32 {
     return @as(i32, l + 1) * 100_000 + @as(i32, @intCast(frame));
 }
 
+/// A page of a lane's track taken to be filled, the lane's reservation grown by one for it.
+fn takeOne(a: *Small, l: u8, track_page: u32) @import("arena.zig").Ticket {
+    _ = a.reserve(l, a.held(l).held + 1);
+    return a.take(l, track_page).fresh;
+}
+
 /// What the loader does for one page of a lane's track: take it, store its frames, publish it.
 fn load(a: *Small, l: u8, track_page: u32) void {
-    const ticket = a.take(l, track_page, .spare).fresh;
+    const ticket = takeOne(a, l, track_page);
     var frames: [8][2]i32 = undefined;
     for (&frames, 0..) |*f, i| {
         const value = stamp(l, track_page * 8 + @as(u32, @intCast(i)));
@@ -163,7 +169,7 @@ test "a page that is not resident is silence for its part of the run and counted
 test "a page being filled is not read, and is read once it is published" {
     var a: Small = undefined;
     a.init(&small_memory);
-    const ticket = a.take(0, 0, .spare).fresh;
+    const ticket = takeOne(&a, 0, 0);
     const frames: [8][2]i32 = @splat(.{ 7, -7 });
     sample.store(a.bytes(ticket).?, &frames);
     var out: [4][2]f32 = undefined;
@@ -197,7 +203,7 @@ test "a track unloaded is silence to its deck from then, and the pages another t
     try testing.expectEqual(@as(u32, 8), run(Small, &a, unloaded, 20, &out));
     try expectSilence(&out);
     // every page of the arena is free again; lane 1's track takes them all
-    try testing.expectEqual(@as(u32, 8), a.freePages());
+    try testing.expectEqual(@as(u32, 8), a.free_len);
     for (0..8) |t| load(&a, 1, @intCast(t));
     try testing.expectEqual(@as(u32, 0), run(Small, &a, a.loaded(1), 20, &out));
     try expectFrames(1, 20, &out);
@@ -218,7 +224,7 @@ test "a deck reads by the load it was given: once its lane is unloaded it is giv
     const second = a.loaded(0);
     try testing.expect(first != second);
     for (0..4) |t| {
-        const ticket = a.take(0, @intCast(t), .spare).fresh;
+        const ticket = takeOne(&a, 0, @intCast(t));
         const frames: [8][2]i32 = @splat(.{ 5, -5 });
         sample.store(a.bytes(ticket).?, &frames);
         _ = a.publish(ticket);

@@ -127,12 +127,8 @@ pub fn Builder(comptime rows: u32, comptime row_span: u32, comptime page_frames:
                 const row_end = @min(row_first + row_span, self.frames);
                 const from = @max(row_first, page_first);
                 const to = @min(row_end, page_end);
-                var peak: f32 = 0;
-                if (to > from) for (frames[from - page_first .. to - page_first]) |frame| {
-                    peak = @max(peak, @max(@abs(frame[0]), @abs(frame[1])));
-                };
-                const level: u8 = @intFromFloat(@min(255.0, peak * 256.0));
-                self.view.columns[i].peak = @max(self.view.columns[i].peak, level);
+                const peak = if (to > from) overview.level(frames[from - page_first .. to - page_first]) else 0;
+                self.view.columns[i].peak = @max(self.view.columns[i].peak, peak);
                 // made when every page the row lies in has been taken in
                 const pages = self.pagesOf(i);
                 if (pages.first == pages.last) {

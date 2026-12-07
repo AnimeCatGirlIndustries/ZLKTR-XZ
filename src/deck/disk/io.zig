@@ -38,13 +38,6 @@ pub const Source = union(enum) {
         };
     }
 
-    pub fn eql(a: Source, b: Source) bool {
-        return switch (a) {
-            .drive => |s| b == .drive and b.drive == s,
-            .peer => b == .peer,
-        };
-    }
-
     /// Every source, in the order the browser's first page lists them: each socket's drive,
     /// then the peer.
     pub const all = all: {

@@ -237,7 +237,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     defer if (deck_going) left.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, left.thread.awaitInPlace(5 * std.time.ns_per_s));
     const shared = &running.shared;
-    const l = lane.of(.left, 0);
+    const l = lane.of(.left);
 
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
@@ -295,14 +295,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     try testing.expectEqual(@as(u32, 0), d.counts.starved);
     try testing.expectEqual(@as(u32, 0), d.counts.clipped);
 
-    try testing.expect(shared.requests.push(&.{ .unload = .{ .deck = .left } }));
-    os.sys.signal(shared.wake);
     far.stickSlow(.usb_1, 0, 0);
-    const limit = os.sys.monotonicNs() + patience_ns;
-    while (os.sys.monotonicNs() < limit) : (far.sleepMs(5)) {
-        var said: lane.Said = undefined;
-        if (shared.lane[l].read(&said) != null and said.held == .none and said.asked == .none) break;
-    }
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.unlink("/run/stick/1/a tone to play.wav")));
     linux.sync();
     far.stickPull(.usb_1);

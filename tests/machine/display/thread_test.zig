@@ -69,7 +69,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     defer step.close();
     try os.sched.lockAllMemory();
 
-    const left = lane.of(.left, 0);
+    const left = lane.of(.left);
     const first: Loaded = .{ .lane = left, .load = 1 };
     // the left deck holds a track and does not play; its lane says the same load
     reports[0].publish(&reported(first, .stopped, 0));

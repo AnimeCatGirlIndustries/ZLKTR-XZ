@@ -13,8 +13,8 @@ var memory: [Small.memory_bytes]u8 = undefined;
 
 test "while pages change hands on one thread, every read another thread is given is one page's one contents" {
     // A page of lane l's page t of its track is filled, every byte, with a value made from
-    // l and t. One thread keeps loading pages into an arena too small for them, so pages
-    // are given up and refilled all the time; the other reads and checks that whatever it
+    // l and t. One thread keeps loading pages into an arena too small for them, so lanes
+    // are unloaded and their pages refilled all the time; the other reads and checks that whatever it
     // is given whole is what it asked for. What this cannot show is that the fences are
     // needed: neither a host nor the emulator's machine reorders as the deck's processor
     // does.
@@ -49,19 +49,22 @@ test "while pages change hands on one thread, every read another thread is given
     Sides.good.store(0, .release);
     Sides.wrong.store(0, .release);
     const thread = try std.Thread.spawn(.{}, Sides.deck, .{});
-    // two lanes over twenty pages of a track each, in sixteen pages: constant turnover,
+    // two lanes reserving eight pages each, over twenty pages of a track each: constant
+    // turnover,
     // for at least 20,000 loads and until the other thread has had a read succeed (on a
     // loaded host it may not have run at all in that many)
+    for (0..2) |l| _ = a.reserve(@intCast(l), 8);
     var round: u32 = 0;
     while (round < 20_000 or (Sides.good.load(.acquire) == 0 and round < 20_000_000)) : (round += 1) {
         const l: u8 = @intCast(round % 2);
         const t = (round / 2) % 20;
-        a.setPlayhead(l, t);
-        const taken = switch (a.take(l, t, .spare)) {
-            // even shares reached: the other lane is unloaded, and its pages are free
-            .none => blk: {
-                a.release(1 - l);
-                break :blk a.take(l, t, .spare);
+        const taken = switch (a.take(l, t)) {
+            // the lane holds all it reserved: its track is unloaded, its pages free, and
+            // the next track reserves its eight
+            .over_reservation => blk: {
+                a.release(l);
+                _ = a.reserve(l, 8);
+                break :blk a.take(l, t);
             },
             else => |got| got,
         };
@@ -71,7 +74,7 @@ test "while pages change hands on one thread, every read another thread is given
                 _ = a.publish(ticket);
             },
             .held => {},
-            .filling, .none, .later, .over_reservation => unreachable,
+            .filling, .later, .over_reservation => unreachable,
         }
     }
     Sides.stop.store(true, .release);

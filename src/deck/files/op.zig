@@ -90,16 +90,6 @@ pub const Op = union(enum) {
     /// `from` takes the name `to`, over whatever has it.
     rename: struct { volume: Volume, from: Path, to: Path },
     remove: struct { volume: Volume, path: Path },
-
-    /// The volume an op is asked of, when it names one; an op on a file is its file's.
-    pub fn volume(op: Op) ?Volume {
-        return switch (op) {
-            .open => |o| o.volume,
-            .rename => |r| r.volume,
-            .remove => |r| r.volume,
-            .read, .list, .write, .sync, .close => null,
-        };
-    }
 };
 
 /// The least a list's buffer holds: one entry of the longest name.
@@ -171,11 +161,6 @@ test "a name is at most what exFAT holds" {
     try testing.expect(wellFormed("d/" ++ longest));
 }
 
-test "an op that names a volume says which; an op on a file does not" {
-    const v = Volume.of(2);
-    try testing.expectEqual(@as(usize, 2), v.index());
-    const open: Op = .{ .open = .{ .volume = v, .path = "a", .access = .read } };
-    try testing.expectEqual(@as(?Volume, v), open.volume());
-    const close: Op = .{ .close = .{ .slot = 0, .generation = 0 } };
-    try testing.expectEqual(@as(?Volume, null), close.volume());
+test "a volume is named by its index" {
+    try testing.expectEqual(@as(usize, 2), Volume.of(2).index());
 }

@@ -529,7 +529,7 @@ pub fn look(self: *Controls) void {
     for (std.enums.values(board.Deck)) |deck| {
         var said: loader.lane.Said = undefined;
         // a state that cannot be read whole this time is no news until the next
-        if (self.disk.lanes[loader.lane.of(deck, 0)].read(&said) != null) self.feed(.{ .lane = .{ .deck = deck, .said = said } });
+        if (self.disk.lanes[loader.lane.of(deck)].read(&said) != null) self.feed(.{ .lane = .{ .deck = deck, .said = said } });
     }
     // the settings a drive held, once each time the disk thread reads a drive's
     var kept: loader.preferences.Preferences = undefined;
@@ -568,7 +568,7 @@ fn viewJogs(self: *Controls) void {
         if (deck.report.read(&report) != null) jog_of.view = jog_view.of(report);
         jog_of.budget = config.control.jog_frames_a_tick;
         // the strip, made again only when the overview has moved and is whole
-        const published = &self.disk.overviews[loader.lane.of(which, 0)];
+        const published = &self.disk.overviews[loader.lane.of(which)];
         const generation = published.generation();
         if (generation == jog_of.overview_seen) continue;
         if (published.read(&self.overview_read)) |read_at| {
@@ -583,7 +583,7 @@ fn viewJogs(self: *Controls) void {
 /// The deck's lane's picture, read when its slot has moved: taken when it is a JPEG of the
 /// form the jog shows, and nothing shown otherwise (Colin, JDQ3).
 fn takeArt(self: *Controls, jog_of: *JogDisplay, deck: board.Deck) void {
-    const published = &self.disk.artworks[loader.lane.of(deck, 0)];
+    const published = &self.disk.artworks[loader.lane.of(deck)];
     if (published.generation() == jog_of.art_seen) return;
     const read_at = published.read(&self.artwork_read) orelse return;
     jog_of.art_seen = read_at;

@@ -78,7 +78,7 @@ pub fn run() bool {
     log.info("load: made by the deck program's disk thread, on core {d} in the default class as the program starts it; memory not locked, as the program's arena is not; the page cache dropped; the drive in USB {d}", .{ board.cores.program, socket.label() });
 
     const choice = chosen(socket) orelse return false;
-    const l = lane.of(.left, 0);
+    const l = lane.of(.left);
     const asked = os.sys.monotonicNs();
     if (!shared.requests.push(&.{ .load = .{ .deck = .left, .request = 1, .choice = choice } })) {
         log.err("the load could not be asked", .{});
@@ -95,7 +95,6 @@ pub fn run() bool {
     log.info("the whole track resident {d} ms after it was asked: {d}.{d:0>2} s of audio loaded a second", .{ whole_ms, pace / 100, pace % 100 });
     log.info("memory: {d} kB available before, {d} kB with the track loaded; this process holds {d} kB", .{ before, memAvailable(), held() });
 
-    if (shared.requests.push(&.{ .unload = .{ .deck = .left } })) os.sys.signal(shared.wake);
     return true;
 }
 

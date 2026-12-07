@@ -415,7 +415,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try testing.expectEqual(@as(u16, port), held_peer.port);
     try testing.expectEqualStrings("Studio", held_peer.nameText());
     const choice: deck.disk.browser.Selection = .{ .generation = page.generation, .row = 2 };
-    const left = lane.of(.left, 0);
+    const left = lane.of(.left);
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 3, .choice = choice } }));
     os.sys.signal(shared.wake);
     const ready = (try awaitLane(shared, left, .ready)).held.ready;
@@ -433,7 +433,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     // Selecting an unsupported file fails that file; it does not pick a nearby track.
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 30, .choice = .{ .generation = page.generation, .row = 0 } } }));
     os.sys.signal(shared.wake);
-    try testing.expectEqual(@as(u32, 30), (try awaitLane(shared, lane.of(.right, 0), .refused)).asked.refused.request);
+    try testing.expectEqual(@as(u32, 30), (try awaitLane(shared, lane.of(.right), .refused)).asked.refused.request);
 
     // A refresh makes the old row stale. It cannot replace the existing left cache.
     page = try browse(shared, .refresh, page.generation);
@@ -450,7 +450,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     // the file chosen for it, and the first is never ready. (That the held read is given up
     // at once, its request flushed, is `tests/system/deck/peer_test.zig`'s case: this far end
     // answers one request at a time, so nothing else of it moves while it holds a read.)
-    const right = lane.of(.right, 0);
+    const right = lane.of(.right);
     far_end.far.hold.store(true, .release);
     // a case that fails lets the far end go on, so that it can be joined
     errdefer far_end.far.hold.store(false, .release);
@@ -459,7 +459,6 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     const held_by = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     while (!far_end.far.holding.load(.acquire) and os.sys.monotonicNs() < held_by) far.sleepMs(5);
     try testing.expect(far_end.far.holding.load(.acquire));
-    try testing.expect(shared.requests.push(&.{ .unload = .{ .deck = .right } }));
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 5, .choice = .{ .generation = page.generation, .row = 2 } } }));
     os.sys.signal(shared.wake);
     const asked_by = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
@@ -474,9 +473,6 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try testing.expectEqualStrings("b chosen.wav", second.name.slice());
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, second.loaded, 0, &heard));
     for (heard[0..4096], 0..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(2_000 + i)) * 256)) * deck.arena.sample.scale, frame[0]);
-    try testing.expect(shared.requests.push(&.{ .unload = .{ .deck = .right } }));
-    os.sys.signal(shared.wake);
-    _ = try awaitLane(shared, right, .empty);
 
     // the cable cut: the far end's connection ends; the peer goes, and its track is gone
     _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);

@@ -346,7 +346,7 @@ const fake_file: files.File = .{ .slot = 1, .generation = 2 };
 
 /// The first page's row of a source.
 fn rowOf(source: Source) u8 {
-    for (Source.all, 0..) |s, i| if (s.eql(source)) return @intCast(i);
+    for (Source.all, 0..) |s, i| if (std.meta.eql(s, source)) return @intCast(i);
     unreachable;
 }
 
@@ -415,7 +415,7 @@ test "the first page is the sources, each a folder when it is there; entering on
     try endPage(&b);
     // a file at the root is its name alone; a folder below it is entered
     const chosen = b.chosen(.{ .generation = b.view.generation, .row = 1 }).?;
-    try testing.expect(chosen.source.eql(.{ .drive = .usb_1 }));
+    try testing.expect(std.meta.eql(chosen.source, Source{ .drive = .usb_1 }));
     try testing.expectEqualStrings("tone.wav", chosen.path.slice());
     b.ask(.{ .enter = .{ .generation = b.view.generation, .row = 0 } });
     try testing.expectEqualStrings("USB 1/a folder", b.view.path.slice());
@@ -450,7 +450,7 @@ test "UP climbs to the source's root and then to the first page; the peer is ent
 test "a source that leaves while it is entered sends the browser back to the first page; another's leaving keeps it" {
     var b = enteredAt(.{ .drive = .usb_1 });
     b.sources(.{ .drives = .{ true, false }, .peer = true });
-    try testing.expect(b.view.place.?.eql(.{ .drive = .usb_1 }));
+    try testing.expect(std.meta.eql(b.view.place.?, Source{ .drive = .usb_1 }));
     b.sources(.{ .drives = .{ false, false }, .peer = true });
     try testing.expectEqual(@as(?Source, null), b.view.place);
     try testing.expect(!b.view.rows[rowOf(.{ .drive = .usb_1 })].directory);

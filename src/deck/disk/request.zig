@@ -4,6 +4,7 @@
 const std = @import("std");
 const board = @import("board");
 const rt = @import("zlktr_core").rt;
+const config = @import("../config.zig");
 const browser = @import("browser.zig");
 
 pub const Request = union(enum) {
@@ -13,8 +14,6 @@ pub const Request = union(enum) {
     load: struct { deck: board.Deck, request: u32, choice: browser.Selection },
     /// Move the browser: its sources, then a source's folders. A row names the page shown.
     browse: browser.Action,
-    /// The deck's lane lets its track go: its state is `empty`.
-    unload: struct { deck: board.Deck },
     /// The socket's drive let go and left in its socket, to be pulled: what is owed it
     /// written first, then its files closed and it unmounted.
     eject: struct { socket: board.usb.Socket },
@@ -25,9 +24,8 @@ comptime {
     std.debug.assert(@sizeOf(Request) <= 32);
 }
 
-/// A choice: requests that may wait for the thread. A deck asks one thing at a time, and
-/// the thread takes every one that waits at each turn.
-pub const waiting = 8;
+/// Requests that may wait for the thread (`config.disk.requests`).
+pub const waiting = config.disk.requests;
 
 /// The ring the requests are sent on: the controls thread pushes, the disk thread pops.
 pub const Ring = rt.Ring(Request, .{ .capacity = waiting, .element_bytes = @sizeOf(Request) });
@@ -40,7 +38,7 @@ test "requests are taken in the order they were asked; a full ring refuses and k
         const request: Request = .{ .load = .{ .deck = .left, .request = @intCast(i), .choice = .{ .generation = 1, .row = 0 } } };
         try testing.expect(ring.push(&request));
     }
-    const one_more: Request = .{ .unload = .{ .deck = .right } };
+    const one_more: Request = .{ .browse = .refresh };
     try testing.expect(!ring.push(&one_more));
     var taken: Request = undefined;
     for (0..waiting) |i| {

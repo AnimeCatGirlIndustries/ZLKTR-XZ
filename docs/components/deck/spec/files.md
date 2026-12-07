@@ -146,7 +146,7 @@ cannot start or ends by itself the program ends with status 7. It is the arena's
 | A drive says `check` | opens the device under `/dev` as a `device`, reads 512 bytes, closes, each op within 10 s (`check_within_ns`), and answers what the sector holds |
 | A drive says `mount`, `unmount` | asks the helper and feeds its answer back |
 | A drive says `attach`, `detach` | attaches its root to `Files`; or tells the loader the drive left, then detaches it |
-| It is woken | pops every request: `browse` to the navigator, `load` with its choice resolved by the navigator, `unload` to the loader, `eject` of a present drive marked owed, and the settings' keeper hurried (`Keeper.hurry`: what is owed written now, not after its wait) |
+| It is woken | pops every request: `browse` to the navigator, `load` with its choice resolved by the navigator, `eject` of a present drive marked owed, and the settings' keeper hurried (`Keeper.hurry`: what is owed written now, not after its wait) |
 | An eject is owed | once the keeper holds nothing of that drive (`Keeper.holds`: its read or write in hand, or a write owed going to it), the drive is told `eject`: let go as at a pull, its files closed, unmounted, and `ejected`. A load reading it is let go as at a pull: a track whole in the arena plays on, one still loading is gone |
 | It is asked to stop | writes owed settings, for at most `config.preferences.at_stop_within_ms` (3,000); then tells each drive `stop` and lets the peer go; ends when every drive is at rest or `config.disk.stop_within_ms` (4,000) has passed; stops the helper |
 
@@ -170,13 +170,16 @@ thread and read by any thread with one attempt.
 
 `disk/Mounter.zig`: `deck-mount`, default class, the program's core, stack
 `config.disk.helper_stack_bytes` (64 KiB). It makes the calls a ring has no request for.
-One asker, through a ring of 4 each way; `ask` returns false when there is no room.
+One asker, through a ring of 4 each way; `ask` returns false when four are asked and their
+answers not yet taken, so the helper always has room to answer. With nothing asked it sleeps
+on the count of requests until one is asked or the stop moves it (`os.futex.waitWoken`):
+nothing wakes it on a timer.
 
 | Asked | Does | Answers |
 |---|---|---|
 | `sweep` | unmounts whatever `/proc/mounts` lists under `board.usb.sticks_dir` (`/run/stick/`) | `swept { unmounted, refused }` |
 | `mount { socket, name }` | makes `/run/stick/1` (USB 1) or `/run/stick/2`, mounts `/dev/<name>` there as `exfat` with `nosuid`, `nodev`, `noexec`, `noatime`, opens its root | `mounted { socket, root }`: the root's descriptor, or none |
-| `unmount socket` | unmounts it, again every `config.disk.unmount_again_ms` (5) while the kernel says busy, for `config.disk.unmount_within_ms` (1,000) at most: the kernel lets go of a file closed through a ring a moment after the close completes. Nothing mounted there is the same end | `unmounted { socket, made }` |
+| `unmount socket` | unmounts it, again every `config.disk.unmount_again_ms` (5) while the kernel says busy, for `config.disk.unmount_within_ms` (1,000) at most: the kernel lets go of a file closed through a ring a moment after the close completes, and gives no event when it has. An unmount made after its first try is logged with its count of tries, to show whether the retry is needed at all. Nothing mounted there is the same end | `unmounted { socket, made }` |
 | `list { id, fd, into }` | the next entries of the directory `fd` into the op's own buffer (`files/dir.zig`) | `listed { id, result }`: the bytes of entries written, or the kernel's error |
 
 ## A drive's life in a socket
@@ -211,7 +214,6 @@ says effects (`check`, `mount`, `attach`, `detach`, `unmount`).
 |---|---|
 | `load { deck, request, choice }` | the file a row of the navigator's page names, into the deck's lane. `request` is the asker's number and comes back in the lane's state. `choice` is the navigator's `{ generation, row }` |
 | `browse action` | the navigator: `up`, `refresh`, `previous`, `next`, `enter { generation, row }` |
-| `unload { deck }` | the lane lets its track go |
 | `eject { socket }` | the socket's drive let go and left in its socket: what is owed it written first |
 
 `lane.Said` is all another thread hears of a load: two parts, `held` (the track the lane
@@ -262,8 +264,8 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 |---|---|---|
 | `none` | `held` `none` | a load is committed |
 | `filling` | `held` `none`, `asked` `loading` | its first `config.load.ready_pages` (22, two seconds) pages are made, or all there are |
-| `ready` | `ready` | an unload, another load committed, its drive leaving. The rest of its pages go on being made |
-| `gone` | `gone` | an unload or another load committed. Nothing more is read |
+| `ready` | `ready` | another load committed, its drive leaving. The rest of its pages go on being made |
+| `gone` | `gone` | another load committed. Nothing more is read |
 
 | Stage | Does |
 |---|---|
@@ -281,7 +283,6 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 | It leaves after commit, the lane holding the region | nothing more is read; as a read failed to the end |
 | It leaves once the track is whole | `gone` |
 | A FLAC frame does not decode, or is not where the last ended; the window is full of bytes that make no page | `gone` |
-| It is unloaded | its epoch moves, its load ends, it leaves the queue, its pages are freed (`arena.release`), its overview and rows are cleared; `held` and `asked` `none` |
 | Another load is asked | the load asked before is let go; the track held stays until the new one is committed. One still being made stops being made: kept as `gone` if it was ready, else let go |
 | A row of a page the browser no longer shows is chosen | `refused` `unknown_item`, the track held staying |
 | Its load ends with an op in flight | the op is abandoned at the loader's next turn (`Files.abandon`). The region and the path stay the op's until its result, which a peer gives at once and a drive when the kernel or the helper lets go; a file that result opened is closed; then the next load begins |
@@ -475,7 +476,6 @@ Unbuilt, or a stand-in:
 - Waveform bands are 0; one stem (`config.deck.stems`).
 - An MP3 with no Xing or Info tag, and a header with more than the window before its audio, are refused `incomplete`.
 - The rates taken (`config.arena.file_rates`) are recorded in `config.zig` as a proposal.
-- No sender in the deck program: `Request.unload` (the measuring program and the tests send it). No caller: `Op.volume()`.
 - `tests/encoded/` runs its own decode loop, not the loader's. Through the loader an MP3 is decoded only as silent frames and a FLAC only as the test's own verbatim frames.
 - Not run by a test: a pull at each step of the settings' write; a read in flight when a stick is pulled; a peer that takes the connection and says nothing, given up at `config.net.open_within_ms`; a list asked again after it found no room.
 - Not known: whether a cancel brings back a read a stick holds up before the stick answers.

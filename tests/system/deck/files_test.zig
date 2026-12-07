@@ -12,7 +12,7 @@ const Op = files.Op;
 const Done = files.Done;
 
 /// Who asked, in these tests: a number.
-const Files = files.Files(u8, .{ .flights = 8, .volumes = 2, .open = 4 });
+const Files = files.Files(u8, .{ .flights = 8, .volumes = 2, .open = 4, .peer = .{ .files = 1, .requests = 1, .msize = deck.config.net.msize, .flush_within_ns = std.time.ns_per_s } });
 const drive = files.Volume.of(0);
 const other = files.Volume.of(1);
 
