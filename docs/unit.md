@@ -107,8 +107,11 @@ A restart sometimes boots recovery from NAND B instead (`xzii.source=nand-b` in
 `/proc/cmdline`): the boot loader asks for this machine's address once and can miss.
 Restart again or `xs load` the image.
 
-At each boot read `realigned` in `/sys/kernel/debug/mculink/{power,panel}` and note it with
-how the unit got there; the kernel's session keeps the list.
+At each boot read `realigned` in each link's `/sys/class/misc/mcu-<label>/stats` (`power`,
+`mixer`, `jog-l`, `jog-r`; with `transfers`, `bad check`, `errors`, `dropped`, `stalled`) and
+note it with how the unit got there; the kernel's session keeps the list. The mixer's and the
+jogs' frame counter, as last sent, is `.../counter`. Every kernel variant has them; debugfs
+holds no link counters.
 
 ### The flash root
 

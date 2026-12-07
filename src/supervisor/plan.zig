@@ -206,7 +206,8 @@ const cache: Mount = .{ .source = "tmpfs", .target = "/mnt/cache", .fstype = "tm
 /// kernel mounts nothing for an initramfs, and without this a login that asks for a
 /// terminal is refused one.
 const terminals: Mount = .{ .source = "devpts", .target = "/dev/pts", .fstype = "devpts", .data = "mode=0600" };
-/// The release kernel has no debugfs; the utility kernel's holds the link counters.
+/// The kernel's own debugging files; the link driver's counters are in sysfs, not here
+/// (`/sys/class/misc/mcu-<label>/stats`).
 const debugfs: Mount = .{ .source = "debugfs", .target = "/sys/kernel/debug", .fstype = "debugfs" };
 
 const sysctls = [_]Write{

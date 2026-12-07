@@ -50,7 +50,7 @@ The steps, in this order (`plan.steps`). A step that fails is said and the start
 |---|---|---|---|
 | 1 | mounts | all | `sysfs` on `/sys`; `devtmpfs` on `/dev`; `tmpfs` on `/run` (`nosuid`, `nodev`, `mode=0755`); `tmpfs` on `/tmp` (`size=32m`); `cgroup2` on `/sys/fs/cgroup`; `pstore` on `/sys/fs/pstore`, the kernel's persistent store, where the previous boot's console and a panic's record are read after a restart. Nothing kept on the NAND is mounted here |
 | | | release, utility | `tmpfs` on `/mnt/cache` (`size=64m,mode=0755`); `tmpfs` on `/var/log` (`nosuid`, `nodev`, `size=8m,mode=0755`): logs are never written to the flash |
-| | | utility, recovery | `devpts` on `/dev/pts` (`mode=0600`); `debugfs` on `/sys/kernel/debug`, where the link driver's counters are; a kernel without debugfs refuses it, which is said |
+| | | utility, recovery | `devpts` on `/dev/pts` (`mode=0600`); `debugfs` on `/sys/kernel/debug` (the link driver's counters are in sysfs, `/sys/class/misc/mcu-<label>/stats`, not here); a kernel without debugfs refuses it, which is said |
 | 2 | watchdog | all | `/dev/watchdog` opened, which arms it, and kicked. It is never closed |
 | 3 | isolation check | release, utility | a warning for each of `isolcpus` (not listing core 3), `nohz_full`, `irqaffinity` the command line lacks |
 | 4 | sysctls | all | `vm.min_free_kbytes` 16384, `vm.dirty_background_bytes` 4194304, `vm.dirty_bytes` 16777216, `vm.dirty_writeback_centisecs` 100, `vm.swappiness` 0, `vm.vfs_cache_pressure` 50, `kernel.printk_devkmsg` on |
