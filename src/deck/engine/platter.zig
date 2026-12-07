@@ -297,12 +297,14 @@ pub fn loaded(state: State, jog_: *const Tracker) State {
     };
 }
 
-/// CUE took a playing deck back to its cue point (spec/deck.md, "Proposed: cues and loops"):
-/// a hold goes on, anchored at the cue point where the platter is, so the hand moves the
-/// record from the cue; a spin ends, Free; anything else goes on.
+/// CUE put the deck on `cue_frame`: back to its cue point, or a cue marked where it stands
+/// (spec/deck.md, "Cues and loops"). A hold goes on, anchored at that frame where the platter
+/// is, so the hand moves the record from the cue and a coast goes on from it; a spin ends,
+/// Free and coasting; anything else goes on.
 pub fn cued(state: State, jog_: *const Tracker, cue_frame: u32) State {
     return switch (state) {
-        .spin => .{ .free = .{} },
+        // the platter turns on from the spin: ignored until it has been still, as at a load
+        .spin => .{ .free = .{ .coasting = true } },
         .held => |held| blk: {
             var moved = held;
             const count = jog_.count * one;
@@ -487,9 +489,9 @@ test "a nudge bends by 250,000 parts a million for a turn a second, held to 4%" 
     try testing.expectEqual(-tenth, nudgePpm(-@divTrunc(unit, 10)));
 }
 
-test "CUE on a playing deck: a spin ends, Free; a hold goes on anchored at the cue point where the platter is" {
+test "CUE: a spin ends, Free and coasting; a hold goes on anchored at the cue point where the platter is" {
     const jog_: Tracker = .{ .count = 40 };
-    try testing.expectEqual(State{ .free = .{} }, cued(.{ .spin = undefined }, &jog_, 1_000));
+    try testing.expectEqual(State{ .free = .{ .coasting = true } }, cued(.{ .spin = undefined }, &jog_, 1_000));
     const held: Held = .{ .anchor_count = 5 * one, .anchor_frame = 7 << 32, .follow = 9 * one, .rest = 9 * one, .by = .touch };
     const moved = cued(.{ .held = held }, &jog_, 1_000).held;
     try testing.expectEqual(@as(i64, 1_000) << 32, moved.anchor_frame);

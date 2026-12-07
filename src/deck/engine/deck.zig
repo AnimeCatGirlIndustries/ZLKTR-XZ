@@ -397,6 +397,8 @@ fn pressCue(deck: *Deck, jog_: *const Tracker) ?Cut {
     const frame = here(playing.*);
     playing.cue = frame;
     playing.at = .{ .frame = frame };
+    // a hold keeps the record on the mark, so the next press finds the deck on its cue
+    deck.platter = platter.cued(deck.platter, jog_, frame);
     return null;
 }
 
@@ -2094,6 +2096,78 @@ test "PLAY pressed while the deck sounds from its cue point: it plays on when CU
     const empty: Deck = .{};
     try testing.expectEqual(@as(?Cut, null), cueDown(empty).cut);
     try testing.expectEqual(@as(?Cut, null), cueUp(empty).cut);
+}
+
+/// CUE pressed and let go through the hand's tracker, at `ns`.
+fn cueAt(h: *Hand, deck: *Deck, ns: u64, down: bool) ?Cut {
+    const edges: tracker.Edges = if (down) .{ .cue = true } else .{ .cue_up = true };
+    const n = next(deck.*, &h.jog, .{ .reply = .{ .edges = edges, .ns = ns } }, ns);
+    deck.* = n.deck;
+    return n.cut;
+}
+
+test "CUE during a spin on a playing deck: the deck stays on its cue point while the platter coasts on" {
+    var a: Small = undefined;
+    var deck: Deck = undefined;
+    var h: Hand = undefined;
+    var wake = spinning(&a, &deck, &h, 400);
+    try testing.expect(deck.platter == .spin);
+    const cue = deck.track.loaded.cue;
+    try testing.expectEqual(@as(?Cut, .cue), cueAt(&h, &deck, wake, true));
+    _ = cueAt(&h, &deck, wake, false);
+    // the platter turning on from the spin, a reply a millisecond, then slowing to rest
+    var t = wake;
+    for (0..30) |n| {
+        t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+        h.reply(&deck, t, if (n < 20) -8 else -2, 130);
+    }
+    for (0..4) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expect(deck.platter == .free);
+    try testing.expectEqual(Transport.stopped, deck.track.loaded.transport);
+    try testing.expectEqual(Position{ .frame = cue }, deck.track.loaded.at);
+}
+
+test "a cue marked under a resting hand: the record stays on the mark, so the next CUE sounds from it" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.at = .{ .frame = 5000 };
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    var t: u64 = 1 * ms;
+    var wake: u64 = 4 * ms;
+    // the hand finds the beat a few counts on, and rests there
+    for (0..5) |_| {
+        t += 3 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+        h.reply(&deck, t, 7, periodFor(400));
+    }
+    for (0..20) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expect(deck.platter == .held);
+    try testing.expectEqual(@as(?Cut, null), cueAt(&h, &deck, wake, true));
+    const cue = deck.track.loaded.cue;
+    try testing.expect(cue > 5000);
+    _ = cueAt(&h, &deck, wake, false);
+    for (0..20) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expectEqual(Position{ .frame = cue }, deck.track.loaded.at);
+    // the hand off the record, the platter still: CUE sounds from the mark
+    h.press(&deck, wake, false);
+    for (0..40) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expectEqual(Position{ .frame = cue }, deck.track.loaded.at);
+    try testing.expectEqual(@as(?Cut, .cue), cueAt(&h, &deck, wake, true));
+    try testing.expectEqual(Transport.playing, deck.track.loaded.transport);
 }
 
 test "a load sets the cue point to the track's first frame and lets go of any loop" {

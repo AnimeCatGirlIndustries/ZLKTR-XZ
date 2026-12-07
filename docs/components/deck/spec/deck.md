@@ -269,9 +269,9 @@ within the track (`here`).
 
 | Event | The deck | Does | A cut |
 |---|---|---|---|
-| CUE pressed | playing, any platter but a scrub | back to the cue point and stopped at once: no motor, no step, nothing slides; a hold goes on anchored at the cue where the platter is (`platter.cued`); a spin ends, Free | `cue` |
+| CUE pressed | playing, any platter but a scrub | back to the cue point and stopped at once: no motor, no step, nothing slides; a hold goes on anchored at the cue where the platter is (`platter.cued`); a spin ends, Free and coasting: the platter turning on is ignored until it has been still | `cue` |
 | CUE pressed | stopped on its cue point, the platter free (not coasting) or nudged | sounds from the cue point at the tempo's step at once, `preview` held | `cue` |
-| CUE pressed | stopped anywhere else, or held, or coasting | the cue point moves to where the deck is, and the deck to it | |
+| CUE pressed | stopped anywhere else, or held, or coasting | the cue point moves to where the deck is, and the deck to it; a hold is anchored at it where the platter is, so a resting hand keeps the record on the mark and a coast goes on from it | |
 | CUE pressed | a scrub, or empty | nothing | |
 | PLAY pressed | sounding from the cue, CUE held | `preview` is `play_on`: it plays on when CUE is let go | |
 | CUE let go | `preview` held | back to the cue point and stopped at once, as above | `cue` |
@@ -300,7 +300,7 @@ on a playing deck it returns to the cue point and stops, whatever the platter is
 | Held, touched | stopped | the cue point moves to where the deck stands: the hand finds the beat, CUE marks it | nothing |
 | Held, touched | playing | the deck goes to the cue point and stops; the hold goes on, anchored at the cue point where the platter is, so the hand moves the record from the cue | nothing |
 | Held, let go and coasting | stopped | the cue point moves to the frame heard at the press; the coast is followed on | nothing |
-| Spin | playing | the deck goes to the cue point and stops; the spin ends, Free | nothing |
+| Spin | playing | the deck goes to the cue point and stops; the spin ends, Free and coasting, so the platter turning on moves nothing | nothing |
 | Held, touched, while sounding from the cue | | the hand takes the record where it is | the deck goes back to the cue point and stops, as engine.md's table |
 | Scrub | | none: a scrub lasts only while SHIFT is held, so this is SHIFT and CUE, a control the controls line names | |
 
