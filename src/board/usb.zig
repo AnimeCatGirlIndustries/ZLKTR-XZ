@@ -31,14 +31,6 @@ pub const Socket = enum(u1) {
         };
     }
 
-    /// The hub's port it is on: 1 or 2.
-    pub fn hubPort(socket: Socket) u8 {
-        return switch (socket) {
-            .usb_1 => 2,
-            .usb_2 => 1,
-        };
-    }
-
     /// Its number on the panel: 1 or 2.
     pub fn label(socket: Socket) u8 {
         return @as(u8, @backingInt(socket)) + 1;
@@ -51,15 +43,6 @@ pub const sockets = std.enums.values(Socket).len;
 /// program mounts there, the supervisor unmounts whatever is there before a power-off, and
 /// the packaging project's tools take a mount there for a stick's (the inventory, section 7).
 pub const sticks_dir = "/run/stick/";
-
-/// The kernel's name for the hub both sockets are behind: a directory of
-/// /sys/bus/usb/devices, and the element before a socket's in a device's path.
-pub const hub = "1-1";
-
-/// What the kernel says of a device at high speed, in megabits a second: its `speed` file
-/// in /sys/bus/usb/devices. Both sockets are high speed (measured on the unit: the hub at
-/// 480, both ports high speed; xz-emu's docs/reference/usb-hub.md).
-pub const high_speed = "480";
 
 /// The socket a device is plugged into, from its place in the kernel's tree of devices (a
 /// device event's path, or a /sys/block link): the one whose name is an element of the
@@ -83,20 +66,9 @@ test "a device's socket is the one on the hub's port in its path: the hub's port
     try testing.expectEqual(@as(?Socket, .usb_1), socketOf("/devices/platform/soc/2100000.bus/2184200.usb/ci_hdrc.1/usb1/1-1/1-1.2/1-1.2:1.0/host1/target1:0:0/1:0:0:0/block/sdb"));
 }
 
-test "a socket's hub port and its panel number: USB 1 on port 2, USB 2 on port 1" {
-    try testing.expectEqual(@as(u8, 2), Socket.usb_1.hubPort());
-    try testing.expectEqual(@as(u8, 1), Socket.usb_2.hubPort());
+test "a socket's panel number: USB 1 is 1, USB 2 is 2" {
     try testing.expectEqual(@as(u8, 1), Socket.usb_1.label());
     try testing.expectEqual(@as(u8, 2), Socket.usb_2.label());
-    for (std.enums.values(Socket)) |socket| {
-        try testing.expectEqualStrings(socket.device()[hub.len + 1 ..], &[_]u8{'0' + socket.hubPort()});
-    }
-}
-
-test "a socket's name is the hub's with its port" {
-    for (std.enums.values(Socket)) |socket| {
-        try testing.expect(std.mem.startsWith(u8, socket.device(), hub ++ "."));
-    }
 }
 
 test "what is not behind the hub's two ports is in no socket" {

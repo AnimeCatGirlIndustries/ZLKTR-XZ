@@ -18,6 +18,15 @@ const drive = deck.disk.drive;
 const Socket = board.usb.Socket;
 const Done = files.Done;
 
+/// The kernel's name for the hub both sockets are behind: a directory of
+/// /sys/bus/usb/devices, and the element before a socket's in a device's path.
+const hub = "1-1";
+
+/// What the kernel says of a device at high speed, in megabits a second: its `speed` file
+/// in /sys/bus/usb/devices. Both sockets are high speed (measured on the unit: the hub at
+/// 480, both ports high speed; xz-emu's docs/reference/usb-hub.md).
+const high_speed = "480";
+
 const Files = files.Files(u8, .{ .flights = 4, .volumes = 1, .open = 4 });
 const volume = files.Volume.of(0);
 const never = std.math.maxInt(u64);
@@ -121,7 +130,7 @@ test "a stick in a socket: found at high speed, mounted, a file written whole; p
     // behind the hub, at the speed the windows are sized for
     var speed_buf: [16]u8 = undefined;
     const speed = os.sys.readFile("/sys/bus/usb/devices/" ++ comptime socket.device() ++ "/speed", &speed_buf).whole;
-    try testing.expectEqualStrings(board.usb.high_speed, std.mem.trimEnd(u8, speed, "\n"));
+    try testing.expectEqualStrings(high_speed, std.mem.trimEnd(u8, speed, "\n"));
 
     var stick: Mounted = undefined;
     try stick.begin(socket, &first);
@@ -199,6 +208,6 @@ test "the hub is not suspended while both sockets are empty: a stick plugged at 
     // which a hub that was going to be suspended has been: on the kernel before, 100 ms.
     far.sleepMs(300);
     var buf: [32]u8 = undefined;
-    const status = os.sys.readFile("/sys/bus/usb/devices/" ++ board.usb.hub ++ "/power/runtime_status", &buf).whole;
+    const status = os.sys.readFile("/sys/bus/usb/devices/" ++ hub ++ "/power/runtime_status", &buf).whole;
     try testing.expectEqualStrings("active", std.mem.trimEnd(u8, status, "\n"));
 }

@@ -263,8 +263,8 @@ Each is deleted with the tests that exist only for it, or given its caller.
 | `Said.outputs` and `Said.written` of the controls thread, read by the far tests alone | — |
 | `Request.unload`, `volume.Event.eject`, `browser.Action.root`, `Op.volume`, `Peer.forget`; the `Shape.peer = null` branch of `files/Files.zig` | — |
 | `List.line`, `Op.wave_down`, the unused `Limits` fields (`src/draw/`) | — |
-| The args file `/run/deck.args`; unreachable back-off branches; `Thread.start`'s `setup` parameter | — |
-| `os.sched.lockRange`; `board.usb.hubPort`, `hub`, `high_speed`; `board.links.Pacing` | — |
+| `Thread.start`'s `setup` parameter | — |
+| `board.links.Pacing` | — |
 | Source comments: about 200 lines carry a date, a name or a decision id, and about 60 point at documents that are gone | — |
 
 ## Process and build
