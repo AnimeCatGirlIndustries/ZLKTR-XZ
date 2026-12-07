@@ -29,7 +29,7 @@ var overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.Overview) = @sp
 var artworks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Artwork) = @splat(.{});
 var details: [deck.arena.Deck.lanes]rt.Published(deck.waveform.Detail) = @splat(.{});
 var browser: rt.Published(deck.disk.browser.View) = .{};
-var peer: rt.Published(deck.net.connection.Connection) = .{};
+var peer: rt.Published(deck.net.Outgoing) = .{};
 var controls_shared: Controls.Shared = undefined;
 var controls: Controls = undefined;
 var versions: deck.info.Versions = .{ .build = .of("0123456789ab"), .changed = false, .kernel = .of("test"), .loader = null };

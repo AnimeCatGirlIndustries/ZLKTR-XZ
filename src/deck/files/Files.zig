@@ -312,7 +312,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             // the next session, whose tokens begin again, and end it
             self.flushing = @splat(null);
             // what it has in flight on its socket ends at once
-            if (link.sending or link.receiving) _ = linux.shutdown(link.fd, linux.SHUT.RDWR);
+            if (link.sending or link.receiving) os.net.shutdown(link.fd);
             self.put(.{ .told = .{ .ended = .{ .volume = volume, .why = reason } } });
         }
 

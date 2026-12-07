@@ -111,7 +111,7 @@ What a frame is made from, each read once a frame with one attempt:
 | each lane's `waveform.Detail` | the disk thread | the same | the same |
 | `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `jog_display` | the controls thread | every frame | last stands; `missed` counted |
 | `info.Status` | the main thread, each beat (`config.heartbeat.period_ms` 1000) | every frame while the menu is open | last stands; `missed` counted |
-| the peer's `Connection` | the disk thread | every frame while the menu is open | last stands |
+| the peer's `Outgoing` | the disk thread | every frame while the menu is open | last stands |
 | the listing, `disk.browser.View` | the disk thread | while the browser is open and its generation has moved | last stands |
 | `net.pairing.Pairing` | the deck-net thread | every frame, when the deck serves | last stands; `missed` counted |
 | `info.Versions` | read once by the main thread before the draw thread starts | never again | |
@@ -407,7 +407,7 @@ A value that could not be had is dim.
 | 14 | `TEMPERATURE` | `48.3 C`, or `--` | `/sys/class/thermal/thermal_zone0/temp` |
 | 15 | `NETWORK` | heading | |
 | 16 | `ETHERNET` | the interface, then `UP N MB/S`, `UP`, `DOWN` or `NOT READY`; `NOT FOUND` | `/sys/class/net/<name>/operstate`, `speed` |
-| 17 | `ADDRESS` | the deck's IPv4 address as discovery announces it (the DHCP lease while there is one, else the link-local address), `NONE`, or `--` | `os.net.sourceTo` |
+| 17 | `ADDRESS` | the deck's IPv4 address as discovery announces it (the DHCP lease while there is one, else the link-local address), `NONE`, or `--` | `os.net.find`, the one way discovery finds the interface |
 | 18 | `PEER` | the last desktop paired, by its name; `UNNAMED`; `NONE`; `NOT SERVING` | `net.pairing.Pairing` |
 
 The status is made by the main thread at each beat (`lifecycle.gather`) on the last one: a

@@ -2,7 +2,7 @@
 //! endpoint; only an authenticated session is present. No key is published here.
 const core = @import("zlktr_core");
 
-pub const Connection = struct {
+pub const Outgoing = struct {
     state: State = .none,
     uid: core.ids.Uid = .from(0),
     name: [core.discovery.name_most]u8 = undefined,
@@ -12,7 +12,7 @@ pub const Connection = struct {
 
     pub const State = enum { none, reaching, present };
 
-    pub fn nameText(self: *const Connection) []const u8 {
+    pub fn nameText(self: *const Outgoing) []const u8 {
         return self.name[0..self.name_len];
     }
 };

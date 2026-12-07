@@ -125,8 +125,8 @@ no signal blocked, the supervisor's console as its output, and no session of its
 (`image/net/udhcpc.script`) and, always, a link-local one (`image/net/zcip.script`), so a
 deck cabled straight to a laptop or another deck still has an address. The scripts route
 IPv4 multicast from the leased address while there is a lease and from the link-local one
-when there is none. The deck program takes its address from that route
-(`os.net.sourceTo`): it is the address discovery announces and the screen shows. The root
+when there is none. The deck program takes its address from that route,
+on its Ethernet (`os.net.find`): it is the address discovery announces and the screen shows. The root
 image's start checks it in the unit's order, the lease coming after the link-local address
 (`zbuild/emulator.zig`).
 

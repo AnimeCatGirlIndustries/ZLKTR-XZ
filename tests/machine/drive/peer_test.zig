@@ -316,9 +316,9 @@ fn awaitLane(shared: *Disk.Shared, l: u8, want: Wanted) !lane.Said {
     return error.TestUnexpectedResult;
 }
 
-fn awaitPeer(shared: *Disk.Shared, want: Disk.Peer.State, within_ns: u64) !Disk.Peer {
+fn awaitPeer(shared: *Disk.Shared, want: deck.net.Outgoing.State, within_ns: u64) !deck.net.Outgoing {
     const until = os.sys.monotonicNs() + within_ns;
-    var is: Disk.Peer = undefined;
+    var is: deck.net.Outgoing = undefined;
     while (os.sys.monotonicNs() < until) {
         if (shared.peer.read(&is) != null and is.state == want) return is;
         far.sleepMs(5);
@@ -506,7 +506,7 @@ test "a peer that proves the saved key but names another server UID is closed be
     defer running.end();
     const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
     while (!far_end.finished.load(.acquire) and os.sys.monotonicNs() < until) {
-        var peer: Disk.Peer = undefined;
+        var peer: deck.net.Outgoing = undefined;
         if (running.shared.peer.read(&peer) != null) try testing.expect(peer.state != .present);
         try testing.expectEqual(@as(u32, 0), far_end.far.walks.load(.acquire));
         far.sleepMs(2);
@@ -568,7 +568,7 @@ test "idle peer discovery publication wakes the disk without a UI request or loa
     notifying_net.init(&notifying_shared, ours, "idle-peer-test");
     // Discovery input is supplied here; this case needs neither an interface
     // lookup nor multicast sends. Its publication path is the real Net path.
-    notifying_net.look_ns = std.math.maxInt(u64);
+    notifying_net.look_at_ns = null;
     var group: deck.net.multicast.Socket = .{ .fd = -1 };
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &notifying_shared.peers, .ours = ours });
@@ -822,7 +822,7 @@ test "the network thread and the disk thread together: a desktop announcing itse
     const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = @bitCast(mdns.group) };
     const shared = &running.shared;
     const until = os.sys.monotonicNs() + 20 * std.time.ns_per_s;
-    var is: Disk.Peer = undefined;
+    var is: deck.net.Outgoing = undefined;
     const reached = while (os.sys.monotonicNs() < until) {
         try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.sendto(desktop, announcement.ptr, announcement.len, 0, @ptrCast(&to), @sizeOf(linux.sockaddr.in))));
         far.sleepMs(500);

@@ -75,7 +75,7 @@ pub const Shared = struct {
     peers: ?*rt.PublishedList(Found, config.net.peers) = null,
     ours: ?@import("zlktr_core").ids.Uid = null,
     /// The peer the thread reads from, as it last knew it: read by any thread.
-    peer: rt.Published(Peer) = .{},
+    peer: rt.Published(Outgoing) = .{},
     /// The navigator's page, published only when it changes.
     browser: rt.Published(navigator.View) = .{},
     /// The counter the thread's ring wakes on: added to by whoever wants its attention.
@@ -91,7 +91,7 @@ pub const Shared = struct {
 };
 
 /// The peer read from, as other threads hear of it.
-pub const Peer = @import("../net/connection.zig").Connection;
+const Outgoing = @import("../net/outgoing.zig").Outgoing;
 
 const Who = disk_io.Who;
 const Files = disk_io.Files;
@@ -160,7 +160,7 @@ ejecting: [sockets]bool = @splat(false),
 /// tried.
 link: Files.Link = .{},
 peer_fd: ?i32 = null,
-peer_is: Peer = .{},
+peer_is: Outgoing = .{},
 peer_key: [64]u8 = undefined,
 peer_address: linux.sockaddr.in = undefined,
 peer_retry_ns: u64 = 0,
@@ -504,21 +504,21 @@ fn reach(self: *Disk, all: *Files) !void {
     } else return;
     const desktop = chosen.peer;
     const address = desktop.address4.?;
-    const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
-    if (linux.errno(rc) != .SUCCESS) {
-        self.peer_retry_ns = now + config.net.reconnect_ms * std.time.ns_per_ms;
-        return;
-    }
-    const fd: i32 = @intCast(rc);
-    const one: c_int = 1;
-    _ = linux.setsockopt(fd, linux.IPPROTO.TCP, linux.TCP.NODELAY, std.mem.asBytes(&one), @sizeOf(c_int));
+    const fd = switch (os.net.stream()) {
+        .fd => |fd| fd,
+        .failed => |f| {
+            log.warn("a socket to reach the desktop {s} cannot be made ({t}: {t})", .{ desktop.nameText(), f.at, f.err });
+            self.peer_retry_ns = now + config.net.reconnect_ms * std.time.ns_per_ms;
+            return;
+        },
+    };
     self.peer_key = chosen.key.?;
-    self.peer_address = .{ .port = std.mem.nativeToBig(u16, desktop.port), .addr = @bitCast(address) };
+    self.peer_address = os.net.endpoint(address, desktop.port);
     _ = try all.io.connect(@backingInt(Tag.connect), fd, @ptrCast(&self.peer_address), @sizeOf(linux.sockaddr.in));
     self.peer_fd = fd;
     self.peer_by_ns = now + config.net.open_within_ms * std.time.ns_per_ms;
     self.peer_given_up = false;
-    var is: Peer = .{ .state = .reaching, .uid = desktop.uid, .name_len = desktop.name_len, .address = address, .port = desktop.port };
+    var is: Outgoing = .{ .state = .reaching, .uid = desktop.uid, .name_len = desktop.name_len, .address = address, .port = desktop.port };
     @memcpy(is.name[0..desktop.name_len], desktop.nameText());
     self.setPeer(is);
     log.info("connecting to the desktop {s}", .{desktop.nameText()});
@@ -567,7 +567,7 @@ fn told(self: *Disk, all: *Files, news: Files.Told) !void {
     }
 }
 
-fn setPeer(self: *Disk, is: Peer) void {
+fn setPeer(self: *Disk, is: Outgoing) void {
     self.peer_is = is;
     self.shared.peer.publish(&is);
 }

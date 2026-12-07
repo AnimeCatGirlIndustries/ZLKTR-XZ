@@ -28,7 +28,7 @@ var lanes: [deck.arena.Deck.lanes]rt.Published(lane.Said) = @splat(.{});
 var overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.Overview) = @splat(.{});
 var details: [deck.arena.Deck.lanes]rt.Published(deck.waveform.Detail) = @splat(.{});
 var browser: rt.Published(deck.disk.browser.View) = .{};
-var peer: rt.Published(deck.net.connection.Connection) = .{};
+var peer: rt.Published(deck.net.Outgoing) = .{};
 var controls: rt.Published(Controls.Said) = .{};
 /// And what the main thread would say for INFO.
 var versions: deck.info.Versions = .{ .build = .of("0123456789AB"), .changed = false, .kernel = .of("6.6.0"), .loader = null };

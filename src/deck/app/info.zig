@@ -181,12 +181,14 @@ pub fn stateOf(bytes: []const u8) Network.State {
     return .other;
 }
 
-/// The network's interface as it stands: the first the board's Ethernet drivers run.
+/// The network's interface as it stands: the board's Ethernet, found as discovery finds it
+/// (`os.net.find`), with the address the mDNS group's route leaves it from.
 pub fn readNetwork() ?Network {
-    var name_buf: [16:0]u8 = undefined;
-    const name = for (board.ethernet_drivers) |driver| {
-        if (os.net.runBy(driver, &name_buf)) |n| break n;
-    } else return null;
+    const found = switch (os.net.find(.{ .drivers = &board.ethernet_drivers }, mdns.group, mdns.port)) {
+        .found => |found| found,
+        .none, .failed => return null,
+    };
+    const name = found.name();
     var path: [64]u8 = undefined;
     var buf: [16]u8 = undefined;
     const state_path = std.fmt.bufPrintSentinel(&path, "/sys/class/net/{s}/operstate", .{name}, 0) catch return null;
@@ -200,13 +202,7 @@ pub fn readNetwork() ?Network {
         .whole => |bytes| numberOf(u32, bytes),
         .too_long, .err => null,
     };
-    // the address discovery announces: the DHCP one while there is a lease, else the
-    // link-local one (os.net.sourceTo)
-    const address: ?[4]u8 = switch (os.net.sourceTo(mdns.group, mdns.port)) {
-        .from => |source| source,
-        .none, .failed => null,
-    };
-    return .{ .name = .of(name), .state = state, .speed_mbps = speed, .address = address };
+    return .{ .name = .of(name), .state = state, .speed_mbps = speed, .address = found.address };
 }
 
 const testing = std.testing;

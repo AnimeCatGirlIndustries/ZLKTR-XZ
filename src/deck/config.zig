@@ -738,13 +738,22 @@ pub const net = struct {
     /// A choice: how often the thread looks at a code shown, to say when its minute is out.
     pub const tick_ms = 100;
 
-    /// A choice: how often the thread looks at the address it sends to the mDNS group from:
-    /// a lease that arrives, or changes, is announced within it.
-    pub const address_every_ms = 2000;
+    /// A choice: how long after a look at the interface, a join of the mDNS group or an
+    /// mDNS send that failed it is tried again. The interface is otherwise looked at only
+    /// when the kernel says an interface, an address or a route changed.
+    pub const retry_ms = 2000;
 
-    /// A choice: the IPv4 interface-address rows inspected when finding the multicast
-    /// source. A full buffer is refused, since it may hide an ambiguous second match.
-    pub const interfaces_most = 16;
+    /// A choice, at least the thread's own requests (accept, wake, tick, mDNS's receive,
+    /// the watch's) and a receive and a send a connection: the network thread's ring.
+    pub const ring_entries = 16;
+
+    /// A choice: what the controls thread may have asked of the network thread before it
+    /// takes them (`net/request.zig`).
+    pub const requests_waiting = 4;
+
+    /// A choice: the bytes `device`'s record takes, the deck's name and its program's among
+    /// them (`net/tree.zig`, asserted there).
+    pub const device_bytes = 128;
 
     /// A choice: how often the deck asks the link for the service, after its first two
     /// questions, in seconds. RFC 6762 doubles the gap to an hour; a minute keeps a desktop
