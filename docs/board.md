@@ -143,7 +143,6 @@ the container's code, the deck's reader) until the owner has read them.
 | With a preset chosen, turning the brake knob updates that time | built otherwise: nothing moves until the knob reaches the preset's value (`control/settings.zig` `choose`). Waits on the owner | Prototype refactoring and architecture plan |
 | The lift is settable only in steps of about 45 ms (it shares the 0 to 5 s line) | open | Prototype refactoring and architecture plan |
 | Which stop of the knob reads 0, its real lowest and highest readings | unrecorded; a logging run on the unit | Prototype refactoring and architecture plan |
-| At a stop with the power controller's node closed, the outputs stay up | open | Prototype refactoring and architecture plan |
 | Touches are sent raw; a held finger spreads over tens of pixels and rows are 40 px | open | Prototype refactoring and architecture plan |
 | BEAT and the beat fractions | drawn, no effect: no beat grid | Prototype refactoring and architecture plan |
 | No machine test presses SHIFT, JOG MODE or TEMPO RESET, or follows a knob value to a deck | open | Prototype refactoring and architecture plan |
