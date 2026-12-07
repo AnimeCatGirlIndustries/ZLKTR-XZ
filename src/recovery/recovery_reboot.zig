@@ -21,9 +21,8 @@ const restart = @import("recovery").restart;
 /// The statuses it can end with.
 const Exit = enum(u8) { not_restarted = 1, not_told = 2 };
 
-/// The kernel's files it reads: its command line, the words its reboot-mode driver writes a
-/// value for, and what is mounted.
-const command_line_path = "/proc/cmdline";
+/// The kernel's files it reads beside its command line: the words its reboot-mode driver
+/// writes a value for, and what is mounted.
 const modes_path = "/sys/class/reboot-mode/syscon-reboot-mode/reboot_modes";
 const mounts_path = "/proc/mounts";
 
@@ -37,7 +36,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     var line: [text_limit - 1]u8 = undefined;
     var listed: [text_limit - 1]u8 = undefined;
     var mounted: [text_limit - 1]u8 = undefined;
-    const command_line = text(command_line_path, &line) orelse return @backingInt(Exit.not_restarted);
+    const command_line = os.cmdline.read(&line) orelse return @backingInt(Exit.not_restarted);
     const modes = if (mode == .secondary) text(modes_path, &listed) orelse return @backingInt(Exit.not_restarted) else null;
     const mounts = text(mounts_path, &mounted) orelse return @backingInt(Exit.not_restarted);
     if (!restart.allowed(mode, command_line, modes, mounts)) return @backingInt(Exit.not_restarted);

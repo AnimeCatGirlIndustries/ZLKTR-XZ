@@ -6,6 +6,7 @@
 //! only from the recovery image, which runs no deck program, and only while nothing but RAM
 //! is mounted, so that no file system on a device is cut off in the middle of a write.
 const std = @import("std");
+const os = @import("os");
 
 /// The restart asked for, by the word the kernel is given with it (`@tagName`).
 pub const Mode = enum {
@@ -25,24 +26,16 @@ pub fn asked(args: []const [*:0]const u8) ?Mode {
 }
 
 /// The word on the kernel's command line that says the machine runs the recovery image.
-pub const recovery_word = "recovery";
-
-/// Whether `text` holds `word` as a whole word of its own, between spaces, tabs or line
-/// ends.
-pub fn hasWord(text: []const u8, word: []const u8) bool {
-    var words = std.mem.tokenizeAny(u8, text, " \t\n");
-    while (words.next()) |found| if (std.mem.eql(u8, found, word)) return true;
-    return false;
-}
+const recovery_word = "recovery";
 
 /// The kinds of file system that hold nothing on a device: the root in RAM and the
 /// kernel's own (`pstore`'s records are in RAM the kernel reserves, ramoops).
-pub const ram_kinds = [_][]const u8{ "rootfs", "ramfs", "tmpfs", "devtmpfs", "proc", "sysfs", "devpts", "cgroup2", "pstore", "debugfs", "tracefs", "configfs" };
+const ram_kinds = [_][]const u8{ "rootfs", "ramfs", "tmpfs", "devtmpfs", "proc", "sysfs", "devpts", "cgroup2", "pstore", "debugfs", "tracefs", "configfs" };
 
 /// Whether everything in the kernel's list of mounts (the text of /proc/mounts, whose third
 /// field is the kind) is of a kind that holds nothing on a device. A line with fewer than
 /// three fields is not one the kernel writes, and is no.
-pub fn onlyRamMounted(mounts: []const u8) bool {
+fn onlyRamMounted(mounts: []const u8) bool {
     var lines = std.mem.tokenizeScalar(u8, mounts, '\n');
     while (lines.next()) |line| {
         var fields = std.mem.tokenizeScalar(u8, line, ' ');
@@ -59,11 +52,11 @@ pub fn onlyRamMounted(mounts: []const u8) bool {
 
 /// Whether the machine may be restarted as `mode` asks: its command line has the recovery
 /// image's word; for `secondary`, the kernel's reboot-mode driver lists that word among the
-/// ones it writes (`modes`: the text of its `reboot_modes` file, null when it is not asked
-/// for); and nothing but RAM is mounted.
+/// ones it writes, words between spaces as the command line's are (`modes`: the text of its
+/// `reboot_modes` file, null when it is not asked for); and nothing but RAM is mounted.
 pub fn allowed(mode: Mode, command_line: []const u8, modes: ?[]const u8, mounts: []const u8) bool {
-    if (!hasWord(command_line, recovery_word)) return false;
-    if (mode == .secondary and !hasWord(modes orelse "", @tagName(mode))) return false;
+    if (!os.cmdline.has(command_line, recovery_word)) return false;
+    if (mode == .secondary and !os.cmdline.has(modes orelse "", @tagName(mode))) return false;
     return onlyRamMounted(mounts);
 }
 
@@ -101,14 +94,6 @@ test "what is asked is one of the two words, alone" {
 test "the word the kernel is given is the mode's own name" {
     try testing.expectEqualStrings("normal", @tagName(Mode.normal));
     try testing.expectEqualStrings("secondary", @tagName(Mode.secondary));
-}
-
-test "a word counts only whole: not as a part of another, not as a key with a value" {
-    try testing.expect(hasWord("a recovery b", "recovery"));
-    try testing.expect(hasWord("recovery", "recovery"));
-    try testing.expect(hasWord("normal\tsecondary\n", "secondary"));
-    try testing.expect(!hasWord("norecovery recovery2 recovery=1", "recovery"));
-    try testing.expect(!hasWord("", "recovery"));
 }
 
 test "a machine with nothing but RAM mounted may be restarted; one with a volume of the flash, a stick or a line that is no mount may not" {

@@ -25,8 +25,9 @@ const version = "mtd-block-write v1\n";
 /// number (xzii recovery/mtd.zig), nearly twice the unit's raw block of 135,168 bytes.
 const file_limit = 256 * 1024;
 
-/// Where the file is read to. The program's one buffer, and not on its stack.
-var file_bytes: [file_limit]u8 = undefined;
+/// Where the file is read to, a byte short of the limit, so that a file that fills it is
+/// too large. The program's one buffer, and not on its stack.
+var file_bytes: [file_limit - 1]u8 = undefined;
 
 /// Why nothing, or not everything, was written: the word said on standard error.
 const Failed = error{
@@ -89,15 +90,9 @@ fn run(vector: []const [*:0]const u8) Failed!void {
 fn read(path: [*:0]const u8) Failed![]const u8 {
     const file = os.sys.open(path, .{ .ACCMODE = .RDONLY }, 0) orelse return error.InputOpen;
     defer os.sys.close(file);
-    var used: usize = 0;
-    while (used < file_bytes.len) {
-        switch (os.sys.read(file, file_bytes[used..])) {
-            .err => return error.InputRead,
-            .bytes => |bytes| {
-                if (bytes.len == 0) return file_bytes[0..used];
-                used += bytes.len;
-            },
-        }
-    }
-    return error.InputTooLarge;
+    return switch (os.sys.readWhole(file, &file_bytes)) {
+        .whole => |whole| whole,
+        .too_long => error.InputTooLarge,
+        .err => error.InputRead,
+    };
 }
