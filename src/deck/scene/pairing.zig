@@ -1,6 +1,6 @@
 //! The pairing code's box: centred across both decks under the bands while a code stands,
 //! the code large, the seconds it still stands and the tries left, and CANCEL; and for a few
-//! seconds after it ends, why (docs/components/deck/notes/ui-plan.md, "The pairing code").
+//! seconds after it ends, why (docs/components/deck/spec/screen.md, "The pairing box").
 //! What it shows is what the deck-net thread publishes (`net.pairing.Pairing`); where it is,
 //! and when it is up, are `targets`'.
 //!
@@ -12,6 +12,7 @@ const net_pairing = @import("../net/pairing.zig");
 const palette = @import("palette.zig");
 const face = @import("face.zig");
 const targets = @import("targets.zig");
+const cell = @import("cell.zig");
 const screen = @import("screen.zig");
 
 const Rect = draw.Rect;
@@ -44,7 +45,7 @@ pub fn build(list: *List, pairing: *const Pairing, lit_ns: u64) void {
     const standing = pairing.code != null;
     const ended_ns: ?u64 = if (pairing.ended != null) pairing.ended_ns else null;
     if (!targets.pairingUp(standing, ended_ns, lit_ns)) return;
-    const b = rect(targets.pairing);
+    const b = cell.rect(targets.pairing);
     list.fill(b, palette.panel, whole);
     const code = pairing.code orelse {
         // ended a moment ago: why, across the box's middle
@@ -59,12 +60,12 @@ pub fn build(list: *List, pairing: *const Pairing, lit_ns: u64) void {
         const name = pairing.pairedName();
         if (pairing.ended.? == .paired and name.len != 0) {
             var folded: [@sizeOf(@FieldType(Pairing, "paired_name"))]u8 = undefined;
-            centred(list, b, middle - face.line / 2 - 2, why, palette.label);
-            centred(list, b, middle + face.line / 2 + 2, face.fold(name, &folded), palette.label);
-        } else centred(list, b, middle, why, palette.label);
+            cell.centredAt(list, b, middle - face.line / 2 - 2, why, palette.label);
+            cell.centredAt(list, b, middle + face.line / 2 + 2, face.fold(name, &folded), palette.label);
+        } else cell.centredAt(list, b, middle, why, palette.label);
         return;
     };
-    centred(list, b, b.y + 12, prompt, palette.label);
+    cell.centredAt(list, b, b.y + 12, prompt, palette.label);
     const row_w = digits * figure_w + (digits - 1) * figure_gap;
     var x: i16 = b.x + @as(i16, @intCast((b.w - row_w) / 2));
     for (code) |d| {
@@ -76,10 +77,10 @@ pub fn build(list: *List, pairing: *const Pairing, lit_ns: u64) void {
     const seconds = @min((left_ns + std.time.ns_per_s - 1) / std.time.ns_per_s, 999);
     var buf: [left_chars]u8 = undefined;
     const line = std.fmt.bufPrint(&buf, "{d} S LEFT  {d} TRIES LEFT", .{ seconds, @min(pairing.tries, 9) }) catch unreachable;
-    centred(list, b, b.y + 40 + figure_h + 16, line, palette.label);
-    const c = rect(targets.pairingBox(.cancel));
+    cell.centredAt(list, b, b.y + 40 + figure_h + 16, line, palette.label);
+    const c = cell.rect(targets.pairingBox(.cancel));
     list.fill(c, palette.cell, whole);
-    centred(list, c, c.y + @as(i16, @intCast((c.h - face.line) / 2)), cancel, palette.label);
+    cell.centred(list, c, cancel, palette.label);
 }
 
 /// The segments of a figure, top, upper right, lower right, foot, lower left, upper left,
@@ -107,16 +108,6 @@ fn figure(list: *List, x: i16, y: i16, d: u8) void {
         if (on >> @intCast(i) & 1 == 0) continue;
         list.fill(.{ .x = x + s.x, .y = y + s.y, .w = s.w, .h = s.h }, palette.label, whole);
     }
-}
-
-/// A line of text across the middle of `r` at `y`.
-fn centred(list: *List, r: Rect, y: i16, bytes: []const u8, ink: draw.Ink) void {
-    const w = draw.text.measure(&face.face, bytes);
-    list.text(&face.face, r.x + @as(i16, @intCast((r.w -| w) / 2)), y, bytes, r.w, ink, whole);
-}
-
-fn rect(b: targets.Box) Rect {
-    return .{ .x = b.x, .y = b.y, .w = b.w, .h = b.h };
 }
 
 const testing = std.testing;

@@ -154,7 +154,7 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
                 writeQuad(vertices, quads, size, .{ x, y, x + c.rect.w, y + c.rect.h }, white);
                 quads += 1;
             },
-            .wave_whole, .wave_up, .wave_down => {
+            .wave_whole, .wave_up => {
                 // a source the frame has no waveform for, past the slots, or of the other
                 // kind: nothing
                 if (c.source >= wave_sources or c.source >= waves.len) continue;
@@ -173,23 +173,20 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
                         slots.written += h;
                         writeQuad(vertices, quads, size, .{ x, y, x + w, y + h }, .{ tex_x / atlas_w, 0, u1_, @as(f32, @floatFromInt(h)) / atlas_h });
                     },
-                    .wave_up, .wave_down => {
+                    .wave_up => {
                         const window = switch (waves[c.source]) {
                             .window => |window| window,
                             .whole => continue,
                         };
-                        const way: draw.wave.Way = if (c.op == .wave_up) .up else .down;
-                        writeScroll(atlas, slots, c.source, slot_x, w, h, window, c.place(), way);
+                        writeScroll(atlas, slots, c.source, slot_x, w, h, window, c.place());
                         // the strip's top row at its texel row, whole turns of the ring taken
-                        // off to keep the coordinate near 0; down the strip the rows fall
-                        // (time running up) or rise. A pixel's centre samples its texel's
-                        const row0 = draw.wave.rowAt(c.place(), way, 0);
+                        // off to keep the coordinate near 0; down the strip the rows fall, time
+                        // running up. A pixel's centre samples its texel's
+                        const row0 = draw.wave.rowAt(c.place(), 0);
                         const r0: f32 = @floatFromInt(@mod(row0, wave_h));
                         const hf: f32 = @floatFromInt(h);
-                        const v0: f32, const v1: f32 = switch (way) {
-                            .up => .{ (r0 + 1) / atlas_h, (r0 + 1 - hf) / atlas_h },
-                            .down => .{ r0 / atlas_h, (r0 + hf) / atlas_h },
-                        };
+                        const v0: f32 = (r0 + 1) / atlas_h;
+                        const v1: f32 = (r0 + 1 - hf) / atlas_h;
                         writeQuad(vertices, quads, size, .{ x, y, x + w, y + h }, .{ tex_x / atlas_w, v0, u1_, v1 });
                     },
                     .fill, .glyphs => unreachable,
@@ -234,11 +231,11 @@ fn writeWhole(atlas: []u16, slot_x: u32, w: u16, h: u16, whole: draw.wave.Whole)
 /// written only when that texel row holds another row, or the same row as something else
 /// (not yet made then, made now). The slot is forgotten first when the window's key or the
 /// strip's width is not what it was.
-fn writeScroll(atlas: []u16, slots: *Slots, source: u8, slot_x: u32, w: u16, h: u16, window: draw.wave.Window, place: i32, way: draw.wave.Way) void {
+fn writeScroll(atlas: []u16, slots: *Slots, source: u8, slot_x: u32, w: u16, h: u16, window: draw.wave.Window, place: i32) void {
     if (slots.key[source] != window.key or slots.width[source] != w) slots.forget(source, window.key, w);
     for (0..h) |k| {
-        const track_row = draw.wave.rowAt(place, way, @intCast(k));
-        const row = draw.wave.windowRow(place, way, @intCast(k), window);
+        const track_row = draw.wave.rowAt(place, @intCast(k));
+        const row = draw.wave.windowRow(place, @intCast(k), window);
         const as: Slots.As = switch (row) {
             .read => .read,
             .unread => .unread,
@@ -452,14 +449,14 @@ test "a scrolling slot is a ring of the track's rows: a frame writes only what c
     const Paint = struct {
         fn at(f: *Frame, ws: []const draw.wave.Source, place: i32) u32 {
             var list: List8 = .empty;
-            list.scroll(strip, 1, place, .up, 1, 255);
+            list.scroll(strip, 1, place, 1, 255);
             var stream = Stream.init(&f.words, &f.relocs);
             _ = paint(list.items(), list.placed(), &sample, &inks, ws, &f.atlas, &f.slots, &f.vertices, &stream, Frame.buffers);
             return f.slots.written;
         }
     };
     // the playhead on row 20 at the strip's foot: rows 27 down to 20 in sight, all written
-    const t = draw.wave.top(20 * draw.wave.one, 0, 7, .up);
+    const t = draw.wave.top(20 * draw.wave.one, 0, 7);
     try testing.expectEqual(@as(u32, 8), Paint.at(frame, &waves, t));
     // the same frame again: nothing
     try testing.expectEqual(@as(u32, 0), Paint.at(frame, &waves, t));

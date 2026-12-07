@@ -1,6 +1,6 @@
 //! The settings menu, while it is open: between the side columns under the decks' bands, its
 //! four tabs along its top, the one shown marked, and the tab's rows under them, scrolled
-//! (docs/components/deck/notes/ui-plan.md, "The settings menu"). Where each part is, and
+//! (docs/components/deck/spec/screen.md, "The settings menu"). Where each part is, and
 //! how far a tab scrolls, are `targets`'; what INFO says is `info`'s, gathered by the main
 //! thread. DECK has its JOG DISPLAY row, SYSTEM its PAIR row; MIXER holds nothing yet and
 //! says so.
@@ -19,6 +19,7 @@ const jog_display = @import("../links/jog_display.zig");
 const palette = @import("palette.zig");
 const face = @import("face.zig");
 const targets = @import("targets.zig");
+const cell = @import("cell.zig");
 const List = @import("screen.zig").List;
 
 const Rect = draw.Rect;
@@ -68,14 +69,12 @@ pub const worst = struct {
 
 /// The open menu, written into `list` over the decks' view.
 pub fn build(list: *List, shown: Shown) void {
-    list.fill(rect(targets.menu), palette.panel, whole);
+    list.fill(cell.rect(targets.menu), palette.panel, whole);
     for (std.enums.values(targets.Tab)) |t| {
-        const r = rect(targets.tabBox(t));
+        const r = cell.rect(targets.tabBox(t));
         list.fill(r, palette.cell, whole);
-        const name = tabName(t);
-        const x = r.x + @as(i16, @intCast((r.w - draw.text.measure(&face.face, name)) / 2));
-        list.text(&face.face, x, r.y + @as(i16, @intCast((r.h - face.line) / 2)), name, r.w, palette.label, whole);
-        if (t == shown.menu.tab) list.fill(.{ .x = r.x, .y = r.y + @as(i16, @intCast(r.h)) - 2, .w = r.w, .h = 2 }, palette.chosen, whole);
+        cell.centred(list, r, tabName(t), palette.label);
+        if (t == shown.menu.tab) cell.mark(list, r);
     }
     const rows = targets.rows(shown.menu.tab);
     if (rows == 0) {
@@ -84,7 +83,7 @@ pub fn build(list: *List, shown: Shown) void {
     }
     if (shown.menu.tab == .deck) {
         // JOG DISPLAY, a row to touch: the jogs' display's mode as the controller holds it
-        list.fill(rect(targets.rowBox(@backingInt(targets.DeckRow.jog_display))), palette.cell, whole);
+        list.fill(cell.rect(targets.rowBox(@backingInt(targets.DeckRow.jog_display))), palette.cell, whole);
         line(list, 0, "JOG DISPLAY", switch (shown.jog_display) {
             .info => "INFO",
             .simple => "SIMPLE",
@@ -94,14 +93,14 @@ pub fn build(list: *List, shown: Shown) void {
     }
     if (shown.menu.tab == .system) {
         // PAIR, a row to touch: what it does, or that the deck does not serve
-        list.fill(rect(targets.rowBox(@backingInt(targets.SystemRow.pair))), palette.cell, whole);
+        list.fill(cell.rect(targets.rowBox(@backingInt(targets.SystemRow.pair))), palette.cell, whole);
         if (shown.pairing != null) line(list, 0, "PAIR", "WITH THE DESKTOP", palette.label) else line(list, 0, "PAIR", "NOT SERVING", palette.dim);
         return;
     }
     if (shown.menu.tab == .network) {
         for (std.enums.values(targets.NetworkRow)) |row| {
             const n = @backingInt(row);
-            if (row == .pair or row == .files) list.fill(rect(targets.rowBox(n)), palette.cell, whole);
+            if (row == .pair or row == .files) list.fill(cell.rect(targets.rowBox(n)), palette.cell, whole);
             var buf: [value_w / face.advance]u8 = undefined;
             const said = networkValue(row, shown, &buf);
             line(list, n, switch (row) {
@@ -130,7 +129,7 @@ pub fn build(list: *List, shown: Shown) void {
 /// The row shown `n` from the top: its label, in the label's ink or, for a heading, the
 /// mark's; its value, if any, right of it.
 fn line(list: *List, n: u16, label: []const u8, text: ?[]const u8, ink: draw.Ink) void {
-    const r = rect(targets.rowBox(n));
+    const r = cell.rect(targets.rowBox(n));
     const y = r.y + @as(i16, @intCast((r.h - face.line) / 2));
     const heading = text == null and ink != palette.dim;
     list.text(&face.face, r.x, y, label, if (text == null) r.w else label_w, if (heading) palette.chosen else ink, whole);
@@ -291,10 +290,6 @@ fn drive(state: *const volume.State, buf: []u8) Said {
     };
 }
 
-fn rect(b: targets.Box) Rect {
-    return .{ .x = b.x, .y = b.y, .w = b.w, .h = b.h };
-}
-
 const testing = std.testing;
 
 test "NETWORK shows the outgoing authenticated connection, clears stale endpoint fields, and fits" {
@@ -437,11 +432,11 @@ test "SYSTEM: its PAIR row, a cell to touch, saying what it does, or dim when th
     const pair = rowTexts(&list, 0, &buf);
     try testing.expectEqualStrings("PAIR", pair[0].?);
     try testing.expectEqualStrings("WITHTHEDESKTOP", pair[1].?);
-    var cell = false;
+    var touchable = false;
     for (list.items()) |c| {
-        if (c.op == .fill and c.ink == palette.cell and std.meta.eql(c.rect, rect(targets.rowBox(0)))) cell = true;
+        if (c.op == .fill and c.ink == palette.cell and std.meta.eql(c.rect, cell.rect(targets.rowBox(0)))) touchable = true;
     }
-    try testing.expect(cell);
+    try testing.expect(touchable);
     list.reset();
     build(&list, .{ .menu = .{ .tab = .system }, .versions = &versions, .status = &.{} });
     try testing.expectEqualStrings("NOTSERVING", rowTexts(&list, 0, &buf)[1].?);
@@ -468,11 +463,11 @@ test "DECK: its JOG DISPLAY row, a cell to touch, saying the mode the controller
     const row = rowTexts(&list, 0, &buf);
     try testing.expectEqualStrings("JOGDISPLAY", row[0].?);
     try testing.expectEqualStrings("ARTWORK", row[1].?);
-    var cell = false;
+    var touchable = false;
     for (list.items()) |c| {
-        if (c.op == .fill and c.ink == palette.cell and std.meta.eql(c.rect, rect(targets.rowBox(0)))) cell = true;
+        if (c.op == .fill and c.ink == palette.cell and std.meta.eql(c.rect, cell.rect(targets.rowBox(0)))) touchable = true;
     }
-    try testing.expect(cell);
+    try testing.expect(touchable);
     list.reset();
     build(&list, .{ .menu = .{ .tab = .deck }, .versions = &versions, .status = &.{}, .jog_display = .simple });
     try testing.expectEqualStrings("SIMPLE", rowTexts(&list, 0, &buf)[1].?);

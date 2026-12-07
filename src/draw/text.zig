@@ -14,7 +14,7 @@
 //! nothing and takes no width; a line break ends the run; a run that does not fit is cut at
 //! a glyph's edge. A run is at most `run_most` glyphs and reads at most four bytes a glyph,
 //! so its work has one bound whatever it is given.
-//! docs/components/deck/notes/ui-plan.md, Text.
+//! docs/components/deck/spec/screen.md, "Text".
 const std = @import("std");
 
 /// One glyph of a face.

@@ -13,7 +13,7 @@
 //!
 //! In the scheduler's default class on the program's core: it has no deadline the audio
 //! depends on, and runs when the threads that have one wait.
-//! docs/components/deck/notes/ui-plan.md, The draw thread.
+//! docs/components/deck/spec/screen.md, "The draw thread".
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");

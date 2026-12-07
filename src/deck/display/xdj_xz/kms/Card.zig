@@ -9,8 +9,8 @@
 //! the kernel, not this program, waits for the graphics core, and shows the buffer at the
 //! next refresh after. The flip's event, read from the card, says when and at which
 //! refresh.
-//! xzii deck/display/kms/Display.zig; docs/components/deck/notes/ui-plan.md, What the
-//! kernel gives the display.
+//! xzii deck/display/kms/Display.zig; docs/components/deck/spec/screen.md, "The unit's
+//! display".
 const std = @import("std");
 const os = @import("os");
 const config = @import("../../../config.zig");

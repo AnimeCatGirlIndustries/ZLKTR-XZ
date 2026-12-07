@@ -26,6 +26,7 @@ const surface = @import("surface.zig");
 const settings = @import("settings.zig");
 const touch = @import("../links/touch.zig");
 const targets = @import("../scene/targets.zig");
+const overlay_times = @import("../scene/overlay_times.zig");
 const jog_display = @import("../links/jog_display.zig");
 const net = @import("../net/root.zig");
 
@@ -597,7 +598,7 @@ test "NETWORK asks for pairing, CANCEL ends it, and an overlay takes touches bef
     const t = 100 * std.time.ns_per_s;
     state.surface[0].settings.shown(t);
     // The overlay covers the left of NETWORK's pair row. It must not start pairing.
-    const taken = step(&state, touchAt(pair.x + 5, pair.y + 5, t + targets.pop_ns));
+    const taken = step(&state, touchAt(pair.x + 5, pair.y + 5, t + overlay_times.pop_ns));
     for (taken.slice()) |effect| try testing.expect(effect != .net);
 }
 
@@ -752,13 +753,13 @@ test "a knob's wobble within its dead band is nothing: no value moves and the ov
 test "a turn of VINYL SPEED ADJUST shows its deck's overlay; the knob's first reading, a level, does not" {
     var state: State = .{};
     _ = step(&state, level(.{ .vinyl_speed = .left }, 300));
-    try testing.expectEqual(targets.Times{}, state.surface[0].settings.overlay);
+    try testing.expectEqual(overlay_times.Times{}, state.surface[0].settings.overlay);
     const t: u64 = 5 * std.time.ns_per_s;
     _ = step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 310, .t_ns = t, .level = false } });
-    try testing.expectEqual(targets.Times{ .shown_ns = t, .adjusted_ns = t }, state.surface[0].settings.overlay);
+    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t }, state.surface[0].settings.overlay);
     _ = step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 320, .t_ns = t + 1_000, .level = false } });
-    try testing.expectEqual(targets.Times{ .shown_ns = t, .adjusted_ns = t + 1_000 }, state.surface[0].settings.overlay);
-    try testing.expectEqual(targets.Times{}, state.surface[1].settings.overlay);
+    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t + 1_000 }, state.surface[0].settings.overlay);
+    try testing.expectEqual(overlay_times.Times{}, state.surface[1].settings.overlay);
 }
 
 test "the overlay's lock: touched on the whole panel it locks; the knob then sets and gives nothing but still shows the panel; unlocked, the knob catches up" {
@@ -766,7 +767,7 @@ test "the overlay's lock: touched on the whole panel it locks; the knob then set
     const t: u64 = 5 * std.time.ns_per_s;
     _ = step(&state, level(.{ .vinyl_speed = .left }, 0));
     _ = step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 20, .t_ns = t, .level = false } });
-    const whole = t + targets.pop_ns;
+    const whole = t + overlay_times.pop_ns;
     try expectNothing(step(&state, touchOn(.left, .lock, whole - 1)));
     _ = step(&state, lifted(whole - 1));
     try testing.expect(!state.surface[0].settings.locked);
@@ -797,7 +798,7 @@ test "a time preset touched sets brake and start and is given the deck; the knob
     const t: u64 = 5 * std.time.ns_per_s;
     _ = step(&state, level(.{ .vinyl_speed = .right }, 0));
     _ = step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .right }, .value = 20, .t_ns = t, .level = false } });
-    const whole = t + targets.pop_ns;
+    const whole = t + overlay_times.pop_ns;
     try expectSurface(.right, step(&state, touchOn(.right, .turntable, whole)));
     _ = step(&state, lifted(whole));
     try testing.expectEqual(@as(u16, 700), surfaceOf(&state, .right).brake_ms);
@@ -816,7 +817,7 @@ test "BEAT and the fractions are refused with no beat grid; a touch off the pane
     const t: u64 = 5 * std.time.ns_per_s;
     _ = step(&state, level(.{ .vinyl_speed = .right }, 0));
     _ = step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .right }, .value = 20, .t_ns = t, .level = false } });
-    const whole = t + targets.pop_ns;
+    const whole = t + overlay_times.pop_ns;
     for ([_]targets.Part{ .beat, .eighth, .quarter, .half, .one }) |part| {
         try expectNothing(step(&state, touchOn(.right, part, whole)));
         _ = step(&state, lifted(whole));
@@ -828,8 +829,8 @@ test "BEAT and the fractions are refused with no beat grid; a touch off the pane
     _ = step(&state, touchOn(.left, .lock, whole + 6));
     _ = step(&state, lifted(whole + 6));
     try testing.expect(!state.surface[0].settings.locked);
-    try testing.expectEqual(targets.Times{}, state.surface[0].settings.overlay);
-    _ = step(&state, touchOn(.right, .lock, whole + targets.hide_ns + 1));
+    try testing.expectEqual(overlay_times.Times{}, state.surface[0].settings.overlay);
+    _ = step(&state, touchOn(.right, .lock, whole + overlay_times.hide_ns + 1));
     try testing.expect(!state.surface[1].settings.locked);
 }
 
@@ -839,14 +840,14 @@ test "a touch on a deck's block on its flank opens its overlay at any time, lock
     const t: u64 = 5 * std.time.ns_per_s;
     try expectNothing(step(&state, touchAt(opener.x + 1, opener.y + 1, t)));
     _ = step(&state, lifted(t));
-    try testing.expectEqual(targets.Times{ .shown_ns = t, .adjusted_ns = t }, state.surface[0].settings.overlay);
-    try testing.expectEqual(targets.Times{}, state.surface[1].settings.overlay);
-    _ = step(&state, touchOn(.left, .lock, t + targets.pop_ns));
-    _ = step(&state, lifted(t + targets.pop_ns));
+    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t }, state.surface[0].settings.overlay);
+    try testing.expectEqual(overlay_times.Times{}, state.surface[1].settings.overlay);
+    _ = step(&state, touchOn(.left, .lock, t + overlay_times.pop_ns));
+    _ = step(&state, lifted(t + overlay_times.pop_ns));
     try testing.expect(state.surface[0].settings.locked);
     const later = t + 60 * std.time.ns_per_s;
     _ = step(&state, touchAt(opener.x + 1, opener.y + 1, later));
-    try testing.expectEqual(targets.Times{ .shown_ns = later, .adjusted_ns = later }, state.surface[0].settings.overlay);
+    try testing.expectEqual(overlay_times.Times{ .shown_ns = later, .adjusted_ns = later }, state.surface[0].settings.overlay);
     try testing.expect(state.surface[0].settings.locked);
 }
 
@@ -868,7 +869,7 @@ test "a hand's change is counted: a knob's turn that sets a value, a preset, the
     const t: u64 = 5 * std.time.ns_per_s;
     _ = step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .right }, .value = 100, .t_ns = t, .level = false } });
     try testing.expectEqual(@as(u32, 1), state.changed);
-    const whole = t + targets.pop_ns;
+    const whole = t + overlay_times.pop_ns;
     _ = step(&state, touchOn(.right, .lock, whole));
     _ = step(&state, lifted(whole));
     try testing.expectEqual(@as(u32, 2), state.changed);

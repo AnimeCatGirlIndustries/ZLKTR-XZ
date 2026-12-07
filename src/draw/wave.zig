@@ -12,7 +12,7 @@
 //! each), one a pixel row, with time running up the picture (what comes later is above) or
 //! down it. A place in the track is a count of rows in 256ths, signed: row `r` is from
 //! `r * 256` up to `(r + 1) * 256`. A pixel row shows the row its middle lies in.
-//! docs/components/deck/notes/ui-plan.md, A waveform.
+//! docs/components/deck/spec/screen.md, "Waveforms".
 const std = @import("std");
 const core = @import("zlktr_core");
 
@@ -57,38 +57,27 @@ pub const Source = union(enum) {
 /// 256ths in a row.
 pub const one = 256;
 
-/// Which way time runs on a scrolling strip.
-pub const Way = enum { up, down };
-
 /// The place in the track at a strip's top edge, for a strip whose pixel row `at_y` shows
-/// the place `playhead`: the strip's top is the picture's row `y`. Time running up, the
-/// playhead is at the foot of row `at_y`; running down, at its top. So a playhead on a
-/// whole row puts exactly that row on `at_y`, either way.
-pub fn top(playhead: i32, y: i16, at_y: i16, way: Way) i32 {
+/// the place `playhead`: the strip's top is the picture's row `y`. Time runs up the strip,
+/// later rows above, and the playhead is at the foot of row `at_y`, so a playhead on a whole
+/// row puts exactly that row on `at_y`.
+pub fn top(playhead: i32, y: i16, at_y: i16) i32 {
     const rows: i64 = @as(i64, at_y) - y;
-    const place: i64 = switch (way) {
-        .up => @as(i64, playhead) + (rows + 1) * one,
-        .down => @as(i64, playhead) - rows * one,
-    };
-    return std.math.lossyCast(i32, place);
+    return std.math.lossyCast(i32, @as(i64, playhead) + (rows + 1) * one);
 }
 
 /// The track's row pixel row `k` of a strip shows, counted from its top, for the place
 /// `top_place` at its top edge: the row its middle lies in. May be before the track's start.
-pub fn rowAt(top_place: i32, way: Way, k: u16) i64 {
+pub fn rowAt(top_place: i32, k: u16) i64 {
     const down: i64 = @as(i64, k) * one + one / 2;
-    const middle: i64 = switch (way) {
-        .up => @as(i64, top_place) - down,
-        .down => @as(i64, top_place) + down,
-    };
-    return @divFloor(middle, one);
+    return @divFloor(@as(i64, top_place) - down, one);
 }
 
 /// The row a scrolling strip shows at its pixel row `k`: the window's row there when it is
 /// made; not read yet when the window does not hold it, or holds it unmade; no track before
 /// the track's start.
-pub fn windowRow(top_place: i32, way: Way, k: u16, w: Window) Row {
-    const row = rowAt(top_place, way, k);
+pub fn windowRow(top_place: i32, k: u16, w: Window) Row {
+    const row = rowAt(top_place, k);
     if (row < 0) return .outside;
     if (row < w.first) return .unread;
     const i: u64 = @intCast(row - w.first);
@@ -245,38 +234,33 @@ test "a row is the greatest of its columns while all are made, not read while an
     try testing.expectEqual(Row.outside, wholeRow(0, 2, .none));
 }
 
-test "a playhead on a whole row puts that row on its pixel row, time running either way" {
+test "a playhead on a whole row puts that row on its pixel row" {
     // a strip from the picture's row 56 down, its row 360 showing the track's row 1,000
-    for ([_]Way{ .up, .down }) |way| {
-        const t = top(1_000 * one, 56, 360, way);
-        try testing.expectEqual(@as(i64, 1_000), rowAt(t, way, 360 - 56));
-    }
+    const t = top(1_000 * one, 56, 360);
+    try testing.expectEqual(@as(i64, 1_000), rowAt(t, 360 - 56));
 }
 
-test "time running up, the rows above the playhead's are later, one a pixel row; down, earlier" {
-    const up = top(1_000 * one, 56, 360, .up);
-    try testing.expectEqual(@as(i64, 1_001), rowAt(up, .up, 360 - 56 - 1));
-    try testing.expectEqual(@as(i64, 999), rowAt(up, .up, 360 - 56 + 1));
-    try testing.expectEqual(@as(i64, 1_000 + 304), rowAt(up, .up, 0));
-    const down = top(1_000 * one, 56, 360, .down);
-    try testing.expectEqual(@as(i64, 999), rowAt(down, .down, 360 - 56 - 1));
-    try testing.expectEqual(@as(i64, 1_000 - 304), rowAt(down, .down, 0));
+test "the rows above the playhead's are later, one a pixel row" {
+    const up = top(1_000 * one, 56, 360);
+    try testing.expectEqual(@as(i64, 1_001), rowAt(up, 360 - 56 - 1));
+    try testing.expectEqual(@as(i64, 999), rowAt(up, 360 - 56 + 1));
+    try testing.expectEqual(@as(i64, 1_000 + 304), rowAt(up, 0));
 }
 
 test "a pixel row shows the row its middle lies in: a playhead part way into a row moves the strip a row at the half" {
     // a quarter in: each pixel row still shows the row it showed on the whole row
-    const quarter = top(1_000 * one + 64, 0, 100, .up);
-    try testing.expectEqual(@as(i64, 1_000), rowAt(quarter, .up, 100));
+    const quarter = top(1_000 * one + 64, 0, 100);
+    try testing.expectEqual(@as(i64, 1_000), rowAt(quarter, 100));
     // three quarters in: the next row has come to it
-    const most = top(1_000 * one + 192, 0, 100, .up);
-    try testing.expectEqual(@as(i64, 1_001), rowAt(most, .up, 100));
+    const most = top(1_000 * one + 192, 0, 100);
+    try testing.expectEqual(@as(i64, 1_001), rowAt(most, 100));
 }
 
 test "a place at the ends of what a count of rows can say does not overflow" {
-    _ = top(std.math.maxInt(i32), -100, 400, .up);
-    _ = top(std.math.minInt(i32), 400, -100, .down);
-    _ = rowAt(std.math.minInt(i32), .up, std.math.maxInt(u16));
-    _ = rowAt(std.math.maxInt(i32), .down, std.math.maxInt(u16));
+    _ = top(std.math.maxInt(i32), -100, 400);
+    _ = top(std.math.minInt(i32), 400, -100);
+    _ = rowAt(std.math.minInt(i32), std.math.maxInt(u16));
+    _ = rowAt(std.math.maxInt(i32), std.math.maxInt(u16));
 }
 
 test "a scrolling row: the window's when made, not read when outside it or unmade, nothing before the track" {
@@ -284,15 +268,15 @@ test "a scrolling row: the window's when made, not read when outside it or unmad
     const columns = [4]Column{ column(1, 0), column(2, 0), column(3, 0), column(4, 0) };
     const made = [1]usize{0b1011};
     const w: Window = .{ .key = 1, .first = 10, .columns = &columns, .made = &made };
-    // time running down from row 9 at the strip's top: pixel row k shows row 9 + k
-    const t = top(9 * one, 0, 0, .down);
-    try testing.expectEqual(Row.unread, windowRow(t, .down, 0, w));
-    try testing.expectEqual(Row{ .read = column(1, 0) }, windowRow(t, .down, 1, w));
-    try testing.expectEqual(Row{ .read = column(2, 0) }, windowRow(t, .down, 2, w));
-    try testing.expectEqual(Row.unread, windowRow(t, .down, 3, w));
-    try testing.expectEqual(Row{ .read = column(4, 0) }, windowRow(t, .down, 4, w));
-    try testing.expectEqual(Row.unread, windowRow(t, .down, 5, w));
-    // before the track's start: the strip's top a row before it, and three
-    try testing.expectEqual(Row.outside, windowRow(-one, .down, 0, w));
-    try testing.expectEqual(Row.outside, windowRow(-3 * one, .down, 0, w));
+    // row 14 at the strip's top, time running up: pixel row k shows row 14 - k
+    const t = 15 * one;
+    try testing.expectEqual(Row.unread, windowRow(t, 0, w));
+    try testing.expectEqual(Row{ .read = column(4, 0) }, windowRow(t, 1, w));
+    try testing.expectEqual(Row.unread, windowRow(t, 2, w));
+    try testing.expectEqual(Row{ .read = column(2, 0) }, windowRow(t, 3, w));
+    try testing.expectEqual(Row{ .read = column(1, 0) }, windowRow(t, 4, w));
+    try testing.expectEqual(Row.unread, windowRow(t, 5, w));
+    // before the track's start: the strip's top at it, and two rows before it
+    try testing.expectEqual(Row.outside, windowRow(0, 0, w));
+    try testing.expectEqual(Row.outside, windowRow(-2 * one, 0, w));
 }

@@ -7,26 +7,16 @@
 //! the colour of each ink. Then it is given a list a frame, with the frame's waveforms. It says of itself what it can
 //! draw in a frame (`limits`, known when the program is built, so a list too large for it
 //! is a build that fails) and, when a frame has reached the panel, when that was.
-//! docs/components/deck/notes/ui-plan.md, What a driver is.
+//! docs/components/deck/spec/screen.md, "The display's contract".
 const std = @import("std");
 
-/// What a display can draw: the picture's size, and the most of each thing in one frame.
+/// What a display can draw in one frame: the most of each thing, which the program's list is
+/// held to when it is built.
 pub const Limits = struct {
-    /// The picture, in pixels.
-    width: u16,
-    height: u16,
     /// The most commands and the most placed glyphs a frame's list may hold.
     commands: u16,
     glyphs: u16,
-    /// The most inks: a palette's colours.
-    inks: u16,
-    /// The largest face's page it takes.
-    page_width: u16,
-    page_height: u16,
-    /// The widest and tallest strip a waveform is drawn in, and how many waveforms a frame
-    /// may have.
-    wave_width: u16,
-    wave_height: u16,
+    /// How many waveforms a frame may have.
     wave_sources: u8,
 };
 
@@ -56,7 +46,7 @@ pub fn check(comptime D: type) void {
 
 test "a type that states its limits and has a display's calls is one" {
     const Whole = struct {
-        pub const limits: Limits = .{ .width = 8, .height = 8, .commands = 1, .glyphs = 1, .inks = 1, .page_width = 16, .page_height = 16, .wave_width = 16, .wave_height = 8, .wave_sources = 1 };
+        pub const limits: Limits = .{ .commands = 1, .glyphs = 1, .wave_sources = 1 };
         pub fn open() void {}
         pub fn close() void {}
         pub fn show() void {}

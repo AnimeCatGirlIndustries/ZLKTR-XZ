@@ -1,6 +1,6 @@
 //! The brake and start overlay, a deck each: its block on the deck's flank, always there,
 //! and its panel, popped out of the deck's outer edge while it is being adjusted and back in
-//! after (docs/components/deck/notes/ui-plan.md, "The brake and start overlay"). Where each
+//! after (docs/components/deck/spec/screen.md, "The brake, start and lift panel"). Where each
 //! part is, and how far the panel has grown at a time, are `targets`', which the controller
 //! hit-tests against; what each part shows is the controller's published `Settings`.
 //!
@@ -16,6 +16,8 @@ const settings = @import("../control/settings.zig");
 const palette = @import("palette.zig");
 const face = @import("face.zig");
 const targets = @import("targets.zig");
+const overlay_times = @import("overlay_times.zig");
+const cell = @import("cell.zig");
 const screen = @import("screen.zig");
 const Frame = screen.Frame;
 const List = screen.List;
@@ -52,8 +54,8 @@ pub fn build(list: *List, decks: *const [board.decks]Deck, frame: Frame) void {
         block(list, which, &deck.settings);
         const grown = deck.settings.overlay.grown(frame.lit_ns);
         if (grown == 0) continue;
-        const p = rect(targets.panel(which));
-        if (grown < targets.pop_ns) {
+        const p = cell.rect(targets.panel(which));
+        if (grown < overlay_times.pop_ns) {
             // popping: the box alone, out of the deck's outer edge
             const w = eased(p.w, grown);
             const box: Rect = .{ .x = switch (which) {
@@ -72,14 +74,14 @@ pub fn build(list: *List, decks: *const [board.decks]Deck, frame: Frame) void {
 /// The width of a box `grown` of the way through its pop: an ease-out, fast at first and
 /// settling, 1 - (1 - f)^2 of the whole.
 fn eased(w: u16, grown: u64) u16 {
-    const left: u128 = targets.pop_ns - grown;
-    const pop: u128 = targets.pop_ns;
+    const left: u128 = overlay_times.pop_ns - grown;
+    const pop: u128 = overlay_times.pop_ns;
     return @intCast(w - @as(u128, w) * left * left / (pop * pop));
 }
 
 /// The flank's block: brake, start and lift as in force, dark while locked.
 fn block(list: *List, which: board.Deck, b: *const settings.Settings) void {
-    const r = rect(targets.opener(which));
+    const r = cell.rect(targets.opener(which));
     list.fill(r, palette.cell, whole);
     var buf: [value_chars]u8 = undefined;
     const x = r.x + 4;
@@ -97,30 +99,30 @@ fn panel(list: *List, which: board.Deck, deck: *const Deck, frame: Frame) void {
     const b = &deck.settings;
     var buf: [value_chars]u8 = undefined;
     for (std.enums.values(settings.Knob)) |knob| {
-        const r = rect(targets.box(which, switch (knob) {
+        const r = cell.rect(targets.box(which, switch (knob) {
             .brake => .brake,
             .start => .start,
             .lift => .lift,
         }));
         list.fill(r, palette.cell, whole);
-        lines(list, r, switch (knob) {
+        cell.lines(list, r, switch (knob) {
             .brake => "BRAKE",
             .start => "START",
             .lift => "LIFT",
         }, null, palette.label);
         if (knob != deck.knob) {
-            lines(list, r, null, valueText(b.of(knob), &buf), palette.label);
+            cell.lines(list, r, null, valueText(b.of(knob), &buf), palette.label);
             continue;
         }
-        mark(list, r);
+        cell.mark(list, r);
         // until the knob catches the value it sets, its own place, blinking
         if (!b.caught) {
             if (b.knob_ms) |at| {
-                if (frame.blinkOn()) lines(list, r, null, valueText(at, &buf), palette.label);
+                if (frame.blinkOn()) cell.lines(list, r, null, valueText(at, &buf), palette.label);
                 continue;
             }
         }
-        lines(list, r, null, valueText(b.of(knob), &buf), palette.label);
+        cell.lines(list, r, null, valueText(b.of(knob), &buf), palette.label);
     }
     const presets = [_]struct { part: targets.Part, preset: settings.Preset, top: []const u8, bottom: ?[]const u8 }{
         .{ .part = .immediate, .preset = .immediate, .top = "IMMEDIATE", .bottom = null },
@@ -128,10 +130,10 @@ fn panel(list: *List, which: board.Deck, deck: *const Deck, frame: Frame) void {
         .{ .part = .power, .preset = .power, .top = "POWER OFF", .bottom = "SLOW ON" },
     };
     for (presets) |p| {
-        const r = rect(targets.box(which, p.part));
+        const r = cell.rect(targets.box(which, p.part));
         list.fill(r, palette.cell, whole);
-        if (p.bottom) |bottom| lines(list, r, p.top, bottom, palette.label) else centred(list, r, p.top, palette.label);
-        if (p.preset.holds(b.*)) mark(list, r);
+        if (p.bottom) |bottom| cell.lines(list, r, p.top, bottom, palette.label) else cell.centred(list, r, p.top, palette.label);
+        if (p.preset.holds(b.*)) cell.mark(list, r);
     }
     const dimmed = [_]struct { part: targets.Part, text: []const u8 }{
         .{ .part = .eighth, .text = "1/8" },
@@ -141,16 +143,16 @@ fn panel(list: *List, which: board.Deck, deck: *const Deck, frame: Frame) void {
         .{ .part = .beat, .text = "BEAT" },
     };
     for (dimmed) |d| {
-        const r = rect(targets.box(which, d.part));
+        const r = cell.rect(targets.box(which, d.part));
         list.fill(r, palette.cell, whole);
-        centred(list, r, d.text, palette.dim);
+        cell.centred(list, r, d.text, palette.dim);
     }
-    const lock = rect(targets.box(which, .lock));
+    const lock = cell.rect(targets.box(which, .lock));
     list.fill(lock, palette.cell, whole);
-    centred(list, lock, "LOCK", palette.label);
+    cell.centred(list, lock, "LOCK", palette.label);
     if (b.locked) {
-        mark(list, lock);
-        darkAround(list, rect(targets.panel(which)), lock);
+        cell.mark(list, lock);
+        darkAround(list, cell.rect(targets.panel(which)), lock);
     }
 }
 
@@ -167,33 +169,6 @@ fn darkAround(list: *List, p: Rect, keep: Rect) void {
     list.fill(.{ .x = @intCast(k_right), .y = keep.y, .w = @intCast(p_right - k_right), .h = keep.h }, palette.background, dark);
 }
 
-/// The mark on a cell: a bar along its foot, below its text.
-fn mark(list: *List, r: Rect) void {
-    list.fill(.{ .x = r.x, .y = r.y + @as(i16, @intCast(r.h)) - 2, .w = r.w, .h = 2 }, palette.chosen, whole);
-}
-
-/// A line of text in the middle of a cell.
-fn centred(list: *List, r: Rect, bytes: []const u8, ink: draw.Ink) void {
-    list.text(&face.face, across(r, bytes), r.y + @as(i16, @intCast((r.h - face.line) / 2)), bytes, r.w, ink, whole);
-}
-
-/// Two lines of text in a cell, each across its middle: either may be left out.
-fn lines(list: *List, r: Rect, top: ?[]const u8, bottom: ?[]const u8, ink: draw.Ink) void {
-    const gap: i16 = @intCast((r.h - 2 * face.line) / 2);
-    if (top) |t| list.text(&face.face, across(r, t), r.y + gap, t, r.w, ink, whole);
-    if (bottom) |t| list.text(&face.face, across(r, t), r.y + gap + face.line, t, r.w, ink, whole);
-}
-
-/// Where a line starts for it to sit across the middle of `r`.
-fn across(r: Rect, bytes: []const u8) i16 {
-    const w = draw.text.measure(&face.face, bytes);
-    return r.x + @as(i16, @intCast((r.w -| w) / 2));
-}
-
-fn rect(b: targets.Box) Rect {
-    return .{ .x = b.x, .y = b.y, .w = b.w, .h = b.h };
-}
-
 /// A brake's or start's time: seconds to two places, "INSTANT" at none.
 pub fn valueText(ms: u16, out: *[value_chars]u8) []const u8 {
     if (ms == 0) return instant;
@@ -203,7 +178,7 @@ pub fn valueText(ms: u16, out: *[value_chars]u8) []const u8 {
 
 const testing = std.testing;
 const Cmd = draw.Cmd;
-const Times = targets.Times;
+const Times = overlay_times.Times;
 
 const milli = std.time.ns_per_ms;
 /// A time well past the clock's start, and a panel adjusted then.
@@ -359,7 +334,7 @@ test "locked: the whole panel dark but the lock's toggle, which is marked; the f
     // panel's commands is dark
     var last: ?Cmd = null;
     for (list.items()) |c| {
-        if (rect(targets.panel(.left)).x <= c.rect.x and c.rect.x < 400) last = c;
+        if (cell.rect(targets.panel(.left)).x <= c.rect.x and c.rect.x < 400) last = c;
     }
     try testing.expectEqual(dark, last.?.cover);
     // popping, locked: the box and the dark over it

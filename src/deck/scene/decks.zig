@@ -204,7 +204,7 @@ pub fn build(list: *List, decks: *const [board.decks]Deck) void {
         // the lane: the track's rows scrolling past the playhead's line, time running up,
         // and the line over them
         const l = lanes(which);
-        if (deck.detail) list.scroll(l, scrollSource(which), draw.wave.top(placeOf(deck.at), l.y, playhead_y, .up), .up, palette.lane, whole);
+        if (deck.detail) list.scroll(l, scrollSource(which), draw.wave.top(placeOf(deck.at), l.y, playhead_y), palette.lane, whole);
         list.fill(.{ .x = l.x, .y = playhead_y, .w = l.w, .h = 1 }, palette.playhead, whole);
     }
 }
@@ -399,7 +399,7 @@ test "a deck with its rows: its lane beside its strip, scrolling with the playhe
     // the place at the lane's top: row 25 at the line, which is 304 rows down, time running
     // up, so the top is 305 rows later at its top edge
     try testing.expectEqual(@as(i32, (25 + 305) * draw.wave.one), scroll.place());
-    try testing.expectEqual(@as(i64, 25), draw.wave.rowAt(scroll.place(), .up, 304));
+    try testing.expectEqual(@as(i64, 25), draw.wave.rowAt(scroll.place(), 304));
     try testing.expectEqual(fill(.{ .x = 142, .y = 360, .w = 256, .h = 1 }, palette.playhead), got[9]);
 }
 

@@ -4,7 +4,7 @@
 //! is the clock. A period that passes with nothing shown is counted; enough of them in a
 //! row is a display that has stopped. No device and no clock here: the thread's body says
 //! what happened and does what it is told.
-//! docs/components/deck/notes/ui-plan.md, What a driver is.
+//! docs/components/deck/spec/screen.md, "Pacing".
 const std = @import("std");
 
 pub const State = struct {

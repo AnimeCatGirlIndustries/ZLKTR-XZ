@@ -1,5 +1,5 @@
-//! What the settings menu's INFO tab says (docs/components/deck/notes/ui-plan.md, "The
-//! settings menu"): the versions, read once at the program's start, and the status,
+//! What the settings menu's INFO tab says (docs/components/deck/spec/screen.md,
+//! "The settings menu"): the versions, read once at the program's start, and the status,
 //! gathered by the main thread at each beat from what the threads publish and a few small
 //! reads of the kernel's files. The draw thread reads both and reads no file itself.
 //!

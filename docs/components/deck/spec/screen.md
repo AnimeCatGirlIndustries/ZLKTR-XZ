@@ -28,7 +28,9 @@ is in [net.md](net.md).
 | `src/deck/scene/menu.zig` | the settings menu and what each row says |
 | `src/deck/scene/browser.zig` | the file browser |
 | `src/deck/scene/pairing.zig` | the pairing code's box |
-| `src/deck/scene/targets.zig` | every touch target's place, the overlay's times; read by the scene and by the controller |
+| `src/deck/scene/targets.zig` | every touch target's place; read by the scene and by the controller |
+| `src/deck/scene/overlay_times.zig` | when a deck's panel is out, from the controller's two times; read by both |
+| `src/deck/scene/cell.zig` | a cell's text and mark: a line across its middle, two lines, the bar along its foot |
 | `src/deck/display/xdj_xz/` | the unit's display: `Display.zig`, `Painter.zig`, `kms/Card.zig`, `etnaviv/Gpu.zig`, `vivante/Stream.zig`, `drm.zig` |
 | `src/deck/threads/Draw.zig` | the draw thread |
 | `src/deck/app/info.zig` | INFO's versions and status, and the reads behind them |
@@ -55,7 +57,7 @@ given. A cover is how much of the ink is laid over what is there, of 255.
 | `glyphs` | 1 | a run of placed glyphs; a glyph's own coverage under the command's cover | 0; first glyph in the low half, count in the high |
 | `wave_whole` | 2 | a whole track's waveform down the rectangle, its start at the top | which waveform; 0 |
 | `wave_up` | 3 | detail rows scrolling, one a pixel row, later rows above | which waveform; the place at the top edge, signed, in 256ths of a row |
-| `wave_down` | 4 | the same with later rows below | as `wave_up` |
+| (4) | | retired: once a scrolling waveform with later rows below, which nothing drew | |
 
 An operation's number is retired, never reused.
 
@@ -68,8 +70,7 @@ An operation's number is retired, never reused.
 | `fill(rect, ink, cover)` | one `fill` | no width, no height or no cover |
 | `text(face, x, y, bytes, most, ink, cover)` | one `glyphs` and its placed glyphs | nothing to draw, or no cover |
 | `wave(rect, source, ink, cover)` | one `wave_whole` | no width, no height or no cover |
-| `scroll(rect, source, place, way, ink, cover)` | one `wave_up` or `wave_down` | the same |
-| `line(x, w, top, ink, cover)` | one or two one-row fills that share the cover between two rows | the row is off a 16-bit picture |
+| `scroll(rect, source, place, ink, cover)` | one `wave_up` | the same |
 | `reset()` | starts a new frame | |
 
 A command that does not fit, or a run whose glyphs do not all fit, is dropped whole and
@@ -140,15 +141,11 @@ among `/dev/dri/card0` to `card7` (`config.display.max_cards` 8).
 
 | `Display.limits` | Value | Source |
 |---|---:|---|
-| `width`, `height` | 800, 480 | `config.panel` |
 | `commands` | 256 | `Painter.max_commands` |
 | `glyphs` | 1280 | `Painter.max_glyphs` |
-| `inks` | 16 | `Display.inks_most` |
-| `page_width`, `page_height` | 256, 64 | `Painter.page_w`, `page_h` |
-| `wave_width`, `wave_height` | 256, 512 | `Painter.wave_w`, `wave_h` |
 | `wave_sources` | 4 | `Painter.wave_sources` |
 
-A list larger than `commands` or `glyphs` fails the build (`Display.submit`).
+A list larger than `commands` or `glyphs` fails the build (`Display.submit`). A palette is held to 16 inks (`Display.inks_most`), a face's page to 256 by 64 (`Painter.page_w`, `page_h`), a waveform's slot to 256 by 512 (`Painter.wave_w`, `wave_h`): the painter's own sizes, not stated to the program.
 
 A frame's path:
 
@@ -346,7 +343,7 @@ cells, each 120 by 40:
 | An adjustment | a turn of VINYL SPEED ADJUST past `config.control.knob_dead_band` (8 readings), a touch on the flank block, or a touch on the panel while it is whole |
 | Growing | from the deck's outer edge over a pop, width `1 - (1 - f)^2` of the whole; the box alone, no text, until whole |
 | Hiding | shrinks the same way from 1500 ms after the last adjustment |
-| Adjusted while it shrinks | grows back from the size it has, not from nothing (`targets.Times.adjust`): the box never jumps |
+| Adjusted while it shrinks | grows back from the size it has, not from nothing (`overlay_times.Times.adjust`): the box never jumps |
 | Never adjusted since the start | gone, whatever the clock (`Times.adjusted_ns` 0) |
 | Whole | only then are its cells drawn and its targets live |
 | Which time the knob sets | LIFT while JOG MODE is held or within `config.control.shift_cool_down_ms` (500) of its release; else START while SHIFT is held or cooling the same way; else BRAKE |
@@ -710,12 +707,9 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - The pairing box says `1 TRIES LEFT`.
 - The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values were chosen in the implementation; the owner has not seen or set them.
 - After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (`control/settings.zig`). Whether the knob should instead take the time over at its first turn is open with the owner (board, "Waiting on the owner").
-- Nothing draws with `List.line`, `Op.wave_down` or `Way.down`; `Limits.width`, `height`, `inks`, `page_width`, `page_height`, `wave_width` and `wave_height` are stated and read by nothing.
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
 - No test takes a touch through the controls thread and the draw thread to a picture: the far cases stop at `Controls.Said`, and the draw thread's case publishes `Controls.Said` itself.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
 - MENU, BROWSE, the browse knob's push and its rotation are candidate fields of the control map (`links/control_map.zig`), each from a few presses or clicks in one capture.
 - Layout numbers that are not in `config.zig`: the pairing box's figures and text rows (`scene/pairing.zig`), the flank block's text offsets (`scene/overlay.zig`), the menu's label width (`scene/menu.zig`), the first frame's 1000 ms (`display/xdj_xz/Display.zig`).
 - The scene takes the program's types (`engine.Report`, `lane.Said`, `Controls.Said`, `settings.Settings`, `net.pairing.Pairing`, `info.Status`), so it is built only inside the deck program ("Portability" above).
-- The cell helpers (text across a cell's middle, two lines in a cell, the mark along a cell's foot, a target's box as a rectangle) are written in each of `overlay.zig`, `menu.zig`, `pairing.zig` and `browser.zig`.
-- `targets.zig` holds the overlay's timing (`Times`) beside the targets' places.

@@ -14,6 +14,7 @@
 const std = @import("std");
 const config = @import("../config.zig");
 const targets = @import("../scene/targets.zig");
+const overlay_times = @import("../scene/overlay_times.zig");
 const preferences = @import("../disk/preferences.zig");
 
 /// What the knob sets now: the brake; with SHIFT held or cooling, the start; with the jog's
@@ -56,7 +57,7 @@ pub const Settings = struct {
     /// toggle takes a touch (D61, D63).
     locked: bool = false,
     /// When the overlay last began to show and was last changed.
-    overlay: targets.Times = .{},
+    overlay: overlay_times.Times = .{},
     /// The knob's reading at its last change, the centre of its dead band; null before it
     /// was read.
     reading: ?u16 = null,
@@ -299,7 +300,7 @@ test "at the start the knob's place sets nothing; it catches up to the held valu
     // turned down, short of the value: shown, nothing set
     try testing.expect(!s.turned(readingOf(1_500), false, 2));
     try testing.expectEqual(held(1_000), s.brake_ms);
-    try testing.expect(s.overlay.whole(2 + targets.pop_ns));
+    try testing.expect(s.overlay.whole(2 + overlay_times.pop_ns));
     // over the value: caught, and it sets where it stands
     try testing.expect(s.turned(readingOf(500), false, 3));
     try testing.expect(s.caught);
@@ -392,7 +393,7 @@ test "locked, the knob sets nothing but still shows the overlay; unlocked, it ca
     s.toggleLock();
     try testing.expect(!s.turned(readingOf(3_000), false, 5));
     try testing.expectEqual(held(1_000), s.brake_ms);
-    try testing.expect(s.overlay.whole(5 + targets.pop_ns));
+    try testing.expect(s.overlay.whole(5 + overlay_times.pop_ns));
     s.choose(.turntable);
     try testing.expectEqual(held(1_000), s.brake_ms);
     s.toggleLock();
@@ -416,11 +417,11 @@ test "the overlay pops out at a change and hides 1.5 s after the last" {
     _ = s.turned(0, true, 1);
     const t0: u64 = 10 * std.time.ns_per_s;
     _ = s.turned(500, false, t0);
-    try testing.expect(s.overlay.whole(t0 + targets.pop_ns));
+    try testing.expect(s.overlay.whole(t0 + overlay_times.pop_ns));
     // a second change keeps it up from then
     _ = s.turned(700, false, t0 + std.time.ns_per_s);
-    try testing.expect(s.overlay.whole(t0 + std.time.ns_per_s + targets.hide_ns));
-    try testing.expectEqual(@as(u64, 0), s.overlay.grown(t0 + std.time.ns_per_s + targets.hide_ns + targets.pop_ns));
+    try testing.expect(s.overlay.whole(t0 + std.time.ns_per_s + overlay_times.hide_ns));
+    try testing.expectEqual(@as(u64, 0), s.overlay.grown(t0 + std.time.ns_per_s + overlay_times.hide_ns + overlay_times.pop_ns));
 }
 
 test "a value held at either end of the range is caught at its stop within the dead band, brake, start and lift: a pot cannot pass its own stop" {

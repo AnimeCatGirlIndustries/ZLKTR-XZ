@@ -4,7 +4,7 @@
 //!
 //! This file is the map: one line a part, nothing else. The library imports nothing of any
 //! program, makes no system call, takes no memory after its values exist, and every call's
-//! work has a bound that is stated where the call is. docs/components/deck/notes/ui-plan.md.
+//! work has a bound that is stated where the call is. docs/components/deck/spec/screen.md, "The drawing library".
 //!
 //!   cmd     a draw command: a fill or a run of glyphs, in an ink at a cover
 //!   text    a run of text as placed glyphs, and the face they are of

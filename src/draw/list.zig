@@ -7,11 +7,10 @@
 //! two commands or one run of glyphs and cannot fail or wait: what does not fit is dropped
 //! and counted. The count is how a frame over its budget shows; the application's worst frame is
 //! held to the list's size when the program is built, so on the deck it reads 0.
-//! docs/components/deck/notes/ui-plan.md, The list.
+//! docs/components/deck/spec/screen.md, "The list".
 const std = @import("std");
 const cmd = @import("cmd.zig");
 const text_ = @import("text.zig");
-const wave_ = @import("wave.zig");
 const Cmd = cmd.Cmd;
 const Ink = cmd.Ink;
 const Rect = cmd.Rect;
@@ -94,16 +93,12 @@ pub fn List(comptime spec: Spec) type {
             self.push(.{ .op = .wave_whole, .ink = ink, .cover = cover, .source = source, .rect = rect, .arg = 0 });
         }
 
-        /// The frame's waveform `source` scrolling down `rect`, time running `way`, the place
-        /// in the track at its top edge `place` (256ths of a row; `wave.top` works it from a
-        /// playhead), in `ink` at `cover`. One that would draw nothing is not kept.
-        pub fn scroll(self: *Self, rect: Rect, source: u8, place: i32, way: wave_.Way, ink: Ink, cover: u8) void {
+        /// The frame's waveform `source` scrolling down `rect`, time running up the picture, the
+        /// place in the track at its top edge `place` (256ths of a row; `wave.top` works it from
+        /// a playhead), in `ink` at `cover`. One that would draw nothing is not kept.
+        pub fn scroll(self: *Self, rect: Rect, source: u8, place: i32, ink: Ink, cover: u8) void {
             if (rect.w == 0 or rect.h == 0 or cover == 0) return;
-            const op: cmd.Op = switch (way) {
-                .up => .wave_up,
-                .down => .wave_down,
-            };
-            self.push(.{ .op = op, .ink = ink, .cover = cover, .source = source, .rect = rect, .arg = @bitCast(place) });
+            self.push(.{ .op = .wave_up, .ink = ink, .cover = cover, .source = source, .rect = rect, .arg = @bitCast(place) });
         }
 
         /// A rectangle in `ink` at `cover`. One that would draw nothing (no width, no
@@ -111,22 +106,6 @@ pub fn List(comptime spec: Spec) type {
         pub fn fill(self: *Self, rect: Rect, ink: Ink, cover: u8) void {
             if (rect.w == 0 or rect.h == 0 or cover == 0) return;
             self.push(.{ .op = .fill, .ink = ink, .cover = cover, .source = 0, .rect = rect, .arg = 0 });
-        }
-
-        /// A line one row tall across `x` to `x + w`, its top edge at `top`: rows from the
-        /// picture's top, in 256ths of a row, so it may lie between two rows. It is the
-        /// two rows it lies over, each filled in the part of it the line covers: the two
-        /// parts come to the whole of `cover`, and a line that sits on a row is that row
-        /// alone. So a line moves smoothly with what scrolls under it, a 256th of a row at
-        /// a time, and looks the same on every display.
-        pub fn line(self: *Self, x: i16, w: u16, top: i32, ink: Ink, cover: u8) void {
-            const row = std.math.cast(i16, @divFloor(top, 256)) orelse return;
-            const into: u32 = @intCast(@mod(top, 256));
-            // the part of the line in the row below, of 255, to the nearest
-            const below: u8 = @intCast((into * cmd.whole + 128) / 256);
-            self.fill(.{ .x = x, .y = row, .w = w, .h = 1 }, ink, cmd.under(cover, cmd.whole - below));
-            if (row == std.math.maxInt(i16)) return;
-            self.fill(.{ .x = x, .y = row + 1, .w = w, .h = 1 }, ink, cmd.under(cover, below));
         }
 
         fn push(self: *Self, c: Cmd) void {
@@ -181,59 +160,10 @@ test "two lists filled alike are the same list" {
     var b: List(.{ .commands = 4, .glyphs = 8 }) = .empty;
     for ([_]*List(.{ .commands = 4, .glyphs = 8 }){ &a, &b }) |list| {
         list.fill(some, 3, 77);
-        list.line(0, 800, 300 * 256 + 64, 4, cmd.whole);
+        list.fill(.{ .x = 0, .y = 300, .w = 800, .h = 1 }, 4, cmd.whole);
     }
-    try testing.expectEqual(@as(usize, 3), a.items().len);
+    try testing.expectEqual(@as(usize, 2), a.items().len);
     try testing.expectEqualSlices(Cmd, a.items(), b.items());
-}
-
-test "a line on a row is that row alone, at the whole of its cover" {
-    var list: List(.{ .commands = 4, .glyphs = 8 }) = .empty;
-    list.line(16, 256, 300 * 256, 7, 180);
-    const got = list.items();
-    try testing.expectEqual(@as(usize, 1), got.len);
-    try testing.expectEqual(Rect{ .x = 16, .y = 300, .w = 256, .h = 1 }, got[0].rect);
-    try testing.expectEqual(@as(u8, 180), got[0].cover);
-    try testing.expectEqual(@as(Ink, 7), got[0].ink);
-}
-
-test "a line between two rows is both, in the parts it covers, which come to the whole" {
-    var list: List(.{ .commands = 4, .glyphs = 8 }) = .empty;
-    // a quarter of the way from row 300 to row 301: three quarters in 300, a quarter in 301
-    list.line(0, 100, 300 * 256 + 64, 1, cmd.whole);
-    const got = list.items();
-    try testing.expectEqual(@as(usize, 2), got.len);
-    try testing.expectEqual(@as(i16, 300), got[0].rect.y);
-    try testing.expectEqual(@as(i16, 301), got[1].rect.y);
-    try testing.expectEqual(@as(u8, 191), got[0].cover);
-    try testing.expectEqual(@as(u8, 64), got[1].cover);
-    // at every place between two rows the two parts are the whole, so a line is as bright
-    // wherever it lies
-    for (0..256) |into| {
-        list.reset();
-        list.line(0, 100, 300 * 256 + @as(i32, @intCast(into)), 1, cmd.whole);
-        var sum: u32 = 0;
-        for (list.items()) |c| sum += c.cover;
-        try testing.expectEqual(@as(u32, cmd.whole), sum);
-    }
-}
-
-test "a line above the picture's top is the rows it lies over, counted downwards from it" {
-    var list: List(.{ .commands = 4, .glyphs = 8 }) = .empty;
-    // half a row above the top: half in row -1, which is off the picture, and half in row 0
-    list.line(0, 100, -128, 1, cmd.whole);
-    const got = list.items();
-    try testing.expectEqual(@as(usize, 2), got.len);
-    try testing.expectEqual(@as(i16, -1), got[0].rect.y);
-    try testing.expectEqual(@as(i16, 0), got[1].rect.y);
-    try testing.expectEqual(@as(u32, cmd.whole), @as(u32, got[0].cover) + got[1].cover);
-}
-
-test "a line too far off to be a row of the picture is nothing" {
-    var list: List(.{ .commands = 4, .glyphs = 8 }) = .empty;
-    list.line(0, 100, std.math.maxInt(i32), 1, cmd.whole);
-    list.line(0, 100, std.math.minInt(i32), 1, cmd.whole);
-    try testing.expectEqual(@as(usize, 0), list.items().len);
 }
 
 /// A face made for the tests: lines 16 pixels tall, 12 above the baseline; `A` is 10 by 12 a
@@ -313,14 +243,13 @@ test "a waveform is one command over its rectangle, naming its source" {
     try testing.expectEqualSlices(Cmd, &.{.{ .op = .wave_whole, .ink = 3, .cover = cmd.whole, .source = 1, .rect = .{ .x = 660, .y = 56, .w = 20, .h = 424 }, .arg = 0 }}, list.items());
 }
 
-test "a scrolling waveform is one command over its rectangle, its way its kind and its place its argument" {
+test "a scrolling waveform is one command over its rectangle, its place its argument" {
     var list: List(.{ .commands = 4, .glyphs = 8 }) = .empty;
-    list.scroll(.{ .x = 142, .y = 56, .w = 256, .h = 424 }, 2, -300, .up, 5, cmd.whole);
-    list.scroll(.{ .x = 142, .y = 56, .w = 256, .h = 424 }, 3, 1_000, .down, 5, cmd.whole);
+    list.scroll(.{ .x = 142, .y = 56, .w = 256, .h = 424 }, 2, -300, 5, cmd.whole);
+    list.scroll(.{ .x = 142, .y = 56, .w = 0, .h = 424 }, 3, 1_000, 5, cmd.whole);
     const got = list.items();
+    try testing.expectEqual(@as(usize, 1), got.len);
     try testing.expectEqual(cmd.Op.wave_up, got[0].op);
     try testing.expectEqual(@as(i32, -300), got[0].place());
     try testing.expectEqual(@as(u8, 2), got[0].source);
-    try testing.expectEqual(cmd.Op.wave_down, got[1].op);
-    try testing.expectEqual(@as(i32, 1_000), got[1].place());
 }

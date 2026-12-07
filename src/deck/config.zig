@@ -44,7 +44,7 @@ pub const screen = struct {
     pub const playhead_row = 304;
 
     /// The brake and start overlay, a deck each, out from the deck's outer edge over its
-    /// half (docs/components/deck/notes/ui-plan.md, "The brake and start overlay"). Each a
+    /// half (docs/components/deck/spec/screen.md, "The brake, start and lift panel"). Each a
     /// choice: its top, under the deck's band and clear of the playhead's line; its width,
     /// most of the deck's half; a row's height, which is a touch target's, a fingertip and
     /// more; and the space round and between its rows.
@@ -54,7 +54,7 @@ pub const screen = struct {
     pub const overlay_pad = 8;
 
     /// The settings menu, between the side columns under the decks' bands
-    /// (docs/components/deck/notes/ui-plan.md, "The settings menu"). Each a choice: a tab's
+    /// (docs/components/deck/spec/screen.md, "The settings menu"). Each a choice: a tab's
     /// height, a touch target's as the overlay's cells are; a row's, a line of text and
     /// the space between; the space round its parts.
     pub const menu_tab = 40;
@@ -62,7 +62,7 @@ pub const screen = struct {
     pub const menu_pad = 8;
 
     /// The pairing code's box, centred across both decks under their bands
-    /// (docs/components/deck/notes/ui-plan.md, "The pairing code"). Each a choice: its size;
+    /// (docs/components/deck/spec/screen.md, "The pairing box"). Each a choice: its size;
     /// its CANCEL's width, its height a touch target's; how long the box stays saying why a
     /// code ended.
     pub const pairing_width = 480;
@@ -390,7 +390,7 @@ pub const control = struct {
     /// How long the brake and start overlay stays up after its last adjustment, a knob's
     /// turn or a touch on it, in milliseconds (Colin, 2026-11-24: "1.5 seconds should be
     /// enough, and maybe a setting"); and, a choice, how long it takes to pop out of its
-    /// deck or back in (docs/components/deck/notes/ui-plan.md, "The seam, agreed").
+    /// deck or back in (docs/components/deck/spec/screen.md, "The brake, start and lift panel").
     pub const overlay_hide_ms = 1_500;
     pub const overlay_pop_ms = 150;
 

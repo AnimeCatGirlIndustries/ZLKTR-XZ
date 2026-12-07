@@ -633,13 +633,13 @@ test "the left deck's knob turned at the power controller's far end shows its ov
     // The panel whole when the finger goes down: a pop's time after the last turn, well
     // before it hides. A machine slowed past that by its host is turned once more first
     var times = (try running.said()).settings[0].overlay;
-    if (os.sys.monotonicNs() + 500 * std.time.ns_per_ms > times.adjusted_ns + targets.hide_ns) {
+    if (os.sys.monotonicNs() + 500 * std.time.ns_per_ms > times.adjusted_ns + deck.scene.overlay_times.hide_ns) {
         // past the knob's dead band: a change
         try powerRead(&running, &knobReply(512 + deck.config.control.knob_dead_band + 1));
         while ((try running.said()).settings[0].overlay.adjusted_ns == times.adjusted_ns) far.sleepMs(2);
         times = (try running.said()).settings[0].overlay;
     }
-    while (os.sys.monotonicNs() < times.adjusted_ns + targets.pop_ns) far.sleepMs(2);
+    while (os.sys.monotonicNs() < times.adjusted_ns + deck.scene.overlay_times.pop_ns) far.sleepMs(2);
     far.touch(raw[0], raw[1], 300);
     const press_until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
     while (os.sys.monotonicNs() < press_until and !(try running.said()).settings[0].locked) far.sleepMs(5);

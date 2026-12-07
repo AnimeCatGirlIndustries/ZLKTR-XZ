@@ -141,24 +141,15 @@ test "a picture of each thing a list asks for holds what the list says" {
     for ([_][2]u16{ .{ 206, 300 }, .{ 209, 300 }, .{ 206, 303 }, .{ 209, 303 }, .{ 207, 301 } }) |at| far.pixel(at[0], at[1], rgb[white]);
     try step.caughtUp();
 
-    // a line on a row is that row alone, across its width
-    list.reset();
-    list.fill(screen, black, whole);
-    list.line(120, 560, 360 * 256, green, whole);
-    try pictureOf(&display, &list, &.{});
-    for ([_][2]u16{ .{ 120, 360 }, .{ 679, 360 }, .{ 400, 360 } }) |at| far.pixel(at[0], at[1], rgb[green]);
-    for ([_][2]u16{ .{ 119, 360 }, .{ 680, 360 }, .{ 400, 359 }, .{ 400, 361 } }) |at| far.pixel(at[0], at[1], rgb[black]);
-    try step.caughtUp();
-
     // a part of a cover. What it leaves is the core's own rounding, as the emulator's session
     // gave it from its model, fitted to the unit on xzii's probe cases: the shaded source
     // is the ink's byte and the cover, and the blend is (s * a + d * (255 - a) + 127) / 255
     // a channel, in whole numbers. These pixels are that formula's, not measured on the unit.
     list.reset();
     list.fill(screen, black, whole);
-    // a line a quarter of the way from row 300 to row 301: three quarters of its cover in
-    // 300 (191), a quarter in 301 (64), in green over black
-    list.line(120, 560, 300 * 256 + 64, green, whole);
+    // green over black, row 300 at 191 of its cover and row 301 at 64
+    list.fill(.{ .x = 120, .y = 300, .w = 560, .h = 1 }, green, 191);
+    list.fill(.{ .x = 120, .y = 301, .w = 560, .h = 1 }, green, 64);
     // red at half its cover over white: red stays whole, green and blue halve
     list.fill(.{ .x = 100, .y = 400, .w = 50, .h = 50 }, white, whole);
     list.fill(.{ .x = 100, .y = 400, .w = 50, .h = 50 }, red, 128);
@@ -228,7 +219,7 @@ test "a picture of each thing a list asks for holds what the list says" {
         column(0, 0),     column(0, 0),     column(0, 0),
     };
     const made = [1]usize{0b1_1110_1111};
-    list.scroll(.{ .x = 500, .y = 100, .w = 20, .h = 8 }, 1, draw.wave.top(4 * draw.wave.one, 100, 104, .up), .up, white, whole);
+    list.scroll(.{ .x = 500, .y = 100, .w = 20, .h = 8 }, 1, draw.wave.top(4 * draw.wave.one, 100, 104), white, whole);
     try pictureOf(&display, &list, &.{ .{ .whole = .none }, .{ .window = .{ .key = 1, .first = 0, .columns = &rows, .made = &made } } });
     // rows 8 down to 5, from the top: full bars
     for ([_]u16{ 100, 101, 102, 103 }) |y| {
@@ -263,7 +254,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     for ([_]u32{ 505, 508 }) |foot| {
         list.reset();
         list.fill(screen, black, whole);
-        list.scroll(.{ .x = 500, .y = 200, .w = 20, .h = 8 }, 1, draw.wave.top(@intCast(foot * draw.wave.one), 200, 207, .up), .up, white, whole);
+        list.scroll(.{ .x = 500, .y = 200, .w = 20, .h = 8 }, 1, draw.wave.top(@intCast(foot * draw.wave.one), 200, 207), white, whole);
         try pictureOf(&display, &list, &.{ .{ .whole = .none }, ring_window });
         // the strip's row k shows the track's row foot + 7 - k: a bar when that is even
         for (0..8) |k| {

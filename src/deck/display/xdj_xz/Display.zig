@@ -30,15 +30,8 @@ const linux = std.os.linux;
 const log = std.log.scoped(.display);
 
 pub const limits: draw_.display.Limits = .{
-    .width = config.panel.width,
-    .height = config.panel.height,
     .commands = Painter.max_commands,
     .glyphs = Painter.max_glyphs,
-    .inks = inks_most,
-    .page_width = Painter.page_w,
-    .page_height = Painter.page_h,
-    .wave_width = Painter.wave_w,
-    .wave_height = Painter.wave_h,
     .wave_sources = Painter.wave_sources,
 };
 
