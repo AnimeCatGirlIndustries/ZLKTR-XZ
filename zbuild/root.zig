@@ -121,7 +121,7 @@ pub const packages = [_]Package{
     .{ .name = "skalibs-libs", .version = "2.14.3.0-r0", .repository = .main, .sha256 = "c7139a130d42a789777ad02dd20129b33a16e46718fb0dd6c6f332bcb3058841" },
     .{ .name = "utmps-libs", .version = "0.1.2.3-r2", .repository = .main, .sha256 = "78d9c9bd45cd9b485df94475e28512e8db4a9ad0a9511b1ad68d169d6a38c667" },
     // kexec's
-    .{ .name = "xz-libs", .version = "5.8.4-r0", .repository = .main, .sha256 = "81040c6019ca46bc88fd0e4a090555b79044e55f4dea617004fccc4405d84aa7" },
+    .{ .name = "xz-libs", .version = "5.8.5-r0", .repository = .main, .sha256 = "de60a1cb6a6d5d90b8ae5b6da0e918c99b70c0472ca611e4ffbd99e8b17e666a" },
     .{ .name = "zlib", .version = "1.4-r0", .repository = .main, .sha256 = "96e07788380679cc78b24e39cf1128e5ce566cbc0e07cf1ad53e567d91326d70" },
 };
 
