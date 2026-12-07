@@ -161,7 +161,7 @@ the container's code, the deck's reader) until the owner has read them.
 | Item | State | Who |
 |---|---|---|
 | No machine test holds the draw thread to the panel's rate: the whole `test-deck` passed on the kernel that halves it, on an emulator that gives the unit's timing (`v20261205-1`), where the kernel's own display cases fail | open. The emulator's session gives the cheapest check: its display controller's counters over the monitor (`/machine/ipu1`, `count-frames` and `count-flips`): flips over frames near 1 at 61.6 frames a second is the unit's rate, about a half is the halving. In a start that runs the deck program, by the runner (`tools/emu_test.zig`) | UI port development plan, with remediation for the runner |
-| A loading or refused track shows an empty deck with no word | proposed in [screen.md](components/deck/spec/screen.md), "Proposed"; needs the disk line: a loading lane names the file asked and keeps saying the track it holds | UI port development plan |
+| A loading or refused track shows an empty deck with no word | proposed in [screen.md](components/deck/spec/screen.md), "Proposed"; the disk line's part is built: a lane says the track it holds and the load asked, with the file's name (`lane.Said` `held`, `asked`) | UI port development plan |
 | Fonts: the face is a 5x7 stand-in; characters outside A-Z, 0-9 and `. + - % /` draw as boxes | open | UI port development plan |
 | The overlay's layout, greys, pop time, blink and the three presets' values; the flank block, the menu, the pairing box | built; never shown to the owner; listed in screen.md, "Proposed" | UI port development plan |
 | MIXER tab | empty; its shape proposed in screen.md; the list of settings waits on the links line and the owner | UI port development plan |
@@ -179,8 +179,8 @@ the container's code, the deck's reader) until the owner has read them.
 
 | Item | State | Who |
 |---|---|---|
-| A LOAD that is refused drops the track that was playing: the lane is unloaded before the new file is known to load | open (`disk/Loader.zig` `request`) | remediation |
-| A LOAD on a stale browser row blanks that deck's screen while it plays | open (`threads/Disk.zig` `dispatchRequest`) | remediation |
+| A LOAD that is refused drops the track that was playing | fixed: a lane says the track it holds and the load asked apart (`lane.Said` `held`, `asked`); the track held stays until the new file is committed, and a refusal leaves it (`disk/Loader.zig`, the drive area's case); not seen on the unit | Filesystem and cache abstraction layer |
+| A LOAD on a stale browser row blanks that deck's screen while it plays | fixed: refused in `asked`, the track held staying (`Loader.refuseAsked`; `peer_test`'s case checks the lane still holds it); not seen on the unit | Filesystem and cache abstraction layer |
 | A USB file browser: its first page the sources (USB 1, USB 2, the desktop); LOAD loads the file chosen; LOAD with the browser closed opens it on the last source. The first-loadable-file stand-in is deleted | built ([library.md](components/deck/spec/library.md), "A file browser for a stick"); the owner reads it at the unit | Filesystem and cache abstraction layer |
 | A track over about 17 minutes is refused | open | Filesystem and cache abstraction layer |
 | Cover art is dropped when the last page is made before the file's tail arrives. (The other half, a picture whose bytes straddle a read, is fixed in core's `audio.picture`: it waits) | open (`disk/Loader.zig` `endLoad`) | Filesystem and cache abstraction layer |
@@ -191,7 +191,6 @@ the container's code, the deck's reader) until the owner has read them.
 | Waveforms are peak only; one stem | not built further | Filesystem and cache abstraction layer |
 | A picture in an AIFF-C `sowt` file is never found (chunk sizes read in the samples' byte order) | built: core's `audio.picture` walks chunks in the container's order (its vector `aifc_sowt_tag`); not seen on the unit | Filesystem and cache abstraction layer |
 | A stop during a peer connect runs the full stop time and logs that the drives were not let go | open (`threads/Disk.zig`) | Filesystem and cache abstraction layer |
-| `tests/machine/drive/peer_test.zig` asserts the stale-row `refused` over a loaded lane | goes with the stale-row fix | remediation |
 
 ## Network and the peer
 

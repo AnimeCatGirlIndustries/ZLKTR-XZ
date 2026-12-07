@@ -322,7 +322,7 @@ waits `control.stop_within_ms` (500) for the decks before the outputs go down wi
 | In `State` | Is | Rule |
 |---|---|---|
 | `surface[deck]` | SHIFT, JOG MODE, the settings, the slider | below |
-| `request`, `asked`, `holds` | each deck's load as asked of the disk thread and as sent to the deck, by number | LOAD pressed with the browser open on a file asks the disk thread to load that row's file under the next number; on a folder or the browser's first page (the sources), nothing; with the browser closed it opens it (the menu closes) on the source last used and asks nothing. A lane `ready` with the number last asked sends `load` once. A lane `empty` or `loading` after a load was sent sends `unload` once. A lane `gone` or `refused` sends nothing |
+| `request`, `asked`, `holds` | each deck's load as asked of the disk thread and as sent to the deck, by number | LOAD pressed with the browser open on a file asks the disk thread to load that row's file under the next number; on a folder or the browser's first page (the sources), nothing; with the browser closed it opens it (the menu closes) on the source last used and asks nothing. Only what a lane holds moves a deck: `held` `ready` with the number last asked sends `load` once; `held` `none` after a load was sent sends `unload` once; `gone` sends nothing. A load under way or refused (`asked`) sends nothing: the deck plays on what it has |
 | (the outputs) | not the step's | the machine's owner asks them, in its order ([machine.md](machine.md), "The start") |
 | `changed` | the changes a hand has made to what is kept on a drive | below |
 | `jog_display` | what the jogs' displays show | a setting of the menu's, kept on a drive |

@@ -73,7 +73,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     const first: Loaded = .{ .lane = left, .load = 1 };
     // the left deck holds a track and does not play; its lane says the same load
     reports[0].publish(&reported(first, .stopped, 0));
-    lanes[left].publish(&.{ .ready = .{ .request = 1, .loaded = first, .frames = 44_100, .name = .of("TONE.WAV") } });
+    lanes[left].publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = first, .frames = 44_100, .name = .of("TONE.WAV") } } });
     // and its overview, every column made and loud: a full bar the strip's whole height
     var overview: deck.waveform.Overview = .{ .of = first, .filled = deck.waveform.overview.columns };
     for (&overview.columns) |*c| c.* = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
@@ -151,9 +151,10 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(398, 200, 0x101010);
     try step.caughtUp();
 
-    // the lane is loading another track: the deck still plays the first, whose name the
-    // lane no longer says, so no name is shown over it
-    lanes[left].publish(&.{ .loading = .{ .request = 2 } });
+    // the lane has committed another track, the first let go, and the next is not yet
+    // ready: the deck still plays the first, whose name the lane no longer says, so no name
+    // is shown over it
+    lanes[left].publish(&.{ .asked = .{ .loading = .{ .request = 2, .name = .of("NEXT.WAV") } } });
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(123, 3, column);

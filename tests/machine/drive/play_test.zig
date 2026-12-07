@@ -256,7 +256,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
         while (os.sys.monotonicNs() < limit) : (far.sleepMs(5)) {
             var said: lane.Said = undefined;
             if (shared.lane[l].read(&said) == null) continue;
-            if (said == .ready and said.ready.request == 31) break :ready said.ready;
+            if (said.held == .ready and said.held.ready.request == 31) break :ready said.held.ready;
         }
         return error.TestUnexpectedResult;
     };
@@ -301,7 +301,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     const limit = os.sys.monotonicNs() + patience_ns;
     while (os.sys.monotonicNs() < limit) : (far.sleepMs(5)) {
         var said: lane.Said = undefined;
-        if (shared.lane[l].read(&said) != null and said == .empty) break;
+        if (shared.lane[l].read(&said) != null and said.held == .none and said.asked == .none) break;
     }
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.unlink("/run/stick/1/a tone to play.wav")));
     linux.sync();

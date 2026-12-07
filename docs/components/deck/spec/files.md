@@ -212,16 +212,22 @@ says effects (`check`, `mount`, `attach`, `detach`, `unmount`).
 | `browse action` | the navigator: `up`, `refresh`, `previous`, `next`, `enter { generation, row }` |
 | `unload { deck }` | the lane lets its track go |
 
-`lane.Said` is all another thread hears of a load. The thread loads nothing unasked, and
-only a deck's stem 0.
+`lane.Said` is all another thread hears of a load: two parts, `held` (the track the lane
+holds, which a deck may play) and `asked` (the load asked that it does not hold as ready).
+A load asked keeps the track held until the new file is known to load; a load refused leaves
+it as it was. The thread loads nothing unasked, and only a deck's stem 0.
 
-| Case | Is | Carries |
+| `held` | Is | Carries |
 |---|---|---|
-| `empty` | nothing loaded, nothing asked | |
-| `loading` | a load under way; nothing can be played | the request's number |
+| `none` | nothing a deck can play: nothing loaded, or a track committed and not yet ready | |
 | `ready` | the track can be played and jumped in | `Track`: the request's number, its `arena.Loaded`, its length in the arena's frames, its name (the file's last name, cut to `lane.Name.max`, 64 bytes, at the end of a character) |
-| `gone` | as `ready`; its volume left, what is resident still reads | the same |
-| `refused` | the load was not made | the request's number and why, a zlktr-core `Refusal` |
+| `gone` | as `ready`; nothing more of it is read (its volume left, or another load took the region before it was whole); what is resident still reads | the same |
+
+| `asked` | Is | Carries |
+|---|---|---|
+| `none` | none since the last was held, or let go | |
+| `loading` | under way: waiting for the region, opened, its header read, its first pages made | the request's number and the file's last name |
+| `refused` | not made; what is held is as it was | the request's number and why, a zlktr-core `Refusal` |
 
 ## How LOAD chooses a file
 
@@ -241,15 +247,21 @@ The file is always one the hand chose in the navigator (the owner's priorities, 
 turn, first asked first. The region's pages are given back to the kernel
 (`os.sys.forgetPages`) when the load ends.
 
-| A lane is | Says | Until |
+A lane has a load asked, not yet committed (`asked`), and a track committed (`holds`):
+
+| The load asked is | Says | Until |
 |---|---|---|
-| `empty` | `empty`, or the last `refused` | a load is asked |
+| `none` | `asked` `none`, or the last `refused` | a load is asked |
 | `waiting` | `loading` | the region is free and its turn comes, its file's source still there |
 | `opening` | `loading` | the file is open. Not opened: `refused` `open_failed`; of no bytes: `refused` `empty` |
-| `reading` | `loading` | the header's parser, run over what has arrived each time more has, gives the file's facts and the lane is committed; or `refused` by name |
-| `filling` | `loading` | its first `config.load.ready_pages` (22, two seconds) pages are made, or all there are |
-| `ready` | `ready` | an unload, another load, its drive leaving. The rest of its pages go on being made |
-| `gone` | `gone` | an unload or another load. Nothing more is read |
+| `reading` | `loading` | the header's parser, run over what has arrived each time more has, gives the file's facts and the lane is committed: the track held is let go, the new one's pages reserved; or `refused` by name, the track held staying |
+
+| The track held is | Says | Until |
+|---|---|---|
+| `none` | `held` `none` | a load is committed |
+| `filling` | `held` `none`, `asked` `loading` | its first `config.load.ready_pages` (22, two seconds) pages are made, or all there are |
+| `ready` | `ready` | an unload, another load committed, its drive leaving. The rest of its pages go on being made |
+| `gone` | `gone` | an unload or another load committed. Nothing more is read |
 
 | Stage | Does |
 |---|---|
@@ -263,11 +275,13 @@ turn, first asked first. The region's pages are given back to the kernel
 | When | The lane |
 |---|---|
 | A read fails | asked again from the same byte. After `config.load.read_tries` (3) in a row: before commit `refused` `read_failed`; after it, what arrived is made into pages and the lane is `gone` at the first page whose bytes are missing |
-| Its drive or the peer leaves before commit, the lane holding the region | `refused` `no_stick` |
+| Its drive or the peer leaves before commit, the lane holding the region | `refused` `no_stick`; the track held stays |
 | It leaves after commit, the lane holding the region | nothing more is read; as a read failed to the end |
 | It leaves once the track is whole | `gone` |
 | A FLAC frame does not decode, or is not where the last ended; the window is full of bytes that make no page | `gone` |
-| It is unloaded, or another load is asked | its epoch moves, its load ends, it leaves the queue, its pages are freed (`arena.release`), its overview and rows are cleared; `empty` |
+| It is unloaded | its epoch moves, its load ends, it leaves the queue, its pages are freed (`arena.release`), its overview and rows are cleared; `held` and `asked` `none` |
+| Another load is asked | the load asked before is let go; the track held stays until the new one is committed. One still being made stops being made: kept as `gone` if it was ready, else let go |
+| A row of a page the browser no longer shows is chosen | `refused` `unknown_item`, the track held staying |
 | Its load ends with an op in flight | the op is abandoned at the loader's next turn (`Files.abandon`). The region and the path stay the op's until its result, which a peer gives at once and a drive when the kernel or the helper lets go; a file that result opened is closed; then the next load begins |
 
 ### Formats and conversion
@@ -445,8 +459,6 @@ neither conversion nor the resampler for its library.
 
 Defects:
 
-- A LOAD unloads the lane's track before it knows the new file can load (`Loader.request`): a LOAD that is refused drops the track that was playing, so `refused` does not mean nothing changed.
-- A LOAD on a stale navigator row publishes `refused` over the lane's `ready` (`Disk.dispatchRequest`) while the loader keeps the track: the deck plays on and the screen draws an empty deck.
 - A lane that holds the load region with every byte read, its pages still being made, goes on saying `ready` after its drive leaves and never says `gone` (`Loader.left`).
 - The picture find is dropped when the last page is made before the file's tail arrives (`Loader.endLoad`).
 - MPEG-2, MPEG-2.5 and 32,000 Hz MP3 files are refused `unsupported_rate`, though the decoder parses them.

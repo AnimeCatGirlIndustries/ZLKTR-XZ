@@ -147,14 +147,14 @@ test "LOAD pressed is a request on the disk thread's ring and its wake; its lane
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
 
     // the disk thread says the lane is loading: nothing reaches the deck
-    made.lanes[lane.of(.left, 0)].publish(&.{ .loading = .{ .request = 1 } });
+    made.lanes[lane.of(.left, 0)].publish(&.{ .asked = .{ .loading = .{ .request = 1, .name = .of("tone.wav") } } });
     controls.look();
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
 
     // ready, with that number: the left deck is sent the load, with the lane's handle and
     // the track's length, and the right deck nothing
     const loaded: deck.arena.Loaded = .{ .lane = lane.of(.left, 0), .load = 3 };
-    made.lanes[lane.of(.left, 0)].publish(&.{ .ready = .{ .request = 1, .loaded = loaded, .frames = 441_000, .name = .of("tone.wav") } });
+    made.lanes[lane.of(.left, 0)].publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = loaded, .frames = 441_000, .name = .of("tone.wav") } } });
     controls.look();
     try testing.expectEqual(@as(?engine.Command, .{ .load = .{ .of = loaded, .frames = 441_000 } }), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
@@ -164,7 +164,7 @@ test "LOAD pressed is a request on the disk thread's ring and its wake; its lane
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
 
     // the lane lets the track go: the deck is told to
-    made.lanes[lane.of(.left, 0)].publish(&.empty);
+    made.lanes[lane.of(.left, 0)].publish(&.{});
     controls.look();
     try testing.expectEqual(@as(?engine.Command, .unload), made.sent(.left));
 }

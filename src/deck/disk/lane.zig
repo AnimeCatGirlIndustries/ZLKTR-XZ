@@ -64,18 +64,32 @@ pub const Track = struct {
     name: Name,
 };
 
-pub const Said = union(enum) {
-    /// Nothing is loaded and nothing is asked.
-    empty,
-    /// A load is under way: the file is being opened, its header read, its first pages
-    /// made. Nothing can be played yet.
-    loading: struct { request: u32 },
+/// What a lane says: the track it holds, which a deck may play, and the load asked of it
+/// that it does not hold yet. A load asked keeps the track held until the new file is known
+/// to load (its header taken and its pages reserved); a load refused leaves it as it was.
+pub const Said = struct {
+    held: Held = .none,
+    asked: Asked = .none,
+};
+
+/// The track a lane holds.
+pub const Held = union(enum) {
+    /// Nothing a deck can play: nothing loaded, or a track committed and not yet ready.
+    none,
     /// The track can be played, and jumped in, at once.
     ready: Track,
-    /// As `ready`, and its volume has left: what is resident still reads, and nothing more
-    /// is read.
+    /// As `ready`, and nothing more of it is read: its volume left, or another load took
+    /// the load region before it was whole. What is resident still reads.
     gone: Track,
-    /// The load was not made, and nothing changed.
+};
+
+/// The load asked of a lane that it does not hold as `ready`.
+pub const Asked = union(enum) {
+    /// None since the last was held, or let go.
+    none,
+    /// Under way: the file is waited for, opened, its header read, its first pages made.
+    loading: struct { request: u32, name: Name },
+    /// Not made, and what the lane held is as it was.
     refused: struct { request: u32, why: core.Refusal },
 };
 
@@ -124,5 +138,5 @@ test "a deck's lanes lie together, and every lane is one deck's stem" {
 }
 
 test "what a lane says is small enough to copy whole at every look" {
-    try testing.expect(@sizeOf(Said) <= 96);
+    try testing.expect(@sizeOf(Said) <= 192);
 }

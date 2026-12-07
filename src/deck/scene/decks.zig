@@ -50,9 +50,9 @@ pub const DeckView = struct {
 /// from `said`, which must stay as it is until the frame is built.
 pub fn of(report: *const engine.Report, said: *const lane.Said, overview_of: ?Loaded, detail_of: ?Loaded, lit_ns: u64) DeckView {
     const loaded = report.of orelse return .{};
-    const track: *const lane.Track = switch (said.*) {
+    const track: *const lane.Track = switch (said.held) {
         .ready, .gone => |*t| t,
-        .empty, .loading, .refused => return .{},
+        .none => return .{},
     };
     if (!std.meta.eql(track.loaded, loaded)) return .{};
     return .{
@@ -323,32 +323,32 @@ fn held(loaded: Loaded, name: []const u8) lane.Track {
 
 test "a deck is shown from its report and its lane: the lane's name, the report's transport and tempo" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
-    const said: lane.Said = .{ .ready = held(first, "tone.wav") };
+    const said: lane.Said = .{ .held = .{ .ready = held(first, "tone.wav") } };
     const playing_fast = of(&reported(first, .playing, 30_000), &said, null, null, 0);
     try testing.expectEqualStrings("tone.wav", playing_fast.name);
     try testing.expect(playing_fast.playing);
     try testing.expectEqual(@as(i32, 30_000), playing_fast.tempo_ppm);
     try testing.expect(!of(&reported(first, .stopped, 0), &said, null, null, 0).playing);
     // a track whose volume has left is still the deck's
-    try testing.expectEqualStrings("tone.wav", of(&reported(first, .stopped, 0), &.{ .gone = held(first, "tone.wav") }, null, null, 0).name);
+    try testing.expectEqualStrings("tone.wav", of(&reported(first, .stopped, 0), &.{ .held = .{ .gone = held(first, "tone.wav") } }, null, null, 0).name);
 }
 
 test "a deck that holds nothing, or whose lane speaks of another load, shows nothing" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     const next: Loaded = .{ .lane = 0, .load = 8 };
     // the deck is empty, whatever its lane says
-    try testing.expectEqual(DeckView{}, of(&reported(null, .stopped, 0), &.{ .ready = held(first, "tone.wav") }, null, null, 0));
+    try testing.expectEqual(DeckView{}, of(&reported(null, .stopped, 0), &.{ .held = .{ .ready = held(first, "tone.wav") } }, null, null, 0));
     // the lane is ready with the next load while the deck still plays the one before
-    try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.{ .ready = held(next, "other.wav") }, null, null, 0));
+    try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.{ .held = .{ .ready = held(next, "other.wav") } }, null, null, 0));
     // the lane has nothing to say of a track
-    try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.empty, null, null, 0));
-    try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.{ .loading = .{ .request = 2 } }, null, null, 0));
+    try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.{}, null, null, 0));
+    try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } }, null, null, 0));
 }
 
 test "a deck's overview is shown only when it is of the load the deck plays; the mark follows the playhead" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     const next: Loaded = .{ .lane = 0, .load = 8 };
-    const said: lane.Said = .{ .ready = held(first, "tone.wav") };
+    const said: lane.Said = .{ .held = .{ .ready = held(first, "tone.wav") } };
     var report = reported(first, .playing, 0);
     report.at = .{ .frame = 11_025 };
     report.frames = 44_100;

@@ -106,7 +106,7 @@ thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .de
 /// Each deck's report and its lane's state, as last read whole: what a frame is made from.
 /// A deck is empty and its lane says nothing until each has published.
 reports: [board.decks]?engine.Report = @splat(null),
-lanes: [board.decks]loader.lane.Said = @splat(.empty),
+lanes: [board.decks]loader.lane.Said = @splat(.{}),
 /// Each deck's lane's overview, two copies: the one last read whole, which the frame draws,
 /// and the one the next read goes into, so a read that meets a write costs nothing kept.
 /// Read again only when its generation has moved: at most a column's worth of times a load.

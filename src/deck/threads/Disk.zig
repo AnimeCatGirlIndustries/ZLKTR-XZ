@@ -381,8 +381,9 @@ fn dispatchRequest(self: *Disk, asked: asking.Request) void {
         .load => |r| if (self.browser.chosen(r.choice)) |chosen| {
             self.loader.loadFile(r.deck, r.request, &chosen);
         } else {
-            // The display was stale. Keep the deck's current cache and say why.
-            self.shared.lane[lane.of(r.deck, 0)].publish(&.{ .refused = .{ .request = r.request, .why = .unknown_item } });
+            // a row of a page the browser no longer shows: refused with why, the track held
+            // staying
+            self.loader.refuseAsked(r.deck, r.request, .unknown_item);
         },
         .unload => |r| self.loader.unloadDeck(r.deck),
     }

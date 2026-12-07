@@ -290,15 +290,29 @@ fn saidOf(shared: *Disk.Shared, l: u8) ?lane.Said {
     return if (shared.lane[l].read(&said) != null) said else null;
 }
 
-fn awaitLane(shared: *Disk.Shared, l: u8, want: std.meta.Tag(lane.Said)) !lane.Said {
+/// What these cases wait for of a lane: `ready` and `gone` of the track it holds, `refused`
+/// and `loading` of the load asked, `empty` holding and asking nothing.
+const Wanted = enum { empty, loading, ready, gone, refused };
+
+fn says(said: lane.Said, want: Wanted) bool {
+    return switch (want) {
+        .empty => said.held == .none and said.asked == .none,
+        .loading => said.asked == .loading,
+        .ready => said.held == .ready,
+        .gone => said.held == .gone,
+        .refused => said.asked == .refused,
+    };
+}
+
+fn awaitLane(shared: *Disk.Shared, l: u8, want: Wanted) !lane.Said {
     const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     while (os.sys.monotonicNs() < until) {
-        if (saidOf(shared, l)) |said| if (said == want) return said;
+        if (saidOf(shared, l)) |said| if (says(said, want)) return said;
         far.sleepMs(5);
     }
     const last = saidOf(shared, l);
-    std.debug.print("lane {d}: wanted {t}, last said {?t}\n", .{ l, want, if (last) |s| std.meta.activeTag(s) else null });
-    if (last) |s| if (s == .refused) std.debug.print("refused: {t}\n", .{s.refused.why});
+    if (last) |said| std.debug.print("lane {d}: wanted {t}, last held {t} and asked {t}\n", .{ l, want, said.held, said.asked });
+    if (last) |said| if (said.asked == .refused) std.debug.print("refused: {t}\n", .{said.asked.refused.why});
     return error.TestUnexpectedResult;
 }
 
@@ -404,7 +418,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     const left = lane.of(.left, 0);
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 3, .choice = choice } }));
     os.sys.signal(shared.wake);
-    const ready = (try awaitLane(shared, left, .ready)).ready;
+    const ready = (try awaitLane(shared, left, .ready)).held.ready;
     try testing.expectEqual(@as(u32, 3), ready.request);
     try testing.expectEqual(@as(u32, tone_frames), ready.frames);
     try testing.expectEqualStrings("b chosen.wav", ready.name.slice());
@@ -419,13 +433,17 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     // Selecting an unsupported file fails that file; it does not pick a nearby track.
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 30, .choice = .{ .generation = page.generation, .row = 0 } } }));
     os.sys.signal(shared.wake);
-    try testing.expectEqual(@as(u32, 30), (try awaitLane(shared, lane.of(.right, 0), .refused)).refused.request);
+    try testing.expectEqual(@as(u32, 30), (try awaitLane(shared, lane.of(.right, 0), .refused)).asked.refused.request);
 
     // A refresh makes the old row stale. It cannot replace the existing left cache.
     page = try browse(shared, .refresh, page.generation);
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 31, .choice = choice } }));
     os.sys.signal(shared.wake);
-    try testing.expectEqual(@as(u32, 31), (try awaitLane(shared, left, .refused)).refused.request);
+    const stale = try awaitLane(shared, left, .refused);
+    try testing.expectEqual(@as(u32, 31), stale.asked.refused.request);
+    try testing.expectEqual(deck.core.Refusal.unknown_item, stale.asked.refused.why);
+    // and the lane still says the track it holds, so the screen draws it
+    try testing.expectEqual(@as(u32, 3), stale.held.ready.request);
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
 
     // a load let go of while a read of its is in flight: the next asked of the same lane is
@@ -446,12 +464,12 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     os.sys.signal(shared.wake);
     const asked_by = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     while (os.sys.monotonicNs() < asked_by) {
-        if (saidOf(shared, right)) |said| if (said == .loading and said.loading.request == 5) break;
+        if (saidOf(shared, right)) |said| if (said.asked == .loading and said.asked.loading.request == 5) break;
         far.sleepMs(5);
     }
-    try testing.expectEqual(@as(?u32, 5), if (saidOf(shared, right)) |said| (if (said == .loading) said.loading.request else null) else null);
+    try testing.expectEqual(@as(?u32, 5), if (saidOf(shared, right)) |said| (if (said.asked == .loading) said.asked.loading.request else null) else null);
     far_end.far.hold.store(false, .release);
-    const second = (try awaitLane(shared, right, .ready)).ready;
+    const second = (try awaitLane(shared, right, .ready)).held.ready;
     try testing.expectEqual(@as(u32, 5), second.request);
     try testing.expectEqualStrings("b chosen.wav", second.name.slice());
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, second.loaded, 0, &heard));

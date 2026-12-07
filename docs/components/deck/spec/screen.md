@@ -605,9 +605,10 @@ FORMAT`, `BROKEN FILE` (a header that is not its format's, or incomplete), `UNSU
 RATE`, `UNSUPPORTED DEPTH`, `UNSUPPORTED CHANNELS`, `UNSUPPORTED ENCODING`, `EMPTY FILE`,
 `TOO LONG`, `NO ROOM`.
 
-Needs from the disk line: a lane that is loading to say the name asked for, and to keep
-saying the track it holds while it loads another (today `loading` carries a request number
-alone, and the playing deck's name goes blank: the board's LOAD rows).
+The disk line's part is built: a lane says the track it holds (`lane.Said.held`) and the
+load asked (`asked`: `loading` with the file's name, or `refused` with why) apart, and keeps
+the track held until the new file is committed. The deck's band draws from `held`; the third
+line is this line's to draw.
 
 ### Cues and loops
 

@@ -172,17 +172,17 @@ fn ready(l: u8, asked: u64) ?lane.Track {
     while (os.sys.monotonicNs() - asked < whole_within_ns) : (os.sys.sleepNs(look_ns)) {
         var said: lane.Said = undefined;
         if (shared.lane[l].read(&said) == null) continue;
-        switch (said) {
+        switch (said.held) {
             .ready => |track| return track,
-            .refused => |of| {
-                log.err("nothing was loaded: {t}", .{of.why});
-                return null;
-            },
             .gone => {
                 log.err("the drive was not read from before the track was ready", .{});
                 return null;
             },
-            .empty, .loading => {},
+            .none => {},
+        }
+        if (said.asked == .refused) {
+            log.err("nothing was loaded: {t}", .{said.asked.refused.why});
+            return null;
         }
     }
     log.err("the track was not ready within {d} s", .{whole_within_ns / std.time.ns_per_s});
@@ -197,7 +197,7 @@ fn whole(l: u8) ?u64 {
     while (os.sys.monotonicNs() < until) : (os.sys.sleepNs(look_ns)) {
         if (shared.overview[l].read(&overview) != null and overview.filled == waveform.overview.columns) return os.sys.monotonicNs();
         var said: lane.Said = undefined;
-        if (shared.lane[l].read(&said) != null and said == .gone) {
+        if (shared.lane[l].read(&said) != null and said.held == .gone) {
             log.err("the drive was not read from before the track was whole", .{});
             return null;
         }

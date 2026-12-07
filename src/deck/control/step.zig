@@ -224,7 +224,9 @@ pub fn step(state: *State, input: Input) Effects {
         },
         .lane => |lane| {
             const d = @backingInt(lane.deck);
-            switch (lane.said) {
+            // Only what the lane holds moves a deck; a load under way or refused leaves the
+            // deck playing what it has, and what to say of it is the screen's.
+            switch (lane.said.held) {
                 // The track can be played: the deck is sent it, once, when it answers the
                 // load this function last asked for that deck.
                 .ready => |track| {
@@ -235,15 +237,14 @@ pub fn step(state: *State, input: Input) Effects {
                 },
                 // The lane holds nothing a deck can play: a deck that was sent a load is
                 // told to let it go. Its reads of the lane are silence already.
-                .empty, .loading => {
+                .none => {
                     if (state.holds[d] != null) {
                         state.holds[d] = null;
                         effects.add(.{ .deck = .{ .deck = lane.deck, .command = .unload } });
                     }
                 },
-                // The drive left: the deck plays on what is resident. A load refused: the
-                // deck is sent nothing, and why is the screen's to show.
-                .gone, .refused => {},
+                // Nothing more of it is read: the deck plays on what is resident.
+                .gone => {},
             }
         },
         .decks => |decks| {
@@ -676,53 +677,62 @@ test "a lane that says ready with the number asked sends its deck the load, once
     var state: State = .{};
     browsing(&state);
     _ = step(&state, changed(.{ .load = .left }, 1));
-    try expectNothing(step(&state, laneSaid(.left, .{ .loading = .{ .request = 1 } })));
+    try expectNothing(step(&state, laneSaid(.left, .{ .asked = .{ .loading = .{ .request = 1, .name = .of("a track.wav") } } })));
     const ready = trackOf(.left, 1, 7, 441_000);
-    try expectCommand(.left, .{ .load = .{ .of = ready.loaded, .frames = 441_000 } }, step(&state, laneSaid(.left, .{ .ready = ready })));
+    try expectCommand(.left, .{ .load = .{ .of = ready.loaded, .frames = 441_000 } }, step(&state, laneSaid(.left, .{ .held = .{ .ready = ready } })));
     try testing.expectEqual(@as(?u32, 1), state.holds[0]);
-    try expectNothing(step(&state, laneSaid(.left, .{ .ready = ready })));
-    try expectNothing(step(&state, laneSaid(.left, .{ .ready = ready })));
+    try expectNothing(step(&state, laneSaid(.left, .{ .held = .{ .ready = ready } })));
+    try expectNothing(step(&state, laneSaid(.left, .{ .held = .{ .ready = ready } })));
     try testing.expectEqual(@as(?u32, null), state.holds[1]);
 }
 
 test "a lane that is ready for a load this function did not last ask sends nothing" {
     var state: State = .{};
-    try expectNothing(step(&state, laneSaid(.left, .{ .ready = trackOf(.left, 9, 1, 1000) })));
+    try expectNothing(step(&state, laneSaid(.left, .{ .held = .{ .ready = trackOf(.left, 9, 1, 1000) } })));
     browsing(&state);
     _ = step(&state, changed(.{ .load = .left }, 1));
     _ = step(&state, changed(.{ .load = .left }, 0));
     _ = step(&state, changed(.{ .load = .left }, 1));
-    try expectNothing(step(&state, laneSaid(.left, .{ .ready = trackOf(.left, 1, 2, 1000) })));
+    try expectNothing(step(&state, laneSaid(.left, .{ .held = .{ .ready = trackOf(.left, 1, 2, 1000) } })));
     const second = trackOf(.left, 2, 3, 2000);
-    try expectCommand(.left, .{ .load = .{ .of = second.loaded, .frames = 2000 } }, step(&state, laneSaid(.left, .{ .ready = second })));
+    try expectCommand(.left, .{ .load = .{ .of = second.loaded, .frames = 2000 } }, step(&state, laneSaid(.left, .{ .held = .{ .ready = second } })));
 }
 
 test "a deck that was sent a load is told to let it go when its lane holds nothing to play, once" {
     var state: State = .{};
     browsing(&state);
     _ = step(&state, changed(.{ .load = .right }, 1));
-    _ = step(&state, laneSaid(.right, .{ .ready = trackOf(.right, 1, 4, 5000) }));
+    _ = step(&state, laneSaid(.right, .{ .held = .{ .ready = trackOf(.right, 1, 4, 5000) } }));
     _ = step(&state, changed(.{ .load = .right }, 0));
     try expectDisk(.{ .load = .{ .deck = .right, .request = 2, .choice = chosen_row } }, step(&state, changed(.{ .load = .right }, 1)));
-    try expectCommand(.right, .unload, step(&state, laneSaid(.right, .{ .loading = .{ .request = 2 } })));
-    try expectNothing(step(&state, laneSaid(.right, .{ .loading = .{ .request = 2 } })));
+    // the next load under way, the lane still holding the first: the deck plays on
+    const first = trackOf(.right, 1, 4, 5000);
+    try expectNothing(step(&state, laneSaid(.right, .{ .held = .{ .ready = first }, .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } })));
+    // committed, the first let go and the next not yet ready: the deck lets go, once
+    try expectCommand(.right, .unload, step(&state, laneSaid(.right, .{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } })));
+    try expectNothing(step(&state, laneSaid(.right, .{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } })));
     const next = trackOf(.right, 2, 5, 6000);
-    try expectCommand(.right, .{ .load = .{ .of = next.loaded, .frames = 6000 } }, step(&state, laneSaid(.right, .{ .ready = next })));
-    try expectCommand(.right, .unload, step(&state, laneSaid(.right, .empty)));
-    try expectNothing(step(&state, laneSaid(.right, .empty)));
-    try expectNothing(step(&state, laneSaid(.left, .empty)));
+    try expectCommand(.right, .{ .load = .{ .of = next.loaded, .frames = 6000 } }, step(&state, laneSaid(.right, .{ .held = .{ .ready = next } })));
+    try expectCommand(.right, .unload, step(&state, laneSaid(.right, .{})));
+    try expectNothing(step(&state, laneSaid(.right, .{})));
+    try expectNothing(step(&state, laneSaid(.left, .{})));
 }
 
-test "a drive that left and a load refused send a deck nothing" {
+test "a drive that left and a load refused send a deck nothing; the track held through a refused load stays the deck's" {
     var state: State = .{};
     browsing(&state);
     _ = step(&state, changed(.{ .load = .left }, 1));
     const held = trackOf(.left, 1, 2, 3000);
-    _ = step(&state, laneSaid(.left, .{ .ready = held }));
-    try expectNothing(step(&state, laneSaid(.left, .{ .gone = held })));
+    _ = step(&state, laneSaid(.left, .{ .held = .{ .ready = held } }));
+    try expectNothing(step(&state, laneSaid(.left, .{ .held = .{ .gone = held } })));
+    try testing.expectEqual(@as(?u32, 1), state.holds[0]);
+    // a load refused over it: the deck keeps it
+    _ = step(&state, changed(.{ .load = .left }, 0));
+    _ = step(&state, changed(.{ .load = .left }, 1));
+    try expectNothing(step(&state, laneSaid(.left, .{ .held = .{ .gone = held }, .asked = .{ .refused = .{ .request = 2, .why = .unknown_format } } })));
     try testing.expectEqual(@as(?u32, 1), state.holds[0]);
     _ = step(&state, changed(.{ .load = .right }, 1));
-    try expectNothing(step(&state, laneSaid(.right, .{ .refused = .{ .request = 2, .why = .unsupported_rate } })));
+    try expectNothing(step(&state, laneSaid(.right, .{ .asked = .{ .refused = .{ .request = 2, .why = .unsupported_rate } } })));
     try testing.expectEqual(@as(?u32, null), state.holds[1]);
 }
 
@@ -976,8 +986,8 @@ test "no input leaves more to be done than an input may" {
     const inputs = [_]Input{
         level(.{ .tempo = .left }, 0),         changed(.{ .tempo = .right }, 16383),
         changed(.browse, 1),                   .{ .decks = .{ .since_start_ms = 1 << 40 } },
-        changed(.{ .load = .left }, 1),        laneSaid(.left, .{ .ready = trackOf(.left, 1, 1, 10) }),
-        laneSaid(.left, .empty),               changed(.{ .shift = .left }, 1),
+        changed(.{ .load = .left }, 1),        laneSaid(.left, .{ .held = .{ .ready = trackOf(.left, 1, 1, 10) } }),
+        laneSaid(.left, .{}),                  changed(.{ .shift = .left }, 1),
         changedAt(.{ .shift = .right }, 0, 1), changed(.{ .jog_mode = .right }, 1),
         changed(.{ .tempo_reset = .left }, 1), changed(.{ .vinyl_speed = .right }, 700),
         tickAt(1 << 40),                       touchOn(.left, .lock, 1 << 40),

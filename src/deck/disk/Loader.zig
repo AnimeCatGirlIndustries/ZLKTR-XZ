@@ -60,28 +60,26 @@ const decoded_most = source_most + core.constants.audio.flac_max_block;
 pub const Source = io.Source;
 
 const Lane = struct {
-    state: enum {
-        /// Nothing loaded, nothing asked.
-        empty,
-        /// Asked, waiting for the region: another lane's load holds it.
-        waiting,
-        /// The file is being opened.
-        opening,
-        /// Its bytes are arriving and its header is not yet known.
-        reading,
-        /// Committed in the arena: its pages are being made; not yet ready.
-        filling,
-        /// Ready: its first pages are made, and the rest are being made or are.
-        ready,
-        /// Its drive left before every page was made, or after: what is resident stays.
-        gone,
-    } = .empty,
+    /// The load asked and not yet committed in the arena: none; waiting for the region,
+    /// another lane's load holding it; its file being opened; its bytes arriving and its
+    /// header not yet known. The track held stays as it is meanwhile.
+    asked: enum { none, waiting, opening, reading } = .none,
+    /// The track committed in the arena: none; its pages being made and not yet ready;
+    /// ready, its first pages made and the rest being made or made; gone, nothing more of it
+    /// read, what is resident staying.
+    holds: enum { none, filling, ready, gone } = .none,
+    /// The last load refused, until another is asked or the lane is let go.
+    refused: ?struct { request: u32, why: core.Refusal } = null,
     /// Counts every load and unload: an op's result carries the count it was asked under.
     epoch: u16 = 0,
-    /// The asker's number for the load.
+    /// The asker's number for the load asked, and its source.
     request: u32 = 0,
     source: Source = .{ .drive = .usb_1 },
-    /// The file: its path on its source.
+    /// The track held: the number it answered, its source, its name.
+    held_request: u32 = 0,
+    held_source: Source = .{ .drive = .usb_1 },
+    held_name: lane_module.Name = .{},
+    /// The file asked: its path on its source, from its turn for the region.
     path: [config.browser.path_bytes:0]u8 = undefined,
     path_len: u16 = 0,
     /// The browser's choice, held apart until the old load lets go of the path it borrows;
@@ -225,7 +223,7 @@ mp3: codec.mp3.Decoder = .{},
 pub fn init(self: *Loader, arena: *Arena, all: *io.Files, drives: *const [sockets]volume.Drive, said: *[lanes]rt.Published(Said), overviews: *[lanes]rt.Published(waveform.Overview), details: *[lanes]rt.Published(detail.Detail), artworks: *[lanes]rt.Published(lane_module.Artwork), region: []u8) void {
     self.* = .{ .arena = arena, .all = all, .drives = drives, .said = said, .overviews = overviews, .details = details, .artworks = artworks, .region = region };
     for (0..lanes) |l| {
-        self.say(@intCast(l), .empty);
+        self.tell(@intCast(l));
         self.overviews[l].publish(&self.lane[l].overview.view);
         self.details[l].publish(&self.lane[l].rows.view);
     }
@@ -234,7 +232,7 @@ pub fn init(self: *Loader, arena: *Arena, all: *io.Files, drives: *const [socket
 /// Whether any lane holds or is loading a track: the thread then looks again on its tick,
 /// for a deck's playhead and what is owed.
 pub fn holding(self: *const Loader) bool {
-    for (&self.lane) |*l| if (l.state != .empty) return true;
+    for (&self.lane) |*l| if (l.asked != .none or l.holds != .none) return true;
     for (self.closes) |c| if (c != null) return true;
     return false;
 }
@@ -255,35 +253,50 @@ pub fn busy(self: *const Loader) bool {
     return !load.stalled and load.next_page < self.lane[load.lane].pages;
 }
 
-/// The deck's lane lets its track go.
+/// The deck's lane lets its track go, and any load asked of it.
 pub fn unloadDeck(self: *Loader, deck: board.Deck) void {
-    self.unload(lane_module.of(deck, 0));
+    const l = lane_module.of(deck, 0);
+    self.dropAsked(l);
+    self.lane[l].refused = null;
+    self.release(l);
+    self.tell(l);
 }
 
 /// A file chosen in the browser, for this deck: copied before the browser can change. The
-/// file is loaded, or refused with why; no other file is tried. A lane that holds a track
-/// lets it go first.
+/// file is loaded, or refused with why; no other file is tried. The track the lane holds
+/// stays until the file is known to load. One still being made stops being made: kept,
+/// `gone`, if it was ready, else let go.
 pub fn loadFile(self: *Loader, deck: board.Deck, request_id: u32, chosen: *const browser.Chosen) void {
     const l = lane_module.of(deck, 0);
-    self.unload(l);
+    self.dropAsked(l);
+    self.stopMaking(l);
     const lane = &self.lane[l];
     lane.request = request_id;
-    lane.path_len = 0;
+    lane.refused = null;
     lane.chosen = .{ .chosen = chosen.*, .peer_epoch = self.peer_epoch };
     lane.asked_ns = os.sys.monotonicNs();
-    lane.state = .waiting;
+    lane.asked = .waiting;
     self.queue[self.queued] = l;
     self.queued += 1;
-    self.say(l, .{ .loading = .{ .request = request_id } });
+    self.tell(l);
 }
 
-/// The lane lets go of whatever it has: its pages are free, its load is ended, and a
-/// result still to come for it reaches nothing.
-fn unload(self: *Loader, l: u8) void {
+/// A load asked of this deck refused before it is begun: a choice of a page the browser no
+/// longer shows. The track held stays; a load asked before it is let go.
+pub fn refuseAsked(self: *Loader, deck: board.Deck, request_id: u32, why: core.Refusal) void {
+    const l = lane_module.of(deck, 0);
+    self.dropAsked(l);
+    self.lane[l].request = request_id;
+    self.refuse(l, why);
+}
+
+/// The load asked of the lane and not committed is let go: out of the queue, its load ended
+/// if it holds the region, and a result still to come for it reaching nothing.
+fn dropAsked(self: *Loader, l: u8) void {
     const lane = &self.lane[l];
-    if (lane.state == .empty) return;
+    if (lane.asked == .none) return;
     lane.epoch +%= 1;
-    if (self.active) |load| if (load.lane == l and !load.over) self.endLoad();
+    if (self.active) |load| if (load.lane == l and !load.over and load.info == null) self.endLoad();
     // out of the queue, the rest keeping their order
     var kept: u8 = 0;
     for (self.queue[0..self.queued]) |q| if (q != l) {
@@ -291,18 +304,39 @@ fn unload(self: *Loader, l: u8) void {
         kept += 1;
     };
     self.queued = kept;
-    switch (lane.state) {
-        .filling, .ready, .gone => self.arena.release(l),
-        .empty, .waiting, .opening, .reading => {},
+    lane.asked = .none;
+}
+
+/// The lane's track still being made, when it holds the region, made no more: a track
+/// ready plays on from what is resident (`gone`); one not yet ready is let go.
+fn stopMaking(self: *Loader, l: u8) void {
+    const load = self.active orelse return;
+    if (load.lane != l or load.over or load.info == null) return;
+    self.endLoad();
+    const lane = &self.lane[l];
+    switch (lane.holds) {
+        .ready => lane.holds = .gone,
+        .filling => self.release(l),
+        .none, .gone => {},
     }
+}
+
+/// The track the lane holds is let go: its pages are free, its overview and rows cleared.
+/// Its load ended first, if it holds the region.
+fn release(self: *Loader, l: u8) void {
+    const lane = &self.lane[l];
+    if (self.active) |load| if (load.lane == l and !load.over and load.info != null) {
+        lane.epoch +%= 1;
+        self.endLoad();
+    };
+    if (lane.holds != .none) self.arena.release(l);
+    lane.holds = .none;
     lane.overview.clear();
     self.overviews[l].publish(&lane.overview.view);
     lane.rows.clear();
     lane.rows_changed = false;
     lane.remake_from = null;
     self.details[l].publish(&lane.rows.view);
-    lane.state = .empty;
-    self.say(l, .empty);
 }
 
 /// The load that holds the region is over. An op of it still in flight borrows the region
@@ -347,29 +381,20 @@ fn readEnded(self: *Loader, load: *Load) void {
 /// A drive is leaving: what was loaded from it is gone, and a load from it is refused or
 /// goes on with the bytes that arrived.
 pub fn left(self: *Loader, source: Source) void {
-    if (self.active) |*load| if (!load.over) {
-        const lane = &self.lane[load.lane];
-        if (lane.source.eql(source)) switch (lane.state) {
-            .opening, .reading => {
-                const asked = lane.request;
-                const l = load.lane;
-                self.unload(l);
-                self.say(l, .{ .refused = .{ .request = asked, .why = .no_stick } });
-            },
-            // nothing more arrives: what has is made into pages, and the lane is gone at
-            // the first page it does not hold. A read in flight still comes back, given up
-            // by `Files` as the volume leaves.
-            .filling, .ready => self.readEnded(load),
-            .empty, .waiting, .gone => {},
-        };
+    if (self.active) |*load| if (!load.over and self.lane[load.lane].source.eql(source)) {
+        // a load not committed is refused, the track held staying; a committed one gets
+        // nothing more: what has arrived is made into pages, and the lane is gone at the
+        // first page it does not hold. A read in flight still comes back, given up by
+        // `Files` as the volume leaves.
+        if (load.info == null) self.refuse(load.lane, .no_stick) else self.readEnded(load);
     };
     for (&self.lane, 0..) |*lane, i| {
-        if (!lane.source.eql(source)) continue;
-        const holds_region = if (self.active) |load| load.lane == i and !load.over else false;
+        if (!lane.held_source.eql(source)) continue;
+        const holds_region = if (self.active) |load| load.lane == i and !load.over and load.info != null else false;
         if (holds_region) continue;
-        if (lane.state == .ready) {
-            lane.state = .gone;
-            self.say(@intCast(i), .{ .gone = self.track(lane) });
+        if (lane.holds == .ready) {
+            lane.holds = .gone;
+            self.tell(@intCast(i));
         }
     }
 }
@@ -409,7 +434,7 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
                 load.read_end = false;
                 load.failures = 0;
                 load.info = null;
-                lane.state = .reading;
+                lane.asked = .reading;
             },
             else => self.refuse(l, .open_failed),
         },
@@ -456,7 +481,7 @@ fn look(self: *Loader, l: u8) void {
             self.art.len = @intCast(n);
             load.find = null;
             // ready already: what is found late is published now
-            if (self.lane[l].state == .ready) self.showArt(l);
+            if (self.lane[l].holds == .ready) self.showArt(l);
         },
         .none => load.find = null,
         // no more will arrive: what was not held is not there
@@ -529,7 +554,9 @@ fn parse(self: *Loader, l: u8) void {
     const pages = std.math.divCeil(u32, frames, page_frames) catch unreachable;
     // converted whole: a track its lane cannot hold whole is not loaded
     if (pages > Arena.share) return self.refuse(l, .too_long);
-    // the one point the lane is committed: everything that could refuse it has been asked
+    // the one point the lane is committed: everything that could refuse it has been asked.
+    // The track held is let go now, for its pages are the lane's share
+    self.release(l);
     switch (self.arena.reserve(l, pages)) {
         .reserved => {},
         .out_of_memory, .below_use => return self.refuse(l, .out_of_memory),
@@ -563,17 +590,24 @@ fn parse(self: *Loader, l: u8) void {
     lane.rows_changed = false;
     lane.remake_from = null;
     self.details[l].publish(&lane.rows.view);
-    lane.state = .filling;
+    lane.asked = .none;
+    lane.holds = .filling;
+    lane.held_request = lane.request;
+    lane.held_source = lane.source;
+    const path = lane.path[0..lane.path_len];
+    // a peer's file is named by its last name, as a drive's in its root
+    lane.held_name = .of(if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| path[slash + 1 ..] else path);
+    self.tell(l);
     log.info("lane {d}: {s}: {t}, {d} frames at {d} Hz, {?d} bits: {d} pages", .{ l, lane.path[0..lane.path_len], std.meta.activeTag(info), info.frames(), info.rate(), info.bits(), pages });
 }
 
-/// The load is not made: said, with why, and the lane is empty.
+/// The load asked is not made: let go, and said with why. The track held is as it was.
 fn refuse(self: *Loader, l: u8, why: core.Refusal) void {
     const lane = &self.lane[l];
-    const asked = lane.request;
     log.info("lane {d}: nothing loaded ({t})", .{ l, why });
-    self.unload(l);
-    self.say(l, .{ .refused = .{ .request = asked, .why = why } });
+    self.dropAsked(l);
+    lane.refused = .{ .request = lane.request, .why = why };
+    self.tell(l);
 }
 
 /// Whether a page's source frames could be had: had, here; not until more of the file
@@ -792,9 +826,9 @@ fn makePages(self: *Loader, until: u64) void {
         now = os.sys.monotonicNs();
         load.spent.waveform_ns += now - began;
         load.next_page += 1;
-        if (lane.state == .filling and load.next_page >= @min(lane.pages, config.load.ready_pages)) {
-            lane.state = .ready;
-            self.say(l, .{ .ready = self.track(lane) });
+        if (lane.holds == .filling and load.next_page >= @min(lane.pages, config.load.ready_pages)) {
+            lane.holds = .ready;
+            self.tell(l);
             self.showArt(l);
             log.info("lane {d}: ready {d} ms after it was asked, {d} of the file's bytes read", .{ l, (now - lane.asked_ns) / std.time.ns_per_ms, load.arrived });
         }
@@ -814,13 +848,13 @@ fn makePages(self: *Loader, until: u64) void {
 fn lost(self: *Loader, l: u8) void {
     const lane = &self.lane[l];
     self.endLoad();
-    switch (lane.state) {
+    switch (lane.holds) {
         .filling, .ready => {
-            lane.state = .gone;
-            self.say(l, .{ .gone = self.track(lane) });
+            lane.holds = .gone;
+            self.tell(l);
             log.info("lane {d}: its drive is not read from any more: what is resident plays on", .{l});
         },
-        else => {},
+        .none, .gone => {},
     }
 }
 
@@ -835,7 +869,7 @@ pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engi
         if (published.read(&report) == null) continue;
         const l = lane_module.of(deck, 0);
         const lane = &self.lane[l];
-        if (lane.state != .filling and lane.state != .ready and lane.state != .gone) continue;
+        if (lane.holds == .none) continue;
         // a playhead of another load is not this lane's
         const of = report.of orelse continue;
         if (@as(u32, @bitCast(of)) != @as(u32, @bitCast(lane.loaded))) continue;
@@ -894,28 +928,24 @@ fn advance(self: *Loader, until: u64) !void {
     }
     const l = load.lane;
     const lane = &self.lane[l];
-    switch (lane.state) {
-        .opening => if (!load.flying) {
-            try self.ask(l, .open, .{ .open = .{ .volume = lane.source.volume(), .path = lane.path[0..lane.path_len :0], .access = .read } });
-        },
-        .reading, .filling, .ready => {
-            if (!load.flying and !load.read_end) if (load.file) |file| {
-                const free = self.room(load);
-                if (free == 0 and load.stalled) {
-                    // the window full of bytes a page needs, and no page made of them: no
-                    // read could change that
-                    log.warn("lane {d}: the load window's {d} bytes from byte {d} make no page", .{ l, self.region.len, load.base });
-                    return self.lost(l);
-                }
-                if (free != 0) {
-                    const at: usize = @intCast(load.arrived - load.base);
-                    const want: usize = @intCast(@min(config.load.read_bytes, free, load.file_bytes - load.arrived));
-                    if (want != 0) try self.ask(l, .read, .{ .read = .{ .file = file, .offset = load.arrived, .into = self.region[at..][0..want] } });
-                }
-            };
-            self.makePages(until);
-        },
-        .empty, .waiting, .gone => {},
+    if (load.info == null and lane.asked == .opening) {
+        if (!load.flying) try self.ask(l, .open, .{ .open = .{ .volume = lane.source.volume(), .path = lane.path[0..lane.path_len :0], .access = .read } });
+    } else {
+        if (!load.flying and !load.read_end) if (load.file) |file| {
+            const free = self.room(load);
+            if (free == 0 and load.stalled) {
+                // the window full of bytes a page needs, and no page made of them: no
+                // read could change that
+                log.warn("lane {d}: the load window's {d} bytes from byte {d} make no page", .{ l, self.region.len, load.base });
+                return self.lost(l);
+            }
+            if (free != 0) {
+                const at: usize = @intCast(load.arrived - load.base);
+                const want: usize = @intCast(@min(config.load.read_bytes, free, load.file_bytes - load.arrived));
+                if (want != 0) try self.ask(l, .read, .{ .read = .{ .file = file, .offset = load.arrived, .into = self.region[at..][0..want] } });
+            }
+        };
+        self.makePages(until);
     }
 }
 
@@ -969,8 +999,9 @@ fn begin(self: *Loader) void {
             .peer => self.peer_present and chosen.peer_epoch == self.peer_epoch,
         };
         if (!there) {
-            lane.state = .empty;
-            self.say(l, .{ .refused = .{ .request = lane.request, .why = .no_stick } });
+            lane.asked = .none;
+            lane.refused = .{ .request = lane.request, .why = .no_stick };
+            self.tell(l);
             continue;
         }
         lane.source = chosen.chosen.source;
@@ -979,7 +1010,7 @@ fn begin(self: *Loader) void {
         lane.path_len = @intCast(path.len);
         lane.path[lane.path_len] = 0;
         self.active = .{ .lane = l };
-        lane.state = .opening;
+        lane.asked = .opening;
         return;
     }
 }
@@ -1033,16 +1064,31 @@ fn close(self: *Loader, file: files.File) void {
     log.err("a file could not be queued to be closed", .{});
 }
 
-fn track(self: *const Loader, lane: *const Lane) lane_module.Track {
-    _ = self;
-    // a peer's file is named by its last name, as a drive's, which is in its root
-    const path = lane.path[0..lane.path_len];
-    const name = if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| path[slash + 1 ..] else path;
-    return .{ .request = lane.request, .loaded = lane.loaded, .frames = lane.frames, .name = .of(name) };
-}
-
-fn say(self: *Loader, l: u8, what: Said) void {
-    self.said[l].publish(&what);
+/// What a lane says, published: the track it holds while ready or gone; the load asked,
+/// or the track committed and not yet ready, as loading; else the last refused.
+fn tell(self: *Loader, l: u8) void {
+    const lane = &self.lane[l];
+    const track: lane_module.Track = .{ .request = lane.held_request, .loaded = lane.loaded, .frames = lane.frames, .name = lane.held_name };
+    // the file asked by its last name, from the choice: the lane's path is the old load's
+    // until the asked one begins
+    const path = if (lane.chosen) |*c| c.chosen.path.slice() else "";
+    const asked_name: lane_module.Name = .of(if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| path[slash + 1 ..] else path);
+    const said: Said = .{
+        .held = switch (lane.holds) {
+            .none, .filling => .none,
+            .ready => .{ .ready = track },
+            .gone => .{ .gone = track },
+        },
+        .asked = if (lane.asked != .none)
+            .{ .loading = .{ .request = lane.request, .name = asked_name } }
+        else if (lane.holds == .filling)
+            .{ .loading = .{ .request = lane.held_request, .name = lane.held_name } }
+        else if (lane.refused) |r|
+            .{ .refused = .{ .request = r.request, .why = r.why } }
+        else
+            .none,
+    };
+    self.said[l].publish(&said);
 }
 
 test "a page of the deepest file at the highest rate that loads needs no more of its frames than the staging holds" {
