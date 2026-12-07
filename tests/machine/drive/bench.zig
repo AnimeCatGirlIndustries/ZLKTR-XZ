@@ -188,3 +188,56 @@ pub fn forgetFiles() !void {
     defer os.sys.close(fd);
     try testing.expectEqual(@as(usize, 1), os.sys.write(fd, "3").wrote);
 }
+
+// ---- the browser, and LOAD as a hand asks it
+
+const browser = deck.disk.browser;
+
+/// The browser's next page that is ready and of another generation than `after`.
+pub fn awaitPage(shared: *Disk.Shared, after: ?u32) !browser.View {
+    const until = os.sys.monotonicNs() + within_ns;
+    var view: browser.View = undefined;
+    while (os.sys.monotonicNs() < until) {
+        if (shared.browser.read(&view) != null and view.state == .ready and (after == null or after.? != view.generation)) return view;
+        far.sleepMs(5);
+    }
+    return error.TestUnexpectedResult;
+}
+
+/// The browser moved, as the controls thread asks it: its next page waited for.
+pub fn browse(shared: *Disk.Shared, action: browser.Action, generation: u32) !browser.View {
+    try testing.expect(shared.requests.push(&.{ .browse = action }));
+    os.sys.signal(shared.wake);
+    return awaitPage(shared, generation);
+}
+
+/// The browser at a source's root, listed afresh: back to the first page by UP, the source
+/// waited for until it is there, then entered.
+pub fn browseTo(shared: *Disk.Shared, source: browser.Source) !browser.View {
+    var view = try awaitPage(shared, null);
+    while (view.place != null) view = try browse(shared, .up, view.generation);
+    const until = os.sys.monotonicNs() + within_ns;
+    while (!view.present.of(source)) {
+        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
+        far.sleepMs(5);
+        view = try awaitPage(shared, null);
+    }
+    const row: u8 = for (browser.Source.all, 0..) |s, i| {
+        if (s.eql(source)) break @intCast(i);
+    } else unreachable;
+    return browse(shared, .{ .enter = .{ .generation = view.generation, .row = row } }, view.generation);
+}
+
+/// LOAD into a deck as a hand asks it: the browser at the source's root, the row that names
+/// `name` chosen, and its load asked under `request`.
+pub fn loadNamed(shared: *Disk.Shared, deck_of: board.Deck, request: u32, source: browser.Source, name: []const u8) !void {
+    const view = try browseTo(shared, source);
+    const row: u8 = for (view.rows[0..view.count], 0..) |*r, i| {
+        if (std.mem.eql(u8, r.name.slice(), name)) break @intCast(i);
+    } else {
+        std.debug.print("no row names {s} in {s}\n", .{ name, view.path.slice() });
+        return error.TestUnexpectedResult;
+    };
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = deck_of, .request = request, .choice = .{ .generation = view.generation, .row = row } } }));
+    os.sys.signal(shared.wake);
+}

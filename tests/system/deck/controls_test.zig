@@ -69,7 +69,7 @@ test "the navigator publication reaches controls and the chosen row reaches disk
     var made: Made = .{};
     try made.begin();
     defer made.end();
-    var page: deck.disk.browser.View = .{ .generation = 9, .state = .ready, .count = 2 };
+    var page: deck.disk.browser.View = .{ .generation = 9, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 2 };
     page.rows[0] = .{ .name = .of("folder"), .directory = true, .bytes = 0 };
     page.rows[1] = .{ .name = .of("chosen.wav"), .directory = false, .bytes = 100 };
     made.browser.publish(&page);
@@ -128,12 +128,21 @@ test "LOAD pressed is a request on the disk thread's ring and its wake; its lane
     try made.begin();
     defer made.end();
     const controls = &made.controls;
+    var page: deck.disk.browser.View = .{ .generation = 4, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 1 };
+    page.rows[0] = .{ .name = .of("tone.wav"), .directory = false, .bytes = 100 };
+    made.browser.publish(&page);
+    controls.look();
 
-    // LOAD for the left deck: one request, numbered, and the disk thread woken once
-    controls.feed(changed(.{ .load = .left }, 1));
+    // LOAD with the browser closed opens it and asks nothing; again, with its first row
+    // chosen, one request, numbered, and the disk thread woken once
     var request: deck.disk.Request = undefined;
+    controls.feed(changed(.{ .load = .left }, 1));
+    try testing.expect(!made.requests.pop(&request));
+    try testing.expect(controls.state.browser != null);
+    controls.feed(changed(.{ .load = .left }, 0));
+    controls.feed(changed(.{ .load = .left }, 1));
     try testing.expect(made.requests.pop(&request));
-    try testing.expectEqual(deck.disk.Request{ .load = .{ .deck = .left, .request = 1 } }, request);
+    try testing.expectEqual(deck.disk.Request{ .load = .{ .deck = .left, .request = 1, .choice = .{ .generation = 4, .row = 0 } } }, request);
     try testing.expect(!made.requests.pop(&request));
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
 

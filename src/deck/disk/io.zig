@@ -22,8 +22,37 @@ pub const Who = union(enum) {
     /// A file let go of: its result changes nothing.
     closed,
 
-    /// A track's file opened and read; a peer's directory opened and read, to find one.
-    pub const What = enum { open, read, list_open, list_read };
+    /// A track's file opened, and read.
+    pub const What = enum { open, read };
+};
+
+/// Where a track or a folder is read from: a socket's drive, or the peer.
+pub const Source = union(enum) {
+    drive: Socket,
+    peer,
+
+    pub fn volume(self: Source) files.Volume {
+        return switch (self) {
+            .drive => |socket| volumeOf(socket),
+            .peer => peer,
+        };
+    }
+
+    pub fn eql(a: Source, b: Source) bool {
+        return switch (a) {
+            .drive => |s| b == .drive and b.drive == s,
+            .peer => b == .peer,
+        };
+    }
+
+    /// Every source, in the order the browser's first page lists them: each socket's drive,
+    /// then the peer.
+    pub const all = all: {
+        var list: [sockets + 1]Source = undefined;
+        for (std.enums.values(Socket), 0..) |socket, i| list[i] = .{ .drive = socket };
+        list[sockets] = .peer;
+        break :all list;
+    };
 };
 
 pub const Files = files.Files(Who, .{ .flights = config.files.in_flight, .volumes = sockets + 2, .open = config.files.open, .peer = .{ .files = config.files.peer_files, .requests = config.files.peer_in_flight, .msize = config.net.msize, .flush_within_ns = config.load.read_within_ms * std.time.ns_per_ms } });

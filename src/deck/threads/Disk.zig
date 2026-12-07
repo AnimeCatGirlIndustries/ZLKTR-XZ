@@ -171,7 +171,9 @@ peer_given_up: bool = false,
 /// A list the helper had no room for: handed over at a later turn.
 lists_owed: bool = false,
 browser: navigator.Browser = .{},
-browser_said: struct { generation: u32 = 0, state: @FieldType(navigator.View, "state") = .offline } = .{},
+/// The navigator's page as last published: published again when either moves. None before
+/// the first.
+browser_said: ?struct { generation: u32, state: @FieldType(navigator.View, "state") } = null,
 
 /// Make the thread's value, in place: `tracks` is the arena, placed by the program and
 /// this thread's alone to write; `region` the load region (`config.load.region_bytes`),
@@ -376,27 +378,28 @@ fn turn(self: *Disk, all: *Files) !void {
 fn dispatchRequest(self: *Disk, asked: asking.Request) void {
     switch (asked) {
         .browse => |action| self.browser.ask(action),
-        .load => |r| if (r.choice) |choice| {
-            if (self.browser.chosen(choice)) |path| {
-                self.loader.loadPath(r.deck, r.request, &path);
-            } else {
-                // The display was stale. Keep the deck's current cache and say why.
-                self.shared.lane[lane.of(r.deck, 0)].publish(&.{ .refused = .{ .request = r.request, .why = .unknown_item } });
-            }
-        } else self.loader.request(asked),
-        .unload => self.loader.request(asked),
+        .load => |r| if (self.browser.chosen(r.choice)) |chosen| {
+            self.loader.loadFile(r.deck, r.request, &chosen);
+        } else {
+            // The display was stale. Keep the deck's current cache and say why.
+            self.shared.lane[lane.of(r.deck, 0)].publish(&.{ .refused = .{ .request = r.request, .why = .unknown_item } });
+        },
+        .unload => |r| self.loader.unloadDeck(r.deck),
     }
 }
 
 fn browse(self: *Disk, all: *Files) !void {
-    self.browser.connected(self.peer_is.state == .present and !self.thread.stopAsked());
+    var present: navigator.Present = .{ .peer = self.peer_is.state == .present and !self.thread.stopAsked() };
+    for (std.enums.values(Socket)) |socket| present.drives[@backingInt(socket)] = self.drives[@backingInt(socket)].state == .present and !self.thread.stopAsked();
+    self.browser.sources(present);
     if (self.browser.next()) |op| switch (try all.submit(op, .browser, os.sys.monotonicNs() + config.load.read_within_ms * std.time.ns_per_ms)) {
         .flying => self.browser.asked(),
         .full => {},
         .refused => |fault| self.browser.done(.{ .failed = fault }),
     };
     const view = &self.browser.view;
-    if (self.browser_said.generation != view.generation or self.browser_said.state != view.state) {
+    const moved = if (self.browser_said) |said| said.generation != view.generation or said.state != view.state else true;
+    if (moved) {
         self.shared.browser.publish(view);
         self.browser_said = .{ .generation = view.generation, .state = view.state };
     }
@@ -535,7 +538,6 @@ fn told(self: *Disk, all: *Files, news: Files.Told) !void {
 
 fn setPeer(self: *Disk, is: Peer) void {
     self.peer_is = is;
-    self.browser.connected(is.state == .present and !self.thread.stopAsked());
     self.shared.peer.publish(&is);
 }
 

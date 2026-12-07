@@ -556,7 +556,7 @@ fn selectedLoadAsked(running: *Running, of: board.Deck) bool {
     var request: deck.disk.Request = undefined;
     while (running.requests.pop(&request)) {
         if (request != .load or request.load.deck != of) continue;
-        const choice = request.load.choice orelse return false;
+        const choice = request.load.choice;
         return choice.generation == 17 and choice.row == 2 and os.sys.taken(running.disk_wake) != 0;
     }
     return false;
@@ -575,7 +575,7 @@ fn awaitSelection(running: *Running, row: u8) !void {
 
 test "MENU and BROWSE at the mixer open their screens; selector and pressure-bearing touch select the file that LOAD asks for" {
     var running: Running = .{};
-    var page: deck.disk.browser.View = .{ .generation = 17, .state = .ready, .count = 3 };
+    var page: deck.disk.browser.View = .{ .generation = 17, .state = .ready, .place = .peer, .count = 3 };
     for (page.rows[0..page.count]) |*row| row.* = .{ .name = .of("track.wav"), .directory = false, .bytes = 100 };
     running.browser.publish(&page);
     try running.begin();

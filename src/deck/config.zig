@@ -601,10 +601,6 @@ pub const load = struct {
     /// thirty-second of that a block.
     pub const turn_budget_us = 5_000;
 
-    /// A choice: how many files of a drive's root are tried, in the order of their names,
-    /// before a load is refused.
-    pub const candidates = 16;
-
     /// A choice: pages resident from a track's start before it is said to be ready: two
     /// seconds, which was xzii's window at a point (its `stream.point_frames`).
     pub const ready_pages = 22;

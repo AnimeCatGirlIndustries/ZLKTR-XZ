@@ -438,16 +438,17 @@ since the source was last read, as a second's worth (`info.perSecond`).
 
 ### The file browser
 
-In the menu's place (`scene/browser.zig`). It lists the paired desktop's files from the
-folder `lib` down, a page of `config.browser.entries` (32) names sorted by their bytes
-(`disk/browser.zig`).
+In the menu's place (`scene/browser.zig`). Its first page is the sources: `USB 1`, `USB 2`
+and `DESKTOP`. Entered, a source's folders are listed from its root (a stick's own root, the
+desktop's `lib`), a page of `config.browser.entries` (32) names sorted by their bytes, a name
+beginning `.` never shown (`disk/browser.zig`).
 
 | Part | Place |
 |---|---|
 | The toolbar | six cells 84 by 40 at y 64: `UP` x 128, `OPEN` x 220, `PREV` x 312, `NEXT` x 404, `REFRESH` x 496, `CLOSE` x 588; a label is dim when its button does nothing now |
-| The path | one dim line at y 112, the path folded, cut to 544 pixels |
+| The path | one dim line at y 112: `SOURCES` on the first page, else the source's name and the folders below its root (`USB 1/a folder`, `DESKTOP/a library/audio`), folded, cut to 544 pixels |
 | The rows | eight at once (`targets.browser_rows_fit`), each 544 by 40 (`config.screen.overlay_row`) from y 136 |
-| A row | a `cell`; the name folded, 38 characters at most; `DIR` or `FILE`, dim, at its right |
+| A row | a `cell`; the name folded, 38 characters at most; at its right, dim, `DIR` or `FILE`, or on the first page `PRESENT`, else `EMPTY` (a socket) or `NO SERVER` (the desktop) |
 | The row chosen | a bar 4 wide in `chosen` at its left, its name in `chosen` |
 
 A message takes the first row's place, dim, and no rows are drawn:
@@ -455,7 +456,6 @@ A message takes the first row's place, dim, and no rows are drawn:
 | Message | When |
 |---|---|
 | `READING FILES` | a request is on its way, or the page is being read |
-| `NO CONNECTED SERVER` | no peer is present |
 | `CANNOT READ - REFRESH TO RETRY` | the read failed |
 | `EMPTY FOLDER` | the page is ready and holds nothing |
 
@@ -463,13 +463,14 @@ A message takes the first row's place, dim, and no rows are drawn:
 |---|---|
 | BROWSE pressed | closes the menu; opens the browser, or closes it if open |
 | The browse knob turned | moves the choice by its steps, held to the page; the rows scroll to keep it in sight |
-| The browse knob pushed, or `OPEN` | enters the chosen folder |
+| The browse knob pushed, or `OPEN` | enters the chosen folder, or on the first page the chosen source when it is there |
 | A touch on a row | chooses it |
-| `UP` | the folder above, when not at `lib` |
+| `UP` | the folder above; at a source's root, the first page |
 | `PREV`, `NEXT` | the page before or after, when there is one |
-| `REFRESH` | reads the folder again, when a peer is present |
+| `REFRESH` | reads the folder again, when a source is entered |
 | `CLOSE` | closes the browser |
-| LOAD, with the browser open | loads the chosen file into that deck; nothing for a folder |
+| LOAD, with the browser open | loads the chosen file into that deck; nothing for a folder or on the first page |
+| LOAD, with the browser closed | closes the menu and opens the browser on the source last used (the first page when that source is gone); nothing is loaded |
 | MENU | back to the menu |
 
 A choice belongs to one generation of the page: a page of another generation shows no row
@@ -653,22 +654,9 @@ the links line's, set at the same moment.
 
 ### A file browser for a stick
 
-Today LOAD from a stick takes the first loadable file of its root. The browser that lists
-the desktop's files would list a stick's too, from a first page that chooses where:
-
-| Row | Shows | A touch or the knob's push |
-|---|---|---|
-| `USB 1`, `USB 2` | the volume's name and `PRESENT`, or its state as INFO says it, dim | enters the stick's root, when present |
-| `DESKTOP` | the paired desktop's name, or `NO SERVER`, dim | enters `lib`, as the browser does now |
-
-From there the browser is as it is now: the toolbar, the path (`USB 1/` and the folders),
-the rows, the choice, LOAD into a deck. `UP` at a stick's root goes back to the first
-page. A file a deck holds is marked `L` or `R` at the row's right, in `chosen`. The
-library on a drive (its database, sorted views) replaces the folders when the disk line's
-spec of the library says what it holds.
-
-Needs from the disk line: the navigator listing a stick's directories as it lists the
-peer's, and the first page's sources.
+Built as proposed here: [the file browser](#the-file-browser) above. Not yet built of it: a
+file a deck holds marked `L` or `R` at its row's right; the volume's name on the first page;
+the library's lists in place of the folders, when the disk line's library is built.
 
 ### Portability
 

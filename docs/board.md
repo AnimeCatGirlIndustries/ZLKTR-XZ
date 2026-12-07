@@ -107,7 +107,6 @@ the container's code, the deck's reader) until the owner has read them.
 | With a preset chosen, does the knob take the time over from its first turn (the value jumps to the knob's place), or keep the catch-up? | the preset row below |
 | A deck program that keeps failing: retried for ever at a capped interval, with the failure on the screen? | the supervisor's give-up row |
 | Standby ([controls.md](components/deck/spec/controls.md), "Standby and wake (Proposed)"): the shape is settled (below, Supervisor). Still to answer: refused while a deck plays, or the decks stopped? Woken by any key, or the standby key alone? An idle time, and its default? | building standby |
-| LOAD with the navigator closed: open the navigator on the last source and load nothing (proposed), in place of the first loadable file? ([library.md](components/deck/spec/library.md)) | the USB browser's LOAD; deleting the first-file rule |
 | Which control ejects a stick, and what the screen shows for a full, read-only or unchecked drive | eject; the drive's states on the screen |
 | Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
 | The library's tables and columns and the container's layout, as proposed in core (`../zlktr-core/docs/spec/schema.md`, `tables.md`, `container.md`): to be read and settled by the owner. The shape (one file a library, assets a table, a container under `.zlktr`) is settled | everything built on the library: core's statements and batch, the deck's reader, the desktop's scanner |
@@ -182,12 +181,11 @@ the container's code, the deck's reader) until the owner has read them.
 |---|---|---|
 | A LOAD that is refused drops the track that was playing: the lane is unloaded before the new file is known to load | open (`disk/Loader.zig` `request`) | remediation |
 | A LOAD on a stale browser row blanks that deck's screen while it plays | open (`threads/Disk.zig` `dispatchRequest`) | remediation |
-| LOAD from a stick takes the first loadable file of its root: a stand-in. A USB file browser | specified ([library.md](components/deck/spec/library.md), "A file browser for a stick"); LOAD with the navigator closed waits on the owner | Filesystem and cache abstraction layer |
+| A USB file browser: its first page the sources (USB 1, USB 2, the desktop); LOAD loads the file chosen; LOAD with the browser closed opens it on the last source. The first-loadable-file stand-in is deleted | built ([library.md](components/deck/spec/library.md), "A file browser for a stick"); the owner reads it at the unit | Filesystem and cache abstraction layer |
 | A track over about 17 minutes is refused | open | Filesystem and cache abstraction layer |
-| `too_long` and `out_of_memory` end the search instead of trying the next file | open (`disk/Loader.zig`) | Filesystem and cache abstraction layer |
 | Cover art is dropped when the last page is made before the file's tail arrives. (The other half, a picture whose bytes straddle a read, is fixed in core's `audio.picture`: it waits) | open (`disk/Loader.zig` `endLoad`) | Filesystem and cache abstraction layer |
 | A listing read refused for want of room is never asked again: the load hangs | fixed: asked again at the loader's next turn (`disk/Loader.zig`, `advance`). No test fills the table at that moment | 9p and network code audit |
-| A stick prepared on macOS (`._name` files first) can refuse LOAD | open | Filesystem and cache abstraction layer |
+| A stick prepared on macOS (`._name` files first) can refuse LOAD | built: the browser hides names beginning `.`, and LOAD loads the file chosen, never a first file; not seen on the unit | Filesystem and cache abstraction layer |
 | The decoder tests reimplement the loader's decode loop; the only MP3 through the loader is silence | open (`tests/encoded/`) | Filesystem and cache abstraction layer |
 | MPEG-2, MPEG-2.5 and 32 kHz MP3 are refused by the rate check | open | Filesystem and cache abstraction layer |
 | Waveforms are peak only; one stem | not built further | Filesystem and cache abstraction layer |

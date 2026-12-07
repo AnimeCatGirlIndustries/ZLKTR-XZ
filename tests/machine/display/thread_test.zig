@@ -244,7 +244,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.picture();
     far.pixel(273, 117, label);
     try step.caughtUp();
-    var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .path = .of("lib/library/audio"), .count = 2 };
+    var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .place = .peer, .path = .of("DESKTOP/library/audio"), .count = 2 };
     file_page.rows[0] = .{ .name = .of("FIRST.WAV"), .directory = false, .bytes = 100 };
     file_page.rows[1] = .{ .name = .of("CHOSEN.WAV"), .directory = false, .bytes = 200 };
     browser.publish(&file_page);

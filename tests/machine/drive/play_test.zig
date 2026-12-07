@@ -250,8 +250,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     far.sleepMs(500);
 
     // LOAD, as the controls thread asks it; the deck sent its load once its lane is ready
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 31 } }));
-    os.sys.signal(shared.wake);
+    try bench.loadNamed(shared, .left, 31, .{ .drive = .usb_1 }, "a tone to play.wav");
     const ready = ready: {
         const limit = os.sys.monotonicNs() + patience_ns;
         while (os.sys.monotonicNs() < limit) : (far.sleepMs(5)) {

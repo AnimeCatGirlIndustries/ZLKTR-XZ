@@ -30,7 +30,7 @@ on those until the owner has read them, and a session of his may take the librar
 | the audio files | read only; a library's rows name them by their path on the drive |
 
 A stick with no `.zlktr/library.db`, or one the deck refuses, plays from its files: the file
-browser below, and LOAD as today.
+browser below.
 
 ## Reading the library
 
@@ -64,15 +64,17 @@ rows or a track's counts: those are the desktop's.
 
 ## A file browser for a stick
 
-The navigator ([files.md](files.md#the-navigator)) gains the drives. A drive lists as a peer
-does through `Files` (`list`), so the paging, the generation and the choice are the same.
+**Built** ([files.md](files.md#the-navigator), [screen.md](screen.md#the-file-browser)), as
+proposed and not yet read by the owner at the unit (AGENTS.md: a proposed behaviour is
+built, not held). A drive lists as a peer does through `Files` (`list`), so the paging, the
+generation and the choice are the same.
 
 | | |
 |---|---|
-| Sources | USB 1, USB 2 and the peer, each shown when present; with a library, its lists first and the files beside |
-| A drive's root | the drive's own root, not `lib`; `up` stops there. Names starting with `.` are not shown (macOS's `._name` files among them) |
+| Sources | the navigator's first page: USB 1, USB 2 and the desktop, each to enter while it is there. With a library, its lists will come first and the files beside (not built: the library) |
+| A drive's root | the drive's own root; `up` there goes back to the first page. Names starting with `.` are not shown (macOS's `._name` files among them) |
 | LOAD with the navigator open on a file | exactly that file, from that source; unloadable is `refused` with why, and no other file is tried |
-| LOAD with the navigator closed | **for the owner.** Proposed: it opens the navigator on the source last used, and loads nothing. The first-loadable-file rule is then deleted |
+| LOAD with the navigator closed | opens the navigator on the source last used, and loads nothing. The first-loadable-file rule is deleted |
 | Two sticks | each its own source, its own library and its own settings; the settings' drive is chosen as files.md says |
 
 ## Managing a drive
@@ -111,8 +113,8 @@ does through `Files` (`list`), so the paging, the generation and the choice are 
 
 ## Open
 
-- Every part of this is unbuilt.
+- Unbuilt: everything here but the file browser for a stick.
 - For the owner: the library's tables and columns and the container's layout, as core proposes them; this spec's reading and writing follow whatever he settles.
-- For the owner: what LOAD does with the navigator closed; which control ejects; whether a deck ever creates a library; what the screen shows for a full, read-only or dirty drive.
+- For the owner, at the unit: the file browser and LOAD with it closed, as built; which control ejects; whether a deck ever creates a library; what the screen shows for a full, read-only or dirty drive.
 - Not measured on the unit: a library query's step behind playing lanes; the SQLite buffer's size; a write batch's cost on the deck's stick with the arena whole; a pack entry's read and write on the stick.
 - Waits on core: the `library` module's statements and batch, the container's code, the fold.

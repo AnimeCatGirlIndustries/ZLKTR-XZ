@@ -1,7 +1,7 @@
 //! The loader's reading: how fast a drive fills a deck's lane, read through the deck
 //! program's own disk thread, started as the program starts it (its arena of the deck's
 //! size mapped and not locked, as the program has it), and asked for a load as LOAD asks:
-//! the first file of the lower socket's drive's root that the loader takes. The kernel is
+//! the first file of the lower socket's drive's root, chosen in the browser. The kernel is
 //! told to forget what it holds of files first, so the drive is read and not memory.
 //!
 //! It says the file, the time to the track being ready and to every page of it resident,
@@ -77,9 +77,10 @@ pub fn run() bool {
     if (!forget()) return false;
     log.info("load: made by the deck program's disk thread, on core {d} in the default class as the program starts it; memory not locked, as the program's arena is not; the page cache dropped; the drive in USB {d}", .{ board.cores.program, socket.label() });
 
+    const choice = chosen(socket) orelse return false;
     const l = lane.of(.left, 0);
     const asked = os.sys.monotonicNs();
-    if (!shared.requests.push(&.{ .load = .{ .deck = .left, .request = 1 } })) {
+    if (!shared.requests.push(&.{ .load = .{ .deck = .left, .request = 1, .choice = choice } })) {
         log.err("the load could not be asked", .{});
         return false;
     }
@@ -125,6 +126,45 @@ fn forget() bool {
     }
     log.err("the kernel's page cache could not be dropped: a load timed from memory is not a reading of the drive", .{});
     return false;
+}
+
+/// The browser's next page that is ready and of another generation than `after`.
+fn page(after: ?u32) ?deck.disk.browser.View {
+    const until = os.sys.monotonicNs() + drive_within_ns;
+    var view: deck.disk.browser.View = undefined;
+    while (os.sys.monotonicNs() < until) : (os.sys.sleepNs(look_ns)) {
+        if (shared.browser.read(&view) != null and view.state == .ready and (after == null or after.? != view.generation)) return view;
+    }
+    log.err("the browser gave no page within {d} s", .{drive_within_ns / std.time.ns_per_s});
+    return null;
+}
+
+/// The first file of the drive's root, as a hand chooses it: the browser's first page, the
+/// socket entered, the first row that is a file. Null, with why, when there is none.
+fn chosen(socket: board.usb.Socket) ?deck.disk.browser.Selection {
+    var first = page(null) orelse return null;
+    const until = os.sys.monotonicNs() + drive_within_ns;
+    while (first.place != null or !first.present.of(.{ .drive = socket })) {
+        if (os.sys.monotonicNs() >= until) {
+            log.err("the browser's first page did not offer USB {d}", .{socket.label()});
+            return null;
+        }
+        os.sys.sleepNs(look_ns);
+        first = page(null) orelse return null;
+    }
+    const enter: deck.disk.Request = .{ .browse = .{ .enter = .{ .generation = first.generation, .row = @backingInt(socket) } } };
+    if (!shared.requests.push(&enter)) {
+        log.err("the browser could not be asked", .{});
+        return null;
+    }
+    os.sys.signal(shared.wake);
+    const root = page(first.generation) orelse return null;
+    for (root.rows[0..root.count], 0..) |row, i| if (!row.directory) {
+        log.info("chosen: {s}", .{row.name.slice()});
+        return .{ .generation = root.generation, .row = @intCast(i) };
+    };
+    log.err("USB {d}'s root holds no file", .{socket.label()});
+    return null;
 }
 
 /// The lane's track once it says ready; null, with why, when it says anything else final.

@@ -328,6 +328,17 @@ fn browse(shared: *Disk.Shared, action: deck.disk.browser.Action, generation: u3
     return awaitBrowser(shared, generation);
 }
 
+/// The browser's first page entered at the desktop, once it is a source there: its `lib`.
+fn enterDesktop(shared: *Disk.Shared) !deck.disk.browser.View {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) {
+        const first = try awaitBrowser(shared, null);
+        if (first.place == null and first.present.peer) return browse(shared, .{ .enter = .{ .generation = first.generation, .row = deck.disk.browser.Source.all.len - 1 } }, first.generation);
+        far.sleepMs(5);
+    }
+    return error.TestUnexpectedResult;
+}
+
 test "a desktop found with a key is reached; the navigator's chosen file reaches the deck cache; stale and unsupported choices never load another file; the far end going leaves the track gone" {
     makeTone(&tone, 0);
     makeTone(&chosen_tone, 2_000);
@@ -378,7 +389,8 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
 
     // Browse the served libraries to their audio, then LOAD the highlighted second
     // playable file. Its distinct samples prove this did not load the first file.
-    var page = try awaitBrowser(shared, null);
+    var page = try enterDesktop(shared);
+    try testing.expect(page.place.? == .peer);
     try testing.expectEqualStrings(library, page.rows[0].name.slice());
     page = try browse(shared, .{ .enter = .{ .generation = page.generation, .row = 0 } }, page.generation);
     try testing.expectEqualStrings("audio", page.rows[0].name.slice());
@@ -416,50 +428,37 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try testing.expectEqual(@as(u32, 31), (try awaitLane(shared, left, .refused)).refused.request);
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
 
-    // a load let go of while a read of its is in flight gives the read up at once
-    // (`Files.abandon`): the read's result comes, late, its request flushed, and the load
-    // window is the next load's then, not when the far end answers or at the read's
-    // deadline. So a load asked after it, while no stick is in, begins at once and takes
-    // the peer's file; a stick put in while the far end still holds the read comes too
-    // late to be its source. Had the load waited for the held read, it would have taken
-    // the stick's file
+    // a load let go of while a read of its is in flight: the next asked of the same lane is
+    // the file chosen for it, and the first is never ready. (That the held read is given up
+    // at once, its request flushed, is `tests/system/deck/peer_test.zig`'s case: this far end
+    // answers one request at a time, so nothing else of it moves while it holds a read.)
     const right = lane.of(.right, 0);
     far_end.far.hold.store(true, .release);
     // a case that fails lets the far end go on, so that it can be joined
     errdefer far_end.far.hold.store(false, .release);
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 4 } }));
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 4, .choice = .{ .generation = page.generation, .row = 1 } } }));
     os.sys.signal(shared.wake);
     const held_by = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     while (!far_end.far.holding.load(.acquire) and os.sys.monotonicNs() < held_by) far.sleepMs(5);
     try testing.expect(far_end.far.holding.load(.acquire));
     try testing.expect(shared.requests.push(&.{ .unload = .{ .deck = .right } }));
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 5 } }));
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 5, .choice = .{ .generation = page.generation, .row = 2 } } }));
     os.sys.signal(shared.wake);
-    // the stick, while the far end still holds the read: its file's frames the saw's from
-    // another place than the peer's
-    far.stickPlug(.usb_1);
-    errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
-    var other: [tone.len]u8 = undefined;
-    makeTone(&other, 5_000);
-    try bench.putFile("/run/stick/1/b tone.wav", &other);
+    const asked_by = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < asked_by) {
+        if (saidOf(shared, right)) |said| if (said == .loading and said.loading.request == 5) break;
+        far.sleepMs(5);
+    }
     try testing.expectEqual(@as(?u32, 5), if (saidOf(shared, right)) |said| (if (said == .loading) said.loading.request else null) else null);
     far_end.far.hold.store(false, .release);
-    const from_peer = (try awaitLane(shared, right, .ready)).ready;
-    try testing.expectEqual(@as(u32, 5), from_peer.request);
-    try testing.expectEqualStrings("a tone.wav", from_peer.name.slice());
-    for (0..(tone_frames + 4095) / 4096) |pcm_page| {
-        const first = pcm_page * 4096;
-        const n = @min(4096, tone_frames - first);
-        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, from_peer.loaded, @intCast(first), heard[0..n]));
-        for (heard[0..n], first..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(i)) * 256)) * deck.arena.sample.scale, frame[0]);
-    }
+    const second = (try awaitLane(shared, right, .ready)).ready;
+    try testing.expectEqual(@as(u32, 5), second.request);
+    try testing.expectEqualStrings("b chosen.wav", second.name.slice());
+    try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, second.loaded, 0, &heard));
+    for (heard[0..4096], 0..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(2_000 + i)) * 256)) * deck.arena.sample.scale, frame[0]);
     try testing.expect(shared.requests.push(&.{ .unload = .{ .deck = .right } }));
     os.sys.signal(shared.wake);
     _ = try awaitLane(shared, right, .empty);
-    try bench.takeFile("/run/stick/1/b tone.wav");
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
 
     // the cable cut: the far end's connection ends; the peer goes, and its track is gone
     _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);
@@ -504,7 +503,8 @@ test "a peer that proves the saved key but names another server UID is closed be
     try testing.expectEqual(@as(u32, 0), far_end.far.walks.load(.acquire));
     _ = try awaitPeer(&running.shared, .none, 15 * std.time.ns_per_s);
     var view: deck.disk.browser.View = undefined;
-    if (running.shared.browser.read(&view) != null) try testing.expect(view.state == .offline);
+    // the desktop is no source to enter: the first page says so
+    if (running.shared.browser.read(&view) != null) try testing.expect(view.place == null and !view.present.peer);
 }
 
 /// Bound but not listening, so the retry case can first observe ECONNREFUSED.

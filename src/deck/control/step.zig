@@ -125,18 +125,22 @@ pub fn step(state: *State, input: Input) Effects {
                     const d = &state.surface[@backingInt(deck)];
                     if (d.slide(tempo.of(deck, change.value), change.level)) effects.add(.{ .surface = deck });
                 },
-                // LOAD pressed asks the disk thread for a load into the deck's lane, under
-                // the next number. What is loaded is the disk thread's rule. Pressed again
+                // LOAD pressed with the browser open asks the disk thread to load the file
+                // chosen on the page shown into the deck's lane, under the next number; on a
+                // folder, or on the first page (the sources), nothing. With the browser closed
+                // it opens the browser on the source last used and asks nothing. Pressed again
                 // before the first is ready, it asks again: the first's answer is then an
                 // older number's, and is passed over. A key found down at a link's first
                 // reply, or the first after a gap, is a level, not a press.
                 .load => |deck| {
                     if (!change.level and change.value != 0) {
-                        var choice: ?disk.browser.Selection = null;
-                        if (state.browser) |b| {
-                            choice = selection(state, b) orelse return effects;
-                            if (state.listing.rows[b.selected].directory) return effects;
-                        }
+                        const b = state.browser orelse {
+                            state.menu = null;
+                            openBrowser(state);
+                            return effects;
+                        };
+                        const choice = selection(state, b) orelse return effects;
+                        if (state.listing.place == null or state.listing.rows[b.selected].directory) return effects;
                         state.request +%= 1;
                         state.asked[@backingInt(deck)] = state.request;
                         effects.add(.{ .disk = .{ .load = .{ .deck = deck, .request = state.request, .choice = choice } } });
@@ -310,7 +314,7 @@ pub fn step(state: *State, input: Input) Effects {
                         .up => if (state.listing.up) askBrowse(state, &effects, .up),
                         .previous => if (state.listing.before) askBrowse(state, &effects, .previous),
                         .next => if (state.listing.after) askBrowse(state, &effects, .next),
-                        .refresh => if (state.listing.state != .offline) askBrowse(state, &effects, .refresh),
+                        .refresh => if (state.listing.place != null) askBrowse(state, &effects, .refresh),
                     },
                 }
                 return effects;
@@ -508,7 +512,7 @@ test "the browse count is kept while no view is open, without another action" {
 }
 
 fn listedPage(generation: u32) disk.browser.View {
-    var page: disk.browser.View = .{ .generation = generation, .state = .ready, .count = config.browser.entries };
+    var page: disk.browser.View = .{ .generation = generation, .state = .ready, .place = .{ .drive = .usb_1 }, .count = config.browser.entries };
     for (&page.rows) |*row| row.* = .{ .name = .of("track.wav"), .directory = false, .bytes = 100 };
     return page;
 }
@@ -563,8 +567,8 @@ test "the navigator enters directories, blocks loads while navigation waits, and
     try testing.expect(!state.browser.?.pending);
     try expectDisk(.{ .load = .{ .deck = .left, .request = 1, .choice = .{ .generation = 6, .row = 0 } } }, step(&state, changed(.{ .load = .left }, 1)));
     page.generation += 1;
-    page.state = .offline;
-    page.count = 0;
+    page.place = null;
+    page.count = 3;
     _ = step(&state, .{ .listing = &page });
     try expectNothing(step(&state, changed(.{ .load = .right }, 1)));
 }
@@ -630,17 +634,47 @@ fn expectDisk(request: disk.Request, effects: Effects) !void {
     try testing.expectEqual(Effect{ .disk = request }, effects.slice()[0]);
 }
 
-test "LOAD pressed asks the disk thread for a load into its deck's lane, each under the next number; let go, or found down after a gap, nothing" {
+/// The browser open on a page of files in USB 1, its first row chosen: LOAD then loads it.
+fn browsing(state: *State) void {
+    const page = listedPage(41);
+    _ = step(state, .{ .listing = &page });
+    _ = step(state, changed(.browse_open, 1));
+}
+
+const chosen_row: disk.browser.Selection = .{ .generation = 41, .row = 0 };
+
+test "LOAD pressed with the browser closed opens it on the source last used and asks nothing; with it open, a load of the chosen file under the next number" {
     var state: State = .{};
-    try expectDisk(.{ .load = .{ .deck = .left, .request = 1 } }, step(&state, changed(.{ .load = .left }, 1)));
+    const page = listedPage(41);
+    _ = step(&state, .{ .listing = &page });
+    state.menu = .{ .tab = .info };
+    try expectNothing(step(&state, changed(.{ .load = .left }, 1)));
+    try testing.expect(state.browser != null and state.menu == null);
+    try testing.expectEqual(@as(u32, 0), state.request);
     try expectNothing(step(&state, changed(.{ .load = .left }, 0)));
-    try expectDisk(.{ .load = .{ .deck = .right, .request = 2 } }, step(&state, changed(.{ .load = .right }, 1)));
+    try expectDisk(.{ .load = .{ .deck = .left, .request = 1, .choice = chosen_row } }, step(&state, changed(.{ .load = .left }, 1)));
+    try expectDisk(.{ .load = .{ .deck = .right, .request = 2, .choice = chosen_row } }, step(&state, changed(.{ .load = .right }, 1)));
     try expectNothing(step(&state, level(.{ .load = .right }, 1)));
     try testing.expectEqual([board.decks]?u32{ 1, 2 }, state.asked);
 }
 
+test "LOAD on the browser's first page, the sources, asks nothing" {
+    var state: State = .{};
+    var page = listedPage(9);
+    page.place = null;
+    page.count = 3;
+    _ = step(&state, .{ .listing = &page });
+    _ = step(&state, changed(.browse_open, 1));
+    try expectNothing(step(&state, changed(.{ .load = .left }, 1)));
+    // its row is a source to enter: the knob's push asks for it
+    page.rows[0].directory = true;
+    _ = step(&state, .{ .listing = &page });
+    try expectDisk(.{ .browse = .{ .enter = .{ .generation = 9, .row = 0 } } }, step(&state, changed(.browse_push, 1)));
+}
+
 test "a lane that says ready with the number asked sends its deck the load, once, with the lane's handle and length" {
     var state: State = .{};
+    browsing(&state);
     _ = step(&state, changed(.{ .load = .left }, 1));
     try expectNothing(step(&state, laneSaid(.left, .{ .loading = .{ .request = 1 } })));
     const ready = trackOf(.left, 1, 7, 441_000);
@@ -654,6 +688,7 @@ test "a lane that says ready with the number asked sends its deck the load, once
 test "a lane that is ready for a load this function did not last ask sends nothing" {
     var state: State = .{};
     try expectNothing(step(&state, laneSaid(.left, .{ .ready = trackOf(.left, 9, 1, 1000) })));
+    browsing(&state);
     _ = step(&state, changed(.{ .load = .left }, 1));
     _ = step(&state, changed(.{ .load = .left }, 0));
     _ = step(&state, changed(.{ .load = .left }, 1));
@@ -664,10 +699,11 @@ test "a lane that is ready for a load this function did not last ask sends nothi
 
 test "a deck that was sent a load is told to let it go when its lane holds nothing to play, once" {
     var state: State = .{};
+    browsing(&state);
     _ = step(&state, changed(.{ .load = .right }, 1));
     _ = step(&state, laneSaid(.right, .{ .ready = trackOf(.right, 1, 4, 5000) }));
     _ = step(&state, changed(.{ .load = .right }, 0));
-    try expectDisk(.{ .load = .{ .deck = .right, .request = 2 } }, step(&state, changed(.{ .load = .right }, 1)));
+    try expectDisk(.{ .load = .{ .deck = .right, .request = 2, .choice = chosen_row } }, step(&state, changed(.{ .load = .right }, 1)));
     try expectCommand(.right, .unload, step(&state, laneSaid(.right, .{ .loading = .{ .request = 2 } })));
     try expectNothing(step(&state, laneSaid(.right, .{ .loading = .{ .request = 2 } })));
     const next = trackOf(.right, 2, 5, 6000);
@@ -679,6 +715,7 @@ test "a deck that was sent a load is told to let it go when its lane holds nothi
 
 test "a drive that left and a load refused send a deck nothing" {
     var state: State = .{};
+    browsing(&state);
     _ = step(&state, changed(.{ .load = .left }, 1));
     const held = trackOf(.left, 1, 2, 3000);
     _ = step(&state, laneSaid(.left, .{ .ready = held }));

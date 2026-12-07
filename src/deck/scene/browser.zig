@@ -1,4 +1,5 @@
-//! The server's file list, in the same panel as settings. Rows are selected by the
+//! The file browser, in the same panel as settings: its first page the sources (each USB
+//! socket's drive and the desktop), then a source's folders. Rows are selected by the
 //! controller; paths and the page come from the disk thread. No file is opened here.
 const std = @import("std");
 const draw = @import("draw");
@@ -14,7 +15,7 @@ pub const Shown = struct { selection: targets.Browser, page: *const listing.View
 
 pub const worst = struct {
     pub const commands = 1 + 2 * std.enums.values(targets.BrowserPart).len + 1 + 4 * targets.browser_rows_fit;
-    pub const glyphs = "UPOPENPREVNEXTREFRESHCLOSE".len + (targets.browser_rows_fit + 1) * (targets.menu.w / face.advance);
+    pub const glyphs = "UPOPENPREVNEXTREFRESHCLOSE".len + (targets.browser_rows_fit + 1) * (targets.menu.w / face.advance) + "SOURCES".len;
 };
 
 pub fn build(list: *List, shown: Shown) void {
@@ -34,9 +35,9 @@ pub fn build(list: *List, shown: Shown) void {
         text(list, b, label, if (enabled(part, shown)) palette.label else palette.dim);
     }
     var path: [64]u8 = undefined;
-    list.text(&face.face, targets.menu.x + screen.menu_pad, targets.browser_rows_top - screen.menu_row, face.fold(page.path.slice(), &path), targets.menu.w - 2 * screen.menu_pad, palette.dim, whole);
+    const where = if (page.place == null) "SOURCES" else face.fold(page.path.slice(), &path);
+    list.text(&face.face, targets.menu.x + screen.menu_pad, targets.browser_rows_top - screen.menu_row, where, targets.menu.w - 2 * screen.menu_pad, palette.dim, whole);
     const message: ?[]const u8 = if (shown.selection.pending) "READING FILES" else switch (page.state) {
-        .offline => "NO CONNECTED SERVER",
         .reading => "READING FILES",
         .failed => "CANNOT READ - REFRESH TO RETRY",
         .ready => if (page.count == 0) "EMPTY FOLDER" else null,
@@ -60,8 +61,18 @@ pub fn build(list: *List, shown: Shown) void {
         var name: [64]u8 = undefined;
         const y = b.y + @as(i16, @intCast((b.h - face.line) / 2));
         list.text(&face.face, b.x + face.advance, y, face.fold(row.name.slice(), &name), b.w - 7 * face.advance, if (chosen) palette.chosen else palette.label, whole);
-        list.text(&face.face, b.x + @as(i16, @intCast(b.w - 5 * face.advance)), y, if (row.directory) "DIR" else "FILE", 5 * face.advance, palette.dim, whole);
+        list.text(&face.face, b.x + @as(i16, @intCast(b.w - 9 * face.advance)), y, kind(page, index), 9 * face.advance, palette.dim, whole);
     }
+}
+
+/// What a row is, at its right: on the first page whether its source is there, else a
+/// folder or a file.
+fn kind(page: *const listing.View, index: usize) []const u8 {
+    if (page.place != null) return if (page.rows[index].directory) "DIR" else "FILE";
+    return switch (listing.Source.all[index]) {
+        .drive => if (page.rows[index].directory) "PRESENT" else "EMPTY",
+        .peer => if (page.rows[index].directory) "PRESENT" else "NO SERVER",
+    };
 }
 
 pub fn enabled(part: targets.BrowserPart, shown: Shown) bool {
@@ -69,8 +80,8 @@ pub fn enabled(part: targets.BrowserPart, shown: Shown) bool {
     if (shown.selection.pending) return part == .close;
     return switch (part) {
         .close => true,
-        .refresh => page.state != .offline,
-        .up => page.up and page.state != .offline,
+        .refresh => page.place != null,
+        .up => page.up,
         .previous => page.state == .ready and page.before,
         .next => page.state == .ready and page.after,
         .open => page.state == .ready and shown.selection.generation == page.generation and shown.selection.selected < page.count and page.rows[shown.selection.selected].directory,
@@ -87,10 +98,23 @@ fn rect(b: targets.Box) draw.Rect {
     return .{ .x = b.x, .y = b.y, .w = b.w, .h = b.h };
 }
 
+test "the first page names each source and whether it is there; OPEN enters a present one" {
+    var page: listing.View = .{ .generation = 3, .state = .ready, .count = listing.Source.all.len };
+    for (listing.Source.all, page.rows[0..listing.Source.all.len]) |source, *row| row.* = .{ .name = .of(listing.label(source)), .directory = source == .peer, .bytes = 0 };
+    try std.testing.expectEqualStrings("EMPTY", kind(&page, 0));
+    try std.testing.expectEqualStrings("PRESENT", kind(&page, listing.Source.all.len - 1));
+    try std.testing.expect(!enabled(.open, .{ .selection = .{ .generation = 3, .selected = 0 }, .page = &page }));
+    try std.testing.expect(enabled(.open, .{ .selection = .{ .generation = 3, .selected = listing.Source.all.len - 1 }, .page = &page }));
+    try std.testing.expect(!enabled(.up, .{ .selection = .{ .generation = 3 }, .page = &page }));
+    var list: List = .empty;
+    build(&list, .{ .selection = .{ .generation = 3 }, .page = &page });
+    try std.testing.expectEqual(@as(u32, 0), list.dropped);
+}
+
 test "a full navigator and both deck overlays fit; a stale page has no highlighted row" {
     const frame = @import("screen.zig");
     const overlays = @import("overlay.zig");
-    var page: listing.View = .{ .generation = 8, .state = .ready, .count = 32, .path = .of("lib/a library/audio") };
+    var page: listing.View = .{ .generation = 8, .state = .ready, .place = .peer, .count = 32, .path = .of("DESKTOP/a library/audio") };
     const long: [64]u8 = @splat('W');
     for (&page.rows) |*row| row.* = .{ .name = .of(&long), .directory = false, .bytes = 100 };
     const t = 100 * std.time.ns_per_s;

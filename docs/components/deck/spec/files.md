@@ -37,7 +37,8 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | File | a file held open: a slot of the files' table and the count it was opened under, so a handle to a file since closed reaches nothing |
 | Path | names separated by `/`, from the volume's root; the empty path is the root. Well formed when no name is empty, `.` or `..`, holds a zero byte, or is longer than `op.name_bytes` (765: exFAT's 255 UTF-16 units). zlktr-core's 9P client holds a path to the same rule |
 | Op, Done | what is asked, and its one result. An op's memory (path, bytes written, buffer read into) is the asker's and stays untouched from `submit` to its result |
-| Who | the asker, by which a result is routed. `io.Who`: `check` (a socket's first sector), `lane` (a load's op, with the lane's epoch), `preferences`, `browser`, `closed` |
+| Who | the asker, by which a result is routed. `io.Who`: `check` (a socket's first sector), `lane` (a load's op, `open` or `read`, with the lane's epoch), `preferences`, `browser`, `closed` |
+| Source | where a track or a folder is read from: a socket's drive or the peer (`io.Source`); `Source.all` lists them, each socket's drive, then the peer |
 
 ### Ops and faults
 
@@ -145,7 +146,7 @@ cannot start or ends by itself the program ends with status 7. It is the arena's
 | A drive says `check` | opens the device under `/dev` as a `device`, reads 512 bytes, closes, each op within 10 s (`check_within_ns`), and answers what the sector holds |
 | A drive says `mount`, `unmount` | asks the helper and feeds its answer back |
 | A drive says `attach`, `detach` | attaches its root to `Files`; or tells the loader the drive left, then detaches it |
-| It is woken | pops every request: `browse` to the navigator, `load` with a choice resolved by the navigator, the rest to the loader |
+| It is woken | pops every request: `browse` to the navigator, `load` with its choice resolved by the navigator, `unload` to the loader |
 | It is asked to stop | writes owed settings, for at most `config.preferences.at_stop_within_ms` (3,000); then tells each drive `stop` and lets the peer go; ends when every drive is at rest or `config.disk.stop_within_ms` (4,000) has passed; stops the helper |
 
 `Disk.Shared`, placed once by the program. Every `rt.Published` is written by the disk
@@ -207,8 +208,8 @@ says effects (`check`, `mount`, `attach`, `detach`, `unmount`).
 
 | Request | Asks |
 |---|---|
-| `load { deck, request, choice? }` | a track into the deck's lane. `request` is the asker's number and comes back in the lane's state. `choice` is the navigator's `{ generation, row }` |
-| `browse action` | the navigator: `root`, `up`, `refresh`, `previous`, `next`, `enter { generation, row }` |
+| `load { deck, request, choice }` | the file a row of the navigator's page names, into the deck's lane. `request` is the asker's number and comes back in the lane's state. `choice` is the navigator's `{ generation, row }` |
+| `browse action` | the navigator: `up`, `refresh`, `previous`, `next`, `enter { generation, row }` |
 | `unload { deck }` | the lane lets its track go |
 
 `lane.Said` is all another thread hears of a load. The thread loads nothing unasked, and
@@ -224,16 +225,14 @@ only a deck's stem 0.
 
 ## How LOAD chooses a file
 
-| LOAD is pressed with | Source | File |
-|---|---|---|
-| the navigator closed | USB 1 if its drive is `present`, else USB 2, else the peer if present, else `refused` `no_stick`. Chosen when the lane's turn for the load region comes | **a stick: the first loadable file of the root directory, by the byte order of the names**; directories are skipped and never entered. **The peer: the first loadable file of the first library**: the least directory name of `lib/` (16 bytes at most), then the least name of `lib/<library>/audio/`. Either way the directory is opened and listed to its end (`list`), every entry looked at |
-| the navigator open on a file | the peer, whatever is in the sockets | exactly that file. Unloadable: `refused` with why, and no other is tried. A row of an older page, or a directory: `refused` `unknown_item` |
+The file is always one the hand chose in the navigator (the owner's priorities, AGENTS.md:
+"the USB browser, LOAD, eject"; library.md, "A file browser for a stick").
 
-| Rule | |
+| LOAD is pressed with | Does |
 |---|---|
-| A file the loader does not take | is passed over for the next name after it, at most `config.load.candidates` (16) files |
-| The names or the tries run out | `refused` with why the last file tried was not taken, or `unknown_item` when there was no file at all |
-| Only the source chosen is searched | USB 1 with nothing loadable refuses without USB 2 or the peer being tried |
+| the navigator closed | opens it, on the source last used (the first page when that source is gone), and loads nothing (the controls' step) |
+| the navigator open on its first page, or on a folder | nothing |
+| the navigator open on a file | exactly that file, from that source. Unloadable: `refused` with why, and no other is tried. A row of an older page: `refused` `unknown_item`. Its source gone by the lane's turn for the load region: `refused` `no_stick` |
 
 ## The loader
 
@@ -245,10 +244,9 @@ turn, first asked first. The region's pages are given back to the kernel
 | A lane is | Says | Until |
 |---|---|---|
 | `empty` | `empty`, or the last `refused` | a load is asked |
-| `waiting` | `loading` | the region is free and its turn comes: its source is chosen |
-| `finding` | `loading` | the next name is found: the directory is opened and listed to its end, a buffer of `config.load.listing_bytes` (16 KiB) at a time, and the least name after the one last tried is kept. A list that found no room is asked again at the next turn |
-| `opening` | `loading` | the file is open. Not opened (`open_failed`) or of no bytes (`empty`): the next name |
-| `reading` | `loading` | the header's parser, run over what has arrived each time more has, gives the file's facts and the lane is committed; or a refusal by name: the next name |
+| `waiting` | `loading` | the region is free and its turn comes, its file's source still there |
+| `opening` | `loading` | the file is open. Not opened: `refused` `open_failed`; of no bytes: `refused` `empty` |
+| `reading` | `loading` | the header's parser, run over what has arrived each time more has, gives the file's facts and the lane is committed; or `refused` by name |
 | `filling` | `loading` | its first `config.load.ready_pages` (22, two seconds) pages are made, or all there are |
 | `ready` | `ready` | an unload, another load, its drive leaving. The rest of its pages go on being made |
 | `gone` | `gone` | an unload or another load. Nothing more is read |
@@ -264,13 +262,13 @@ turn, first asked first. The region's pages are given back to the kernel
 
 | When | The lane |
 |---|---|
-| A read fails | asked again from the same byte. After `config.load.read_tries` (3) in a row: before commit the file is passed over (`read_failed`); after it, what arrived is made into pages and the lane is `gone` at the first page whose bytes are missing |
+| A read fails | asked again from the same byte. After `config.load.read_tries` (3) in a row: before commit `refused` `read_failed`; after it, what arrived is made into pages and the lane is `gone` at the first page whose bytes are missing |
 | Its drive or the peer leaves before commit, the lane holding the region | `refused` `no_stick` |
 | It leaves after commit, the lane holding the region | nothing more is read; as a read failed to the end |
 | It leaves once the track is whole | `gone` |
 | A FLAC frame does not decode, or is not where the last ended; the window is full of bytes that make no page | `gone` |
 | It is unloaded, or another load is asked | its epoch moves, its load ends, it leaves the queue, its pages are freed (`arena.release`), its overview and rows are cleared; `empty` |
-| Its load ends with an op in flight | the op is abandoned at the loader's next turn (`Files.abandon`). The region, the listing and the path stay the op's until its result, which a peer gives at once and a drive when the kernel or the helper lets go; a file that result opened is closed; then the next load begins |
+| Its load ends with an op in flight | the op is abandoned at the loader's next turn (`Files.abandon`). The region and the path stay the op's until its result, which a peer gives at once and a drive when the kernel or the helper lets go; a file that result opened is closed; then the next load begins |
 
 ### Formats and conversion
 
@@ -323,15 +321,19 @@ reached or went, its socket is closed once quiet and it is tried again after
 
 ### The navigator
 
-`disk/browser.zig`. It opens the peer and starts at `lib`; `up` stops there. Its ops are a
-volume's as any other's, so nothing in it but that choice is the peer's.
+`disk/browser.zig`. Its first page is the sources, in `Source.all`'s order (USB 1, USB 2,
+the desktop), each a folder to enter while it is there: a socket's drive `present`, the
+peer reached. A source entered is listed from its root, a drive's own root or the peer's
+`lib`; `up` at that root goes back to the first page. A source that leaves while it is
+entered sends the navigator back to the first page. Its ops are a volume's as any other's.
 
 | | |
 |---|---|
 | A page | the directory is opened and listed (`list`) from its start, a buffer of `config.load.listing_bytes` at a time, to a list of nothing. A sorted page of `config.browser.entries` (32) names after (or, going back, before) the boundary name is kept, so pages hold whatever order the volume lists in |
-| `View` | `generation`, `state` (`offline`, `reading`, `ready`, `failed`), `path`, `up`, `before`, `after`, `count`, rows of `{ name, directory, bytes }`, `fault`. Names shown are cut to 64 bytes |
-| A generation | moves at every navigation and every change of connection. `enter` and a LOAD's choice name the generation they saw; one of another generation selects nothing |
-| A choice | resolved on the disk thread to the full path, at most `config.browser.path_bytes` (4,096), and copied into the loader with the connection's epoch: after a reconnect it is `refused` `no_stick` |
+| `View` | `generation`, `state` (`reading`, `ready`, `failed`), `place` (the source entered, none on the first page), `present` (each socket's drive and the peer), `path` (the source's name and the folders below its root, as the screen shows it: `USB 1/…`, `DESKTOP/…`), `up`, `before`, `after`, `count`, rows of `{ name, directory, bytes }` (on the first page the sources, a present one a folder), `fault`. Names shown are cut to 64 bytes |
+| Hidden | a name beginning `.`: a Mac's `._name` files, `.Trashes`, `.zlktr` and the like are never rows |
+| A generation | moves at every navigation, and on the first page whenever a source comes or goes. `enter` and a LOAD's choice name the generation they saw; one of another generation selects nothing |
+| A choice | resolved on the disk thread to its source and full path, at most `config.browser.path_bytes` (4,096), and copied into the loader with the peer's epoch: a peer reconnected since, or a drive no longer `present`, is `refused` `no_stick` |
 | A name that is no name (empty, with a `/`, `.` or `..`), a path too long | the page is `failed` with `refused` |
 | Its ops | through the same `Files`, one at a time, each within `config.load.read_within_ms`; a path and a buffer lent to an op stay unchanged until its result |
 
@@ -407,10 +409,10 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | exFAT under the ring, a file written whole and read back after a pull, a pull under an open file | `tests/machine/drive/stick_test.zig` |
 | A file written whole; the keeper | `disk/whole.zig`, `disk/preferences.zig` |
 | A lane's name, `lane.of`, the request ring, the volumes | `disk/lane.zig`, `disk/request.zig`, `disk/io.zig` |
-| The load: first file by name, a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads, a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |
+| The load: a chosen file by name through the navigator (the bench's `loadNamed`), a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads, a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |
 | A track loaded and heard through a deck's thread | `tests/machine/drive/play_test.zig` |
 | The peer: reached, a chosen file loaded, stale and unloadable choices, a load let go giving up its read so the next begins at once, a wrong server, retries | `tests/machine/drive/peer_test.zig` |
-| The navigator's pages, staleness, borrowed paths | `disk/browser.zig` |
+| The navigator's first page of sources, a drive's root and the peer's `lib`, `up` to the first page, a source leaving, hidden names, pages, staleness, borrowed paths and volumes | `disk/browser.zig` |
 | What a page needs and how it is made | `disk/convert.zig` |
 | Each container's header and what it refuses; a picture found | zlktr-core's `src/audio/`, its vectors |
 | A WAV's or an AIFF's frames unpacked; a FLAC frame's header checking itself; MP3 frames decoded | `codec/*.zig` |
@@ -445,25 +447,21 @@ Defects:
 
 - A LOAD unloads the lane's track before it knows the new file can load (`Loader.request`): a LOAD that is refused drops the track that was playing, so `refused` does not mean nothing changed.
 - A LOAD on a stale navigator row publishes `refused` over the lane's `ready` (`Disk.dispatchRequest`) while the loader keeps the track: the deck plays on and the screen draws an empty deck.
-- A file over the lane's share (`too_long`) or that cannot be reserved (`out_of_memory`) ends the search for a loadable file; every other unloadable file passes to the next name.
 - A lane that holds the load region with every byte read, its pages still being made, goes on saying `ready` after its drive leaves and never says `gone` (`Loader.left`).
 - The picture find is dropped when the last page is made before the file's tail arrives (`Loader.endLoad`).
 - MPEG-2, MPEG-2.5 and 32,000 Hz MP3 files are refused `unsupported_rate`, though the decoder parses them.
-- A stick prepared on macOS holds `._name` files that sort first; each is a try, so 16 of them before the first track refuse LOAD (`config.load.candidates`).
 - A first sector's read in flight when the thread stops leaves its descriptor open to the program's end.
 - The drive the settings are kept on is the first with a file to be looked at: with both sticks in at the start that is whichever mounts first, and a drive that comes later is not looked at.
 
 Unbuilt, or a stand-in:
 
 - A track over the lane's share, about 17 minutes, is refused: a track is reserved and made whole. A jump far into a track still loading is silence until its pages are made.
-- LOAD from a stick is the first loadable file of the root: there is no USB browser.
 - The peer's default rule takes only the first library; one peer at a time, a desktop.
-- The navigator opens the peer alone: nothing chooses a drive for it, though a drive lists as a peer does.
 - The navigator lists a whole directory for every page, and shows nothing until its end; the loader keeps one op in flight, so a read of `config.load.read_bytes` is several messages one after another.
 - Waveform bands are 0; one stem (`config.deck.stems`).
 - An MP3 with no Xing or Info tag, and a header with more than the window before its audio, are refused `incomplete`.
 - The rates taken (`config.arena.file_rates`) are recorded in `config.zig` as a proposal.
-- No sender in the deck program: `Request.unload` (the measuring program and the tests send it), `volume.Event.eject`, `browser.Action.root`. No caller: `Op.volume()`.
+- No sender in the deck program: `Request.unload` (the measuring program and the tests send it), `volume.Event.eject`. No caller: `Op.volume()`.
 - `tests/encoded/` runs its own decode loop, not the loader's. Through the loader an MP3 is decoded only as silent frames and a FLAC only as the test's own verbatim frames.
 - Not run by a test: a pull at each step of the settings' write; a read in flight when a stick is pulled; a peer that takes the connection and says nothing, given up at `config.net.open_within_ms`; a list asked again after it found no room.
 - Not known: whether a cancel brings back a read a stick holds up before the stick answers.
