@@ -400,7 +400,7 @@ fn writes(plan: Plan, path: []const u8, value: []const u8) bool {
 test "the plan's words count wherever they are on the line, after an rdinit= as before it, and only as whole words" {
     // the network boot's shape: the tree's words, then the boot loader's, whose rdinit= makes
     // the kernel drop the bare words before it from init's arguments
-    try testing.expectEqual(Asked{ .kind = .utility, .emulator = false }, asked("isolcpus=3 nohz_full=3 irqaffinity=0-1 ubi.mtd=settings dev xzii.image=4abd console=ttymxc0,115200 rdinit=/init ip=none"));
+    try testing.expectEqual(Asked{ .kind = .utility, .emulator = false }, asked("isolcpus=3 nohz_full=3 irqaffinity=0-1 ubi.mtd=settings dev zlktr.image=4abd console=ttymxc0,115200 rdinit=/init ip=none"));
     try testing.expectEqual(Asked{ .kind = .release, .emulator = true }, asked("console=ttymxc0,115200 rdinit=/init emu"));
     try testing.expectEqual(Asked{ .kind = .release, .emulator = false }, asked("console=ttymxc0,115200 device=x devfs emulator"));
     try testing.expectEqual(Asked{ .kind = .recovery, .emulator = true }, asked("recovery emu rdinit=/init"));

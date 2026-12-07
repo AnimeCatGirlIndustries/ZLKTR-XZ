@@ -4,7 +4,7 @@ How a session runs something on the real XDJ-XZ or on the emulated machine. Both
 of `xzii-services`; the tool is `xs`, called directly:
 
 ```sh
-export XZII_HOLDER='<your session>'
+export ZLKTR_HOLDER='<your session>'
 xs() { /Volumes/PMD/Projects/xzii-services/.venv/bin/xs "$@"; }
 xs lease status
 ```
@@ -103,8 +103,8 @@ the unit, `echo 0 >` each `/sys/bus/usb/devices/1-1.*/authorized` for a stick st
 (`xs load` refuses while a block device exists), then `xs load NAME --stop-deck`. `xs load`
 takes a name, a boot file or a package's directory; it does not package.
 
-A restart sometimes boots recovery from NAND B instead (`xzii.source=nand-b` in
-`/proc/cmdline`): the boot loader asks for this machine's address once and can miss.
+A restart sometimes boots recovery from NAND B instead (`zlktr.source=nand-b` in
+`/proc/cmdline`; `xzii.source=` from a loader not yet reinstalled): the boot loader asks for this machine's address once and can miss.
 Restart again or `xs load` the image.
 
 At each boot read `realigned` in each link's `/sys/class/misc/mcu-<label>/stats` (`power`,

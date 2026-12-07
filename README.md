@@ -64,11 +64,11 @@ names ([ZLKTR-Linux](https://github.com/AnimeCatGirlIndustries/ZLKTR-Linux)), fe
 that project's command in `xz-linux` beside this one; and the lease's command
 ([ZLKTR-Services](https://github.com/AnimeCatGirlIndustries/ZLKTR-Services)) in
 `xzii-services`. `.github/workflows/ci.yml` is the whole of it, step by step. The emulator's own command
-takes a place of the emulator's lease for each start, and `XZII_HOLDER` names who holds it.
+takes a place of the emulator's lease for each start, and `ZLKTR_HOLDER` names who holds it.
 
 ```sh
-XZII_HOLDER='<who you are>' zig build test-deck                     # every start
-XZII_HOLDER='<who you are>' zig build test-deck -Dtest-area=AREA    # one area
+ZLKTR_HOLDER='<who you are>' zig build test-deck                     # every start
+ZLKTR_HOLDER='<who you are>' zig build test-deck -Dtest-area=AREA    # one area
 ```
 
 The root images are separate steps, since they fetch pinned packages and need Docker:

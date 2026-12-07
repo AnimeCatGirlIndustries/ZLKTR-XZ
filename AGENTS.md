@@ -72,7 +72,7 @@ zig fmt <files>      # format; `zig build fmt` only checks, read its exit status
 zig build fmt
 zig build            # every program and every test compiled, for the host and for the deck
 zig build test       # pure and system tests, in a Linux container (needs Docker)
-XZII_HOLDER='<session>' zig build test-deck -Dtest-area=AREA   # machine tests, on the emulator
+ZLKTR_HOLDER='<session>' zig build test-deck -Dtest-area=AREA   # machine tests, on the emulator
 ```
 
 A test is `pure` (beside its code), `system` (`tests/system/`) or `machine`

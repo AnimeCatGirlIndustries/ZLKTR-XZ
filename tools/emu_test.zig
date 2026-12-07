@@ -291,7 +291,7 @@ pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const io = init.io;
     const starts = try parse(arena, try init.minimal.args.toSlice(arena));
-    const holder = init.environ_map.get("XZII_HOLDER") orelse "nobody named";
+    const holder = init.environ_map.get("ZLKTR_HOLDER") orelse "nobody named";
     // a start with a finding, one whose machine was not there twice, and one refused its
     // place: in that order of rank
     var failed = false;

@@ -5,7 +5,7 @@
 #   tools/land [--area AREA]...
 #
 # Each --area runs that area's machine tests on the emulator (AGENTS.md says which a change
-# needs; XZII_HOLDER must name the session). A change to documents alone runs no check.
+# needs; ZLKTR_HOLDER must name the session). A change to documents alone runs no check.
 set -euo pipefail
 
 areas=()
@@ -47,7 +47,7 @@ if /usr/bin/grep -qvE '(^docs/|\.md$)' <<< "$changed"; then
     zig build
     zig build test
     if [ ${#areas[@]} -gt 0 ]; then
-        : "${XZII_HOLDER:?land: set XZII_HOLDER to your session for the emulator}"
+        : "${ZLKTR_HOLDER:?land: set ZLKTR_HOLDER to your session for the emulator}"
         zig build test-deck "${areas[@]/#/-Dtest-area=}"
     fi
 else

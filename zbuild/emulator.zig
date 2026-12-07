@@ -606,7 +606,7 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
         run.addFileArg(b.path("emulator.lock"));
         run.addArgs(&.{ "--emulators", b.pathJoin(&.{ std.fs.path.dirname(sibling.directory(b)) orelse ".", "build", "emulator" }) });
     }
-    run.setEnvironmentVariable("XZII_SERVICES", sibling.project(b, "xzii-services"));
+    run.setEnvironmentVariable("ZLKTR_SERVICES", sibling.project(b, "xzii-services"));
     run.addArgs(&.{ "--link-hold-us", b.fmt("{d}", .{linkHoldUs(b)}) });
     run.addArgs(&.{ "--runs", b.pathJoin(&.{ sibling.directory(b), ".run", "zlktr-xz" }) });
     run.addArg("--initramfs");

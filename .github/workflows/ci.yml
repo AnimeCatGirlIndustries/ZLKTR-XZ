@@ -96,8 +96,8 @@ jobs:
     timeout-minutes: 90
     env:
       XZK_STORE: ${{ github.workspace }}/kernel-store
-      XZII_SERVICES: ${{ github.workspace }}/xzii-services
-      XZII_HOLDER: origin's checks, run ${{ github.run_id }}
+      ZLKTR_SERVICES: ${{ github.workspace }}/xzii-services
+      ZLKTR_HOLDER: origin's checks, run ${{ github.run_id }}
     defaults:
       run:
         working-directory: zlktr-xz
