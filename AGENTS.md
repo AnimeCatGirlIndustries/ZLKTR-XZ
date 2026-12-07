@@ -29,6 +29,16 @@ owner asks, ship it, and fix forward.
   for. A first value is a value: use it, and change it when the unit says so.
 - **Each decision is written once,** where it applies: in the spec, as the owner's, with his
   words. A spec that stops matching his decision is the defect; the decision is not.
+- **Work to the owner's priorities, in this order** (the owner, 2026-12-07): the machine's
+  state (one owner of the start, the stop, standby and the outputs); removing legacy (code
+  only tests reach, stand-ins, names and copies left from the old project); cues and loops;
+  file management (the USB browser, LOAD, eject). A release image is close enough as it is.
+  Small questions (an address's form, a log line's wording) are decided by the session that
+  meets them and written in its spec; they never wait on the owner and never block a
+  priority.
+- **A proposed behaviour is built, not held.** Where a spec proposes what the unit does and
+  the owner has not answered, build the proposal; he reads it at the unit and it changes if
+  he says so. Only a question that changes what is built waits, and only that piece.
 
 ## The tree
 
