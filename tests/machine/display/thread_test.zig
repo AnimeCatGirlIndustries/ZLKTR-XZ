@@ -227,16 +227,22 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(600, 103, 0xFFB300);
-    far.pixel(130, 282, 0x3C3C3C);
-    // A network publication pointer with no initial snapshot (pending or failed
-    // startup) says NOT SERVING in dim ink, not WITH THE DESKTOP in enabled ink.
-    // The first glyph's top-left stroke: value starts at x284, row 2 at y160.
-    far.pixel(285, 165, 0x686868);
+    // FILES, its fifth row, a cell to touch: row 4 at y 208
+    far.pixel(130, 210, 0x3C3C3C);
+    try step.caughtUp();
+    // SYSTEM's PAIR: a pairing publication with no snapshot yet (a start pending or failed)
+    // says NOT SERVING in dim ink, not WITH THE DESKTOP in the label's. The value's first
+    // glyph's top-left stroke: the value starts at x 284, row 0's text at y 116
+    said.menu = .{ .tab = .system };
+    controls.publish(&said);
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(285, 117, 0x686868);
     try step.caughtUp();
     pairing.publish(&.{});
     try awaitFrames(frames(), 3);
     far.picture();
-    far.pixel(285, 165, label);
+    far.pixel(285, 117, label);
     try step.caughtUp();
     var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .path = .of("lib/library/audio"), .count = 2 };
     file_page.rows[0] = .{ .name = .of("FIRST.WAV"), .directory = false, .bytes = 100 };

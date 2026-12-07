@@ -77,7 +77,6 @@ pub const CreateDumb = extern struct {
     pitch: u32,
     size: u64,
 };
-pub const MapDumb = extern struct { handle: u32, pad: u32, offset: u64 };
 pub const FbCmd = extern struct {
     fb_id: u32,
     width: u32,
@@ -135,7 +134,6 @@ pub const ioctl = struct {
     pub const mode_getproperty = iowr(0xaa, GetProperty);
     pub const mode_addfb = iowr(0xae, FbCmd);
     pub const mode_create_dumb = iowr(0xb2, CreateDumb);
-    pub const mode_map_dumb = iowr(0xb3, MapDumb);
     pub const mode_getplaneresources = iowr(0xb5, GetPlaneRes);
     pub const mode_getplane = iowr(0xb6, GetPlane);
     pub const mode_obj_getproperties = iowr(0xb9, ObjGetProperties);
@@ -177,7 +175,6 @@ test "the request numbers are the kernel's: read and write, type 'd', each its n
     try testing.expectEqual(@as(u32, 0xC05064A7), ioctl.mode_getconnector);
     try testing.expectEqual(@as(u32, 0xC01464A6), ioctl.mode_getencoder);
     try testing.expectEqual(@as(u32, 0xC02064B2), ioctl.mode_create_dumb);
-    try testing.expectEqual(@as(u32, 0xC01064B3), ioctl.mode_map_dumb);
     try testing.expectEqual(@as(u32, 0xC01C64AE), ioctl.mode_addfb);
     try testing.expectEqual(@as(u32, 0xC04064AA), ioctl.mode_getproperty);
     try testing.expectEqual(@as(u32, 0xC01064B5), ioctl.mode_getplaneresources);

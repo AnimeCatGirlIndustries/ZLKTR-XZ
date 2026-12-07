@@ -72,7 +72,7 @@ pub const Exit = enum(u8) {
 /// opened and prepared; the controls', its links opened. Not the draw thread: its start ends
 /// in one of two states by itself, in place with its first frame on the panel or ended with
 /// why, since its display's calls return and its first frame is given
-/// `Display.first_frame_ms`; it is waited on for that state, not for a time.
+/// `config.display.first_frame_ms`; it is waited on for that state, not for a time.
 const in_place_ns = 5 * std.time.ns_per_s;
 /// A choice: how often the signals are looked at while a thread is being placed, so that a
 /// stop asked during the start ends it within this, not after every thread is in place.
@@ -325,7 +325,7 @@ pub fn run() Exit {
     }
 
     // the draw thread: what makes the screen from what the decks and the disk thread say
-    var draw_decks: [board.decks]Draw.Deck = undefined;
+    var draw_decks: [board.decks]Draw.FromDeck = undefined;
     for (&draw_decks, &decks_shared) |*of, *of_deck| of.* = .{ .report = &of_deck.report };
     drawing.init(&draw_shared, draw_decks, .{ .lanes = &shared.lane, .overviews = &shared.overview, .details = &shared.detail, .browser = &shared.browser, .peer = &shared.peer }, &controls_shared.said, .{ .versions = &versions, .status = &status_shared }, if (serving) &net_shared.pairing else null);
     drawing.start() catch |e| {
@@ -476,7 +476,7 @@ fn gather(replies: *[board.links.count]u32, jog_replies: *[board.decks]u32) void
 
 /// Say what the draw thread has counted and timed, when a count of trouble or a longest time
 /// has moved since it was last said: quiet once the frames go as they should. The longest
-/// times are what the unit's readings of the frame are taken from (the plan's N1 to N3).
+/// times are what the unit's readings of the frame are taken from.
 /// Say what the controls thread has dropped, when it has moved since it was last said: the
 /// events past those kept for a full ring, the requests a ring had no room for; with the
 /// replies so far with a change no row of the map reads, which moves with any unbound key
@@ -492,12 +492,12 @@ fn sayControls(last: *Controls.Said) void {
 fn sayDrawn(last: *Draw.Said) void {
     var now: Draw.Said = undefined;
     if (draw_shared.said.read(&now) == null) return;
-    const moved = now.repeated != last.repeated or now.late != last.late or now.busy != last.busy or
+    const moved = now.repeated != last.repeated or now.late != last.late or
         now.missed != last.missed or now.dropped != last.dropped or !std.meta.eql(now.times, last.times);
     if (!moved) return;
     last.* = now;
-    log.info("draw: frames {d}, refreshes repeated {d}, periods late {d}, frames refused {d}, reads missed {d}, commands dropped {d}; the longest: painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us, waveform rows written in a frame {d}", .{
-        now.frames,         now.repeated,        now.late,            now.busy,           now.missed,     now.dropped,
+    log.info("draw: frames {d}, refreshes repeated {d}, periods late {d}, reads missed {d}, commands dropped {d}; the longest: painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us, waveform rows written in a frame {d}", .{
+        now.frames,         now.repeated,        now.late,            now.missed,         now.dropped,
         now.times.paint_us, now.times.submit_us, now.times.commit_us, now.times.shown_us, now.times.rows,
     });
 }

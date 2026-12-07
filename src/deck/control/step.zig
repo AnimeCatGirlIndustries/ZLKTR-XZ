@@ -582,9 +582,9 @@ test "MENU opens settings, tabs and encoder scroll them, NETWORK opens files, an
     try testing.expectEqual(targets.Tab.network, state.menu.?.tab);
 }
 
-test "NETWORK asks for pairing, CANCEL ends it, and an overlay takes touches before the menu" {
-    var state: State = .{ .menu = .{ .tab = .network }, .pairing = .{} };
-    const pair = targets.rowBox(@backingInt(targets.NetworkRow.pair));
+test "SYSTEM asks for pairing, CANCEL ends it, and an overlay takes touches before the menu" {
+    var state: State = .{ .menu = .{ .tab = .system }, .pairing = .{} };
+    const pair = targets.rowBox(@backingInt(targets.SystemRow.pair));
     const asked_pair = step(&state, touchAt(pair.x + 5, pair.y + 5, 1));
     try testing.expectEqual(@as(usize, 1), asked_pair.slice().len);
     try testing.expectEqual(net.Request.pair, asked_pair.list[0].net);

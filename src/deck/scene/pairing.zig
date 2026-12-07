@@ -8,6 +8,7 @@
 //! 12 by 16 cannot be read across a booth, and fills need no page of their own.
 const std = @import("std");
 const draw = @import("draw");
+const config = @import("../config.zig");
 const net_pairing = @import("../net/pairing.zig");
 const palette = @import("palette.zig");
 const face = @import("face.zig");
@@ -27,10 +28,10 @@ const cancel = "CANCEL";
 const left_chars = 24;
 
 /// A figure's size, its strokes' width and the space between two.
-const figure_w = 40;
-const figure_h = 64;
-const stroke = 8;
-const figure_gap = 16;
+const figure_w = config.screen.pairing_figure_width;
+const figure_h = config.screen.pairing_figure_height;
+const stroke = config.screen.pairing_stroke;
+const figure_gap = config.screen.pairing_figure_gap;
 const digits = 6;
 
 /// The commands and glyphs of the box at its largest: its ground, the prompt, every
@@ -60,24 +61,25 @@ pub fn build(list: *List, pairing: *const Pairing, lit_ns: u64) void {
         const name = pairing.pairedName();
         if (pairing.ended.? == .paired and name.len != 0) {
             var folded: [@sizeOf(@FieldType(Pairing, "paired_name"))]u8 = undefined;
-            cell.centredAt(list, b, middle - face.line / 2 - 2, why, palette.label);
-            cell.centredAt(list, b, middle + face.line / 2 + 2, face.fold(name, &folded), palette.label);
+            cell.centredAt(list, b, middle - face.line / 2 - config.screen.pairing_name_gap / 2, why, palette.label);
+            cell.centredAt(list, b, middle + face.line / 2 + config.screen.pairing_name_gap / 2, face.fold(name, &folded), palette.label);
         } else cell.centredAt(list, b, middle, why, palette.label);
         return;
     };
-    cell.centredAt(list, b, b.y + 12, prompt, palette.label);
+    cell.centredAt(list, b, b.y + config.screen.pairing_prompt_top, prompt, palette.label);
     const row_w = digits * figure_w + (digits - 1) * figure_gap;
     var x: i16 = b.x + @as(i16, @intCast((b.w - row_w) / 2));
     for (code) |d| {
-        figure(list, x, b.y + 40, d);
+        figure(list, x, b.y + config.screen.pairing_figures_top, d);
         x += figure_w + figure_gap;
     }
     // the whole seconds still to run, rounded up, so it reads 0 only at the end
     const left_ns = pairing.until_ns -| lit_ns;
     const seconds = @min((left_ns + std.time.ns_per_s - 1) / std.time.ns_per_s, 999);
     var buf: [left_chars]u8 = undefined;
-    const line = std.fmt.bufPrint(&buf, "{d} S LEFT  {d} TRIES LEFT", .{ seconds, @min(pairing.tries, 9) }) catch unreachable;
-    cell.centredAt(list, b, b.y + 40 + figure_h + 16, line, palette.label);
+    const tries = @min(pairing.tries, 9);
+    const line = std.fmt.bufPrint(&buf, "{d} S LEFT  {d} {s} LEFT", .{ seconds, tries, if (tries == 1) "TRY" else "TRIES" }) catch unreachable;
+    cell.centredAt(list, b, b.y + config.screen.pairing_figures_top + figure_h + config.screen.pairing_left_gap, line, palette.label);
     const c = cell.rect(targets.pairingBox(.cancel));
     list.fill(c, palette.cell, whole);
     cell.centred(list, c, cancel, palette.label);

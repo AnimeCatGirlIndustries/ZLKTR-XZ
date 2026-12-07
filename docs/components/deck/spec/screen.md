@@ -113,7 +113,7 @@ A display is a type, checked when the program is built (`display.check`): it sta
 |---|---|
 | `open(face, page, palette)` | takes everything it will ever hold; shows nothing |
 | `show(list, waves)` | draws the first frame, waits for it, sets the panel's mode on it |
-| `draw(list, waves)` | draws a frame and asks for it to be shown; never waits; `.busy` when the frame before is not shown yet |
+| `draw(list, waves)` | draws a frame and asks for it to be shown; never waits; called only once the frame before has been shown (`pace`) |
 | `shown()` | when the card is readable: the time a frame reached the panel and the panel's refresh count then |
 
 ### Pacing
@@ -163,7 +163,7 @@ writes only rows that came into sight or changed, and the slot is forgotten when
 window's `key` or its width changes. The three scan-out buffers are drawn into in turn, so
 the one the panel showed last is left alone a frame more.
 
-The first frame may take 1000 ms (`first_frame_ms` in `Display.zig`) before
+The first frame may take 1000 ms (`config.display.first_frame_ms`) before
 `FirstFrameNotDrawn`.
 
 ## The draw thread
@@ -199,7 +199,7 @@ lit, from the last flip's time, the panel's period and its blanking (`Display.li
 before any frame was shown, the clock now. Each deck is drawn where it is heard at that
 time (`decks.heardFrame`), not at its next block.
 
-The thread publishes `Draw.Said`: `frames`, `busy`, `repeated`, `late`, `dropped`,
+The thread publishes `Draw.Said`: `frames`, `repeated`, `late`, `dropped`,
 `missed`, the longest `times` of a frame's parts, and `refresh_us`.
 
 ## The frame
@@ -404,14 +404,11 @@ A key found already down at a link's first reply is not a press.
 | DECK | 0 | `JOG DISPLAY` (a cell) | `INFO`, `SIMPLE` or `ARTWORK` | steps to the next of the three, kept on a drive ([jog-display.md](jog-display.md)) |
 | MIXER | | `NOTHING HERE YET`, dim | | |
 | SYSTEM | 0 | `PAIR` (a cell) | `WITH THE DESKTOP`; `NOT SERVING` dim when no pairing was read | asks the deck-net thread for a code, when one was read |
-| NETWORK | 0 | `ETHERNET` | as INFO's | |
-| NETWORK | 1 | `ADDRESS` | as INFO's | |
-| NETWORK | 2 | `PAIR` (a cell) | as SYSTEM's | as SYSTEM's |
-| NETWORK | 3 | `9P CLIENT` | `DISCONNECTED`, `CONNECTING`, `CONNECTED` | |
-| NETWORK | 4 | `SERVER` | the server's name folded, `UNNAMED`, or `--` | |
-| NETWORK | 5 | `SERVER IP` | its address, or `--` | |
-| NETWORK | 6 | `PORT` | its port, or `--` | |
-| NETWORK | 7 | `FILES` (a cell) | `BROWSE SERVER`; `NO SERVER` dim | opens the file browser |
+| NETWORK | 0 | `9P CLIENT` | `DISCONNECTED`, `CONNECTING`, `CONNECTED` | |
+| NETWORK | 1 | `SERVER` | the server's name folded, `UNNAMED`, or `--` | |
+| NETWORK | 2 | `SERVER IP` | its address, or `--` | |
+| NETWORK | 3 | `PORT` | its port, or `--` | |
+| NETWORK | 4 | `FILES` (a cell) | `BROWSE SERVER`; `NO SERVER` dim | opens the file browser |
 
 INFO's nineteen rows (`targets.InfoRow`, `menu.value`). A heading is its label in `chosen`.
 A value that could not be had is dim.
@@ -492,7 +489,7 @@ ink `panel`.
 
 | While | Shows |
 |---|---|
-| A code stands | `TYPE THIS CODE ON THE DESKTOP` at y 168; the six digits as seven-segment figures, each 40 by 64 with strokes 8 wide, 16 apart, from x 240, y 196; `N S LEFT  N TRIES LEFT` at y 276 (whole seconds rounded up, held to 999; tries held to 9); `CANCEL`, a cell 160 by 40 at x 320, y 332 |
+| A code stands | `TYPE THIS CODE ON THE DESKTOP` at y 168; the six digits as seven-segment figures, each 40 by 64 with strokes 8 wide, 16 apart, from x 240, y 196; `N S LEFT  N TRIES LEFT` at y 276 (whole seconds rounded up, held to 999; tries held to 9; `1 TRY` for one); `CANCEL`, a cell 160 by 40 at x 320, y 332 |
 | A code ended less than 3000 ms ago | `PAIRED`, `TIMED OUT`, `TOO MANY TRIES` or `CANCELLED` across its middle; under `PAIRED` the desktop's name folded, when known |
 | Otherwise | nothing |
 
@@ -702,14 +699,12 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - A waveform is one ink: a bar as wide as the peak, brighter with the high band. The low and mid bands are not drawn.
 - An INFO value over 32 characters is cut.
 - `lifecycle.gather` makes each beat's status from nothing with one read attempt a source and keeps no last good copy: a read that meets a write shows `SILENT`, `--`, `NOT FOUND` or `EMPTY` for a beat, and a link's next rate is doubled because its last count was not moved on.
-- `ETHERNET` and `ADDRESS` are shown in both INFO and NETWORK.
 - The browser's path line keeps the path's first 64 bytes and draws 45 characters of them: a deep folder's own name is cut off.
-- The pairing box says `1 TRIES LEFT`.
 - The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values were chosen in the implementation; the owner has not seen or set them.
 - After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (`control/settings.zig`). Whether the knob should instead take the time over at its first turn is open with the owner (board, "Waiting on the owner").
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
 - No test takes a touch through the controls thread and the draw thread to a picture: the far cases stop at `Controls.Said`, and the draw thread's case publishes `Controls.Said` itself.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
 - MENU, BROWSE, the browse knob's push and its rotation are candidate fields of the control map (`links/control_map.zig`), each from a few presses or clicks in one capture.
-- Layout numbers that are not in `config.zig`: the pairing box's figures and text rows (`scene/pairing.zig`), the flank block's text offsets (`scene/overlay.zig`), the menu's label width (`scene/menu.zig`), the first frame's 1000 ms (`display/xdj_xz/Display.zig`).
+- Layout numbers that are not in `config.zig`: the browser's widths and buffers (`scene/browser.zig`).
 - The scene takes the program's types (`engine.Report`, `lane.Said`, `Controls.Said`, `settings.Settings`, `net.pairing.Pairing`, `info.Status`), so it is built only inside the deck program ("Portability" above).

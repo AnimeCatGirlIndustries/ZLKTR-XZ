@@ -43,7 +43,7 @@ const Draw = @This();
 pub const name = "deck-draw";
 
 /// What the thread is handed of a deck: the report it reads.
-pub const Deck = struct {
+pub const FromDeck = struct {
     report: *rt.Published(engine.Report),
 };
 
@@ -59,10 +59,8 @@ pub const Disk = struct {
 
 /// What the thread says of itself, published as it changes.
 pub const Said = struct {
-    /// Frames given to the display, and frames not drawn because the one before was not
-    /// shown yet.
+    /// Frames given to the display.
     frames: u32 = 0,
-    busy: u32 = 0,
     /// Refreshes on which the panel showed a frame again because the next was not ready.
     repeated: u64 = 0,
     /// Periods that passed with the frame given not yet shown.
@@ -95,7 +93,7 @@ const watch_tag = 1;
 const ring_entries = 2;
 
 shared: *Shared,
-decks: [board.decks]Deck,
+decks: [board.decks]FromDeck,
 disk: Disk,
 /// What the controls thread publishes: each deck's brake and start, which its overlay shows,
 /// and the settings menu's state.
@@ -120,7 +118,7 @@ details: [board.decks][2]detail.Detail = @splat(@splat(.{})),
 detail_now: [board.decks]u1 = @splat(0),
 detail_generation: [board.decks]u32 = @splat(0),
 /// Each deck's overlay as the controls thread last published it, read whole.
-overlays: [board.decks]scene.overlay.Deck = @splat(.{}),
+overlays: [board.decks]scene.overlay.PanelView = @splat(.{}),
 /// The settings menu as the controls thread last published it: null while it is closed. And
 /// INFO's status as last read whole, read while the menu is open.
 menu: ?scene.targets.Menu = null,
@@ -147,7 +145,7 @@ dropped: u32 = 0,
 missed: u32 = 0,
 
 /// Make the thread's value, in place. Nothing runs until `start`.
-pub fn init(self: *Draw, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk, controls: *rt.Published(Controls.Said), of_info: Info, pairing: ?*rt.Published(scene.pairing.Pairing)) void {
+pub fn init(self: *Draw, shared: *Shared, decks: [board.decks]FromDeck, of_disk: Disk, controls: *rt.Published(Controls.Said), of_info: Info, pairing: ?*rt.Published(scene.pairing.Pairing)) void {
     self.* = .{ .shared = shared, .decks = decks, .disk = of_disk, .controls = controls, .of_info = of_info, .pairing = pairing };
 }
 
@@ -199,7 +197,7 @@ fn run(self: *Draw, thread: *Thread) !void {
         switch (next) {
             .draw => {
                 self.frame(&list, &waves);
-                _ = try display.draw(&list, &waves);
+                try display.draw(&list, &waves);
             },
             .wait => {},
             .lost => return error.NothingShown,
@@ -244,7 +242,7 @@ fn run(self: *Draw, thread: *Thread) !void {
 fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]draw.wave.Source) void {
     // each deck is drawn where it will be heard when its playhead's row is lit
     const lit_ns = self.display.litNs(@intCast(scene.decks.playhead_y)) orelse os.sys.monotonicNs();
-    var decks: [board.decks]scene.decks.Deck = undefined;
+    var decks: [board.decks]scene.decks.DeckView = undefined;
     for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, self.decks) |which, *shown, *report, *said, deck| {
         var read_report: engine.Report = undefined;
         if (deck.report.read(&read_report) != null) {
@@ -350,7 +348,6 @@ fn detailOf(self: *Draw, which: board.Deck) *const detail.Detail {
 fn publish(self: *Draw, display: *const Display) void {
     self.shared.said.publish(&.{
         .frames = display.frames,
-        .busy = display.busy,
         .repeated = display.repeated(),
         .late = self.pace.late,
         .dropped = self.dropped,

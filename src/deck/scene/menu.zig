@@ -9,6 +9,7 @@
 //! between its parts.
 const std = @import("std");
 const draw = @import("draw");
+const config = @import("../config.zig");
 const board = @import("board");
 const engine = @import("../engine/root.zig");
 const volume = @import("../disk/volume.zig");
@@ -40,7 +41,7 @@ pub const Shown = struct {
 };
 
 /// The width a row's label has, and its value the rest, right of it.
-const label_w = 13 * face.advance;
+const label_w = config.screen.menu_label_chars * face.advance;
 const value_w = targets.rowBox(0).w - label_w;
 
 /// The commands and glyphs of the menu at its largest: its ground; each tab's cell, its
@@ -100,13 +101,10 @@ pub fn build(list: *List, shown: Shown) void {
     if (shown.menu.tab == .network) {
         for (std.enums.values(targets.NetworkRow)) |row| {
             const n = @backingInt(row);
-            if (row == .pair or row == .files) list.fill(cell.rect(targets.rowBox(n)), palette.cell, whole);
+            if (row == .files) list.fill(cell.rect(targets.rowBox(n)), palette.cell, whole);
             var buf: [value_w / face.advance]u8 = undefined;
             const said = networkValue(row, shown, &buf);
             line(list, n, switch (row) {
-                .ethernet => "ETHERNET",
-                .address => "ADDRESS",
-                .pair => "PAIR",
                 .client => "9P CLIENT",
                 .server => "SERVER",
                 .endpoint => "SERVER IP",
@@ -150,16 +148,13 @@ pub fn networkValue(row: targets.NetworkRow, shown: Shown, buf: []u8) Said {
     const peer = shown.connection;
     const connected = if (peer) |p| p.state == .present else false;
     return switch (row) {
-        .ethernet => value(.ethernet, shown.versions, shown.status, shown.pairing, buf),
-        .address => value(.address, shown.versions, shown.status, shown.pairing, buf),
-        .pair => if (shown.pairing != null) .{ .text = "WITH THE DESKTOP" } else .{ .text = "NOT SERVING", .ink = palette.dim },
         .client => .{ .text = if (peer) |p| switch (p.state) {
             .none => "DISCONNECTED",
             .reaching => "CONNECTING",
             .present => "CONNECTED",
         } else "DISCONNECTED", .ink = if (connected) palette.label else palette.dim },
         .server => if (peer) |p| (if (p.state != .none) .{ .text = if (p.name_len == 0) "UNNAMED" else face.fold(p.nameText(), buf) } else none()) else none(),
-        .endpoint => if (peer) |p| (if (p.state != .none) .{ .text = print(buf, "{d}.{d}.{d}.{d}", .{ p.address[0], p.address[1], p.address[2], p.address[3] }) } else none()) else none(),
+        .endpoint => if (peer) |p| (if (p.state != .none) .{ .text = dotted(buf, p.address) } else none()) else none(),
         .port => if (peer) |p| (if (p.state != .none) .{ .text = print(buf, "{d}", .{p.port}) } else none()) else none(),
         .files => .{ .text = if (connected) "BROWSE SERVER" else "NO SERVER", .ink = if (connected) palette.label else palette.dim },
     };
@@ -202,17 +197,17 @@ pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairi
         .kernel => if (v.kernel.len == 0) none() else .{ .text = v.kernel.slice() },
         .loader => if (v.loader) |*l| .{ .text = if (v.loader_build) |*b| print(buf, "{s} {s}", .{ std.mem.trimEnd(u8, l.slice(), " "), b.slice() }) else l.slice() } else none(),
         .link_power, .link_mixer => link(s.replies[@backingInt(linkOf(row))], buf),
-        .link_jog_l => jogLink(s.jogs[0], buf),
-        .link_jog_r => jogLink(s.jogs[1], buf),
-        .sound => .{ .text = print(buf, "{s} {s} UNDERRUNS {d}", .{ phaseName(s.sound[0].phase), phaseName(s.sound[1].phase), s.sound[0].underruns +| s.sound[1].underruns }) },
+        .link_jog_l => jogLink(s.jogs[@backingInt(board.Deck.left)], buf),
+        .link_jog_r => jogLink(s.jogs[@backingInt(board.Deck.right)], buf),
+        .sound => .{ .text = print(buf, "{s} {s} UNDERRUNS {d}", .{ phaseName(s.sound[@backingInt(board.Deck.left)].phase), phaseName(s.sound[@backingInt(board.Deck.right)].phase), s.sound[@backingInt(board.Deck.left)].underruns +| s.sound[@backingInt(board.Deck.right)].underruns }) },
         .display => if (s.refresh_us == 0) none() else blk: {
             // refreshes a second to a tenth: a million microseconds over the refresh, tenfold
             const tenths = (10 * std.time.us_per_s + s.refresh_us / 2) / s.refresh_us;
             break :blk .{ .text = print(buf, "{d}.{d} HZ REPEATED {d}", .{ tenths / 10, tenths % 10, s.repeated }) };
         },
         .touch => if (s.touch) .{ .text = "FOUND" } else .{ .text = "NOT FOUND", .ink = palette.dim },
-        .usb_1 => drive(&s.drives[0], buf),
-        .usb_2 => drive(&s.drives[1], buf),
+        .usb_1 => drive(&s.drives[@backingInt(board.usb.Socket.usb_1)], buf),
+        .usb_2 => drive(&s.drives[@backingInt(board.usb.Socket.usb_2)], buf),
         .temperature => if (s.temperature_mc) |mc| blk: {
             const tenths = @divFloor(mc + 50, 100);
             break :blk .{ .text = print(buf, "{s}{d}.{d} C", .{ if (tenths < 0) "-" else "", @abs(tenths) / 10, @abs(tenths) % 10 }) };
@@ -222,9 +217,14 @@ pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairi
             .down => print(buf, "{s} DOWN", .{n.name.slice()}),
             .other => print(buf, "{s} NOT READY", .{n.name.slice()}),
         } } else .{ .text = "NOT FOUND", .ink = palette.dim },
-        .address => if (s.network) |*n| (if (n.address) |a| .{ .text = print(buf, "{d}.{d}.{d}.{d}", .{ a[0], a[1], a[2], a[3] }) } else .{ .text = "NONE", .ink = palette.dim }) else none(),
+        .address => if (s.network) |*n| (if (n.address) |a| .{ .text = dotted(buf, a) } else .{ .text = "NONE", .ink = palette.dim }) else none(),
         .peer => if (pairing) |p| (if (p.paired == null) .{ .text = "NONE", .ink = palette.dim } else if (p.paired_name_len == 0) .{ .text = "UNNAMED" } else .{ .text = face.fold(p.pairedName(), buf) }) else .{ .text = "NOT SERVING", .ink = palette.dim },
     };
+}
+
+/// An IPv4 address, its four bytes dotted.
+fn dotted(buf: []u8, a: [4]u8) []const u8 {
+    return print(buf, "{d}.{d}.{d}.{d}", .{ a[0], a[1], a[2], a[3] });
 }
 
 fn none() Said {

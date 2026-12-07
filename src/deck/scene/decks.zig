@@ -21,7 +21,7 @@ const Rect = draw.Rect;
 const whole = draw.cmd.whole;
 
 /// What the view shows of a deck: what the draw thread reads of it each frame.
-pub const Deck = struct {
+pub const DeckView = struct {
     /// The name of the track the deck holds; empty for a deck that holds none. Read during
     /// `build` and not kept.
     name: []const u8 = "",
@@ -48,7 +48,7 @@ pub const Deck = struct {
 /// `overview_of` and `detail_of` being the loads those published are of. Its place is where
 /// it is heard at `lit_ns`, when the playhead's row is lit (`heardFrame`). The name is read
 /// from `said`, which must stay as it is until the frame is built.
-pub fn of(report: *const engine.Report, said: *const lane.Said, overview_of: ?Loaded, detail_of: ?Loaded, lit_ns: u64) Deck {
+pub fn of(report: *const engine.Report, said: *const lane.Said, overview_of: ?Loaded, detail_of: ?Loaded, lit_ns: u64) DeckView {
     const loaded = report.of orelse return .{};
     const track: *const lane.Track = switch (said.*) {
         .ready, .gone => |*t| t,
@@ -174,7 +174,7 @@ pub const worst = struct {
 const List = @import("screen.zig").List;
 
 /// The frame for these decks, written into `list` from nothing.
-pub fn build(list: *List, decks: *const [board.decks]Deck) void {
+pub fn build(list: *List, decks: *const [board.decks]DeckView) void {
     list.reset();
     list.fill(screen, palette.background, whole);
     list.fill(left_flank, palette.column, whole);
@@ -281,7 +281,7 @@ test "the frame at its largest fits the list: nothing is dropped" {
     var list: List = .empty;
     // names with no space in them, longer than a band; a tempo of the most characters
     const name: [64]u8 = @splat('W');
-    const full: Deck = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .detail = true, .at = 1, .frames = 2 };
+    const full: DeckView = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .detail = true, .at = 1, .frames = 2 };
     build(&list, &.{ full, full });
     try testing.expectEqual(@as(u32, 0), list.dropped);
     try testing.expectEqual(@as(usize, worst.commands), list.items().len);
@@ -291,7 +291,7 @@ test "the frame at its largest fits the list: nothing is dropped" {
 test "the same decks are the same list" {
     var a: List = .empty;
     var b: List = .empty;
-    const decks: [board.decks]Deck = .{ .{ .name = "ONE", .playing = true }, .{ .name = "TWO", .tempo_ppm = -12_345 } };
+    const decks: [board.decks]DeckView = .{ .{ .name = "ONE", .playing = true }, .{ .name = "TWO", .tempo_ppm = -12_345 } };
     build(&a, &decks);
     build(&b, &decks);
     try testing.expectEqualSlices(Cmd, a.items(), b.items());
@@ -337,12 +337,12 @@ test "a deck that holds nothing, or whose lane speaks of another load, shows not
     const first: Loaded = .{ .lane = 0, .load = 7 };
     const next: Loaded = .{ .lane = 0, .load = 8 };
     // the deck is empty, whatever its lane says
-    try testing.expectEqual(Deck{}, of(&reported(null, .stopped, 0), &.{ .ready = held(first, "tone.wav") }, null, null, 0));
+    try testing.expectEqual(DeckView{}, of(&reported(null, .stopped, 0), &.{ .ready = held(first, "tone.wav") }, null, null, 0));
     // the lane is ready with the next load while the deck still plays the one before
-    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.{ .ready = held(next, "other.wav") }, null, null, 0));
+    try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.{ .ready = held(next, "other.wav") }, null, null, 0));
     // the lane has nothing to say of a track
-    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.empty, null, null, 0));
-    try testing.expectEqual(Deck{}, of(&reported(first, .playing, 0), &.{ .loading = .{ .request = 2 } }, null, null, 0));
+    try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.empty, null, null, 0));
+    try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.{ .loading = .{ .request = 2 } }, null, null, 0));
 }
 
 test "a deck's overview is shown only when it is of the load the deck plays; the mark follows the playhead" {
@@ -362,7 +362,7 @@ test "a deck's overview is shown only when it is of the load the deck plays; the
 
 test "a deck with its overview: the whole track down the strip on its outer edge, the mark a quarter down when the playhead is a quarter in" {
     var list: List = .empty;
-    const deck: Deck = .{ .name = "A", .overview = true, .at = 11_025, .frames = 44_100 };
+    const deck: DeckView = .{ .name = "A", .overview = true, .at = 11_025, .frames = 44_100 };
     build(&list, &.{ deck, deck });
     const got = list.items();
     // after the screen, the columns and the left deck's band and three texts: its strip,

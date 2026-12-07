@@ -26,7 +26,7 @@ const Rect = draw.Rect;
 const whole = draw.cmd.whole;
 
 /// What the overlay shows of a deck: what the controls thread publishes of it.
-pub const Deck = struct {
+pub const PanelView = struct {
     settings: settings.Settings = .{},
     knob: settings.Knob = .brake,
 };
@@ -43,13 +43,48 @@ pub const worst = struct {
     const block_commands = 1 + 6 + 1;
     const panel_commands = 1 + 12 + 16 + 3 + 4;
     pub const commands = board.decks * (block_commands + panel_commands);
-    const block_glyphs = 3 * ("BRAKE".len + value_chars);
-    const panel_glyphs = 3 * ("BRAKE".len + value_chars) + "IMMEDIATE".len + "TURNTABLE".len + "POWEROFF".len + "SLOWON".len + 3 * "1/8".len + "1".len + "BEAT".len + "LOCK".len;
-    pub const glyphs = board.decks * (block_glyphs + panel_glyphs);
+    const knob_glyphs = blk: {
+        var n: usize = 0;
+        for (knob_labels.values) |label| n += glyphsOf(label) + value_chars;
+        break :blk n;
+    };
+    const panel_glyphs = blk: {
+        var n: usize = knob_glyphs + glyphsOf(lock_label);
+        for (presets) |p| n += glyphsOf(p.top) + if (p.bottom) |b| glyphsOf(b) else 0;
+        for (dimmed) |d| n += glyphsOf(d.text);
+        break :blk n;
+    };
+    pub const glyphs = board.decks * (knob_glyphs + panel_glyphs);
 };
 
+/// The glyphs a label places: a space places none.
+fn glyphsOf(comptime label: []const u8) usize {
+    var n: usize = 0;
+    for (label) |c| n += @intFromBool(c != ' ');
+    return n;
+}
+
+/// What the panel and the flank block say, by part: the times the knob sets, the presets, the
+/// parts drawn dim, the lock.
+const knob_labels = std.enums.EnumArray(settings.Knob, []const u8).init(.{ .brake = "BRAKE", .start = "START", .lift = "LIFT" });
+const Preset = struct { part: targets.Part, preset: settings.Preset, top: []const u8, bottom: ?[]const u8 };
+const presets = [_]Preset{
+    .{ .part = .immediate, .preset = .immediate, .top = "IMMEDIATE", .bottom = null },
+    .{ .part = .turntable, .preset = .turntable, .top = "TURNTABLE", .bottom = null },
+    .{ .part = .power, .preset = .power, .top = "POWER OFF", .bottom = "SLOW ON" },
+};
+const Dimmed = struct { part: targets.Part, text: []const u8 };
+const dimmed = [_]Dimmed{
+    .{ .part = .eighth, .text = "1/8" },
+    .{ .part = .quarter, .text = "1/4" },
+    .{ .part = .half, .text = "1/2" },
+    .{ .part = .one, .text = "1" },
+    .{ .part = .beat, .text = "BEAT" },
+};
+const lock_label = "LOCK";
+
 /// Each deck's overlay, written into `list` after the decks' view, over it.
-pub fn build(list: *List, decks: *const [board.decks]Deck, frame: Frame) void {
+pub fn build(list: *List, decks: *const [board.decks]PanelView, frame: Frame) void {
     for (decks, std.enums.values(board.Deck)) |*deck, which| {
         block(list, which, &deck.settings);
         const grown = deck.settings.overlay.grown(frame.lit_ns);
@@ -84,18 +119,19 @@ fn block(list: *List, which: board.Deck, b: *const settings.Settings) void {
     const r = cell.rect(targets.opener(which));
     list.fill(r, palette.cell, whole);
     var buf: [value_chars]u8 = undefined;
-    const x = r.x + 4;
-    list.text(&face.face, x, r.y + 4, "BRAKE", r.w, palette.label, whole);
-    list.text(&face.face, x, r.y + 4 + face.line, valueText(b.brake_ms, &buf), r.w, palette.label, whole);
-    list.text(&face.face, x, r.y + 12 + 2 * face.line, "START", r.w, palette.label, whole);
-    list.text(&face.face, x, r.y + 12 + 3 * face.line, valueText(b.start_ms, &buf), r.w, palette.label, whole);
-    list.text(&face.face, x, r.y + 20 + 4 * face.line, "LIFT", r.w, palette.label, whole);
-    list.text(&face.face, x, r.y + 20 + 5 * face.line, valueText(b.lift_ms, &buf), r.w, palette.label, whole);
+    const pad = config.screen.overlay_block_pad;
+    const x = r.x + pad;
+    // each time its label over its value, the pairs the block's gap apart
+    for (std.enums.values(settings.Knob), 0..) |knob, i| {
+        const y = r.y + pad + @as(i16, @intCast(i * (2 * face.line + config.screen.overlay_block_gap)));
+        list.text(&face.face, x, y, knob_labels.get(knob), r.w, palette.label, whole);
+        list.text(&face.face, x, y + face.line, valueText(b.of(knob), &buf), r.w, palette.label, whole);
+    }
     if (b.locked) list.fill(r, palette.background, config.screen.overlay_dark);
 }
 
 /// The whole panel's parts.
-fn panel(list: *List, which: board.Deck, deck: *const Deck, frame: Frame) void {
+fn panel(list: *List, which: board.Deck, deck: *const PanelView, frame: Frame) void {
     const b = &deck.settings;
     var buf: [value_chars]u8 = undefined;
     for (std.enums.values(settings.Knob)) |knob| {
@@ -105,11 +141,7 @@ fn panel(list: *List, which: board.Deck, deck: *const Deck, frame: Frame) void {
             .lift => .lift,
         }));
         list.fill(r, palette.cell, whole);
-        cell.lines(list, r, switch (knob) {
-            .brake => "BRAKE",
-            .start => "START",
-            .lift => "LIFT",
-        }, null, palette.label);
+        cell.lines(list, r, knob_labels.get(knob), null, palette.label);
         if (knob != deck.knob) {
             cell.lines(list, r, null, valueText(b.of(knob), &buf), palette.label);
             continue;
@@ -124,24 +156,12 @@ fn panel(list: *List, which: board.Deck, deck: *const Deck, frame: Frame) void {
         }
         cell.lines(list, r, null, valueText(b.of(knob), &buf), palette.label);
     }
-    const presets = [_]struct { part: targets.Part, preset: settings.Preset, top: []const u8, bottom: ?[]const u8 }{
-        .{ .part = .immediate, .preset = .immediate, .top = "IMMEDIATE", .bottom = null },
-        .{ .part = .turntable, .preset = .turntable, .top = "TURNTABLE", .bottom = null },
-        .{ .part = .power, .preset = .power, .top = "POWER OFF", .bottom = "SLOW ON" },
-    };
     for (presets) |p| {
         const r = cell.rect(targets.box(which, p.part));
         list.fill(r, palette.cell, whole);
         if (p.bottom) |bottom| cell.lines(list, r, p.top, bottom, palette.label) else cell.centred(list, r, p.top, palette.label);
         if (p.preset.holds(b.*)) cell.mark(list, r);
     }
-    const dimmed = [_]struct { part: targets.Part, text: []const u8 }{
-        .{ .part = .eighth, .text = "1/8" },
-        .{ .part = .quarter, .text = "1/4" },
-        .{ .part = .half, .text = "1/2" },
-        .{ .part = .one, .text = "1" },
-        .{ .part = .beat, .text = "BEAT" },
-    };
     for (dimmed) |d| {
         const r = cell.rect(targets.box(which, d.part));
         list.fill(r, palette.cell, whole);
@@ -149,7 +169,7 @@ fn panel(list: *List, which: board.Deck, deck: *const Deck, frame: Frame) void {
     }
     const lock = cell.rect(targets.box(which, .lock));
     list.fill(lock, palette.cell, whole);
-    cell.centred(list, lock, "LOCK", palette.label);
+    cell.centred(list, lock, lock_label, palette.label);
     if (b.locked) {
         cell.mark(list, lock);
         darkAround(list, cell.rect(targets.panel(which)), lock);
@@ -234,7 +254,7 @@ test "never adjusted: each deck's flank block alone, brake, start and lift as in
 
 test "popping: the box alone, out of the deck's outer edge, eased; no text until it is whole" {
     var list: List = .empty;
-    const deck: Deck = .{ .settings = .{ .overlay = up } };
+    const deck: PanelView = .{ .settings = .{ .overlay = up } };
     // half the pop's time: 1 - (1/2)^2 = 3/4 of 264
     build(&list, &.{ deck, deck }, .{ .lit_ns = t0 + 75 * milli, .refresh = 0 });
     const got = list.items();
@@ -257,7 +277,7 @@ test "popping: the box alone, out of the deck's outer edge, eased; no text until
 
 test "whole, JOG MODE held: LIFT, under BRAKE, the knob's mark on it and its value" {
     var list: List = .empty;
-    const deck: Deck = .{ .settings = .{ .lift_ms = 250, .overlay = up }, .knob = .lift };
+    const deck: PanelView = .{ .settings = .{ .lift_ms = 250, .overlay = up }, .knob = .lift };
     build(&list, &.{ deck, .{} }, whole_on);
     try testing.expect(hasText(&list, targets.box(.left, .lift), "LIFT"));
     try testing.expect(hasText(&list, targets.box(.left, .lift), "0.25S"));
@@ -268,7 +288,7 @@ test "whole, JOG MODE held: LIFT, under BRAKE, the knob's mark on it and its val
 
 test "whole: brake and start, the knob's marked; the preset in force marked; the fractions and BEAT dim; the lock" {
     var list: List = .empty;
-    const deck: Deck = .{ .settings = .{ .brake_ms = 700, .start_ms = 700, .overlay = up }, .knob = .start };
+    const deck: PanelView = .{ .settings = .{ .brake_ms = 700, .start_ms = 700, .overlay = up }, .knob = .start };
     build(&list, &.{ deck, .{} }, whole_on);
     try testing.expect(hasText(&list, targets.box(.left, .brake), "BRAKE"));
     try testing.expect(hasText(&list, targets.box(.left, .brake), "0.70S"));
@@ -299,7 +319,7 @@ test "whole: brake and start, the knob's marked; the preset in force marked; the
 
 test "until the knob catches its value, its row shows the knob's own place, on the blink" {
     var list: List = .empty;
-    const deck: Deck = .{ .settings = .{ .brake_ms = 700, .start_ms = 2_000, .overlay = up, .knob_ms = 3_100, .caught = false } };
+    const deck: PanelView = .{ .settings = .{ .brake_ms = 700, .start_ms = 2_000, .overlay = up, .knob_ms = 3_100, .caught = false } };
     build(&list, &.{ deck, .{} }, whole_on);
     try testing.expect(hasText(&list, targets.box(.left, .brake), "3.10S"));
     try testing.expect(!hasText(&list, targets.box(.left, .brake), "0.70S"));
@@ -320,7 +340,7 @@ test "until the knob catches its value, its row shows the knob's own place, on t
 
 test "locked: the whole panel dark but the lock's toggle, which is marked; the flank block dark; popping, the box dark" {
     var list: List = .empty;
-    const deck: Deck = .{ .settings = .{ .locked = true, .overlay = up } };
+    const deck: PanelView = .{ .settings = .{ .locked = true, .overlay = up } };
     build(&list, &.{ deck, .{} }, whole_on);
     const dark = config.screen.overlay_dark;
     try testing.expect(hasFill(&list, markOf(.left, .lock), palette.chosen, whole));

@@ -79,7 +79,7 @@ fn awaitShown(display: *Display) !void {
 
 /// Draw `list`, wait until the panel has taken it, and have its picture taken.
 fn pictureOf(display: *Display, list: *const List, waves: []const draw.wave.Source) !void {
-    try testing.expectEqual(draw.display.Drawn.queued, try display.draw(list, waves));
+    try display.draw(list, waves);
     try awaitShown(display);
     far.picture();
 }

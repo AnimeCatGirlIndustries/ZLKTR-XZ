@@ -72,3 +72,8 @@ test "the requests are the kernel's: the version's sized for the machine's point
     try testing.expectEqual(@as(u32, 0xC00C642D), request.prime_handle_to_fd);
     try testing.expectEqual(@as(u32, 0xC00C642E), request.prime_fd_to_handle);
 }
+
+/// An ioctl of a card that takes one argument by its address: refused unless it succeeds.
+pub fn call(fd: i32, number: u32, arg: *anyopaque) error{Refused}!void {
+    if (os.sys.ioctl(fd, number, @intFromPtr(arg)) != .SUCCESS) return error.Refused;
+}

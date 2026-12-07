@@ -131,8 +131,8 @@ pub fn load(atlas: []u16, page: draw.text.Page) void {
 /// The frame for a list: its waveforms' rows written into the atlas, its vertices into
 /// `vertices`, its draws appended to `stream`. `cmds` and `placed` are the list's; `face`
 /// is the one whose page the atlas holds; `palette` gives each ink its colour; `waves` are
-/// the frame's waveforms, by source. False when the list draws nothing.
-pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *const draw.Face, palette: []const Colour, waves: []const draw.wave.Source, atlas: []u16, slots: *Slots, vertices: []u32, stream: *Stream, buffers: Buffers) bool {
+/// the frame's waveforms, by source. A list that draws nothing adds nothing to the stream.
+pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *const draw.Face, palette: []const Colour, waves: []const draw.wave.Source, atlas: []u16, slots: *Slots, vertices: []u32, stream: *Stream, buffers: Buffers) void {
     std.debug.assert(cmds.len <= max_commands and placed.len <= max_glyphs);
     // repeating down its height: the scrolling slots' rings
     const texture: Stream.Texture = .{ .index = buffers.atlas, .stride_bytes = atlas_w * 2, .width = atlas_w, .height = atlas_h, .repeat_v = true };
@@ -210,7 +210,6 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
         }
     }
     if (run) |r| flush(stream, buffers, texture, palette, r, quads, &drawn);
-    return drawn;
 }
 
 /// A row's look across a slot's texel row: each pixel it lights at the row's cover, the
@@ -321,10 +320,10 @@ const sample: draw.Face = made: {
 const inks = [_]Colour{ .rgb(0, 0, 0), .rgb(255, 128, 0) };
 const List = draw.List(.{ .commands = 8, .glyphs = 8 });
 
-fn painted(frame: *Frame, list: *const List) struct { drawn: bool, stream: Stream } {
+fn painted(frame: *Frame, list: *const List) Stream {
     var stream = Stream.init(&frame.words, &frame.relocs);
-    const drawn = paint(list.items(), list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.slots, &frame.vertices, &stream, Frame.buffers);
-    return .{ .drawn = drawn, .stream = stream };
+    paint(list.items(), list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.slots, &frame.vertices, &stream, Frame.buffers);
+    return stream;
 }
 
 test "the atlas: a white block every row, then the page with its coverage" {
@@ -348,7 +347,7 @@ test "a fill is two triangles over its rectangle, sampling the white block" {
     // the panel's left half
     list.fill(.{ .x = 0, .y = 0, .w = 400, .h = 480 }, 1, 255);
     const got = painted(&frame, &list);
-    try testing.expect(got.drawn and !got.stream.overflow);
+    try testing.expect(got.items().len > 0 and !got.overflow);
     // clip space runs from -1 to 1 each way, y down the panel: the half's corners
     try testing.expectEqual([6]f32{ -1, -1, 0.5, 1, white[0], 0.5 }, frame.vertex(0, 0));
     try testing.expectEqual([6]f32{ 0, -1, 0.5, 1, white[0], 0.5 }, frame.vertex(0, 1));
@@ -356,7 +355,7 @@ test "a fill is two triangles over its rectangle, sampling the white block" {
     try testing.expectEqual([6]f32{ 0, 1, 0.5, 1, white[0], 0.5 }, frame.vertex(0, 4));
     // where it samples is inside the white block
     try testing.expect(white[0] * atlas_w > white_x and white[0] * atlas_w < white_x + white_w);
-    const w = got.stream.items();
+    const w = got.items();
     try testing.expectEqualSlices(u32, &.{ 0, 2 }, w[w.len - 2 ..]);
 }
 
@@ -365,7 +364,7 @@ test "a glyph is two triangles over its own size at its place, sampling its rect
     var list: List = .empty;
     list.text(&sample, 100, 200, "A", 800, 1, 255);
     const got = painted(&frame, &list);
-    try testing.expect(got.drawn);
+    try testing.expect(got.items().len > 0);
     // A sits a pixel right of the pen, its top at the line's top: 101, 200 to 111, 212
     const top_left = frame.vertex(0, 0);
     const bottom_right = frame.vertex(0, 4);
@@ -391,10 +390,10 @@ test "commands in one ink at one cover are one draw; another ink or cover is a r
     list.text(&sample, 0, 0, "AA", 800, 1, 255);
     list.fill(r, 1, 128);
     var stream = Stream.init(&frame.words, &frame.relocs);
-    _ = paint(list.items()[0..2], list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.slots, &frame.vertices, &stream, Frame.buffers);
+    paint(list.items()[0..2], list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.slots, &frame.vertices, &stream, Frame.buffers);
     const one_run = stream.items().len;
     const got = painted(&frame, &list);
-    const w = got.stream.items();
+    const w = got.items();
     // two more runs: each the colour and the draw command, a few words
     try testing.expect(w.len > one_run and w.len - one_run <= 2 * 14);
     // the last run: the fourth command's one quad, after the two fills and the two glyphs
@@ -411,8 +410,7 @@ test "a list that draws nothing makes no draw" {
     var frame: Frame = .{};
     var list: List = .empty;
     const got = painted(&frame, &list);
-    try testing.expect(!got.drawn);
-    try testing.expectEqual(@as(usize, 0), got.stream.items().len);
+    try testing.expectEqual(@as(usize, 0), got.items().len);
 }
 
 test "the frame at the list's largest fits the vertices and the stream" {
@@ -429,7 +427,8 @@ test "the frame at the list's largest fits the vertices and the stream" {
     const frame = try testing.allocator.create(Frame);
     defer testing.allocator.destroy(frame);
     var stream = Stream.init(&frame.words, &frame.relocs);
-    try testing.expect(paint(list.items(), list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.slots, &frame.vertices, &stream, Frame.buffers));
+    paint(list.items(), list.placed(), &sample, &inks, &.{}, &frame.atlas, &frame.slots, &frame.vertices, &stream, Frame.buffers);
+    try testing.expect(stream.items().len > 0);
     // and the resolve after it
     stream.resolveTarget(Frame.buffers.target, .{ .index = 3, .stride_bytes = 3200, .width = 800, .height = 480, .format = .xrgb8888 });
     try testing.expect(!stream.overflow);
@@ -451,7 +450,7 @@ test "a scrolling slot is a ring of the track's rows: a frame writes only what c
             var list: List8 = .empty;
             list.scroll(strip, 1, place, 1, 255);
             var stream = Stream.init(&f.words, &f.relocs);
-            _ = paint(list.items(), list.placed(), &sample, &inks, ws, &f.atlas, &f.slots, &f.vertices, &stream, Frame.buffers);
+            paint(list.items(), list.placed(), &sample, &inks, ws, &f.atlas, &f.slots, &f.vertices, &stream, Frame.buffers);
             return f.slots.written;
         }
     };

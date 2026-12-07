@@ -50,9 +50,6 @@ const atlas_index = 2;
 const first_scan_out = 3;
 const buffers = first_scan_out + Card.buffer_count;
 
-/// How long the first frame's drawing may take: the core wakes for it.
-const first_frame_ms = 1000;
-
 card: Card,
 gpu: Gpu,
 /// The graphics cores' card's handle of each buffer.
@@ -69,9 +66,8 @@ palette: [inks_most]Colour,
 inks: u16,
 words: [Painter.stream_words]u32 = undefined,
 relocs: [Painter.stream_relocs]Stream.Reloc = undefined,
-/// Frames given to the core, and frames not drawn because the one before was not shown yet.
+/// Frames given to the core.
 frames: u32 = 0,
-busy: u32 = 0,
 /// How long the parts of a frame took, each the longest since the display was opened.
 times: Times = .{},
 /// When the last frame's flip was asked for, on the monotonic clock.
@@ -179,20 +175,17 @@ pub fn show(self: *Display, list: anytype, waves: []const draw_.wave.Source) Err
     const fence = try self.submit(0, list, waves);
     defer os.sys.close(fence);
     var fds = [1]linux.pollfd{.{ .fd = fence, .events = linux.POLL.IN, .revents = 0 }};
-    const ready = linux.poll(&fds, 1, first_frame_ms);
+    const ready = linux.poll(&fds, 1, config.display.first_frame_ms);
     if (os.sys.failed(ready) or ready != 1) return error.FirstFrameNotDrawn;
     try self.card.modeSet();
     self.frames += 1;
     log.info("the first frame is on the panel, with the mode set", .{});
 }
 
-/// A frame: `list` drawn and a flip to it asked for. It does not wait. `busy` when the
-/// frame before has not been shown yet: nothing is drawn, and the count says so.
-pub fn draw(self: *Display, list: anytype, waves: []const draw_.wave.Source) Error!draw_.display.Drawn {
-    if (self.card.queued != null) {
-        self.busy += 1;
-        return .busy;
-    }
+/// A frame: `list` drawn and a flip to it asked for. It does not wait. Called only once the
+/// frame before has been shown (`draw.pace`), so no flip is waiting.
+pub fn draw(self: *Display, list: anytype, waves: []const draw_.wave.Source) Error!void {
+    std.debug.assert(self.card.queued == null);
     const index = self.card.drawIndex();
     const fence = try self.submit(index, list, waves);
     defer os.sys.close(fence);
@@ -202,7 +195,6 @@ pub fn draw(self: *Display, list: anytype, waves: []const draw_.wave.Source) Err
     Times.longest(&self.times.commit_us, before, after);
     self.committed_ns = after;
     self.frames += 1;
-    return .queued;
 }
 
 /// A frame was shown, if the card says so: when, and the panel's count of refreshes then.
@@ -231,7 +223,7 @@ fn submit(self: *Display, index: u8, list: anytype, waves: []const draw_.wave.So
     const started = os.sys.monotonicNs();
     var stream = Stream.init(&self.words, &self.relocs);
     std.debug.assert(waves.len <= limits.wave_sources);
-    _ = Painter.paint(list.items(), list.placed(), self.face, self.palette[0..self.inks], waves, self.atlas, &self.slots, self.vertices, &stream, .{
+    Painter.paint(list.items(), list.placed(), self.face, self.palette[0..self.inks], waves, self.atlas, &self.slots, self.vertices, &stream, .{
         .target = self.target,
         .vertices = vertices_index,
         .atlas = atlas_index,

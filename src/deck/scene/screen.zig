@@ -41,10 +41,11 @@ pub fn refreshOf(shown: ?draw.display.Shown, period_ns: u64, t_ns: u64) u64 {
     return @as(u64, last.count) + ahead;
 }
 
-/// The frame for these decks, the menu if it is open, the pairing code's box if it is up, and
-/// the decks' overlays, written into `list` from nothing: in that order, each over the last.
-pub fn build(list: *List, shown: *const [board.decks]decks.Deck, open: ?menu.Shown, files: ?browser.Shown, code: ?*const pairing.Pairing, overlays: *const [board.decks]overlay.Deck, frame: Frame) void {
-    decks.build(list, shown);
+/// The frame for these decks, the browser or else the menu if one is open, the pairing code's
+/// box if it is up, and the decks' panels, written into `list` from nothing: in that order,
+/// each over the last.
+pub fn build(list: *List, deck_views: *const [board.decks]decks.DeckView, open: ?menu.Shown, files: ?browser.Shown, code: ?*const pairing.Pairing, overlays: *const [board.decks]overlay.PanelView, frame: Frame) void {
+    decks.build(list, deck_views);
     if (files) |f| browser.build(list, f) else if (open) |m| menu.build(list, m);
     if (code) |p| pairing.build(list, p, frame.lit_ns);
     overlay.build(list, overlays, frame);
@@ -77,10 +78,10 @@ test "a time's refresh: the last shown, and a refresh a period on, to the neares
 test "the frame at its largest, both decks, the menu open on INFO, a code standing and both overlays, fits the list: nothing is dropped" {
     var list: List = .empty;
     const name: [64]u8 = @splat('W');
-    const full: decks.Deck = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .detail = true, .at = 1, .frames = 2 };
+    const full: decks.DeckView = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .detail = true, .at = 1, .frames = 2 };
     // locked, whole, at the IMMEDIATE preset (both values "INSTANT"), the knob not caught
     const t: u64 = 100 * std.time.ns_per_s;
-    const up: overlay.Deck = .{ .settings = .{ .locked = true, .overlay = (@import("overlay_times.zig").Times{}).adjust(t), .knob_ms = 0, .caught = false } };
+    const up: overlay.PanelView = .{ .settings = .{ .locked = true, .overlay = (@import("overlay_times.zig").Times{}).adjust(t), .knob_ms = 0, .caught = false } };
     // INFO with every value at its longest: versions and names filling their texts
     const info = @import("../app/info.zig");
     const long: [info.Text.max]u8 = @splat('W');

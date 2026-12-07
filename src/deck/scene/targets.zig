@@ -223,7 +223,7 @@ pub const DeckRow = enum(u8) { jog_display };
 /// SYSTEM's rows, top to bottom.
 pub const SystemRow = enum(u8) { pair };
 
-pub const NetworkRow = enum(u8) { ethernet, address, pair, client, server, endpoint, port, files };
+pub const NetworkRow = enum(u8) { client, server, endpoint, port, files };
 
 /// The menu's row a touch at x, y on the open menu on `t` is on, of those a touch acts on:
 /// none off them. The rows a touch acts on are not scrolled: DECK's and SYSTEM's fit.
@@ -231,7 +231,7 @@ pub fn menuHit(t: Tab, x: i32, y: i32) ?MenuPart {
     return switch (t) {
         .deck => if (rowBox(@backingInt(DeckRow.jog_display)).holds(x, y)) .jog_display else null,
         .system => if (rowBox(@backingInt(SystemRow.pair)).holds(x, y)) .pair else null,
-        .network => if (rowBox(@backingInt(NetworkRow.pair)).holds(x, y)) .pair else if (rowBox(@backingInt(NetworkRow.files)).holds(x, y)) .files else null,
+        .network => if (rowBox(@backingInt(NetworkRow.files)).holds(x, y)) .files else null,
         .mixer, .info => null,
     };
 }

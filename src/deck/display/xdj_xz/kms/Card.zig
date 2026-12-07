@@ -19,7 +19,6 @@ const uapi = @import("uapi.zig");
 
 const Card = @This();
 const log = std.log.scoped(.display);
-const limits = config.display;
 
 /// Buffers the panel scans out, taken in turn: the one on the screen, the one it showed
 /// before, and the one drawn into next.
@@ -30,9 +29,8 @@ pub const buffer_count = 3;
 pub const Buffer = struct {
     handle: u32,
     fb_id: u32,
-    /// Bytes from one row to the next, and in all.
+    /// Bytes from one row to the next.
     pitch: u32,
-    size: u64,
 };
 
 /// One atomic commit being put together: objects, and for each the properties it sets. A
@@ -121,14 +119,14 @@ pub const Error = error{
 /// (`config.display.driver`), with the panel's mode and three buffers for it. The mode is
 /// not set: the panel goes on showing what it showed until `modeSet`.
 pub fn open() Error!Card {
-    const fd = drm.openCard(limits.driver) orelse return error.NoDisplayCard;
+    const fd = drm.openCard(config.display.driver) orelse return error.NoDisplayCard;
     const card = setup(fd) catch |e| {
         os.sys.close(fd);
         return e;
     };
     log.info("{s}: {d}x{d}, {d} kHz over {d}x{d}; connector {d}, crtc {d}, plane {d}", .{
-        limits.driver,    card.mode.hdisplay, card.mode.vdisplay, card.mode.clock, card.mode.htotal,
-        card.mode.vtotal, card.connector_id,  card.crtc_id,       card.plane_id,
+        config.display.driver, card.mode.hdisplay, card.mode.vdisplay, card.mode.clock, card.mode.htotal,
+        card.mode.vtotal,      card.connector_id,  card.crtc_id,       card.plane_id,
     });
     return card;
 }
@@ -137,10 +135,6 @@ pub fn open() Error!Card {
 pub fn close(self: *Card) void {
     os.sys.close(self.fd);
     self.* = undefined;
-}
-
-fn call(fd: i32, request: u32, arg: *anyopaque) Error!void {
-    if (os.sys.ioctl(fd, request, @intFromPtr(arg)) != .SUCCESS) return error.Refused;
 }
 
 /// What `open` finds of a card, before its buffers are made.
@@ -156,9 +150,9 @@ fn setup(fd: i32) Error!Card {
     const found = try findPanel(fd);
     // atomic commits, and with them every plane
     var cap: uapi.SetClientCap = .{ .capability = uapi.client_cap_universal_planes, .value = 1 };
-    try call(fd, uapi.ioctl.set_client_cap, &cap);
+    try drm.call(fd, uapi.ioctl.set_client_cap, &cap);
     cap = .{ .capability = uapi.client_cap_atomic, .value = 1 };
-    call(fd, uapi.ioctl.set_client_cap, &cap) catch return error.NoAtomic;
+    drm.call(fd, uapi.ioctl.set_client_cap, &cap) catch return error.NoAtomic;
     const plane = try findPrimaryPlane(fd, found.crtc_index);
     var buffers: [buffer_count]Buffer = undefined;
     for (&buffers) |*b| {
@@ -167,7 +161,7 @@ fn setup(fd: i32) Error!Card {
         made.width = found.mode.hdisplay;
         made.height = found.mode.vdisplay;
         made.bpp = 32;
-        try call(fd, uapi.ioctl.mode_create_dumb, &made);
+        try drm.call(fd, uapi.ioctl.mode_create_dumb, &made);
         var fb = std.mem.zeroes(uapi.FbCmd);
         fb.width = made.width;
         fb.height = made.height;
@@ -175,8 +169,8 @@ fn setup(fd: i32) Error!Card {
         fb.bpp = 32;
         fb.depth = 24;
         fb.handle = made.handle;
-        try call(fd, uapi.ioctl.mode_addfb, &fb);
-        b.* = .{ .handle = made.handle, .fb_id = fb.fb_id, .pitch = made.pitch, .size = made.size };
+        try drm.call(fd, uapi.ioctl.mode_addfb, &fb);
+        b.* = .{ .handle = made.handle, .fb_id = fb.fb_id, .pitch = made.pitch };
     }
     return .{
         .fd = fd,
@@ -195,37 +189,37 @@ fn setup(fd: i32) Error!Card {
 fn findPanel(fd: i32) Error!Found {
     // the card's lists are asked for twice: how many, then into arrays
     var res = std.mem.zeroes(uapi.CardRes);
-    try call(fd, uapi.ioctl.mode_getresources, &res);
+    try drm.call(fd, uapi.ioctl.mode_getresources, &res);
     if (res.count_connectors == 0 or res.count_crtcs == 0) return error.NoPanel;
-    var connectors: [limits.max_connectors]u32 = undefined;
-    var crtcs: [limits.max_connectors]u32 = undefined;
-    res.count_connectors = @min(res.count_connectors, limits.max_connectors);
-    res.count_crtcs = @min(res.count_crtcs, limits.max_connectors);
+    var connectors: [config.display.max_connectors]u32 = undefined;
+    var crtcs: [config.display.max_connectors]u32 = undefined;
+    res.count_connectors = @min(res.count_connectors, config.display.max_connectors);
+    res.count_crtcs = @min(res.count_crtcs, config.display.max_connectors);
     res.connector_id_ptr = @intFromPtr(&connectors);
     res.crtc_id_ptr = @intFromPtr(&crtcs);
     res.count_fbs = 0;
     res.count_encoders = 0;
-    try call(fd, uapi.ioctl.mode_getresources, &res);
-    var modes: [limits.max_modes]uapi.ModeInfo = undefined;
-    for (connectors[0..@min(res.count_connectors, limits.max_connectors)]) |id| {
+    try drm.call(fd, uapi.ioctl.mode_getresources, &res);
+    var modes: [config.display.max_modes]uapi.ModeInfo = undefined;
+    for (connectors[0..@min(res.count_connectors, config.display.max_connectors)]) |id| {
         var c = std.mem.zeroes(uapi.GetConnector);
         c.connector_id = id;
-        try call(fd, uapi.ioctl.mode_getconnector, &c);
+        try drm.call(fd, uapi.ioctl.mode_getconnector, &c);
         if (c.connection != uapi.connected or c.count_modes == 0) continue;
-        c.count_modes = @min(c.count_modes, limits.max_modes);
+        c.count_modes = @min(c.count_modes, config.display.max_modes);
         c.modes_ptr = @intFromPtr(&modes);
         c.count_props = 0;
         c.count_encoders = 0;
-        try call(fd, uapi.ioctl.mode_getconnector, &c);
-        const mode = for (modes[0..@min(c.count_modes, limits.max_modes)]) |m| {
+        try drm.call(fd, uapi.ioctl.mode_getconnector, &c);
+        const mode = for (modes[0..@min(c.count_modes, config.display.max_modes)]) |m| {
             if (m.hdisplay == config.panel.width and m.vdisplay == config.panel.height) break m;
         } else continue;
         var found: Found = .{ .connector_id = id, .crtc_id = crtcs[0], .crtc_index = 0, .mode = mode };
         if (c.encoder_id != 0) {
             var e = std.mem.zeroes(uapi.GetEncoder);
             e.encoder_id = c.encoder_id;
-            if (call(fd, uapi.ioctl.mode_getencoder, &e)) |_| {
-                if (std.mem.indexOfScalar(u32, crtcs[0..@min(res.count_crtcs, limits.max_connectors)], e.crtc_id)) |index| {
+            if (drm.call(fd, uapi.ioctl.mode_getencoder, &e)) |_| {
+                if (std.mem.indexOfScalar(u32, crtcs[0..@min(res.count_crtcs, config.display.max_connectors)], e.crtc_id)) |index| {
                     found.crtc_id = e.crtc_id;
                     found.crtc_index = index;
                 }
@@ -238,13 +232,13 @@ fn findPanel(fd: i32) Error!Found {
 
 /// The plane the CRTC scans out by default, and its properties a flip sets.
 fn findPrimaryPlane(fd: i32, crtc_index: usize) Error!struct { id: u32, prop_fb: u32, prop_in_fence: u32 } {
-    var planes: [limits.max_planes]u32 = undefined;
+    var planes: [config.display.max_planes]u32 = undefined;
     var res: uapi.GetPlaneRes = .{ .plane_id_ptr = @intFromPtr(&planes), .count_planes = planes.len };
-    try call(fd, uapi.ioctl.mode_getplaneresources, &res);
+    try drm.call(fd, uapi.ioctl.mode_getplaneresources, &res);
     for (planes[0..@min(res.count_planes, planes.len)]) |id| {
         var plane = std.mem.zeroes(uapi.GetPlane);
         plane.plane_id = id;
-        try call(fd, uapi.ioctl.mode_getplane, &plane);
+        try drm.call(fd, uapi.ioctl.mode_getplane, &plane);
         if (plane.possible_crtcs & (@as(u32, 1) << @intCast(crtc_index)) == 0) continue;
         const kind = lookup(fd, id, uapi.object_plane, "type") catch continue;
         if (kind.value != uapi.plane_type_primary) continue;
@@ -264,8 +258,8 @@ fn property(fd: i32, obj_id: u32, obj_type: u32, name: []const u8) Error!u32 {
 
 /// The id and the present value of the property `name` of an object.
 fn lookup(fd: i32, obj_id: u32, obj_type: u32, name: []const u8) Error!struct { id: u32, value: u64 } {
-    var ids: [limits.max_properties]u32 = undefined;
-    var values: [limits.max_properties]u64 = undefined;
+    var ids: [config.display.max_properties]u32 = undefined;
+    var values: [config.display.max_properties]u64 = undefined;
     var get: uapi.ObjGetProperties = .{
         .props_ptr = @intFromPtr(&ids),
         .prop_values_ptr = @intFromPtr(&values),
@@ -273,13 +267,13 @@ fn lookup(fd: i32, obj_id: u32, obj_type: u32, name: []const u8) Error!struct { 
         .obj_id = obj_id,
         .obj_type = obj_type,
     };
-    try call(fd, uapi.ioctl.mode_obj_getproperties, &get);
+    try drm.call(fd, uapi.ioctl.mode_obj_getproperties, &get);
     // more than fit: the kernel copied none
     if (get.count_props > ids.len) return error.TooManyProperties;
     for (ids[0..get.count_props], values[0..get.count_props]) |id, value| {
         var prop = std.mem.zeroes(uapi.GetProperty);
         prop.prop_id = id;
-        try call(fd, uapi.ioctl.mode_getproperty, &prop);
+        try drm.call(fd, uapi.ioctl.mode_getproperty, &prop);
         if (std.mem.eql(u8, std.mem.sliceTo(&prop.name, 0), name)) return .{ .id = id, .value = value };
     }
     return error.NoProperty;
@@ -292,7 +286,7 @@ fn lookup(fd: i32, obj_id: u32, obj_type: u32, name: []const u8) Error!struct { 
 pub fn modeSet(self: *Card) Error!void {
     const fd = self.fd;
     var blob: uapi.CreateBlob = .{ .data = @intFromPtr(&self.mode), .length = @sizeOf(uapi.ModeInfo), .blob_id = 0 };
-    try call(fd, uapi.ioctl.mode_createpropblob, &blob);
+    try drm.call(fd, uapi.ioctl.mode_createpropblob, &blob);
     const w: u64 = self.mode.hdisplay;
     const h: u64 = self.mode.vdisplay;
     var req: Request = .{};
@@ -341,7 +335,7 @@ pub fn flip(self: *Card, index: u8, fence: i32) Error!void {
     req.set(self.prop_fb, self.buffers[index].fb_id);
     req.set(self.prop_in_fence, @bitCast(@as(i64, fence)));
     var commit = req.atomic(uapi.atomic_nonblock | uapi.atomic_flip_event, index);
-    call(self.fd, uapi.ioctl.mode_atomic, &commit) catch return error.FlipRefused;
+    drm.call(self.fd, uapi.ioctl.mode_atomic, &commit) catch return error.FlipRefused;
     self.queued = index;
 }
 
@@ -358,7 +352,7 @@ fn noteSequence(self: *Card, sequence: u32) void {
 /// The card's descriptor is readable: take its events. True when a flip was shown: the
 /// buffer that waited is then the one on the screen.
 pub fn events(self: *Card) bool {
-    var buf: [limits.event_bytes]u8 = undefined;
+    var buf: [config.display.event_bytes]u8 = undefined;
     const got = switch (os.sys.read(self.fd, &buf)) {
         .bytes => |bytes| bytes,
         .err => return false,
@@ -404,7 +398,7 @@ test "a commit lists its objects, how many properties each sets, and the propert
 
 /// A card with nothing of a device in it, for the tests of what it works out: no call is made.
 fn blank() Card {
-    return .{ .fd = 0, .connector_id = 0, .crtc_id = 0, .mode = std.mem.zeroes(uapi.ModeInfo), .plane_id = 0, .prop_fb = 0, .prop_in_fence = 0, .buffers = @splat(.{ .handle = 0, .fb_id = 0, .pitch = 0, .size = 0 }) };
+    return .{ .fd = 0, .connector_id = 0, .crtc_id = 0, .mode = std.mem.zeroes(uapi.ModeInfo), .plane_id = 0, .prop_fb = 0, .prop_in_fence = 0, .buffers = @splat(.{ .handle = 0, .fb_id = 0, .pitch = 0 }) };
 }
 
 test "the buffers are drawn into in turn: never the one on the screen, nor the one it showed before" {

@@ -52,6 +52,10 @@ pub const screen = struct {
     pub const overlay_width = 264;
     pub const overlay_row = 40;
     pub const overlay_pad = 8;
+    /// A choice: the flank block's space round its text, and between one time's two lines
+    /// and the next's.
+    pub const overlay_block_pad = 4;
+    pub const overlay_block_gap = 8;
 
     /// The settings menu, between the side columns under the decks' bands
     /// (docs/components/deck/spec/screen.md, "The settings menu"). Each a choice: a tab's
@@ -60,6 +64,8 @@ pub const screen = struct {
     pub const menu_tab = 40;
     pub const menu_row = 24;
     pub const menu_pad = 8;
+    /// A choice: the characters a row's label has, its value the rest of the row.
+    pub const menu_label_chars = 13;
 
     /// The pairing code's box, centred across both decks under their bands
     /// (docs/components/deck/spec/screen.md, "The pairing box"). Each a choice: its size;
@@ -69,6 +75,18 @@ pub const screen = struct {
     pub const pairing_height = 224;
     pub const pairing_cancel_width = 160;
     pub const pairing_said_ms = 3_000;
+    /// A choice: the code's figures, each this wide and tall, its strokes this wide, the
+    /// space between two; the prompt's top and the figures' top from the box's, the space
+    /// under the figures to the line of what is left, and the space between PAIRED and the
+    /// name under it.
+    pub const pairing_figure_width = 40;
+    pub const pairing_figure_height = 64;
+    pub const pairing_stroke = 8;
+    pub const pairing_figure_gap = 16;
+    pub const pairing_prompt_top = 12;
+    pub const pairing_figures_top = 40;
+    pub const pairing_left_gap = 16;
+    pub const pairing_name_gap = 4;
 
     /// A choice: how dark the overlay is drawn while locked, but for the lock's toggle: the
     /// background's ink over it at this cover of 255.
@@ -106,6 +124,9 @@ pub const display = struct {
     /// `late_limit`).
     pub const watch_frames = 2;
     pub const late_limit = 64;
+    /// A choice: how long the first frame's drawing may take before the display is taken to
+    /// have failed (`FirstFrameNotDrawn`): the 3D core wakes for it.
+    pub const first_frame_ms = 1000;
     /// A choice: the draw thread's stack. It holds a frame's list and what it read, a
     /// few kilobytes; the display's own storage is the thread's value, not its stack.
     pub const stack_bytes = 64 * 1024;

@@ -15,10 +15,8 @@ const Gpu = @This();
 const log = std.log.scoped(.display);
 
 fd: i32,
-/// The 3D core: which of the card's pipes it is, and what it says it is.
+/// The 3D core: which of the card's pipes it is.
 pipe: u32,
-model: u32,
-revision: u32,
 
 pub const Error = error{
     /// No card of the graphics cores' driver is there.
@@ -49,7 +47,7 @@ pub fn open() Error!Gpu {
         const model = getParam(fd, pipe, uapi.param.gpu_model) catch continue;
         const revision = getParam(fd, pipe, uapi.param.gpu_revision) catch continue;
         log.info("the 3D core: pipe {d}, model {x}, revision {x}", .{ pipe, model, revision });
-        return .{ .fd = fd, .pipe = pipe, .model = @truncate(model), .revision = @truncate(revision) };
+        return .{ .fd = fd, .pipe = pipe };
     }
     os.sys.close(fd);
     return error.No3dCore;
@@ -61,27 +59,23 @@ pub fn close(self: *Gpu) void {
     self.* = undefined;
 }
 
-fn call(fd: i32, request: u32, arg: *anyopaque) Error!void {
-    if (os.sys.ioctl(fd, request, @intFromPtr(arg)) != .SUCCESS) return error.Refused;
-}
-
 fn getParam(fd: i32, pipe: u32, id: u32) Error!u64 {
     var p: uapi.Param = .{ .pipe = pipe, .param = id, .value = 0 };
-    try call(fd, uapi.ioctl.get_param, &p);
+    try drm.call(fd, uapi.ioctl.get_param, &p);
     return p.value;
 }
 
 /// A new buffer of the card's own, `size` bytes: its handle.
 pub fn newBuffer(self: *const Gpu, size: u64) Error!u32 {
     var g: uapi.GemNew = .{ .size = size, .flags = uapi.bo_wc, .handle = 0 };
-    try call(self.fd, uapi.ioctl.gem_new, &g);
+    try drm.call(self.fd, uapi.ioctl.gem_new, &g);
     return g.handle;
 }
 
 /// Map a buffer made with `newBuffer`, to write what the core reads from it.
 pub fn map(self: *const Gpu, handle: u32, size: usize) Error![]u8 {
     var info: uapi.GemInfo = .{ .handle = handle };
-    try call(self.fd, uapi.ioctl.gem_info, &info);
+    try drm.call(self.fd, uapi.ioctl.gem_info, &info);
     return os.sys.mapShared(self.fd, size, info.offset) orelse error.MapRefused;
 }
 
@@ -127,7 +121,7 @@ pub fn submit(self: *const Gpu, words: []const u32, tables: Tables) Error!i32 {
         .flags = uapi.submit_fence_fd_out,
         .fence_fd = -1,
     };
-    try call(self.fd, uapi.ioctl.gem_submit, &s);
+    try drm.call(self.fd, uapi.ioctl.gem_submit, &s);
     if (s.fence_fd < 0) return error.NoFence;
     return s.fence_fd;
 }

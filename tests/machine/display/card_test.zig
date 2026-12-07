@@ -21,7 +21,6 @@ test "the display's card is found by its driver's name, with the panel's mode an
     for (card.buffers, 0..) |b, i| {
         // a row is its pixels at four bytes each, at least; the whole is every row
         try testing.expect(b.pitch >= @as(u32, config.panel.width) * 4);
-        try testing.expect(b.size >= @as(u64, b.pitch) * config.panel.height);
         try testing.expect(b.fb_id != 0 and b.handle != 0);
         for (card.buffers[i + 1 ..]) |other| try testing.expect(b.fb_id != other.fb_id and b.handle != other.handle);
     }

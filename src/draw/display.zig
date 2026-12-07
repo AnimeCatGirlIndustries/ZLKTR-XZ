@@ -20,14 +20,6 @@ pub const Limits = struct {
     wave_sources: u8,
 };
 
-/// What became of a frame given to a display.
-pub const Drawn = enum {
-    /// It is on its way to the panel; `shown` says when it got there.
-    queued,
-    /// The frame before has not reached the panel yet: this one was not drawn.
-    busy,
-};
-
 /// A frame reached the panel: when, on the monotonic clock in nanoseconds, and the panel's
 /// count of refreshes then. Frames one count apart mean every refresh showed a new one.
 pub const Shown = struct {
