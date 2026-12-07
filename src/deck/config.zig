@@ -383,6 +383,11 @@ pub const control = struct {
     /// The controls thread's stack: its ring's completions and a link's reply at a time.
     /// A choice, with room to spare over what it uses.
     pub const stack_bytes = 64 * 1024;
+
+    /// A choice: the entries of the controls thread's io_uring, a power of two: room for every
+    /// poll and its taking back at once, with the wake, the tick and the stop's limit (checked
+    /// where the thread counts its polls).
+    pub const ring_entries = 32;
 };
 
 /// The deck's audio out.
@@ -698,4 +703,7 @@ pub const machine = struct {
     /// A choice: how often the utility plan's program reads `/run/deck.machine`, in
     /// milliseconds: a hold written there takes effect within this.
     pub const selection_read_ms = 500;
+
+    /// The file the utility plan's program reads its hold from (machine.md, its file in the utility plan).
+    pub const selection_path = "/run/deck.machine";
 };

@@ -52,9 +52,6 @@ pub const Settings = struct {
     /// The lift ramp: a let-go on a playing deck returns to the tempo at a speed of one in
     /// this time (D117, D118).
     lift_ms: u16 = config.control.lift_default_ms,
-    /// BEAT: the times counted in beats at the track's tempo. Refused until a deck has a beat
-    /// grid (N24), so today always off.
-    beat: bool = false,
     /// Frozen: the knob sets nothing and sends nothing, and of the overlay only the lock's
     /// toggle takes a touch (D61, D63).
     locked: bool = false,

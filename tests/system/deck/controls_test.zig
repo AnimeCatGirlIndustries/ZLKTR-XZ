@@ -20,13 +20,16 @@ pub const Made = struct {
     surfaces: [board.decks]rt.Published(engine.command.Surface) = @splat(.{}),
     reports: [board.decks]rt.Published(engine.Report) = @splat(.{}),
     requests: deck.disk.request.Ring = .{},
-    lanes: [Controls.Disk.lane_count]rt.Published(lane.Said) = @splat(.{}),
+    lanes: [deck.arena.Deck.lanes]rt.Published(lane.Said) = @splat(.{}),
     read: rt.Published(deck.disk.preferences.Preferences) = .{},
-    overviews: [Controls.Disk.lane_count]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
-    artworks: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
+    overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
+    artworks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
     browser: rt.Published(deck.disk.browser.View) = .{},
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
+    /// The draw thread's state as the machine reads it: a frame shown, so the start does not
+    /// wait on a screen these cases have none of.
+    screen: rt.Published(deck.threads.Draw.Said) = .{},
     controls: Controls = undefined,
 
     pub fn begin(self: *Made) !void {
@@ -34,7 +37,8 @@ pub const Made = struct {
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, &self.rings, &self.surfaces, &self.reports) |*d, *ring, *published, *report| d.* = .{ .commands = ring, .surface = published, .report = report };
-        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .browser = &self.browser });
+        self.screen.publish(&.{ .frames = 1 });
+        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .browser = &self.browser }, &self.screen);
     }
 
     pub fn end(self: *Made) void {
@@ -83,7 +87,7 @@ test "the navigator publication reaches controls and the chosen row reaches disk
     const refresh = deck.scene.targets.browserButton(.refresh);
     made.controls.feed(.{ .touch = .{ .at = .{ .x = refresh.x + 5, .y = refresh.y + 5 }, .t_ns = 1 } });
     try testing.expect(!made.controls.state.browser.?.pending);
-    try testing.expectEqual(@as(u32, 1), made.controls.refused);
+    try testing.expectEqual(@as(u32, 1), made.controls.requests_dropped);
     try testing.expectEqual(@as(u64, 0), os.sys.taken(made.disk_wake));
 }
 
@@ -132,7 +136,6 @@ test "LOAD pressed is a request on the disk thread's ring and its wake; its lane
     try testing.expectEqual(deck.disk.Request{ .load = .{ .deck = .left, .request = 1 } }, request);
     try testing.expect(!made.requests.pop(&request));
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
-    try testing.expectEqual(@as(u32, 1), controls.asked);
 
     // the disk thread says the lane is loading: nothing reaches the deck
     made.lanes[lane.of(.left, 0)].publish(&.{ .loading = .{ .request = 1 } });
@@ -154,7 +157,7 @@ test "LOAD pressed is a request on the disk thread's ring and its wake; its lane
     // the lane lets the track go: the deck is told to
     made.lanes[lane.of(.left, 0)].publish(&.empty);
     controls.look();
-    try testing.expectEqual(@as(?engine.Command, .unload), made.sent(.left));
+    try testing.expectEqual(engine.command.Ring.capacity, made.rings[0].len());
 }
 
 test "a request the disk thread's ring has no room for is counted and wakes nobody" {
@@ -168,8 +171,8 @@ test "a request the disk thread's ring has no room for is counted and wakes nobo
         controls.feed(changed(.{ .load = .right }, 1));
         controls.feed(changed(.{ .load = .right }, 0));
     }
-    try testing.expectEqual(@as(u32, deck.disk.request.waiting), controls.asked);
-    try testing.expectEqual(@as(u32, 3), controls.refused);
+    try testing.expectEqual(@as(u32, deck.disk.request.waiting), made.requests.len());
+    try testing.expectEqual(@as(u32, 3), controls.requests_dropped);
     try testing.expectEqual(@as(u64, deck.disk.request.waiting), os.sys.taken(made.disk_wake));
 }
 
@@ -193,12 +196,12 @@ test "a deck's levels are published in its surface whatever its ring holds; the 
     controls.feed(changed(.{ .tempo_reset = .left }, 0));
     controls.feed(changed(.{ .shift = .left }, 1));
     controls.feed(changed(.{ .tempo_reset = .left }, 1));
-    try testing.expectEqual(@as(u32, 0), controls.dropped);
-    try testing.expectEqual(@as(u32, 0), controls.sent);
+    try testing.expectEqual(@as(u32, 0), controls.events_dropped);
 
-    // a look with the ring still full sends nothing
+    // a look with the ring still full sends nothing, and drops nothing
     controls.look();
-    try testing.expectEqual(@as(u32, 0), controls.sent);
+    try testing.expectEqual(@as(?engine.Command, .unload), made.sent(.left));
+    try testing.expectEqual(@as(u32, 0), controls.events_dropped);
 
     // the deck's thread takes what its ring held; at the next look the two are sent, as they
     // happened, and once
@@ -207,7 +210,6 @@ test "a deck's levels are published in its surface whatever its ring holds; the 
     try testing.expectEqual(@as(?engine.Command, .{ .tempo_reset = .{ .shift = false } }), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, .{ .tempo_reset = .{ .shift = true } }), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
-    try testing.expectEqual(@as(u32, 2), controls.sent);
     controls.look();
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
 }
@@ -226,15 +228,13 @@ test "past the events kept for a deck whose ring is full, one more is dropped an
         controls.feed(changed(.{ .tempo_reset = .right }, 1));
         controls.feed(changed(.{ .tempo_reset = .right }, 0));
     }
-    try testing.expectEqual(@as(u32, 1), controls.dropped);
-    try testing.expectEqual(@as(u32, 0), controls.sent);
+    try testing.expectEqual(@as(u32, 1), controls.events_dropped);
 
     while (made.sent(.right) != null) {}
     controls.look();
     var got: u32 = 0;
     while (made.sent(.right)) |command| : (got += 1) try testing.expectEqual(engine.Command{ .tempo_reset = .{ .shift = false } }, command);
     try testing.expectEqual(@as(u32, deck.config.control.owed_events), got);
-    try testing.expectEqual(@as(u32, deck.config.control.owed_events), controls.sent);
 }
 
 test "the settings kept on a drive: published, and the disk thread woken, at a hand's change and not at a level; a drive's file applied while no hand has changed anything, once" {

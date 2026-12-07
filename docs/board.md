@@ -260,7 +260,7 @@ Each is deleted with the tests that exist only for it, or given its caller.
 | The sinc engine's held loop (`engine/block.zig`'s `loop`, core's walk round a seam) | the held loop gets its caller with the loop keys; mutes, stem levels and more than one stem are gone (stems are the second alpha's, the owner, 2026-11-29), and `measure/block.zig` times the program's path | Sinc engine build and design |
 | The arena's spare class and eviction: `giveUp`, `demote`, `classOf`, `freePages`, `residentFrom`, `setPlayhead`'s effect (`arena/arena.zig`) | — |
 | The jog display's cue, loop and BPM path (`links/jog_display.zig`) | — |
-| `Link.Use.read` (`links/Link.zig`); `State.unruled`; `Settings.beat`; seven `Said` counters nobody reads | — |
+| `Link.Use.read` (`links/Link.zig`); `Said.outputs` and `Said.written` of the controls thread, read by the far tests alone | — |
 | `Request.unload`, `volume.Event.eject`, `browser.Action.root`, `Op.volume`, `Peer.forget`; the `Shape.peer = null` branch of `files/Files.zig` | — |
 | `List.line`, `Op.wave_down`, the unused `Limits` fields (`src/draw/`) | — |
 | The args file `/run/deck.args`; unreachable back-off branches; `Thread.start`'s `setup` parameter | — |

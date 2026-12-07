@@ -699,7 +699,7 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - This file is the first specification of the screen: the owner has read none of the behaviour here as a spec.
 - The face is a 5 by 7 stand-in. A character outside `A` to `Z`, `0` to `9`, space and `. + - % /` in a track's name draws as a box on the band, and as `-` in the browser, so one name reads two ways.
 - A deck whose lane says `loading` or `refused` is drawn as an empty deck: no message, no reason for a refusal (`scene/decks.zig`, `of`).
-- `BEAT` and the four beat fractions are drawn dim, hit-tested and discarded; `Settings.beat` is never set.
+- `BEAT` and the four beat fractions are drawn dim, hit-tested and discarded: there is no BEAT setting until a deck has a beat grid.
 - The MIXER tab has no rows.
 - The band's third line is unused.
 - A waveform is one ink: a bar as wide as the peak, brighter with the high band. The low and mid bands are not drawn.

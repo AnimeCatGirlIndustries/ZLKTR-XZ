@@ -20,6 +20,8 @@ const board = @import("board");
 const draw = @import("draw");
 const rt = @import("zlktr_core").rt;
 const config = @import("../config.zig");
+/// The arena's lanes: a stem of a deck each.
+const lane_count = @import("../arena/root.zig").Deck.lanes;
 const Thread = @import("../app/Thread.zig");
 const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
@@ -53,9 +55,6 @@ pub const Disk = struct {
     details: *[lane_count]rt.Published(detail.Detail),
     browser: *rt.Published(loader.browser.View),
     peer: *rt.Published(Connection),
-
-    /// The arena's lanes: a stem of a deck each.
-    pub const lane_count = board.decks * config.deck.stems;
 };
 
 /// What the thread says of itself, published as it changes.

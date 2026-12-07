@@ -494,10 +494,10 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     // the controls thread with the deck's own ring, surface and report, the disk's as stubs
     const Disk = struct {
         requests: deck.disk.request.Ring = .{},
-        lanes: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Said) = @splat(.{}),
+        lanes: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Said) = @splat(.{}),
         read: rt.Published(deck.disk.preferences.Preferences) = .{},
-        overviews: [Controls.Disk.lane_count]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
-        artworks: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
+        overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
+        artworks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
         browser: rt.Published(deck.disk.browser.View) = .{},
     };
     var disk: Disk = .{};
@@ -507,11 +507,14 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     var shared: Controls.Shared = undefined;
     try shared.init();
     defer shared.deinit();
+    // the draw thread's state as the machine reads it: a frame shown, there being no screen here
+    var screen: rt.Published(deck.threads.Draw.Said) = .{};
+    screen.publish(&.{ .frames = 1 });
     var controls: Controls = undefined;
     controls.init(&shared, .{
         .{ .commands = &running.shared.commands, .surface = &running.shared.surface, .report = &running.shared.report },
         .{ .commands = &other.commands, .surface = &other.surface, .report = &other.report },
-    }, .{ .requests = &disk.requests, .wake = disk_wake, .lanes = &disk.lanes, .read = &disk.read, .overviews = &disk.overviews, .artworks = &disk.artworks, .browser = &disk.browser });
+    }, .{ .requests = &disk.requests, .wake = disk_wake, .lanes = &disk.lanes, .read = &disk.read, .overviews = &disk.overviews, .artworks = &disk.artworks, .browser = &disk.browser }, &screen);
     try controls.start();
     defer controls.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, controls.thread.awaitInPlace(5 * std.time.ns_per_s));

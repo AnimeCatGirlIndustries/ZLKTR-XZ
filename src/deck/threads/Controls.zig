@@ -28,6 +28,8 @@ const os = @import("os");
 const board = @import("board");
 const rt = @import("zlktr_core").rt;
 const config = @import("../config.zig");
+/// The arena's lanes: a stem of a deck each.
+const lanes = @import("../arena/root.zig").Deck.lanes;
 const Thread = @import("../app/Thread.zig");
 const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
@@ -70,16 +72,13 @@ pub const Deck = struct {
 pub const Disk = struct {
     requests: *loader.request.Ring,
     wake: i32,
-    lanes: *[lane_count]rt.Published(loader.lane.Said),
+    lanes: *[lanes]rt.Published(loader.lane.Said),
     read: *rt.Published(loader.preferences.Preferences),
     /// Each lane's overview as the loader makes it: what a jog's strip is made from.
-    overviews: *[lane_count]rt.Published(waveform.Overview),
+    overviews: *[lanes]rt.Published(waveform.Overview),
     /// Each lane's embedded picture as the loader found it: what a jog's artwork is.
-    artworks: *[lane_count]rt.Published(loader.lane.Artwork),
+    artworks: *[lanes]rt.Published(loader.lane.Artwork),
     browser: *rt.Published(loader.browser.View),
-
-    /// The arena's lanes: a stem of a deck each.
-    pub const lane_count = board.decks * config.deck.stems;
 };
 
 pub const Net = struct {
@@ -105,22 +104,17 @@ pub const Said = struct {
     jog_display: control_links.jog_display.Mode = .simple,
     /// Whether the touch screen's input device is open.
     touch: bool = false,
-    /// The analogue outputs as last confirmed, and the machine's state.
+    /// The analogue outputs as last confirmed.
     outputs: Outputs = .down,
-    machine: machine.State = .starting,
-    /// Events put on a deck's ring, and events a ring had no room for.
-    sent: u32 = 0,
-    dropped: u32 = 0,
-    /// Requests put on the disk thread's ring, and requests it had no room for.
-    asked: u32 = 0,
-    refused: u32 = 0,
-    /// Changes of a control the step has no rule for.
-    unruled: u32 = 0,
-    /// Replies in which a byte no row of the map reads changed.
+    /// Events dropped past those kept for a deck whose ring was full; requests the disk or
+    /// the network thread's ring had no room for; replies in which a byte no row of the map
+    /// reads changed. Said at the beat when one moves.
+    events_dropped: u32 = 0,
+    requests_dropped: u32 = 0,
     uncharted: u32 = 0,
-    /// Replies read, a link: what the stats print as each link's frames.
+    /// Replies read, a link: INFO's replies a second.
     replies: [board.links.count]u32 = @splat(0),
-    /// Frames written, a link: what the stats print as each link's `written`.
+    /// Frames written, a link.
     written: [board.links.count]u32 = @splat(0),
 };
 
@@ -154,7 +148,7 @@ const tick_tag = polls + 1;
 const let_go_tag = polls + 2;
 /// The limit of the taking back, at the stop.
 const let_go_limit_tag = polls + 3;
-const ring_entries = 32;
+const ring_entries = config.control.ring_entries;
 
 comptime {
     // every poll and its taking back at once, with the wake, the tick and the limit
@@ -175,13 +169,12 @@ const JogDisplay = struct {
     fault_said: bool = false,
     /// The strip of the deck's load, once its overview was whole; and the overview's
     /// generation last read, so it is read again only when it has moved.
-    strip: jog_display.Strip = undefined,
-    has_strip: bool = false,
+    strip: ?jog_display.Strip = null,
     overview_seen: u32 = 0,
     /// The picture of the deck's load when it is of the form the jog shows; the count of
     /// pictures taken, which tells the sender one has come; the slot's generation last read.
-    art: loader.lane.Artwork = .{},
-    has_art: bool = false,
+    /// 32 KiB, in the thread's value: filled in place, never copied.
+    art: ?loader.lane.Artwork = null,
     art_taken: u32 = 0,
     art_seen: u32 = 0,
 };
@@ -194,14 +187,13 @@ const Owed = struct {
     /// That events are owed was said: said once until none are.
     said: bool = false,
 
-    /// As many as the ring takes, oldest first; how many it took.
-    fn flush(self: *Owed, ring: *engine.command.Ring) u32 {
+    /// As many as the ring takes, oldest first.
+    fn flush(self: *Owed, ring: *engine.command.Ring) void {
         var taken: u8 = 0;
         while (taken < self.len and ring.push(&self.events[taken])) taken += 1;
         std.mem.copyForwards(engine.Command, self.events[0 .. self.len - taken], self.events[taken..self.len]);
         self.len -= taken;
         if (self.len == 0) self.said = false;
-        return taken;
     }
 
     /// One more kept, after the rest; false when there is no room for it.
@@ -229,8 +221,8 @@ state: step.State = .{},
 outputs_owed: ?bool = null,
 /// The owner of the machine's state, which this thread runs.
 owner: machine.Machine = .{},
-/// The draw thread's published state, for the screen's step: null where nothing draws.
-screen: ?*rt.Published(Draw.Said) = null,
+/// The draw thread's published state, for the screen's step.
+screen: *rt.Published(Draw.Said),
 /// The utility plan's: `dev` on the kernel's command line, so `/run/deck.machine` is read.
 dev: bool = false,
 /// When `/run/deck.machine` was last read.
@@ -252,10 +244,10 @@ overview_read: waveform.Overview = .{},
 artwork_read: loader.lane.Artwork = .{},
 /// Each deck's events its ring had no room for, sent again at each look.
 owed: [board.decks]Owed = @splat(.{}),
-sent: u32 = 0,
-dropped: u32 = 0,
-asked: u32 = 0,
-refused: u32 = 0,
+/// Events dropped past those kept for a full ring, and requests a disk or network ring had
+/// no room for: published, and said at the beat.
+events_dropped: u32 = 0,
+requests_dropped: u32 = 0,
 /// The step's count of a hand's changes when the settings were last published.
 published_changed: u32 = 0,
 /// The generation of the disk thread's settings last given to the step.
@@ -263,8 +255,9 @@ read_seen: ?u32 = null,
 browser_seen: ?u32 = null,
 
 /// Make the thread's value, in place. Nothing runs until `start`.
-pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk) void {
-    self.* = .{ .shared = shared, .decks = decks, .disk = of_disk };
+/// `screen` is the draw thread's published state, read for the machine's screen step.
+pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk, screen: *rt.Published(Draw.Said)) void {
+    self.* = .{ .shared = shared, .decks = decks, .disk = of_disk, .screen = screen };
     for (&self.links, board.links.table) |*link, of| link.* = .init(of.id, useOf(of.id));
 }
 
@@ -532,7 +525,7 @@ fn onTick(self: *Controls) void {
 /// last published it, and the decks as their reports say, each fed to the step; then what
 /// the machine sees, and what is owed the outputs.
 pub fn look(self: *Controls) void {
-    for (&self.owed, &self.decks) |*owed, d| self.sent +%= owed.flush(d.commands);
+    for (&self.owed, &self.decks) |*owed, d| owed.flush(d.commands);
     const page = self.disk.browser;
     if (self.browser_seen != page.generation()) {
         var read_page: loader.browser.View = undefined;
@@ -571,11 +564,9 @@ pub fn look(self: *Controls) void {
     const power = &self.links[@backingInt(board.links.Id.power)];
     // what the driver holds of the outputs call: the frame carried, and the release asked
     const held = if (power.isOpen()) power.outputsState() else null;
-    var shown = self.screen == null;
-    if (self.screen) |published| {
-        var drawn: Draw.Said = undefined;
-        if (published.read(&drawn) != null) shown = drawn.frames > 0;
-    }
+    var shown = false;
+    var drawn: Draw.Said = undefined;
+    if (self.screen.read(&drawn) != null) shown = drawn.frames > 0;
     self.runMachine(.{ .seen = .{
         .now_ms = now_ms,
         .power_carried = if (held) |o| o.carried else false,
@@ -600,7 +591,8 @@ fn viewJogs(self: *Controls) void {
         if (generation == jog_of.overview_seen) continue;
         if (published.read(&self.overview_read)) |read_at| {
             jog_of.overview_seen = read_at;
-            jog_of.has_strip = jog_view.stripOf(&self.overview_read, &jog_of.strip);
+            var made: jog_display.Strip = undefined;
+            jog_of.strip = if (jog_view.stripOf(&self.overview_read, &made)) made else null;
         }
     }
     for (&self.jogs, std.enums.values(board.Deck)) |*jog_of, which| self.takeArt(jog_of, which);
@@ -614,11 +606,15 @@ fn takeArt(self: *Controls, jog_of: *JogDisplay, deck: board.Deck) void {
     const read_at = published.read(&self.artwork_read) orelse return;
     jog_of.art_seen = read_at;
     const got = &self.artwork_read;
-    jog_of.has_art = got.of != null and got.len != 0 and jog_display.pictureFits(got.jpeg());
-    if (!jog_of.has_art) return;
-    @memcpy(jog_of.art.bytes[0..got.len], got.jpeg());
-    jog_of.art.len = got.len;
-    jog_of.art.of = got.of;
+    if (got.of == null or got.len == 0 or !jog_display.pictureFits(got.jpeg())) {
+        jog_of.art = null;
+        return;
+    }
+    if (jog_of.art == null) jog_of.art = .{};
+    const art = &jog_of.art.?;
+    @memcpy(art.bytes[0..got.len], got.jpeg());
+    art.len = got.len;
+    art.of = got.of;
     jog_of.art_taken +%= 1;
 }
 
@@ -649,8 +645,8 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     const link = &self.links[@backingInt(jog_display.linkOf(deck))];
     if (jog_of.budget == 0) return;
     jog_of.budget -= 1;
-    const picture: ?jog_display.Picture = if (jog_of.has_art) .{ .of = @bitCast(jog_of.art.of.?), .serial = jog_of.art_taken, .jpeg = jog_of.art.jpeg() } else null;
-    var record = jog_of.pending orelse jog_of.sender.next(jog_of.view, .{ .strip = if (jog_of.has_strip) &jog_of.strip else null, .picture = picture });
+    const picture: ?jog_display.Picture = if (jog_of.art) |*art| .{ .of = @bitCast(art.of.?), .serial = jog_of.art_taken, .jpeg = art.jpeg() } else null;
+    var record = jog_of.pending orelse jog_of.sender.next(jog_of.view, .{ .strip = if (jog_of.strip) |*strip| strip else null, .picture = picture });
     // a status kept from a refused write says the view as it is now
     switch (record.body) {
         .status => {
@@ -695,7 +691,7 @@ fn apply(self: *Controls, effects: step.Effects) void {
         .net => |request| if (self.net) |n| {
             if (n.requests.push(&request)) {
                 os.sys.signal(n.wake);
-            } else self.refused +%= 1;
+            } else self.requests_dropped +%= 1;
         },
     };
 }
@@ -744,11 +740,11 @@ fn readSelection(self: *Controls) void {
     self.selection_read_ns = os.sys.monotonicNs();
     if (!self.dev) return;
     var text: [512]u8 = undefined;
-    const selected: machine.Selection = switch (os.sys.readFile("/run/deck.machine", &text)) {
+    const selected: machine.Selection = switch (os.sys.readFile(config.machine.selection_path, &text)) {
         .whole => |t| .parse(t),
         .too_long, .err => .{},
     };
-    if (!std.meta.eql(selected, self.owner.selection)) machine_log.info("/run/deck.machine: held at starting {}, the outputs muted {}, the mixer {t}", .{ selected.hold_starting, selected.outputs_muted, selected.mixer });
+    if (!std.meta.eql(selected, self.owner.selection)) machine_log.info("{s}: held at starting {}, the outputs muted {}, the mixer {t}", .{ config.machine.selection_path, selected.hold_starting, selected.outputs_muted, selected.mixer });
     _ = self.owner.next(.{ .selected = selected });
 }
 
@@ -758,13 +754,10 @@ fn readSelection(self: *Controls) void {
 fn send(self: *Controls, deck: board.Deck, command: engine.Command) void {
     const ring = self.decks[@backingInt(deck)].commands;
     const owed = &self.owed[@backingInt(deck)];
-    self.sent +%= owed.flush(ring);
-    if (owed.len == 0 and ring.push(&command)) {
-        self.sent +%= 1;
-        return;
-    }
+    owed.flush(ring);
+    if (owed.len == 0 and ring.push(&command)) return;
     if (!owed.keep(command)) {
-        self.dropped +%= 1;
+        self.events_dropped +%= 1;
         log.warn("the {t} deck's ring is full and {d} of its events are kept: one more dropped", .{ deck, owed.len });
         return;
     }
@@ -782,10 +775,9 @@ fn publishSurface(self: *Controls, deck: board.Deck) void {
 /// for is counted: the press that asked it is lost, and LOAD is pressed again.
 fn ask(self: *Controls, request: loader.Request) void {
     if (self.disk.requests.push(&request)) {
-        self.asked +%= 1;
         os.sys.signal(self.disk.wake);
     } else {
-        self.refused +%= 1;
+        self.requests_dropped +%= 1;
         if (request == .browse) self.feed(.browse_refused);
     }
 }
@@ -818,12 +810,8 @@ fn publish(self: *Controls) void {
         .browser = self.state.browser,
         .jog_display = self.state.jog_display,
         .outputs = if (self.owner.outputsOpen()) .up else .down,
-        .machine = self.owner.state,
-        .sent = self.sent,
-        .dropped = self.dropped,
-        .asked = self.asked,
-        .refused = self.refused,
-        .unruled = self.state.unruled,
+        .events_dropped = self.events_dropped,
+        .requests_dropped = self.requests_dropped,
         .uncharted = self.decoder.uncharted,
     };
     for (&said.replies, &said.written, &self.links) |*n, *w, *link| {

@@ -24,9 +24,9 @@ const Loaded = deck.arena.Loaded;
 
 /// What the case publishes in place of the decks' threads and the disk thread.
 var reports: [board.decks]rt.Published(engine.Report) = @splat(.{});
-var lanes: [Draw.Disk.lane_count]rt.Published(lane.Said) = @splat(.{});
-var overviews: [Draw.Disk.lane_count]rt.Published(deck.waveform.Overview) = @splat(.{});
-var details: [Draw.Disk.lane_count]rt.Published(deck.waveform.Detail) = @splat(.{});
+var lanes: [deck.arena.Deck.lanes]rt.Published(lane.Said) = @splat(.{});
+var overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.Overview) = @splat(.{});
+var details: [deck.arena.Deck.lanes]rt.Published(deck.waveform.Detail) = @splat(.{});
 var browser: rt.Published(deck.disk.browser.View) = .{};
 var peer: rt.Published(deck.net.connection.Connection) = .{};
 var controls: rt.Published(Controls.Said) = .{};

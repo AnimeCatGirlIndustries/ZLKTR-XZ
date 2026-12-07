@@ -44,13 +44,16 @@ const Running = struct {
     surfaces: [board.decks]rt.Published(engine.command.Surface) = @splat(.{}),
     reports: [board.decks]rt.Published(engine.Report) = @splat(.{}),
     requests: deck.disk.request.Ring = .{},
-    lanes: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Said) = @splat(.{}),
+    lanes: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Said) = @splat(.{}),
     read: rt.Published(deck.disk.preferences.Preferences) = .{},
-    overviews: [Controls.Disk.lane_count]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
-    artworks: [Controls.Disk.lane_count]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
+    overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
+    artworks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
     browser: rt.Published(deck.disk.browser.View) = .{},
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
+    /// The draw thread's state as the machine reads it: a frame shown, so the start does not
+    /// wait on a screen these cases have none of.
+    screen: rt.Published(deck.threads.Draw.Said) = .{},
     controls: Controls = undefined,
 
     fn begin(self: *Running) !void {
@@ -58,7 +61,8 @@ const Running = struct {
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, &self.rings, &self.surfaces, &self.reports) |*d, *ring, *published, *report| d.* = .{ .commands = ring, .surface = published, .report = report };
-        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .browser = &self.browser });
+        self.screen.publish(&.{ .frames = 1 });
+        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .browser = &self.browser }, &self.screen);
         try self.controls.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.controls.thread.awaitInPlace(5 * std.time.ns_per_s));
     }
@@ -173,10 +177,10 @@ test "the controls thread: a slider moved at the power controller's far end is t
     stopped = true;
     const last = try running.said();
     try testing.expectEqual(deck.threads.Controls.Outputs.down, last.outputs);
-    try testing.expectEqual(@as(u32, 0), last.dropped);
-    try testing.expectEqual(@as(u32, 0), last.sent);
+    try testing.expectEqual(@as(u32, 0), last.events_dropped);
+    for (&running.rings) |*ring| try testing.expectEqual(@as(u32, 0), ring.len());
     // no control here asks the disk thread anything: no row of the map is LOAD yet
-    try testing.expectEqual(@as(u32, 0), last.asked);
+    try testing.expectEqual(@as(u32, 0), running.requests.len());
     running.shared.deinit();
     os.sys.close(running.disk_wake);
 

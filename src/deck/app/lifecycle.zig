@@ -306,10 +306,7 @@ pub fn run() Exit {
     // the controls thread: what reads the control surface and sends each deck its commands
     var of_decks: [board.decks]Controls.Deck = undefined;
     for (&of_decks, &decks_shared) |*of, *of_deck| of.* = .{ .commands = &of_deck.commands, .surface = &of_deck.surface, .report = &of_deck.report };
-    controls.init(&controls_shared, of_decks, .{ .requests = &shared.requests, .wake = shared.wake, .lanes = &shared.lane, .read = &shared.read, .overviews = &shared.overview, .artworks = &shared.artwork, .browser = &shared.browser });
-    // the draw thread's state, for the machine's screen step: its value is placed before
-    // either thread starts
-    controls.screen = &draw_shared.said;
+    controls.init(&controls_shared, of_decks, .{ .requests = &shared.requests, .wake = shared.wake, .lanes = &shared.lane, .read = &shared.read, .overviews = &shared.overview, .artworks = &shared.artwork, .browser = &shared.browser }, &draw_shared.said);
     if (serving) controls.net = .{ .requests = &net_shared.requests, .wake = net_shared.wake, .pairing = &net_shared.pairing };
     controls.start() catch |e| {
         log.err("the controls thread cannot be started ({t})", .{e});
@@ -362,6 +359,8 @@ pub fn run() Exit {
     var first = true;
     // what the draw thread had said when it was last said in the log
     var drawn: Draw.Said = .{};
+    // what the controls thread had counted when it was last said in the log
+    var controls_said: Controls.Said = .{};
     // each controller link's count of replies at the last beat, for INFO's replies a second
     var replies: [board.links.count]u32 = @splat(0);
     var jog_replies: [board.decks]u32 = @splat(0);
@@ -405,6 +404,7 @@ pub fn run() Exit {
                 return .display;
             }
             sayDrawn(&drawn);
+            sayControls(&controls_said);
             gather(&replies, &jog_replies);
             // the decks' traces kept, and written when asked
             trace.gather(&decks_shared);
@@ -477,6 +477,18 @@ fn gather(replies: *[board.links.count]u32, jog_replies: *[board.decks]u32) void
 /// Say what the draw thread has counted and timed, when a count of trouble or a longest time
 /// has moved since it was last said: quiet once the frames go as they should. The longest
 /// times are what the unit's readings of the frame are taken from (the plan's N1 to N3).
+/// Say what the controls thread has dropped, when it has moved since it was last said: the
+/// events past those kept for a full ring, the requests a ring had no room for; with the
+/// replies so far with a change no row of the map reads, which moves with any unbound key
+/// and so is not itself a reason to speak.
+fn sayControls(last: *Controls.Said) void {
+    var now: Controls.Said = undefined;
+    if (controls_shared.said.read(&now) == null) return;
+    if (now.events_dropped == last.events_dropped and now.requests_dropped == last.requests_dropped) return;
+    last.* = now;
+    log.info("controls: events dropped {d}, requests dropped {d}, replies with an uncharted change {d}", .{ now.events_dropped, now.requests_dropped, now.uncharted });
+}
+
 fn sayDrawn(last: *Draw.Said) void {
     var now: Draw.Said = undefined;
     if (draw_shared.said.read(&now) == null) return;

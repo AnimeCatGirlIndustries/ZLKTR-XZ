@@ -56,8 +56,6 @@ pub const State = struct {
     listing: disk.browser.View = .{},
     browse_count: ?u16 = null,
     pairing: ?net.pairing.Pairing = null,
-    /// Changes of a control this function has no rule for.
-    unruled: u32 = 0,
 };
 
 pub const Input = union(enum) {
@@ -492,7 +490,6 @@ test "the browse count is kept while no view is open, without another action" {
     var state: State = .{};
     try expectNothing(step(&state, changed(.browse, 0x8001)));
     try expectNothing(step(&state, level(.browse, 0x8000)));
-    try testing.expectEqual(@as(u32, 0), state.unruled);
     try testing.expectEqual(@as(u16, 0x8000), state.browse_count.?);
     try testing.expect(state.browser == null and state.menu == null);
 }
@@ -824,7 +821,6 @@ test "BEAT and the fractions are refused with no beat grid; a touch off the pane
         try expectNothing(step(&state, touchOn(.right, part, whole)));
         _ = step(&state, lifted(whole));
     }
-    try testing.expect(!state.surface[1].settings.beat);
     try testing.expectEqual(whole, state.surface[1].settings.overlay.adjusted_ns);
     _ = step(&state, touchAt(400, 470, whole + 5));
     _ = step(&state, lifted(whole + 5));
