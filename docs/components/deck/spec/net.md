@@ -252,8 +252,9 @@ The kernel makes both addresses. An address made from the Ethernet address would
 in every AAAA the deck announces, and so in what a peer keeps, shows and logs, when the uid
 is a hash of that address so as not to send it. So the identifier is the kernel's stable
 one (RFC 7217; the owner's decision, 2026-11-30, relayed by the kernel's session): a hash
-of a secret, the prefix and the interface's name, the same at every start while the secret
-is, for the link-local address and the SLAAC one alike. The kernel has it with IPv6 and
+of a secret, the prefix and the interface's permanent hardware address (the kernel's
+`perm_addr`, which an address the supervisor sets does not change), the same at every start
+while the secret and that address are, for the link-local address and the SLAAC one alike. The kernel has it with IPv6 and
 needs no change: the secret, sixteen bytes, is written to the interface's `stable_secret`
 before the interface is brought up, which is the supervisor's (`start.zig`). It must be
 the same at every start, so it is either made from the unit's identity, by a hash apart

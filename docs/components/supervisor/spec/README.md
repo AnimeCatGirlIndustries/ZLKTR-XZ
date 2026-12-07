@@ -384,7 +384,7 @@ what the supervisor and the program open today:
 | evdev (`/dev/input/event*`, their names in sysfs) | the touch screen and the power switch |
 | the misc attribute `mcu-power/switch` and the `/dev/mcu-*` nodes | the switch's level and the links |
 | USB host, mass storage, the uevent netlink socket | the sticks |
-| `fec`, IPv4 with multicast, TCP and UDP, `/sys/class/net/*` | the network and discovery |
+| `fec`, IPv4 with multicast, TCP and UDP, `/sys/class/net/*`; IPv6, built into the release and utility kernels, its addresses unmanaged here until the stable secret is written ([net.md](../../deck/spec/net.md), "Proposed: IPv6") | the network and discovery |
 | `/sys/class/thermal/thermal_zone0` | INFO's temperature |
 | the backlight and LED classes | standby, if shape A is built |
 
