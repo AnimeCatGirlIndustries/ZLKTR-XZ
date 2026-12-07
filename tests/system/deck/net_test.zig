@@ -359,6 +359,34 @@ fn fromAddress() ?[4]u8 {
     return @bitCast(from.addr);
 }
 
+/// The interface the route to the mDNS group leaves by, named as the deck is told to find
+/// its network: the container's own, or the loopback where the test routed the group over
+/// it. The machine running the tests has no board Ethernet. Written into `name`.
+fn routedName(name: *[16:0]u8) ![]const u8 {
+    const dir = os.sys.open("/sys/class/net", .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse return error.TestUnexpectedResult;
+    defer os.sys.close(dir);
+    var entries: [2048]u8 align(@alignOf(linux.dirent64)) = undefined;
+    while (true) {
+        const got = linux.getdents64(dir, &entries, entries.len);
+        if (linux.errno(got) != .SUCCESS or got == 0) return error.TestUnexpectedResult;
+        var at: usize = 0;
+        while (at < got) {
+            const entry: *align(1) linux.dirent64 = @ptrCast(&entries[at]);
+            at += entry.reclen;
+            const each = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0);
+            if (each.len == 0 or each[0] == '.' or each.len >= name.len) continue;
+            switch (os.net.find(.{ .name = each }, mdns.group, mdns.port)) {
+                .found => |found| if (found.address != null) {
+                    @memcpy(name[0..each.len], each);
+                    name[each.len] = 0;
+                    return name[0..each.len];
+                },
+                .none, .failed => {},
+            }
+        }
+    }
+}
+
 /// A desktop's socket on the group, joined where the deck joins.
 fn desktopSocket(address: [4]u8) !i32 {
     const rc = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
@@ -426,6 +454,8 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
     try shared.init();
     defer shared.deinit();
     thread.init(&shared, deck_uid, "test-build");
+    var network_name: [16:0]u8 = undefined;
+    thread.network = .{ .name = try routedName(&network_name) };
     try thread.start();
     var stopped = false;
     defer if (!stopped) thread.stop();
@@ -498,14 +528,18 @@ test "a failed multicast membership is not retained; a real interface can join, 
     defer if (routed) {
         _ = route(.delete);
     };
-    const selected = (try deck.net.multicast.current()).?;
+    var network_name: [16:0]u8 = undefined;
+    const selected = switch (deck.net.multicast.current(.{ .name = try routedName(&network_name) })) {
+        .interface => |interface| interface,
+        .none, .failed => return error.TestUnexpectedResult,
+    };
     var group = try deck.net.multicast.Socket.open();
     defer group.close();
     // An interface index no kernel interface can have, with the real source address.
     var absent = selected;
     absent.index = std.math.maxInt(i32);
     for (0..2) |_| {
-        try testing.expectError(error.NoSendingInterface, group.select(absent));
+        try testing.expectError(error.NoMembership, group.select(absent));
         try testing.expectEqual(@as(?deck.net.multicast.Interface, null), group.joined);
     }
     try group.select(selected);
@@ -516,7 +550,7 @@ test "a failed multicast membership is not retained; a real interface can join, 
     try testing.expectEqual(selected, group.joined.?);
 }
 
-test "discovery retries a failed join and retains a failed send without spinning" {
+test "discovery looks again after a failed join, and only then; a failed send keeps its datagram and is tried again after the wait, not sooner" {
     const brought = try loopbackUp();
     defer if (brought) loopbackDown();
     const routed = try routeUp();
@@ -526,26 +560,32 @@ test "discovery retries a failed join and retains a failed send without spinning
     try shared.init();
     defer shared.deinit();
     thread.init(&shared, deck_uid, "test-build");
+    var network_name: [16:0]u8 = undefined;
+    thread.network = .{ .name = try routedName(&network_name) };
     var group = try deck.net.multicast.Socket.open();
     const fd = group.fd;
     defer {
         group.fd = fd;
         group.close();
     }
-    const retry = deck.config.net.address_every_ms * std.time.ns_per_ms;
-    // Refuse the kernel operations, with no alternate socket path in the program.
+    const retry = deck.config.net.retry_ms * std.time.ns_per_ms;
+    // the kernel refuses the join: no socket of that number
     group.fd = -1;
+    try testing.expectEqual(@as(?u64, 0), thread.look_at_ns);
     thread.discover(&group, 0);
-    try testing.expectEqual(@as(u32, 1), thread.discovery_status.join_failures);
-    thread.discover(&group, retry - 1);
-    try testing.expectEqual(@as(u32, 1), thread.discovery_status.join_failures);
-    thread.discover(&group, retry);
-    try testing.expectEqual(@as(u32, 2), thread.discovery_status.join_failures);
     try testing.expect(group.joined == null);
+    try testing.expectEqual(@as(?u64, retry), thread.look_at_ns);
+    // no look before the wait is out: a look then would set its own retry
+    thread.discover(&group, retry - 1);
+    try testing.expectEqual(@as(?u64, retry), thread.look_at_ns);
+    thread.discover(&group, retry);
+    try testing.expectEqual(@as(?u64, 2 * retry), thread.look_at_ns);
+    try testing.expect(group.joined == null);
+    // the join taken: nothing asks for a look until the kernel says the network changed
     group.fd = fd;
     thread.discover(&group, 2 * retry);
     try testing.expect(group.joined != null);
-    try testing.expect(thread.discovery_status.state == .ready);
+    try testing.expectEqual(@as(?u64, null), thread.look_at_ns);
 
     var query: [128]u8 = undefined;
     var writer: mdns.Writer(8) = try .init(&query, 0, 0);
@@ -553,10 +593,9 @@ test "discovery retries a failed join and retains a failed send without spinning
     thread.discovery.heard(writer.finish(), 2 * retry + 1);
     group.fd = -1;
     thread.discover(&group, 2 * retry + 1);
-    try testing.expect(thread.discovery_status.state == .send_failed);
-    try testing.expectEqual(@as(u32, 1), thread.discovery_status.send_failures);
     const pending = thread.datagram_pending;
     try testing.expect(pending != 0);
+    try testing.expectEqual(3 * retry + 1, thread.send_after_ns);
     var copy: [mdns.datagram_most]u8 = undefined;
     @memcpy(copy[0..pending], thread.datagram_out[0..pending]);
     group.fd = fd;
@@ -565,8 +604,7 @@ test "discovery retries a failed join and retains a failed send without spinning
     try testing.expectEqualSlices(u8, copy[0..pending], thread.datagram_out[0..pending]);
     thread.discover(&group, 3 * retry + 1);
     try testing.expectEqual(@as(usize, 0), thread.datagram_pending);
-    try testing.expect(thread.discovery_status.state == .ready);
-    try testing.expectEqual(@as(u32, 1), thread.discovery_status.send_failures);
+    try testing.expectEqual(@as(u64, 0), thread.send_after_ns);
 }
 
 test "a code ended at the deck is said cancelled, and a desktop that types it then is refused" {

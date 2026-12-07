@@ -23,10 +23,11 @@ sockets, the threads and the tree.
 | `src/deck/net/identity.zig` | the deck's uid from the supervisor's identity record, by core's `ids.controllerUid` |
 | `src/deck/net/pairing.zig` | `Pairs`: core's `ninep.pairs` (the code shown, the session keys kept) with `net.keys` keys; `Pairing`: what the screen draws, core's view with the paired peer's name |
 | `src/deck/net/tree.zig` | `Host`, the tree core's server machine serves; `Link`, one connection over it: zlktr-core's server link (`ninep.link.Server`), the machine in it |
-| `src/deck/net/request.zig` | `Request` (`pair`, `cancel`) and its ring of 4 |
+| `src/deck/net/request.zig` | `Request` (`pair`, `cancel`) and its ring of `net.requests_waiting` |
 | `src/deck/net/found.zig` | `Found`: a device discovery heard (core's `discovery.Peer`) with the session key kept for it, as the thread publishes it. Discovery itself (the deck's records, what is due to be sent, the peers kept from what is heard) is core's `discovery.Discovery`, a field of the thread |
 | `src/deck/net/multicast.zig` | the interface multicast leaves from, the mDNS socket and its group membership |
-| `src/deck/net/connection.zig` | `Connection`: the outgoing connection as the disk thread publishes it |
+| `src/deck/net/outgoing.zig` | `Outgoing`: the outgoing connection as the disk thread publishes it |
+| `src/os/net.zig` | every socket call: the listener, the stream out, the mDNS group's socket and membership, the interface found (`find`, the one way the info screen and discovery find it), and the kernel's word that the network changed (`watch`) |
 | `src/deck/threads/Disk.zig` (`reach`, `connected`, `told`, `browse`) | the client: the connect, the resume, the uid check, the navigator's ops |
 | `src/deck/files/Files.zig` (`attachPeer`, `pump`, `lateOnPeer`, `abandon`, `peerEnded`) | the peer as a volume: one outgoing session, zlktr-core's client link (`ninep.link.Client`: its opening, then its client machine, over bytes the thread sends and receives), its socket on the disk thread's ring, an op's deadline, the session's end |
 | `src/deck/disk/browser.zig` | the file navigator: one directory read to its end, one sorted page kept |
@@ -48,8 +49,10 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 | `net.keys` | 4 | session keys kept, by the client's uid |
 | `net.name` | `DECK` | the name in `device` and in the announcement |
 | `net.tick_ms` | 100 | how often a code shown is looked at |
-| `net.address_every_ms` | 2,000 | how often the multicast interface is looked at; also the wait before a failed mDNS send is tried again |
-| `net.interfaces_most` | 16 | IPv4 address rows read to find the interface |
+| `net.retry_ms` | 2,000 | the wait before a look at the interface, a join of the group or an mDNS send that failed is tried again |
+| `net.ring_entries` | 16 | the network thread's ring |
+| `net.requests_waiting` | 4 | what the controls thread may have asked of the network thread before it takes them |
+| `net.device_bytes` | 128 | the most `device`'s record takes |
 | `net.browse_every_s` | 60 | the gap between questions for the service, after the first two |
 | `net.peers` | 8 | devices kept from their announcements |
 | `net.reconnect_ms` | 5,000 | the wait before the client tries a desktop again |
@@ -139,7 +142,7 @@ Keys are in the thread's memory only and are gone when the program ends.
 | Part | Behaviour |
 |---|---|
 | The socket | UDP on 0.0.0.0:5353, non-blocking, address and port shared, multicast TTL 255 |
-| The interface | looked at when the thread starts and every `net.address_every_ms`: the source address the kernel's route to the group gives (`os.net.sourceTo`: the DHCP lease while there is one, else the link-local address; the image's scripts set the route), matched to exactly one IPv4 interface that is up and running. Its address, its index and its carrier-change count (`/sys/class/net/<name>/carrier_changes`) are what is joined; a change of any is a rejoin. No route, or the interface down: none. A full list of `net.interfaces_most` rows, or two rows with the address, is an error. With none or an error the group is left |
+| The interface | the board's Ethernet, the one its driver runs (`os.net.find`, as the info screen finds it), when it is up and running, with the address the kernel's route to the group leaves it from (`os.net.sourceTo`: the DHCP lease while there is one, else the link-local address; the image's scripts set the route) on a row of that interface. Its address and its index are what is joined; a change of either is a rejoin. Not running, or no route to the group by it: none, and the group is left. Looked at when the thread starts and when the kernel says an interface's link, an IPv4 address or an IPv4 route changed (`os.net.watch`, a netlink socket on the thread's ring; the message itself is not read, and its loss, `NOBUFS`, says the same). A look the kernel refuses keeps what is joined and is tried again after `net.retry_ms`, as a join it refuses is. Nothing polls. A watch whose receive fails other than by losing messages is said in the log and not received from again |
 | A join | the old group is left, the sending interface set and the membership added. Only a join the kernel accepted is remembered; a failed one is logged, counted and tried again at the next look |
 | A rejoin, or the interface lost | discovery is told the deck has no address, then the one joined: the peers kept are let go and published, the datagram pending is dropped, the timers start again. Keys and 9P connections are untouched |
 | What is announced | one datagram of four records: PTR `_zlktr._tcp.local` to the instance `DECK-<uid>._zlktr._tcp.local` (TTL 4,500 s); SRV to port 564 at the host `deck-<uid>.local` (120 s); TXT `uid=<16 hex digits>`, `kind=deck`, `name=DECK` (4,500 s); A, the host's address (120 s). The last three carry the cache-flush bit. Sent twice, a second apart, at each join |
@@ -149,7 +152,7 @@ Keys are in the thread's memory only and are gone when the program ends.
 | What makes a peer known | one datagram holding a PTR for the service, and for the instance it names an SRV with a port that is not 0, a TXT with a `uid` of exactly sixteen hexadecimal digits and a `name` of 1 to 32 bytes of UTF-8 with no control character, and an A or an AAAA record for the SRV's target. A datagram short of any of these gives no peer. The peer is its uid, kind (`desktop`, `deck`, else `other`), name, an IPv4 address, an IPv6 address (the link-local one of several) or both, port, and an expiry of the lesser of the PTR's and the SRV's TTL. The deck's own uid is ignored. The deck connects only to a peer that gave an IPv4 address (Proposed: IPv6) |
 | A goodbye | the PTR with TTL 0, with the instance's SRV and TXT in the same datagram: the peer is let go at once |
 | The table | `net.peers` entries. A uid heard again replaces its entry, and is published again only when something of it but its expiry changed; full, the entry that runs out soonest gives way. Entries past their expiry are let go each turn, and the thread wakes at the earliest expiry |
-| A send that fails | the datagram is kept and tried again after `net.address_every_ms` |
+| A send that fails | the datagram is kept and tried again after `net.retry_ms` |
 | The stop | one goodbye, the four records with TTL 0, in one non-blocking send; a failure is logged and not waited on |
 
 ## The deck as a client
@@ -210,9 +213,8 @@ the scene's (core's `src/scene/menu.zig`, `targets.zig`).
 | `peers` | `rt.PublishedList(Found, net.peers)`: each device kept, with the session key held for its uid when one is; published when discovery's table changes and when a pairing keeps a key | the network thread, when it changes; the disk thread |
 | `peer_wake` | the disk thread's wake counter | signalled by the network thread after `peers` changes |
 | `requests`, `wake` | the ring of `Request` and the counter the thread wakes on | the controls thread pushes, then signals |
-| `discovery` | `rt.Published(DiscoveryStatus)`: `no_interface`, `ready`, `interface_failed`, `join_failed`, `send_failed`; failure counts; the last error | the network thread, every turn; nobody reads it |
 
-`Disk.Shared`: `peer` is an `rt.Published(Connection)` (`none`, `reaching`, `present`; the
+`Disk.Shared`: `peer` is an `rt.Published(Outgoing)` (`none`, `reaching`, `present`; the
 far end's uid, name, address and port; no key), and `browser` the navigator's page; the
 draw and controls threads read them.
 
@@ -231,7 +233,7 @@ draw and controls threads read them.
 **Of this, only discovery's machine is built**: core's `discovery` announces and keeps
 addresses of both families, and the deck runs it. The deck itself speaks IPv4 alone:
 its listener, its outgoing connection, its mDNS socket, the address it finds for itself
-(`os.net.sourceTo`) and gives discovery, and the address the screen shows are each four
+(`os.net.find`) and gives discovery, and the address the screen shows are each four
 bytes. What follows is what it does with IPv6.
 
 What it is for: two devices on one cable with no DHCP server. IPv4 gives them an address
@@ -272,7 +274,7 @@ forwarding. The DHCP and `zcip` scripts stay IPv4's.
 |---|---|
 | The 9P listener | a second socket beside IPv4's: `[::]:564`, IPv6 only (`IPV6_V6ONLY` set, not left to the system's default), and an accept on the ring for each. One socket a family is the rule here and on the desktop, for the listener and for discovery alike: a mapped address would blur which family and interface a connection came by |
 | The outgoing connection | to the peer's IPv4 address when it announced one, then to its IPv6 address on a failed connect, before the wait of `net.reconnect_ms`; to its IPv6 address when that is all it announced, as on a cable before IPv4 has an address. A link-local address is connected to with the interface's index as its scope. IPv4 first is the desktop's order too, until IPv6 with a scope is shown on the unit |
-| What is published of it (`Connection`) | the address connected to, of either family |
+| What is published of it (`Outgoing`) | the address connected to, of either family |
 | The seal, pairing, the uid check | unchanged: none of them knows an address |
 
 ### Discovery over both families
@@ -314,7 +316,7 @@ since its `a080274`, over IPv4 alone.
 
 | Of | Needs |
 |---|---|
-| The kernel | IPv6 built in, not a module: the address must be there when the program starts. Stateless autoconfiguration and multicast listener discovery, which are IPv6's own. Nothing more: no tunnels, no IPsec, no multicast routing, no policy routing, no netfilter for IPv6. By the kernel project's reading the Ethernet driver passes `ff02::fb` with no change. The release and utility kernels have IPv6 built in; the recovery kernel does not. The kernel project's first reading on the emulator: the interface had a link-local address made from its own identifier and an address made from the emulator's router advertisement, and no temporary one. Not yet read: when the link-local address stops being tentative, `ff02::fb` across a wire between two machines, the unit |
+| The kernel | IPv6 built in, not a module: the address must be there when the program starts. Stateless autoconfiguration and multicast listener discovery, which are IPv6's own. Nothing more: no tunnels, no IPsec, no multicast routing, no policy routing, no netfilter for IPv6. By the kernel project's reading the Ethernet driver passes `ff02::fb` with no change. The release and utility kernels have IPv6 built in; the recovery kernel does not. Read on the emulator by the kernel's session on 2026-11-29 (the kernel build it ran was not given with the reading): the interface had a link-local address made from its own identifier (EUI-64, from the Ethernet address) and an address made from the emulator's router advertisement's prefix, and no temporary address. Not yet read: when the link-local address stops being tentative, `ff02::fb` across a wire between two machines, the unit |
 | The image | BusyBox's `ip` with IPv6, for a person looking; the three settings above written at the start |
 | The emulator | its kernel with IPv6, before any of this can be shown there; its network gives the machine a link-local address and a router advertisement's prefix |
 
@@ -340,8 +342,8 @@ touches a socket, a ring, a thread or the unit's files stays.
 | `files/Files.zig`, the peer half (`submitPeer`, `peerDone`, `lateOnPeer`, `flushesOverdue`, `peerEnded`, `refusal`) | with the op vocabulary, as a session seen as a volume | An op becomes a client's request and a result an op's `Done`; a refusal becomes a fault; a list goes on from where the last ended; a flush has a deadline. None of it waits or sends. It cannot move before `files/op.zig` does, which is the disk and library line's to move; `attachPeer`, `pump` and `linkCompleted` are the ring and stay |
 | `threads/Disk.zig`, the reach (`reach`, `connected`, `told`, and the peer's nine fields) | later, once it is one value here | Which peer is tried, the connect's and the opening's deadline, the uid check, the wait before another try: a state machine given times and events. It is fields of the thread, so it is made a value here first; the desktop, which connects once and never again, wants it then |
 | `net/identity.zig` | no | It reads the supervisor's record, a form of this unit's; the rule for a controller's uid is core's already (`ids.controllerUid`) |
-| `net/multicast.zig` | no | Linux's sockets, interface list and carrier count; the desktop has its own for its systems |
-| `net/request.zig`, `net/connection.zig`, `net/found.zig` | no | What the controls ask of the thread, what the disk thread publishes of its connection, and a device found with its key: this program's wiring between its threads |
+| `net/multicast.zig` | no | the group's membership on this program's interface, through `os.net`; the desktop has its own for its systems |
+| `net/request.zig`, `net/outgoing.zig`, `net/found.zig` | no | What the controls ask of the thread, what the disk thread publishes of its connection, and a device found with its key: this program's wiring between its threads |
 | `threads/Net.zig`, `files/dir.zig` | no | A thread and its ring; the kernel's directory records |
 
 Order: discovery first (done; it gives the desktop what it lacks, finding a deck), then
@@ -373,6 +375,7 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | The opening's deadline is not run by a test | No test gives a far end that takes the connection and says nothing; `net.open_within_ms` is a first value, read on no link |
 | Server places are taken before any proof and have no deadline | Two connections that send nothing hold both places: no desktop can pair or resume until they close |
 | The secret the IPv6 addresses are made from has no source yet | The owner's decision is RFC 7217 addresses. The secret is written before the interface comes up and is the same at every start: where it comes from is not designed. Until it is written the kernel makes the addresses from the Ethernet address, so the deck gives discovery no IPv6 address before then |
+| A pulled or moved cable is not seen | The Ethernet's carrier is always up: the FEC's link is fixed to the board's switch, so the kernel never says the link changed (the board, Network). A peer heard before stays until its records run out (120 s), and a network changed under the deck is seen only when its IPv4 address or its route changes. The switch's port 6 is the USB-B port's USB-to-LAN chip, so a computer on USB-B is on the deck's network and is found as one on the Ethernet is |
 | mDNS's source is not checked | Neither the sender's address, the interface a datagram arrived on, nor its IP TTL is looked at: any host that can reach port 5353 can replace a paired peer's address and port or withdraw it. The next connect then goes to the address given |
 | The stop's bound is not a bound | `net.stop_within_ms` is compared only between completions; the wait itself has no timer, so work in flight that never completes holds the stop |
 | Every unit is named `DECK` | `net.name`; there is no way to set one |
@@ -383,9 +386,7 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | A unit with an address and no serial has no uid | The supervisor's record says `missing no-serial` for it, though the uid needs the address alone: the record's to change |
 | The emulator's machine has no identity | Its record says `missing`, so the program serves nothing there; the tests start the thread with a uid of their own |
 | No test runs both threads | The network thread and the disk thread are never started together, and nothing meets the real desktop server; one machine case calls `Net.discover` on a thread that is not started |
-| `Net.Shared.discovery` has no reader | It is published every turn; `Net.discover` is public only for tests |
 | The network thread is not watched | One that ends by itself is logged and not started again; the last `Pairing` stays published, so PAIR still looks live and its requests go nowhere |
-| `multicast.current` reads a result it has not checked | `multicast.zig:61` takes `read.whole` of the carrier-change file whatever the read gave: a file that cannot be read panics the program, whose builds keep the safety checks |
 | The mDNS profile is partial | One whole datagram of four records is needed: no assembly across datagrams, no per-record expiry (TXT's and A's TTLs are unused), no cache-flush or goodbye grace, no known-answer or duplicate suppression, no truncation handling. The deck's names are not probed or defended |
 | A Tauth costs the server a scalar multiplication | Before any proof, on the network thread: about 10 ms on the unit |
 | Not shown on the unit | A load replaced while in flight, a cached track playing through a lost link, and the reconnect after one |

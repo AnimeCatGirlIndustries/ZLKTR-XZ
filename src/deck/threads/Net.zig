@@ -1,7 +1,7 @@
 //! The network thread (`deck-net`): the deck's own 9P server (docs/components/deck/spec/
 //! net.md, "The thread"). It waits in its own ring and nowhere else. On that ring: the
-//! listening socket's accept, each connection's receive and send, its wake, and a tick while
-//! a pairing code is shown.
+//! listening socket's accept, each connection's receive and send, its wake, the mDNS group's
+//! receive, the kernel's word that the network changed, and a tick while something is due.
 //!
 //! Each connection is one of zlktr-core's server links over the deck's tree
 //! (`net/tree.zig`), which every connection shares: the link gathers the bytes received
@@ -33,27 +33,18 @@ const Net = @This();
 /// The thread's name, as the kernel shows it.
 pub const name = "deck-net";
 
-/// Diagnostic state, separate from an empty list of discovered devices.
-pub const DiscoveryStatus = struct {
-    state: enum { no_interface, ready, interface_failed, join_failed, send_failed } = .no_interface,
-    send_failures: u32 = 0,
-    join_failures: u32 = 0,
-    last_error: linux.E = .SUCCESS,
-};
-
 /// What every other thread reaches of the network thread. Placed once, by the program's
 /// start.
 pub const Shared = struct {
     /// What the screen draws of pairing: published when it changes.
     pairing: rt.Published(net.pairing.Pairing) = .{},
-    /// What the thread is asked: the controls thread pushes, then adds to `wake`.
     /// The devices found on the network, while their announcements live: published when
     /// they change.
     peers: rt.PublishedList(net.Found, config.net.peers) = .{},
     /// The disk thread's counter, when it consumes peers. The program wires it
     /// before Net starts; no request is pushed on the controls-owned disk ring.
     peer_wake: ?i32 = null,
-    discovery: rt.Published(DiscoveryStatus) = .{},
+    /// What the thread is asked: the controls thread pushes, then adds to `wake`.
     requests: net.request.Ring = .{},
     /// The counter the thread's ring wakes on.
     wake: i32,
@@ -68,7 +59,7 @@ pub const Shared = struct {
 };
 
 /// The ring's own requests; a connection's are `connection_base` and up, two a connection.
-const Tag = enum(u64) { accept = 1, wake = 2, tick = 3, mdns = 4 };
+const Tag = enum(u64) { accept = 1, wake = 2, tick = 3, mdns = 4, changed = 5 };
 const connection_base: u64 = 0x100;
 const Op = enum(u1) { receive, send };
 
@@ -76,20 +67,20 @@ fn tagOf(index: usize, op: Op) u64 {
     return connection_base + index * 2 + @backingInt(op);
 }
 
-/// The ring's size: the accept, the wake, the tick, mDNS's receive, and a receive or a send
-/// a connection.
-const ring_entries = 16;
+const ring_entries = config.net.ring_entries;
 
 comptime {
     std.debug.assert(std.math.isPowerOfTwo(ring_entries));
-    std.debug.assert(ring_entries >= 4 + 2 * config.net.connections);
+    // the accept, the wake, the tick, mDNS's receive, the watch's, and a receive or a send
+    // a connection
+    std.debug.assert(ring_entries >= std.enums.values(Tag).len + 2 * config.net.connections);
     // what `init` gives discovery is a name and a port it takes
     std.debug.assert(@import("zlktr_core").discovery.nameOk(config.net.name) and config.net.port != 0);
 }
 
-/// One client's connection: its socket, core's link over the tree, and what of the socket
-/// is in flight on the ring.
-const Connection = struct {
+/// A connection being served: its socket, core's link over the tree, and what of the
+/// socket is in flight on the ring.
+const Served = struct {
     fd: ?i32 = null,
     link: Link = undefined,
     receiving: bool = false,
@@ -102,18 +93,25 @@ const Connection = struct {
 shared: *Shared,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.net.stack_bytes }),
 host: tree.Host,
-connections: [config.net.connections]Connection = @splat(.{}),
+connections: [config.net.connections]Served = @splat(.{}),
 /// The port served, for the log and for a test's far end.
 port: u16,
 /// The deck announced, and the devices found.
 discovery: Discovery,
-/// When the multicast interface is next looked at, including a failed join's retry.
-look_ns: u64 = 0,
-discovery_status: DiscoveryStatus = .{},
+/// Which interface is the network's: the board's Ethernet, or one a test names.
+network: os.net.Which = .{ .drivers = &board.ethernet_drivers },
+/// When the interface is next looked at: at the start, at the kernel's word that the
+/// network changed, and after a look or a join that failed; null when nothing asks it.
+look_at_ns: ?u64 = 0,
+/// Where the kernel's word that the network changed is received; it is not read.
+changes_in: [512]u8 = undefined,
+/// The watch is received from: false once its receive failed other than by losing words,
+/// so a broken watch is said once and not asked again at every turn.
+watching: bool = true,
 /// The devices are to be published again though discovery heard nothing new: a key was
 /// kept for one of them.
 republish: bool = false,
-/// A failed nonblocking send retains this packet until its bounded retry or a link change.
+/// A failed send keeps its datagram until it is tried again or the membership changes.
 datagram_pending: usize = 0,
 send_after_ns: u64 = 0,
 /// A datagram received, and one to send.
@@ -152,8 +150,22 @@ fn body(self: *Net, thread: *Thread) Thread.Ended {
 fn run(self: *Net, thread: *Thread) !void {
     var io = try linux.IoUring.init(ring_entries, 0);
     defer io.deinit();
-    const listener = try listen(self.port);
+    const listener = switch (os.net.listen(self.port, config.net.backlog)) {
+        .fd => |fd| fd,
+        .failed => |f| {
+            log.err("port {d} cannot be had ({t}: {t})", .{ self.port, f.at, f.err });
+            return error.NoPort;
+        },
+    };
     defer os.sys.close(listener);
+    const changes = switch (os.net.watch()) {
+        .fd => |fd| fd,
+        .failed => |f| {
+            log.err("the network's changes cannot be watched ({t}: {t})", .{ f.at, f.err });
+            return error.NoWatch;
+        },
+    };
+    defer os.sys.close(changes);
     defer for (&self.connections) |*c| if (c.fd) |fd| os.sys.close(fd);
     var group = try multicast.Socket.open();
     defer group.close();
@@ -163,7 +175,7 @@ fn run(self: *Net, thread: *Thread) !void {
     thread.inPlace();
     log.info("serving 9P on port {d}", .{self.port});
 
-    var armed: struct { accept: bool = false, wake: bool = false, tick: bool = false, mdns: bool = false } = .{};
+    var armed: struct { accept: bool = false, wake: bool = false, tick: bool = false, mdns: bool = false, changed: bool = false } = .{};
     while (!thread.stopAsked()) {
         const now = os.sys.monotonicNs();
         self.host.pairs.settle(.from(now));
@@ -187,14 +199,21 @@ fn run(self: *Net, thread: *Thread) !void {
             armed.wake = true;
         }
         // looked at again by the soonest of: a code shown, whose minute is watched; what
-        // discovery has to send; the deck's address, looked at on a period
+        // discovery has to send or let go; the interface, after a look that failed. With
+        // none, the thread waits on its sockets alone
         if (!armed.tick) {
-            var wait = self.look_ns -| now;
-            if (self.host.pairs.showing()) wait = @min(wait, config.net.tick_ms * std.time.ns_per_ms);
-            if (self.discoveryDue()) |at| wait = @min(wait, at -| now);
-            self.wait_for = .{ .sec = @intCast(wait / std.time.ns_per_s), .nsec = @intCast(wait % std.time.ns_per_s) };
-            _ = try io.timeout(@backingInt(Tag.tick), &self.wait_for, 0, 0);
-            armed.tick = true;
+            var wait: ?u64 = if (self.look_at_ns) |at| at -| now else null;
+            if (self.host.pairs.showing()) wait = @min(wait orelse std.math.maxInt(u64), config.net.tick_ms * std.time.ns_per_ms);
+            if (self.discoveryDue()) |at| wait = @min(wait orelse std.math.maxInt(u64), at -| now);
+            if (wait) |w| {
+                self.wait_for = .{ .sec = @intCast(w / std.time.ns_per_s), .nsec = @intCast(w % std.time.ns_per_s) };
+                _ = try io.timeout(@backingInt(Tag.tick), &self.wait_for, 0, 0);
+                armed.tick = true;
+            }
+        }
+        if (!armed.changed and self.watching) {
+            _ = try io.recv(@backingInt(Tag.changed), changes, .{ .buffer = &self.changes_in }, 0);
+            armed.changed = true;
         }
         if (!armed.mdns) {
             _ = try io.recv(@backingInt(Tag.mdns), group.fd, .{ .buffer = &self.datagram_in }, 0);
@@ -235,6 +254,17 @@ fn run(self: *Net, thread: *Thread) !void {
                     armed.mdns = false;
                     if (group.joined != null and cqe.res > 0) self.discovery.heard(self.datagram_in[0..@intCast(cqe.res)], os.sys.monotonicNs());
                 },
+                // an interface, an address or a route changed, or the kernel's words were
+                // too many to keep (`NOBUFS`), which says the same: the interface is looked
+                // at now
+                .changed => {
+                    armed.changed = false;
+                    self.look_at_ns = 0;
+                    if (cqe.res < 0 and @as(linux.E, @fromBackingInt(@intCast(-cqe.res))) != .NOBUFS) {
+                        log.warn("the network's changes can no longer be heard ({t}): the interface is looked at only after a failure", .{@as(linux.E, @fromBackingInt(@intCast(-cqe.res)))});
+                        self.watching = false;
+                    }
+                },
             }
         }
     }
@@ -251,11 +281,9 @@ fn run(self: *Net, thread: *Thread) !void {
             if (err != .SUCCESS) log.warn("mDNS goodbye could not be sent ({t})", .{err});
         } else |_| {}
     }
-    _ = linux.shutdown(listener, linux.SHUT.RDWR);
-    _ = linux.shutdown(group.fd, linux.SHUT.RDWR);
-    for (&self.connections) |*c| if (c.fd) |fd| {
-        _ = linux.shutdown(fd, linux.SHUT.RDWR);
-    };
+    os.net.shutdown(listener);
+    os.net.shutdown(group.fd);
+    for (&self.connections) |*c| if (c.fd) |fd| os.net.shutdown(fd);
     const until = os.sys.monotonicNs() + config.net.stop_within_ms * std.time.ns_per_ms;
     while (armed.accept or armed.mdns or self.inFlight()) {
         if (os.sys.monotonicNs() >= until) {
@@ -279,35 +307,16 @@ fn run(self: *Net, thread: *Thread) !void {
                     if (cqe.res >= 0) os.sys.close(cqe.res);
                 },
                 .mdns => armed.mdns = false,
-                .wake, .tick => {},
+                // the watch holds no port: what it has queued goes with the ring
+                .wake, .tick, .changed => {},
             }
         }
     }
     log.info("stopped", .{});
 }
 
-/// The listening socket on `port`, on every address the deck has.
-fn listen(port: u16) !i32 {
-    const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
-    if (linux.errno(rc) != .SUCCESS) return error.NoSocket;
-    const fd: i32 = @intCast(rc);
-    errdefer os.sys.close(fd);
-    const one: c_int = 1;
-    _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, std.mem.asBytes(&one), @sizeOf(c_int));
-    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = 0 };
-    switch (linux.errno(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.in)))) {
-        .SUCCESS => {},
-        else => |e| {
-            log.err("port {d} cannot be had ({t})", .{ port, e });
-            return error.NoPort;
-        },
-    }
-    if (linux.errno(linux.listen(fd, config.net.backlog)) != .SUCCESS) return error.NoListen;
-    return fd;
-}
-
 /// The connection to take a new client, if one is free.
-fn free(self: *Net) ?*Connection {
+fn free(self: *Net) ?*Served {
     for (&self.connections) |*c| if (c.fd == null) return c;
     return null;
 }
@@ -330,15 +339,14 @@ fn accepted(self: *Net, res: i32) void {
         os.sys.close(res);
         return;
     };
-    const one: c_int = 1;
-    _ = linux.setsockopt(res, linux.IPPROTO.TCP, linux.TCP.NODELAY, std.mem.asBytes(&one), @sizeOf(c_int));
+    _ = os.net.noDelay(res);
     reset(c);
     c.fd = res;
     c.link.init();
 }
 
 /// A connection's own fields cleared, its link's buffers left where they are.
-fn reset(c: *Connection) void {
+fn reset(c: *Served) void {
     c.fd = null;
     c.receiving = false;
     c.sending = false;
@@ -348,11 +356,11 @@ fn reset(c: *Connection) void {
 
 /// Hand over what a connection waits for: the bytes its link has to send, and a receive
 /// into its link's space; or, once it is over, the shutdown that ends what it has in flight.
-fn arm(io: *linux.IoUring, c: *Connection, index: usize) !void {
+fn arm(io: *linux.IoUring, c: *Served, index: usize) !void {
     const fd = c.fd orelse return;
     if (c.closing) {
         if ((c.receiving or c.sending) and !c.shut) {
-            _ = linux.shutdown(fd, linux.SHUT.RDWR);
+            os.net.shutdown(fd);
             c.shut = true;
         }
         return;
@@ -370,7 +378,7 @@ fn arm(io: *linux.IoUring, c: *Connection, index: usize) !void {
     }
 }
 
-fn completed(self: *Net, c: *Connection, op: Op, res: i32) void {
+fn completed(self: *Net, c: *Served, op: Op, res: i32) void {
     switch (op) {
         .receive => {
             c.receiving = false;
@@ -399,7 +407,7 @@ fn completed(self: *Net, c: *Connection, op: Op, res: i32) void {
 
 /// Every whole message that has arrived is answered, each with the time and random bytes
 /// fresh for it.
-fn pump(self: *Net, c: *Connection) void {
+fn pump(self: *Net, c: *Served) void {
     while (true) {
         self.host.now_ns = os.sys.monotonicNs();
         fill(&self.host.random);
@@ -434,40 +442,45 @@ fn discoveryDue(self: *const Net) ?u64 {
     return if (self.datagram_pending != 0) self.send_after_ns else @max(next.at_ns, self.send_after_ns);
 }
 
-/// Discovery's turn: the deck's address looked at on its period, devices past their time
-/// let go, every datagram due sent, the devices published when they changed.
+/// Discovery's turn: the interface looked at when that is due, devices past their time let
+/// go, every datagram due sent, the devices published when they changed.
 pub fn discover(self: *Net, group: *multicast.Socket, now: u64) void {
-    if (now >= self.look_ns) {
-        self.look_ns = now + config.net.address_every_ms * std.time.ns_per_ms;
-        var lookup_failed = false;
-        const selected = multicast.current() catch |err| failed: {
-            log.warn("mDNS interface lookup failed ({t})", .{err});
-            self.discovery_status.state = .interface_failed;
-            lookup_failed = true;
-            break :failed null;
+    const retry = config.net.retry_ms * std.time.ns_per_ms;
+    if (self.look_at_ns) |at| if (now >= at) {
+        self.look_at_ns = null;
+        const selected: ?multicast.Interface = switch (multicast.current(self.network)) {
+            .interface => |interface| interface,
+            .none => null,
+            .failed => |e| {
+                // what is joined is kept: the interface is not known to have changed
+                log.warn("the network's interface could not be looked at ({t}): looked at again in {d} ms", .{ e, config.net.retry_ms });
+                self.look_at_ns = now + retry;
+                return self.turn(group, now);
+            },
         };
         const before = group.joined;
         group.select(selected) catch |err| {
-            log.warn("mDNS group could not be joined ({t}, {t}); retry on the next interface poll", .{ err, group.failure });
-            self.discovery_status.state = .join_failed;
-            self.discovery_status.last_error = group.failure;
-            self.discovery_status.join_failures +%= 1;
+            log.warn("the mDNS group could not be joined ({t}, {t}): tried again in {d} ms", .{ err, group.failure, config.net.retry_ms });
+            self.look_at_ns = now + retry;
         };
         if (!std.meta.eql(before, group.joined)) {
-            // Passing through no address resets candidates and timers even if only
-            // the interface index or carrier transition count changed.
+            // through no address, so the peers and the timers start again even when only
+            // the interface's index changed
             self.discovery.addressesAre(.{}, now);
             self.datagram_pending = 0;
             self.send_after_ns = 0;
             if (group.joined) |joined| {
                 self.discovery.addressesAre(.{ .v4 = joined.address }, now);
-                self.discovery_status.state = .ready;
-                self.discovery_status.last_error = .SUCCESS;
-                log.info("mDNS interface joined; browsing and announcements restarted", .{});
+                log.info("the mDNS group is joined: browsing and announcements begin again", .{});
             }
         }
-        if (selected == null and !lookup_failed) self.discovery_status.state = .no_interface;
-    }
+    };
+    self.turn(group, now);
+}
+
+/// What discovery does every turn, whatever the interface: devices past their time let go,
+/// every datagram due sent, the devices published when they changed.
+fn turn(self: *Net, group: *multicast.Socket, now: u64) void {
     self.discovery.expire(now);
     if (group.joined != null and now >= self.send_after_ns) while (true) {
         if (self.datagram_pending == 0) {
@@ -476,19 +489,13 @@ pub fn discover(self: *Net, group: *multicast.Socket, now: u64) void {
         }
         const err = group.send(self.datagram_out[0..self.datagram_pending]);
         if (err != .SUCCESS) {
-            self.discovery_status.state = .send_failed;
-            self.discovery_status.last_error = err;
-            self.discovery_status.send_failures +%= 1;
-            self.send_after_ns = now + config.net.address_every_ms * std.time.ns_per_ms;
-            log.warn("mDNS send failed ({t}); packet retained for retry", .{err});
+            self.send_after_ns = now + config.net.retry_ms * std.time.ns_per_ms;
+            log.warn("an mDNS datagram could not be sent ({t}): kept, and tried again in {d} ms", .{ err, config.net.retry_ms });
             break;
         }
         self.datagram_pending = 0;
         self.send_after_ns = 0;
-        self.discovery_status.state = .ready;
-        self.discovery_status.last_error = .SUCCESS;
     };
-    self.shared.discovery.publish(&self.discovery_status);
     const heard = self.discovery.changed();
     if (heard or self.republish) {
         self.republish = false;

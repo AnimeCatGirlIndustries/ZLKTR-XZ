@@ -3,6 +3,7 @@
 //! the controls ask"). A code is shown only when a person at the deck asks: never because of
 //! anything on the network (zlktr-core's pairing).
 const std = @import("std");
+const config = @import("config");
 const rt = @import("zlktr_core").rt;
 
 pub const Request = union(enum) {
@@ -17,7 +18,7 @@ comptime {
 }
 
 /// A choice: requests that may wait for the thread. A person asks one thing at a time.
-pub const waiting = 4;
+pub const waiting = config.net.requests_waiting;
 
 /// The ring the requests are sent on: the controls thread pushes, the network thread pops.
 pub const Ring = rt.Ring(Request, .{ .capacity = waiting, .element_bytes = @sizeOf(Request) });

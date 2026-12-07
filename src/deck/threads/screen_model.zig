@@ -20,7 +20,7 @@ const Loaded = @import("../arena/root.zig").Loaded;
 const listing = @import("../disk/browser.zig");
 const volume = @import("../disk/volume.zig");
 const info = @import("../app/info.zig");
-const Connection = @import("../net/connection.zig").Connection;
+const Outgoing = @import("../net/outgoing.zig").Outgoing;
 const jog_display = @import("../links/jog_display.zig");
 const mixer_frame = @import("../links/mixer_frame.zig");
 const scene = @import("../screen.zig").scene;
@@ -114,7 +114,7 @@ pub const Sources = struct {
     jog_display: jog_display.Mode = .simple,
     /// The mixer's settings, as the controller publishes them: MIXER's rows.
     mixer: mixer_frame.Settings = .{},
-    connection: ?*const Connection = null,
+    connection: ?*const Outgoing = null,
 };
 
 /// The most rows a tab has, and the most characters a value is: the rest of its row.
@@ -230,7 +230,7 @@ fn mixerValue(row: menus.MixerRow, m: mixer_frame.Settings) []const u8 {
 /// that could not be had.
 pub const Said = struct { text: ?[]const u8, dim: bool = false };
 
-pub fn networkValue(row: menus.NetworkRow, peer: ?*const Connection, buf: []u8) Said {
+pub fn networkValue(row: menus.NetworkRow, peer: ?*const Outgoing, buf: []u8) Said {
     const connected = if (peer) |p| p.state == .present else false;
     return switch (row) {
         .client => .{ .text = if (peer) |p| switch (p.state) {
@@ -534,7 +534,7 @@ test "INFO's PEER: the last desktop paired by its name, none, unnamed, or not se
 }
 
 test "NETWORK shows the outgoing authenticated connection, clears stale endpoint fields, and FILES is a row to touch" {
-    var connection: Connection = .{ .state = .present, .name_len = 6, .port = 564, .address = .{ 192, 0, 2, 1 } };
+    var connection: Outgoing = .{ .state = .present, .name_len = 6, .port = 564, .address = .{ 192, 0, 2, 1 } };
     // The address is synthetic, in the documentation range.
     @memcpy(connection.name[0..6], "STUDIO");
     var rows: Rows = .{};

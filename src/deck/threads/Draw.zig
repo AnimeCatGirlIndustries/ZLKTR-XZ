@@ -35,7 +35,7 @@ const screen_model = @import("screen_model.zig");
 const menus = @import("../control/menu.zig");
 const info = @import("../app/info.zig");
 const links = @import("../links/root.zig");
-const Connection = @import("../net/connection.zig").Connection;
+const Outgoing = @import("../net/outgoing.zig").Outgoing;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.draw);
@@ -57,7 +57,7 @@ pub const Disk = struct {
     overviews: *[lane_count]rt.Published(waveform.Overview),
     details: *[lane_count]rt.Published(detail.Detail),
     browser: *rt.Published(loader.browser.View),
-    peer: *rt.Published(Connection),
+    peer: *rt.Published(Outgoing),
 };
 
 /// What the thread says of itself, published as it changes.
@@ -134,7 +134,7 @@ menu: ?menus.Menu = null,
 browser: ?scene.targets.Browser = null,
 browser_page: loader.browser.View = .{},
 browser_seen: ?u32 = null,
-connection: Connection = .{},
+connection: Outgoing = .{},
 /// The jogs' display's mode, as the controls thread last published it: DECK's row.
 jog_display: links.jog_display.Mode = .simple,
 /// The mixer's settings, as the controls thread last said them: MIXER's rows.
@@ -320,7 +320,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         if (self.of_info.status.read(&read_status) != null) {
             self.status = read_status;
         } else if (self.of_info.status.generation() != 0) self.missed +%= 1;
-        var peer: Connection = undefined;
+        var peer: Outgoing = undefined;
         if (self.disk.peer.read(&peer) != null) self.connection = peer;
     }
     if (self.browser != null and self.browser_seen != self.disk.browser.generation()) {

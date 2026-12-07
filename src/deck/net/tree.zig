@@ -20,7 +20,7 @@ const Device = core.model.device.Device;
 pub const Uid = core.ids.Uid;
 
 /// The longest `device` record: its fixed fields, the name and the program.
-const device_most = 128;
+const device_most = config.net.device_bytes;
 
 pub const Host = struct {
     pub const Node = enum(u32) { root, device };

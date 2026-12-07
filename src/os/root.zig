@@ -19,7 +19,8 @@
 //!               programmed raw
 //!   signals     the handled signals as a descriptor
 //!   watchdog    the hardware watchdog: armed by its opening, kicked
-//!   net         a network interface: its hardware address, and bringing it up
+//!   net         an interface brought up and found, the sockets, the kernel's word that the
+//!               network changed
 //!   uevent      the kernel's device events
 //!   input       an input device found by its name
 //!   sched       a thread's name, core and class; memory locked in place
