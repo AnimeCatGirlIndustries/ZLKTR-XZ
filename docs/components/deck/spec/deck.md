@@ -346,4 +346,4 @@ this arena:
 
 Defects:
 
-- None known in `engine/deck.zig`, `command.zig` or `report.zig`. The platter's state machine's, the tracker's and the controls' are in [controls.md](controls.md), "Open": among them a `load` or a `tempo_reset` dropped at a full ring.
+- None known in `engine/deck.zig`, `command.zig` or `report.zig`. The platter's state machine's, the tracker's and the controls' are in [controls.md](controls.md), "Open".

@@ -186,6 +186,33 @@ const JogDisplay = struct {
     art_seen: u32 = 0,
 };
 
+/// The events a deck's ring had no room for, oldest first. Each happened once, so each is
+/// owed until its deck takes it, and goes before any event after it.
+const Owed = struct {
+    events: [config.control.owed_events]engine.Command = undefined,
+    len: u8 = 0,
+    /// That events are owed was said: said once until none are.
+    said: bool = false,
+
+    /// As many as the ring takes, oldest first; how many it took.
+    fn flush(self: *Owed, ring: *engine.command.Ring) u32 {
+        var taken: u8 = 0;
+        while (taken < self.len and ring.push(&self.events[taken])) taken += 1;
+        std.mem.copyForwards(engine.Command, self.events[0 .. self.len - taken], self.events[taken..self.len]);
+        self.len -= taken;
+        if (self.len == 0) self.said = false;
+        return taken;
+    }
+
+    /// One more kept, after the rest; false when there is no room for it.
+    fn keep(self: *Owed, command: engine.Command) bool {
+        if (self.len == self.events.len) return false;
+        self.events[self.len] = command;
+        self.len += 1;
+        return true;
+    }
+};
+
 shared: *Shared,
 decks: [board.decks]Deck,
 disk: Disk,
@@ -223,6 +250,8 @@ overview_read: waveform.Overview = .{},
 /// Where a lane's picture is read to, whole, before it is taken: 32 KiB, in the thread's
 /// value and not on its stack.
 artwork_read: loader.lane.Artwork = .{},
+/// Each deck's events its ring had no room for, sent again at each look.
+owed: [board.decks]Owed = @splat(.{}),
 sent: u32 = 0,
 dropped: u32 = 0,
 asked: u32 = 0,
@@ -499,9 +528,11 @@ fn onTick(self: *Controls) void {
     self.publish();
 }
 
-/// Each deck's lane as the disk thread last published it, and the decks as their reports
-/// say, each fed to the step; then what the machine sees, and what is owed the outputs.
+/// What each deck's ring had no room for sent again; each deck's lane as the disk thread
+/// last published it, and the decks as their reports say, each fed to the step; then what
+/// the machine sees, and what is owed the outputs.
 pub fn look(self: *Controls) void {
+    for (&self.owed, &self.decks) |*owed, d| self.sent +%= owed.flush(d.commands);
     const page = self.disk.browser;
     if (self.browser_seen != page.generation()) {
         var read_page: loader.browser.View = undefined;
@@ -721,10 +752,24 @@ fn readSelection(self: *Controls) void {
     _ = self.owner.next(.{ .selected = selected });
 }
 
-/// An event onto its deck's ring. One it has no room for is counted: an event happened
-/// once, and is not sent again.
+/// An event onto its deck's ring, after any the ring had no room for before. One it has no
+/// room for is kept and sent again at each look, in order; one past what is kept is dropped
+/// and counted.
 fn send(self: *Controls, deck: board.Deck, command: engine.Command) void {
-    if (self.decks[@backingInt(deck)].commands.push(&command)) self.sent +%= 1 else self.dropped +%= 1;
+    const ring = self.decks[@backingInt(deck)].commands;
+    const owed = &self.owed[@backingInt(deck)];
+    self.sent +%= owed.flush(ring);
+    if (owed.len == 0 and ring.push(&command)) {
+        self.sent +%= 1;
+        return;
+    }
+    if (!owed.keep(command)) {
+        self.dropped +%= 1;
+        log.warn("the {t} deck's ring is full and {d} of its events are kept: one more dropped", .{ deck, owed.len });
+        return;
+    }
+    if (!owed.said) log.warn("the {t} deck's ring is full: its events kept, sent again at each tick", .{deck});
+    owed.said = true;
 }
 
 /// A deck's levels, as the step holds them, published for its thread.

@@ -144,7 +144,6 @@ the container's code, the deck's reader) until the owner has read them.
 | The lift is settable only in steps of about 45 ms (it shares the 0 to 5 s line) | open | Prototype refactoring and architecture plan |
 | Which stop of the knob reads 0, its real lowest and highest readings | unrecorded; a logging run on the unit | Prototype refactoring and architecture plan |
 | After lost replies a caught knob's level counts as a hand's change and stops a drive's settings being applied | open (`control/settings.zig` `turned`) | Prototype refactoring and architecture plan |
-| A deck event that finds its ring full is dropped, not retried: a ready track or a TEMPO RESET can be lost | open (`threads/Controls.zig`) | Prototype refactoring and architecture plan |
 | At a stop with the power controller's node closed, the outputs stay up | open | Prototype refactoring and architecture plan |
 | Touches are sent raw; a held finger spreads over tens of pixels and rows are 40 px | open | Prototype refactoring and architecture plan |
 | BEAT and the beat fractions | drawn, no effect: no beat grid | Prototype refactoring and architecture plan |

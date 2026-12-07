@@ -331,6 +331,13 @@ pub const control = struct {
     /// thread.
     pub const tick_ms = 10;
 
+    /// A choice: the events a deck's ring had no room for that the controls thread keeps,
+    /// each deck, to send again in order. A full ring is a deck's thread that has not turned
+    /// for at least four of its turns' worth (`deck.command_ring` over
+    /// `deck.commands_a_turn`); a hand makes at most a few presses in that time. One past
+    /// these is dropped and counted.
+    pub const owed_events = 16;
+
     /// The overlay's time presets, each a brake and a start in milliseconds. Colin,
     /// 2026-11-24: "time should have some defaults like immediate, turnable, power of/slow
     /// on". Each sets both, and the values are the screen's session's proposal (its OQ6):
