@@ -350,7 +350,7 @@ The lift is `control.lift_default_ms` (100) until it is set.
 | Rule | |
 |---|---|
 | A reading as a time | `knobMs`: within `control.knob_dead_band` (8) of 0 it is 0; within it of `control.vinyl_top` (1,023), or above, it is 5,000; a line between. A value held at either end is so caught at its stop |
-| The dead band | a change within `control.knob_dead_band` of the last change's reading is nothing: no value moves and the overlay is not kept up. A level is taken whatever the band and shows nothing |
+| The dead band | a change within `control.knob_dead_band` of the last change's reading is nothing: no value moves and the overlay is not kept up. A level (a link's first reply, or the first after lost replies) within the band is nothing as well; past it, it is taken and shows nothing. The first reading of all is taken whatever it is |
 | Catch-up | the knob is absolute. It sets nothing until its reading reaches or passes the value it sets, then follows it. Never read before, it catches only on the value |
 | What uncatches it | the program's start; what it sets changing (SHIFT or JOG MODE held, or a cool-down's end); a preset; an unlock; a drive's settings. After each it is caught only if it stands on the value |
 | Not caught | the screen shows the knob's own place, blinking (`scene/overlay.zig`; `screen.blink_frames`, 15 refreshes on and 15 off) |
@@ -673,7 +673,6 @@ Never measured on the unit:
 Defects:
 
 - The lift ramp shares the knob's 0 to 5 s line and its dead band, so it moves in steps of about 45 ms.
-- After lost replies on the power controller's link a caught knob's level is taken as a hand's change (`control/settings.zig`, `turned`; `control/step.zig`, `.vinyl_speed`), which stops a drive's settings being applied.
 - `Link.Use.read` and the deck thread's own open of its jog's node (`threads/deck.zig`, `Jog.open`) are two ways to open a jog for reading; only tests use `Link.Use.read`.
 - The first reply after the link was not answering restarts the tracker's `count` from the reply's 16-bit count (`jog/tracker.zig`, `feed`). A hold that outlasts the gap (let go on a motor at rest and confirmed by that reply's touch, or by motion) and a scrub's `last` keep the earlier unwrapped count: where the count had wrapped, or the platter moved meanwhile, the track's place jumps.
 - A load that ends a touched spin judges whether the platter is still at time 0, which is the oldest kept reply's speed, not the present one (`engine/platter.zig`, `loaded`).

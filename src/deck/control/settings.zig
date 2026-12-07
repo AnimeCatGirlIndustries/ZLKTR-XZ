@@ -113,13 +113,15 @@ pub const Settings = struct {
     /// stands (a link's first reply, or the first after a gap). Returns whether a value
     /// moved: a hand's change, for the drive and for the deck.
     ///
-    /// A change within the dead band of the last is nothing. One past it shows the overlay,
-    /// locked or not (dark when locked, D63). A level is where the knob is, but not a hand
-    /// seen moving: it shows nothing, and is taken whatever the band.
+    /// A reading within the dead band of the last is nothing, a level as well: the first
+    /// reply after lost replies finds a knob nobody touched where it was, give or take its
+    /// wobble. A change past the band shows the overlay, locked or not (dark when locked,
+    /// D63). A level past it is where the knob is, moved while unheard: taken, and shows
+    /// nothing.
     pub fn turned(self: *Settings, reading: u16, level: bool, t_ns: u64) bool {
-        if (!level) if (self.reading) |last| {
+        if (self.reading) |last| {
             if (@max(last, reading) - @min(last, reading) <= config.control.knob_dead_band) return false;
-        };
+        }
         if (!level) self.overlay = self.overlay.adjust(t_ns);
         self.reading = reading;
         const was = self.knob_ms;
@@ -281,6 +283,24 @@ test "a reading within the dead band of the last change is nothing: no value mov
     try testing.expectEqual(knobMs(r + band + 1), s.brake_ms);
     // the band is around the last change, not the first: a slow turn moves on
     try testing.expect(s.turned(r + 2 * band + 2, false, 40));
+}
+
+test "the first reply after lost replies: a caught knob's level within the band is nothing; past it, taken and shown nothing" {
+    var s: Settings = .{ .brake_ms = held(1_000) };
+    _ = s.turned(readingOf(1_000), true, 1);
+    try testing.expect(s.turned(readingOf(2_000), false, 10));
+    const at = s.overlay;
+    const r = readingOf(2_000);
+    // replies lost; the knob untouched reads within its wobble: no value moves, no hand
+    for ([_]u16{ r + band, r - band, r }) |wobble| {
+        try testing.expect(!s.turned(wobble, true, 20));
+        try testing.expectEqual(held(2_000), s.brake_ms);
+        try testing.expectEqual(at, s.overlay);
+    }
+    // turned while unheard: the value follows the knob, with the overlay as it was
+    try testing.expect(s.turned(readingOf(3_000), true, 30));
+    try testing.expectEqual(held(3_000), s.brake_ms);
+    try testing.expectEqual(at, s.overlay);
 }
 
 test "what the knob sets changing under it uncatches it: brake to start, start to lift, and back" {
