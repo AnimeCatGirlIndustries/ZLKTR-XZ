@@ -1,4 +1,4 @@
-//! The decks' traces, kept by the main thread (a diagnostic, the coordinator, 2026-11-25):
+//! The decks' traces, kept by the main thread:
 //! each beat it drains every deck's trace ring (`threads/deck.zig`, `Shared.trace`) into a
 //! history of that deck's last lines, and when the file `ask_path` is there it writes each
 //! deck's history into /run as text and takes the file away. A deck's thread only pushes;
@@ -11,6 +11,7 @@
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
+const config = @import("../config.zig");
 const engine = @import("../engine/root.zig");
 const deck_thread = @import("../threads/deck.zig");
 
@@ -18,10 +19,10 @@ const linux = std.os.linux;
 const log = std.log.scoped(.trace);
 
 /// The file whose being there asks for the traces.
-pub const ask_path = "/run/deck-trace.ask";
+pub const ask_path = config.deck.trace.ask_path;
 
-/// The lines a deck's history keeps: about four seconds of a turning jog.
-const kept = 8192;
+/// The lines a deck's history keeps.
+const kept = config.deck.trace.kept;
 
 /// A deck's last lines, the oldest replaced.
 const History = struct {
@@ -55,7 +56,7 @@ pub fn dumpIfAsked() void {
     defer _ = linux.unlink(ask_path);
     for (&histories, std.enums.values(board.Deck)) |*history, which| {
         var path: [32]u8 = undefined;
-        const name = std.fmt.bufPrintSentinel(&path, "/run/{s}.trace", .{deck_thread.name(which)}, 0) catch unreachable;
+        const name = std.fmt.bufPrintSentinel(&path, config.deck.trace.path, .{deck_thread.name(which)}, 0) catch unreachable;
         const written = write(name, history) catch |e| {
             log.err("{s} could not be written: {t}", .{ name, e });
             continue;

@@ -35,9 +35,6 @@ pub const std_options: std.Options = .{ .logFn = os.log.write };
 
 const log = std.log.scoped(.measure);
 
-/// The longest the readings' thread may take to come into place.
-const place_limit_ns = 5 * std.time.ns_per_s;
-
 /// What the readings were made on, said with them, and whether every one was made.
 const Made = struct {
     memory_locked: bool,
@@ -79,7 +76,8 @@ pub fn main(init: std.process.Init.Minimal) u8 {
 /// turns.
 fn readBlocks(blocks: u32) Exit {
     var made: Made = .{ .memory_locked = true, .blocks = blocks };
-    os.sched.lockAllMemory() catch {
+    // locked as the deck program locks it: what the process has now, before any thread
+    os.sched.lockPresentMemory() catch {
         made.memory_locked = false;
     };
     if (!block.prepare()) {
@@ -96,7 +94,7 @@ fn readBlocks(blocks: u32) Exit {
         log.err("the thread could not be started: {s}", .{@errorName(e)});
         return .not_read;
     };
-    const placed = thread.awaitInPlace(place_limit_ns);
+    const placed = thread.awaitInPlace(turn.place_limit_ns);
     thread.join();
     switch (placed) {
         // the block's readings made, the decks' turns: their threads place themselves

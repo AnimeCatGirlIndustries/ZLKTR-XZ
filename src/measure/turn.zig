@@ -46,9 +46,16 @@ const Cache = arena.Arena(.{
 const page_frames = arena.read.pageFrames(Cache);
 const DeckThread = deck.threads.deck.Of(Cache);
 
-/// The tone: 1 kHz at half of full scale, both channels. Ten cycles are 441 frames.
-const tone_period = 441;
-const tone_level = 4_194_304;
+/// The tone: 1 kHz at half of full scale, both channels, made as ten whole cycles at the
+/// arena's rate and repeated.
+const tone_hz = 1000;
+const tone_cycles = 10;
+const tone_period = config.arena.rate * tone_cycles / tone_hz;
+const tone_level: f64 = 0.5 / arena.sample.scale;
+
+comptime {
+    std.debug.assert(config.arena.rate * tone_cycles % tone_hz == 0);
+}
 
 var memory: [Cache.memory_bytes]u8 align(4096) = undefined;
 var cache: Cache = undefined;
@@ -63,8 +70,9 @@ const tempos = [_]struct { ppm: i32, what: []const u8 }{
     .{ .ppm = 1_000_000, .what = "twice its speed, the tempo's limit" },
 };
 
-/// How long a deck's thread may take to come into place: its device opened and prepared.
-const place_limit_ns = 5 * std.time.ns_per_s;
+/// How long a thread of this program's may take to come into place: a deck's, its device
+/// opened and prepared; the block's readings', placed as a deck's.
+pub const place_limit_ns = 5 * std.time.ns_per_s;
 
 /// How long a reading waits for a hand to press PLAY on both decks.
 const press_limit_ns = 60 * std.time.ns_per_s;
@@ -74,7 +82,7 @@ const press_limit_ns = 60 * std.time.ns_per_s;
 fn place(blocks: u32) u32 {
     var cycle: [tone_period][2]i32 = undefined;
     for (&cycle, 0..) |*f, n| {
-        const value: i32 = @intFromFloat(@round(tone_level * @sin(2 * std.math.pi * 1000.0 * @as(f64, @floatFromInt(n)) / config.arena.rate)));
+        const value: i32 = @intFromFloat(@round(tone_level * @sin(2 * std.math.pi * tone_hz * @as(f64, @floatFromInt(n)) / config.arena.rate)));
         f.* = .{ value, value };
     }
     const walked = @as(u64, blocks) * engine.block.block_frames * 2;

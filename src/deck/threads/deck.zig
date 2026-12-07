@@ -244,11 +244,11 @@ pub fn Of(comptime A: type) type {
 
 /// The ring a deck's platter episodes go by: a few a second at most come, and the beat takes
 /// them every second.
-pub const Episodes = rt.Ring(engine.report.Episode, .{ .capacity = 16, .element_bytes = @sizeOf(engine.report.Episode) });
+pub const Episodes = rt.Ring(engine.report.Episode, .{ .capacity = config.deck.trace.episodes, .element_bytes = @sizeOf(engine.report.Episode) });
 
 /// The trace's ring: a beat of a deck's lines, a reply about a millisecond while the jog
 /// turns and a block every 2.9 ms, with room to spare.
-pub const TraceRing = rt.Ring(engine.report.Trace, .{ .capacity = 2048, .element_bytes = @sizeOf(engine.report.Trace) });
+pub const TraceRing = rt.Ring(engine.report.Trace, .{ .capacity = config.deck.trace.ring, .element_bytes = @sizeOf(engine.report.Trace) });
 
 /// A line onto the trace's ring; one that finds it full is counted.
 fn trace(shared: *Shared, counts: *engine.report.Counts, line: engine.report.Trace) void {

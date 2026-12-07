@@ -66,7 +66,7 @@ pub fn prepare() bool {
     {
         const lane: u8 = 0;
         for (0..track_pages) |page| {
-            for (&noise) |*frame| frame.* = .{ r.intRangeAtMost(i32, -2_097_152, 2_097_151), r.intRangeAtMost(i32, -2_097_152, 2_097_151) };
+            for (&noise) |*frame| frame.* = .{ r.intRangeAtMost(i32, -noise_most, noise_most - 1), r.intRangeAtMost(i32, -noise_most, noise_most - 1) };
             switch (cache.take(lane, @intCast(page), .spare)) {
                 .fresh => |ticket| {
                     arena.sample.store(cache.bytes(ticket) orelse return false, &noise);
@@ -90,14 +90,20 @@ const Case = struct {
     steady: bool = true,
 };
 
+/// The noise's bound either way: a quarter of full scale.
+const noise_most: i32 = @intFromFloat(0.25 / deck.arena.sample.scale);
+
+/// A semitone up as a step: 2^(1/12) of the track's own speed.
+const semitone: Step = @intFromFloat(@round(@as(f64, @floatFromInt(unit)) * std.math.pow(f64, 2.0, 1.0 / 12.0)));
+
 const cases = [_]Case{
     .{ .name = "a step of exactly 1 from a whole frame (the frames copied)", .from = unit, .to = unit },
     .{ .name = "a step one part in 2^32 over 1 (the kernel, unstretched)", .from = unit + 1, .to = unit + 1 },
-    .{ .name = "a step of 1.0595, a semitone up", .from = 4_550_517_350, .to = 4_550_517_350 },
+    .{ .name = "a step of 1.0595, a semitone up", .from = semitone, .to = semitone },
     .{ .name = "a step of 2", .from = 2 * unit, .to = 2 * unit },
     .{ .name = "a step of 4", .from = 4 * unit, .to = 4 * unit },
     .{ .name = "a step of 8, the greatest", .from = 8 * unit, .to = 8 * unit },
-    .{ .name = "a step of 1.0595 in reverse", .from = -4_550_517_350, .to = -4_550_517_350 },
+    .{ .name = "a step of 1.0595 in reverse", .from = -semitone, .to = -semitone },
     .{ .name = "a spin down, a step from 1 to rest in the block", .from = unit, .to = 0, .steady = false },
 };
 
@@ -228,7 +234,7 @@ fn conversion(pages: u32) void {
     const file_frames = 10_000_000;
     var prng = std.Random.DefaultPrng.init(2);
     const r = prng.random();
-    for (&file) |*frame| frame.* = .{ r.intRangeAtMost(i32, -2_097_152, 2_097_151), r.intRangeAtMost(i32, -2_097_152, 2_097_151) };
+    for (&file) |*frame| frame.* = .{ r.intRangeAtMost(i32, -noise_most, noise_most - 1), r.intRangeAtMost(i32, -noise_most, noise_most - 1) };
     var worst: u64 = 0;
     var sum: u64 = 0;
     var clipped: u64 = 0;

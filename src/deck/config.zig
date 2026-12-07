@@ -169,6 +169,25 @@ pub const deck = struct {
     /// A turn's work has a bound, and four turns empty the ring.
     pub const commands_a_turn = 16;
 
+    /// A deck's trace (src/deck/app/trace.zig): every jog reply and every block, pushed by
+    /// the deck's thread and kept by the main thread, written to /run when asked.
+    pub const trace = struct {
+        /// A choice: the lines a deck's ring holds between two beats. A reply comes about a
+        /// millisecond while the jog turns and a block every 2.9 ms: about 1,350 in a second's
+        /// beat, with room to spare. A power of two.
+        pub const ring = 2048;
+        /// A choice: the lines of a deck's history the main thread keeps, the oldest replaced:
+        /// about four seconds of a turning jog.
+        pub const kept = 8192;
+        /// The file whose being there asks for the traces, and where each deck's is written
+        /// (`{s}` its name).
+        pub const ask_path = "/run/deck-trace.ask";
+        pub const path = "/run/{s}.trace";
+        /// A choice: a deck's platter episodes waiting for the beat. A few a second come at
+        /// most, and the beat takes them every second. A power of two.
+        pub const episodes = 16;
+    };
+
     /// A choice: the greatest tempo either way, in parts a million of the track's own
     /// speed. A tempo is held to it before it is made a step, so that arithmetic has a
     /// bound whatever was sent; at it a deck is stopped, or at twice its speed. The TEMPO
