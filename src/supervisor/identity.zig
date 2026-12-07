@@ -56,7 +56,8 @@ fn value(strings: []const u8, name: []const u8) ?[]const u8 {
     return null;
 }
 
-fn parseMac(text: []const u8) ?[6]u8 {
+/// An address as the loader and sysfs write it: six hex pairs between colons.
+pub fn parseMac(text: []const u8) ?[6]u8 {
     if (text.len != 17) return null;
     var mac: [6]u8 = undefined;
     for (0..6) |i| {

@@ -88,9 +88,12 @@ by its number written to the group's `cgroup.procs`.
 
 The MTD partition named `env` is read, up to 8 sectors of 0x20000 bytes. The first sector
 that is an environment (its CRC-32 checks) with an `ethaddr` and a `serial_num` gives the
-identity: the address is given to the Ethernet interface, which is still down, and
-`/run/deck.identity` is written as a `mac` line and a `serial` line. With none the
-interface keeps the kernel's address and the record is one line, `missing <why>`, the
+identity: `/run/deck.identity` is written as a `mac` line and a `serial` line, and the
+Ethernet interface's address is checked against it, a difference said. The address is
+never set here: it is the kernel's, from the tree's `local-mac-address`, which the loader
+writes at every start through it and the controller writes into a kexec'd kernel's tree,
+so the permanent address the kernel's stable IPv6 addresses are hashed from is the unit's.
+With no identity the record is one line, `missing <why>`, the
 first sector's reason:
 
 | Why | Is |

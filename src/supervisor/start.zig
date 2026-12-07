@@ -141,19 +141,19 @@ pub fn interface(name: [:0]const u8) [:0]const u8 {
 }
 
 /// The unit's identity, before anything uses the network: read from the loader's
-/// environment, its address given to the interface, both published as the record. Without
-/// one the interface keeps the address the kernel gave it and the record says why: nothing
-/// is made up here.
+/// environment and published as the record. The interface's address is the kernel's, from
+/// the tree's `local-mac-address`, which the loader writes at every start through it and the
+/// controller writes for a kexec: one writer, so the permanent address the kernel's stable
+/// IPv6 addresses are made from is the unit's. It is checked against the environment's and a
+/// difference said; nothing is set here. Without an identity the record says why: nothing is
+/// made up here.
 pub fn applyIdentity(source: plan.Identity) identity.Result {
     const result = readIdentity(source);
     const name = interface(source.interface);
     switch (result) {
         .found => |id| {
             var record: [identity.record_max]u8 = undefined;
-            const e = os.net.setAddress(name, id.mac);
-            if (e == .SUCCESS) {
-                log.info("identity: {s} has the unit's address", .{name});
-            } else log.warn("identity: set {s} address: {t}", .{ name, e });
+            checkAddress(name, id.mac);
             _ = write(source.record, identity.record(&id, &record));
         },
         .missing => |why| {
@@ -162,6 +162,21 @@ pub fn applyIdentity(source: plan.Identity) identity.Result {
         },
     }
     return result;
+}
+
+/// Whether the interface's address is the environment's, said either way. The address
+/// itself is never logged.
+fn checkAddress(name: [:0]const u8, mac: [6]u8) void {
+    var path: [64]u8 = undefined;
+    var text: [32]u8 = undefined;
+    const file = std.fmt.bufPrintSentinel(&path, "/sys/class/net/{s}/address", .{name}, 0) catch return;
+    const got = identity.parseMac(std.mem.trimEnd(u8, readText(file, &text), "\n")) orelse {
+        log.warn("identity: {s} has no address the kernel says", .{name});
+        return;
+    };
+    if (std.mem.eql(u8, &got, &mac)) {
+        log.info("identity: {s} has the unit's address, from the kernel's tree", .{name});
+    } else log.warn("identity: {s} has not the address the loader's environment holds: the tree's local-mac-address was not the unit's", .{name});
 }
 
 /// Bring a network interface up. False, and said, when the kernel refuses: the services
