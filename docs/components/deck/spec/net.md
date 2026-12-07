@@ -308,6 +308,12 @@ the same at every start, so it is either made from the unit's identity, by a has
 from the uid's so that neither gives the other, or kept on the unit's storage; which is
 not designed (Open). Once it is written it is measured on the emulator: no Ethernet address
 in the identifier, the same address over two starts.
+the same at every start and must not be computable from what the unit sends: anything
+made from the Ethernet address by a public function can be searched back over that
+address's 24 unknown bits (the maker's three bytes are known), as core's uid can
+(zlktr-core `docs/spec/units.md`, Gaps), so a secret made from the identity hides
+nothing. It is random bytes drawn once and kept on the unit, where and in what form not
+designed (Open). The kernel's session measures it on the emulator once it is written:
 
 What the image states beside, so that a kernel's default cannot change it under the deck:
 router advertisements accepted and addresses made from them, temporary addresses off, no
