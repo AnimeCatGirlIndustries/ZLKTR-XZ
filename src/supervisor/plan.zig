@@ -685,7 +685,8 @@ test "the numbers the loop runs by are every plan's" {
 test "/run and /var/log take no device and no program with its owner's rights; the sizes are the plan's" {
     for (kinds) |kind| for (either) |emulator| {
         for (of(kind, emulator).steps) |step| switch (step) {
-            .mount => |m| {
+            // the NAND's volumes have their own flags, held by their own test
+            .mount => |m| if (!std.mem.eql(u8, m.fstype, "ubifs")) {
                 const is_run = std.mem.eql(u8, m.target, "/run");
                 const guarded = is_run or std.mem.eql(u8, m.target, "/var/log");
                 try testing.expectEqual(os.mount.Flags{ .nosuid = guarded, .nodev = guarded }, m.flags);
