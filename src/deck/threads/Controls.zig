@@ -630,7 +630,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     }
     const mode = self.state.jog_display;
     var frame: [jog_display.frame_len]u8 = undefined;
-    jog_display.frame(record, deck, mode, link.counter, &frame);
+    jog_display.frame(record, deck, mode, &frame);
     switch (link.write(&frame)) {
         .wrote => {
             jog_of.pending = null;

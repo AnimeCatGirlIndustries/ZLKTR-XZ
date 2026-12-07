@@ -140,7 +140,7 @@ test "a jog's node is read by one opener and written by another at once: a write
     try testing.expect(writes.open());
     defer writes.close();
     var frame: [board.links.of(.jog_l).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, writes.counter, &frame);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, &frame);
     // taken, or refused because a frame written before still waits: either way the node
     // took the write from an opener that is not its reader
     switch (writes.write(&frame)) {
@@ -158,7 +158,7 @@ test "a jog's node is read by one opener and written by another at once: a write
     also.close();
 }
 
-test "the mixer's first open: the state, nothing written; its frame, asked, taken; then the mixer answers it, or, with the emulator's locked model, which never asks, is not answering at its ready line's time and refuses a second frame" {
+test "the mixer's first open: the state, nothing written; its frame, asked, taken; then the mixer answers it" {
     try far.rebound(.mixer);
     var link = Link.init(.mixer, .read_write);
     try testing.expect(link.open());
@@ -168,38 +168,25 @@ test "the mixer's first open: the state, nothing written; its frame, asked, take
     try testing.expectEqual(Link.Wrote.wrote, link.writeIdle());
     try testing.expectEqual(@as(u32, 1), link.written);
     try expectAnswering(&link);
-    // The mixer as its firmware is takes its ready line low within milliseconds of its reset
-    // and answers every frame (the kernel's mixer.md): its reply comes. The emulator's locked
-    // model never raises the line: the frame waits, and the driver says it is not answering
-    // 500 ms after the frame was written
-    const waited = os.sys.monotonicNs();
+    // the mixer as its firmware is takes its ready line low within milliseconds of its reset
+    // and answers every frame (the kernel's mixer.md); the driver stamps the frame's counter
+    // and check, which the program left zero
     switch (await(&link, 800)) {
         .record => |r| switch (r) {
             .frame => |got| {
                 try testing.expectEqual(@as(usize, board.links.of(.mixer).read), got.bytes.len);
                 try testing.expectEqual(State.answering, link.reader.state.?);
             },
-            .state => |said| {
-                try testing.expectEqual(State{ .not_answering = .ready_timeout }, said.now);
-                try testing.expect(os.sys.monotonicNs() - waited > 300 * std.time.ns_per_ms);
-                // opened again: told the state as it stands, and the frame of this open is
-                // refused, the first still waiting
-                link.close();
-                try testing.expect(link.open());
-                try testing.expectEqual(Link.Wrote.busy, link.writeIdle());
-                try testing.expectEqual(@as(u32, 1), link.written);
-                try testing.expectEqual(@as(u32, 1), link.refused);
-                try testing.expectEqual(State{ .not_answering = .ready_timeout }, (await(&link, 500)).record.state.now);
-            },
+            .state => return error.TestUnexpectedResult,
         },
         .nothing, .gone => return error.TestUnexpectedResult,
     }
 }
 
-/// The right jog display's first frame with nothing loaded, carrying frame counter `counter`.
-fn displayFirst(counter: u16) [board.links.of(.jog_r).write]u8 {
+/// The right jog display's first frame with nothing loaded.
+fn displayFirst() [board.links.of(.jog_r).write]u8 {
     var frame: [board.links.of(.jog_r).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .right, .simple, counter, &frame);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .right, .simple, &frame);
     return frame;
 }
 
@@ -212,7 +199,7 @@ test "the right jog's first open, its device unbound under its reader: the link 
     // a jog is written nothing at its open: its frames are its display's, written by the
     // link's owner, here as the controls thread writes the first of them
     try testing.expectEqual(@as(u32, 0), link.written);
-    try testing.expectEqual(Link.Wrote.wrote, link.write(&displayFirst(link.counter)));
+    try testing.expectEqual(Link.Wrote.wrote, link.write(&displayFirst()));
     try testing.expectEqual(@as(u32, 1), link.written);
 
     try far.unbind(.jog_r);
@@ -233,12 +220,10 @@ test "the right jog's first open, its device unbound under its reader: the link 
         sleepMs(1);
     }
     try expectAnswering(&link);
-    // a driver newly bound has been written nothing: the frame is taken, and it carries the
-    // link's count of frames written
-    try testing.expectEqual(Link.Wrote.wrote, link.write(&displayFirst(link.counter)));
+    // a driver newly bound has been written nothing: the frame is taken
+    try testing.expectEqual(Link.Wrote.wrote, link.write(&displayFirst()));
     try testing.expectEqual(@as(u32, 2), link.written);
     try testing.expectEqual(@as(u32, 0), link.refused);
-    try testing.expectEqual(@as(u16, 2), link.counter);
 
     // and the device that was not touched is as it was
     var power = Link.init(.power, .read_write);

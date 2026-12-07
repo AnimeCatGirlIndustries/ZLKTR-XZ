@@ -9,8 +9,8 @@
 //! seen to move alone on the unit under the stock software's utility menu. What the mixer
 //! does with the start, standby and test bits has not been tried on the unit.
 //!
-//! The counter and the check are stamped here until the link driver stamps them
-//! (links.md, Open).
+//! The counter (8 and 9) and the check are the link driver's: it stamps both on every
+//! transfer, so they are left zero here (links.md, "The driver, as the program meets it").
 const std = @import("std");
 const board = @import("board");
 
@@ -90,7 +90,8 @@ pub const Frame = struct {
 
 /// copied: the frame the stock program settles on after its start, the same in two traced
 /// starts, with the unit's settings as they were. The fields above are written over it; the
-/// counter it was recorded with (8 and 9) and its check (92 and 93) are replaced. What else it
+/// counter it was recorded with (8 and 9) and its check (92 and 93) are zeroed, the driver's.
+/// What else it
 /// holds, not yet made by field:
 ///   0 bit 6     0: the mixer re-arms its link on a 0 to 1 change; the stock host never sets it
 ///   2 bits 6, 7 a key's state; 4 bits 6, 7, 5 bits 0, 1, 7 bits 2, 3: four utility settings
@@ -113,10 +114,13 @@ fn flag(on: bool, comptime n: u3) u8 {
     return @as(u8, @intFromBool(on)) << n;
 }
 
-/// The frame for `fields`, carrying counter `counter` (bytes 8 and 9, big endian), its check
-/// stamped. The mixer reads bytes 10 to 91 only from a frame whose counter has moved.
-pub fn write(fields: Frame, counter: u16, out: *[frame_len]u8) void {
+/// The frame for `fields`, its counter and check left zero for the driver, which moves the
+/// counter on every transfer while the link is open for writing: the mixer reads bytes 10 to
+/// 91 only from a frame whose counter has moved.
+pub fn write(fields: Frame, out: *[frame_len]u8) void {
     out.* = recorded;
+    @memset(out[8..10], 0);
+    @memset(out[frame_len - links.tail_len ..], 0);
     // byte 0: bit 6 and bits 0 to 3 stay 0, as the stock host sends them
     out[0] = @as(u8, @backingInt(fields.standby)) << 7 | flag(fields.startup, 5) | flag(fields.test_mode, 4);
     // byte 1: bit 5 stays as recorded
@@ -133,37 +137,36 @@ pub fn write(fields: Frame, counter: u16, out: *[frame_len]u8) void {
     // byte 7: bits 2 and 3 stay as recorded
     out[7] = (out[7] & 0x0c) | @backingInt(fields.talkover_level) | @as(u8, fields.brightness) << 4 |
         @as(u8, fields.fx_quantize) << 6;
-    std.mem.writeInt(u16, out[8..10], counter, .big);
-    links.stamp(out);
 }
 
 const testing = std.testing;
 
-test "the defaults make the recorded frame, byte for byte, at the counter it was recorded with" {
+test "the defaults make the recorded frame, byte for byte, but for its counter and check, left zero" {
     var out: [frame_len]u8 = undefined;
-    write(.{}, 0x002d, &out);
-    try testing.expectEqualSlices(u8, &recorded, &out);
-    try testing.expect(links.checked(&out));
+    write(.{}, &out);
+    var expected = recorded;
+    @memset(expected[8..10], 0);
+    @memset(expected[frame_len - links.tail_len ..], 0);
+    try testing.expectEqualSlices(u8, &expected, &out);
 }
 
 test "byte 0: bit 5 the startup flag, bit 4 the test mode, bit 7 a standby before a power-down; bit 6 never" {
     var out: [frame_len]u8 = undefined;
-    write(.{ .startup = false }, 0, &out);
+    write(.{ .startup = false }, &out);
     try testing.expectEqual(@as(u8, 0x00), out[0]);
-    write(.{ .test_mode = true }, 0, &out);
+    write(.{ .test_mode = true }, &out);
     try testing.expectEqual(@as(u8, 0x30), out[0]);
     // the stock host's standby frame: byte 0 0xa0, nothing else of it changed
-    write(.{ .standby = .before_power_down }, 0, &out);
+    write(.{ .standby = .before_power_down }, &out);
     try testing.expectEqual(@as(u8, 0xa0), out[0]);
     // with every byte 0 field set, bit 6 and bits 0 to 3 are still clear
-    write(.{ .standby = .before_power_down, .test_mode = true }, 0, &out);
+    write(.{ .standby = .before_power_down, .test_mode = true }, &out);
     try testing.expectEqual(@as(u8, 0), out[0] & 0x4f);
-    try testing.expect(links.checked(&out));
 }
 
 test "each field moves its own bits alone" {
     var base: [frame_len]u8 = undefined;
-    write(.{}, 0, &base);
+    write(.{}, &base);
     const Case = struct { fields: Frame, byte: usize, value: u8 };
     const cases = [_]Case{
         .{ .fields = .{ .test_pattern = 5 }, .byte = 1, .value = 0x05 },
@@ -186,7 +189,7 @@ test "each field moves its own bits alone" {
     };
     for (cases) |c| {
         var out: [frame_len]u8 = undefined;
-        write(c.fields, 0, &out);
+        write(c.fields, &out);
         try testing.expectEqual(c.value, out[c.byte]);
         for (0..links.of(.mixer).write - links.tail_len) |i| {
             if (i != c.byte) try testing.expectEqual(base[i], out[i]);

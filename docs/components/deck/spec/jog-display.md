@@ -13,8 +13,8 @@ thread. The jog's replies (the wheel, its touch) are read by the deck's thread a
 | `src/deck/links/jog_display.zig` | `View`, `Record`, `Body`, `frame` (the bytes), `Sender` (which record goes next), `Strip`, `Picture`, `pictureFits` |
 | `src/deck/control/jog_view.zig` | `of`: a `View` from a deck's report; `stripOf`: a `Strip` from a lane's overview |
 | `src/deck/threads/Controls.zig` | `viewJogs`, `takeArt`, `writeJog`, and the reopening in `onTick` |
-| `src/deck/links/Link.zig` | a node opened write-only, `write`, the frame counter |
-| `src/board/links.zig` | the links' table (a jog's write is 148 bytes), `stamp`, `checked` |
+| `src/deck/links/Link.zig` | a node opened write-only, `write` |
+| `src/board/links.zig` | the links' table (a jog's write is 148 bytes) |
 | `src/deck/control/step.zig` | `State.jog_display`, the mode, and the touch that steps it |
 | `src/deck/disk/preferences.zig` | the mode kept on a drive as `jog.display` |
 | `src/deck/config.zig` | `control.tick_ms`, `control.jog_frames_a_tick`, `load.artwork_most`, `arena.rate` |
@@ -30,6 +30,7 @@ it). Here, for each field: what the program sends, its name in the code, and one
 | named | sent by name, as jog.md names it, from what the deck holds |
 | as captured | sent by name, at the value the stock program sent, because the program has no source for it yet |
 | ours | a number this program counts |
+| the driver's | left zero: the link driver writes it on every transfer ([links.md](links.md), "The driver, as the program meets it") |
 
 Offsets are of the frame in the link driver's byte order.
 
@@ -49,12 +50,12 @@ Offsets are of the frame in the link driver's byte order.
 | 13 | the record's kind | `kindOf` | named |
 | 14 | the record's body, 62 bytes | | below |
 | 76 | `01 c0`: the second record there, on its second path, length 64 | `second_head` | named |
-| 78 | the link's frame counter, big endian | `Link.counter` | ours |
+| 78 | the frame counter, big endian | | the driver's |
 | 80 | the deck again | `sideOf` | named |
 | 82 | `20`: the logo on; the Slip light off | `logo_and_slip` | as captured |
 | 83, 84 | `01 01`: the Vinyl light, the JogRing light | `vinyl_and_ring` | as captured |
 | 93, 94 | `7f 7f`: no Jog light value | `no_jog_light` | named |
-| 144 | CRC-16/X-25 of bytes 0 to 143, big endian | `links.stamp` | named |
+| 144 | CRC-16/X-25 of bytes 0 to 143, big endian, then two zeros | | the driver's |
 
 Every other byte is zero. The jog draws the second record only in its PC-control view.
 
@@ -199,7 +200,7 @@ is the node's one reader. Nothing is written at the open: a jog has no idle fram
 |---|---|
 | The thread's start, and every tick (`config.control.tick_ms`, 10) | each deck's view is made again from its report, one read attempt (one that meets a write leaves the view as it was); each jog's budget is set to `config.control.jog_frames_a_tick` (4); the strip is made again if the overview's generation moved; the picture is taken again if its slot's generation moved |
 | A jog's node says it takes a frame (`POLLOUT`), with budget left | one frame is written, never waiting, and one of the budget is spent |
-| The write is taken | the link's counter moves on; the next wake sends the next record |
+| The write is taken | the next wake sends the next record |
 | The write is refused because the frame before still waits (`EAGAIN`) | the record is kept and written first at the next wake, with its number; a kept status is filled again from the view as it then stands |
 | The write fails another way | the record is kept, the budget is set to 0, and it is said in the log once until a frame is taken again; tried again at the next tick |
 | The node has gone (`ENODEV`) | `Link.write` closes it; every tick tries to open it again |
@@ -269,7 +270,6 @@ sample.
 - A picture of any other form than the one `pictureFits` takes is not shown.
 - The status fields sent as captured (tempo range, master tempo, vinyl mode, the track's
   number, the key) are the capture's values, not the deck's.
-- The frame counter and the check are stamped by the program, not by the link driver.
 - Times past a minute were in no capture.
 - What each mode draws on the jog is not stated anywhere in the code.
 - No test steps the mode by a touch (`step.zig`, the `.jog_display` case), and no machine

@@ -42,7 +42,8 @@ Every byte below has one of these.
 | published | from the vendor's published source only |
 | read | the stock host's own name and meaning for it, or the microcontroller's, read from their code; not seen moving on the unit. The kernel's mculink spec states it (xz-linux, `xz/docs/mculink/spec/`), and the reading is in `../xz-vault` |
 | copied | written as the stock program writes it; its meaning is not understood; a named constant or a recorded frame labelled so |
-| ours | a number this program counts or stamps |
+| ours | a number this program counts |
+| the driver's | a number the link driver writes over what the program sends: the frame counter and the check |
 
 Offsets are in the link driver's byte order: the stock program's buffer with each group of
 four bytes reversed. The evidence for the stock side is
@@ -61,7 +62,8 @@ The kernel's link driver is xz-linux's (`drivers/misc/mculink/`; its spec
 | Pacing | `power` is polled every 2 ms from the driver's binding. `mixer` and the jogs exchange while their microcontroller asserts its ready line, at least 1 ms apart. A write starts no exchange |
 | What is read | a reply only when it differs from the last delivered, once after every open, and once after the device answers again. A reader needs to write nothing to be answered |
 | A node that goes | its driver unbound: a read gives `ENODEV` or nothing, a write `ENODEV`, a poll `EPOLLHUP` |
-| The check | CRC-16/X-25 (reflected `0x8408`, initial and final XOR `0xffff`), big endian, over every byte but the last four of a frame or reply; the last two are zero. The driver drops a reply that fails it |
+| The check | CRC-16/X-25 (reflected `0x8408`, initial and final XOR `0xffff`), big endian, over every byte but the last four of a frame or reply; the last two are zero. The driver stamps it on every frame it sends to the mixer and the jogs, whatever the program wrote there, and drops a reply that fails it |
+| The frame counter | the mixer's bytes 8–9 and a jog's 78–79, big endian: the driver's, stamped on every transfer. 1 on the first transfer with a frame written since the driver bound, one more on each transfer while a file is open for writing on the node, standing while none is; `/sys/class/misc/mcu-<label>/counter` says the last sent. The program leaves those bytes zero |
 
 ## The links
 
@@ -189,8 +191,8 @@ were when it was recorded. The program sets no field but its defaults today.
 | 7, bits 0–1 | `talkover_level` | `minus18db` | −24, −18, −12, −6 dB | read |
 | 7, bits 4–5 | `brightness` | 2 | the buttons' brightness, as sent | read |
 | 7, bits 6–7 | `fx_quantize` | 2 | the FX quantize mode: the host's first mode is 2, its second 3 | read |
-| 8–9 | the counter | | how many frames this link has been written, big endian; the mixer reads bytes 10–91 only from a frame whose counter moved | ours |
-| 92–93 | the check | | | |
+| 8–9 | the counter | zero | the driver's; the mixer reads bytes 10–91 only from a frame whose counter moved | the driver's |
+| 92–95 | the check, two zeros | zero | | the driver's |
 | 2 bits 6–7, 4 bits 6–7, 5 bits 0–1, 7 bits 2–3 | | as recorded | a key's state and four utility settings whose meaning is not known | copied |
 | 10–91 | | as recorded | the link's and beats' flags, four players' records (play state, BPM × 100, the slider's tempo at 2^20 its own speed), four channels' beats: [The mixer's settings](#the-mixers-settings) | copied |
 
@@ -413,7 +415,7 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
 
 | Test | Shows |
 |---|---|
-| `record.zig`, `control_map.zig`, `idle_frames.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every row told alone when its bytes change, no two rows on one bit, a reply off the unit witnessing the sliders; the mixer's frame at an open, its counter and its check; no idle frame for the power controller or the jogs; the touch decoder and the line |
+| `record.zig`, `control_map.zig`, `idle_frames.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every row told alone when its bytes change, no two rows on one bit, a reply off the unit witnessing the sliders; the mixer's frame at an open, its counter and check left zero for the driver; no idle frame for the power controller or the jogs; the touch decoder and the line |
 | `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the outputs call, one reader, a write-only open beside a reader, a frame waiting on a device that never asks, a node unbound and bound again |
 | `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |
@@ -427,8 +429,6 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
   its jog's node itself, and nothing in the program asks the outputs' state.
 - `Reader.next` loops without a count on malformed records.
 - The mixer's settings are written as recorded; the program sets none of them.
-- The counter and the check of the mixer's and the jogs' frames are stamped by the program,
-  not by the link driver.
 - The rows marked candidate have had no held-out repeat; which stop of VINYL SPEED ADJUST
   reads 0 is not recorded.
 - The touch decoder's reading of a release at the greatest pressure has not been seen on the

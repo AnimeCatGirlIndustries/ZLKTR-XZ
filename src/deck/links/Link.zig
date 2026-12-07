@@ -24,9 +24,6 @@ node: ?i32 = null,
 /// go out.
 written: u32 = 0,
 refused: u32 = 0,
-/// The counter the next written frame carries, where the link's frames have one: how many
-/// frames this link has been written.
-counter: u16 = 0,
 
 /// What an opener does with a node: read it, write it, or both. Only an opener that reads
 /// takes the node's one reader; a second is refused by the driver.
@@ -78,7 +75,7 @@ pub fn open(self: *Link) bool {
 /// A refusal for another reason than the frame before still waiting is said.
 pub fn writeIdle(self: *Link) Wrote {
     var buf: [board.links.max_write]u8 = undefined;
-    const frame = idle_frames.of(self.reader.link, self.counter, &buf) orelse return .wrote;
+    const frame = idle_frames.of(self.reader.link, &buf) orelse return .wrote;
     const wrote = self.write(frame);
     switch (wrote) {
         .wrote, .busy => {},
@@ -98,8 +95,8 @@ pub const Wrote = union(enum) {
 };
 
 /// Write one frame, not waiting: taken only while no frame written before it waits to go
-/// out (the link's spec, "When a write is taken"). A frame taken moves the counter the
-/// link's next frame carries; a refusal is counted. A node that has gone (`ENODEV`) is
+/// out (the link's spec, "When a write is taken"). A frame taken is counted, and a refusal.
+/// The frame's counter and check, where it has them, are left to the driver. A node that has gone (`ENODEV`) is
 /// closed here, as `next` closes it, so a link that only writes is opened again when its
 /// device is added again. Says nothing: what to make of a refusal is the caller's.
 pub fn write(self: *Link, frame: []const u8) Wrote {
@@ -109,7 +106,6 @@ pub fn write(self: *Link, frame: []const u8) Wrote {
     switch (os.sys.write(fd, frame)) {
         .wrote => {
             self.written += 1;
-            self.counter +%= 1;
             return .wrote;
         },
         .err => |e| {

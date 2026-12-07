@@ -136,7 +136,7 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
 
     // and the idle frame written after the open is what the mixer was sent
     var buf: [links.max_write]u8 = undefined;
-    far.sent(.mixer, deck.links.idle_frames.of(.mixer, 0, &buf).?);
+    far.sent(.mixer, deck.links.idle_frames.of(.mixer, &buf).?);
 }
 
 test "the power controller: a slider moved at its far end is a change of that deck's tempo control" {
@@ -184,7 +184,7 @@ test "the left jog's first open, read as its deck reads it and written as its di
     // only with a frame that passes its check, and the driver sends zeros until the first
     // write and the frame last written from then on (xz-linux jog.md, "The transfer")
     var shown: [links.of(.jog_l).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, display.counter, &shown);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, &shown);
     try testing.expectEqual(deck.links.Link.Wrote.wrote, display.write(&shown));
     try testing.expectEqual(@as(u32, 1), display.written);
 

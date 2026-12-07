@@ -318,8 +318,8 @@ test "each jog is written its deck's display: the left, holding a track, the rec
     try running.written(.jog_l, frames);
     try running.written(.jog_r, 1);
     // what each jog's far end was sent, judged by the runner at the run's end: the records
-    // in the sender's order, each with its own number and the link's frame counter, which
-    // move together from 0 on a link this thread opened
+    // in the sender's order, each with its own number from 0 on a link this thread opened;
+    // the frame counter and the check are the driver's, which the runner does not compare
     // the mode the program starts with, which no drive's file has changed here
     const mode = (deck.control.step.State{}).jog_display;
     var shown: deck.links.jog_display.View = .{ .tempo = 250, .track = .{ .loaded = .{
@@ -334,11 +334,11 @@ test "each jog is written its deck's display: the left, holding a track, the rec
         // no overview is published: no strip
         const record = sender.next(shown, .{});
         try testing.expectEqual(@as(u16, @intCast(k)), record.number);
-        deck.links.jog_display.frame(record, .left, mode, @intCast(k), &buf);
+        deck.links.jog_display.frame(record, .left, mode, &buf);
         far.sent(.jog_l, &buf);
     }
     shown = .{};
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, 0, &buf);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, &buf);
     far.sent(.jog_r, &buf);
 }
 
@@ -375,7 +375,7 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
     while (fragments < jd.strip_fragments) : (k += 1) {
         const record = sender.next(shown, .{ .strip = &strip });
         if (record.body == .strip) fragments += 1;
-        jd.frame(record, .left, mode, k, &buf);
+        jd.frame(record, .left, mode, &buf);
         far.sent(.jog_l, &buf);
     }
     try running.written(.jog_l, k);
@@ -415,7 +415,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     var k: u16 = 0;
     while (true) : (k += 1) {
         const record = sender.next(shown, .{ .picture = picture });
-        jd.frame(record, .left, .simple, k, &buf);
+        jd.frame(record, .left, .simple, &buf);
         far.sent(.jog_l, &buf);
         if (record.body == .artwork) break;
     }
