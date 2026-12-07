@@ -157,7 +157,7 @@ test "LOAD pressed is a request on the disk thread's ring and its wake; its lane
     // the lane lets the track go: the deck is told to
     made.lanes[lane.of(.left, 0)].publish(&.empty);
     controls.look();
-    try testing.expectEqual(engine.command.Ring.capacity, made.rings[0].len());
+    try testing.expectEqual(@as(?engine.Command, .unload), made.sent(.left));
 }
 
 test "a request the disk thread's ring has no room for is counted and wakes nobody" {
@@ -200,7 +200,7 @@ test "a deck's levels are published in its surface whatever its ring holds; the 
 
     // a look with the ring still full sends nothing, and drops nothing
     controls.look();
-    try testing.expectEqual(@as(?engine.Command, .unload), made.sent(.left));
+    try testing.expectEqual(engine.command.Ring.capacity, made.rings[0].len());
     try testing.expectEqual(@as(u32, 0), controls.events_dropped);
 
     // the deck's thread takes what its ring held; at the next look the two are sent, as they
