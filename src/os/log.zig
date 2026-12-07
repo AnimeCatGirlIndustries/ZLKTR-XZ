@@ -14,15 +14,17 @@ const sys = @import("sys.zig");
 /// The longest line: the kernel takes one record of about 1 KiB from a write.
 pub const line_max = 1000;
 
-/// /dev/kmsg, once it is open.
-var kmsg = std.atomic.Value(i32).init(-1);
+/// /dev/kmsg, once it is open. Opened before the program starts a thread, so every thread
+/// started after sees it.
+var kmsg: ?i32 = null;
 
 /// The kernel's debug level, below what the console prints.
 const quiet = "<7>";
 
-/// From here every line is copied to the kernel's log.
+/// From here every line is copied to the kernel's log. Called once, before any thread is
+/// started.
 pub fn openKernelLog() void {
-    if (sys.open("/dev/kmsg", .{ .ACCMODE = .WRONLY }, 0)) |fd| kmsg.store(fd, .release);
+    kmsg = sys.open("/dev/kmsg", .{ .ACCMODE = .WRONLY }, 0);
 }
 
 /// std.log's sink: the console (standard error), and the copy to the kernel's log once it
@@ -32,9 +34,8 @@ pub fn write(comptime level: std.log.Level, comptime scope: @TypeOf(.enum_litera
     var buf: [line_max]u8 = undefined;
     const line = format(&buf, level, scope, fmt, args);
     _ = sys.write(2, line[quiet.len..]);
-    const fd = kmsg.load(.acquire);
     // one write is one record
-    if (fd >= 0) _ = sys.write(fd, line);
+    if (kmsg) |fd| _ = sys.write(fd, line);
 }
 
 /// One line, `<7>level: scope: text` and its line's end, cut at `line_max`: the copy for

@@ -1,5 +1,7 @@
-//! A file system put in its place in the tree.
+//! A file system put in its place in the tree, and taken out of it; the kernel's list of
+//! what is mounted where.
 const std = @import("std");
+const sys = @import("sys.zig");
 
 const linux = std.os.linux;
 
@@ -62,20 +64,28 @@ pub fn remountReadOnly(target: [*:0]const u8) linux.E {
     return linux.errno(linux.mount("", target, "", linux.MS.REMOUNT | linux.MS.RDONLY, 0));
 }
 
+/// The most of the kernel's list of mounts read: a machine's own and a few drives'.
+pub const list_max = 4096;
+
+/// The kernel's list of mounts, the text of /proc/mounts, read into `buf`: a line a mount,
+/// whose second field is where. Null when it cannot be read or does not fit.
+pub fn list(buf: *[list_max]u8) ?[]const u8 {
+    return switch (sys.readFile("/proc/mounts", buf)) {
+        .whole => |text| text,
+        .too_long, .err => null,
+    };
+}
+
 /// Whether a file system is mounted on exactly `target`, by the kernel's list of mounts.
 pub fn mounted(mounts: []const u8, target: []const u8) bool {
-    var lines = std.mem.splitScalar(u8, mounts, '\n');
-    while (lines.next()) |line| {
-        var words = std.mem.splitScalar(u8, line, ' ');
-        _ = words.next() orelse continue;
-        if (std.mem.eql(u8, words.next() orelse continue, target)) return true;
-    }
+    var places = under(mounts, target);
+    while (places.next()) |place| if (std.mem.eql(u8, place, target)) return true;
     return false;
 }
 
-/// The places file systems are mounted under a directory, from the kernel's list of mounts
-/// (the text of /proc/mounts, whose second field is where): `dir` ends with its `/`, so a
-/// place that only begins with the same letters is not under it.
+/// The places file systems are mounted at or under a directory, from the kernel's list of
+/// mounts: `dir` ends with its `/`, so a place that only begins with the same letters is
+/// not under it.
 pub const Under = struct {
     lines: std.mem.SplitIterator(u8, .scalar),
     dir: []const u8,
@@ -93,6 +103,29 @@ pub const Under = struct {
 
 pub fn under(mounts: []const u8, dir: []const u8) Under {
     return .{ .lines = std.mem.splitScalar(u8, mounts, '\n'), .dir = dir };
+}
+
+/// The longest place `unmountUnder` unmounts.
+const place_max = 256;
+
+/// Every file system mounted under a directory in the kernel's list of mounts, unmounted
+/// one at each `next` as `unmount` does it, in the list's order: the place, and the kernel's
+/// error for it.
+pub const Unmounting = struct {
+    places: Under,
+
+    pub const Unmounted = struct { place: []const u8, err: linux.E };
+
+    pub fn next(self: *Unmounting) ?Unmounted {
+        const place = self.places.next() orelse return null;
+        var buf: [place_max]u8 = undefined;
+        const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{place}, 0) catch return .{ .place = place, .err = .NAMETOOLONG };
+        return .{ .place = place, .err = unmount(z) };
+    }
+};
+
+pub fn unmountUnder(mounts: []const u8, dir: []const u8) Unmounting {
+    return .{ .places = under(mounts, dir) };
 }
 
 const testing = std.testing;

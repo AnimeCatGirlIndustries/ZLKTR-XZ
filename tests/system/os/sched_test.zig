@@ -44,12 +44,6 @@ test "a thread's name is what the kernel says it is" {
     try testing.expectEqualStrings("deck-test", std.mem.sliceTo(&now, 0));
 }
 
-test "a page is locked" {
-    var page: [4096]u8 align(4096) = undefined;
-    try sched.lockRange(&page);
-    _ = linux.munlock(&page, page.len);
-}
-
 test "a thread is put in the real-time class by its number, the caller's being 0" {
     const Policy = struct {
         fn of(tid: i32) u32 {

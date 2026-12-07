@@ -5,11 +5,14 @@
 //! Nothing here imports a program's numbers: a core, a priority or a ring's size is an
 //! argument.
 //!
-//!   sys         open, close, ioctl, read, write, a whole file read, what was written put on
-//!               its device, a shared mapping, the monotonic clock
+//!   sys         open, close, ioctl, read, write, a whole file read, whether a path is there,
+//!               a file removed, a wait for a descriptor, what was written put on its device,
+//!               a shared mapping, random bytes, a sleep, the monotonic clock
 //!   ioctl       request numbers in the encoding ARM uses
 //!   uring       the one wait of a thread's io_uring
-//!   mount       a file system put in its place
+//!   dir         a directory's entries, one name at a time
+//!   cmdline     the kernel's command line: a word on it, a key's value
+//!   mount       a file system put in its place and taken out; what is mounted where
 //!   process     a child started; a child that ended taken in
 //!   power       the machine turned off, restarted, restarted with a word for what starts next
 //!   mtd         a raw flash partition: its geometry, a block's bad mark, its erase, a page
@@ -18,13 +21,17 @@
 //!   watchdog    the hardware watchdog: armed by its opening, kicked
 //!   net         a network interface: its hardware address, and bringing it up
 //!   uevent      the kernel's device events
+//!   input       an input device found by its name
 //!   sched       a thread's name, core and class; memory locked in place
 //!   futex       a word one thread sleeps on until another changes it
 //!   log         std.log's sink: the console, and a copy to the kernel's log
-//!   heartbeat   the deck program's beat to the supervisor
+//!   heartbeat   the deck program's beat to the supervisor, and its age
+//!   identity    the unit's identity record: where it is, and an Ethernet address read
 pub const sys = @import("sys.zig");
 pub const ioctl = @import("ioctl.zig");
 pub const uring = @import("uring.zig");
+pub const dir = @import("dir.zig");
+pub const cmdline = @import("cmdline.zig");
 pub const mount = @import("mount.zig");
 pub const process = @import("process.zig");
 pub const power = @import("power.zig");
@@ -33,15 +40,19 @@ pub const signals = @import("signals.zig");
 pub const watchdog = @import("watchdog.zig");
 pub const net = @import("net.zig");
 pub const uevent = @import("uevent.zig");
+pub const input = @import("input.zig");
 pub const sched = @import("sched.zig");
 pub const futex = @import("futex.zig");
 pub const log = @import("log.zig");
 pub const heartbeat = @import("heartbeat.zig");
+pub const identity = @import("identity.zig");
 
 test {
     _ = sys;
     _ = ioctl;
     _ = uring;
+    _ = dir;
+    _ = cmdline;
     _ = mount;
     _ = process;
     _ = power;
@@ -50,8 +61,10 @@ test {
     _ = watchdog;
     _ = net;
     _ = uevent;
+    _ = input;
     _ = sched;
     _ = futex;
     _ = log;
     _ = heartbeat;
+    _ = identity;
 }

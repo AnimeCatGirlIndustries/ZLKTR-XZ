@@ -43,12 +43,6 @@ pub fn setDefault(tid: u32) Error!void {
     if (sys.failed(linux.sched_setscheduler(@intCast(tid), .{ .mode = .NORMAL }, &param))) return error.Scheduler;
 }
 
-/// Lock a stretch of memory: every page of it is made present and stays in RAM. The call
-/// returns when all of it is there, so its time grows with the length.
-pub fn lockRange(memory: []u8) Error!void {
-    if (sys.failed(linux.mlock(memory.ptr, memory.len))) return error.Mlock;
-}
-
 /// Lock every page the process has now: its code, its data and the stacks there are, each
 /// made present and kept in RAM. What it maps afterwards is not locked. For a program that
 /// then maps memory too large to be made present at once. Needs RLIMIT_MEMLOCK unlimited.

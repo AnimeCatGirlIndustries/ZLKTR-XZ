@@ -5,6 +5,7 @@
 //! ended by a zero byte. `parse` reads one; it is pure.
 const std = @import("std");
 const sys = @import("sys.zig");
+const Dir = @import("dir.zig");
 
 const linux = std.os.linux;
 
@@ -79,34 +80,20 @@ pub fn next(fd: i32, buf: *[max_message]u8) ?Event {
 /// there before a listener opened its socket is met the same way as what comes after. How
 /// many were told; null when the directory cannot be read.
 pub fn replay(class_dir: [*:0]const u8) ?u32 {
-    const dir = sys.open(class_dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse return null;
-    defer sys.close(dir);
+    var devices = Dir.open(class_dir) orelse return null;
+    defer devices.close();
     var told: u32 = 0;
-    // the kernel's own records of a directory's entries: an inode and an offset of eight
-    // bytes each, the record's length in two, a type in one, then the name and its zero
-    var buf: [2048]u8 align(8) = undefined;
-    while (true) {
-        const got = linux.getdents64(dir, &buf, buf.len);
-        if (sys.failed(got) or got == 0) break;
-        var at: usize = 0;
-        while (at < got) {
-            const len = std.mem.readInt(u16, buf[at + 16 ..][0..2], native_endian);
-            const name = std.mem.sliceTo(buf[at + 19 .. at + len], 0);
-            at += len;
-            if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-            var path_buf: [300]u8 = undefined;
-            const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/uevent", .{name}, 0) catch continue;
-            const rc = linux.openat(dir, path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
-            if (sys.failed(rc)) continue;
-            const fd: i32 = @intCast(rc);
-            if (sys.write(fd, "add") == .wrote) told += 1;
-            sys.close(fd);
-        }
+    while (devices.next()) |name| {
+        var path_buf: [300]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/uevent", .{name}, 0) catch continue;
+        const rc = linux.openat(devices.fd, path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+        if (sys.failed(rc)) continue;
+        const fd: i32 = @intCast(rc);
+        if (sys.write(fd, "add") == .wrote) told += 1;
+        sys.close(fd);
     }
     return told;
 }
-
-const native_endian = @import("builtin").cpu.arch.endian();
 
 const testing = std.testing;
 

@@ -2,6 +2,7 @@
 //! the address the machine's packets leave from.
 const std = @import("std");
 const sys = @import("sys.zig");
+const Dir = @import("dir.zig");
 
 const linux = std.os.linux;
 
@@ -40,29 +41,21 @@ const path_max = 192;
 /// the interfaces cannot be read. An interface that is no device's (the loopback) has no
 /// driver and is never it.
 pub fn runBy(driver: []const u8, name: *[16:0]u8) ?[:0]const u8 {
-    const dir = sys.open(interfaces_dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse return null;
-    defer sys.close(dir);
-    var entries: [2048]u8 align(@alignOf(linux.dirent64)) = undefined;
-    while (true) {
-        const got = linux.getdents64(dir, &entries, entries.len);
-        if (sys.failed(got) or got == 0) return null;
-        var at: usize = 0;
-        while (at < got) {
-            const entry: *align(1) linux.dirent64 = @ptrCast(&entries[at]);
-            at += entry.reclen;
-            const each = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0);
-            if (each.len == 0 or each[0] == '.' or each.len >= name.len) continue;
-            var path: [path_max]u8 = undefined;
-            const link = std.fmt.bufPrintSentinel(&path, interfaces_dir ++ "/{s}/device/driver", .{each}, 0) catch continue;
-            var target: [path_max]u8 = undefined;
-            const len = linux.readlinkat(linux.AT.FDCWD, link, &target, target.len);
-            if (sys.failed(len)) continue;
-            if (!std.mem.eql(u8, std.fs.path.basename(target[0..len]), driver)) continue;
-            @memcpy(name[0..each.len], each);
-            name[each.len] = 0;
-            return name[0..each.len :0];
-        }
+    var interfaces = Dir.open(interfaces_dir) orelse return null;
+    defer interfaces.close();
+    while (interfaces.next()) |each| {
+        if (each.len == 0 or each[0] == '.' or each.len >= name.len) continue;
+        var path: [path_max]u8 = undefined;
+        const link = std.fmt.bufPrintSentinel(&path, interfaces_dir ++ "/{s}/device/driver", .{each}, 0) catch continue;
+        var target: [path_max]u8 = undefined;
+        const len = linux.readlinkat(linux.AT.FDCWD, link, &target, target.len);
+        if (sys.failed(len)) continue;
+        if (!std.mem.eql(u8, std.fs.path.basename(target[0..len]), driver)) continue;
+        @memcpy(name[0..each.len], each);
+        name[each.len] = 0;
+        return name[0..each.len :0];
     }
+    return null;
 }
 
 /// Where a packet to an address would leave from.

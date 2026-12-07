@@ -1,6 +1,7 @@
-//! The system calls a device file is handled with, each once: open, close, ioctl, read,
-//! write, what was written put on its device, a shared mapping, and the monotonic clock. A
-//! result is read one way, `failed`.
+//! The system calls a file is handled with, each once: open, close, ioctl, read, write, a
+//! whole file read, whether a path is there, a file removed, a wait for a descriptor, what
+//! was written put on its device, a shared mapping, random bytes, a sleep and the monotonic
+//! clock. A result is read one way, `failed`.
 const std = @import("std");
 
 const linux = std.os.linux;
@@ -55,6 +56,11 @@ pub fn readFile(path: [*:0]const u8, buf: []u8) ReadFile {
     if (failed(opened)) return .{ .err = linux.errno(opened) };
     const fd: i32 = @intCast(opened);
     defer close(fd);
+    return readWhole(fd, buf);
+}
+
+/// Read what is left of an open file into `buf`, to its end.
+pub fn readWhole(fd: i32, buf: []u8) ReadFile {
     var got: usize = 0;
     while (true) {
         // one byte more than the buffer is asked for at its end, to tell a file that fits
@@ -72,20 +78,51 @@ pub fn readFile(path: [*:0]const u8, buf: []u8) ReadFile {
     }
 }
 
+/// Read into `buf` from `offset` of the file, its own place left where it is: the bytes
+/// read, a part of `buf`, or the kernel's error.
+pub fn readAt(fd: i32, buf: []u8, offset: u64) Read {
+    const rc = linux.pread(fd, buf.ptr, buf.len, @intCast(offset));
+    return if (failed(rc)) .{ .err = linux.errno(rc) } else .{ .bytes = buf[0..rc] };
+}
+
 pub const Write = union(enum) { wrote: usize, err: linux.E };
 
 /// Write `bytes` in one call: the count written, or the kernel's error.
-/// Whether the file would take a write now, asked without waiting (`poll` for `POLLOUT`,
-/// no time): on a link's node, that the frame written last has gone out on the wire.
-pub fn writable(fd: i32) bool {
-    var one = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.OUT, .revents = 0 }};
-    const rc = linux.poll(&one, 1, 0);
-    return !failed(rc) and rc == 1 and one[0].revents & linux.POLL.OUT != 0;
-}
-
 pub fn write(fd: i32, bytes: []const u8) Write {
     const rc = linux.write(fd, bytes.ptr, bytes.len);
     return if (failed(rc)) .{ .err = linux.errno(rc) } else .{ .wrote = rc };
+}
+
+/// Whether the file is ready for `events` (`linux.POLL.IN`, `OUT`) within `limit_ms`, 0 not
+/// waiting at all: the kernel says so of it before the limit.
+pub fn poll(fd: i32, events: i16, limit_ms: i32) bool {
+    var one = [_]linux.pollfd{.{ .fd = fd, .events = events, .revents = 0 }};
+    const rc = linux.poll(&one, 1, limit_ms);
+    return !failed(rc) and rc == 1 and one[0].revents & events != 0;
+}
+
+/// Whether the file would take a write now, asked without waiting: on a link's node, that
+/// the frame written last has gone out on the wire.
+pub fn writable(fd: i32) bool {
+    return poll(fd, linux.POLL.OUT, 0);
+}
+
+/// Whether there is anything at `path`.
+pub fn exists(path: [*:0]const u8) bool {
+    return !failed(linux.faccessat(linux.AT.FDCWD, path, linux.F_OK, 0));
+}
+
+/// Whether `path` is a regular file this process may run.
+pub fn isExecutable(path: [*:0]const u8) bool {
+    if (failed(linux.faccessat(linux.AT.FDCWD, path, linux.X_OK, 0))) return false;
+    var sx: linux.Statx = undefined;
+    if (failed(linux.statx(linux.AT.FDCWD, path, 0, .{ .TYPE = true }, &sx))) return false;
+    return sx.mode & linux.S.IFMT == linux.S.IFREG;
+}
+
+/// Remove the name `path`. The kernel's error: SUCCESS when it is gone.
+pub fn unlink(path: [*:0]const u8) linux.E {
+    return linux.errno(linux.unlink(path));
 }
 
 /// Everything written and not yet on its device is put there: it comes back when the
@@ -101,12 +138,29 @@ pub fn mapShared(fd: i32, size: usize, offset: u64) ?[]u8 {
     return if (failed(rc)) null else @as([*]u8, @ptrFromInt(rc))[0..size];
 }
 
+/// A length of time as the kernel takes one: `linux.timespec`, or `linux.kernel_timespec`
+/// where a call has its own 64-bit form.
+pub fn timespec(comptime T: type, ns: u64) T {
+    return .{ .sec = @intCast(ns / std.time.ns_per_s), .nsec = @intCast(ns % std.time.ns_per_s) };
+}
+
 /// Sleep for this long: for a thread whose work is to wait in the kernel, never one with
 /// a ring to wait in.
 pub fn sleepNs(ns: u64) void {
-    var left: linux.timespec = .{ .sec = @intCast(ns / std.time.ns_per_s), .nsec = @intCast(ns % std.time.ns_per_s) };
+    var left = timespec(linux.timespec, ns);
     // a signal breaks the sleep off with what is left of it: slept on
     while (linux.errno(linux.nanosleep(&left, &left)) == .INTR) {}
+}
+
+/// Fill `bytes` with fresh random bytes from the kernel. It waits, at the machine's start,
+/// until the kernel's generator has been seeded.
+pub fn fillRandom(bytes: []u8) void {
+    var got: usize = 0;
+    while (got < bytes.len) {
+        const rc = linux.getrandom(bytes[got..].ptr, bytes.len - got, 0);
+        if (failed(rc)) continue;
+        got += rc;
+    }
 }
 
 /// A counter one thread adds to and another's ring wakes on: readable while it is not 0,
