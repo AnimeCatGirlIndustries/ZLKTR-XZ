@@ -253,27 +253,43 @@ every 1/44,100 s. At a time t the frame leaving the device is
 at `step` a frame. The count is signed: for a t ahead of what is queued it is negative and
 the place is past `at`. Exact while the step and the transport hold.
 
-## Proposed: cues and loops
+## Cues and loops
 
-Not built. What a deck's state gains for CUE and for a loop; what is felt, the engine's half
-and who builds which part are [engine.md](engine.md#proposed-cues-and-loops), and the keys
-are [controls.md](controls.md).
+A deck's cue point and its loop, in `engine/deck.zig`; what is felt, and the parts still
+proposed, are [engine.md](engine.md#proposed-cues-and-loops).
 
 | Part | Is |
 |---|---|
-| `Playing.cue` | the cue point, a whole frame of the arena: the track's stored cue at its load, else its first frame |
-| `Playing.loop` | a union: `none`; `started` (a start set, a whole frame); `set` (a loop, `in < out <= frames`, not playing round); `looping` (the same, played round) |
-| `Playing.cue_held` | whether CUE is down and the deck is sounding from its cue point, and whether PLAY was pressed meanwhile |
+| `Playing.cue` | the cue point, a whole frame: the track's first frame at a load (stored cues are not read yet) |
+| `Playing.preview` | `none`; `held`, CUE is down and the deck sounds from its cue point; `play_on`, and PLAY was pressed meanwhile |
+| `Playing.loop` | `Loop`, a union: `none`; `started` (a start set); `set` (a loop not played round); `looping` (played round). A loop's ends are whole frames, `in < out <= frames` |
 
-| Event | Does | A cut |
-|---|---|---|
-| CUE pressed and let go | engine.md's table | `cue`, for each return to the cue point and each start from it |
-| `loop_in`, `loop_out`, `reloop`, `beat_loop` | engine.md's table; each from the frame heard at its `at_ns` | `reloop`, for a jump to the loop's start |
-| `load`, `unload` | the loop is `none`; the cue is the track's | |
+"Where the deck is" for a press is the whole frame nearest where its next block starts, held
+within the track (`here`).
 
-`render` passes `block.make` the loop while `looping`. Each block that went round the seam is
-counted. A press the deck's state refuses (OUT with no start, RELOOP with nothing set, a beat
-loop with no grid) is counted by its kind.
+| Event | The deck | Does | A cut |
+|---|---|---|---|
+| CUE pressed | playing, any platter but a scrub | back to the cue point and stopped at once: no motor, no step, nothing slides; a hold goes on anchored at the cue where the platter is (`platter.cued`); a spin ends, Free | `cue` |
+| CUE pressed | stopped on its cue point, the platter free (not coasting) or nudged | sounds from the cue point at the tempo's step at once, `preview` held | `cue` |
+| CUE pressed | stopped anywhere else, or held, or coasting | the cue point moves to where the deck is, and the deck to it | |
+| CUE pressed | a scrub, or empty | nothing | |
+| PLAY pressed | sounding from the cue, CUE held | `preview` is `play_on`: it plays on when CUE is let go | |
+| CUE let go | `preview` held | back to the cue point and stopped at once, as above | `cue` |
+| CUE let go | `preview` play_on | plays on | |
+| `loop_in` | loaded | the loop's start where the deck is (a loop played round is let go) | |
+| `loop_in`, SHIFT held | looping | back to the loop's start, looping on | `reloop` |
+| `loop_out` | a start set, the deck past it | the loop's end where the deck is, and the deck loops: it goes on from the start | |
+| `loop_out` | no start, or at or before it; empty | refused | |
+| `reloop` | looping | leaves the loop and plays on; the loop is `set` | |
+| `reloop` | a loop `set` | to its start, looping | `reloop` |
+| `reloop` | nothing set; empty | refused | |
+| `load`, `unload` | | the cue point the track's first frame, no loop, no preview | |
+
+A CUE let go is also the link not answering while CUE was down (`Tracker.lost`). A refused
+press changes nothing and is counted (`Counts.refused`); cues and reloops are counted as cuts
+(`Counts.cues`, `reloops`). `render` passes `block.make` the loop while looping.
+
+### Proposed: CUE under the platter, and ADJUST
 
 **CUE in the platter's other states**, proposed by this line: felt, so for the owner to read
 with engine.md's table. The rule is one: on a stopped deck CUE marks where the record stands;
@@ -296,10 +312,7 @@ at least one frame before the end: the engine walks a loop of any length from on
 ([engine.md](engine.md#proposed-cues-and-loops)). A longer least loop, if one is wanted by
 ear, is a number in `config.deck` beside this rate.
 
-**Who builds which**: this line builds the deck's half (`next`, `render`, `Cut`, `Counts`,
-`Report` and their cases), since `render` is also to split into the step and the making
-(below, "Open"); the engine line builds the block's (`Made.seams`, the loop's walk), and the
-disk line the stored points with a lane's `ready`.
+CUE under a hold, a coast and a spin is built as the table above says; ADJUST is not.
 
 ## How it is checked
 

@@ -56,6 +56,8 @@ pub const Edges = struct {
     play: bool = false,
     /// CUE went down.
     cue: bool = false,
+    /// CUE came up; or the link stopped answering while CUE was down.
+    cue_up: bool = false,
     /// Replies were missed before this one (a gap in their numbers): the count was taken the
     /// nearer way.
     gap: bool = false,
@@ -146,6 +148,7 @@ pub const Tracker = struct {
         }
         edges.play = reply.play and !self.play;
         edges.cue = reply.cue and !self.cue;
+        edges.cue_up = !reply.cue and self.cue;
         self.play = reply.play;
         self.cue = reply.cue;
         // what the platter's speed is at this reply: a period still there with the count
@@ -159,6 +162,8 @@ pub const Tracker = struct {
     /// next reply is as after an open. The touch's edge, when it was on.
     pub fn lost(self: *Tracker, ns: u64) Edges {
         const was_touched = self.answering and self.touch;
+        const was_cued = self.answering and self.cue;
+        self.cue = false;
         self.answering = false;
         self.speed = 0;
         self.believed = false;
@@ -166,7 +171,7 @@ pub const Tracker = struct {
         self.stopped_ns = null;
         self.len = 0;
         if (was_touched) self.touch_ns = ns;
-        return .{ .touch = if (was_touched) false else null };
+        return .{ .touch = if (was_touched) false else null, .cue_up = was_cued };
     }
 
     /// Where the platter is and how fast it turns at `ns`: between two replies, each in a

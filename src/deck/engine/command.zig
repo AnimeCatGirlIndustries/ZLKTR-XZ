@@ -54,6 +54,12 @@ pub const Command = union(enum) {
     /// The deck holds nothing from here.
     unload,
     tempo_reset: TempoReset,
+    /// IN pressed: the loop's start where the deck is (spec/deck.md, "Cues and loops").
+    loop_in,
+    /// OUT pressed: the loop's end where the deck is, and the deck loops.
+    loop_out,
+    /// RELOOP/EXIT pressed: out of the loop, or back into it at its start.
+    reloop,
 };
 
 /// The ring a deck's commands come by: pushed by the one thread that sends, popped by the

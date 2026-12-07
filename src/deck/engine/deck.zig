@@ -70,6 +70,41 @@ pub const Playing = struct {
     /// The platter's state the last block was made in: a hold begins at the platter's own
     /// speed, never a line from what was heard before it.
     made_as: platter.Tag = .free,
+    /// The cue point, a whole frame: the track's first frame at a load (stored cues are not
+    /// read yet), moved by CUE on a stopped deck.
+    cue: u32 = 0,
+    /// CUE is down and the deck sounds from its cue point: `held`; and PLAY was pressed
+    /// meanwhile, so it plays on when CUE is let go: `play_on`.
+    preview: Preview = .none,
+    loop: Loop = .none,
+};
+
+pub const Preview = enum(u8) { none, held, play_on };
+
+/// A deck's loop (spec/deck.md, "Cues and loops"): its start set; a loop set and not
+/// played round; a loop played round. Its ends are whole frames, `in < out <= frames`.
+pub const Loop = union(enum) {
+    none,
+    started: u32,
+    set: sinc.Loop,
+    looping: sinc.Loop,
+
+    /// The loop a block goes round, while the deck loops.
+    pub fn played(self: Loop) ?sinc.Loop {
+        return switch (self) {
+            .looping => |l| l,
+            .none, .started, .set => null,
+        };
+    }
+
+    /// The loop's start, when one is set or started.
+    fn start(self: Loop) ?u32 {
+        return switch (self) {
+            .none => null,
+            .started => |in| in,
+            .set, .looping => |l| l.in,
+        };
+    }
 };
 
 pub const Track = union(enum) {
@@ -137,6 +172,18 @@ pub const Cut = enum {
     replaced,
     /// A scrub jumped the playhead.
     jump,
+    /// CUE took the deck back to its cue point, or started it there.
+    cue,
+    /// RELOOP took the deck back to its loop's start.
+    reloop,
+};
+
+/// A press the deck's state refused: counted, and nothing changed.
+pub const Refused = enum {
+    /// OUT with no start set, or at or before the start.
+    loop_out,
+    /// RELOOP with no loop set.
+    reloop,
 };
 
 /// What a deck learns, one at a time.
@@ -157,6 +204,7 @@ pub const Reply = struct {
 pub const Next = struct {
     deck: Deck,
     cut: ?Cut = null,
+    refused: ?Refused = null,
     /// What the platter's state machine did that is counted.
     noted: ?platter.Noted = null,
 };
@@ -227,6 +275,25 @@ pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
                 }
                 return .{ .deck = to };
             },
+            .loop_in => {
+                switch (to.track) {
+                    .empty => {},
+                    .loaded => |*playing| switch (playing.loop) {
+                        // SHIFT and IN while looping: back to the loop's start, as the stock
+                        // software does (a cut)
+                        .looping => |l| if (deck.shift) {
+                            playing.at = .{ .frame = l.in };
+                            return .{ .deck = to, .cut = .reloop };
+                        } else {
+                            playing.loop = .{ .started = here(playing.*) };
+                        },
+                        .none, .started, .set => playing.loop = .{ .started = here(playing.*) },
+                    },
+                }
+                return .{ .deck = to };
+            },
+            .loop_out => return loopOut(to),
+            .reloop => return reloop(to),
         },
         .surface => |surface| {
             to.settings = .{ .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms };
@@ -245,6 +312,8 @@ pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
                 out.noted = moved.noted;
             }
             if (reply.edges.play) out.cut = pressPlay(&out.deck);
+            if (reply.edges.cue) out.cut = pressCue(&out.deck, jog_) orelse out.cut;
+            if (reply.edges.cue_up) out.cut = letGoCue(&out.deck, jog_) orelse out.cut;
             if (reply.edges.moved != 0) {
                 const moved = platter.turned(out.deck.platter, jog_, seenOf(out.deck, wake_ns), reply.edges.moved, reply.ns);
                 out.deck.platter = moved.state;
@@ -261,11 +330,130 @@ fn pressPlay(deck: *Deck) ?Cut {
     switch (deck.track) {
         .empty => return null,
         .loaded => |*playing| {
+            // sounding from the cue with CUE held: it plays on when CUE is let go
+            if (playing.preview == .held) {
+                playing.preview = .play_on;
+                return null;
+            }
             const sounding = playing.transport == .playing;
             playing.transport = if (sounding) .stopped else .playing;
             const time = if (sounding) deck.settings.brake_ms else deck.settings.start_ms;
             const motor_heard = deck.platter == .free or deck.platter == .nudge;
             return if (time != 0 or !motor_heard) null else if (sounding) .stop else .start;
+        },
+    }
+}
+
+/// The whole frame nearest where a deck's next block starts, within its track: where a
+/// press finds it.
+fn here(playing: Playing) u32 {
+    const at = playing.at;
+    const frame = at.frame +| @intFromBool(at.part >= 1 << 31);
+    return @min(frame, playing.frames -| 1);
+}
+
+/// The deck put at a frame and still there, at once: no motor, no step, nothing to slide
+/// from, so its next block is a cut on that frame.
+fn stopAt(playing: *Playing, frame: u32) void {
+    playing.at = .{ .frame = frame };
+    playing.transport = .stopped;
+    playing.motor = 0;
+    playing.step = 0;
+    playing.slid = false;
+    playing.preview = .none;
+}
+
+/// CUE pressed (spec/deck.md, "Proposed: cues and loops"). On a playing deck: back to the
+/// cue point and stopped, at once, whatever the platter does (a hold goes on from the cue, a
+/// spin ends). On a stopped deck standing on its cue point, with the platter free or nudged:
+/// it sounds from there at the tempo's speed, at once, while CUE is held. On any other
+/// stopped deck: the cue point moves to where it stands. A scrub takes no CUE.
+fn pressCue(deck: *Deck, jog_: *const Tracker) ?Cut {
+    const playing = switch (deck.track) {
+        .empty => return null,
+        .loaded => |*p| p,
+    };
+    if (deck.platter == .scrub) return null;
+    if (playing.transport == .playing) {
+        stopAt(playing, playing.cue);
+        deck.platter = platter.cued(deck.platter, jog_, playing.cue);
+        return .cue;
+    }
+    const on_cue = playing.at.part == 0 and playing.at.frame == playing.cue;
+    const motor_heard = switch (deck.platter) {
+        .free => |free| !free.coasting,
+        .nudge => true,
+        .held, .spin, .scrub => false,
+    };
+    if (on_cue and motor_heard) {
+        const step = stepOf(deck.tempo.ppm);
+        playing.transport = .playing;
+        playing.motor = step;
+        playing.step = step;
+        playing.slid = false;
+        playing.preview = .held;
+        return .cue;
+    }
+    const frame = here(playing.*);
+    playing.cue = frame;
+    playing.at = .{ .frame = frame };
+    return null;
+}
+
+/// CUE let go: a deck sounding from its cue point goes back to it and stops, at once; one
+/// whose PLAY was pressed meanwhile plays on.
+fn letGoCue(deck: *Deck, jog_: *const Tracker) ?Cut {
+    const playing = switch (deck.track) {
+        .empty => return null,
+        .loaded => |*p| p,
+    };
+    switch (playing.preview) {
+        .none => return null,
+        .play_on => {
+            playing.preview = .none;
+            return null;
+        },
+        .held => {
+            stopAt(playing, playing.cue);
+            deck.platter = platter.cued(deck.platter, jog_, playing.cue);
+            return .cue;
+        },
+    }
+}
+
+/// OUT pressed: with a start set and the deck past it, the loop's end where the deck is,
+/// and the deck loops at once. Refused with no start, or at or before it.
+fn loopOut(deck: Deck) Next {
+    var to = deck;
+    const playing = switch (to.track) {
+        .empty => return .{ .deck = deck, .refused = .loop_out },
+        .loaded => |*p| p,
+    };
+    const in = playing.loop.start() orelse return .{ .deck = deck, .refused = .loop_out };
+    const out = here(playing.*);
+    if (out <= in) return .{ .deck = deck, .refused = .loop_out };
+    playing.loop = .{ .looping = .{ .in = in, .out = out } };
+    return .{ .deck = to };
+}
+
+/// RELOOP/EXIT pressed: a looping deck leaves its loop and plays on, the loop kept; a deck
+/// with a loop set goes to its start and loops (a cut). Refused with no loop set.
+fn reloop(deck: Deck) Next {
+    var to = deck;
+    const playing = switch (to.track) {
+        .empty => return .{ .deck = deck, .refused = .reloop },
+        .loaded => |*p| p,
+    };
+    switch (playing.loop) {
+        .none, .started => return .{ .deck = deck, .refused = .reloop },
+        .looping => |l| {
+            playing.loop = .{ .set = l };
+            return .{ .deck = to };
+        },
+        .set => |l| {
+            playing.loop = .{ .looping = l };
+            playing.at = .{ .frame = l.in };
+            return .{ .deck = to, .cut = .reloop };
         },
     }
 }
@@ -416,7 +604,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             // a line from the spin or the motor it caught
             const grabbed = after.platter == .held and playing.made_as != .held;
             const from: Step = if (!grabbed and !at_rest and (slides or playing.slid)) playing.step else to;
-            const made = block.make(A, arena, out, playing.of, now.at, from, asked, null, playing.frames);
+            const made = block.make(A, arena, out, playing.of, now.at, from, asked, playing.loop.played(), playing.frames);
             // run back off the track's start, the deck rests on its first frame
             const off_start = std.meta.eql(made.at, Position.before_start);
             now.at = if (off_start) .{ .frame = 0 } else made.at;
@@ -503,6 +691,22 @@ fn loadedDeck(a: *Small) Deck {
 /// PLAY pressed, as an edge of the jog's reply.
 fn play(deck: Deck) Next {
     return next(deck, &idle, .{ .reply = .{ .edges = .{ .play = true }, .ns = 0 } }, 0);
+}
+
+/// CUE pressed, and CUE let go, as edges of the jog's reply.
+fn cueDown(deck: Deck) Next {
+    return next(deck, &idle, .{ .reply = .{ .edges = .{ .cue = true }, .ns = 0 } }, 0);
+}
+fn cueUp(deck: Deck) Next {
+    return next(deck, &idle, .{ .reply = .{ .edges = .{ .cue_up = true }, .ns = 0 } }, 0);
+}
+
+/// The frame a block began on, from the counting track.
+fn firstHeard(a: *Small, deck: *Deck) i32 {
+    var out: [block.block_frames][2]f32 = undefined;
+    const r = render(Small, a, &out, deck.*, &idle, 0);
+    deck.* = r.deck;
+    return frameOf(out[0]);
 }
 
 /// The controls' surface with these times and SHIFT, and the slider where it is.
@@ -1823,4 +2027,159 @@ test "a hand already on the record when the jog's link answers again holds it at
     try testing.expect(deck.platter == .held);
     try testing.expectEqual(at, deck.platter.held.anchor_frame);
     try testing.expectEqual(Transport.playing, deck.track.loaded.transport);
+}
+
+test "CUE on a playing deck goes back to the cue point and stops there at once: a cut, the next block silent on it" {
+    var a: Small = undefined;
+    a.init(&memory);
+    place(&a, &counting());
+    var deck = play(loadedDeck(&a)).deck;
+    _ = renderBlocks(&a, &deck, 4);
+    const back = cueDown(deck);
+    try testing.expectEqual(@as(?Cut, .cue), back.cut);
+    deck = back.deck;
+    try testing.expectEqual(Transport.stopped, deck.track.loaded.transport);
+    try testing.expectEqual(Position{ .frame = 0 }, deck.track.loaded.at);
+    // the block after is still on the cue point: nothing slides from the speed it had
+    var out: [block.block_frames][2]f32 = undefined;
+    const r = render(Small, &a, &out, deck, &idle, 0);
+    try testing.expectEqual(@as(Step, 0), r.step);
+    for (out) |f| try testing.expectEqual([2]f32{ 0, 0 }, f);
+    try testing.expectEqual(Position{ .frame = 0 }, r.deck.track.loaded.at);
+    // CUE let go on a deck not sounding from its cue does nothing
+    try testing.expectEqual(@as(?Cut, null), cueUp(r.deck).cut);
+}
+
+test "CUE on a stopped deck away from its cue point moves the point there; on it, the deck sounds from it while CUE is held, and goes back when it is let go" {
+    var a: Small = undefined;
+    a.init(&memory);
+    place(&a, &counting());
+    var deck = play(loadedDeck(&a)).deck;
+    _ = renderBlocks(&a, &deck, 3);
+    deck = play(deck).deck;
+    const stood = deck.track.loaded.at.frame;
+    // away from the cue point: the point moves to where the deck stands, and nothing sounds
+    const marked = cueDown(deck);
+    try testing.expectEqual(@as(?Cut, null), marked.cut);
+    try testing.expectEqual(stood, marked.deck.track.loaded.cue);
+    deck = cueUp(marked.deck).deck;
+    // on it: it sounds from the cue point at once, at the tempo's speed
+    const from = cueDown(deck);
+    try testing.expectEqual(@as(?Cut, .cue), from.cut);
+    deck = from.deck;
+    try testing.expectEqual(@as(i32, @intCast(stood)), firstHeard(&a, &deck));
+    try testing.expectEqual(@as(i32, @intCast(stood + block.block_frames)), firstHeard(&a, &deck));
+    // let go: back on the cue point and still
+    const back = cueUp(deck);
+    try testing.expectEqual(@as(?Cut, .cue), back.cut);
+    try testing.expectEqual(Transport.stopped, back.deck.track.loaded.transport);
+    try testing.expectEqual(Position{ .frame = stood }, back.deck.track.loaded.at);
+}
+
+test "PLAY pressed while the deck sounds from its cue point: it plays on when CUE is let go; an empty deck takes no CUE" {
+    var a: Small = undefined;
+    a.init(&memory);
+    place(&a, &counting());
+    var deck = cueDown(loadedDeck(&a)).deck;
+    try testing.expectEqual(Preview.held, deck.track.loaded.preview);
+    deck = play(deck).deck;
+    try testing.expectEqual(Preview.play_on, deck.track.loaded.preview);
+    _ = renderBlocks(&a, &deck, 2);
+    const on = cueUp(deck);
+    try testing.expectEqual(@as(?Cut, null), on.cut);
+    try testing.expectEqual(Transport.playing, on.deck.track.loaded.transport);
+    deck = on.deck;
+    try testing.expectEqual(@as(i32, 2 * block.block_frames), firstHeard(&a, &deck));
+    // nothing on an empty deck
+    const empty: Deck = .{};
+    try testing.expectEqual(@as(?Cut, null), cueDown(empty).cut);
+    try testing.expectEqual(@as(?Cut, null), cueUp(empty).cut);
+}
+
+test "a load sets the cue point to the track's first frame and lets go of any loop" {
+    var a: Small = undefined;
+    a.init(&memory);
+    place(&a, &counting());
+    var deck = play(loadedDeck(&a)).deck;
+    _ = renderBlocks(&a, &deck, 3);
+    deck = command_(deck, .loop_in).deck;
+    deck = play(deck).deck;
+    deck = cueDown(deck).deck;
+    deck = command_(deck, .{ .load = .{ .of = a.loaded(0), .frames = track_frames } }).deck;
+    try testing.expectEqual(@as(u32, 0), deck.track.loaded.cue);
+    try testing.expectEqual(Loop.none, deck.track.loaded.loop);
+}
+
+test "IN, then OUT past it: the deck loops at once; RELOOP leaves the loop and plays on, and again goes back to its start and loops" {
+    var a: Small = undefined;
+    a.init(&memory);
+    place(&a, &counting());
+    var deck = play(loadedDeck(&a)).deck;
+    _ = renderBlocks(&a, &deck, 2);
+    // IN at frame 256, two blocks in
+    deck = command_(deck, .loop_in).deck;
+    try testing.expectEqual(Loop{ .started = 2 * block.block_frames }, deck.track.loaded.loop);
+    _ = renderBlocks(&a, &deck, 3);
+    // OUT at frame 640: the loop is 256 up to 640, and the deck goes on from its start
+    const out = command_(deck, .loop_out);
+    try testing.expectEqual(@as(?Refused, null), out.refused);
+    deck = out.deck;
+    try testing.expectEqual(Loop{ .looping = .{ .in = 2 * block.block_frames, .out = 5 * block.block_frames } }, deck.track.loaded.loop);
+    try testing.expectEqual(@as(i32, 2 * block.block_frames), firstHeard(&a, &deck));
+    // round and round: three blocks of 128 later it is at the start again
+    _ = renderBlocks(&a, &deck, 2);
+    try testing.expectEqual(@as(i32, 2 * block.block_frames), firstHeard(&a, &deck));
+    // RELOOP/EXIT inside the loop: out of it, playing on past its end
+    _ = renderBlocks(&a, &deck, 1);
+    const exit = command_(deck, .reloop);
+    try testing.expectEqual(@as(?Cut, null), exit.cut);
+    deck = exit.deck;
+    try testing.expectEqual(Loop{ .set = .{ .in = 2 * block.block_frames, .out = 5 * block.block_frames } }, deck.track.loaded.loop);
+    try testing.expectEqual(@as(i32, 4 * block.block_frames), firstHeard(&a, &deck));
+    try testing.expectEqual(@as(i32, 5 * block.block_frames), firstHeard(&a, &deck));
+    try testing.expectEqual(@as(i32, 6 * block.block_frames), firstHeard(&a, &deck));
+    // RELOOP again: back to the start, a cut, and looping
+    const again = command_(deck, .reloop);
+    try testing.expectEqual(@as(?Cut, .reloop), again.cut);
+    deck = again.deck;
+    try testing.expectEqual(@as(i32, 2 * block.block_frames), firstHeard(&a, &deck));
+}
+
+test "OUT with no start, or at or before the start, and RELOOP with no loop set, are refused and change nothing" {
+    var a: Small = undefined;
+    a.init(&memory);
+    place(&a, &counting());
+    var deck = play(loadedDeck(&a)).deck;
+    _ = renderBlocks(&a, &deck, 2);
+    try testing.expectEqual(@as(?Refused, .loop_out), command_(deck, .loop_out).refused);
+    try testing.expectEqual(@as(?Refused, .reloop), command_(deck, .reloop).refused);
+    // IN here, then OUT at the same place: refused
+    deck = command_(deck, .loop_in).deck;
+    try testing.expectEqual(@as(?Refused, .loop_out), command_(deck, .loop_out).refused);
+    // a started loop is no loop to RELOOP into
+    try testing.expectEqual(@as(?Refused, .reloop), command_(deck, .reloop).refused);
+    // an empty deck refuses OUT and RELOOP
+    try testing.expectEqual(@as(?Refused, .loop_out), command_(.{}, .loop_out).refused);
+    try testing.expectEqual(@as(?Refused, .reloop), command_(.{}, .reloop).refused);
+}
+
+test "SHIFT and IN while looping goes back to the loop's start; IN alone sets a new start and lets the loop go" {
+    var a: Small = undefined;
+    a.init(&memory);
+    place(&a, &counting());
+    var deck = play(loadedDeck(&a)).deck;
+    _ = renderBlocks(&a, &deck, 2);
+    deck = command_(deck, .loop_in).deck;
+    _ = renderBlocks(&a, &deck, 3);
+    deck = command_(deck, .loop_out).deck;
+    _ = renderBlocks(&a, &deck, 1);
+    var shifted = surfaced(deck, .{ .shift = true, .lift_ms = deck.settings.lift_ms });
+    const back = command_(shifted, .loop_in);
+    try testing.expectEqual(@as(?Cut, .reloop), back.cut);
+    shifted = back.deck;
+    try testing.expectEqual(@as(i32, 2 * block.block_frames), firstHeard(&a, &shifted));
+    try testing.expect(shifted.track.loaded.loop == .looping);
+    // without SHIFT: a new start where the deck is, the loop let go
+    const anew = command_(deck, .loop_in).deck;
+    try testing.expectEqual(Loop{ .started = 3 * block.block_frames }, anew.track.loaded.loop);
 }

@@ -273,6 +273,7 @@ fn jogLink(which: board.Deck) board.links.Id {
 fn applied(deck: *engine.Deck, counts: *engine.report.Counts, next: engine.deck.Next) void {
     deck.* = next.deck;
     if (next.cut) |cut| counts.cut(cut);
+    if (next.refused != null) counts.refused +%= 1;
     if (next.noted) |noted| counts.noted(noted);
 }
 

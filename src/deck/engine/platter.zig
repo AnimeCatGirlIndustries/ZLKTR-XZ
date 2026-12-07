@@ -297,6 +297,25 @@ pub fn loaded(state: State, jog_: *const Tracker) State {
     };
 }
 
+/// CUE took a playing deck back to its cue point (spec/deck.md, "Proposed: cues and loops"):
+/// a hold goes on, anchored at the cue point where the platter is, so the hand moves the
+/// record from the cue; a spin ends, Free; anything else goes on.
+pub fn cued(state: State, jog_: *const Tracker, cue_frame: u32) State {
+    return switch (state) {
+        .spin => .{ .free = .{} },
+        .held => |held| blk: {
+            var moved = held;
+            const count = jog_.count * one;
+            moved.anchor_frame = @as(i64, cue_frame) << 32;
+            moved.anchor_count = count;
+            moved.follow = count;
+            moved.rest = if (held.rest != null) count else null;
+            break :blk .{ .held = moved };
+        },
+        .free, .nudge, .scrub => state,
+    };
+}
+
 /// What the clock alone moves, at the block's time `t` on the platter: a nudge or a coast
 /// ending when the platter is still; an untouched hold (let go on a motor at rest, or begun
 /// by motion) ending once the platter has been still for the release time, Free on a motor
@@ -466,4 +485,16 @@ test "a nudge bends by 250,000 parts a million for a turn a second, held to 4%" 
     const tenth = nudgePpm(@divTrunc(unit, 10));
     try testing.expect(tenth > 13_800 and tenth < 13_900);
     try testing.expectEqual(-tenth, nudgePpm(-@divTrunc(unit, 10)));
+}
+
+test "CUE on a playing deck: a spin ends, Free; a hold goes on anchored at the cue point where the platter is" {
+    const jog_: Tracker = .{ .count = 40 };
+    try testing.expectEqual(State{ .free = .{} }, cued(.{ .spin = undefined }, &jog_, 1_000));
+    const held: Held = .{ .anchor_count = 5 * one, .anchor_frame = 7 << 32, .follow = 9 * one, .rest = 9 * one, .by = .touch };
+    const moved = cued(.{ .held = held }, &jog_, 1_000).held;
+    try testing.expectEqual(@as(i64, 1_000) << 32, moved.anchor_frame);
+    try testing.expectEqual(40 * one, moved.anchor_count);
+    try testing.expectEqual(40 * one, moved.follow);
+    try testing.expectEqual(@as(?i64, 40 * one), moved.rest);
+    try testing.expectEqual(State{ .free = .{ .coasting = true } }, cued(.{ .free = .{ .coasting = true } }, &jog_, 1_000));
 }

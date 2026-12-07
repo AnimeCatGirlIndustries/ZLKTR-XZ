@@ -134,6 +134,12 @@ pub const Counts = struct {
     replaced: u32 = 0,
     /// The wheel scrubbed the position on.
     jumps: u32 = 0,
+    /// CUE took the deck back to its cue point or started it there; RELOOP took it to its
+    /// loop's start.
+    cues: u32 = 0,
+    reloops: u32 = 0,
+    /// Loop keys the deck's state refused: OUT with no start, RELOOP with no loop.
+    refused: u32 = 0,
     /// A playing deck ran off an end of its track.
     ended: u32 = 0,
     /// A block put the position on a whole frame before it began.
@@ -190,6 +196,8 @@ pub const Counts = struct {
             .stop => self.stops +%= 1,
             .replaced => self.replaced +%= 1,
             .jump => self.jumps +%= 1,
+            .cue => self.cues +%= 1,
+            .reloop => self.reloops +%= 1,
         }
     }
 
