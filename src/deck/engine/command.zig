@@ -64,7 +64,7 @@ pub const Command = union(enum) {
 
 /// The ring a deck's commands come by: pushed by the one thread that sends, popped by the
 /// deck's thread. A push it has no room for is refused, and counting it is the sender's.
-pub const Ring = rt.Ring(Command, .{ .capacity = config.deck.command_ring, .element_bytes = 12 });
+pub const Ring = rt.Ring(Command, .{ .capacity = config.deck.command_ring, .element_bytes = @sizeOf(Command) });
 
 comptime {
     std.debug.assert(@sizeOf(Command) <= 16);

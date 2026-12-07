@@ -148,7 +148,7 @@ once when the time is 0. It goes on under every platter state.
 | Spin | a block from the last block's step towards the motor's, at most `unit × 128 / (44,100 × lift)`: a speed of one in the lift ramp, so a spin at `v0` takes `abs(v0 − motor) × lift`. At once when the lift is 0. At the motor's step the platter is Free. A spin on a deck whose transport is stopped becomes a hold let go before the block is made |
 | Scrub | the motor's; and at the block's start the playhead jumps by the counts moved since the last block, at `deck.jog.scrub_turn_frames` (1,323,000: 30 s) a turn, held to the track |
 
-Any step past `sinc.greatest_step` (8) is held to it, and the block says so (`Counts.held`).
+Any step past `sinc.greatest_step` (8) is held to it, and the block says so (`Made.held`, counted in `Counts.at_greatest`).
 
 ### The platter held
 
@@ -219,8 +219,8 @@ and the deck plays on under its motor.
 | `written` | frames written to the device in this stream, the last block included |
 | `at`, `step` | where the next block starts; the signed step the last block ended at, 0 after a turn that made none |
 | `of`, `frames` | the load the playhead is of, absent when the deck is empty; the track's length |
-| `tempo`, `tempo_locked`, `slider_caught` | the deck's tempo, whether it is locked, whether the slider writes it |
-| `platter`, `touch` | the platter's state by its tag; the jog's touch as its latest reply had it |
+| `tempo` | the deck's tempo |
+| `platter`, `touch` | the platter's state by its tag; the jog's touch as its latest reply had it: read by the jog's machine tests through the far end, by nothing in the program |
 | `transport` | `stopped` or `playing` |
 | `starved` | a bit a stem that missed frames in the last block |
 | `phase` | what the thread is at with its device: `running`, `suspended`, `trying`, `fading`, `done`, `failed` |
@@ -231,7 +231,7 @@ main thread at its beat (`app/lifecycle.zig`):
 | Counts | Of |
 |---|---|
 | `starts`, `stops`, `replaced`, `jumps`, `ended` | cuts by kind, and tracks run off an end |
-| `moved`, `held`, `starved`, `missing` | blocks that put the position on a whole frame, blocks held to the greatest step, blocks and frames not resident |
+| `moved`, `at_greatest`, `starved`, `missing` | blocks that put the position on a whole frame, blocks whose step was held to the greatest, blocks and frames not resident |
 | `clipped`, `underruns`, `suspensions`, `no_room` | the device |
 | `over_budget`, `turn_us_most`, `turns`, `turn_us_total` | the turn's cost |
 | `jog_replies`, `jog_gaps`, `jog_lost`, `jog_opens`, `jog_past_newest` | the jog's link and the look-back |
@@ -335,7 +335,7 @@ Unbuilt, or a stand-in:
 - The brake's and the start's beat fractions: no deck knows its track's tempo.
 - The platter's speed is the constant `deck.jog.turn_frames` (33⅓ turns a minute), not a setting.
 - Stems: one stereo file a deck. Stems are the second alpha's (the owner, 2026-11-29); `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
-- Nothing shows the tempo's lock or whether the slider has caught the tempo: the report's `tempo_locked`, `slider_caught`, `platter` and `touch` have no reader in the program.
+- Nothing shows the tempo's lock or whether the slider has caught the tempo: the deck keeps both (`Tempo.locked`, `caught`), and the report carries neither until a reader asks.
 
 Never measured on the unit:
 

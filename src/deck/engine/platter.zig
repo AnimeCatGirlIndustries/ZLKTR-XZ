@@ -150,7 +150,7 @@ pub const Moved = struct {
 };
 
 /// The hand's speed (D119's threshold), as a step.
-const hand_speed: Step = @intCast(@divTrunc(@as(i128, unit) * jog.hand_speed_ppm, 1_000_000));
+const hand_speed: Step = tracker.partsOf(unit, jog.hand_speed_ppm);
 
 /// A hold by the switch, anchored where the deck is now: at rest from its start when the
 /// platter is still, so that a resting hand's jitter is not heard.
@@ -254,7 +254,7 @@ pub fn turned(state: State, jog_: *const Tracker, seen: Seen, moved: i32, ns: u6
             // or turned round. Only a platter that was turning faster than a hand's speed is a
             // spin to catch: the drift a lifting hand leaves is slower, and dies by itself
             if (@abs(was.speed) > hand_speed and ns -| was.ns <= jog.grab_window_ms * ns_per_ms) {
-                const kept = @divTrunc(@as(i128, @abs(was.speed)) * (1_000_000 - jog.grab_drop_ppm), 1_000_000);
+                const kept = tracker.partsOf(@intCast(@abs(was.speed)), 1_000_000 - jog.grab_drop_ppm);
                 const turned_round = (now > 0) != (was.speed > 0) and now != 0;
                 if (turned_round or @abs(now) < kept)
                     break :blk .{ .state = .{ .held = holdAt(was.count, was.frame) }, .noted = .hold_by_motion };
@@ -421,8 +421,8 @@ pub fn correction(e: i64, speed: Step) Step {
     if (speed != 0 and @abs(e) <= count_frames) return 0;
     const less = if (speed == 0) e else e - std.math.sign(e) * count_frames;
     const c = @divTrunc(less, frames);
-    const floor: i64 = @intCast(@divTrunc(@as(i128, unit) * jog.correction_floor_ppm, 1_000_000));
-    const share: i64 = @intCast(@divTrunc(@as(i128, @abs(speed)) * jog.correction_share_ppm, 1_000_000));
+    const floor = tracker.partsOf(unit, jog.correction_floor_ppm);
+    const share = tracker.partsOf(@intCast(@abs(speed)), jog.correction_share_ppm);
     const most: i64 = @max(floor, share);
     return std.math.clamp(c, -most, most);
 }

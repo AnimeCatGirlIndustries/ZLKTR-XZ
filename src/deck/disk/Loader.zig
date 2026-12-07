@@ -854,19 +854,12 @@ fn short(self: *const Loader, load: *const Load) One {
     return .end;
 }
 
-/// A decoded sample, between -1 and 1, at 24-bit scale: one beyond full scale is held to it
-/// and counted.
+/// A decoded sample, between -1 and 1, at 24-bit scale: one beyond full scale, or not a
+/// number, is held and counted.
 fn toSample(x: f32, clipped: *u32) i32 {
-    const scaled = @round(x * 8_388_608.0);
-    if (scaled > 8_388_607.0) {
-        clipped.* +|= 1;
-        return 8_388_607;
-    }
-    if (scaled < -8_388_608.0) {
-        clipped.* +|= 1;
-        return -8_388_608;
-    }
-    return @intFromFloat(scaled);
+    const w, const held = arena_module.sample.wordOf(x * arena_module.sample.full_scale);
+    clipped.* +|= @intFromBool(held);
+    return w;
 }
 
 /// Pages of the load that holds the region, in order from its next, as many as have their

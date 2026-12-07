@@ -64,12 +64,7 @@ pub const Report = struct {
     frames: u32,
     /// The deck's tempo, in parts a million, whatever the transport makes of the step.
     tempo: i32,
-    /// The tempo is locked: the slider moves nothing (D50, D51).
-    tempo_locked: bool = false,
-    /// The slider has caught the tempo since a reset or an unlock left it elsewhere (D53).
-    slider_caught: bool = true,
-    /// The jog's top touched, as its latest reply had it: the controls read it to set the
-    /// lift ramp with the knob (D117).
+    /// The jog's top touched, as its latest reply had it.
     touch: bool = false,
     /// The platter's state, by its tag (spec/controls.md, "The states").
     platter: platter.Tag = .free,
@@ -110,8 +105,6 @@ pub fn of(d: *const deck.Deck, last: Last, device: Device, touch: bool) Report {
         .of = if (loaded) |playing| playing.of else null,
         .frames = if (loaded) |playing| playing.frames else 0,
         .tempo = d.tempo.ppm,
-        .tempo_locked = d.tempo.locked,
-        .slider_caught = d.tempo.caught,
         .touch = touch,
         .platter = d.platter,
         .transport = if (loaded) |playing| playing.transport else .stopped,
@@ -144,8 +137,8 @@ pub const Counts = struct {
     ended: u32 = 0,
     /// A block put the position on a whole frame before it began.
     moved: u32 = 0,
-    /// A block's step was past the greatest and was held to it.
-    held: u32 = 0,
+    /// Blocks whose step asked was past the greatest, 8, and was made at it.
+    at_greatest: u32 = 0,
     /// Blocks that asked the arena for frames that were not resident, and those frames.
     starved: u32 = 0,
     missing: u32 = 0,
@@ -218,7 +211,7 @@ pub const Counts = struct {
         if (r.noted) |what| self.noted(what);
         self.ended +%= @intFromBool(r.ended);
         self.moved +%= @intFromBool(r.made.moved);
-        self.held +%= @intFromBool(r.made.held);
+        self.at_greatest +%= @intFromBool(r.made.held);
         self.starved +%= @intFromBool(r.made.missing != 0);
         self.missing +%= r.made.missing;
     }
@@ -399,7 +392,9 @@ test "an empty deck's report: no load, no length, stopped, its tempo and the dev
     var out: [block.block_frames][2]f32 = undefined;
     const tempo = sent(.{}, .{ .surface = .{ .slider = .{ .ppm = -40_000, .readings = 1 } } }).deck;
     const r = deck.render(Small, &a, &out, tempo, &idle, 0);
-    const report = of(&r.deck, .of(&r), said, false);
+    const report = of(&r.deck, .of(&r), said, true);
+    try testing.expect(report.touch);
+    try testing.expectEqual(@import("platter.zig").Tag.free, report.platter);
     try testing.expectEqual(@as(?Loaded, null), report.of);
     try testing.expectEqual(@as(u32, 0), report.frames);
     try testing.expectEqual(Position{ .frame = 0 }, report.at);
@@ -423,10 +418,7 @@ test "a playing deck's report: its load, its length, where its next block starts
     d = sent(d, play).deck;
     var out: [block.block_frames][2]f32 = undefined;
     const r = deck.render(Small, &a, &out, d, &idle, 0);
-    const report = of(&r.deck, .of(&r), said, true);
-    try testing.expect(report.touch);
-    try testing.expect(!report.tempo_locked and report.slider_caught);
-    try testing.expectEqual(@import("platter.zig").Tag.free, report.platter);
+    const report = of(&r.deck, .of(&r), said, false);
     try testing.expectEqual(@as(?Loaded, a.loaded(0)), report.of);
     try testing.expectEqual(@as(u32, 3000), report.frames);
     try testing.expectEqual(deck.stepOf(100_000), report.step);
@@ -469,7 +461,7 @@ test "a deck that missed frames says which stem; the counts take each cut by its
     counts.cut(paused.cut.?);
     const over = sent(sent(paused.deck, play).deck, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 9 } } });
     counts.cut(over.cut.?);
-    try testing.expectEqual(Counts{ .starts = 2, .stops = 1, .replaced = 1, .ended = 1, .moved = 0, .held = 0, .starved = 2, .missing = 200 }, counts);
+    try testing.expectEqual(Counts{ .starts = 2, .stops = 1, .replaced = 1, .ended = 1, .moved = 0, .at_greatest = 0, .starved = 2, .missing = 200 }, counts);
 }
 
 test "a watched hold, then its spin: each said when it ends, with its length, its peaks and the limits it met" {

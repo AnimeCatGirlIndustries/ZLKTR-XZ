@@ -15,8 +15,27 @@ const std = @import("std");
 pub const sample_bytes = 3;
 pub const frame_bytes = 2 * sample_bytes;
 
+/// Full scale, 2^23: a sample of 1.0 is this many, one more than the greatest stored sample.
+pub const full_scale: f32 = 8_388_608.0;
+pub const highest: i32 = 8_388_607;
+pub const lowest: i32 = -8_388_608;
+
 /// One over full scale: a stored sample times this is in [-1, 1).
-pub const scale: f32 = 1.0 / 8_388_608.0;
+pub const scale: f32 = 1.0 / full_scale;
+
+/// A value already at full scale as a 24-bit sample, and whether it had to be held to full
+/// scale: to the nearest, a half away from 0; a whole number is itself. What is not a
+/// number is silence, and said as held too: it is counted where clips are. The one place a
+/// float becomes a sample: the loader's decoded frames and the device's words.
+pub inline fn wordOf(v: f32) struct { i32, bool } {
+    // the greatest value that still rounds to the greatest sample is half a sample above it,
+    // which an `f32` holds; below the least sample no `f32` lies within half a sample of it
+    if (v >= @as(f32, @floatFromInt(lowest)) and v < @as(f32, @floatFromInt(highest)) + 0.5) {
+        return .{ @intFromFloat(if (v < 0) v - 0.5 else v + 0.5), false };
+    }
+    if (v != v) return .{ 0, true };
+    return .{ if (v < 0) lowest else highest, true };
+}
 
 /// The frames `bytes` of a page hold.
 pub fn framesIn(bytes: usize) usize {

@@ -8,6 +8,7 @@
 //! A hot path: one pass over a block, no allocation, no call.
 const std = @import("std");
 const config = @import("../config.zig");
+const sample = @import("../arena/sample.zig");
 
 /// The frames of a block.
 pub const block_frames = config.audio.block_frames;
@@ -16,23 +17,9 @@ pub const block_frames = config.audio.block_frames;
 /// carried through the top byte.
 pub const Frame = [2]i32;
 
-/// Full scale: a sample of 1.0 is this many, one more than the greatest word.
-const scale: f32 = 8_388_608.0;
-const highest: i32 = 8_388_607;
-const lowest: i32 = -8_388_608;
-
-/// One sample, already scaled, as a word; and whether it had to be held to full scale. To
-/// the nearest word; a whole number is itself. What is not a number is silence, and said
-/// as held too: it is counted where clips are.
-inline fn word(v: f32) struct { i32, bool } {
-    // the greatest value that still rounds to the greatest word is half a word above it,
-    // which an `f32` holds; below the least word no `f32` lies within half a word of it
-    if (v >= @as(f32, @floatFromInt(lowest)) and v < @as(f32, @floatFromInt(highest)) + 0.5) {
-        return .{ @intFromFloat(if (v < 0) v - 0.5 else v + 0.5), false };
-    }
-    if (v != v) return .{ 0, true };
-    return .{ if (v < 0) lowest else highest, true };
-}
+const scale = sample.full_scale;
+const highest = sample.highest;
+const lowest = sample.lowest;
 
 /// Make `out`, the device's words, of `block`, at a level that moves in a straight line
 /// from `from` at the block's first frame towards `to`, which the next block's first frame
@@ -45,7 +32,7 @@ pub fn make(out: *[block_frames]Frame, block: *const [block_frames][2]f32, from:
     for (out, block, 0..) |*o, frame, k| {
         const level = (from + by * @as(f32, @floatFromInt(k))) * scale;
         inline for (0..2) |channel| {
-            const w, const held = word(frame[channel] * level);
+            const w, const held = sample.wordOf(frame[channel] * level);
             o[channel] = w;
             clipped += @intFromBool(held);
         }
@@ -54,7 +41,6 @@ pub fn make(out: *[block_frames]Frame, block: *const [block_frames][2]f32, from:
 }
 
 const testing = std.testing;
-const arena_sample = @import("../arena/sample.zig");
 
 /// A block of one value on both channels.
 fn flat(value: f32) [block_frames][2]f32 {
@@ -70,10 +56,10 @@ test "a sample read from the arena goes to the device as the file's own 24 bits"
     for (&file) |*f| f.* = .{ r.intRangeAtMost(i32, lowest, highest), r.intRangeAtMost(i32, lowest, highest) };
     file[0] = .{ lowest, highest };
     file[1] = .{ 0, -1 };
-    var page: [block_frames * arena_sample.frame_bytes]u8 = undefined;
-    arena_sample.store(&page, &file);
+    var page: [block_frames * sample.frame_bytes]u8 = undefined;
+    sample.store(&page, &file);
     var block: [block_frames][2]f32 = undefined;
-    arena_sample.load(&block, &page, 0);
+    sample.load(&block, &page, 0);
 
     var out: [block_frames]Frame = undefined;
     try testing.expectEqual(@as(u32, 0), make(&out, &block, 1, 1));

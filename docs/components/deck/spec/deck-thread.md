@@ -82,17 +82,17 @@ has changed since the line was last said.
 |---|---|---|
 | `starts`, `stops`, `replaced`, `jumps` | a cut, by its kind: a start or a stop with no time to come or go in, a track taken from under a playing deck, a scrub's jump | said; brings the line |
 | `ended`, `moved` | a block `render` said ended the track; a block that put the position on a whole frame | said; brings the line |
-| `held` | a block whose step was held to the greatest | not said |
-| `starved`, `missing` | blocks with frames not resident; those frames | `starved` said, and brings the line; `missing` not said |
+| `at_greatest` | a block whose step was held to the greatest | said; brings the line |
+| `starved`, `missing` | blocks with frames not resident; those frames | said; brings the line |
 | `clipped` | samples held to full scale in `words.make` | said; brings the line |
 | `underruns`, `suspensions`, `no_room` | what the device said to a write | said; brings the line |
 | `over_budget`, `turn_us_most` | turns over the budget; the longest turn | said; brings the line |
 | `turns`, `turn_us_total` | every turn, and its time | said as their mean |
 | `jog_replies`, `jog_gaps`, `jog_opens` | replies read, gaps in their numbers, opens of the node | not said; the screen's INFO shows replies a second, gaps and opens |
-| `jog_lost` | a transfer of the jog's link failed, or its node went | not said |
+| `jog_lost` | a transfer of the jog's link failed, or its node went | said; brings the line |
 | `jog_past_newest` | blocks whose time on the platter fell past the newest reply while it moved | said |
 | `holds_by_motion`, `holds_unconfirmed`, `letgos_taken_back`, `given_up` | what the platter's state machine noted; frames of a held platter's place given up | said; brings the line |
-| `episodes_dropped`, `trace_dropped` | an episode, or a trace line, that found its ring full | `episodes_dropped` said, and brings the line; `trace_dropped` not said |
+| `episodes_dropped`, `trace_dropped` | an episode, or a trace line, that found its ring full | said; brings the line |
 
 | | |
 |---|---|
@@ -158,7 +158,7 @@ device, the jog's node). What of its turn's work moves to core is decided per fi
 | A log line and an `open` inside a turn | when the jog's node goes, step 3 logs a warning; while it is not open, step 3 opens it every `reopen_ms` |
 | No bound on malformed records | `links/Reader.zig`'s `next` reads on past records that are malformed or of an unknown kind, with no count of its own and none against `records_a_turn` |
 | The counts are published every turn | `turns` moves every turn, so the counts always differ from the last published |
-| Counts never said | `held`, `missing`, `jog_lost` and `trace_dropped` are in no log line; `jog_past_newest` is said but does not bring the line; `Made.still` is in no count, only an episode's `stilled` |
+| Counts said but not brought | `jog_past_newest` is said but does not bring the line; `Made.still` is in no count, only an episode's `stilled` |
 | A wake with no completion | the ring's wait can return with none (a signal after the request was taken); the thread takes it for a wake and makes its turn with the device not known ready |
 | Clips of a refused block | `clipped` is counted before the write, so a block refused and made again counts its clips twice |
 | The turn's cost | the readings above are of an earlier turn; today's, with the jog read and the trace, is not measured. Nor is a turn at the wheel's faster steps (to 8) or with stems |

@@ -157,7 +157,7 @@ comptime {
 pub fn stepOf(tempo_ppm: i32) Step {
     const limit: i64 = config.deck.tempo_limit_ppm;
     const ppm = std.math.clamp(@as(i64, tempo_ppm), -limit, limit);
-    return sinc.position.unit + @divTrunc(sinc.position.unit * ppm, 1_000_000);
+    return sinc.position.unit + tracker.partsOf(sinc.position.unit, ppm);
 }
 
 /// A cut an event made in what is heard: for the deck's thread to count (Colin, 2026-11-23,
@@ -486,7 +486,7 @@ fn approach(motor: Step, target: Step, time_ms: u16) Step {
 
 /// `motor` bent by `ppm` parts a million of itself: a still motor is not bent.
 fn bend(motor: Step, ppm: i64) Step {
-    return motor + @as(Step, @intCast(@divTrunc(@as(i128, motor) * ppm, 1_000_000)));
+    return motor + tracker.partsOf(motor, ppm);
 }
 
 /// What a block was and what it left.

@@ -31,8 +31,14 @@ pub fn speedOf(period: u32) Step {
     return @intCast(@divTrunc(@as(i128, unit) * turn_ps * jog.counts_a_period, @as(i128, jog.counts_a_turn) * jog.period_tick_ps * period));
 }
 
+/// `ppm` parts a million of `step`, toward 0: the one place a speed is taken in parts a
+/// million.
+pub fn partsOf(step: Step, ppm: i64) Step {
+    return @intCast(@divTrunc(@as(i128, step) * ppm, 1_000_000));
+}
+
 /// Under this the platter is still (stock's player).
-pub const still: Step = @intCast(@divTrunc(@as(i128, unit) * jog.still_ppm, 1_000_000));
+pub const still: Step = partsOf(unit, jog.still_ppm);
 
 /// What a reply left: its time, the count unwrapped, and the speed it gave; and what that
 /// speed falls by after it: its period, and when the next count was due.

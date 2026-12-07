@@ -233,7 +233,7 @@ and 8 BEAT, as printed on the unit).
 | The cue point at a load is the track's first frame | stored cues are not read yet: the disk line's |
 | `still_below` is a proposal | 1,024 was never settled |
 | Still is a cut, uncounted | a step under `still` is silence with no fade, and `Made.still` is in no count of `Counts` |
-| A step past the greatest | held at `zlktr_core.constants.sinc.greatest_step` (8); a held platter's place the deck could not reach is given up. `Counts.held` is counted and never said in the log |
+| A step past the greatest | held at `zlktr_core.constants.sinc.greatest_step` (8); a held platter's place the deck could not reach is given up. Counted in `Counts.at_greatest` and said in the counts line |
 | The whole-frame move is forwards only | a deck at exactly its own speed in reverse from between two frames filters every frame |
 | `ended` every block | while a hand turns a held platter forwards at the track's end, `render` says `ended` in every block, and `Counts.ended` counts each |
 | The cost on a deck's thread | the readings above are of `block.make` alone round a loop: not of a block inside a turn, not from the deck's 512 MiB arena, and not with eight stems a deck (which the block took then) sharing the audio core, where two decks at the greatest step would take 2,160 us of a 2,902 us period at worst |

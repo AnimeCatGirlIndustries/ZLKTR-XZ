@@ -186,7 +186,7 @@ fn tone(comptime n: usize, hz: f64, file_rate: u32, amplitude: f64) [n][2]i32 {
     var frames: [n][2]i32 = undefined;
     for (&frames, 0..) |*f, i| {
         const x = amplitude * @sin(2 * std.math.pi * hz * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(file_rate)));
-        const v: i32 = @intFromFloat(@round(x * 8_388_608.0));
+        const v: i32 = @intFromFloat(@round(x * sample.full_scale));
         f.* = .{ v, -v };
     }
     return frames;
