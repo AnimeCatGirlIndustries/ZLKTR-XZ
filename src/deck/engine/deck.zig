@@ -2108,25 +2108,39 @@ fn cueAt(h: *Hand, deck: *Deck, ns: u64, down: bool) ?Cut {
 
 test "CUE during a spin on a playing deck: the deck stays on its cue point while the platter coasts on" {
     var a: Small = undefined;
-    var deck: Deck = undefined;
-    var h: Hand = undefined;
-    var wake = spinning(&a, &deck, &h, 400);
-    try testing.expect(deck.platter == .spin);
+    var deck = play(surfaced(longTrack(&a), .{ .lift_ms = 400 })).deck;
+    deck.track.loaded.at = .{ .frame = 12_000 };
     const cue = deck.track.loaded.cue;
-    try testing.expectEqual(@as(?Cut, .cue), cueAt(&h, &deck, wake, true));
-    _ = cueAt(&h, &deck, wake, false);
-    // the platter turning on from the spin, a reply a millisecond, then slowing to rest
+    var h = handAt(&deck, 0);
+    var wake: u64 = 3 * ms;
+    _ = h.block_(&a, &deck, wake);
+    wake += block_ns;
+    h.press(&deck, wake, true);
+    // the hand spins the record backwards at 3 and lets go: the platter turns on, a reply a
+    // millisecond, past the release time
     var t = wake;
-    for (0..30) |n| {
+    for (0..60) |n| {
         t += 1 * ms;
         while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
-        h.reply(&deck, t, if (n < 20) -8 else -2, 130);
+        // the touch comes off on a reply that still moves, as on the unit
+        if (n == 20) h.touch = false;
+        h.reply(&deck, t, -11, 96);
     }
-    for (0..4) |_| {
+    try testing.expectEqual(std.meta.Tag(platter.State).spin, std.meta.activeTag(deck.platter));
+    try testing.expectEqual(@as(?Cut, .cue), cueAt(&h, &deck, t, true));
+    _ = cueAt(&h, &deck, t, false);
+    // the platter turning on from the spin, then slowing, then at rest
+    for (0..40) |n| {
+        t += 1 * ms;
+        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
+        h.reply(&deck, t, if (n < 20) -11 else -3, if (n < 20) 96 else 350);
+        try testing.expectEqual(Position{ .frame = cue }, deck.track.loaded.at);
+    }
+    for (0..40) |_| {
         _ = h.block_(&a, &deck, wake);
         wake += block_ns;
     }
-    try testing.expect(deck.platter == .free);
+    try testing.expectEqual(platter.State{ .free = .{} }, deck.platter);
     try testing.expectEqual(Transport.stopped, deck.track.loaded.transport);
     try testing.expectEqual(Position{ .frame = cue }, deck.track.loaded.at);
 }
