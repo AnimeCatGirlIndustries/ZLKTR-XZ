@@ -256,6 +256,7 @@ Each is deleted with the tests that exist only for it, or given its caller.
 
 | Code | Who |
 |---|---|
+| `Report.platter` and `Report.touch` (`engine/report.zig`): read only by `tests/machine/far/jog_test.zig`; the program's record of both is the trace, so the far-jog cases wait on the deck's trace and the two fields go (after `audit-engine` lands) | Deck thread architecture and performance |
 | The sinc engine's held loop (`engine/block.zig`'s `loop`, core's walk round a seam) | the held loop gets its caller with the loop keys; mutes, stem levels and more than one stem are gone (stems are the second alpha's, the owner, 2026-11-29), and `measure/block.zig` times the program's path | Sinc engine build and design |
 | The arena's spare class and eviction: `giveUp`, `demote`, `classOf`, `freePages`, `residentFrom`, `setPlayhead`'s effect (`arena/arena.zig`) | — |
 | The jog display's cue, loop and BPM path (`links/jog_display.zig`) | — |
