@@ -79,8 +79,7 @@ pub fn build(list: *List, shown: Shown) void {
         list.fill(r, palette.cell, whole);
         cell.centred(list, r, button_words.get(part), if (enabled(part, shown)) palette.label else palette.dim);
     }
-    var path: [where_chars]u8 = undefined;
-    const where = if (page.place == null) "SOURCES" else face.fold(page.path.slice(), &path);
+    const where = if (page.place == null) "SOURCES" else page.path.slice();
     list.text(&face.face, targets.menu.x + screen.menu_pad, targets.browser_rows_top - screen.menu_row, where, where_w, palette.dim, whole);
     const message: ?[]const u8 = if (shown.selection.pending) messages[0] else switch (page.state) {
         .reading => messages[0],
@@ -103,9 +102,8 @@ pub fn build(list: *List, shown: Shown) void {
         list.fill(r, palette.cell, whole);
         const chosen = current and index == shown.selection.selected;
         if (chosen) cell.mark(list, r);
-        var name: [name_chars]u8 = undefined;
         const y = r.y + @as(i16, @intCast((r.h - face.line) / 2));
-        list.text(&face.face, r.x + face.advance, y, face.fold(row.name.slice(), &name), name_w, if (chosen) palette.chosen else palette.label, whole);
+        list.text(&face.face, r.x + face.advance, y, row.name.slice(), name_w, if (chosen) palette.chosen else palette.label, whole);
         // a present stick's EJECT is a target: in a cell of its own, in the label's ink
         const what = kind(page, index);
         const end = cell.rect(targets.browserRowEnd(@intCast(n)));

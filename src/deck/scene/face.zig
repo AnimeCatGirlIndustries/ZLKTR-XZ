@@ -1,93 +1,140 @@
-//! The face the screen's text is set in until fonts are baked: a stand-in, as a
-//! `draw.Face`. It has a space, the digits, the capitals and the marks numbers are written
-//! with (. + - % /): five by seven drawings, each drawn twice its size in a cell 12 wide and 16
-//! tall with a pixel's margin. A small letter is its capital. What it lacks is the box.
+//! The face the screen's text is set in, as a `draw.Face`: Spleen 8x16 (vendor/spleen/), a
+//! monospaced bitmap face of the printable characters of U+0020 to U+00FF (the ASCII
+//! characters and Latin-1's, accented letters among them), each 8 pixels across and 16
+//! tall, 12 above the baseline and 4 below it. A file's name, a desktop's or a track's reads
+//! as itself in it but for a character past U+00FF, which is the box, as anything the face
+//! lacks is (`draw.text`).
 //!
 //! Here are the face's measures (where each glyph is in the face's page and how the pen
-//! moves) and the page itself, which a display is given once.
+//! moves) and the page itself, which a display is given once, both made at compile time
+//! from the vendored file.
 const std = @import("std");
 const draw = @import("draw");
 const Glyph = draw.text.Glyph;
 
-/// A cell of the page: a glyph's ten by fourteen pixels with a pixel's margin all round.
-const cell_w = 12;
-const cell_h = 16;
-const margin = 1;
-/// Cells across the page.
-const across = 16;
+/// The face's file, as vendored: Glyph Bitmap Distribution Format, a glyph its code point,
+/// its box and its rows of pixels in hexadecimal.
+const bdf = @embedFile("spleen");
 
-/// The face's drawings, in the page's order: a space, the digits, the capitals, the five
-/// marks, then the box.
-const drawings = 1 + 10 + 26 + 5 + 1;
+/// The most drawings the file may hold: the first 256 code points, which is what a face
+/// holds.
+const most = 256;
+
+/// What the file says: every glyph's code point and rows, and the box they all share.
+const Font = struct {
+    /// The glyphs' shared box: its width and height, and its corner's place from the pen on
+    /// the baseline.
+    w: u8 = 0,
+    h: u8 = 0,
+    x: i8 = 0,
+    y: i8 = 0,
+    ascent: u8 = 0,
+    descent: u8 = 0,
+    count: usize = 0,
+    points: [most]u8 = undefined,
+    /// A glyph's rows from the top, a row a byte with the left pixel the highest bit.
+    rows: [most][16]u8 = undefined,
+};
+
+const font: Font = parse: {
+    @setEvalBranchQuota(4_000_000);
+    var f: Font = .{};
+    var row: usize = 0;
+    var in_bitmap = false;
+    var lines = std.mem.tokenizeScalar(u8, bdf, '\n');
+    while (lines.next()) |l| {
+        var words = std.mem.tokenizeScalar(u8, l, ' ');
+        const key = words.next() orelse continue;
+        if (in_bitmap) {
+            if (std.mem.eql(u8, key, "ENDCHAR")) {
+                std.debug.assert(row == f.h);
+                in_bitmap = false;
+                f.count += 1;
+            } else {
+                f.rows[f.count][row] = std.fmt.parseInt(u8, key, 16) catch unreachable;
+                row += 1;
+            }
+            continue;
+        }
+        const eql = struct {
+            fn is(a: []const u8, b: []const u8) bool {
+                return std.mem.eql(u8, a, b);
+            }
+        }.is;
+        if (eql(key, "FONTBOUNDINGBOX")) {
+            f.w = number(u8, words.next());
+            f.h = number(u8, words.next());
+            f.x = number(i8, words.next());
+            f.y = number(i8, words.next());
+            // a row is a byte, and a glyph is at most a line's rows
+            std.debug.assert(f.w <= 8 and f.h <= 16);
+        } else if (eql(key, "FONT_ASCENT")) {
+            f.ascent = number(u8, words.next());
+        } else if (eql(key, "FONT_DESCENT")) {
+            f.descent = number(u8, words.next());
+        } else if (eql(key, "ENCODING")) {
+            f.points[f.count] = number(u8, words.next());
+        } else if (eql(key, "DWIDTH")) {
+            // a monospaced face: every glyph moves the pen its box's width
+            std.debug.assert(number(u8, words.next()) == f.w);
+        } else if (eql(key, "BBX")) {
+            // and every glyph's box is the face's
+            std.debug.assert(number(u8, words.next()) == f.w and number(u8, words.next()) == f.h);
+            std.debug.assert(number(i8, words.next()) == f.x and number(i8, words.next()) == f.y);
+        } else if (eql(key, "BITMAP")) {
+            in_bitmap = true;
+            row = 0;
+        }
+    }
+    // the glyphs' box is the line: from the ascent's top to the descent's foot
+    std.debug.assert(f.h == f.ascent + f.descent and f.y == -@as(i8, f.descent));
+    break :parse f;
+};
+
+fn number(comptime T: type, word: ?[]const u8) T {
+    return std.fmt.parseInt(T, word.?, 10) catch unreachable;
+}
+
+/// A cell of the page: a glyph's box with a pixel's margin all round, so no glyph touches
+/// its neighbour.
+const margin = 1;
+const cell_w = font.w + 2 * margin;
+const cell_h = font.h + 2 * margin;
+/// Cells across the page.
+const across = 25;
+
+/// The face's drawings: the file's glyphs in its order, then the box.
+const drawings = font.count + 1;
 const box_drawing = drawings - 1;
 
 /// The page's size: every drawing in its cell, `across` a row.
 const page_w = across * cell_w;
 const page_h = ((drawings + across - 1) / across) * cell_h;
 
-/// The drawings: five by seven, a row five bits with the left pixel the highest; the last
-/// is the box.
-const drawn = [drawings][7]u5{
-    .{ 0, 0, 0, 0, 0, 0, 0 },
-    .{ 0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110 },
-    .{ 0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110 },
-    .{ 0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111 },
-    .{ 0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110 },
-    .{ 0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010 },
-    .{ 0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110 },
-    .{ 0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110 },
-    .{ 0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000 },
-    .{ 0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110 },
-    .{ 0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100 },
-    .{ 0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001 },
-    .{ 0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110 },
-    .{ 0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110 },
-    .{ 0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110 },
-    .{ 0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111 },
-    .{ 0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000 },
-    .{ 0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111 },
-    .{ 0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001 },
-    .{ 0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110 },
-    .{ 0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100 },
-    .{ 0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001 },
-    .{ 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111 },
-    .{ 0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001 },
-    .{ 0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001 },
-    .{ 0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110 },
-    .{ 0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000 },
-    .{ 0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101 },
-    .{ 0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001 },
-    .{ 0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110 },
-    .{ 0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100 },
-    .{ 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110 },
-    .{ 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100 },
-    .{ 0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001 },
-    .{ 0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001 },
-    .{ 0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100 },
-    .{ 0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111 },
-    .{ 0, 0, 0, 0, 0, 0b01100, 0b01100 },
-    .{ 0, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0 },
-    .{ 0, 0, 0, 0b11111, 0, 0, 0 },
-    .{ 0b11000, 0b11001, 0b00010, 0b00100, 0b01000, 0b10011, 0b00011 },
-    // a slash, for the beat fractions (new)
-    .{ 0b00001, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b10000 },
-    // the box: what is drawn for a character the face lacks
-    .{ 0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111 },
+/// The box: what is drawn for a character the face lacks. An outline as tall as a capital,
+/// across the glyph less a pixel each side.
+const box_rows: [16]u8 = made: {
+    var rows: [16]u8 = @splat(0);
+    rows[2] = 0x7E;
+    for (3..11) |r| rows[r] = 0x42;
+    rows[11] = 0x7E;
+    break :made rows;
 };
 
-/// The page's pixels: each drawing twice its size in its cell, a pixel all covered or not.
+fn rowsOf(n: usize) [16]u8 {
+    return if (n == box_drawing) box_rows else font.rows[n];
+}
+
+/// The page's pixels: each drawing in its cell, a pixel all covered or not.
 const coverage: [page_w * page_h]u8 = made: {
-    @setEvalBranchQuota(100_000);
+    @setEvalBranchQuota(1_000_000);
     var out: [page_w * page_h]u8 = @splat(0);
-    for (drawn, 0..) |rows, n| {
+    for (0..drawings) |n| {
         const x0 = (n % across) * cell_w + margin;
         const y0 = (n / across) * cell_h + margin;
-        for (rows, 0..) |row, y| {
-            for (0..5) |x| {
-                if ((row >> (4 - x)) & 1 == 0) continue;
-                for (0..2) |dy| {
-                    for (0..2) |dx| out[(y0 + 2 * y + dy) * page_w + x0 + 2 * x + dx] = 255;
-                }
+        for (rowsOf(n)[0..font.h], 0..) |row, y| {
+            for (0..font.w) |x| {
+                if ((row >> (7 - x)) & 1 != 0) out[(y0 + y) * page_w + x0 + x] = 255;
             }
         }
     }
@@ -97,98 +144,79 @@ const coverage: [page_w * page_h]u8 = made: {
 /// The face's page, as a display is given it.
 pub const page: draw.text.Page = .{ .width = page_w, .height = page_h, .coverage = &coverage };
 
-/// `bytes` as the face can draw them, written into `out` as far as it holds: a character the
-/// face lacks becomes a minus, so a name from elsewhere (a desktop's, as it announces it)
-/// reads as itself where it can and never as boxes.
-pub fn fold(bytes: []const u8, out: []u8) []const u8 {
-    const n = @min(bytes.len, out.len);
-    for (bytes[0..n], out[0..n]) |c, *o| o.* = if (drawing(c) != null) c else '-';
-    return out[0..n];
-}
-
-/// Which drawing a character is; null for one the face lacks.
-fn drawing(c: u8) ?u8 {
-    return switch (c) {
-        ' ' => 0,
-        '0'...'9' => 1 + (c - '0'),
-        'A'...'Z' => 11 + (c - 'A'),
-        'a'...'z' => 11 + (c - 'a'),
-        '.' => 37,
-        '+' => 38,
-        '-' => 39,
-        '%' => 40,
-        '/' => 41,
-        else => null,
-    };
-}
-
-/// The glyph of a drawing: its cell less the margin, sitting a pixel right of the pen with
-/// its foot on the baseline, the pen moving a cell on.
-fn glyph(n: u8) Glyph {
+/// The glyph of a drawing: its box, sitting at the pen with its foot the descent below the
+/// baseline, the pen moving its width on. A drawing of no pixels (a space) is a glyph of no
+/// size, which moves the pen and draws nothing.
+fn glyph(n: usize) Glyph {
+    const empty = std.mem.allEqual(u8, &rowsOf(n), 0);
     return .{
-        .x = @as(u16, n % across) * cell_w + margin,
-        .y = @as(u16, n / across) * cell_h + margin,
-        .w = cell_w - 2 * margin,
-        .h = cell_h - 2 * margin,
-        .left = margin,
-        .top = cell_h - 2 * margin,
-        .advance = cell_w,
+        .x = @intCast((n % across) * cell_w + margin),
+        .y = @intCast((n / across) * cell_h + margin),
+        .w = if (empty) 0 else font.w,
+        .h = if (empty) 0 else font.h,
+        .left = font.x,
+        .top = @intCast(@as(i16, font.h) + font.y),
+        .advance = font.w,
     };
 }
 
 /// The code point the box is kept at: a control, which no run ever draws as itself.
 const box_at = 0x7F;
 
-/// A line is a cell tall: the baseline a pixel above its foot, since nothing in the face
-/// hangs below it.
 pub const face: draw.Face = made: {
-    var f: draw.Face = .{ .ascent = cell_h - margin, .descent = margin, .box = box_at, .glyphs = @splat(.none) };
-    for (0..256) |c| {
-        if (drawing(@intCast(c))) |n| f.glyphs[c] = glyph(n);
+    @setEvalBranchQuota(100_000);
+    var f: draw.Face = .{ .ascent = font.ascent, .descent = font.descent, .box = box_at, .glyphs = @splat(.none) };
+    for (font.points[0..font.count], 0..) |point, n| {
+        std.debug.assert(point != box_at);
+        f.glyphs[point] = glyph(n);
     }
-    // a space is a cell of nothing: the pen moves and nothing is drawn
-    f.glyphs[' '].w = 0;
-    f.glyphs[' '].h = 0;
     f.glyphs[box_at] = glyph(box_drawing);
     break :made f;
 };
 
 /// A line's height, and a glyph's width: every glyph of this face moves the pen the same.
-pub const line = cell_h;
-pub const advance = cell_w;
+pub const line = font.ascent + font.descent;
+pub const advance = font.w;
 
 const testing = std.testing;
 
-test "every glyph is inside the page, and no two drawings share a cell" {
+test "every printable character of U+0020 to U+00FF has a glyph, inside the page, each in a cell of its own" {
     var cells: std.StaticBitSet(page_w / cell_w * (page_h / cell_h)) = .empty;
-    for (face.glyphs, 0..) |g, c| {
-        if (g.advance == 0 or g.w == 0) continue;
-        try testing.expect(g.x + g.w <= page_w and g.y + g.h <= page_h);
+    for (0..256) |c| {
+        const g = face.glyphs[c];
+        const printable = (c >= 0x20 and c <= 0x7E) or c >= 0xA0;
+        try testing.expectEqual(printable or c == box_at, g.advance != 0);
+        if (g.advance == 0) continue;
+        try testing.expect(g.x + font.w <= page_w and g.y + font.h <= page_h);
         const cell = g.y / cell_h * across + g.x / cell_w;
-        // a small letter is its capital, and nothing else is drawn twice
-        const again = c >= 'a' and c <= 'z';
-        try testing.expectEqual(again, cells.isSet(cell));
+        try testing.expect(!cells.isSet(cell));
         cells.set(cell);
     }
-    // every drawing but the space has a cell
-    try testing.expectEqual(@as(usize, drawings - 1), cells.count());
+    try testing.expectEqual(@as(usize, drawings), cells.count());
 }
 
-test "a glyph fills its line less a pixel's margin, a cell on from the last" {
+test "a glyph is the line's height at the pen, a width on from the last; a space draws nothing" {
     var out: [draw.text.run_most]draw.text.Placed = undefined;
-    const run = draw.text.place(&face, "A1", std.math.maxInt(u16), &out);
-    try testing.expectEqual(draw.text.Run{ .count = 2, .advance = 2 * advance }, run);
-    try testing.expectEqual(draw.text.Placed{ .dx = margin, .dy = margin, .glyph = 'A' }, out[0]);
-    try testing.expectEqual(draw.text.Placed{ .dx = advance + margin, .dy = margin, .glyph = '1' }, out[1]);
-    try testing.expectEqual(@as(u8, line), face.ascent + face.descent);
-}
-
-test "a small letter is its capital's glyph, and what the face lacks is the box" {
-    try testing.expectEqual(face.glyphs['D'], face.glyphs['d']);
-    var out: [draw.text.run_most]draw.text.Placed = undefined;
-    // an underscore and a bracket have no drawing; the space between them is a space
-    const run = draw.text.place(&face, "_ (", std.math.maxInt(u16), &out);
+    const run = draw.text.place(&face, "A g", std.math.maxInt(u16), &out);
     try testing.expectEqual(draw.text.Run{ .count = 2, .advance = 3 * advance }, run);
+    try testing.expectEqual(draw.text.Placed{ .dx = 0, .dy = 0, .glyph = 'A' }, out[0]);
+    try testing.expectEqual(draw.text.Placed{ .dx = 2 * advance, .dy = 0, .glyph = 'g' }, out[1]);
+    try testing.expectEqual(@as(u8, line), face.ascent + face.descent);
+    try testing.expectEqual(@as(u8, 16), line);
+    try testing.expectEqual(@as(u8, 8), advance);
+}
+
+test "small letters and accented ones are their own; past U+00FF and what is not UTF-8 is the box" {
+    try testing.expect(!std.meta.eql(face.glyphs['D'], face.glyphs['d']));
+    var out: [draw.text.run_most]draw.text.Placed = undefined;
+    // an underscore, a bracket and an apostrophe, as a file's name has them
+    try testing.expectEqual(@as(u16, 3), draw.text.place(&face, "_('", std.math.maxInt(u16), &out).count);
+    for (out[0..3], "_('") |p, c| try testing.expectEqual(@as(u16, c), p.glyph);
+    // "café" in UTF-8: the é is U+00E9's own glyph
+    _ = draw.text.place(&face, "caf\xc3\xa9", std.math.maxInt(u16), &out);
+    try testing.expectEqual(@as(u16, 0xE9), out[3].glyph);
+    // a euro sign is past the face, and a lone continuation byte is not UTF-8
+    try testing.expectEqual(@as(u16, 2), draw.text.place(&face, "\xe2\x82\xac\x80", std.math.maxInt(u16), &out).count);
     for (out[0..2]) |p| try testing.expectEqual(@as(u16, box_at), p.glyph);
 }
 
@@ -197,28 +225,19 @@ fn covered(g: Glyph, x: usize, y: usize) bool {
     return page.coverage[(g.y + y) * page.width + g.x + x] != 0;
 }
 
-test "the page holds each drawing twice its size: a one's stem, a minus across the middle, a slash, the box's edge" {
-    // the stem of a 1 is its middle column: pixels 4 and 5 of ten, all the way down
-    const one = face.glyphs['1'];
-    try testing.expect(covered(one, 4, 6) and covered(one, 5, 7) and !covered(one, 0, 6) and !covered(one, 9, 6));
-    // a minus is one row of the seven, the fourth: rows 6 and 7 of fourteen, edge to edge
+test "the page holds each drawing as the file draws it: a minus's row, a bar's stem, a g's tail, the box's edge" {
+    // a minus is row 7 of sixteen, pixels 1 to 6
     const minus = face.glyphs['-'];
-    try testing.expect(covered(minus, 0, 6) and covered(minus, 9, 7) and !covered(minus, 4, 5) and !covered(minus, 4, 8));
-    // a slash runs from the foot on the left to the top on the right
-    const slash = face.glyphs['/'];
-    try testing.expect(covered(slash, 0, 13) and covered(slash, 9, 0) and !covered(slash, 0, 0) and !covered(slash, 9, 13));
+    try testing.expect(covered(minus, 1, 7) and covered(minus, 6, 7) and !covered(minus, 0, 7) and !covered(minus, 3, 6));
+    // a bar is columns 3 and 4, rows 1 to 12
+    const bar = face.glyphs['|'];
+    try testing.expect(covered(bar, 3, 1) and covered(bar, 4, 12) and !covered(bar, 3, 0) and !covered(bar, 2, 6));
+    // a g's tail goes below the baseline, into the descent's rows
+    const g = face.glyphs['g'];
+    try testing.expect(covered(g, 6, 13) and covered(g, 0, 14) and !covered(g, 0, 15));
     // the box is its outline: its corners and edges, and nothing inside
     const box = face.glyphs[face.box];
-    try testing.expect(covered(box, 0, 0) and covered(box, 9, 13) and covered(box, 0, 7) and !covered(box, 4, 6));
-    // a cell's margin is never covered, so no glyph touches its neighbour
-    try testing.expect(page.coverage[(one.y - 1) * page.width + one.x] == 0 and page.coverage[one.y * page.width + one.x - 1] == 0);
-}
-
-test "a name folded to the face: what it can draw kept, small letters among it, anything else a minus" {
-    var out: [32]u8 = undefined;
-    try testing.expectEqualStrings("Studio Mac-2", fold("Studio Mac-2", &out));
-    try testing.expectEqualStrings("lee-s laptop", fold("lee's laptop", &out));
-    try testing.expectEqualStrings("caf--", fold("caf\xc3\xa9", &out));
-    var short: [4]u8 = undefined;
-    try testing.expectEqualStrings("DESK", fold("DESKTOP", &short));
+    try testing.expect(covered(box, 1, 2) and covered(box, 6, 11) and covered(box, 1, 7) and !covered(box, 4, 6));
+    // a cell's margin is never covered
+    try testing.expect(page.coverage[(bar.y - 1) * page.width + bar.x] == 0 and page.coverage[bar.y * page.width + bar.x - 1] == 0);
 }

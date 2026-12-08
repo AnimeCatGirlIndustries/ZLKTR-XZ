@@ -60,9 +60,8 @@ pub fn build(list: *List, pairing: *const Pairing, lit_ns: u64) void {
         // paired, and the peer's name known: the name under it, as the face can draw it
         const name = pairing.pairedName();
         if (pairing.ended.? == .paired and name.len != 0) {
-            var folded: [@sizeOf(@FieldType(Pairing, "paired_name"))]u8 = undefined;
             cell.centredAt(list, b, middle - face.line / 2 - config.screen.pairing_name_gap / 2, why, palette.label);
-            cell.centredAt(list, b, middle + face.line / 2 + config.screen.pairing_name_gap / 2, face.fold(name, &folded), palette.label);
+            cell.centredAt(list, b, middle + face.line / 2 + config.screen.pairing_name_gap / 2, name, palette.label);
         } else cell.centredAt(list, b, middle, why, palette.label);
         return;
     };
@@ -166,7 +165,7 @@ test "the seconds count down to the frame's lit time, and read 0 only at the end
     try testing.expect(list.placed().len <= worst.glyphs);
 }
 
-test "paired, the peer's name known: PAIRED, and the name under it folded to the face" {
+test "paired, the peer's name known: PAIRED, and the name under it as it is" {
     var list: List = .empty;
     var p: Pairing = .{ .ended = .paired, .ended_ns = t0 };
     const name = "lee's laptop";
@@ -177,7 +176,7 @@ test "paired, the peer's name known: PAIRED, and the name under it folded to the
     const run = list.items()[2].run();
     var buf: [32]u8 = undefined;
     for (list.placed()[run.first..][0..run.count], buf[0..run.count]) |g, *o| o.* = @intCast(g.glyph);
-    try testing.expectEqualStrings("lee-slaptop", buf[0..run.count]);
+    try testing.expectEqualStrings("lee'slaptop", buf[0..run.count]);
 }
 
 test "ended a moment ago: the box says why, and nothing else" {

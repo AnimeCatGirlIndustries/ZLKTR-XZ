@@ -95,11 +95,12 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     const label = 0xE0E0E0;
     const column = 0x202020;
     // the band's second line says PAUSE: the second letter's top left, an A's, is not lit.
-    // (A glyph sits two pixels in from the band's corner and a pixel's margin, its five by
-    // seven drawn twice, the pen a cell of 12 on: the second letter is at 135, 21.)
+    // (A glyph's box sits at the pen, two pixels in from the band's corner, its strokes
+    // starting on its third row, the pen 8 on a glyph: the P's corner is at 122, 22 and the
+    // second letter's at 130, 22.)
     far.picture();
-    far.pixel(123, 21, label);
-    far.pixel(135, 21, column);
+    far.pixel(122, 22, label);
+    far.pixel(130, 22, column);
     // the left deck's flank block, the controls thread not heard from: a cell, unlocked
     far.pixel(10, 62, 0x3C3C3C);
     try step.caughtUp();
@@ -108,17 +109,18 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     reports[0].publish(&reported(first, .playing, 25_000));
     try awaitFrames(frames(), 3);
     far.picture();
-    // the band's first line: the name's T, two pixels in from the band's corner and a
-    // pixel's margin: its top row is all five, drawn twice
-    far.pixel(123, 3, label);
-    far.pixel(131, 4, label);
-    // the second line says PLAY now: the second letter's top left, an L's, is lit
-    far.pixel(123, 21, label);
-    far.pixel(135, 21, label);
-    far.pixel(135, 33, label);
+    // the band's first line: the name's T, two pixels in from the band's corner: its top
+    // stroke, its third row, is all eight
+    far.pixel(122, 4, label);
+    far.pixel(129, 4, label);
+    // the second line says PLAY now: the second letter's top left, an L's, is lit, and its
+    // stem down to its foot
+    far.pixel(122, 22, label);
+    far.pixel(130, 22, label);
+    far.pixel(130, 30, label);
     // and the right deck, which holds nothing, has no text in its band
-    far.pixel(403, 3, column);
-    far.pixel(403, 21, column);
+    far.pixel(402, 4, column);
+    far.pixel(402, 22, column);
     // the left deck's overview down its strip, 120 to 139 under the band, in its ink; the
     // playhead's mark at its top, the playhead being at the track's start; nothing of a
     // strip on the right deck
@@ -154,12 +156,12 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // the lane has committed another track and the next is not yet ready: the first is let
     // go, its pages the next's, and reads as silence though the report still names it. The
     // band is a deck's loading the next: the next's name, dim, on the first line, its N's
-    // top row lit at either end
+    // top row lit at either side
     lanes[left].publish(&.{ .asked = .{ .loading = .{ .request = 2, .name = .of("NEXT.WAV") } } });
     try awaitFrames(frames(), 3);
     far.picture();
-    far.pixel(123, 3, 0x686868);
-    far.pixel(131, 4, 0x686868);
+    far.pixel(122, 4, 0x686868);
+    far.pixel(127, 4, 0x686868);
     try step.caughtUp();
 
     // the left deck's brake and start locked, its panel whole for half a minute: drawn dark
@@ -234,27 +236,28 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     try step.caughtUp();
     // SYSTEM's PAIR: a pairing publication with no snapshot yet (a start pending or failed)
     // says NOT SERVING in dim ink, not WITH THE DESKTOP in the label's. The value's first
-    // glyph's top-left stroke: the value starts at x 272 (the label's 12 characters from x 128), row 0's text at y 116
+    // glyph's top-left stroke: the value starts at x 224 (the label's 12 characters of 8 from
+    // x 128), row 0's text at y 116, a glyph's strokes from its third row
     said.menu = .{ .tab = .system };
     controls.publish(&said);
     try awaitFrames(frames(), 3);
     far.picture();
-    far.pixel(273, 117, 0x686868);
+    far.pixel(224, 118, 0x686868);
     try step.caughtUp();
     pairing.publish(&.{});
     try awaitFrames(frames(), 3);
     far.picture();
-    far.pixel(273, 117, label);
+    far.pixel(224, 118, label);
     try step.caughtUp();
-    // MIXER's EQ CURVE, its fifth row: EQUALIZER in the label's ink, the E's top-left stroke
-    // one in from where the value starts, as PAIR's above
+    // MIXER's EQ CURVE, its fifth row: EQUALIZER in the label's ink, the E's top stroke, one
+    // in from where the value starts, on the third row of its text 4 under the row's top
     said.menu = .{ .tab = .mixer };
     controls.publish(&said);
     try awaitFrames(frames(), 3);
     far.picture();
     const eq = deck.scene.targets.rowBox(@backingInt(deck.scene.targets.MixerRow.eq_curve));
     const value_x: u16 = @intCast(@as(i32, eq.x) + deck.config.screen.menu_label_chars * deck.scene.face.advance + 1);
-    const value_y: u16 = @intCast(@as(i32, eq.y) + 5);
+    const value_y: u16 = @intCast(@as(i32, eq.y) + 6);
     far.pixel(value_x, value_y, label);
     try step.caughtUp();
     var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .place = .peer, .path = .of("DESKTOP/library/audio"), .count = 2 };

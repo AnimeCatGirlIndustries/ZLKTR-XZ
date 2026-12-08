@@ -74,6 +74,8 @@ pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *st
             .{ .name = "build_version", .module = version_module },
         },
     });
+    // the screen's face (vendor/spleen/), read at compile time by src/deck/scene/face.zig
+    library.addAnonymousImport("spleen", .{ .root_source_file = b.path("vendor/spleen/spleen-8x16-latin1.bdf") });
     return library;
 }
 

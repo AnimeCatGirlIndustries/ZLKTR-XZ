@@ -181,12 +181,12 @@ comptime {
     std.debug.assert(loading.len + 1 + (text_w - (loading.len + 1) * face.advance) / face.advance == text_w / face.advance);
 }
 
-/// A refusal in words: core's word for it, its parts spaced (core.Refusal: one word for a
-/// refusal everywhere). The face draws a small letter as its capital.
+/// A refusal in words: core's word for it in capitals, its parts spaced (core.Refusal: one
+/// word for a refusal everywhere).
 fn reason(why: core.Refusal, out: *[32]u8) []const u8 {
     const word = @tagName(why);
     const n = @min(word.len, out.len);
-    for (word[0..n], out[0..n]) |c, *o| o.* = if (c == '_') ' ' else c;
+    for (word[0..n], out[0..n]) |c, *o| o.* = if (c == '_') ' ' else std.ascii.toUpper(c);
     return out[0..n];
 }
 
@@ -293,13 +293,13 @@ test "a deck that holds a track: its name on the band's first line, whether it p
     // the band, the three texts and the playhead's line (no strip, no mark: no overview and
     // no length)
     try testing.expectEqual(@as(usize, 5 + 3 + 1), got.len);
-    // the name: two pixels in from the band's corner, four glyphs a cell each
-    try testing.expectEqual(Cmd{ .op = .glyphs, .ink = palette.label, .cover = whole, .source = 0, .rect = .{ .x = 402, .y = 2, .w = 48, .h = 16 }, .arg = Cmd.ofRun(.{ .first = 0, .count = 4 }) }, got[5]);
+    // the name: two pixels in from the band's corner, four glyphs of 8 pixels each
+    try testing.expectEqual(Cmd{ .op = .glyphs, .ink = palette.label, .cover = whole, .source = 0, .rect = .{ .x = 402, .y = 2, .w = 32, .h = 16 }, .arg = Cmd.ofRun(.{ .first = 0, .count = 4 }) }, got[5]);
     // "PLAY", under it
-    try testing.expectEqual(Rect{ .x = 402, .y = 20, .w = 48, .h = 16 }, got[6].rect);
+    try testing.expectEqual(Rect{ .x = 402, .y = 20, .w = 32, .h = 16 }, got[6].rect);
     try testing.expectEqual(@as(u16, 4), got[6].run().count);
     // "+3.00%", six glyphs, ending two pixels from the band's right edge
-    try testing.expectEqual(Rect{ .x = 680 - 2 - 6 * 12, .y = 20, .w = 6 * 12, .h = 16 }, got[7].rect);
+    try testing.expectEqual(Rect{ .x = 680 - 2 - 6 * 8, .y = 20, .w = 6 * 8, .h = 16 }, got[7].rect);
     try testing.expectEqual(@as(u16, 6), got[7].run().count);
     try testing.expectEqual(@as(u16, '+'), list.placed()[got[7].run().first].glyph);
 }
@@ -317,10 +317,10 @@ test "a name longer than the band is cut to it" {
     var list: List = .empty;
     build(&list, &.{ .{ .name = "A TRACK WITH A NAME LONGER THAN ITS BAND.WAV" }, .{} }, true);
     const name = list.items()[4];
-    // 276 pixels of text are 23 glyphs' room; the name's first 23 characters, "A TRACK WITH A
-    // NAME LON", hold five spaces
-    try testing.expectEqual(@as(u16, 23 * 12), name.rect.w);
-    try testing.expectEqual(@as(u16, 23 - 5), name.run().count);
+    // 276 pixels of text are 34 glyphs' room; the name's first 34 characters, "A TRACK WITH A
+    // NAME LONGER THAN IT", hold seven spaces
+    try testing.expectEqual(@as(u16, 34 * 8), name.rect.w);
+    try testing.expectEqual(@as(u16, 34 - 7), name.run().count);
     try testing.expect(@as(i32, name.rect.x) + name.rect.w <= 400 - 2);
 }
 
@@ -530,8 +530,8 @@ test "a refused load: NOT LOADED on an empty deck, and why in the mark's ink on 
     const third: i16 = 3 * pad + 2 * face.line;
     build(&list, &.{ .{ .next = .{ .refused = .unsupported_rate } }, .{ .name = "NOW.WAV", .next = .{ .refused = .no_stick } } }, false);
     try testing.expectEqualStrings("NOTLOADED", bandLine(&list, .left, pad, &buf));
-    try testing.expectEqualStrings("unsupportedrate", bandLine(&list, .left, third, &buf));
-    try testing.expectEqualStrings("nostick", bandLine(&list, .right, third, &buf));
+    try testing.expectEqualStrings("UNSUPPORTEDRATE", bandLine(&list, .left, third, &buf));
+    try testing.expectEqualStrings("NOSTICK", bandLine(&list, .right, third, &buf));
     var marked: usize = 0;
     for (list.items()) |c| {
         if (c.op == .glyphs and c.ink == palette.chosen) marked += 1;

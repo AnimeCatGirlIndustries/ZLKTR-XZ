@@ -231,7 +231,7 @@ pub fn networkValue(row: targets.NetworkRow, shown: Shown, buf: []u8) Said {
             .reaching => "CONNECTING",
             .present => "CONNECTED",
         } else "DISCONNECTED", .ink = if (connected) palette.label else palette.dim },
-        .server => if (peer) |p| (if (p.state != .none) .{ .text = if (p.name_len == 0) "UNNAMED" else face.fold(p.nameText(), buf) } else none()) else none(),
+        .server => if (peer) |p| (if (p.state != .none) .{ .text = if (p.name_len == 0) "UNNAMED" else p.nameText() } else none()) else none(),
         .endpoint => if (peer) |p| (if (p.state != .none) .{ .text = dotted(buf, p.address) } else none()) else none(),
         .port => if (peer) |p| (if (p.state != .none) .{ .text = print(buf, "{d}", .{p.port}) } else none()) else none(),
         .files => .{ .text = if (connected) "BROWSE SERVER" else "NO SERVER", .ink = if (connected) palette.label else palette.dim },
@@ -300,7 +300,7 @@ pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairi
             .other => print(buf, "{s} NOT READY", .{n.name.slice()}),
         } } else .{ .text = "NOT FOUND", .ink = palette.dim },
         .address => if (s.network) |*n| (if (n.address) |a| .{ .text = dotted(buf, a) } else .{ .text = "NONE", .ink = palette.dim }) else none(),
-        .peer => if (pairing) |p| (if (p.paired == null) .{ .text = "NONE", .ink = palette.dim } else if (p.paired_name_len == 0) .{ .text = "UNNAMED" } else .{ .text = face.fold(p.pairedName(), buf) }) else .{ .text = "NOT SERVING", .ink = palette.dim },
+        .peer => if (pairing) |p| (if (p.paired == null) .{ .text = "NONE", .ink = palette.dim } else if (p.paired_name_len == 0) .{ .text = "UNNAMED" } else .{ .text = p.pairedName() }) else .{ .text = "NOT SERVING", .ink = palette.dim },
     };
 }
 
@@ -545,7 +545,7 @@ test "SYSTEM: its PAIR row, a cell to touch, saying what it does, or dim when th
     try testing.expectEqualStrings("NOTSERVING", rowTexts(&list, 0, &buf)[1].?);
 }
 
-test "INFO's PEER: the last desktop paired by its name folded to the face, none, unnamed, or not serving" {
+test "INFO's PEER: the last desktop paired by its name, none, unnamed, or not serving" {
     var buf: [value_w / face.advance]u8 = undefined;
     const s: info.Status = .{};
     try testing.expectEqual(Said{ .text = "NOT SERVING", .ink = palette.dim }, value(.peer, &versions, &s, null, &buf));
@@ -556,7 +556,7 @@ test "INFO's PEER: the last desktop paired by its name folded to the face, none,
     const name = "lee's laptop";
     @memcpy(p.paired_name[0..name.len], name);
     p.paired_name_len = name.len;
-    try testing.expectEqualStrings("lee-s laptop", value(.peer, &versions, &s, &p, &buf).text.?);
+    try testing.expectEqualStrings("lee's laptop", value(.peer, &versions, &s, &p, &buf).text.?);
 }
 
 test "DECK: its JOG DISPLAY row, a cell to touch, saying the mode the controller holds" {

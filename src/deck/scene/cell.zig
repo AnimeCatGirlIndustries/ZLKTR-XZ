@@ -49,9 +49,9 @@ const testing = std.testing;
 test "a line sits across a cell's middle; two lines share its height; the mark is a bar along its foot" {
     var list: List = .empty;
     const r: Rect = .{ .x = 100, .y = 50, .w = 120, .h = 40 };
-    // "AB": two cells of 12, so 48 in from each side of 120
+    // "AB": two glyphs of 8, so 52 in from each side of 120
     centred(&list, r, "AB", palette.label);
-    try testing.expectEqual(Rect{ .x = 148, .y = 62, .w = 24, .h = face.line }, list.items()[0].rect);
+    try testing.expectEqual(Rect{ .x = 152, .y = 62, .w = 16, .h = face.line }, list.items()[0].rect);
     list.reset();
     lines(&list, r, "A", "B", palette.label);
     try testing.expectEqual(@as(i16, 54), list.items()[0].rect.y);
