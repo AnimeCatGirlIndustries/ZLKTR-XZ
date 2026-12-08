@@ -139,9 +139,7 @@ the container's code, the deck's reader) until the owner has read them.
 | The play meter: a load heard 30 s counted on the device holding the file | specified (Proposed: [controls.md](components/deck/spec/controls.md), "The play meter", agreed with the network line); waits on `net-played` on `main`, the channels' on-air flags as controls (mixer reply bytes 24 and 25, the mixer's own rule: kernel mixer.md), and the owner's answer on what counts as heard: the channel on air, and whether a scratch counts | Prototype refactoring and architecture plan |
 | With a preset chosen, turning the brake knob updates that time | built otherwise: nothing moves until the knob reaches the preset's value (`control/settings.zig` `choose`). Waits on the owner | Prototype refactoring and architecture plan |
 | Which stop of the knob reads 0, its real lowest and highest readings | unrecorded; a logging run on the unit | Prototype refactoring and architecture plan |
-| Touches are sent raw; a held finger spreads over tens of pixels and rows are 40 px | open | Prototype refactoring and architecture plan |
 | BEAT and the beat fractions | drawn, no effect: no beat grid | Prototype refactoring and architecture plan |
-| No machine test presses SHIFT, JOG MODE or TEMPO RESET, or follows a knob value to a deck | open | Prototype refactoring and architecture plan |
 
 ## Links, lights and the mixer
 

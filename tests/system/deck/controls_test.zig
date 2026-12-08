@@ -85,7 +85,7 @@ test "the navigator publication reaches controls and the chosen row reaches disk
     const filler: deck.disk.Request = .{ .browse = .up };
     while (made.requests.push(&filler)) {}
     const refresh = deck.scene.targets.browserButton(.refresh);
-    made.controls.feed(.{ .touch = .{ .at = .{ .x = refresh.x + 5, .y = refresh.y + 5 }, .t_ns = 1 } });
+    for (0..deck.config.control.touch_settle) |_| made.controls.feed(.{ .touch = .{ .at = .{ .x = refresh.x + 5, .y = refresh.y + 5 }, .t_ns = 1 } });
     try testing.expect(!made.controls.state.browser.?.pending);
     try testing.expectEqual(@as(u32, 1), made.controls.requests_dropped);
     try testing.expectEqual(@as(u64, 0), os.sys.taken(made.disk_wake));
@@ -105,10 +105,10 @@ test "NETWORK PAIR and the dialog CANCEL reach the network ring and wake it" {
     made.controls.feed(changed(.menu, 1));
     const targets = deck.scene.targets;
     const tab = targets.tabBox(.system);
-    made.controls.feed(.{ .touch = .{ .at = .{ .x = tab.x + 5, .y = tab.y + 5 }, .t_ns = 1 } });
+    for (0..deck.config.control.touch_settle) |_| made.controls.feed(.{ .touch = .{ .at = .{ .x = tab.x + 5, .y = tab.y + 5 }, .t_ns = 1 } });
     made.controls.feed(.{ .touch = .{ .at = null, .t_ns = 2 } });
     const pair = targets.rowBox(@backingInt(targets.SystemRow.pair));
-    made.controls.feed(.{ .touch = .{ .at = .{ .x = pair.x + 5, .y = pair.y + 5 }, .t_ns = 3 } });
+    for (0..deck.config.control.touch_settle) |_| made.controls.feed(.{ .touch = .{ .at = .{ .x = pair.x + 5, .y = pair.y + 5 }, .t_ns = 3 } });
     var request: deck.net.Request = undefined;
     try testing.expect(requests.pop(&request));
     try testing.expectEqual(deck.net.Request.pair, request);
@@ -117,7 +117,7 @@ test "NETWORK PAIR and the dialog CANCEL reach the network ring and wake it" {
     made.controls.look();
     made.controls.feed(.{ .touch = .{ .at = null, .t_ns = 4 } });
     const cancel = targets.pairingBox(.cancel);
-    made.controls.feed(.{ .touch = .{ .at = .{ .x = cancel.x + 5, .y = cancel.y + 5 }, .t_ns = 5 } });
+    for (0..deck.config.control.touch_settle) |_| made.controls.feed(.{ .touch = .{ .at = .{ .x = cancel.x + 5, .y = cancel.y + 5 }, .t_ns = 5 } });
     try testing.expect(requests.pop(&request));
     try testing.expectEqual(deck.net.Request.cancel, request);
     try testing.expectEqual(@as(u64, 1), os.sys.taken(wake));

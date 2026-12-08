@@ -397,6 +397,17 @@ pub const control = struct {
     /// input devices, too much to do at every tick.
     pub const touch_seek_ms = 1_000;
 
+    /// A choice: the held reports a touch's press takes its place from, their median: three,
+    /// so that one report of a half-read place is outvoted. The tsc2007 driver reports a held
+    /// finger every few milliseconds, so the press waits about that long (control/step.zig,
+    /// `Press`).
+    pub const touch_settle = 3;
+
+    /// A choice: how long after a touch's first report its press is made when its reports have
+    /// not made it, in milliseconds: a finger held still gives one report. Under the time a
+    /// hand notices, about three of the driver's reports.
+    pub const touch_settle_ms = 30;
+
     /// A choice: records taken from one link at one wake, so that a link that will not
     /// stop talking does not keep the others from being read. A polled link gives one a
     /// change at most every 2 ms.

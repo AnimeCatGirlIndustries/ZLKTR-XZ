@@ -371,6 +371,26 @@ was last adjusted).
 | A touch on the panel while it is whole | keeps it up; put down on a target, that target's action: a preset, or the lock |
 | `control.overlay_hide_ms` (1,500) after the last adjustment | it hides |
 
+### A touch's press
+
+Every report of a finger on the screen shows what it covers (the overlay kept up). What it
+hits (a preset, the lock, a tab, a row, a button) is done once a touch, at its press
+(`control/step.zig`, `Press`):
+
+| The press is made | At |
+|---|---|
+| at its `control.touch_settle`th (3) held report | the median of those reports, axis by axis |
+| `control.touch_settle_ms` (30) after its first report, on the tick, when fewer have come | its last report |
+| at its lift, when it is lifted before either | its last report |
+
+A resistive panel's first reports are its least sure: the driver reads the two axes one after
+the other, so a report can hold one axis of the new place and the other of the old (seen in the
+emulator through the kernel's own driver, `tests/machine/far/touch_test.zig`), and a finger
+spreads over tens of pixels while it settles, where a row is 40. A finger held still may give
+one report, since the input layer leaves out unchanged values: the time makes that press. Both
+numbers are first values, for the owner's hand at the unit (Proposed). After the press the
+finger moving presses nothing more until it is lifted and put down again.
+
 It grows and shrinks over `control.overlay_pop_ms` (150); its targets are live only while it
 is whole. The panel shows the brake, the start and the lift, the three presets, the lock,
 and BEAT with its fractions, which take no touch.
@@ -486,7 +506,7 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 | `src/deck/control/step.zig`, `settings.zig`, `surface.zig`, `tempo.zig` | `deck` | the slider; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up, dead band and stops; the presets; the lock; the overlay; LOAD; the outputs; a drive's settings |
 | `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: a surface published whatever the ring holds, the events a full ring refused sent at the next look in order, one past those kept dropped and counted, the settings published at a hand's change, a drive's file applied once |
 | `tests/machine/far/jog_test.zig` | `far-jog-machine`, area `far` | a deck's thread reading its jog at the far end: a held platter through the wrap, let-gos on a stopped deck, a platter stopped dead, the link dropped and back, PLAY, the display written to the same node meanwhile |
-| `tests/machine/far/controls_test.zig` | `far-machine`, area `far` | the controls thread on its links: the slider, the outputs, LOAD, each jog's display, a jog's device removed and added, the knob and the overlay's lock |
+| `tests/machine/far/controls_test.zig` | `far-machine`, area `far` | the controls thread on its links: the slider, the outputs, LOAD, each jog's display, a jog's device removed and added, the knob and the overlay's lock, JOG MODE held while the knob sets the lift, TEMPO RESET pressed with SHIFT |
 
 Which areas a change runs on the emulator is `AGENTS.md`'s table, by path.
 
