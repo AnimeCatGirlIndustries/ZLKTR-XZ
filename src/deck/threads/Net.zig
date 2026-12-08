@@ -131,7 +131,7 @@ pub fn init(self: *Net, shared: *Shared, uid: tree.Uid, program: []const u8) voi
 }
 
 pub fn start(self: *Net) std.Thread.SpawnError!void {
-    try self.thread.start(Net, self, null, body);
+    try self.thread.start(Net, self, body);
 }
 
 /// Ask the thread to stop and wait for it: its connections are closed.

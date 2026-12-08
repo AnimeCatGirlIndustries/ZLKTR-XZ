@@ -24,15 +24,6 @@ const Probe = struct {
     turns: u32 = 0,
     /// What the body does before its turns: says it is in place, ends at once, or neither.
     start: enum { in_place, fails, never_in_place } = .in_place,
-    /// What the setup saw: whether it ran, and whether the body had yet.
-    set_up: bool = false,
-    turns_at_setup: u32 = 1,
-
-    fn setup(self: *Probe) void {
-        self.set_up = true;
-        self.turns_at_setup = self.turns;
-    }
-
     fn body(self: *Probe, thread: *Thread) Thread.Ended {
         switch (self.start) {
             .in_place => thread.inPlace(),
@@ -52,50 +43,46 @@ test "a thread is put on its core and in its class, is in place, stops when aske
     var probe: Probe = .{};
     var thread: Thread = .init(spec(priority, lastCpu()));
     try testing.expectEqual(Thread.State.not_started, thread.current());
-    try thread.start(Probe, &probe, Probe.setup, Probe.body);
+    try thread.start(Probe, &probe, Probe.body);
     try testing.expectEqual(Thread.Placed.in_place, thread.awaitInPlace(limit_ns));
     thread.askToStop();
     thread.join();
     try testing.expectEqual(Thread.State{ .ended = .requested }, thread.current());
-    // the setup ran on the new thread, before the body
-    try testing.expect(probe.set_up);
-    try testing.expectEqual(@as(u32, 0), probe.turns_at_setup);
 }
 
 test "a body that ends before it is in place is told to the starter as ended, not waited out" {
     var probe: Probe = .{ .start = .fails };
     var thread: Thread = .init(spec(priority, lastCpu()));
-    try thread.start(Probe, &probe, null, Probe.body);
+    try thread.start(Probe, &probe, Probe.body);
     try testing.expectEqual(Thread.Placed{ .ended = .body }, thread.awaitInPlace(limit_ns));
     thread.join();
     try testing.expectEqual(@as(u32, 0), probe.turns);
 }
 
-test "a thread that cannot be put in its class ends with that fault; its setup ran and its body did not" {
+test "a thread that cannot be put in its class ends with that fault; its body did not run" {
     // priority 0 is not a SCHED_FIFO priority: refused whoever asks
     var probe: Probe = .{};
     var thread: Thread = .init(spec(0, lastCpu()));
-    try thread.start(Probe, &probe, Probe.setup, Probe.body);
+    try thread.start(Probe, &probe, Probe.body);
     try testing.expectEqual(Thread.Placed{ .ended = .scheduler }, thread.awaitInPlace(limit_ns));
     thread.join();
-    try testing.expect(probe.set_up);
     try testing.expectEqual(@as(u32, 0), probe.turns);
 }
 
-test "a thread that cannot be put on its core ends with that fault before its setup" {
+test "a thread that cannot be put on its core ends with that fault; its body did not run" {
     // no machine these run on has a core numbered 255
     var probe: Probe = .{};
     var thread: Thread = .init(spec(priority, 255));
-    try thread.start(Probe, &probe, Probe.setup, Probe.body);
+    try thread.start(Probe, &probe, Probe.body);
     try testing.expectEqual(Thread.Placed{ .ended = .affinity }, thread.awaitInPlace(limit_ns));
     thread.join();
-    try testing.expect(!probe.set_up);
+    try testing.expectEqual(@as(u32, 0), probe.turns);
 }
 
 test "the wait gives up at its limit while the thread is still starting" {
     var probe: Probe = .{ .start = .never_in_place };
     var thread: Thread = .init(spec(priority, lastCpu()));
-    try thread.start(Probe, &probe, null, Probe.body);
+    try thread.start(Probe, &probe, Probe.body);
     try testing.expectEqual(Thread.Placed.late, thread.awaitInPlace(20 * std.time.ns_per_ms));
     try testing.expectEqual(Thread.State.starting, thread.current());
     thread.askToStop();
@@ -129,7 +116,7 @@ test "a thread with no deadline is in the default class, whatever class started 
             self.maker = linux.syscall1(.sched_getscheduler, 0);
             var classed: Classed = .{};
             var inner: Thread = .init(.{ .name = "frame-default", .cpu = lastCpu(), .class = .default, .stack_bytes = stack_bytes });
-            inner.start(Classed, &classed, null, Classed.body) catch return .failed;
+            inner.start(Classed, &classed, Classed.body) catch return .failed;
             if (inner.awaitInPlace(limit_ns) != .in_place) return .failed;
             self.seen = classed.policy;
             inner.askToStop();
@@ -144,7 +131,7 @@ test "a thread with no deadline is in the default class, whatever class started 
     };
     var starter: Starter = .{};
     var outer: Thread = .init(spec(priority, lastCpu()));
-    try outer.start(Starter, &starter, null, Starter.body);
+    try outer.start(Starter, &starter, Starter.body);
     try testing.expectEqual(Thread.Placed.in_place, outer.awaitInPlace(limit_ns));
     outer.askToStop();
     outer.join();
@@ -187,7 +174,7 @@ const deep_stack_bytes = 256 * 1024;
 test "a thread with a deadline has met every page of its stack before its body runs: a deep write there faults on none" {
     var deep: Deep = .{};
     var thread: Thread = .init(.{ .name = "frame-deep", .cpu = lastCpu(), .class = .{ .fifo = priority }, .stack_bytes = deep_stack_bytes });
-    try thread.start(Deep, &deep, null, Deep.body);
+    try thread.start(Deep, &deep, Deep.body);
     // the body is in place and then done at once: its end is what is waited for
     thread.join();
     try testing.expectEqual(Thread.State{ .ended = .requested }, thread.current());

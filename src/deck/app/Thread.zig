@@ -9,8 +9,7 @@
 //! sees a thread that has ended together with why:
 //!
 //!   not_started  until `start`
-//!   starting     spawned: the frame names it, puts it on its core, runs its setup there if
-//!                it has one (still in the scheduler's default class), puts it in its class,
+//!   starting     spawned: the frame names it, puts it on its core, puts it in its class,
 //!                then gives it to the body, which opens what is its own
 //!   in_place     the body said so (`inPlace`): it is on its core, in its class, and what it
 //!                needs is open
@@ -100,16 +99,13 @@ pub fn init(spec: Spec) Thread {
     return .{ .spec = spec };
 }
 
-/// Spawn the thread. `setup`, where there is one, is given `context` on the new thread once
-/// it is on its core and before it is put in its class: what it starts there takes that core
-/// and the default class. `body` is given `context` and this frame once the thread is named,
+/// Spawn the thread. `body` is given `context` and this frame once the thread is named,
 /// on its core and in its class; it calls `inPlace` when what it needs is open, runs until
 /// its work is over or it is asked to stop, and returns which.
 pub fn start(
     self: *Thread,
     comptime Context: type,
     context: *Context,
-    comptime setup: ?fn (*Context) void,
     comptime body: fn (*Context, *Thread) Ended,
 ) std.Thread.SpawnError!void {
     std.debug.assert(self.current() == .not_started);
@@ -118,7 +114,6 @@ pub fn start(
         fn run(thread: *Thread, ctx: *Context) void {
             os.sched.nameThread(thread.spec.name);
             os.sched.pinToCpu(thread.spec.cpu) catch return thread.end(.affinity);
-            if (setup) |f| f(ctx);
             // a thread with a deadline never meets a page of its stack for the first time
             // in a turn: all of it is touched now, before the thread is given its class
             if (thread.spec.class == .fifo and thread.spec.stack_bytes > stack_kept) touchStack(thread.spec.stack_bytes - stack_kept);

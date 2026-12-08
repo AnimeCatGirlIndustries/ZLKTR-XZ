@@ -84,7 +84,7 @@ pub fn init(self: *Mounter) error{NoCounter}!void {
 }
 
 pub fn start(self: *Mounter) std.Thread.SpawnError!void {
-    try self.thread.start(Mounter, self, null, body);
+    try self.thread.start(Mounter, self, body);
 }
 
 /// Ask. False, with nothing asked, when as many wait as may, asked or answered and not taken.

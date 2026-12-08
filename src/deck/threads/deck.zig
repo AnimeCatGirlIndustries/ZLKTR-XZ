@@ -103,7 +103,7 @@ pub fn Of(comptime A: type) type {
         }
 
         pub fn start(self: *Self) std.Thread.SpawnError!void {
-            try self.thread.start(Self, self, null, body);
+            try self.thread.start(Self, self, body);
         }
 
         /// Ask the thread to stop and wait for it: a deck that is heard fades first, over

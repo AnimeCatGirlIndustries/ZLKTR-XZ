@@ -184,7 +184,7 @@ pub fn init(self: *Disk, shared: *Shared, tracks: *arena.Deck, region: []u8) voi
 }
 
 pub fn start(self: *Disk) std.Thread.SpawnError!void {
-    try self.thread.start(Disk, self, null, body);
+    try self.thread.start(Disk, self, body);
 }
 
 /// Ask the thread to stop and wait for it: its drives are let go first, each within the

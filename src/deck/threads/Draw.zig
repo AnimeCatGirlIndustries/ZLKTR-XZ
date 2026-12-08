@@ -155,7 +155,7 @@ pub fn init(self: *Draw, shared: *Shared, decks: [board.decks]FromDeck, of_disk:
 }
 
 pub fn start(self: *Draw) std.Thread.SpawnError!void {
-    try self.thread.start(Draw, self, null, body);
+    try self.thread.start(Draw, self, body);
 }
 
 /// Ask the thread to stop and wait for it: it looks once a turn, and a turn is a frame

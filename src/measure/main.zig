@@ -90,7 +90,7 @@ fn readBlocks(blocks: u32) Exit {
         .class = .{ .fifo = board.fifo.deck_thread },
         .stack_bytes = block.stack_bytes,
     });
-    thread.start(Made, &made, null, body) catch |e| {
+    thread.start(Made, &made, body) catch |e| {
         log.err("the thread could not be started: {s}", .{@errorName(e)});
         return .not_read;
     };

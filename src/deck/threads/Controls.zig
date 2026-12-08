@@ -261,7 +261,7 @@ pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck, of_disk:
 }
 
 pub fn start(self: *Controls) std.Thread.SpawnError!void {
-    try self.thread.start(Controls, self, null, body);
+    try self.thread.start(Controls, self, body);
 }
 
 /// Ask the thread to stop and wait for it: the outputs are taken down first, once the
