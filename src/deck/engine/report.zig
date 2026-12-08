@@ -428,8 +428,13 @@ test "a playing deck's report: its load, its length, where its next block starts
     try testing.expectEqual(deck.stepOf(100_000), report.step);
     try testing.expectEqual(r.made.at, report.at);
     try testing.expectEqual(@as(u32, 140), report.at.frame);
-    // a load's cue point is the track's first frame
+    // a load's cue point is the track's first frame; stopped past frame 140 and CUE pressed,
+    // the cue is marked where the deck stands, by the deck's rule, and the report says it
     try testing.expectEqual(@as(u32, 0), report.cue);
+    const marked = sent(sent(r.deck, play).deck, .{ .reply = .{ .edges = .{ .cue = true }, .ns = 0 } }).deck;
+    const cue = marked.track.loaded.cue;
+    try testing.expect(cue >= 140 and cue <= 141);
+    try testing.expectEqual(cue, of(&marked, .of(&r), said, false).cue);
     try testing.expectEqual(deck.Transport.playing, report.transport);
     try testing.expectEqual(@as(i32, 100_000), report.tempo);
     try testing.expectEqual(@as(u8, 0), report.starved);
