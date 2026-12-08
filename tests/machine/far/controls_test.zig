@@ -266,7 +266,7 @@ fn loadAsked(running: *Running, of: board.Deck) bool {
     return false;
 }
 
-test "LOAD pressed at its link's far end is a load asked of the disk thread, with its wake: for every row the map binds to it" {
+test "LOAD pressed at its link's far end opens the browser when it is closed, and with it open on a file is a load asked of the disk thread, with its wake: for every row the map binds to it" {
     var bound: u32 = 0;
     for (deck.links.control_map.map) |row| {
         if (row.reads != .control) continue;
@@ -281,12 +281,24 @@ test "LOAD pressed at its link's far end is a load asked of the disk thread, wit
     }
 
     var running: Running = .{};
+    // a page of files for the browser to open on
+    var page: deck.disk.browser.View = .{ .generation = 6, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 1 };
+    page.rows[0] = .{ .name = .of("tone.wav"), .directory = false, .bytes = 100 };
+    running.browser.publish(&page);
     try running.begin();
     defer {
         running.stop();
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
+    // the browser closed: the first LOAD opens it and asks no load
+    for (deck.links.control_map.map) |row| {
+        if (row.reads != .control or row.reads.control != .load) continue;
+        try press(&running, row, &browserOpened, row.reads.control.load);
+        break;
+    }
+    var request: deck.disk.Request = undefined;
+    while (running.requests.pop(&request)) try testing.expect(request != .load);
     for (deck.links.control_map.map) |row| {
         if (row.reads != .control) continue;
         switch (row.reads.control) {
