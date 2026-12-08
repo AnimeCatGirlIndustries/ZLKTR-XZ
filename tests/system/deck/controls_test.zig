@@ -174,6 +174,12 @@ test "a request the disk thread's ring has no room for is counted and wakes nobo
     try made.begin();
     defer made.end();
     const controls = &made.controls;
+    // the browser open on a file, so that each LOAD asks the disk thread for a load
+    var page: deck.disk.browser.View = .{ .generation = 6, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 1 };
+    page.rows[0] = .{ .name = .of("tone.wav"), .directory = false, .bytes = 100 };
+    made.browser.publish(&page);
+    controls.look();
+    controls.feed(changed(.browse_open, 1));
     // LOAD pressed and let go more times than the ring holds, with the disk thread not running
     var presses: u32 = 0;
     while (presses < deck.disk.request.waiting + 3) : (presses += 1) {
