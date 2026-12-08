@@ -7,8 +7,7 @@
 //!
 //! PLAY is a deck's own, an edge of its jog's reply (spec/controls.md): nothing else starts a
 //! deck. So a reading asks, in the log, for PLAY on both decks, and waits for both to say
-//! they play: this program is a sitting's tool, with someone at the deck (the coordinator,
-//! 2026-11-25).
+//! they play: this program is a sitting's tool, with someone at the deck.
 //!
 //! The audio is a tone this program places in an arena of its own: a lane a deck, only as
 //! many pages as a reading at the fastest tempo walks. No drive. The card is the deck

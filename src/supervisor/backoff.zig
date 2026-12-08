@@ -15,7 +15,6 @@ pub const Decision = union(enum) {
 };
 
 pub const Policy = struct {
-    // the three numbers are xzii's (supervisor/src/backoff.zig:17-20)
     /// The delay after a first exit; doubled at each exit after it. The longest is the one
     /// before the give-up: 4 s.
     pub const base: u64 = 500 * ms;

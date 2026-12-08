@@ -21,8 +21,8 @@ const block = @import("recovery").block;
 /// What `--version` writes. The caller refuses a writer that says anything else.
 const version = "mtd-block-write v1\n";
 
-/// The most a block's file may hold, and it must hold less: 256 KiB, the old project's
-/// number (xzii recovery/mtd.zig), nearly twice the unit's raw block of 135,168 bytes.
+/// The most a block's file may hold, and it must hold less: 256 KiB, nearly twice the
+/// unit's raw block of 135,168 bytes.
 const file_limit = 256 * 1024;
 
 /// Where the file is read to, a byte short of the limit, so that a file that fills it is

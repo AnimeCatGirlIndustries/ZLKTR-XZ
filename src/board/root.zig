@@ -2,20 +2,18 @@
 //! and who outranks whom among the real-time threads. One home, read by the deck program
 //! and by the supervisor; a number that only one program reads stays in that program.
 //!
-//! Each value is xzii's, with where xzii held it. When the deck's own configuration moves
-//! here from xzii, a number that is already in this file is read from it, never written a
-//! second time there: the deck threads' and the timing thread's priorities are such.
+//! A number that is in this file is read from it, never written a second time in the deck's
+//! own configuration: the deck threads' and the timing thread's priorities are such.
 const std = @import("std");
 
 pub const cores = struct {
     /// The core the deck threads have to themselves: the kernel's command line keeps the
     /// scheduler, the tick and device interrupts off it, and the supervisor puts the audio
-    /// interrupt on it (xzii deck/board.zig:101, `cpu.audio`; supervisor/src/plan.zig:118,
-    /// `audio_cpu`).
+    /// interrupt on it.
     pub const audio: u8 = 3;
 
     /// The core every other thread of the deck program runs on: the controls, the drawing,
-    /// the disk thread and its helper (xzii deck/board.zig:101, `cpu.ui`). The supervisor's
+    /// the disk thread and its helper. The supervisor's
     /// group for the program is these two cores and no other.
     pub const program: u8 = 2;
 };
@@ -23,13 +21,11 @@ pub const cores = struct {
 /// SCHED_FIFO priorities, highest first. The order is what matters, and is asserted below.
 pub const fifo = struct {
     /// The audio interrupt's thread: above the deck threads, or a deck thread woken on the
-    /// same core pre-empts it and waits on the stream lock it still holds (xzii
-    /// supervisor/src/plan.zig:120).
+    /// same core pre-empts it and waits on the stream lock it still holds.
     pub const audio_interrupt: i32 = 85;
-    /// A deck thread (xzii deck/config.zig:347, `audio.thread_priority`).
+    /// A deck thread.
     pub const deck_thread: i32 = 80;
-    /// What the kernel gives an interrupt's thread that nobody has moved (xzii
-    /// deck/config.zig:67).
+    /// What the kernel gives an interrupt's thread that nobody has moved.
     pub const kernel_interrupt_threads: i32 = 50;
 };
 
@@ -48,8 +44,7 @@ pub const links = @import("links.zig");
 
 /// The kernel's drivers of the interface the network may be on, the first that runs one
 /// being it: the SoC's Ethernet controller (`fec`), the unit's one interface and the
-/// emulated machine's on both of its starts (xz-emu 7948bad put the direct start's network
-/// on it, 2026-11-23, where a virtio card had carried it). The supervisor stands the
+/// emulated machine's on both of its starts. The supervisor stands the
 /// network up on it; the deck program says its state.
 pub const ethernet_drivers = [_][]const u8{"fec"};
 

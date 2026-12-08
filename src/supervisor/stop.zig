@@ -6,11 +6,9 @@
 const std = @import("std");
 const units = @import("units.zig");
 
-/// How long the program has from the switch to its exit before it is ended (xzii
-/// supervisor/src/stop.zig:9).
+/// How long the program has from the switch to its exit before it is ended.
 const deadline_ns: u64 = 12 * units.s;
-/// How long an ended program is waited for before the stop goes on without its exit (xzii
-/// supervisor/src/stop.zig:11).
+/// How long an ended program is waited for before the stop goes on without its exit.
 const kill_wait_ns: u64 = 1 * units.s;
 
 /// What a run ends in, once its stop is done.

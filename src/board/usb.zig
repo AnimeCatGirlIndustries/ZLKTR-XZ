@@ -5,14 +5,12 @@
 //!
 //! The panel's labels are the other way round from the hub's ports. The socket nearest the
 //! screen, labelled "USB 1" on the panel, is the hub's port 2: a stick plugged there on the
-//! unit was found as `1-1.2` and mounted under `2` (2026-11-23, Colin at the unit, the disk
-//! thread's line read by xzii-services). So the panel's "USB 2" is the hub's port 1, by
-//! there being two; nothing has yet been plugged into it on the unit.
+//! unit is found as `1-1.2` and mounted under `2` (read in the disk thread's line). So the
+//! panel's "USB 2" is the hub's port 1, by there being two.
 //!
 //! The program names a socket as the panel does, everywhere a person reads it: its log, the
-//! directory its drive is mounted in, and which is first (the coordinator's word, from
-//! Colin's finding, 2026-11-23). Only the kernel's names and the emulator's runner go by
-//! the hub's port.
+//! directory its drive is mounted in, and which is first. Only the kernel's names and the
+//! emulator's runner go by the hub's port.
 const std = @import("std");
 
 /// A socket, by the panel's label.

@@ -26,8 +26,8 @@ const Exit = enum(u8) { not_restarted = 1, not_told = 2 };
 const modes_path = "/sys/class/reboot-mode/syscon-reboot-mode/reboot_modes";
 const mounts_path = "/proc/mounts";
 
-/// The most one of those files may hold, and it must hold less: 8 KiB, the old project's
-/// number (xzii recovery/reboot.zig). A file read in part is not judged.
+/// The most one of those files may hold, and it must hold less: 8 KiB. A file read in part
+/// is not judged.
 const text_limit = 8192;
 
 pub fn main(init: std.process.Init.Minimal) u8 {

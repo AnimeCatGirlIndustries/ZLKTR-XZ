@@ -12,8 +12,7 @@
 //!   recovery   no program and no audio policy: the network, SSH and the serial shell
 //!
 //! The memory and cgroup numbers are starting values chosen from the memory size and the
-//! core count; none has been tried on a deck. Every value is xzii's (supervisor/src/plan.zig,
-//! cgroups.zig).
+//! core count; none has been tried on a deck.
 const std = @import("std");
 const board = @import("board");
 const os = @import("os");
@@ -265,8 +264,8 @@ const identity: Identity = .{ .partition = "env", .sectors = 8, .interface = eth
 
 /// The interfaces brought up, in this order: the loopback, which the kernel creates down,
 /// and the Ethernet, which BusyBox's DHCP client does not bring up itself. The supervisor
-/// does it by its own call: standing the network up is its job (Colin, 2026-11-22), and no
-/// `ip` need be in the image for it.
+/// does it by its own call: standing the network up is its job, and no `ip` need be in the
+/// image for it.
 const interfaces = [_][:0]const u8{ "lo", identity.interface };
 
 /// The nodes of the microcontroller links the program opens, in the links' order. The
