@@ -244,7 +244,6 @@ Each is deleted with the tests that exist only for it, or given its caller.
 | Code | Who |
 |---|---|
 | The jog display's cue, loop and BPM path (`links/jog_display.zig`) | — |
-| `Said.outputs` and `Said.written` of the controls thread, read by the far tests alone | — |
 | `Peer.forget` | — |
 | `List.line`, `Op.wave_down`, the unused `Limits` fields (`src/draw/`) | — |
 

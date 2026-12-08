@@ -114,6 +114,8 @@ pub const Network = struct {
 /// driver dropped.
 pub const JogLink = struct {
     replies: u32 = 0,
+    /// Display frames the controls thread wrote it in the last second.
+    drawn: u32 = 0,
     opens: u32 = 0,
     gaps: u32 = 0,
 };
@@ -123,6 +125,8 @@ pub const Status = struct {
     /// Each controller link's replies the controls thread read in the last second, by the
     /// board's table: the jogs' are not among them, since each deck reads its own.
     replies: [board.links.count]u32 = @splat(0),
+    /// Whether the outputs are open, as the controls thread last confirmed.
+    outputs_open: bool = false,
     /// Each deck's jog link, as its deck's thread counts it.
     jogs: [board.decks]JogLink = @splat(.{}),
     sound: [board.decks]Sound = @splat(.{}),

@@ -442,6 +442,8 @@ const Gathered = struct {
     status: info.Status = .{},
     replies: [board.links.count]u32 = @splat(0),
     replies_ns: u64 = 0,
+    written: [board.links.count]u32 = @splat(0),
+    drawn: [board.decks]u32 = @splat(0),
     jog_replies: [board.decks]u32 = @splat(0),
     jog_ns: [board.decks]u64 = @splat(0),
 };
@@ -461,8 +463,15 @@ fn gather(g: *Gathered) void {
             per.* = info.perSecond(now, last.*, elapsed);
             last.* = now;
         }
+        // each jog's display frames, which the controls thread writes
+        for (std.enums.values(board.Deck), &g.drawn) |deck, *drawn| {
+            const link = @backingInt(board.links.Id.jog_l) + @backingInt(deck);
+            drawn.* = info.perSecond(said.written[link], g.written[link], elapsed);
+        }
+        g.written = said.written;
         g.replies_ns = now_ns;
         status.touch = said.touch;
+        status.outputs_open = said.outputs == .up;
     }
     for (&status.sound, &status.jogs, &decks_shared, &g.jog_replies, &g.jog_ns) |*sound, *jog, *of_deck, *last, *last_ns| {
         var report: engine.Report = undefined;
@@ -478,6 +487,7 @@ fn gather(g: *Gathered) void {
             last_ns.* = now_ns;
         }
     }
+    for (&status.jogs, g.drawn) |*jog, drawn| jog.drawn = drawn;
     var drawn: Draw.Said = undefined;
     if (draw_shared.said.read(&drawn) != null) {
         status.refresh_us = drawn.refresh_us;

@@ -437,8 +437,9 @@ A value that could not be had is dim.
 | 2 | `KERNEL` | the release, or `--` | `uname` |
 | 3 | `BOOT LOADER` | the version, then our build of it when the tree names one; `--` | `/proc/device-tree/chosen/u-boot,version`, `.../xzii,u-boot-build` |
 | 4 | `HARDWARE` | heading | |
-| 5, 6 | `LINK POWER`, `LINK MIXER` | `N/S`, or `SILENT` | the controls thread's count of replies, over a beat |
-| 7, 8 | `LINK JOG L`, `LINK JOG R` | `N/S`, then `REOPENED N` and `GAPS N` when not 0; `SILENT` | the deck's own counts |
+| 5 | `LINK POWER` | `N/S OUTPUTS OPEN` or `N/S OUTPUTS NOT OPEN`, or `SILENT` | the controls thread's count of replies, over a beat, and the outputs as it last confirmed them (`Controls.Said.outputs`) |
+| 6 | `LINK MIXER` | `N/S`, or `SILENT` | the controls thread's count of replies, over a beat |
+| 7, 8 | `LINK JOG L`, `LINK JOG R` | `N/S`, then `DRAWN N/S` (the display frames written it a second), `REOPENED N` and `GAPS N` when not 0; `SILENT` | the deck's own counts; the frames, the controls thread's (`Controls.Said.written`) |
 | 9 | `SOUND` | each deck's phase (`RUNNING`, `SUSPENDED`, `TRYING`, `FADING`, `DONE`, `FAILED`, `--`), then `UNDERRUNS N`, both decks' summed | the decks' reports and counts |
 | 10 | `DISPLAY` | `60.0 HZ REPEATED N`, or `--` | `Draw.Said` |
 | 11 | `TOUCH` | `FOUND`, or `NOT FOUND` | `Controls.Said.touch` |

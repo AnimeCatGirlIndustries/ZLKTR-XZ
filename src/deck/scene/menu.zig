@@ -274,7 +274,8 @@ pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairi
         .build => .{ .text = print(buf, "{s}{s}", .{ v.build.slice(), if (v.changed) " CHANGED" else "" }) },
         .kernel => if (v.kernel.len == 0) none() else .{ .text = v.kernel.slice() },
         .loader => if (v.loader) |*l| .{ .text = if (v.loader_build) |*b| print(buf, "{s} {s}", .{ std.mem.trimEnd(u8, l.slice(), " "), b.slice() }) else l.slice() } else none(),
-        .link_power, .link_mixer => link(s.replies[@backingInt(linkOf(row))], buf),
+        .link_power => if (s.replies[@backingInt(board.links.Id.power)] == 0) link(0, buf) else .{ .text = print(buf, "{d}/S OUTPUTS {s}", .{ s.replies[@backingInt(board.links.Id.power)], if (s.outputs_open) "OPEN" else "NOT OPEN" }) },
+        .link_mixer => link(s.replies[@backingInt(board.links.Id.mixer)], buf),
         .link_jog_l => jogLink(s.jogs[@backingInt(board.Deck.left)], buf),
         .link_jog_r => jogLink(s.jogs[@backingInt(board.Deck.right)], buf),
         .sound => .{ .text = print(buf, "{s} {s} UNDERRUNS {d}", .{ phaseName(s.sound[@backingInt(board.Deck.left)].phase), phaseName(s.sound[@backingInt(board.Deck.right)].phase), s.sound[@backingInt(board.Deck.left)].underruns +| s.sound[@backingInt(board.Deck.right)].underruns }) },
@@ -313,23 +314,18 @@ fn print(buf: []u8, comptime fmt: []const u8, args: anytype) []const u8 {
     return std.fmt.bufPrint(buf, fmt, args) catch buf;
 }
 
-fn linkOf(row: InfoRow) board.links.Id {
-    return switch (row) {
-        .link_power => .power,
-        .link_mixer => .mixer,
-        else => unreachable,
-    };
-}
-
-/// A deck's jog link: its replies a second, or that it said nothing; and when it was opened
-/// again after its node went, or the driver dropped replies, how often.
+/// A deck's jog link: its replies a second, or that it said nothing; the display frames
+/// written it a second, when any; and when it was opened again after its node went, or the
+/// driver dropped replies, how often.
 fn jogLink(j: info.JogLink, buf: []u8) Said {
     if (j.replies == 0) return .{ .text = "SILENT", .ink = palette.dim };
+    var at = std.Io.Writer.fixed(buf);
+    at.print("{d}/S", .{j.replies}) catch {};
+    if (j.drawn != 0) at.print(" DRAWN {d}/S", .{j.drawn}) catch {};
     const reopened = j.opens -| 1;
-    if (reopened == 0 and j.gaps == 0) return .{ .text = print(buf, "{d}/S", .{j.replies}) };
-    if (j.gaps == 0) return .{ .text = print(buf, "{d}/S REOPENED {d}", .{ j.replies, reopened }) };
-    if (reopened == 0) return .{ .text = print(buf, "{d}/S GAPS {d}", .{ j.replies, j.gaps }) };
-    return .{ .text = print(buf, "{d}/S REOPENED {d} GAPS {d}", .{ j.replies, reopened, j.gaps }) };
+    if (reopened != 0) at.print(" REOPENED {d}", .{reopened}) catch {};
+    if (j.gaps != 0) at.print(" GAPS {d}", .{j.gaps}) catch {};
+    return .{ .text = at.buffered() };
 }
 
 /// A link's replies a second, or that it said nothing.
@@ -509,6 +505,11 @@ test "what each row says of the hardware and the network, and dim where nothing 
     s.drives[0] = .{ .present = volume.Name.of("sda1").? };
     s.network = .{ .name = .of("eth0"), .state = .up, .speed_mbps = 100, .address = .{ 10, 0, 0, 7 } };
     try testing.expectEqualStrings("500/S", value(.link_mixer, &versions, &s, null, &buf).text.?);
+    // the power controller's link with the outputs as last confirmed
+    s.replies[@backingInt(board.links.Id.power)] = 500;
+    try testing.expectEqualStrings("500/S OUTPUTS NOT OPEN", value(.link_power, &versions, &s, null, &buf).text.?);
+    s.outputs_open = true;
+    try testing.expectEqualStrings("500/S OUTPUTS OPEN", value(.link_power, &versions, &s, null, &buf).text.?);
     try testing.expectEqualStrings("RUNNING RUNNING UNDERRUNS 3", value(.sound, &versions, &s, null, &buf).text.?);
     try testing.expectEqualStrings("60.0 HZ REPEATED 3", value(.display, &versions, &s, null, &buf).text.?);
     try testing.expectEqualStrings("FOUND", value(.touch, &versions, &s, null, &buf).text.?);
@@ -584,6 +585,9 @@ test "INFO's jog links, from each deck's own counts: replies a second, and when 
     try testing.expectEqualStrings("498/S REOPENED 2", value(.link_jog_r, &versions, &s, null, &buf).text.?);
     s.jogs[1] = .{ .replies = 498, .opens = 1, .gaps = 4 };
     try testing.expectEqualStrings("498/S GAPS 4", value(.link_jog_r, &versions, &s, null, &buf).text.?);
+    // the display frames the controls thread wrote it a second
+    s.jogs[1].drawn = 93;
+    try testing.expectEqualStrings("498/S DRAWN 93/S GAPS 4", value(.link_jog_r, &versions, &s, null, &buf).text.?);
     // the controls thread's replies of the jog links say nothing of them now
     s.replies[@backingInt(board.links.Id.jog_l)] = 0;
     try testing.expectEqualStrings("500/S", value(.link_jog_l, &versions, &s, null, &buf).text.?);
