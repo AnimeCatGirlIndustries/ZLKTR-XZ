@@ -389,6 +389,11 @@ codec, which writes only what is not the table's default (a file of the defaults
 | `vinyl.lift_ms` | a deck's, 0 to 5,000 | 100 (`config.control.lift_default_ms`) |
 | `vinyl.locked` | a deck's | off |
 | `jog.display` | one for the machine: `info`, `simple`, `artwork` | `simple` |
+| `mixer.channel_fader_curve`, `mixer.crossfader_curve` | one for the machine: `curve1`, `curve2`, `curve3` | `curve2` |
+| `mixer.master_attenuator`, `mixer.booth_attenuator` | one for the machine: `0db`, `-6db`, `-12db` | `0db` |
+| `mixer.eq_curve` | one for the machine: `equalizer`, `isolator` | `equalizer` |
+| `mixer.master_eq` | one for the machine: `master_out`, `master_out_and_booth` | `master_out` |
+| `mixer.peak_limiter` | one for the machine | on |
 
 A value both decks share is one line; one they do not is a line a deck
 (`deck2.vinyl.brake_ms = 700`).
