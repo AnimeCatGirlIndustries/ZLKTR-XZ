@@ -6,4 +6,5 @@ test {
     _ = @import("display_test.zig");
     _ = @import("picture_test.zig");
     _ = @import("thread_test.zig");
+    _ = @import("touch_picture_test.zig");
 }

@@ -545,7 +545,7 @@ against these in turn; the first that takes it ends it.
 | The draw thread: the picture follows what is published (decks, overlay, menu, browser, pairing box) | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |
-| A finger on a flank block through the controls thread and the draw thread to the panel on the picture | `tests/machine/far/touch_picture_test.zig` | machine |
+| A finger on a flank block through the controls thread and the draw thread to the panel on the picture | `tests/machine/display/touch_picture_test.zig` | machine |
 | The browser's and pairing's requests reach their rings | `tests/system/deck/controls_test.zig` | system |
 
 The areas are `deck` (the pure suites and `src/draw/`), `display`, and `far`.
