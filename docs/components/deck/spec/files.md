@@ -270,7 +270,7 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 
 | Stage | Does |
 |---|---|
-| Commit (`parse`) | in order, each failure a refusal: the container's header; the rate is one of `config.arena.file_rates` (`unsupported_rate`); the audio begins inside the file (`incomplete`); the length at 44,100 Hz (zlktr-core's `units.framesAt`) is not 0 (`empty`) and at most `config.arena.max_track_frames`, an hour (`too_long`); its pages are at most the lane's share of the arena, 10,922 pages, about 17 minutes (`too_long`); the pages are reserved (`arena.reserve`, else `out_of_memory`). A header with more before its audio than the window holds is `incomplete`. From here the lane has its `arena.Loaded`, its overview and its rows |
+| Commit (`parse`) | in order, each failure a refusal: the container's header; the rate is one of `config.arena.file_rates` (`unsupported_rate`); the audio begins inside the file (`incomplete`); the length at 44,100 Hz (zlktr-core's `units.framesAt`) is not 0 (`empty`) and at most `config.arena.max_track_frames`, an hour (`too_long`); its pages are reserved, or the lane's share of the arena (10,922 pages, about 17 minutes) for a longer track, which is streamed (below) (`arena.reserve`, else `out_of_memory`). A header with more before its audio than the window holds is `incomplete`. From here the lane has its `arena.Loaded`, its overview and its rows |
 | Reading | front to back in reads of `config.load.read_bytes` (256 KiB), one in flight, into the window after the bytes it holds; every op has `config.load.read_within_ms` (10,000). The audio may begin past what has arrived (a parser passes over the last block before it unread): the bytes to it are read through |
 | The window | when a read no longer fits, the bytes still to be used (from the next page's first source frame, or a compressed file's next frame) move to the window's start once they are `config.load.window_move_most` (512 KiB) or fewer. Nothing moves before the header is known |
 | A page's frames | `convert.needs` names the file's frames the page needs; `disk/decode.zig`'s `Decoding.frames` has them from the window. A WAV's or an AIFF's are unpacked (`pcm.unpack`); a FLAC's or an MP3's are decoded in order, a frame at a time, each from the byte the last ended at. Frames the file does not hold, having ended short of its header's word, are silence |
@@ -289,7 +289,7 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 | A row of a page the browser no longer shows is chosen | `refused` `unknown_item`, the track held staying |
 | Its load ends with an op in flight | the op is abandoned at the loader's next turn (`Files.abandon`). The region and the path stay the op's until its result, which a peer gives at once and a drive when the kernel or the helper lets go; a file that result opened is closed; then the next load begins |
 
-### A track longer than its lane's share (Proposed)
+### A track longer than its lane's share
 
 A track of more pages than its lane's share (10,922 pages, about 17 minutes), up to the
 longest (`config.arena.max_track_frames`, an hour), is loaded streamed: its lane reserves its
@@ -300,7 +300,7 @@ share, and the pages it keeps follow the deck's playhead.
 | The first pass | the load as any other: the whole file read front to back, ready after its first pages. The pages of the share, `0` to `share - 1`, are made and kept. Every later page is made into the loader's own page, taken into the overview and the detail rows, and not kept: the overview is the whole track's when the pass ends |
 | Resume points | as the pass decodes, each page's point is noted (`decode.Decoding`): where its frames can be had again without the frames before. A WAV's or an AIFF's needs none (a frame's bytes are worked from its number). A FLAC's is the frame at or before the page's first frame needed. An MP3's is a frame eight of the largest frames before it (a frame's data begins at most 511 bytes back, six of the smallest frames), so minimp3's bit reservoir, its overlap and its synthesis are whole again by then, with that frame's first frame of the track. A point is two 32-bit numbers, a page each, in a table of the longest track's pages for each lane |
 | The window | what a streamed lane keeps: the head, the track's first `config.load.stream_head_pages` (323, half a minute), where a cue usually is; and the playhead's window, its share less the head, from `config.load.stream_behind_pages` (646, a minute) behind the deck's playhead, held inside the track |
-| A refill | once the first pass has ended: when the playhead's window has moved `config.load.stream_refill_pages` (1,292, two minutes) from the one last aimed at, or the playhead stands on a page the lane does not hold, a refill is asked for that window. It waits for the region as a load does, first asked first. Its turn: the pages held outside the head and the window are given up (`arena.giveUp`); the file is opened again; the run of the window's missing pages from the playhead on (or the first run, when none is after it) is read from its first page's resume point and made; the file is let go and the region freed. Each run is a turn of its own, until the window is whole |
+| A refill | once the first pass has ended (`Loader.follow`, at each look at the playheads): when the playhead's window has moved `config.load.stream_refill_pages` (1,292, two minutes) from the one last aimed at, or the playhead stands on a page the lane does not hold, a refill is asked for that window. It waits for the region as a load does, first asked first. Its turn: the pages held outside the head and the window are given up (`arena.giveUp`); the file is opened again; the run of the window's missing pages from the playhead on (or the first run, when none is after it) is read from its first page's resume point and made; the file is let go and the region freed. Each run is a turn of its own, until the window is whole |
 | What a deck hears | the window and the head as any held track. A page not held (a jump beyond them, or played to before its refill comes) is silence until it is made, as a jump into a track still loading |
 | The MP3 decoder | a frame found whose bit reservoir it cannot make (the frames before a resume point) is silence of the frame's length, so a resumed decoding counts its frames as one from the start does |
 
@@ -432,7 +432,7 @@ worst.
 
 Pure tests sit beside the code and run in the `deck` binary; system tests in
 `deck-system`; machine tests in `drive-machine` (the loads, the disk thread, the helper)
-and `files-machine` (a stick under the ring, the desktop's volume), on a stick the runner plugs into the
+and `files-machine` (a stick under the ring, the desktop's volume), and `stream-machine` (a track longer than the share), on a stick the runner plugs into the
 emulator (`zbuild/stick.zig`: an empty 31 MiB exFAT volume made by the pinned
 `mkfs.exfat`, behind a partition table; `zig build stick`). `zig build test` runs the
 pure and system tests and `codec-encoded`; `zig build test-deck -Dtest-area=drive` the
@@ -451,6 +451,8 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | A lane's name, `lane.of`, the request ring, the volumes | `disk/lane.zig`, `disk/request.zig`, `disk/io.zig` |
 | The load: a chosen file by name through the navigator (the bench's `loadNamed`), a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads, a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |
 | A track loaded and heard through a deck's thread | `tests/machine/drive/play_test.zig` |
+| A track longer than the share streamed: the first pass keeps the share and makes the whole overview; the playhead moved near the end and back, the window refilled from the resume points, the pages outside it given up, the head kept, each page its own | `tests/machine/drive/stream_test.zig` |
+| Each page resumed from its point gives the first pass's frames exactly (FLAC, MP3); an MP3 frame whose reservoir is not whole is silence of its length | `tests/encoded/main.zig`; `codec/mp3.zig` |
 | The peer: reached, a chosen file loaded, stale and unloadable choices, a load let go giving up its read so the next begins at once, a wrong server, retries | `tests/machine/drive/peer_test.zig` |
 | The navigator's first page of sources, a drive's root and the peer's `lib`, `up` to the first page, a source leaving, hidden names, pages, staleness, borrowed paths and volumes | `disk/browser.zig` |
 | What a page needs and how it is made | `disk/convert.zig` |
@@ -491,7 +493,10 @@ Defects:
 
 Unbuilt, or a stand-in:
 
-- A track over the lane's share, about 17 minutes, is refused: a track is reserved and made whole. A jump far into a track still loading is silence until its pages are made. Proposed: streamed (above, "A track longer than its lane's share").
+- A jump far into a track still loading is silence until its pages are made; so is a jump in a streamed track beyond its head and its window, until its refill makes it.
+- A streamed track's head stands for the deck's cue, which is not published to the disk thread: a cue placed past the head and the window is silence at CUE until a refill.
+- A streamed track's first pass plays as any load: played past the share before the pass ends, the pages past it are silence until the first refill, which waits for the pass.
+- Not shown on the unit: a streamed track played through, and a refill's read beside the other deck's load.
 - The peer's default rule takes only the first library; one peer at a time, a desktop.
 - The navigator lists a whole directory for every page, and shows nothing until its end; the loader keeps one op in flight, so a read of `config.load.read_bytes` is several messages one after another.
 - Waveform bands are 0; one stem.

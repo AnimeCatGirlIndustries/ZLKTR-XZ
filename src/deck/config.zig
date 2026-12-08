@@ -632,6 +632,19 @@ pub const load = struct {
     /// seconds, which was xzii's window at a point (its `stream.point_frames`).
     pub const ready_pages = 22;
 
+    /// A choice: a streamed track's head, its first pages always kept: half a minute, where a
+    /// cue usually is (the deck's cue point is not published to the disk thread).
+    pub const stream_head_pages = 323;
+
+    /// A choice: a streamed track's pages kept behind the deck's playhead, for a scratch or a
+    /// jump back: a minute. The rest of the lane's share, less the head, is ahead of it.
+    pub const stream_behind_pages = 646;
+
+    /// A choice: how far the playhead's window moves before a refill makes the pages it
+    /// gained: two minutes, so a track playing through is refilled every two minutes, each
+    /// refill reading two minutes of the file.
+    pub const stream_refill_pages = 1_292;
+
     /// A choice: reads of a file that may fail one after another before nothing more of it
     /// is read.
     pub const read_tries = 3;

@@ -78,27 +78,6 @@ fn sampleOf(i: usize) i16 {
     return @intCast(@as(i32, @intCast(i % 20_000)) - 10_000);
 }
 
-/// Take away every file of a mounted drive's root, whatever case left it: the kernel's own
-/// records of a directory's entries, a file's kind 8, its name after 19 bytes.
-fn clearRoot(comptime path: [*:0]const u8) !void {
-    const dir = os.sys.open(path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse return error.TestUnexpectedResult;
-    defer os.sys.close(dir);
-    var buf: [4096]u8 align(8) = undefined;
-    while (true) {
-        const got = linux.getdents64(dir, &buf, buf.len);
-        try testing.expect(!os.sys.failed(got));
-        if (got == 0) break;
-        var at: usize = 0;
-        while (at < got) {
-            const len = std.mem.readInt(u16, buf[at + 16 ..][0..2], .little);
-            const name: [*:0]const u8 = @ptrCast(buf[at + 19 ..].ptr);
-            if (buf[at + 18] == 8) try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.unlinkat(dir, name, 0)));
-            at += len;
-        }
-    }
-    linux.sync();
-}
-
 /// Whether every frame of a track's page is resident.
 fn resident(arena: *Arena, of: deck.arena.Loaded, page: u32) bool {
     return deck.arena.read.run(Arena, arena, of, page * 4096, &heard) == 0;
@@ -261,7 +240,7 @@ test "a file at 48,000 Hz is converted as it is loaded: its length is in the are
     far.stickPlug(.usb_2);
     errdefer far.stickPull(.usb_2);
     _ = try bench.awaitState(shared, .usb_2, .present);
-    try clearRoot("/run/stick/2");
+    try bench.clearRoot("/run/stick/2");
 
     // a file that is no container the loader takes, chosen: nothing is loaded, and why is said
     try bench.putFile("/run/stick/2/readme.txt", "no audio here");
@@ -502,7 +481,7 @@ test "the loader's reading (measure load), with the program's own disk thread: a
         defer running.end();
         far.stickPlug(.usb_1);
         _ = try bench.awaitState(&running.shared, .usb_1, .present);
-        try clearRoot("/run/stick/1");
+        try bench.clearRoot("/run/stick/1");
         try bench.putFile("/run/stick/1/readme.txt", "no audio here");
     }
     errdefer far.stickPull(.usb_1);
@@ -608,7 +587,7 @@ test "an AIFF on the stick is loaded as a WAV is: its big-endian frames are the 
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
-    try clearRoot("/run/stick/1");
+    try bench.clearRoot("/run/stick/1");
     try bench.putFile(path, makeAiff(&file_bytes, 44_100, tone_frames));
     try bench.forgetFiles();
     try bench.loadNamed(shared, .left, 51, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
@@ -690,7 +669,7 @@ fn makeFlac(buf: []u8, frames: u32, padding: u24) []const u8 {
         }
         std.mem.writeInt(u16, buf[at..][0..2], @intCast(n - 1), .big);
         at += 2;
-        buf[at] = crc8(buf[start..at]);
+        buf[at] = bench.crc8(buf[start..at]);
         at += 1;
         for (0..2) |ch| {
             // a verbatim subframe, no wasted bits
@@ -702,28 +681,10 @@ fn makeFlac(buf: []u8, frames: u32, padding: u24) []const u8 {
                 at += 2;
             }
         }
-        std.mem.writeInt(u16, buf[at..][0..2], crc16(buf[start..at]), .big);
+        std.mem.writeInt(u16, buf[at..][0..2], bench.crc16(buf[start..at]), .big);
         at += 2;
     }
     return buf[0..at];
-}
-
-fn crc8(bytes: []const u8) u8 {
-    var crc: u8 = 0;
-    for (bytes) |b| {
-        crc ^= b;
-        for (0..8) |_| crc = if (crc & 0x80 != 0) (crc << 1) ^ 0x07 else crc << 1;
-    }
-    return crc;
-}
-
-fn crc16(bytes: []const u8) u16 {
-    var crc: u16 = 0;
-    for (bytes) |b| {
-        crc ^= @as(u16, b) << 8;
-        for (0..8) |_| crc = if (crc & 0x8000 != 0) (crc << 1) ^ 0x8005 else crc << 1;
-    }
-    return crc;
 }
 
 test "a FLAC on the stick, bigger than the load window, is decoded as it is read: every page of its track is the file's, at its place" {
@@ -737,7 +698,7 @@ test "a FLAC on the stick, bigger than the load window, is decoded as it is read
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
-    try clearRoot("/run/stick/1");
+    try bench.clearRoot("/run/stick/1");
     const flac = makeFlac(&long_file, window_frames, 0);
     try testing.expect(flac.len > deck.config.load.window_bytes);
     try bench.putFile(path, flac);
@@ -824,7 +785,7 @@ test "an MP3 on the stick is decoded as it is read: its length is what its tags 
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
-    try clearRoot("/run/stick/1");
+    try bench.clearRoot("/run/stick/1");
     try bench.putFile(path, makeMp3(&file_bytes, count, 576, 1000));
     try bench.forgetFiles();
     try bench.loadNamed(shared, .left, 71, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
@@ -903,7 +864,7 @@ test "files whose bytes end where the loader did not look for them: an empty fil
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
-    try clearRoot("/run/stick/1");
+    try bench.clearRoot("/run/stick/1");
 
     // an empty file and the tone, both decks asked at once, the right's load waiting for the
     // left's: the empty file is refused with nothing to read, and the tone loads after it
@@ -1031,7 +992,7 @@ test "a picture in a chunk after a WAV's audio: found as the file's end arrives,
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
-    try clearRoot("/run/stick/1");
+    try bench.clearRoot("/run/stick/1");
     try bench.putFile("/run/stick/1/a tone.wav", wavWithCover(&file_bytes, tone_frames, 0));
 
     try bench.loadNamed(shared, .left, 40, .{ .drive = .usb_1 }, "a tone.wav");

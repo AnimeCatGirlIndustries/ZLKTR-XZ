@@ -67,7 +67,7 @@ The disk thread's alone.
 | `publish(ticket)` | the page is resident and readable |
 | `abandon(ticket)` | the page is free again |
 | `release(lane)` | the lane is unloaded: its load is over from that moment; then every page it held is free, those being filled too; its reservation is gone |
-| `giveUp(lane, track_page)` (Proposed) | a resident page leaves the lane and is free, as a page of a released lane does (the entry cleared, then the page closed); the lane's load goes on. False when the lane does not hold it. A streamed track's pages behind its playhead ([files.md](files.md), "A track longer than its lane's share") |
+| `giveUp(lane, track_page)` | a resident page leaves the lane and is free, as a page of a released lane does (the entry cleared, then the page closed); the lane's load goes on. False when the lane does not hold it. A streamed track's pages behind its playhead ([files.md](files.md), "A track longer than its lane's share") |
 | `loaded(lane)` | the lane's present load, the handle a deck is given. Never taken while a `release` of the lane is under way |
 | `lookup`, `held` | what the tables say |
 
@@ -98,10 +98,11 @@ either look makes the whole run silence.
 |---|---|---|---|
 | Free | nobody's, on the free stack | nothing | `take` |
 | Being filled | a lane's and counted against it; the lane's table does not name it. Up to the shape's count at once, for one lane or more, finishing in any order. It never gives way to another page | nothing | `publish`; `abandon`, and it is free; its lane unloaded, and it is free and its ticket stale |
-| Resident | named by its lane's table | its contents | `release` of its lane. Not readable from that moment |
+| Resident | named by its lane's table | its contents | `release` of its lane, or `giveUp` of it. Not readable from that moment |
 
 No page is ever given up for another: a lane's page comes from the free pages, within its
-reservation, and goes back to them when its lane is let go.
+reservation, and goes back to them when its lane is let go or the loader gives it up
+(`giveUp`, a streamed track's page outside its window).
 
 ## The reader and writer contract
 
@@ -141,7 +142,7 @@ copy was another track's. Neither check carries the other:
 | Who | Does |
 |---|---|
 | `app/lifecycle.zig` | places the arena's value among the program's locked memory; maps the pages' memory (`os.sys.mapAnonymous`) after the lock, so it is not locked and a page is had when the disk thread first fills it; never unmaps it |
-| `disk/Loader.zig`, on the disk thread | at a track's commit `reserve`s the whole track, which must fit the lane's share; `take`s each page as guaranteed, in order, one at a time; `publish`es it; `abandon`s a page half made when a load ends; `release`s the lane when its track is let go (another track committed in its place); gives `loaded` in the lane's `ready` |
+| `disk/Loader.zig`, on the disk thread | at a track's commit `reserve`s the whole track, or the lane's share for a longer one, streamed, whose pages outside its head and window it `giveUp`s ([files.md](files.md)); `take`s each page as guaranteed, in order, one at a time; `publish`es it; `abandon`s a page half made when a load ends; `release`s the lane when its track is let go (another track committed in its place); gives `loaded` in the lane's `ready` |
 | A deck's thread (`engine/block.zig`) | reads only through `read.run`, by the `Loaded` it was sent, one attempt a block: what misses is silence, counted, and never retried. It holds nothing of the arena across blocks and never asks what is resident |
 | The disk thread again | `read.run` for the detail rows a moved window gained |
 
@@ -175,6 +176,7 @@ the emulator. Every byte a test reads is written by the test.
 | Checks | Tests |
 |---|---|
 | The pool: reservations, taking within them from the free pages, nothing given up for another | `arena.zig` |
+| A page given up: free, unreadable, the load going on, its room the lane's again; a read it overtakes a miss | `arena.zig`, "a resident page given up …", "a page given up under a read …" |
 | Fills: counted and unreadable, handed back, several at once, `later`, a lane unloaded with fills under way, a stale ticket | `arena.zig` |
 | A page's life through every state and two tracks | `arena.zig`, "the life of a page: …" |
 | The read against the writer, the writer coming in at each step; a page given to another track and back during one read | `arena.zig`, "a read that a writer overtakes …", "a page given to another track and back …" |
@@ -188,7 +190,6 @@ the emulator. Every byte a test reads is written by the test.
 
 ## Open
 
-- A track longer than a lane's share, about 17 minutes, cannot be loaded: nothing streams a track through the arena. Proposed: `giveUp`, and the loader's streamed lane (files.md).
 - The loader fills one page at a time; `config.arena.filling` allows four.
 - The pages' memory is mapped and not locked.
 - A `Loaded` names a present load again after 2^24 unloads of its lane.

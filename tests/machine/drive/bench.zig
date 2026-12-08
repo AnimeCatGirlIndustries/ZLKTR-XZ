@@ -242,3 +242,44 @@ pub fn loadNamed(shared: *Disk.Shared, deck_of: board.Deck, request: u32, source
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = deck_of, .request = request, .choice = .{ .generation = view.generation, .row = row } } }));
     os.sys.signal(shared.wake);
 }
+
+/// Take away every file of a mounted drive's root, whatever case left it: the kernel's own
+/// records of a directory's entries, a file's kind 8, its name after 19 bytes.
+pub fn clearRoot(comptime path: [*:0]const u8) !void {
+    const dir = os.sys.open(path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse return error.TestUnexpectedResult;
+    defer os.sys.close(dir);
+    var buf: [4096]u8 align(8) = undefined;
+    while (true) {
+        const got = linux.getdents64(dir, &buf, buf.len);
+        try testing.expect(!os.sys.failed(got));
+        if (got == 0) break;
+        var at: usize = 0;
+        while (at < got) {
+            const len = std.mem.readInt(u16, buf[at + 16 ..][0..2], .little);
+            const name: [*:0]const u8 = @ptrCast(buf[at + 19 ..].ptr);
+            if (buf[at + 18] == 8) try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.unlinkat(dir, name, 0)));
+            at += len;
+        }
+    }
+    linux.sync();
+}
+
+/// A FLAC frame header's check: CRC-8, polynomial 0x07.
+pub fn crc8(bytes: []const u8) u8 {
+    var crc: u8 = 0;
+    for (bytes) |b| {
+        crc ^= b;
+        for (0..8) |_| crc = if (crc & 0x80 != 0) (crc << 1) ^ 0x07 else crc << 1;
+    }
+    return crc;
+}
+
+/// A FLAC frame's check: CRC-16, polynomial 0x8005.
+pub fn crc16(bytes: []const u8) u16 {
+    var crc: u16 = 0;
+    for (bytes) |b| {
+        crc ^= @as(u16, b) << 8;
+        for (0..8) |_| crc = if (crc & 0x8000 != 0) (crc << 1) ^ 0x8005 else crc << 1;
+    }
+    return crc;
+}

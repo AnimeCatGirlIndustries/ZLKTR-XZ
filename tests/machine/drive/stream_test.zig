@@ -1,0 +1,191 @@
+//! A track longer than its lane's share, streamed: the first pass, then the window kept
+//! about the playhead by refills (docs/components/deck/spec/files.md, "A track longer than
+//! its lane's share"). A binary of its own: its first pass makes 12,000 pages, and the case
+//! takes about a minute and a half on the emulator's machine.
+const std = @import("std");
+const os = @import("os");
+const board = @import("board");
+const deck = @import("deck");
+const far = @import("far");
+const bench = @import("bench.zig");
+
+const testing = std.testing;
+const Disk = deck.threads.Disk;
+const lane = deck.disk.lane;
+const Arena = deck.arena.Deck;
+
+var heard: [4096][2]f32 = undefined;
+
+/// Wait until a lane holds the track of this request, ready: the track.
+fn awaitReady(shared: *Disk.Shared, l: u8, request: u32) !lane.Track {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
+        var said: lane.Said = undefined;
+        if (shared.lane[l].read(&said) == null) continue;
+        if (said.held == .ready and said.held.ready.request == request) return said.held.ready;
+    }
+    std.debug.print("lane {d}: request {d} not ready\n", .{ l, request });
+    return error.TestUnexpectedResult;
+}
+
+/// A deck's report as its thread publishes it: playing `of`, its playhead at `frame`.
+fn reportAt(of: deck.arena.Loaded, frames: u32, frame: u32) deck.engine.Report {
+    return .{ .clock = .{}, .written = 0, .at = .{ .frame = frame }, .step = 0, .of = of, .frames = frames, .tempo = 0, .transport = .stopped, .starved = 0, .phase = .running };
+}
+
+/// Pages of the streamed case's track: more than a lane's share, so it is streamed.
+const stream_pages = 12_000;
+comptime {
+    std.debug.assert(stream_pages > Arena.share);
+}
+
+/// The value of every frame of page `p` of the streamed case's track, on the left; the
+/// right's is its negative.
+fn pageValue(p: usize) i16 {
+    return @intCast(@as(i32, @intCast(p % 20_000)) - 10_000);
+}
+
+/// A 16-bit stereo FLAC at 44,100 Hz of `pages` blocks of 4,096 samples, a page each, every
+/// sample of block p `pageValue(p)` on the left and its negative on the right: FLAC's
+/// constant subframes, so an 18-minute track is a few hundred kB on the stick and each page
+/// says which it is.
+fn makeConstantFlac(buf: []u8, pages: u32) []const u8 {
+    const block = 4096;
+    const frames = pages * block;
+    @memcpy(buf[0..4], "fLaC");
+    buf[4] = 0x80;
+    std.mem.writeInt(u24, buf[5..8], 34, .big);
+    std.mem.writeInt(u16, buf[8..10], block, .big);
+    std.mem.writeInt(u16, buf[10..12], block, .big);
+    std.mem.writeInt(u24, buf[12..15], 0, .big);
+    std.mem.writeInt(u24, buf[15..18], 0, .big);
+    std.mem.writeInt(u64, buf[18..26], (@as(u64, 44_100) << 44) | (@as(u64, 1) << 41) | (@as(u64, 15) << 36) | frames, .big);
+    @memset(buf[26..42], 0);
+    var at: usize = 42;
+    for (0..pages) |p| {
+        const number: u32 = @intCast(p);
+        const start = at;
+        // the sync code and a fixed block size; the size given at the header's end (7), the
+        // rate the stream's (0); independent channels (1), 16 bits (4)
+        buf[at..][0..4].* = .{ 0xFF, 0xF8, 0x70, 0x18 };
+        at += 4;
+        // the frame's number, as UTF-8 writes a character
+        if (number < 0x80) {
+            buf[at] = @intCast(number);
+            at += 1;
+        } else if (number < 0x800) {
+            buf[at..][0..2].* = .{ @intCast(0xC0 | (number >> 6)), @intCast(0x80 | (number & 0x3F)) };
+            at += 2;
+        } else {
+            buf[at..][0..3].* = .{ @intCast(0xE0 | (number >> 12)), @intCast(0x80 | (number >> 6 & 0x3F)), @intCast(0x80 | (number & 0x3F)) };
+            at += 3;
+        }
+        std.mem.writeInt(u16, buf[at..][0..2], block - 1, .big);
+        at += 2;
+        buf[at] = bench.crc8(buf[start..at]);
+        at += 1;
+        // two constant subframes, no wasted bits: the value, 16 bits
+        const v = pageValue(p);
+        buf[at] = 0x00;
+        std.mem.writeInt(i16, buf[at + 1 ..][0..2], v, .big);
+        buf[at + 3] = 0x00;
+        std.mem.writeInt(i16, buf[at + 4 ..][0..2], -v, .big);
+        at += 6;
+        std.mem.writeInt(u16, buf[at..][0..2], bench.crc16(buf[start..at]), .big);
+        at += 2;
+    }
+    return buf[0..at];
+}
+
+var stream_file: [42 + stream_pages * 20]u8 = undefined;
+
+/// Whether page `p` of the streamed track is resident and is its own: its first frame's left
+/// and its last frame's right the page's value, at 24-bit scale.
+fn pageIs(arena: *Arena, of: deck.arena.Loaded, p: u32) !bool {
+    if (deck.arena.read.run(Arena, arena, of, p * 4096, &heard) != 0) return false;
+    const v: f32 = @floatFromInt(@as(i32, pageValue(p)) * 256);
+    try testing.expectEqual(v * deck.arena.sample.scale, heard[0][0]);
+    try testing.expectEqual(-v * deck.arena.sample.scale, heard[4095][1]);
+    return true;
+}
+
+/// Wait until every page from `first` up to `end` is resident and its own.
+fn awaitPages(arena: *Arena, of: deck.arena.Loaded, first: u32, end: u32, within: u64) !void {
+    const until = os.sys.monotonicNs() + within;
+    var p = first;
+    while (p < end) {
+        if (try pageIs(arena, of, p)) {
+            p += 1;
+            continue;
+        }
+        if (os.sys.monotonicNs() >= until) {
+            std.debug.print("page {d} of {d} to {d} is not resident\n", .{ p, first, end });
+            return error.TestUnexpectedResult;
+        }
+        far.sleepMs(5);
+    }
+}
+
+test "a track longer than its lane's share is streamed: its first pass keeps the share and makes the whole overview; the window follows the playhead forwards and back, the head kept, each page its own" {
+    var running: bench.Running = undefined;
+    try running.begin();
+    defer running.end();
+    const shared = &running.shared;
+    const left = lane.of(.left);
+    const arena = running.arena();
+    const path = "/run/stick/1/a long set.flac";
+    const head = deck.config.load.stream_head_pages;
+    const window = Arena.share - head;
+    const behind = deck.config.load.stream_behind_pages;
+
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    try bench.clearRoot("/run/stick/1");
+    try bench.putFile(path, makeConstantFlac(&stream_file, stream_pages));
+    try bench.forgetFiles();
+    const began = os.sys.monotonicNs();
+    try bench.loadNamed(shared, .left, 71, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
+    const ready = try awaitReady(shared, left, 71);
+    try testing.expectEqual(@as(u32, stream_pages * 4096), ready.frames);
+
+    // the first pass: the whole overview made, the share kept and nothing past it
+    const until = os.sys.monotonicNs() + 150 * std.time.ns_per_s;
+    var overview: deck.waveform.Overview = undefined;
+    while (os.sys.monotonicNs() < until) : (far.sleepMs(20)) {
+        if (shared.overview[left].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
+    }
+    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    std.debug.print("the streamed track's first pass: {d} ms\n", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
+    // the last column holds the last page's value: the pages past the share were made for it
+    try testing.expect(overview.columns[deck.waveform.overview.columns - 1].peak != 0);
+    for ([_]u32{ 0, head, Arena.share - 1 }) |p| try testing.expect(try pageIs(arena, ready.loaded, p));
+    try testing.expect(!try pageIs(arena, ready.loaded, Arena.share));
+    try testing.expect(!try pageIs(arena, ready.loaded, stream_pages - 1));
+
+    // the playhead near the end: the window is the track's last pages, made from the
+    // playhead on and then behind it; the pages before the window are given up, the head kept
+    const far_page = stream_pages - 500;
+    running.reports[0].publish(&reportAt(ready.loaded, ready.frames, far_page * 4096));
+    const last_window = stream_pages - window;
+    try awaitPages(arena, ready.loaded, far_page, stream_pages, 60 * std.time.ns_per_s);
+    try awaitPages(arena, ready.loaded, last_window, stream_pages, 60 * std.time.ns_per_s);
+    try testing.expect(!try pageIs(arena, ready.loaded, last_window - 1));
+    try testing.expect(!try pageIs(arena, ready.loaded, head));
+    try awaitPages(arena, ready.loaded, 0, head, 0);
+
+    // a jump back into what was given up: the window from the head on again
+    const back_page = head + behind / 2;
+    running.reports[0].publish(&reportAt(ready.loaded, ready.frames, back_page * 4096));
+    try awaitPages(arena, ready.loaded, back_page, back_page + 1, 60 * std.time.ns_per_s);
+    try awaitPages(arena, ready.loaded, head, head + window, 60 * std.time.ns_per_s);
+    try testing.expect(!try pageIs(arena, ready.loaded, head + window));
+    try testing.expect(!try pageIs(arena, ready.loaded, stream_pages - 1));
+    // still the load the deck was given, and ready
+    try testing.expect(arena.isLoaded(ready.loaded));
+    _ = try awaitReady(shared, left, 71);
+
+    try bench.takeFile(path);
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+}
