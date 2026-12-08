@@ -106,7 +106,7 @@ pub fn under(mounts: []const u8, dir: []const u8) Under {
 }
 
 /// The longest place `unmountUnder` unmounts.
-const place_max = 256;
+pub const place_max = 256;
 
 /// Every file system mounted under a directory in the kernel's list of mounts, unmounted
 /// one at each `next` as `unmount` does it, in the list's order: the place, and the kernel's

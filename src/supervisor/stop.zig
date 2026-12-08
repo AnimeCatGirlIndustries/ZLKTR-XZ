@@ -35,7 +35,7 @@ pub const Stop = union(enum) {
         none,
         /// Tell the program and the services to stop.
         tell,
-        /// The deadline passed: kill the program.
+        /// The deadline passed: kill what still runs, the program and the services.
         kill,
         /// A stop to restart is now a stop to power off.
         to_power_off,
@@ -45,7 +45,7 @@ pub const Stop = union(enum) {
 
     /// One turn of the loop. `asked` is the end asked at this turn, if any (the power
     /// switch off and SIGUSR2 a power-off, SIGTERM a restart); `running` is whether the
-    /// program is still there.
+    /// program or a service told to stop is still there.
     pub fn step(st: *Stop, asked: ?Ending, running: bool, now: u64) Action {
         switch (st.*) {
             .running => {

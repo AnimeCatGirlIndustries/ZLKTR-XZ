@@ -216,17 +216,20 @@ The order, with the times in `stop.zig`:
 | | Step | Time |
 |---|---|---|
 | 1 | Every running process, services and program, is sent SIGTERM. Nothing is started again from here, and an exit is no failure. The deck program fades its decks and lets its drives go | at once |
-| 2 | The program is waited for. The services are not | up to `deadline_ns`, 12 s from step 1 |
-| 3 | A program still there is sent SIGKILL, it alone: `the program did not exit in time: ended` | waited `kill_wait_ns`, 1 s more |
-| 4 | `stopped: the kernel is asked to power off` (or `to restart`); `sync`, said `written out in N ms`; every file system mounted under `/run/stick/` (`board.usb.sticks_dir`) is unmounted, said `unmounted PATH` or `unmount PATH: ERROR`; then `/var/lib/data` and `/var/lib/config`, each that is mounted (`turn.letGoVolumes`): unmounted, which commits a UBIFS volume's journal; when something still holds a file on it (the services are not waited for), made read-only where it stands, which commits it too: `PATH is busy: made read-only`. The kernel refuses read-only while a file on it is open for writing; then it is left mounted, what was written being on the flash already by the `sync`: `PATH is held open for writing: left mounted, written out by the sync` | the kernel's |
+| 2 | The program and every service are waited for, each told in step 1, until none is running | up to `deadline_ns`, 12 s from step 1 |
+| 3 | What is still there is sent SIGKILL, the program and every service: `what still ran at the deadline is ended: the program and every service` | waited `kill_wait_ns`, 1 s more |
+| 4 | `stopped: the kernel is asked to power off` (or `to restart`); `sync`, said `written out in N ms`; every file system mounted under `/run/stick/` (`board.usb.sticks_dir`) is unmounted, said `unmounted PATH`; one still held is made read-only where it stands (said `PATH is busy: made read-only`, or `PATH is held open for writing: left mounted, written out by the sync`), as the volumes are; another error is said `unmount PATH: ERROR`; then `/var/lib/data` and `/var/lib/config`, each that is mounted (`turn.letGoVolumes`): unmounted, which commits a UBIFS volume's journal; when something still holds a file on it (the services are not waited for), made read-only where it stands, which commits it too: `PATH is busy: made read-only`. The kernel refuses read-only while a file on it is open for writing; then it is left mounted, what was written being on the flash already by the `sync`: `PATH is held open for writing: left mounted, written out by the sync` | the kernel's |
 | 5 | `the kernel is asked for the power_off now` (or `restart`), then `reboot(2)` | the kernel's |
 
-With no program running (the recovery plan, or a program held, waiting or given up) an
-end asked is step 4 at once: nothing is signalled.
+With nothing running an end asked is step 4 at once. With no program (the recovery plan,
+or a program held, waiting or given up) the services are told and waited for as in steps 1
+to 3.
 
 The watchdog is kicked through steps 1 to 3 and not from step 4 on: a write-out, an
 unmount or a driver's shutdown that does not end is ended by the watchdog's reset, and
-the line that does not come says where the end waited.
+the line that does not come says where the end waited. If `reboot(2)` returns, the loop goes on
+with the watchdog fed no more, said once (`the kernel did not end the run: the watchdog is
+fed no more, and resets the machine`), so the hardware watchdog resets the machine.
 
 A restart is the kernel's: the loader starts again and boots the image selected. A
 power-off is the kernel's too: its link driver sends the power controller its power-down
@@ -421,9 +424,6 @@ recovery plan with `emu`. What a change here needs before it is merged is in `AG
 |---|---|
 | The give-up is silent | A program that fails five times within 60 s is given up until the machine is restarted: two lines in the log, nothing on the screen, the watchdog kicked. A service likewise, with one line |
 | A hung program is never killed | The kicks stop and the hardware watchdog resets the whole machine; the program is not sent a signal or started again |
-| `reboot(2)` returning | Its error is said and the loop goes on: the machine is left up with nothing running, the watchdog kicked |
-| The unmount is one try | Not forced and not lazy: a file system with a file still open stays mounted, and the end goes on |
-| Services are not waited for | They are sent SIGTERM with the program and may still be running when the kernel is asked for the end |
 | A failed fork spins | A process waiting to be started again whose fork fails stays due: the loop turns without sleeping, a line each turn, until one succeeds |
 | No session | A child is not made a session's leader and has no controlling terminal from the supervisor |
 | `/proc/mounts` is read into 4,096 bytes | A longer list is not read: nothing under the sticks' directory and none of the volumes is let go of, and that is said |

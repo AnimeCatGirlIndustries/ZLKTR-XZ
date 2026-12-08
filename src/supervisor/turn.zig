@@ -151,11 +151,21 @@ pub fn letGoVolumes(volumes: []const plan.Mount) void {
     }
 }
 
-/// Unmount every file system mounted under `dir` (the second field of /proc/mounts).
+/// Unmount every file system mounted under `dir` (the second field of /proc/mounts). One a
+/// program still holds is made read-only where it stands, as the volumes are: what was
+/// written is on the stick by the `sync` before, and the read-only remount commits the rest.
 pub fn unmountUnder(dir: []const u8) void {
     var text: [os.mount.list_max]u8 = undefined;
     var each = os.mount.unmountUnder(mountList(&text), dir);
     while (each.next()) |done| {
-        if (done.err == .SUCCESS) log.info("unmounted {s}", .{done.place}) else log.warn("unmount {s}: {t}", .{ done.place, done.err });
+        if (done.err == .SUCCESS) {
+            log.info("unmounted {s}", .{done.place});
+        } else if (done.err == .BUSY) {
+            var buf: [os.mount.place_max]u8 = undefined;
+            // it fitted: its unmount was tried, not refused as too long
+            const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{done.place}, 0) catch unreachable;
+            const r = os.mount.remountReadOnly(z);
+            if (r == .SUCCESS) log.warn("{s} is busy: made read-only", .{done.place}) else log.warn("{s} is held open for writing: left mounted, written out by the sync ({t})", .{ done.place, r });
+        } else log.warn("unmount {s}: {t}", .{ done.place, done.err });
     }
 }
