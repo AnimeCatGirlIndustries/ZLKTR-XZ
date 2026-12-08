@@ -10,6 +10,7 @@ const timing = @import("../timing/report.zig");
 const config = @import("../config.zig");
 const Loaded = @import("../arena/arena.zig").Loaded;
 const block = @import("block.zig");
+const command = @import("command.zig");
 const deck = @import("deck.zig");
 const platter = @import("platter.zig");
 
@@ -235,12 +236,17 @@ pub const Counts = struct {
     }
 };
 
-/// One line of a deck's trace, a diagnostic: every reply of its
-/// jog as it came, and every block as it was made, so that a spin on the unit can be read
-/// afterwards, reply by reply and block by block.
+/// A line of a deck's trace: every input the deck's state took, in the order its thread took
+/// them (its jog's replies, its surface, its commands), what it was when one of those changed
+/// it, and every block it made. So a replay given the inputs remakes the blocks.
 pub const Trace = union(enum) {
     reply: TraceReply,
+    /// The jog's link not answering, at this wake: the tracker let go (`Tracker.lost`).
+    lost: u64,
     block: TraceBlock,
+    surface: TraceSurface,
+    command: TraceCommand,
+    state: TraceState,
 };
 
 pub const TraceReply = struct {
@@ -252,6 +258,81 @@ pub const TraceReply = struct {
     down: bool,
     touch: bool,
     play: bool,
+    cue: bool,
+    /// The wake of the turn that took it.
+    wake: u64,
+};
+
+/// The surface the deck read at a turn's wake, when it was new.
+pub const TraceSurface = struct {
+    wake: u64,
+    shift: bool,
+    brake_ms: u16,
+    start_ms: u16,
+    lift_ms: u16,
+    adjust: command.Adjust,
+    /// The slider's reading, when it has been read.
+    slider: ?command.Slider,
+};
+
+/// A command the deck took from its ring at a turn's wake. A load says the track's length:
+/// the arena's handle is this run's alone.
+pub const TraceCommand = struct {
+    wake: u64,
+    kind: std.meta.Tag(command.Command),
+    /// A load's track length; 0 for any other.
+    frames: u32,
+    /// TEMPO RESET's SHIFT; false for any other.
+    shift: bool,
+};
+
+/// What the deck is, after an input changed it: its transport, its tempo, the track it holds,
+/// its cue point and its loop. A replay of part of a trace starts from the last of these.
+pub const TraceState = struct {
+    wake: u64,
+    playing: bool,
+    tempo: i32,
+    locked: bool,
+    caught: bool,
+    /// The track's length; 0 for an empty deck.
+    frames: u32,
+    cue: u32,
+    loop: std.meta.Tag(deck.Loop),
+    /// The loop's start and end (a started loop's start, both 0 with none).
+    in: u32,
+    out: u32,
+
+    /// The deck's state as a trace says it.
+    pub fn of(wake: u64, d: *const deck.Deck) TraceState {
+        const loaded: ?deck.Playing = switch (d.track) {
+            .empty => null,
+            .loaded => |playing| playing,
+        };
+        const in: u32, const out: u32 = if (loaded) |playing| switch (playing.loop) {
+            .none => .{ 0, 0 },
+            .started => |start| .{ start, 0 },
+            .set, .looping => |l| .{ l.in, l.out },
+        } else .{ 0, 0 };
+        return .{
+            .wake = wake,
+            .playing = if (loaded) |playing| playing.transport == .playing else false,
+            .tempo = d.tempo.ppm,
+            .locked = d.tempo.locked,
+            .caught = d.tempo.caught,
+            .frames = if (loaded) |playing| playing.frames else 0,
+            .cue = if (loaded) |playing| playing.cue else 0,
+            .loop = if (loaded) |playing| std.meta.activeTag(playing.loop) else .none,
+            .in = in,
+            .out = out,
+        };
+    }
+
+    /// Whether `other` says the same of the deck, whenever it was said.
+    pub fn same(self: TraceState, other: TraceState) bool {
+        var a = self;
+        a.wake = other.wake;
+        return std.meta.eql(a, other);
+    }
 };
 
 pub const TraceBlock = struct {
@@ -387,8 +468,8 @@ var memory: [Small.memory_bytes]u8 = undefined;
 const Tracker = @import("../jog/tracker.zig").Tracker;
 const idle: Tracker = .{};
 
-fn sent(d: deck.Deck, command: deck.Event) deck.Next {
-    return deck.next(d, &idle, command, 0);
+fn sent(d: deck.Deck, event: deck.Event) deck.Next {
+    return deck.next(d, &idle, event, 0);
 }
 
 /// PLAY pressed: an edge of the jog's reply.

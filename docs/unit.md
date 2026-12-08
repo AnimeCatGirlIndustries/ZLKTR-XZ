@@ -138,7 +138,7 @@ over the laid-out partition and the restore have each passed; none has run on th
 
 ### The jog's trace
 
-The deck program keeps each deck's last jog replies and blocks, about four seconds of a
+The deck program keeps each deck's last inputs and blocks, about four seconds of a
 turning jog, and writes them to `/run/deck-1.trace` and `/run/deck-2.trace` when
 `/run/deck-trace.ask` appears (the text is described in `src/deck/app/trace.zig`).
 
@@ -152,11 +152,19 @@ how far the deck strayed from the platter, the blocks made silent while it moved
 straight after a let-go, where it ended. A recording worth keeping goes to
 `../xz-vault/sittings/`.
 
-`tools/jog-replay/run.sh` replays real replies through the program's own tracker, platter
-and deck code on this machine, so a change can be tried against the same hand. It reads a
-sitting's log at the unit
-(`../xz-vault/sittings/20261123-first-trip-zlktr/links-chart-20261123-2120.log`); reading a
-recorded trace is on the board.
+`tools/jog-replay/run.sh` replays a trace through the program's own tracker, platter and
+deck code on this machine, so a change can be tried against the same hand: it follows the
+trace until a block with the platter free, then compares every block and says the first that
+differs, and summarizes its own trace as `trace_summary.py` does.
+
+```sh
+tools/jog-replay/run.sh .tmp/jog-capture/NAME/deck-1.trace --episodes
+uv run --no-project python tools/jog-replay/chart_trace.py LOG jog-l 44 48 playing > .tmp/jog-replay/l.trace   # a links-chart log's replies as a trace
+```
+
+The first sitting's log is
+`../xz-vault/sittings/20261123-first-trip-zlktr/links-chart-20261123-2120.log`: its turns are
+the left jog's at 44 to 48 s and the right's at 107 to 111 s.
 
 A claim about the jog is checked against a recording or a replay. The emulator's far cases
 are not evidence about the wheel.

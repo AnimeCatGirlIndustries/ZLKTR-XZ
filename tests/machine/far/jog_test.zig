@@ -138,6 +138,7 @@ const Running = struct {
                 self.reached = true;
             },
             .block => |block| self.platter = block.state,
+            else => {},
         };
         var report: engine.Report = undefined;
         if (self.shared.report.read(&report) != null) self.report = report;

@@ -48,8 +48,8 @@ takes no lock and has one wait.
 | The deck moves only by a block the device took | then the deck is the block's, the block is counted and traced, and its step and starved stems go into the report |
 | A block refused (no room, a stream suspended) | is made again next turn from the same place; what step 3 learnt stays applied, and the report's step is 0 |
 | An empty deck, a stopped one | make their block of silence by the same turn |
-| A jog's reply | traced, fed to the tracker (`jog/tracker.zig`), counted, a gap in its number counted; its edges go to `engine.deck.next`. A frame of another length is passed over |
-| The jog's link not answering (the driver's word that a transfer failed), or its node gone | counted in `jog_lost`; the tracker's speed 0 and its touch let go, applied to the deck, which plays on under its motor |
+| A jog's reply | traced with the turn's wake, fed to the tracker (`jog/tracker.zig`), counted, a gap in its number counted; its edges go to `engine.deck.next`. A frame of another length is passed over |
+| The jog's link not answering (the driver's word that a transfer failed), or its node gone | counted in `jog_lost` and traced; the tracker's speed 0 and its touch let go, applied to the deck, which plays on under its motor |
 | The jog's node | the deck's own (`jog_l`, `jog_r`), opened read-only and never waiting, the thread its one reader. Gone, or not there at the start, it is tried again every `config.deck.jog.reopen_ms` (1,000), each open counted |
 
 ## The phase
@@ -99,9 +99,13 @@ has changed since the line was last said.
 |---|---|
 | An episode | `report.Watch`, held by the thread, is shown the platter's state after step 3 and after each block the device took. When the platter leaves Held or Spin the `Episode` gathered is pushed to `Shared.episodes`; the main thread logs one line each at its beat, `deck-N: platter held 420 ms, begun by the switch to spin: ...` |
 | `Episode` | `left`, `to`: the state it was and went to. `by`: how a hold began, `touch` or `motion`. `ms`. `peak_speed`, `peak_step`, `left_at`: the platter's greatest speed, the greatest step heard and the platter's speed when it left, in thousandths of the record's speed. `at_greatest`, `past_newest`, `stilled`: blocks held at the greatest step, past the newest reply, silenced by the still threshold. `given_up`: frames |
-| The trace | the thread pushes a line to `Shared.trace` for every jog reply read and every block the device took. At its beat the main thread drains each ring into that deck's history, the last 8,192 lines (`app/trace.zig`) |
-| The trace asked for | when `/run/deck-trace.ask` is there at a beat, each history is written to `/run/deck-1.trace` and `/run/deck-2.trace`, the lines written are logged, and the ask is removed: its going says the traces are written |
-| `r NS COUNT PERIOD DOWN TOUCH PLAY` | a reply: its time; its count; its period in ticks of 1.92 us, 0 for none; three bits |
+| The trace | every input the deck took, in the order its thread took it, and every block the device took, so that a replay given the inputs remakes the blocks (`tools/jog-replay/`). The thread pushes a line to `Shared.trace` for each jog reply read, the link lost, a new surface, each command, the deck after step 3 and after a block when it is not as the trace last said, and each block. At its beat the main thread drains each ring into that deck's history, the last 8,192 lines, and the last deck and surface lines it gave up (`app/trace.zig`) |
+| The trace asked for | when `/run/deck-trace.ask` is there at a beat, each history is written to `/run/deck-1.trace` and `/run/deck-2.trace`, the deck and surface lines it gave up first, the lines written are logged, and the ask is removed: its going says the traces are written |
+| `r NS COUNT PERIOD DOWN TOUCH PLAY CUE WAKE` | a reply: its time; its count; its period in ticks of 1.92 us, 0 for none; four bits; the wake of the turn that took it |
+| `l WAKE` | the jog's link not answering, or its node gone |
+| `u WAKE SHIFT BRAKE START LIFT ADJUST SLIDER READINGS` | the surface, when new: SHIFT; the three times in ms; the loop's end the jog moves by name; the slider's tempo in ppm and its readings, `-` and `-` before it is read |
+| `c WAKE KIND FRAMES SHIFT` | a command by name; a load's track length in frames, else 0; TEMPO RESET's SHIFT, else 0 |
+| `s WAKE PLAYING TEMPO LOCKED CAUGHT FRAMES CUE LOOP IN OUT` | the deck: playing; its tempo in ppm, locked, caught; its track's length, 0 for none; its cue point; its loop by name, and its start and end (a started loop's start, 0 for none) |
 | `b WAKE STATE PAST PLACE SPEED AT STEP CORRECTION` | a block: the turn's wake; the platter's state by name; whether its time fell past the newest reply; the tracker's place in counts in 2^-16; its speed; where the deck was after the block in 2^-32 of a frame; the step the block ended at; a held platter's correction. Speeds and steps in 2^-32 of the record's speed |
 
 ## In the program
@@ -138,7 +142,7 @@ the surface, run the platter's state machine, or push a trace.
 | Kind | Where | Checks |
 |---|---|---|
 | Pure, in the `deck` binary | `threads/deck_phase.zig` | running; a suspension through its wait, its prepare and its silence to running; the fade's blocks each quieter, then the buffer's silence, then done; a stop asked of a deck not heard; a suspension under a fade; what ends the thread as failed |
-| | `engine/report.zig`, `app/trace.zig`, `threads/deck.zig` | the report's size and fields for an empty and a playing deck; the counts by kind; a watched hold and its spin, each said when it ends; a trace line as text; the history keeps the last lines; the threads' names |
+| | `engine/report.zig`, `app/trace.zig`, `threads/deck.zig` | the report's size and fields for an empty and a playing deck; the counts by kind; a watched hold and its spin, each said when it ends; a trace line of each kind as text; the history keeps the last lines, and the last deck and surface it gave up; the threads' names |
 | Machine, `deck-machine`, the runner at the far end of the links | `tests/machine/deck/thread_test.zig`, on an arena of 432 pages filled by the test | an empty deck's thread writes its link silence and stopped is done; a 1 kHz tone loaded and played is heard at 1 kHz, at 1,080 Hz with the tempo 8% up and 920 Hz with it 8% down, each to within half a hertz; PLAY again is silence with the playhead where it was, and PLAY once more goes on; cuts counted by kind, nothing starved or clipped; a link whose clock is held is a deck that says suspended and holds its place, and plays on when the clock is back; both decks' threads at once, each on its own link |
 | | `tests/machine/deck/lifecycle_test.zig` | the program beats and stops with status 0; it locks its memory and not the arena; asked by `/run/deck-trace.ask`, it writes both traces, with blocks in them, and removes the ask |
 | Machine, `measure-machine` | `tests/machine/measure/root.zig` | the measuring program runs whole on the deck's build |

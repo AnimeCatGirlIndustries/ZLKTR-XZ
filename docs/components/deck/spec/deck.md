@@ -243,8 +243,9 @@ main thread at its beat (`app/lifecycle.zig`):
 
 Two diagnostics leave the deck's thread by rings the main thread drains at its beat. An
 `Episode` is a hold or a spin, said when it ends: how long, how it began, its peak speed and
-step, and the limits it met (`Shared.episodes`, 16). The `Trace` is every reply and every
-block (`Shared.trace`, 2,048); `app/trace.zig` keeps each deck's last 8,192 lines and writes
+step, and the limits it met (`Shared.episodes`, 16). The `Trace` is every input the deck took
+(its jog's replies, the link lost, its surface, its commands), the deck when one changed it,
+and every block (`Shared.trace`, 2,048); `app/trace.zig` keeps each deck's last 8,192 lines and writes
 them under `/run` when the file `/run/deck-trace.ask` is there.
 
 ### Where a deck is heard

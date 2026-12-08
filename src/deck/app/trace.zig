@@ -4,10 +4,23 @@
 //! deck's history into /run as text and takes the file away. A deck's thread only pushes;
 //! nothing of this is done in a turn.
 //!
-//! The text, a line a record, every number whole: `r NS COUNT PERIOD DOWN TOUCH PLAY` for a
-//! reply (the period in ticks of 1.92 us, 0 for none), `b WAKE STATE PAST PLACE SPEED AT STEP
-//! CORRECTION` for a block (the place in counts in 2^-16; the speed, the step and the
-//! correction in 2^-32 of the record's own speed; the deck's place in 2^-32 of a frame).
+//! The text, a line a record, every number whole, in the order the deck's thread took them
+//! (docs/unit.md, "The jog's trace"):
+//!
+//! - `r NS COUNT PERIOD DOWN TOUCH PLAY CUE WAKE`: a reply of the jog (the period in ticks of
+//!   1.92 us, 0 for none), and the wake of the turn that took it;
+//! - `l WAKE`: the jog's link not answering;
+//! - `u WAKE SHIFT BRAKE START LIFT ADJUST SLIDER READINGS`: the surface, when new (the slider
+//!   `-` and its readings `-` before it is read);
+//! - `c WAKE KIND FRAMES SHIFT`: a command (a load's track length; TEMPO RESET's SHIFT);
+//! - `s WAKE PLAYING TEMPO LOCKED CAUGHT FRAMES CUE LOOP IN OUT`: the deck, when an input or a
+//!   block changed it;
+//! - `b WAKE STATE PAST PLACE SPEED AT STEP CORRECTION`: a block (the place in counts in
+//!   2^-16; the speed, the step and the correction in 2^-32 of the record's own speed; the
+//!   deck's place in 2^-32 of a frame).
+//!
+//! A history keeps, besides its last lines, the last `s` and `u` lines it gave up, and writes
+//! them first: a replay of the history starts from what the deck and its surface were.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -30,8 +43,16 @@ const History = struct {
     /// Where the next line goes, and how many are held.
     next: u32 = 0,
     len: u32 = 0,
+    /// The last state and surface given up, to start a replay of the lines from.
+    state: ?engine.report.Trace = null,
+    surface: ?engine.report.Trace = null,
 
     fn add(self: *History, line: engine.report.Trace) void {
+        if (self.len == kept) switch (self.lines[self.next]) {
+            .state => self.state = self.lines[self.next],
+            .surface => self.surface = self.lines[self.next],
+            else => {},
+        };
         self.lines[self.next] = line;
         self.next = (self.next + 1) % kept;
         self.len = @min(self.len + 1, kept);
@@ -68,23 +89,35 @@ pub fn dumpIfAsked() void {
 fn write(path: [:0]const u8, history: *const History) error{ Open, Write }!u32 {
     const fd = os.sys.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644) orelse return error.Open;
     defer os.sys.close(fd);
-    var lines: u32 = 0;
+    var written: u32 = 0;
+    for ([_]?engine.report.Trace{ history.state, history.surface }) |head| if (head) |line| {
+        try writeLine(fd, line);
+        written += 1;
+    };
     const first = (history.next + kept - history.len) % kept;
-    while (lines < history.len) : (lines += 1) {
-        var buf: [160]u8 = undefined;
-        const text = format(&buf, history.lines[(first + lines) % kept]);
-        switch (os.sys.write(fd, text)) {
-            .wrote => {},
-            .err => return error.Write,
-        }
-    }
-    return lines;
+    for (0..history.len) |n| try writeLine(fd, history.lines[(first + n) % kept]);
+    return written + history.len;
 }
 
-/// A line of the trace as text.
-fn format(buf: []u8, line: engine.report.Trace) []const u8 {
+fn writeLine(fd: i32, line: engine.report.Trace) error{Write}!void {
+    var buf: [160]u8 = undefined;
+    switch (os.sys.write(fd, format(&buf, line))) {
+        .wrote => {},
+        .err => return error.Write,
+    }
+}
+
+/// A line of the trace as text: the program's, and the replay's (`tools/jog-replay/`).
+pub fn format(buf: []u8, line: engine.report.Trace) []const u8 {
     return switch (line) {
-        .reply => |r| std.fmt.bufPrint(buf, "r {d} {d} {d} {d} {d} {d}\n", .{ r.ns, r.count, r.period, @intFromBool(r.down), @intFromBool(r.touch), @intFromBool(r.play) }),
+        .reply => |r| std.fmt.bufPrint(buf, "r {d} {d} {d} {d} {d} {d} {d} {d}\n", .{ r.ns, r.count, r.period, @intFromBool(r.down), @intFromBool(r.touch), @intFromBool(r.play), @intFromBool(r.cue), r.wake }),
+        .lost => |wake| std.fmt.bufPrint(buf, "l {d}\n", .{wake}),
+        .surface => |u| if (u.slider) |slider|
+            std.fmt.bufPrint(buf, "u {d} {d} {d} {d} {d} {t} {d} {d}\n", .{ u.wake, @intFromBool(u.shift), u.brake_ms, u.start_ms, u.lift_ms, u.adjust, slider.ppm, slider.readings })
+        else
+            std.fmt.bufPrint(buf, "u {d} {d} {d} {d} {d} {t} - -\n", .{ u.wake, @intFromBool(u.shift), u.brake_ms, u.start_ms, u.lift_ms, u.adjust }),
+        .command => |c| std.fmt.bufPrint(buf, "c {d} {t} {d} {d}\n", .{ c.wake, c.kind, c.frames, @intFromBool(c.shift) }),
+        .state => |d| std.fmt.bufPrint(buf, "s {d} {d} {d} {d} {d} {d} {d} {t} {d} {d}\n", .{ d.wake, @intFromBool(d.playing), d.tempo, @intFromBool(d.locked), @intFromBool(d.caught), d.frames, d.cue, d.loop, d.in, d.out }),
         .block => |b| std.fmt.bufPrint(buf, "b {d} {t} {d} {d} {d} {d} {d} {d}\n", .{ b.wake, b.state, @intFromBool(b.past_newest), b.place, b.speed, b.at, b.step, b.correction }),
     } catch unreachable;
 }
@@ -93,14 +126,31 @@ const testing = std.testing;
 
 test "a line of the trace is its numbers, whole" {
     var buf: [160]u8 = undefined;
-    try testing.expectEqualStrings("r 5 1000 289 0 1 0\n", format(&buf, .{ .reply = .{ .ns = 5, .count = 1000, .period = 289, .down = false, .touch = true, .play = false } }));
+    try testing.expectEqualStrings("r 5 1000 289 0 1 0 1 8\n", format(&buf, .{ .reply = .{ .ns = 5, .count = 1000, .period = 289, .down = false, .touch = true, .play = false, .cue = true, .wake = 8 } }));
+    try testing.expectEqualStrings("l 6\n", format(&buf, .{ .lost = 6 }));
+    try testing.expectEqualStrings("u 9 1 300 400 500 out -20000 7\n", format(&buf, .{ .surface = .{ .wake = 9, .shift = true, .brake_ms = 300, .start_ms = 400, .lift_ms = 500, .adjust = .out, .slider = .{ .ppm = -20000, .readings = 7 } } }));
+    try testing.expectEqualStrings("u 9 0 0 0 500 none - -\n", format(&buf, .{ .surface = .{ .wake = 9, .shift = false, .brake_ms = 0, .start_ms = 0, .lift_ms = 500, .adjust = .none, .slider = null } }));
+    try testing.expectEqualStrings("c 10 load 44100 0\n", format(&buf, .{ .command = .{ .wake = 10, .kind = .load, .frames = 44100, .shift = false } }));
+    try testing.expectEqualStrings("s 11 1 -500 0 1 44100 30 looping 100 200\n", format(&buf, .{ .state = .{ .wake = 11, .playing = true, .tempo = -500, .locked = false, .caught = true, .frames = 44100, .cue = 30, .loop = .looping, .in = 100, .out = 200 } }));
     try testing.expectEqualStrings("b 7 held 1 65536 4294967296 8 -2 3\n", format(&buf, .{ .block = .{ .wake = 7, .state = .held, .past_newest = true, .place = 65536, .speed = 1 << 32, .at = 8, .step = -2, .correction = 3 } }));
 }
 
 test "the history keeps the last lines, the oldest replaced" {
     var h: History = .{};
-    for (0..kept + 3) |n| h.add(.{ .reply = .{ .ns = n, .count = 0, .period = 0, .down = false, .touch = false, .play = false } });
+    for (0..kept + 3) |n| h.add(.{ .reply = .{ .ns = n, .count = 0, .period = 0, .down = false, .touch = false, .play = false, .cue = false, .wake = n } });
     try testing.expectEqual(@as(u32, kept), h.len);
     const first = (h.next + kept - h.len) % kept;
     try testing.expectEqual(@as(u64, 3), h.lines[first].reply.ns);
+}
+
+test "the history keeps the last state and surface it gave up" {
+    var h: History = .{};
+    const state: engine.report.TraceState = .{ .wake = 1, .playing = true, .tempo = 0, .locked = false, .caught = true, .frames = 10, .cue = 0, .loop = .none, .in = 0, .out = 0 };
+    h.add(.{ .state = state });
+    var later = state;
+    later.wake = 2;
+    h.add(.{ .state = later });
+    for (0..kept) |n| h.add(.{ .lost = n });
+    try testing.expect(h.surface == null);
+    try testing.expectEqual(@as(u64, 2), h.state.?.state.wake);
 }

@@ -1,74 +1,289 @@
-//! Audit scratch: real jog replies from the unit replayed through the program's own tracker,
-//! platter state machine and deck render, at the deck thread's block cadence.
+//! A deck's trace replayed through the program's own tracker, platter and deck code, on this
+//! machine: every input line (a reply, a link lost, the surface, a command) applied in the
+//! trace's order at its turn's wake, and a block made at each block line's wake.
+//!
+//! usage: replay TRACE > OUT.trace
+//!
+//! Writes the replay's own trace, in the program's text (`src/deck/app/trace.zig`), and says
+//! on stderr how it compares. A trace kept by the program begins part way through a run, so
+//! the replay first follows it: it takes the deck from its `s` lines and the deck's place and
+//! step from its blocks, until a block the trace and the replay both make with the platter
+//! free. From there each block and each `s` line is compared with what the replay makes (the
+//! tracker's place modulo 2^16 counts, the origin of its count being the run's), and the first
+//! that differs is said; the exit status is 1 when one does. A `#` line (lines
+//! lost, `capture.py`) begins the following again.
+//!
+//! A block line of its wake alone (`b WAKE`, as `chart_trace.py` writes) asks for a block and
+//! checks nothing. A loaded deck taken from an `s` line before any block says where it is
+//! stands at its track's middle.
 const std = @import("std");
 const deck_lib = @import("deck");
-const data = @import("data");
 const engine = deck_lib.engine;
+const report = engine.report;
 const arena_mod = deck_lib.arena;
-const sample = arena_mod.sample;
-const Tracker = deck_lib.jog.tracker.Tracker;
-const tracker = deck_lib.jog.tracker;
-const platter = engine.platter;
-const block = engine.block;
 const config = deck_lib.config;
+const Tracker = deck_lib.jog.tracker.Tracker;
+const Position = deck_lib.core.sinc.position.Position;
 
-const page_frames = 4096;
-const A = arena_mod.Arena(.{ .pages = 64, .page_bytes = page_frames * sample.frame_bytes, .lanes = 2, .max_track_pages = 64, .filling = 2 });
+const page_frames = config.arena.page_frames;
+/// No page is ever resident: a block reads silence, and the deck moves as it would.
+const A = arena_mod.Arena(.{ .pages = 1, .page_bytes = page_frames * arena_mod.sample.frame_bytes, .lanes = 1, .max_track_pages = config.arena.max_track_frames / page_frames + 1, .filling = 1 });
 var memory: [A.memory_bytes]u8 = undefined;
-const block_ns: u64 = block.block_frames * std.time.ns_per_s / config.arena.rate;
+var a: A = undefined;
 
-pub fn main() !void {
-    const playing = @import("mode").playing;
-    var a: A = undefined;
+pub fn main(init: std.process.Init) !u8 {
+    const gpa = init.arena.allocator();
+    const io = init.io;
+    const args = try init.minimal.args.toSlice(gpa);
+    if (args.len != 2) {
+        std.debug.print("run as: replay TRACE > OUT.trace\n", .{});
+        return 2;
+    }
+    const text = try std.Io.Dir.cwd().readFileAlloc(io, args[1], gpa, .unlimited);
+    var buffer: [64 * 1024]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(io, &buffer);
+    const out = &stdout.interface;
     a.init(&memory);
-    const quiet: [page_frames][2]i32 = @splat(.{ 1000, 1000 });
-    var page: u32 = 0;
-    while (page < 64) : (page += 1) {
-        const ticket = a.take(0, page, .spare).fresh;
-        sample.store(a.bytes(ticket).?, &quiet);
-        std.debug.assert(a.publish(ticket) == .done);
+
+    var r: Replay = .{ .out = out };
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var number: u32 = 0;
+    while (lines.next()) |line| {
+        number += 1;
+        if (line.len == 0) continue;
+        r.take(line, number) catch |e| {
+            std.debug.print("{s}:{d}: {t}: {s}\n", .{ args[1], number, e, line });
+            return 2;
+        };
     }
-    var jog: Tracker = .{};
-    var deck: engine.Deck = engine.deck.next(.{}, &jog, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 64 * page_frames } } }, 0).deck;
-    deck.track.loaded.at = .{ .frame = 32 * page_frames };
-    const start_frame: f64 = 32 * page_frames;
-    const first = data.replies[0];
-    var wake: u64 = first.ns + 1_000_000;
-    if (playing) {
-        deck = engine.deck.next(deck, &jog, .{
-            .reply = .{ .edges = .{ .play = true }, .ns = wake },
-        }, wake).deck;
-    }
-    var i: usize = 0;
-    var out: [block.block_frames][2]f32 = undefined;
-    const end = data.replies[data.replies.len - 1].ns + 400_000_000;
-    const base_count: f64 = @floatFromInt(first.count);
-    var last_tag: platter.Tag = .free;
-    std.debug.print("ms,state,platter_counts,platter_speed,deck_frames_moved,expected_frames,err_frames,step,correction,past_newest\n", .{});
-    var deck_played_free: f64 = 0;
-    while (wake < end) : (wake += block_ns) {
-        while (i < data.replies.len and data.replies[i].ns <= wake) : (i += 1) {
-            const r = data.replies[i];
-            const reply: deck_lib.jog.reply.Reply = .{ .play = r.play, .cue = false, .down = r.down, .touch = r.touch, .count = r.count, .period = if (r.period == 0 or r.period == 0xffff) null else r.period };
-            const edges = jog.feed(reply, r.ns, r.seq);
-            const n = engine.deck.next(deck, &jog, .{ .reply = .{ .edges = edges, .ns = r.ns } }, wake);
-            deck = n.deck;
+    try r.stateSaid(r.wake);
+    try out.flush();
+    std.debug.print("{d} replies, {d} blocks; ", .{ r.replies, r.blocks });
+    if (r.synced_at) |at| {
+        std.debug.print("followed from line {d}: {d} blocks and {d} states compared, {d} blocks and {d} states differ\n", .{ at, r.compared, r.states_compared, r.differ, r.states_differ });
+    } else std.debug.print("no block compared\n", .{});
+    if (r.first) |first| std.debug.print("first difference at line {d}: {s}\n", .{ first.line, first.said[0..first.len] });
+    return @intFromBool(r.first != null);
+}
+
+const Replay = struct {
+    out: *std.Io.Writer,
+    deck: engine.Deck = .{},
+    jog: Tracker = .{},
+    seq: u32 = 0,
+    wake: u64 = 0,
+    /// Following the trace, not yet comparing with it.
+    following: bool = true,
+    synced_at: ?u32 = null,
+    said: ?report.TraceState = null,
+    replies: u32 = 0,
+    blocks: u32 = 0,
+    compared: u32 = 0,
+    differ: u32 = 0,
+    states_compared: u32 = 0,
+    states_differ: u32 = 0,
+    first: ?struct { line: u32, said: [400]u8, len: usize } = null,
+
+    fn take(self: *Replay, line: []const u8, number: u32) !void {
+        var w = std.mem.tokenizeScalar(u8, line, ' ');
+        const kind = w.next() orelse return;
+        if (std.mem.eql(u8, kind, "#")) {
+            self.following = true;
+            return;
         }
-        const before: f64 = @as(f64, @floatFromInt(deck.track.loaded.at.fixed())) / 4294967296.0;
-        const rendered = engine.deck.render(A, &a, &out, deck, &jog, wake);
-        deck = rendered.deck;
-        const tag: platter.Tag = deck.platter;
-        const at: f64 = @as(f64, @floatFromInt(deck.track.loaded.at.fixed())) / 4294967296.0;
-        if (tag == .free or tag == .nudge or tag == .spin) deck_played_free += at - before;
-        const counts: f64 = @as(f64, @floatFromInt(rendered.platter_at.place)) / 65536.0 - base_count;
-        const expected = counts * 12.25;
-        const moved = at - start_frame;
-        const ms: f64 = @as(f64, @floatFromInt(wake - first.ns)) / 1e6;
-        std.debug.print("{d:.2},{t}{s},{d:.2},{d:.4},{d:.1},{d:.1},{d:.1},{d:.4},{d:.4},{d}\n", .{
-            ms,                                 tag,      if (tag != last_tag) "*" else "", counts,                                                                                        @as(f64, @floatFromInt(rendered.platter_at.speed)) / @as(f64, @floatFromInt(deck_lib.sinc.position.unit)),
-            moved,                              expected, moved - expected,                 @as(f64, @floatFromInt(rendered.step)) / @as(f64, @floatFromInt(deck_lib.sinc.position.unit)), @as(f64, @floatFromInt(rendered.correction)) / @as(f64, @floatFromInt(deck_lib.sinc.position.unit)),
-            @intFromBool(rendered.past_newest),
-        });
-        last_tag = tag;
+        if (kind.len != 1) return error.UnknownLine;
+        switch (kind[0]) {
+            'r' => {
+                const ns = try num(u64, &w);
+                const count = try num(u16, &w);
+                const period = try num(u16, &w);
+                const down = try flag(&w);
+                const touch = try flag(&w);
+                const play = try flag(&w);
+                const cue = try flag(&w);
+                self.wake = try num(u64, &w);
+                const reply: deck_lib.jog.reply.Reply = .{ .play = play, .cue = cue, .down = down, .touch = touch, .count = count, .period = if (period == 0) null else period };
+                try self.write(.{ .reply = .{ .ns = ns, .count = count, .period = period, .down = down, .touch = touch, .play = play, .cue = cue, .wake = self.wake } });
+                const edges = self.jog.feed(reply, ns, self.seq);
+                self.seq +%= 1;
+                self.replies += 1;
+                self.apply(.{ .reply = .{ .edges = edges, .ns = ns } });
+            },
+            'l' => {
+                self.wake = try num(u64, &w);
+                try self.write(.{ .lost = self.wake });
+                self.apply(.{ .reply = .{ .edges = self.jog.lost(self.wake), .ns = self.wake } });
+            },
+            'u' => {
+                self.wake = try num(u64, &w);
+                var surface: engine.command.Surface = .{
+                    .shift = try flag(&w),
+                    .brake_ms = try num(u16, &w),
+                    .start_ms = try num(u16, &w),
+                    .lift_ms = try num(u16, &w),
+                    .adjust = try tag(engine.command.Adjust, &w),
+                };
+                const ppm = w.next() orelse return error.Short;
+                const readings = w.next() orelse return error.Short;
+                if (!std.mem.eql(u8, ppm, "-")) surface.slider = .{ .ppm = try std.fmt.parseInt(i32, ppm, 10), .readings = try std.fmt.parseInt(u32, readings, 10) };
+                try self.write(.{ .surface = .{ .wake = self.wake, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider } });
+                self.apply(.{ .surface = surface });
+            },
+            'c' => {
+                self.wake = try num(u64, &w);
+                const which = try tag(std.meta.Tag(engine.Command), &w);
+                const frames = try num(u32, &w);
+                const shift = try flag(&w);
+                try self.write(.{ .command = .{ .wake = self.wake, .kind = which, .frames = frames, .shift = shift } });
+                self.apply(.{ .command = switch (which) {
+                    .load => .{ .load = .{ .of = a.loaded(0), .frames = frames } },
+                    .tempo_reset => .{ .tempo_reset = .{ .shift = shift } },
+                    inline else => |k| @unionInit(engine.Command, @tagName(k), {}),
+                } });
+            },
+            's' => {
+                self.wake = try num(u64, &w);
+                const s: report.TraceState = .{
+                    .wake = self.wake,
+                    .playing = try flag(&w),
+                    .tempo = try num(i32, &w),
+                    .locked = try flag(&w),
+                    .caught = try flag(&w),
+                    .frames = try num(u32, &w),
+                    .cue = try num(u32, &w),
+                    .loop = try tag(std.meta.Tag(engine.deck.Loop), &w),
+                    .in = try num(u32, &w),
+                    .out = try num(u32, &w),
+                };
+                if (self.following) {
+                    adopt(&self.deck, s);
+                    return;
+                }
+                self.states_compared += 1;
+                const made: report.TraceState = .of(self.wake, &self.deck);
+                if (!made.same(s)) {
+                    self.states_differ += 1;
+                    self.differs(number, "the deck: the trace's {any}, the replay's {any}", .{ s, made });
+                }
+            },
+            'b' => {
+                self.wake = try num(u64, &w);
+                try self.stateSaid(self.wake);
+                var made: [engine.block.block_frames][2]f32 = undefined;
+                const rendered = engine.deck.render(A, &a, &made, self.deck, &self.jog, self.wake);
+                self.deck = rendered.deck;
+                self.blocks += 1;
+                const ours = report.traced(self.wake, &rendered).block;
+                if (w.peek() != null) {
+                    const theirs: report.TraceBlock = .{
+                        .wake = self.wake,
+                        .state = try tag(engine.platter.Tag, &w),
+                        .past_newest = try flag(&w),
+                        .place = try num(i64, &w),
+                        .speed = try num(i64, &w),
+                        .at = try num(u64, &w),
+                        .step = try num(i64, &w),
+                        .correction = try num(i64, &w),
+                    };
+                    if (self.following) {
+                        self.follow(theirs);
+                        if (theirs.state == .free and ours.state == .free) {
+                            self.following = false;
+                            if (self.synced_at == null) self.synced_at = number;
+                        }
+                    } else {
+                        self.compared += 1;
+                        // the tracker's count goes on from the run's first reply: a replay
+                        // begun part way has its own origin, a whole number of 2^16 counts off
+                        var same_origin = ours;
+                        if (@as(u32, @truncate(@as(u64, @bitCast(ours.place)))) == @as(u32, @truncate(@as(u64, @bitCast(theirs.place))))) same_origin.place = theirs.place;
+                        if (!std.meta.eql(same_origin, theirs)) {
+                            self.differ += 1;
+                            self.differs(number, "the block: the trace's {any}, the replay's {any}", .{ theirs, ours });
+                        }
+                    }
+                }
+                try self.write(report.traced(self.wake, &rendered));
+                try self.stateSaid(self.wake);
+            },
+            else => return error.UnknownLine,
+        }
     }
+
+    fn apply(self: *Replay, event: engine.deck.Event) void {
+        self.deck = engine.deck.next(self.deck, &self.jog, event, self.wake).deck;
+    }
+
+    /// The deck put where the trace's block left it, while the replay follows the trace: its
+    /// place, its step, and its platter when the trace's is free.
+    fn follow(self: *Replay, b: report.TraceBlock) void {
+        if (b.state == .free) self.deck.platter = .{ .free = .{} };
+        switch (self.deck.track) {
+            .empty => {},
+            .loaded => |*playing| {
+                playing.at = Position.of(b.at);
+                playing.step = b.step;
+                playing.motor = b.step;
+                playing.made_as = b.state;
+            },
+        }
+    }
+
+    /// The deck onto the replay's trace when it last said otherwise, as the program's thread
+    /// says it.
+    fn stateSaid(self: *Replay, wake: u64) !void {
+        const now: report.TraceState = .of(wake, &self.deck);
+        if (self.said) |before| if (before.same(now)) return;
+        self.said = now;
+        try self.write(.{ .state = now });
+    }
+
+    fn write(self: *Replay, l: report.Trace) !void {
+        var buf: [160]u8 = undefined;
+        try self.out.writeAll(deck_lib.trace.format(&buf, l));
+    }
+
+    fn differs(self: *Replay, number: u32, comptime fmt: []const u8, args: anytype) void {
+        if (self.first != null) return;
+        self.first = .{ .line = number, .said = undefined, .len = 0 };
+        const f = &self.first.?;
+        f.len = if (std.fmt.bufPrint(&f.said, fmt, args)) |s| s.len else |_| f.said.len;
+    }
+};
+
+/// The deck as an `s` line says it, while the replay follows the trace.
+fn adopt(deck: *engine.Deck, s: report.TraceState) void {
+    deck.tempo.ppm = s.tempo;
+    deck.tempo.locked = s.locked;
+    deck.tempo.caught = s.caught;
+    if (s.frames == 0) {
+        deck.track = .empty;
+        return;
+    }
+    var playing: engine.deck.Playing = switch (deck.track) {
+        .loaded => |playing| playing,
+        .empty => .{ .of = a.loaded(0), .frames = s.frames, .at = .{ .frame = s.frames / 2 }, .transport = .stopped },
+    };
+    playing.frames = s.frames;
+    playing.transport = if (s.playing) .playing else .stopped;
+    playing.cue = s.cue;
+    playing.loop = switch (s.loop) {
+        .none => .none,
+        .started => .{ .started = s.in },
+        .set => .{ .set = .{ .in = s.in, .out = s.out } },
+        .looping => .{ .looping = .{ .in = s.in, .out = s.out } },
+    };
+    deck.track = .{ .loaded = playing };
+}
+
+fn num(comptime T: type, w: *std.mem.TokenIterator(u8, .scalar)) !T {
+    return std.fmt.parseInt(T, w.next() orelse return error.Short, 10);
+}
+
+fn flag(w: *std.mem.TokenIterator(u8, .scalar)) !bool {
+    return (try num(u1, w)) == 1;
+}
+
+fn tag(comptime E: type, w: *std.mem.TokenIterator(u8, .scalar)) !E {
+    return std.meta.stringToEnum(E, w.next() orelse return error.Short) orelse error.UnknownName;
 }

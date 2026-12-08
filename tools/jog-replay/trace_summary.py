@@ -2,8 +2,9 @@
 
 usage: trace_summary.py TRACE [--episodes]
 
-A trace line is a jog reply (`r NS COUNT PERIOD DOWN TOUCH PLAY`) or a block the deck made
-(`b WAKE STATE PAST PLACE SPEED AT STEP CORRECTION`; src/deck/app/trace.zig). An episode is
+Of a trace's lines (src/deck/app/trace.zig) it reads the jog's replies (`r NS COUNT PERIOD
+DOWN TOUCH PLAY ...`) and the blocks the deck made (`b WAKE STATE PAST PLACE SPEED AT STEP
+CORRECTION`), and passes over the rest. An episode is
 a run of blocks in which the platter is not free. For each: its states in order, how far
 the deck's place strayed from the platter's (in counts, against where it stood when the
 episode began), the blocks made silent while the platter moved, and where it ended.

@@ -561,22 +561,21 @@ With no band the worst lag on the real slow turns is 7 counts, but a resting han
 
 ### The replay reading a recorded trace
 
-`tools/jog-replay/run.sh` reads the first sitting's log ([unit.md](../../../unit.md)). To read a recording:
+`tools/jog-replay/run.sh` replays a deck's trace ([unit.md](../../../unit.md), "The jog's
+trace"). The trace holds every input a block had: the jog's replies with the wake of the turn
+that took them, the link lost, the surface, the commands, and the deck when one changed it,
+those last given up at the head of each answer (`src/deck/app/trace.zig`, the deck thread's
+push). The replay applies each input at its wake and makes a block at each `b` line's wake. A
+recording begins part way, so it follows the trace (the deck from its `s` lines, its place and
+step from its blocks) until a block both make with the platter free, then compares each block
+(the platter's state, the tracker's place modulo 2^16 counts and its speed, the deck's place,
+the step, the correction) and each `s` line, and says the first that differs.
 
-1. The trace gains the deck's inputs that it lacks: a line when the transport, the tempo's
-   step, SHIFT or the brake, start and lift change, and that line at the head of each
-   answer, so that a replay has every input a block had. (`src/deck/app/trace.zig` and the
-   deck thread's push.)
-2. `replies.py` gives way to a reader of the trace's `r` lines, making the same data.
-3. The replay makes its blocks at the recorded `b` lines' wakes, not at a fixed cadence, and
-   compares each block with the recorded one (the platter's state, the deck's place, the
-   step), printing the first that differs.
-4. On the code that made it, the replay reproduces the recording block for block: the proof
-   that the trace holds every input. Only then is a change tried against it.
-5. With the thresholds one parameter (deck.md, "Open"), the replay sweeps a threshold over
-   the recording without rebuilding.
-
-A recording begins mid-stream, so the replay starts at an episode that begins from rest.
+Replaying its own trace, from its start or begun part way, it matches block for block. Not yet
+done: a trace the program wrote replayed block for block, the proof that the trace holds
+every input; the next capture at the unit gives one. Only then is a change tried against it.
+Then, with the thresholds one parameter (deck.md, "Open"), the replay sweeps a threshold over
+the recording without rebuilding.
 
 ## Open
 

@@ -70,8 +70,8 @@ pub const Shared = struct {
     /// The platter's held and spinning episodes as each ends: pushed by the deck's thread,
     /// popped and said by the main thread at its beat.
     episodes: Episodes = .{},
-    /// The trace: every jog reply and every block, pushed by the deck's thread, drained by the
-    /// main thread at its beat into its history (`app/trace.zig`).
+    /// The trace: every input the deck took and every block, pushed by the deck's thread,
+    /// drained by the main thread at its beat into its history (`app/trace.zig`).
     trace: TraceRing = .{},
     /// The controls' levels for this deck: written by the controls thread, read by the
     /// deck's once a turn (spec/deck.md, "The surface").
@@ -143,6 +143,8 @@ pub fn Of(comptime A: type) type {
         fn run(self: *Self, thread: *Thread, out: *Output, io: *linux.IoUring, jog: *Jog, opened: engine.report.Counts) Thread.Ended {
             var deck: engine.Deck = .{};
             var surface_seen: ?u32 = null;
+            // the deck as the trace last said it
+            var said_state: ?engine.report.TraceState = null;
             var watch: engine.report.Watch = .{};
             // the stream not begun until the owner of the machine's state, or whatever runs the
             // deck with no owner, sends `start`
@@ -182,6 +184,7 @@ pub fn Of(comptime A: type) type {
                 var surface: engine.command.Surface = undefined;
                 if (self.shared.surface.read(&surface)) |generation| if (surface_seen != generation) {
                     surface_seen = generation;
+                    trace(self.shared, &counts, .{ .surface = .{ .wake = woke, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider } });
                     applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, .{ .surface = surface }, woke));
                 };
                 var taken: u32 = 0;
@@ -189,8 +192,15 @@ pub fn Of(comptime A: type) type {
                 while (taken < config.deck.commands_a_turn and self.shared.commands.pop(&sent)) : (taken += 1) {
                     if (sent == .fade) fade_told = true;
                     if (sent == .start) start_told = true;
+                    trace(self.shared, &counts, .{ .command = .{
+                        .wake = woke,
+                        .kind = sent,
+                        .frames = if (sent == .load) sent.load.frames else 0,
+                        .shift = if (sent == .tempo_reset) sent.tempo_reset.shift else false,
+                    } });
                     applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, .{ .command = sent }, woke));
                 }
+                stateTraced(self.shared, &counts, &said_state, woke, &deck);
                 // the platter's episode, when what was learnt ended one
                 const t = woke -| config.deck.jog.look_back_ms * std.time.ns_per_ms;
                 episodeEnded(self.shared, &counts, watch.saw(deck.platter, woke, jog.tracker.at(t).speed));
@@ -213,6 +223,7 @@ pub fn Of(comptime A: type) type {
                             last = .of(&rendered);
                             watch.block(&rendered, jog.tracker.at(t).speed);
                             trace(self.shared, &counts, engine.report.traced(woke, &rendered));
+                            stateTraced(self.shared, &counts, &said_state, woke, &deck);
                             episodeEnded(self.shared, &counts, watch.saw(deck.platter, woke, jog.tracker.at(t).speed));
                         }
                         break :block wrote;
@@ -270,6 +281,14 @@ fn trace(shared: *Shared, counts: *engine.report.Counts, line: engine.report.Tra
     if (!shared.trace.push(&line)) counts.trace_dropped +%= 1;
 }
 
+/// The deck onto the trace's ring when the trace last said otherwise.
+fn stateTraced(shared: *Shared, counts: *engine.report.Counts, said: *?engine.report.TraceState, wake: u64, deck: *const engine.Deck) void {
+    const now: engine.report.TraceState = .of(wake, deck);
+    if (said.*) |before| if (before.same(now)) return;
+    said.* = now;
+    trace(shared, counts, .{ .state = now });
+}
+
 /// The episode that ended, onto the main thread's ring; one that finds it full is counted.
 fn episodeEnded(shared: *Shared, counts: *engine.report.Counts, ended: ?engine.report.Episode) void {
     const e = ended orelse return;
@@ -315,7 +334,7 @@ const Jog = struct {
                     .frame => |frame| {
                         if (frame.bytes.len != jog_reply.len) continue;
                         const reply = jog_reply.read(frame.bytes[0..jog_reply.len]);
-                        trace(shared, counts, .{ .reply = .{ .ns = frame.t_ns, .count = reply.count, .period = reply.period orelse 0, .down = reply.down, .touch = reply.touch, .play = reply.play } });
+                        trace(shared, counts, .{ .reply = .{ .ns = frame.t_ns, .count = reply.count, .period = reply.period orelse 0, .down = reply.down, .touch = reply.touch, .play = reply.play, .cue = reply.cue, .wake = woke } });
                         const edges = self.tracker.feed(reply, frame.t_ns, frame.seq);
                         counts.jog_replies +%= 1;
                         counts.jog_gaps +%= @intFromBool(edges.gap);
@@ -323,7 +342,7 @@ const Jog = struct {
                     },
                     .state => |said| switch (said.now) {
                         .answering => {},
-                        .not_answering => self.lost(deck, woke, counts),
+                        .not_answering => self.lost(shared, deck, woke, counts),
                     },
                 },
                 .skipped => {},
@@ -331,7 +350,7 @@ const Jog = struct {
                 .gone => {
                     self.close();
                     self.retry_ns = woke + config.deck.jog.reopen_ms * std.time.ns_per_ms;
-                    self.lost(deck, woke, counts);
+                    self.lost(shared, deck, woke, counts);
                     return;
                 },
             }
@@ -349,8 +368,9 @@ const Jog = struct {
     }
 
     /// The link not answering: the speed 0 and the touch let go, applied to the deck.
-    fn lost(self: *Jog, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
+    fn lost(self: *Jog, shared: *Shared, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
         counts.jog_lost +%= 1;
+        trace(shared, counts, .{ .lost = woke });
         const edges = self.tracker.lost(woke);
         applied(deck, counts, engine.deck.next(deck.*, &self.tracker, .{ .reply = .{ .edges = edges, .ns = woke } }, woke));
     }
