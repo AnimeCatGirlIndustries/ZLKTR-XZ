@@ -31,6 +31,9 @@ pub const Next = union(enum) {
     record: record.Record,
     /// Nothing waits.
     nothing,
+    /// A record malformed or of a kind this program does not know, counted here and passed
+    /// over: the caller counts it against its own bound and reads on.
+    skipped,
     /// The node has ended: its driver was unbound. The descriptor is to be closed by
     /// whoever owns it, and nothing more comes of it.
     gone,
@@ -65,8 +68,14 @@ pub fn next(self: *Reader, fd: i32) Next {
                         }
                         return .{ .record = r };
                     },
-                    .malformed => self.malformed += 1,
-                    .unknown => self.unknown += 1,
+                    .malformed => {
+                        self.malformed += 1;
+                        return .skipped;
+                    },
+                    .unknown => {
+                        self.unknown += 1;
+                        return .skipped;
+                    },
                 }
             },
             .err => |e| switch (e) {

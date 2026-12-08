@@ -507,6 +507,7 @@ fn powerAtRest() !void {
                 .frame => |frame| if (std.mem.eql(u8, frame.bytes, &rest)) return,
                 .state => {},
             },
+            .skipped => {},
             .nothing => far.sleepMs(2),
             .gone => return error.TestUnexpectedResult,
         }

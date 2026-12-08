@@ -445,6 +445,7 @@ fn read(self: *Controls, i: usize) void {
                 // whether a device answers is the driver's to say and the links' to count
                 .state => {},
             },
+            .skipped => {},
             .nothing => break,
             .gone => {
                 log.warn("{s} has gone: it is opened again when it is back", .{of.node});

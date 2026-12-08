@@ -97,7 +97,13 @@ write refused with `ENODEV` closes the link. A closed link is opened again by it
 tick.
 
 `Reader` holds no descriptor and counts what it reads: `frames`, `lost` (gaps in the
-numbers), `malformed`, `unknown`.
+numbers), `malformed`, `unknown`. Its `next` reads one record without waiting and says what
+came: a record (a reply, or the device's state); `skipped`, a record malformed or of a kind
+this program does not know, counted and passed over; `nothing`, when nothing waits; `gone`,
+when the node has ended. A read a signal interrupted is read again. Each caller counts a
+skipped record against its own bound on what it reads in a turn (the deck's
+`deck.jog.records_a_turn`, the controls thread's `control.records_a_wake`) and reads on, so
+no stream of bad records holds a turn.
 
 ## The power controller
 

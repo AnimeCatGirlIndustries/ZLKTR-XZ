@@ -155,8 +155,7 @@ device, the jog's node). What of its turn's work moves to core is decided per fi
 
 | | |
 |---|---|
-| A log line and an `open` inside a turn | when the jog's node goes, step 3 logs a warning; while it is not open, step 3 opens it every `reopen_ms` |
-| No bound on malformed records | `links/Reader.zig`'s `next` reads on past records that are malformed or of an unknown kind, with no count of its own and none against `records_a_turn` |
+| An `open` inside a turn | while its jog's node is not there, step 3 opens it every `reopen_ms`: a non-blocking open of a device node, once a second, inside a turn |
 | The counts are published every turn | `turns` moves every turn, so the counts always differ from the last published |
 | Counts said but not brought | `jog_past_newest` is said but does not bring the line; `Made.still` is in no count, only an episode's `stilled` |
 | A wake with no completion | the ring's wait can return with none (a signal after the request was taken); the thread takes it for a wake and makes its turn with the device not known ready |

@@ -111,6 +111,7 @@ pub fn run(in: i32, out_fd: i32) void {
                             .frame => |frame| out.say(said.reply(&buf, id, frame)),
                             .state => |s| out.say(said.state(&buf, id, s.t_ns, s.now)),
                         },
+                        .skipped => {},
                         .nothing => break,
                         .gone => {
                             out.say(said.note(&buf, id, os.sys.monotonicNs(), "gone"));

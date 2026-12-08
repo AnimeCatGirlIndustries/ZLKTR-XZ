@@ -63,6 +63,7 @@ fn awaitFrame(link: *Link, within_ms: u64) !record.Frame {
                 .frame => |frame| return frame,
                 .state => {},
             },
+            .skipped => {},
             .nothing => far.sleepMs(1),
             .gone => {
                 std.debug.print("{s}: the node went while a reply was awaited\n", .{links.of(link.reader.link).label});
@@ -99,6 +100,7 @@ fn awaitMixer(link: *Link, sent: []const u8) !record.Frame {
                 .frame => |frame| if (mixerSaid(frame.bytes, sent)) return frame,
                 .state => {},
             },
+            .skipped => {},
             .nothing => far.sleepMs(1),
             .gone => return error.TestUnexpectedResult,
         }

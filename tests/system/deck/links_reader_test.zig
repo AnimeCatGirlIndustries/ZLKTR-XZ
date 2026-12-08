@@ -61,7 +61,7 @@ test "each read is a record; a gap in the numbers is replies lost; then nothing 
     try testing.expectEqual(@as(u32, 2), reader.lost);
 }
 
-test "what is not a record of the link is counted and passed over" {
+test "what is not a record of the link is counted and said as passed over, one a read, so the caller's bound counts it" {
     const fds = try pair();
     defer for (fds) |fd| {
         _ = linux.close(fd);
@@ -71,6 +71,8 @@ test "what is not a record of the link is counted and passed over" {
     try send(fds[1], 0, 0, 24, 0);
     try send(fds[1], 0, 9, 4, 0);
     try send(fds[1], 3, 0, 36, 0x11);
+    try testing.expectEqual(Reader.Next.skipped, reader.next(fds[0]));
+    try testing.expectEqual(Reader.Next.skipped, reader.next(fds[0]));
     try testing.expectEqual(@as(u8, 0x11), reader.next(fds[0]).record.frame.bytes[10]);
     try testing.expectEqual(@as(u32, 1), reader.malformed);
     try testing.expectEqual(@as(u32, 1), reader.unknown);

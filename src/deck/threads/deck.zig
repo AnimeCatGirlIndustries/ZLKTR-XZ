@@ -171,7 +171,7 @@ pub fn Of(comptime A: type) type {
                 state = now;
 
                 // 3: what the deck learns: its jog's replies, the controls' surface, its ring
-                jog.read(self.which, self.shared, &deck, woke, &counts);
+                jog.read(self.shared, &deck, woke, &counts);
                 var surface: engine.command.Surface = undefined;
                 if (self.shared.surface.read(&surface)) |generation| if (surface_seen != generation) {
                     surface_seen = generation;
@@ -293,7 +293,7 @@ const Jog = struct {
 
     /// Up to `records_a_turn` records read, never waiting: each reply into the tracker and
     /// its edges applied to the deck at `woke`.
-    fn read(self: *Jog, which: board.Deck, shared: *Shared, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
+    fn read(self: *Jog, shared: *Shared, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
         if (self.fd == null) self.open(woke, counts);
         const fd = self.fd orelse return;
         var read_n: u32 = 0;
@@ -314,12 +314,12 @@ const Jog = struct {
                         .not_answering => self.lost(deck, woke, counts),
                     },
                 },
+                .skipped => {},
                 .nothing => return,
                 .gone => {
                     self.close();
                     self.retry_ns = woke + config.deck.jog.reopen_ms * std.time.ns_per_ms;
                     self.lost(deck, woke, counts);
-                    log.warn("{s}: its jog's node has gone; tried again every {d} ms", .{ name(which), config.deck.jog.reopen_ms });
                     return;
                 },
             }

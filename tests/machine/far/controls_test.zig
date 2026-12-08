@@ -564,6 +564,7 @@ test "a jog read by its deck while the controls thread writes it its display: th
                     .frame => |frame| if (std.meta.eql(deck.jog.reply.read(frame.bytes[0..deck.jog.reply.len]), want)) break,
                     .state => {},
                 },
+                .skipped => {},
                 .nothing => far.sleepMs(1),
                 .gone => return error.TestUnexpectedResult,
             }

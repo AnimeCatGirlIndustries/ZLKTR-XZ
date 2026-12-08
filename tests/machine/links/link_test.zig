@@ -38,9 +38,11 @@ fn sleepMs(ms: u64) void {
 fn await(link: *Link, ms: u64) Reader.Next {
     const until = os.sys.monotonicNs() + ms * std.time.ns_per_ms;
     while (true) {
+        // a record passed over is read on from, as a wait for the next
         const got = link.next();
-        if (got != .nothing or os.sys.monotonicNs() >= until) return got;
-        sleepMs(1);
+        if (got != .nothing and got != .skipped) return got;
+        if (os.sys.monotonicNs() >= until) return .nothing;
+        if (got == .nothing) sleepMs(1);
     }
 }
 
@@ -65,7 +67,7 @@ test "the power controller's node: an open is told the state, then the present r
                 try testing.expect(board.links.checked(r.frame.bytes));
                 replies += 1;
             },
-            .nothing => break,
+            .nothing, .skipped => break,
             .gone => return error.TestUnexpectedResult,
         }
     }
@@ -177,7 +179,7 @@ test "the mixer's first open: the state, nothing written; its frame, asked, take
             },
             .state => return error.TestUnexpectedResult,
         },
-        .nothing, .gone => return error.TestUnexpectedResult,
+        .nothing, .skipped, .gone => return error.TestUnexpectedResult,
     }
 }
 
