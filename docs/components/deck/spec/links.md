@@ -176,9 +176,11 @@ deck's block, on and off every quarter second for some 5 s, then on
 
 ### Written (96 bytes), at each open
 
-As recorded (`mixer_frame.frame`): the frame the stock program settles on, with the unit's
-settings as they were when it was recorded. The program sets none of them. What is known of
-its bytes is named in `mixer_frame.zig`, and its test holds the recording to those names.
+The frame the stock program settles on, as recorded with the unit's settings as they were,
+with the seven validated settings written over it from the deck's (`mixer_frame.of`,
+`Settings`; below, "The mixer's settings"). What else is known of its bytes is named in
+`mixer_frame.zig`, and its test holds the recording to those names. Written by the owner of
+the machine's state at the start, and by the controls thread again whenever a setting changes.
 
 | Bytes | Name in the code | Written | Is | Standing |
 |---:|---|---|---|---|
@@ -187,14 +189,14 @@ its bytes is named in `mixer_frame.zig`, and its test holds the recording to tho
 | 0, bit 5 | `startup` | 1 | the startup flag: the mixer starts its tasks once it is set and its own clock has run 7 s. It touches neither the sound processor nor the converters; clearing it later does nothing. The stock host sets it once its engine is up and never clears it | read |
 | 0, bit 4 | `test_mode` | 0 | asks for the mixer's test mode | read |
 | 1, bits 0–2, 3–4, 6, 7 | `host_at` | 0 | the test pattern; the host's port state; a computer's controller on channel 1, on channel 2 | read |
-| 4, bit 0 | `settings_at` | 0 | EQUALIZER or ISOLATOR | validated |
-| 4, bit 1 | `settings_at` | 0 | MASTER OUT, or MASTER OUT and BOOTH | validated |
-| 4, bit 2 | `settings_at` | 1 | | validated |
+| 4, bit 0 | `Settings.eq_curve` | `equalizer` by default | EQUALIZER or ISOLATOR | validated |
+| 4, bit 1 | `Settings.master_eq` | `master_out` by default | MASTER OUT, or MASTER OUT and BOOTH | validated |
+| 4, bit 2 | `Settings.peak_limiter` | on by default | the peak limiter | validated |
 | 4, bit 3 | `settings_at` | 1 | the microphones to the booth output too | read |
 | 4, bit 4 | `settings_at` | 0 | one of two talkover modes, which is which not known | read |
 | 4, bit 5 | `settings_at` | 1 | | read |
-| 6, bits 0–1, 2–3 | `curves_at` | 1, 1 | the channel faders' and the crossfader's curve: CURVE 1, 2, 3 as 0, 1, 2 | validated |
-| 6, bits 4–5, 6–7 | `curves_at` | 0, 0 | the master's and the booth's attenuation, 0, −6, −12 dB as 0, 1, 2: the master's are the mixer's own −6 and −12 dB lines, not its converters | validated |
+| 6, bits 0–1, 2–3 | `Settings.channel_fader_curve`, `crossfader_curve` | `curve2` by default | the channel faders' and the crossfader's curve: CURVE 1, 2, 3 as 0, 1, 2 | validated |
+| 6, bits 4–5, 6–7 | `Settings.master_attenuator`, `booth_attenuator` | `db0` by default | the master's and the booth's attenuation, 0, −6, −12 dB as 0, 1, 2: the master's are the mixer's own −6 and −12 dB lines, not its converters | validated |
 | 7, bits 0–1 | `levels_at` | 1 | the talkover's level, −24, −18, −12, −6 dB as 0 to 3 | read |
 | 7, bits 4–5 | `levels_at` | 2 | the buttons' brightness, as sent | read |
 | 7, bits 6–7 | `levels_at` | 2 | the FX quantize mode: the host's first mode is 2, its second 3 | read |
@@ -274,7 +276,8 @@ thread publishes the replies and frames written per link in its `Said`.
 ## The lights and the mixer's settings
 
 Each jog's PLAY, CUE, LOOP IN and LOOP OUT are built, in the patterns below, for the owner to
-read at the unit. The rest of this section is proposed, not built.
+read at the unit, and the mixer's seven validated settings. The rest of this section is
+proposed, not built.
 The evidence for the stock side is `../xzii/docs/boards/xdj-xz/panel-protocol.md`
 ("Transmit commands"), `../xzii/docs/boards/xdj-xz/panel-inventory.csv`, the firmware
 analysis on branch `review/firmware-inventory-20261124` (`notes/controller-protocol-fields.md`,
@@ -363,13 +366,17 @@ turned, and nothing else moved; the mixer echoes nothing
 (`../xz-vault/sittings/2026-11-xzii-bench/stock-capture-20261116/mixer-*`). Byte 33, `0x10` early in a stock start,
 is the second player's tempo word: its own speed.
 
-Proposed: the settings are the owner's to change (his words: "adjusting the mixer settings"),
-kept in `deck.conf`, shown and stepped in the menu's MIXER tab, and written in the mixer's
-frame, which the controls thread writes again whenever one changes: one write, which the
-driver then repeats. The frame stops being the recorded one byte for byte: its settings bits
-come from the settings, the rest stays copied. The players' and the beat records are written
-with what each deck reports once BEAT FX or the mixer's sync needs them; until then they stay
-as at rest.
+Built: the seven validated settings are the owner's to change (his words: "adjusting the
+mixer settings"). Their meaning is core's settings table (rows `mixer.*`, one for the
+machine, their options in `mixer_frame`'s enums' order); they are kept in `deck.conf`, shown
+and stepped in the menu's MIXER tab ([screen.md](screen.md)), held in the controls' step
+(`State.mixer`), and written in the mixer's frame (`mixer_frame.of`), which the controls
+thread writes again whenever one changes: one write, which the driver then repeats. The rest
+of the frame stays copied. Not seen at the unit under this program.
+
+Proposed, not built: the settings read from the stock software, not validated, set the same
+way once each is seen moving alone; the players' and the beat records written with what each
+deck reports once BEAT FX or the mixer's sync needs them. Until then they stay as at rest.
 
 ### Where the line falls with zlktr-core
 

@@ -102,6 +102,8 @@ pub const Said = struct {
     browser: ?targets.Browser = null,
     /// What the jogs' displays show.
     jog_display: control_links.jog_display.Mode = .simple,
+    /// The mixer's settings, as the step holds them: MIXER's rows.
+    mixer: control_links.mixer_frame.Settings = .{},
     /// Whether the touch screen's input device is open.
     touch: bool = false,
     /// The analogue outputs as last confirmed.
@@ -245,6 +247,9 @@ selection_read_ns: u64 = 0,
 decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
 /// The screen and the jogs' displays dark, as the owner last said: standby, and the stop.
 dark: bool = false,
+/// The mixer's settings its frame last carried, taken by the driver: null until the
+/// machine's start has written it. A setting changed since is written again at the tick.
+mixer_sent: ?control_links.mixer_frame.Settings = null,
 jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
 /// the loader publishing, and then what it copied is not used.
@@ -536,6 +541,11 @@ fn onTick(self: *Controls) void {
             .power => {},
         };
     }
+    // a mixer setting changed since its frame was taken: written again, one write that the
+    // driver then repeats; one not taken yet is tried again at the next tick
+    if (self.mixer_sent) |sent| if (!std.meta.eql(sent, self.state.mixer)) {
+        _ = self.writeMixer();
+    };
     self.viewJogs();
     // the device is found by reading the kernel's input devices' names: not at every tick
     const now = os.sys.monotonicNs();
@@ -756,11 +766,7 @@ fn runMachine(self: *Controls, event: machine.Event) void {
             ];
             if (!link.isOpen()) continue;
             // one the driver did not take yet is asked again at the next tick
-            switch (link.write(&control_links.mixer_frame.frame)) {
-                .wrote => self.runMachine(.{ .taken = frame }),
-                .busy => {},
-                .failed => |e| log.err("{s}: the mixer's frame was not written: {t}", .{ board.links.of(.mixer).node, e }),
-            }
+            if (self.writeMixer()) self.runMachine(.{ .taken = frame });
         },
         .outputs => |open| self.outputs(open),
         .fade => for (std.enums.values(board.Deck)) |deck| self.send(deck, .fade),
@@ -775,6 +781,26 @@ fn runMachine(self: *Controls, event: machine.Event) void {
             else => machine_log.info("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
         },
     };
+}
+
+/// The mixer written its frame with the step's settings, never waiting: true when the driver
+/// took it, and those settings are then the ones it carries. A refusal other than the frame
+/// before still waiting is said.
+fn writeMixer(self: *Controls) bool {
+    const link = &self.links[@backingInt(board.links.Id.mixer)];
+    if (!link.isOpen()) return false;
+    const now = self.state.mixer;
+    switch (link.write(&control_links.mixer_frame.of(now))) {
+        .wrote => {
+            self.mixer_sent = now;
+            return true;
+        },
+        .busy => return false,
+        .failed => |e| {
+            log.err("{s}: the mixer's frame was not written: {t}", .{ board.links.of(.mixer).node, e });
+            return false;
+        },
+    }
 }
 
 /// Whether the kernel's command line has the word `dev`: the utility plan, whose program
@@ -861,6 +887,7 @@ fn publish(self: *Controls) void {
         .menu = self.state.menu,
         .browser = self.state.browser,
         .jog_display = self.state.jog_display,
+        .mixer = self.state.mixer,
         .outputs = if (self.owner.outputsOpen()) .up else .down,
         .machine = self.owner.state,
         .dark = self.dark,

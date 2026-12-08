@@ -28,6 +28,7 @@ const touch = @import("../links/touch.zig");
 const targets = @import("../scene/targets.zig");
 const overlay_times = @import("../scene/overlay_times.zig");
 const jog_display = @import("../links/jog_display.zig");
+const mixer_frame = @import("../links/mixer_frame.zig");
 const net = @import("../net/root.zig");
 
 pub const State = struct {
@@ -54,6 +55,8 @@ pub const State = struct {
     /// What the jogs' displays show, one for the machine: a setting of the menu's, kept on a
     /// drive, SIMPLE by default (the owner's; spec/jog-display.md, "The display mode").
     jog_display: jog_display.Mode = .simple,
+    /// The mixer's settings, one for the machine: MIXER's rows, written in the mixer's frame.
+    mixer: mixer_frame.Settings = .{},
     menu: ?targets.Menu = null,
     last_tab: targets.Tab = .info,
     browser: ?targets.Browser = null,
@@ -353,6 +356,7 @@ pub fn step(state: *State, input: Input) Effects {
         .preferences => |read| {
             if (state.changed != 0) return effects;
             state.jog_display = read.jog_display;
+            state.mixer = read.mixer;
             for (&state.surface, read.deck, std.enums.values(board.Deck)) |*d, kept, deck| {
                 const was = d.published();
                 d.settings.apply(kept);
@@ -450,8 +454,32 @@ fn touched(state: *State, at: touch.Point, down: bool, t_ns: u64, effects: *Effe
                 state.changed +%= 1;
             },
             .files => openBrowser(state),
+            .mixer => |row| {
+                stepMixer(&state.mixer, row);
+                state.changed +%= 1;
+            },
         };
     }
+}
+
+/// A touch on MIXER's row: its setting to its next value, round to its first.
+fn stepMixer(m: *mixer_frame.Settings, row: targets.MixerRow) void {
+    switch (row) {
+        .channel_fader_curve => m.channel_fader_curve = nextOf(m.channel_fader_curve),
+        .crossfader_curve => m.crossfader_curve = nextOf(m.crossfader_curve),
+        .master_attenuator => m.master_attenuator = nextOf(m.master_attenuator),
+        .booth_attenuator => m.booth_attenuator = nextOf(m.booth_attenuator),
+        .eq_curve => m.eq_curve = nextOf(m.eq_curve),
+        .master_eq => m.master_eq = nextOf(m.master_eq),
+        .peak_limiter => m.peak_limiter = !m.peak_limiter,
+    }
+}
+
+/// The value after `v` among its enum's, round to the first.
+fn nextOf(v: anytype) @TypeOf(v) {
+    const values = comptime std.enums.values(@TypeOf(v));
+    for (values, 0..) |each, i| if (each == v) return values[(i + 1) % values.len];
+    unreachable;
 }
 
 fn openBrowser(state: *State) void {
@@ -496,7 +524,7 @@ pub fn surfaceOf(state: *const State, deck: board.Deck) engine.command.Surface {
 
 /// What the controls hold of the settings kept on a drive, as the disk thread is given it.
 pub fn preferences(state: *const State) disk.preferences.Preferences {
-    var out: disk.preferences.Preferences = .{ .jog_display = state.jog_display };
+    var out: disk.preferences.Preferences = .{ .jog_display = state.jog_display, .mixer = state.mixer };
     for (&out.deck, state.surface) |*kept, d| kept.* = d.settings.kept();
     return out;
 }
@@ -1071,6 +1099,37 @@ test "a hand's change is counted: a knob's turn that sets a value, a preset, the
     _ = step(&state, lifted(whole + 3));
     try testing.expectEqual(@as(u32, 4), state.changed);
     try testing.expectEqual(disk.preferences.Preferences.Deck{ .brake_ms = 4_000, .start_ms = 2_000, .locked = false }, preferences(&state).deck[1]);
+}
+
+test "a touch on MIXER's row steps that setting to its next value, round to its first, and is a hand's change kept on a drive; a drive's mixer settings are applied as the rest" {
+    var state: State = .{ .menu = .{ .tab = .mixer } };
+    const row = struct {
+        fn at(r: targets.MixerRow) targets.Box {
+            return targets.rowBox(@backingInt(r));
+        }
+    }.at;
+    // the crossfader's curve: CURVE 2, 3, 1, 2
+    for ([_]mixer_frame.Curve{ .curve3, .curve1, .curve2 }) |want| {
+        const box = row(.crossfader_curve);
+        _ = tap(&state, touchAt(box.x + 2, box.y + 2, 5 * std.time.ns_per_s));
+        _ = step(&state, lifted(5 * std.time.ns_per_s));
+        try testing.expectEqual(want, state.mixer.crossfader_curve);
+    }
+    try testing.expectEqual(@as(u32, 3), state.changed);
+    // the limiter off, the booth's attenuation to -6 dB; nothing else moved
+    for ([_]targets.MixerRow{ .peak_limiter, .booth_attenuator }) |r| {
+        const box = row(r);
+        _ = tap(&state, touchAt(box.x + 2, box.y + 2, 6 * std.time.ns_per_s));
+        _ = step(&state, lifted(6 * std.time.ns_per_s));
+    }
+    try testing.expectEqual(mixer_frame.Settings{ .peak_limiter = false, .booth_attenuator = .minus6db }, state.mixer);
+    try testing.expectEqual(state.mixer, preferences(&state).mixer);
+    // a drive's, before any hand's change, applied
+    var fresh: State = .{};
+    var read: disk.preferences.Preferences = .{};
+    read.mixer = .{ .eq_curve = .isolator };
+    _ = step(&fresh, .{ .preferences = read });
+    try testing.expectEqual(read.mixer, fresh.mixer);
 }
 
 test "a drive's settings are applied while no hand has changed anything: each deck's times given, its lock set, the knob to catch up; after a hand's change, not" {

@@ -131,6 +131,8 @@ browser_seen: ?u32 = null,
 connection: Connection = .{},
 /// The jogs' display's mode, as the controls thread last published it: DECK's row.
 jog_display: links.jog_display.Mode = .simple,
+/// The mixer's settings, as the controls thread last said them: MIXER's rows.
+mixer: links.mixer_frame.Settings = .{},
 /// The panel's light: put out while the machine is in standby, as the controls thread
 /// publishes the machine's state.
 backlight: Backlight = .{},
@@ -277,6 +279,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         self.menu = controls.menu;
         self.browser = controls.browser;
         self.jog_display = controls.jog_display;
+        self.mixer = controls.mixer;
         if (controls.dark != self.dark) {
             self.dark = controls.dark;
             if (self.dark) self.backlight.off() else self.backlight.on();
@@ -306,7 +309,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         } else if (published.generation() != 0) self.missed +%= 1;
     }
     const pairing = if (self.code) |*code| code else null;
-    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status, .pairing = pairing, .jog_display = self.jog_display, .connection = &self.connection } else null;
+    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status, .pairing = pairing, .jog_display = self.jog_display, .mixer = self.mixer, .connection = &self.connection } else null;
     const browsing: ?scene.browser.Shown = if (self.browser) |b| .{ .selection = b, .page = &self.browser_page } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
     scene.screen.build(list, &decks, open, browsing, pairing, &self.overlays, at);

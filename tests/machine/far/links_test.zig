@@ -116,7 +116,7 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
     // opening writes nothing; the program's owner of the machine writes the mixer its frame,
     // refused as busy only while a frame an earlier case wrote still waits for its transfer,
     // which is the same frame
-    switch (link.write(&deck.links.mixer_frame.frame)) {
+    switch (link.write(&deck.links.mixer_frame.of(.{}))) {
         .wrote, .busy => {},
         .failed => return error.TestUnexpectedResult,
     }
@@ -136,7 +136,7 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
     try testing.expectEqual(@as(u32, 0), link.reader.lost);
 
     // and the frame written after the open is what the mixer was sent
-    far.sent(.mixer, &deck.links.mixer_frame.frame);
+    far.sent(.mixer, &deck.links.mixer_frame.of(.{}));
 }
 
 test "the power controller: a slider moved at its far end is a change of that deck's tempo control" {

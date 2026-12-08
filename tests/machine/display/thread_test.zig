@@ -245,6 +245,17 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.picture();
     far.pixel(273, 117, label);
     try step.caughtUp();
+    // MIXER's EQ CURVE, its fifth row: EQUALIZER in the label's ink, the E's top-left stroke
+    // one in from where the value starts, as PAIR's above
+    said.menu = .{ .tab = .mixer };
+    controls.publish(&said);
+    try awaitFrames(frames(), 3);
+    far.picture();
+    const eq = deck.scene.targets.rowBox(@backingInt(deck.scene.targets.MixerRow.eq_curve));
+    const value_x: u16 = @intCast(@as(i32, eq.x) + deck.config.screen.menu_label_chars * deck.scene.face.advance + 1);
+    const value_y: u16 = @intCast(@as(i32, eq.y) + 5);
+    far.pixel(value_x, value_y, label);
+    try step.caughtUp();
     var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .place = .peer, .path = .of("DESKTOP/library/audio"), .count = 2 };
     file_page.rows[0] = .{ .name = .of("FIRST.WAV"), .directory = false, .bytes = 100 };
     file_page.rows[1] = .{ .name = .of("CHOSEN.WAV"), .directory = false, .bytes = 200 };

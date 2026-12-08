@@ -165,7 +165,7 @@ test "the mixer's first open: the state, nothing written; its frame, asked, take
     defer link.close();
     // an open writes nothing; the machine's owner writes the mixer its frame
     try testing.expectEqual(@as(u32, 0), link.written);
-    try testing.expectEqual(Link.Wrote.wrote, link.write(&deck.links.mixer_frame.frame));
+    try testing.expectEqual(Link.Wrote.wrote, link.write(&deck.links.mixer_frame.of(.{})));
     try testing.expectEqual(@as(u32, 1), link.written);
     try expectAnswering(&link);
     // the mixer as its firmware is takes its ready line low within milliseconds of its reset

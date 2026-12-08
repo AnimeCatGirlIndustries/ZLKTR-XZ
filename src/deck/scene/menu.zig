@@ -17,6 +17,7 @@ const info = @import("../app/info.zig");
 const net_pairing = @import("../net/pairing.zig");
 const Connection = @import("../net/connection.zig").Connection;
 const jog_display = @import("../links/jog_display.zig");
+const mixer_frame = @import("../links/mixer_frame.zig");
 const palette = @import("palette.zig");
 const face = @import("face.zig");
 const targets = @import("targets.zig");
@@ -37,8 +38,64 @@ pub const Shown = struct {
     pairing: ?*const net_pairing.Pairing = null,
     /// The jogs' display's mode, as the controller publishes it: DECK's JOG DISPLAY row.
     jog_display: jog_display.Mode = .simple,
+    /// The mixer's settings, as the controller publishes them: MIXER's rows.
+    mixer: mixer_frame.Settings = .{},
     connection: ?*const Connection = null,
 };
+
+/// MIXER's row's label: 11 characters at most, the label column less its space.
+fn mixerLabel(row: targets.MixerRow) []const u8 {
+    return switch (row) {
+        .channel_fader_curve => "CH FADER",
+        .crossfader_curve => "CROSSFADER",
+        .master_attenuator => "MASTER ATT",
+        .booth_attenuator => "BOOTH ATT",
+        .eq_curve => "EQ CURVE",
+        .master_eq => "MASTER EQ",
+        .peak_limiter => "LIMITER",
+    };
+}
+
+/// MIXER's row's value, as `m` holds it.
+fn mixerValue(row: targets.MixerRow, m: mixer_frame.Settings) []const u8 {
+    const curve = struct {
+        fn of(c: mixer_frame.Curve) []const u8 {
+            return switch (c) {
+                .curve1 => "CURVE 1",
+                .curve2 => "CURVE 2",
+                .curve3 => "CURVE 3",
+            };
+        }
+    }.of;
+    const attenuation = struct {
+        fn of(a: mixer_frame.Attenuation) []const u8 {
+            return switch (a) {
+                .db0 => "0DB",
+                .minus6db => "-6DB",
+                .minus12db => "-12DB",
+            };
+        }
+    }.of;
+    return switch (row) {
+        .channel_fader_curve => curve(m.channel_fader_curve),
+        .crossfader_curve => curve(m.crossfader_curve),
+        .master_attenuator => attenuation(m.master_attenuator),
+        .booth_attenuator => attenuation(m.booth_attenuator),
+        .eq_curve => switch (m.eq_curve) {
+            .equalizer => "EQUALIZER",
+            .isolator => "ISOLATOR",
+        },
+        .master_eq => switch (m.master_eq) {
+            .master_out => "MASTER",
+            .master_out_and_booth => "MASTER+BOOTH",
+        },
+        .peak_limiter => if (m.peak_limiter) "ON" else "OFF",
+    };
+}
+
+comptime {
+    for (std.enums.values(targets.MixerRow)) |row| std.debug.assert(mixerLabel(row).len < config.screen.menu_label_chars);
+}
 
 /// The width a row's label has, and its value the rest, right of it.
 const label_w = config.screen.menu_label_chars * face.advance;
@@ -78,8 +135,13 @@ pub fn build(list: *List, shown: Shown) void {
         if (t == shown.menu.tab) cell.mark(list, r);
     }
     const rows = targets.rows(shown.menu.tab);
-    if (rows == 0) {
-        line(list, 0, "NOTHING HERE YET", null, palette.dim);
+    if (shown.menu.tab == .mixer) {
+        // the mixer's settings, each a row to touch: its value as the controller holds it
+        for (std.enums.values(targets.MixerRow)) |row| {
+            const n = @backingInt(row);
+            list.fill(cell.rect(targets.rowBox(n)), palette.cell, whole);
+            line(list, n, mixerLabel(row), mixerValue(row, shown.mixer), palette.label);
+        }
         return;
     }
     if (shown.menu.tab == .deck) {
@@ -383,13 +445,33 @@ test "scrolled, INFO's rows move up; a scroll past the furthest is held to it" {
     try testing.expectEqualStrings("PEER", rowTexts(&list, 14, &buf)[0].?);
 }
 
-test "a tab with nothing yet says so, dim, and has no rows" {
+test "MIXER: the mixer's seven settings, each a cell to touch, saying the value the controller holds" {
     var list: List = .empty;
     var buf: [2][draw.text.run_most]u8 = undefined;
     build(&list, .{ .menu = .{ .tab = .mixer }, .versions = &versions, .status = &.{} });
-    const said = rowTexts(&list, 0, &buf);
-    try testing.expectEqualStrings("NOTHINGHEREYET", said[0].?);
-    try testing.expectEqual(@as(?[]const u8, null), rowTexts(&list, 1, &buf)[0]);
+    // the defaults, the unit's as recorded; the texts as drawn, spaces gone
+    const want = [_][2][]const u8{
+        .{ "CHFADER", "CURVE2" }, .{ "CROSSFADER", "CURVE2" }, .{ "MASTERATT", "0DB" },
+        .{ "BOOTHATT", "0DB" },   .{ "EQCURVE", "EQUALIZER" }, .{ "MASTEREQ", "MASTER" },
+        .{ "LIMITER", "ON" },
+    };
+    for (want, 0..) |w, n| {
+        const row = rowTexts(&list, @intCast(n), &buf);
+        try testing.expectEqualStrings(w[0], row[0].?);
+        try testing.expectEqualStrings(w[1], row[1].?);
+        var touchable = false;
+        for (list.items()) |c| {
+            if (c.op == .fill and c.ink == palette.cell and std.meta.eql(c.rect, cell.rect(targets.rowBox(@intCast(n))))) touchable = true;
+        }
+        try testing.expect(touchable);
+    }
+    try testing.expectEqual(@as(?[]const u8, null), rowTexts(&list, want.len, &buf)[0]);
+    // each other value
+    list.reset();
+    build(&list, .{ .menu = .{ .tab = .mixer }, .versions = &versions, .status = &.{}, .mixer = .{ .channel_fader_curve = .curve3, .crossfader_curve = .curve1, .master_attenuator = .minus12db, .booth_attenuator = .minus6db, .eq_curve = .isolator, .master_eq = .master_out_and_booth, .peak_limiter = false } });
+    for ([_][]const u8{ "CURVE3", "CURVE1", "-12DB", "-6DB", "ISOLATOR", "MASTER+BOOTH", "OFF" }, 0..) |v, n| {
+        try testing.expectEqualStrings(v, rowTexts(&list, @intCast(n), &buf)[1].?);
+    }
 }
 
 test "what each row says of the hardware and the network, and dim where nothing could be had" {

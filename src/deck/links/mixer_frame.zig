@@ -1,14 +1,14 @@
 //! The frame written to the mixer, 96 bytes (docs/components/deck/spec/links.md, "The
 //! mixer"): the frame the stock program settles on after its start, as recorded on the unit,
-//! the same in two traced starts with the unit's settings as they were. The program sets none
-//! of its settings: it writes this frame as recorded. What is known of its bytes is named
-//! below; every other byte is copied, sent as the stock program sends it until it is
-//! understood or built.
+//! the same in two traced starts with the unit's settings as they were, with the mixer's
+//! seven validated settings written over it from the deck's settings (`Settings`). What else
+//! is known of its bytes is named below; every other byte is copied, sent as the stock
+//! program sends it until it is understood or built.
 //!
 //! The meanings named are the stock host's and the mixer's own, read from their code (the
-//! reading is in ../xz-vault; xz-linux's mculink spec states it); the settings were each seen
-//! to move alone on the unit under the stock software's utility menu. What the mixer does
-//! with the start, standby and test bits has not been tried on the unit.
+//! reading is in ../xz-vault; xz-linux's mculink spec states it); the seven settings were
+//! each seen to move alone on the unit under the stock software's utility menu. What the
+//! mixer does with the start, standby and test bits has not been tried on the unit.
 //!
 //! The counter (8 and 9) and the check are the link driver's: it stamps both on every
 //! transfer, so they are left zero here (links.md, "The driver, as the program meets it").
@@ -26,6 +26,32 @@ pub const frame_len = 96;
 comptime {
     std.debug.assert(links.of(.mixer).write == frame_len);
 }
+
+/// A fader's curve, the channels' or the crossfader's: CURVE 1, 2 or 3.
+pub const Curve = enum(u2) { curve1 = 0, curve2 = 1, curve3 = 2 };
+
+/// An attenuation of the master or the booth output: 0, −6 or −12 dB. The master's are the
+/// mixer's own −6 and −12 dB lines, not its converters.
+pub const Attenuation = enum(u2) { db0 = 0, minus6db = 1, minus12db = 2 };
+
+/// EQUALIZER or ISOLATOR.
+pub const EqCurve = enum(u1) { equalizer = 0, isolator = 1 };
+
+/// Which outputs the master equalizer acts on.
+pub const MasterEq = enum(u1) { master_out = 0, master_out_and_booth = 1 };
+
+/// The mixer's seven validated settings, the deck's to set (core's settings table, rows
+/// `mixer.*`, whose options are in these enums' order). The defaults are the unit's as
+/// recorded.
+pub const Settings = struct {
+    channel_fader_curve: Curve = .curve2,
+    crossfader_curve: Curve = .curve2,
+    master_attenuator: Attenuation = .db0,
+    booth_attenuator: Attenuation = .db0,
+    eq_curve: EqCurve = .equalizer,
+    master_eq: MasterEq = .master_out,
+    peak_limiter: bool = true,
+};
 
 /// Byte 0, the mixer's flags.
 pub const flags_at = 0;
@@ -47,15 +73,13 @@ pub const test_mode: u8 = 0x10;
 /// computer's controller on channel 1 and on channel 2. As recorded: none of them.
 pub const host_at = 1;
 
-/// Byte 4, the utility settings, a bit each unless said: 0 the equalizer's curve (EQ or
-/// ISOLATOR), 1 the master equalizer on the booth too, 2 the peak limiter, 3 the
+/// Byte 4, the utility settings, a bit each unless said: 0 the equalizer's curve, 1 the
+/// master equalizer on the booth too, 2 the peak limiter (these three `Settings`), 3 the
 /// microphones to the booth, 4 the talkover's mode (two; which is which is not known), 5
 /// the headphones in stereo. Bits 6 and 7 not known.
 pub const settings_at = 4;
-/// Byte 6, the curves and attenuators, two bits each: the channel faders' curve, the
-/// crossfader's (CURVE 1, 2, 3 as 0, 1, 2), the master's and the booth's attenuation (0, −6,
-/// −12 dB as 0, 1, 2; the master's are the mixer's own −6 and −12 dB lines, not its
-/// converters).
+/// Byte 6, two bits each: the channel faders' curve, the crossfader's, the master's and the
+/// booth's attenuation (all four `Settings`).
 pub const curves_at = 6;
 /// Byte 7: bits 0 and 1 the talkover's level (−24, −18, −12, −6 dB), 4 and 5 the buttons'
 /// brightness as sent, 6 and 7 the FX quantize mode as sent (the host's first mode 2, its
@@ -71,7 +95,7 @@ pub const counter_at = 8;
 ///   12 to 59    four players: play state, BPM times 100, slider tempo (2^20 its own speed),
 ///               each a big-endian word; an empty player's BPM 0x7fffffff
 ///   60 to 91    the four channels' beats
-pub const frame: [frame_len]u8 = made: {
+const recorded: [frame_len]u8 = made: {
     var f = hex("200000002c0105a1002d0330000000007fffffff00000000000000007fffffff" ++
         "0000000000000000000000000000000000000000000000000000000000000000" ++
         "00000000000000000000000000000000000000000000000000000000b8a50000");
@@ -80,19 +104,56 @@ pub const frame: [frame_len]u8 = made: {
     break :made f;
 };
 
+/// The frame with `settings` written over the recorded one's bits for them.
+pub fn of(settings: Settings) [frame_len]u8 {
+    var f = recorded;
+    // byte 4: bits 0 to 2 the settings', the rest as recorded
+    f[settings_at] = (f[settings_at] & ~@as(u8, 0x07)) |
+        @as(u8, @backingInt(settings.eq_curve)) |
+        @as(u8, @backingInt(settings.master_eq)) << 1 |
+        @as(u8, @intFromBool(settings.peak_limiter)) << 2;
+    // byte 6: all four's
+    f[curves_at] = @as(u8, @backingInt(settings.channel_fader_curve)) |
+        @as(u8, @backingInt(settings.crossfader_curve)) << 2 |
+        @as(u8, @backingInt(settings.master_attenuator)) << 4 |
+        @as(u8, @backingInt(settings.booth_attenuator)) << 6;
+    return f;
+}
+
 const testing = std.testing;
 
-test "the frame as recorded: its flags the startup alone; no computer's controller; the settings and levels as the unit had them; its counter and check left zero" {
-    try testing.expectEqual(startup, frame[flags_at]);
-    try testing.expectEqual(@as(u8, 0), frame[flags_at] & (standby | rearm | test_mode));
-    try testing.expectEqual(@as(u8, 0), frame[host_at] & 0xdf);
+test "the defaults make the frame as recorded: its flags the startup alone; no computer's controller; the settings and levels as the unit had them; its counter and check left zero" {
+    const f = of(.{});
+    try testing.expectEqualSlices(u8, &recorded, &f);
+    try testing.expectEqual(startup, f[flags_at]);
+    try testing.expectEqual(@as(u8, 0), f[flags_at] & (standby | rearm | test_mode));
+    try testing.expectEqual(@as(u8, 0), f[host_at] & 0xdf);
     // EQ curve, master EQ on the master out alone, the peak limiter on, the microphones to
     // the booth, the first talkover mode, the headphones in stereo
-    try testing.expectEqual(@as(u8, 0x2c), frame[settings_at] & 0x3f);
+    try testing.expectEqual(@as(u8, 0x2c), f[settings_at] & 0x3f);
     // both curves CURVE 2, no attenuation
-    try testing.expectEqual(@as(u8, 0x05), frame[curves_at]);
+    try testing.expectEqual(@as(u8, 0x05), f[curves_at]);
     // talkover −18 dB, brightness 2, FX quantize 2
-    try testing.expectEqual(@as(u8, 0xa1), frame[levels_at] & 0xf3);
-    try testing.expectEqualSlices(u8, &.{ 0, 0 }, frame[counter_at..][0..2]);
-    try testing.expectEqualSlices(u8, &@as([links.tail_len]u8, @splat(0)), frame[frame_len - links.tail_len ..]);
+    try testing.expectEqual(@as(u8, 0xa1), f[levels_at] & 0xf3);
+    try testing.expectEqualSlices(u8, &.{ 0, 0 }, f[counter_at..][0..2]);
+    try testing.expectEqualSlices(u8, &@as([links.tail_len]u8, @splat(0)), f[frame_len - links.tail_len ..]);
+}
+
+test "each setting moves its own bits alone, as each moved under the stock utility menu" {
+    const base = of(.{});
+    const Case = struct { settings: Settings, byte: usize, value: u8 };
+    const cases = [_]Case{
+        .{ .settings = .{ .eq_curve = .isolator }, .byte = settings_at, .value = 0x2d },
+        .{ .settings = .{ .master_eq = .master_out_and_booth }, .byte = settings_at, .value = 0x2e },
+        .{ .settings = .{ .peak_limiter = false }, .byte = settings_at, .value = 0x28 },
+        .{ .settings = .{ .channel_fader_curve = .curve3 }, .byte = curves_at, .value = 0x06 },
+        .{ .settings = .{ .crossfader_curve = .curve1 }, .byte = curves_at, .value = 0x01 },
+        .{ .settings = .{ .master_attenuator = .minus12db }, .byte = curves_at, .value = 0x25 },
+        .{ .settings = .{ .booth_attenuator = .minus6db }, .byte = curves_at, .value = 0x45 },
+    };
+    for (cases) |c| {
+        const f = of(c.settings);
+        try testing.expectEqual(c.value, f[c.byte]);
+        for (f, base, 0..) |got, was, i| if (i != c.byte) try testing.expectEqual(was, got);
+    }
 }

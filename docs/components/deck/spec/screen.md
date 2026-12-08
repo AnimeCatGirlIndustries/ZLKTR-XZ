@@ -402,7 +402,13 @@ A key found already down at a link's first reply is not a press.
 | Tab | Row | Label | Value | A touch |
 |---|---:|---|---|---|
 | DECK | 0 | `JOG DISPLAY` (a cell) | `INFO`, `SIMPLE` or `ARTWORK` | steps to the next of the three, kept on a drive ([jog-display.md](jog-display.md)) |
-| MIXER | | `NOTHING HERE YET`, dim | | |
+| MIXER | 0 | `CH FADER` (a cell) | `CURVE 1`, `CURVE 2` or `CURVE 3`; `CURVE 2` by default | steps to the next of its values, round to the first, kept on a drive and written in the mixer's frame ([links.md](links.md), "The mixer's settings"); each of MIXER's rows alike |
+| MIXER | 1 | `CROSSFADER` (a cell) | `CURVE 1`, `CURVE 2` or `CURVE 3`; `CURVE 2` by default | as row 0 |
+| MIXER | 2 | `MASTER ATT` (a cell) | `0DB`, `-6DB` or `-12DB`; `0DB` by default | as row 0 |
+| MIXER | 3 | `BOOTH ATT` (a cell) | `0DB`, `-6DB` or `-12DB`; `0DB` by default | as row 0 |
+| MIXER | 4 | `EQ CURVE` (a cell) | `EQUALIZER` or `ISOLATOR`; `EQUALIZER` by default | as row 0 |
+| MIXER | 5 | `MASTER EQ` (a cell) | `MASTER` or `MASTER+BOOTH`; `MASTER` by default | as row 0 |
+| MIXER | 6 | `LIMITER` (a cell) | `ON` or `OFF`; `ON` by default | as row 0 |
 | SYSTEM | 0 | `PAIR` (a cell) | `WITH THE DESKTOP`; `NOT SERVING` dim when no pairing was read | asks the deck-net thread for a code, when one was read |
 | NETWORK | 0 | `9P CLIENT` | `DISCONNECTED`, `CONNECTING`, `CONNECTED` | |
 | NETWORK | 1 | `SERVER` | the server's name folded, `UNNAMED`, or `--` | |
@@ -629,14 +635,15 @@ line's spec says what a deck holds.
 
 ### The mixer's settings
 
-The MIXER tab's rows, once the links line knows what the mixer can be told and the owner
-has said which settings he wants (core is to hold the settings' meaning; the board, "What
-moves to core"). The shape, whatever the list:
+The MIXER tab holds the mixer's seven validated settings, as built: the menu's rows table
+above (`targets.MixerRow`, `scene/menu.zig`). Their meaning is core's settings table (rows
+`mixer.*`); the bytes are the links line's ([links.md](links.md), "The mixer's settings").
+The shape, for any setting added:
 
 | Kind of setting | Row | A touch | The browse knob |
 |---|---|---|---|
 | One of a few values (a curve, on or off) | the label and its value, a cell | steps to the next value, as JOG DISPLAY does | nothing |
-| A number in a range (a level, a time) | the label and its value, a cell | chooses the row: a bar 4 wide in `chosen` at its left | turns the chosen row's value, held to its range |
+| A number in a range (a level, a time) | the label and its value, a cell | chooses the row: the mark along its foot (`cell.mark`) | turns the chosen row's value, held to its range |
 
 A change is kept on a drive as the deck's other settings are. The tab scrolls as INFO does
 when its rows outnumber fifteen.
@@ -686,7 +693,6 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - The face is a 5 by 7 stand-in. A character outside `A` to `Z`, `0` to `9`, space and `. + - % /` in a track's name draws as a box on the band, and as `-` in the browser, so one name reads two ways.
 - A deck whose lane says `loading` or `refused` is drawn as an empty deck: no message, no reason for a refusal (`scene/decks.zig`, `of`).
 - `BEAT` and the four beat fractions are drawn dim, hit-tested and discarded: there is no BEAT setting until a deck has a beat grid.
-- The MIXER tab has no rows.
 - The band's third line is unused.
 - A waveform is one ink: a bar as wide as the peak, brighter with the high band. The low and mid bands are not drawn.
 - An INFO value over 33 characters is cut: none of the values is longer (the longest, the loader's version with a build marked `-dirty`, is 33).

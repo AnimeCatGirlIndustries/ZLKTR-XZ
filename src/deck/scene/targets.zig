@@ -196,10 +196,10 @@ pub fn rowBox(n: u16) Box {
     };
 }
 
-/// A tab's rows: none yet on MIXER.
+/// A tab's rows.
 pub fn rows(t: Tab) u16 {
     return switch (t) {
-        .mixer => 0,
+        .mixer => std.enums.values(MixerRow).len,
         .deck => std.enums.values(DeckRow).len,
         .system => std.enums.values(SystemRow).len,
         .info => std.enums.values(InfoRow).len,
@@ -212,9 +212,13 @@ pub fn scrollMost(t: Tab) u16 {
     return rows(t) -| rows_fit;
 }
 
-/// What a touch on the open menu's rows acts on: DECK's JOG DISPLAY row and SYSTEM's PAIR
-/// row, each the first of its tab's rows.
-pub const MenuPart = enum(u8) { pair, jog_display, files };
+/// What a touch on the open menu's rows acts on: DECK's JOG DISPLAY row, SYSTEM's PAIR row,
+/// NETWORK's FILES row, and each of MIXER's rows.
+pub const MenuPart = union(enum) { pair, jog_display, files, mixer: MixerRow };
+
+/// MIXER's rows, top to bottom: the mixer's seven settings, one for the machine, each a row
+/// a touch steps to its next value (core's settings table, rows `mixer.*`).
+pub const MixerRow = enum(u8) { channel_fader_curve, crossfader_curve, master_attenuator, booth_attenuator, eq_curve, master_eq, peak_limiter };
 
 /// DECK's rows, top to bottom: the jogs' display's mode, one for the machine: a setting of
 /// the menu's, SIMPLE by default.
@@ -226,13 +230,17 @@ pub const SystemRow = enum(u8) { pair };
 pub const NetworkRow = enum(u8) { client, server, endpoint, port, files };
 
 /// The menu's row a touch at x, y on the open menu on `t` is on, of those a touch acts on:
-/// none off them. The rows a touch acts on are not scrolled: DECK's and SYSTEM's fit.
+/// none off them. The rows a touch acts on are not scrolled: DECK's, MIXER's and SYSTEM's
+/// fit.
 pub fn menuHit(t: Tab, x: i32, y: i32) ?MenuPart {
     return switch (t) {
         .deck => if (rowBox(@backingInt(DeckRow.jog_display)).holds(x, y)) .jog_display else null,
         .system => if (rowBox(@backingInt(SystemRow.pair)).holds(x, y)) .pair else null,
         .network => if (rowBox(@backingInt(NetworkRow.files)).holds(x, y)) .files else null,
-        .mixer, .info => null,
+        .mixer => for (std.enums.values(MixerRow)) |row| {
+            if (rowBox(@backingInt(row)).holds(x, y)) break .{ .mixer = row };
+        } else null,
+        .info => null,
     };
 }
 
@@ -439,7 +447,11 @@ test "SYSTEM's PAIR row and DECK's JOG DISPLAY row are each its tab's first, tou
     try testing.expectEqual(@as(?MenuPart, .pair), menuHit(.system, @as(i32, pair.x) + pair.w - 1, @as(i32, pair.y) + pair.h - 1));
     try testing.expectEqual(@as(?MenuPart, null), menuHit(.system, pair.x, @as(i32, pair.y) + pair.h));
     try testing.expectEqual(@as(?MenuPart, null), menuHit(.info, pair.x, pair.y));
-    try testing.expectEqual(@as(?MenuPart, null), menuHit(.mixer, pair.x, pair.y));
+    // MIXER's first row is where PAIR is on SYSTEM; its last, six rows down
+    try testing.expectEqual(@as(?MenuPart, .{ .mixer = .channel_fader_curve }), menuHit(.mixer, pair.x, pair.y));
+    const last = rowBox(@backingInt(MixerRow.peak_limiter));
+    try testing.expectEqual(@as(?MenuPart, .{ .mixer = .peak_limiter }), menuHit(.mixer, last.x, last.y));
+    try testing.expectEqual(@as(?MenuPart, null), menuHit(.mixer, last.x, @as(i32, last.y) + last.h));
     // DECK's first row is the jogs' display's mode, in the same place
     try testing.expectEqual(@as(?MenuPart, .jog_display), menuHit(.deck, pair.x, pair.y));
     try testing.expectEqual(@as(?MenuPart, null), menuHit(.deck, pair.x, @as(i32, pair.y) + pair.h));

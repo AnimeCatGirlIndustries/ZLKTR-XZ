@@ -30,6 +30,7 @@ const files = @import("../files/root.zig");
 const io = @import("io.zig");
 const whole = @import("whole.zig");
 const jog_display = @import("../links/jog_display.zig");
+const mixer_frame = @import("../links/mixer_frame.zig");
 
 const Socket = board.usb.Socket;
 const sockets = board.usb.sockets;
@@ -41,12 +42,15 @@ const Codec = core.config_file.Codec(Table);
 /// The file's name in a drive's root.
 pub const file_name = core.config_file.name;
 
-/// What the controller holds of the settings: each deck's four, and the jogs' display, one
-/// for the machine. Plain, no rules: the controller's step makes them.
+/// What the controller holds of the settings: each deck's four, and the jogs' display and
+/// the mixer's settings, one for the machine. Plain, no rules: the controller's step makes
+/// them.
 pub const Preferences = struct {
     deck: [board.decks]Deck = @splat(.{}),
     /// What both jogs' displays show; simple by default.
     jog_display: jog_display.Mode = .simple,
+    /// The mixer's settings, written in its frame.
+    mixer: mixer_frame.Settings = .{},
 
     pub const Deck = struct {
         brake_ms: u16 = 0,
@@ -70,6 +74,15 @@ pub const Preferences = struct {
             .simple => 1,
             .artwork => 2,
         });
+        // each mixer setting's option index is its enum's value (checked below)
+        const m = self.mixer;
+        out.set(row.channel_fader_curve, null, @backingInt(m.channel_fader_curve));
+        out.set(row.crossfader_curve, null, @backingInt(m.crossfader_curve));
+        out.set(row.master_attenuator, null, @backingInt(m.master_attenuator));
+        out.set(row.booth_attenuator, null, @backingInt(m.booth_attenuator));
+        out.set(row.eq_curve, null, @backingInt(m.eq_curve));
+        out.set(row.master_eq, null, @backingInt(m.master_eq));
+        out.set(row.peak_limiter, null, @intFromBool(m.peak_limiter));
         return out;
     }
 
@@ -88,6 +101,16 @@ pub const Preferences = struct {
             1 => .simple,
             else => .artwork,
         };
+        // the table takes no index past its options, which are the enums' values
+        out.mixer = .{
+            .channel_fader_curve = @fromBackingInt(@intCast(from.v[row.channel_fader_curve][0])),
+            .crossfader_curve = @fromBackingInt(@intCast(from.v[row.crossfader_curve][0])),
+            .master_attenuator = @fromBackingInt(@intCast(from.v[row.master_attenuator][0])),
+            .booth_attenuator = @fromBackingInt(@intCast(from.v[row.booth_attenuator][0])),
+            .eq_curve = @fromBackingInt(@intCast(from.v[row.eq_curve][0])),
+            .master_eq = @fromBackingInt(@intCast(from.v[row.master_eq][0])),
+            .peak_limiter = from.v[row.peak_limiter][0] != 0,
+        };
         return out;
     }
 };
@@ -99,7 +122,28 @@ const row = struct {
     const lift_ms = Table.find("vinyl.lift_ms").?;
     const locked = Table.find("vinyl.locked").?;
     const jog_display = Table.find("jog.display").?;
+    const channel_fader_curve = Table.find("mixer.channel_fader_curve").?;
+    const crossfader_curve = Table.find("mixer.crossfader_curve").?;
+    const master_attenuator = Table.find("mixer.master_attenuator").?;
+    const booth_attenuator = Table.find("mixer.booth_attenuator").?;
+    const eq_curve = Table.find("mixer.eq_curve").?;
+    const master_eq = Table.find("mixer.master_eq").?;
+    const peak_limiter = Table.find("mixer.peak_limiter").?;
 };
+
+/// A mixer setting's row is one for the machine, a choice whose options are `E`'s values in
+/// order (by name, or by `values` where the option stands for a number), its default the
+/// field's.
+fn mixerChoice(comptime r: usize, comptime E: type, comptime default: E, comptime values: ?[]const i32) void {
+    const options = Table.rows[r].kind.choice;
+    std.debug.assert(Table.rows[r].scope == .one);
+    std.debug.assert(options.len == std.enums.values(E).len);
+    for (options, std.enums.values(E), 0..) |o, e, i| {
+        std.debug.assert(@backingInt(e) == i);
+        if (values) |v| std.debug.assert(o.value.? == v[i]) else std.debug.assert(std.mem.eql(u8, o.name, @tagName(e)));
+    }
+    std.debug.assert(Table.rows[r].default == @backingInt(default));
+}
 
 comptime {
     // a field's defaults are the table's, and a value of the table fits the field
@@ -117,6 +161,16 @@ comptime {
     std.debug.assert(options.len == std.enums.values(jog_display.Mode).len);
     for (options, std.enums.values(jog_display.Mode)) |o, m| std.debug.assert(std.mem.eql(u8, o.name, @tagName(m)));
     std.debug.assert(std.mem.eql(u8, options[Table.rows[row.jog_display].default].name, @tagName((Preferences{}).jog_display)));
+    // the mixer's settings: core's options are the frame's enums, in order
+    const m: mixer_frame.Settings = .{};
+    mixerChoice(row.channel_fader_curve, mixer_frame.Curve, m.channel_fader_curve, null);
+    mixerChoice(row.crossfader_curve, mixer_frame.Curve, m.crossfader_curve, null);
+    mixerChoice(row.master_attenuator, mixer_frame.Attenuation, m.master_attenuator, &.{ 0, -6, -12 });
+    mixerChoice(row.booth_attenuator, mixer_frame.Attenuation, m.booth_attenuator, &.{ 0, -6, -12 });
+    mixerChoice(row.eq_curve, mixer_frame.EqCurve, m.eq_curve, null);
+    mixerChoice(row.master_eq, mixer_frame.MasterEq, m.master_eq, null);
+    std.debug.assert(Table.rows[row.peak_limiter].kind == .boolean and Table.rows[row.peak_limiter].scope == .one);
+    std.debug.assert(Table.rows[row.peak_limiter].default == @intFromBool(m.peak_limiter));
 }
 
 /// What came of a job, for the log; a file read is also for the controller.
@@ -623,6 +677,24 @@ test "a file longer than the most core's codec takes is refused as too long" {
     says = &long;
     const op = k.next(1 * sec, usb_1_only, none).?;
     try testing.expectEqual(Ended{ .refused = .{ .socket = .usb_1, .line = 0, .why = .too_long } }, try through(&k, op, 1 * sec, usb_1_only, &hasFile));
+}
+
+test "the mixer's settings are lines for the machine, by core's option names; the defaults write nothing; and back" {
+    var p: Preferences = .{};
+    const defaults: Table.Values = .defaults();
+    var out: [512]u8 = undefined;
+    const plain = p.values();
+    try testing.expectEqualStrings("", Codec.write(&plain, &defaults, &out).?);
+    p.mixer = .{ .crossfader_curve = .curve3, .master_attenuator = .minus12db, .eq_curve = .isolator, .master_eq = .master_out_and_booth, .peak_limiter = false };
+    const values = p.values();
+    const text = Codec.write(&values, &defaults, &out).?;
+    for ([_][]const u8{ "mixer.crossfader_curve = curve3\n", "mixer.master_attenuator = -12db\n", "mixer.eq_curve = isolator\n", "mixer.master_eq = master_out_and_booth\n", "mixer.peak_limiter = off\n" }) |line| {
+        try testing.expect(std.mem.indexOf(u8, text, line) != null);
+    }
+    try testing.expect(std.mem.indexOf(u8, text, "channel_fader_curve") == null);
+    var back: Table.Values = undefined;
+    try testing.expectEqual(core.config_file.Result{ .loaded = 5 }, Codec.parse(text, .drive, &defaults, &back));
+    try testing.expectEqual(p.mixer, Preferences.of(&back).mixer);
 }
 
 test "the jogs' display is one line for the machine, by its option's name; simple, the default, writes nothing; and back" {
