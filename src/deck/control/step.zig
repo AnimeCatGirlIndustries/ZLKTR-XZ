@@ -155,6 +155,8 @@ pub fn step(state: *State, input: Input) Effects {
                 .browse_push => if (!change.level and change.value != 0) {
                     enter(state, &effects);
                 },
+                // the machine's owner's: the controls thread hands it there, never here
+                .standby => {},
                 .browse_open => if (!change.level and change.value != 0) {
                     state.menu = null;
                     if (state.browser != null) state.browser = null else openBrowser(state);

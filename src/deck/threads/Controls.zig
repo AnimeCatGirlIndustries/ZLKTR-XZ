@@ -106,6 +106,9 @@ pub const Said = struct {
     touch: bool = false,
     /// The analogue outputs as last confirmed.
     outputs: Outputs = .down,
+    /// The machine's state, as the owner holds it: the draw thread puts the backlight out
+    /// while it is `standby`.
+    machine: machine.State = .starting,
     /// Events dropped past those kept for a deck whose ring was full; requests the disk or
     /// the network thread's ring had no room for; replies in which a byte no row of the map
     /// reads changed. Said at the beat when one moves.
@@ -229,6 +232,8 @@ selection_read_ns: u64 = 0,
 /// the stream running in fact (the bit and frame clocks are the processor's; the SoC's port
 /// only answers them). A report that cannot be read whole this time leaves it as it was.
 decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
+/// The screen and the jogs' displays dark, as the owner last said: standby.
+dark: bool = false,
 jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
 /// the loader publishing, and then what it copied is not used.
@@ -422,7 +427,9 @@ fn read(self: *Controls, i: usize) void {
             .record => |r| switch (r) {
                 .frame => |frame| {
                     var changes: [control_map.max_changes]control_map.Change = undefined;
-                    for (self.decoder.feed(of.id, frame, &changes)) |change| self.feed(.{ .control = change });
+                    for (self.decoder.feed(of.id, frame, &changes)) |change| {
+                        if (!self.takenByMachine(change)) self.feed(.{ .control = change });
+                    }
                 },
                 // whether a device answers is the driver's to say and the links' to count
                 .state => {},
@@ -449,7 +456,8 @@ fn readTouch(self: *Controls) void {
                     .held => |h| touch_input.calibrate(h.x, h.y),
                     .lifted => null,
                 };
-                self.feed(.{ .touch = .{ .at = at, .t_ns = os.sys.monotonicNs() } });
+                // in standby a touch is read and does nothing
+                if (self.owner.state != .standby) self.feed(.{ .touch = .{ .at = at, .t_ns = os.sys.monotonicNs() } });
             },
             .nothing => break,
             .gone => {
@@ -459,6 +467,25 @@ fn readTouch(self: *Controls) void {
         }
     }
     self.publish();
+}
+
+/// Whether a change is the machine's owner's and not the step's: the standby key, and in
+/// standby every control, which is read and does nothing; a key pressed then wakes the
+/// machine and does nothing else.
+fn takenByMachine(self: *Controls, change: control_map.Change) bool {
+    const now_ms = change.t_ns / std.time.ns_per_ms;
+    const pressed = !change.level and change.value != 0;
+    if (change.control == .standby) {
+        if (pressed) self.runMachine(.{ .standby_key = now_ms });
+        return true;
+    }
+    if (self.owner.state != .standby) return false;
+    const key = switch (change.control) {
+        .load, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .browse_push, .menu, .browse_open => true,
+        .tempo, .vinyl_speed, .browse, .standby => false,
+    };
+    if (key and pressed) self.runMachine(.{ .woken = now_ms });
+    return true;
 }
 
 /// One input to the step, and what it says carried out: the one way anything this thread
@@ -539,7 +566,13 @@ pub fn look(self: *Controls) void {
     };
     for (self.decks, &self.decks_seen) |deck, *seen| {
         var report: engine.Report = undefined;
-        if (deck.report.read(&report) != null) seen.* = .{ .phase = report.phase, .silent = report.step == 0, .clocked = report.clock.edge_frames > 0 };
+        if (deck.report.read(&report) != null) seen.* = .{
+            .phase = report.phase,
+            .silent = report.step == 0,
+            .clocked = report.clock.edge_frames > 0,
+            .playing = report.transport == .playing,
+            .touched = report.touch,
+        };
     }
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     self.feed(.{ .decks = .{ .since_start_ms = now_ms } });
@@ -640,6 +673,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     const mode = self.state.jog_display;
     var frame: [jog_display.frame_len]u8 = undefined;
     jog_display.frame(record, deck, mode, &frame);
+    if (self.dark) jog_display.darken(&frame);
     switch (link.write(&frame)) {
         .wrote => {
             jog_of.pending = null;
@@ -690,6 +724,7 @@ fn runMachine(self: *Controls, event: machine.Event) void {
         },
         .outputs => |open| self.outputs(open),
         .fade => for (std.enums.values(board.Deck)) |deck| self.send(deck, .fade),
+        .dark => |dark| self.dark = dark,
         .say => |line| switch (line.what) {
             .starting, .stopping => machine_log.info("{s}", .{machine.Line.words(line.what)}),
             .power_waiting, .mixer_waiting, .streams_waiting, .screen_waiting, .release_refused, .decks_waiting => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
@@ -783,6 +818,7 @@ fn publish(self: *Controls) void {
         .browser = self.state.browser,
         .jog_display = self.state.jog_display,
         .outputs = if (self.owner.outputsOpen()) .up else .down,
+        .machine = self.owner.state,
         .events_dropped = self.events_dropped,
         .requests_dropped = self.requests_dropped,
         .uncharted = self.decoder.uncharted,

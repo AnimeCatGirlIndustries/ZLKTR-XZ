@@ -123,6 +123,15 @@ const Running = struct {
         self.controls.stop();
     }
 
+    fn awaitMachine(self: *Running, want: deck.machine.State, within_ms: u64) !void {
+        const until = os.sys.monotonicNs() + within_ms * std.time.ns_per_ms;
+        while (os.sys.monotonicNs() < until) {
+            if ((try self.said()).machine == want) return;
+            far.sleepMs(5);
+        }
+        return error.TestUnexpectedResult;
+    }
+
     fn awaitOutputs(self: *Running, want: deck.threads.Controls.Outputs, within_ms: u64) !void {
         const until = os.sys.monotonicNs() + within_ms * std.time.ns_per_ms;
         while (os.sys.monotonicNs() < until) {
@@ -272,7 +281,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => bound += 1,
-            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .vinyl_speed => {},
+            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .vinyl_speed, .standby => {},
         }
     }
     if (bound == 0) {
@@ -303,7 +312,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => |of| try press(&running, row, &loadAsked, of),
-            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .vinyl_speed => {},
+            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .vinyl_speed, .standby => {},
         }
     }
 }
@@ -322,6 +331,30 @@ fn powerRead(running: *Running, frame: []const u8) !void {
         far.sleepMs(2);
     }
     return error.TestUnexpectedResult;
+}
+
+test "the standby key (REC) at the power controller's far end: standby, the lights asked down; pressed again, the outputs asked up again by the start's path" {
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.controls.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    for (&running.reports) |*report| report.publish(&reportAt(.running));
+    try running.awaitOutputs(.up, 3_000);
+    const row = for (deck.links.control_map.map) |r| {
+        if (r.reads == .control and r.reads.control == .standby) break r;
+    } else return error.TestUnexpectedResult;
+    const len = links.of(.power).read;
+    try powerRead(&running, replyWith(.power, null)[0..len]);
+    try powerRead(&running, replyWith(.power, row)[0..len]);
+    try running.awaitMachine(.standby, 2_000);
+    try running.awaitOutputs(.down, 2_000);
+    try powerRead(&running, replyWith(.power, null)[0..len]);
+    try powerRead(&running, replyWith(.power, row)[0..len]);
+    try running.awaitOutputs(.up, 2_000);
+    try testing.expect((try running.said()).machine != .standby);
 }
 
 test "each jog is written its deck's display: the left, holding a track, the records of a load and then its status; the right, empty, the status of no track" {

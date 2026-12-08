@@ -22,11 +22,12 @@ never a gate.
 |---|---|
 | `starting` | from the program's first tick until the mute is open |
 | `running` | the mute open and the decks heard |
+| `standby` | the screen, the jogs' displays and the power controller's lights dark; every control read and none acting ([controls.md](controls.md), "Standby and wake") |
 | `stopping` | told to stop: the decks fading, then the lights |
 | `off` | the stop done: the controls thread lets its links go and ends |
 
-Standby is not built: [controls.md](controls.md), "Standby and wake (Proposed)", built
-into this owner when it is.
+Standby is this owner's too: [controls.md](controls.md), "Standby and wake", says what it
+darkens and what wakes it. A wake goes back by the start's own path.
 
 ## The start
 
@@ -115,7 +116,6 @@ power-off.
 
 | | |
 |---|---|
-| Standby | [controls.md](controls.md), "Standby and wake (Proposed)": built into this owner |
 | The streams' start | a deck's stream starts at its thread's start, before the owner's first tick, so the owner observes the streams rather than starting them. Silent from the first block, so nothing is heard of it |
 | The screen and the jogs' displays at a stop | nothing darkens them: the last frame stays on the panel |
 | No mute on a warm path | by the power controller's firmware its mute, once released, closes only at its power-down; by the mixer's firmware (`../xz-vault/vendor/pioneer-dj/xdj-xz/extracted/v1.26-review-20261124/mixer-protocol-20261205/findings.md`) no field mutes its converters and its standby request holds the DSP in reset. So a restart of the program, a reboot, a kexec or a program that died have no mute to close. Read in the firmware; untested at the unit |

@@ -109,6 +109,12 @@ pub const display = struct {
     pub const driver = "imx-drm";
     /// The name of the kernel's driver of the graphics cores' card (the same source).
     pub const gpu_driver = "etnaviv";
+    /// The panel's backlight in the kernel's backlight class: its level, 0 dark (the kernel's
+    /// tree, `pwm-backlight`).
+    pub const backlight_path = "/sys/class/backlight/backlight/brightness";
+    /// The level given back at a wake when none was read before the light was put out: the
+    /// tree's default.
+    pub const backlight_default: u16 = 89;
     /// Cards looked at for it: /dev/dri/card0 up (xzii deck/config.zig:378, `display.max_cards`).
     pub const max_cards = 8;
     /// What a card may list and still be read whole: the deck's has one connector, one CRTC

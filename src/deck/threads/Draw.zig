@@ -29,6 +29,7 @@ const scene = @import("../scene/root.zig");
 const waveform = @import("../waveform/overview.zig");
 const detail = @import("../waveform/detail.zig");
 const Display = @import("../display/root.zig").xdj_xz.Display;
+const Backlight = @import("../display/root.zig").xdj_xz.Backlight;
 const Controls = @import("Controls.zig");
 const info = @import("../app/info.zig");
 const links = @import("../links/root.zig");
@@ -128,6 +129,10 @@ browser_seen: ?u32 = null,
 connection: Connection = .{},
 /// The jogs' display's mode, as the controls thread last published it: DECK's row.
 jog_display: links.jog_display.Mode = .simple,
+/// The panel's light: put out while the machine is in standby, as the controls thread
+/// publishes the machine's state.
+backlight: Backlight = .{},
+dark: bool = false,
 status: info.Status = .{},
 /// The pairing as the deck-net thread last published it, read whole. A publication
 /// pointer alone is not readiness: startup may still be pending or have failed.
@@ -268,6 +273,11 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         self.menu = controls.menu;
         self.browser = controls.browser;
         self.jog_display = controls.jog_display;
+        const standby = controls.machine == .standby;
+        if (standby != self.dark) {
+            self.dark = standby;
+            if (standby) self.backlight.off() else self.backlight.on();
+        }
     } else if (self.controls.generation() != 0) self.missed +%= 1;
     // INFO's status, while the menu is open
     if (self.menu != null) {

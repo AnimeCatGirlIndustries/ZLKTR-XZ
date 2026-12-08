@@ -342,7 +342,7 @@ read into 4,096 bytes ("Open"): with the new mounts its list is about a kilobyte
 
 ### How standby meets it
 
-| ([controls.md](../../deck/spec/controls.md), "Standby and wake (Proposed)") | With the root on flash |
+| ([controls.md](../../deck/spec/controls.md), "Standby and wake") | With the root on flash |
 |---|---|
 | The program's standby | the volumes stay mounted. Going in, the program asks for `deck.conf` to be written to the stick at once, as at a stop; nothing of the unit's flash is written |
 | The power-off (the switch) | the stop above: the volumes unmounted or read-only before the last frame |

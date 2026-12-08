@@ -312,6 +312,14 @@ fn lightsOf(held: bool) Lights {
 /// backlight's gate: 0 forces the backlight off.
 const header_7: u8 = 0x01 | 0x02 | 0x80;
 
+/// A frame made dark, for standby: header byte 7 clear (the backlight's gate off, the ring
+/// and Vinyl lights off) and byte 6's four lights off. Not header byte 0 bit 7, the jog's
+/// own standby, which only a reset of the jog undoes.
+pub fn darken(out: *[frame_len]u8) void {
+    out[6] = 0;
+    out[7] = 0;
+}
+
 /// The first record's header, documented.
 const record_head = [2]u8{ 0x01, 0x40 };
 /// The second record's header: its place (bit 0), the second path (byte 77 bit 7), length 64.
