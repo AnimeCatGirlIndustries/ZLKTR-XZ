@@ -342,7 +342,9 @@ test "the standby key (REC) at the power controller's far end: standby, the ligh
         os.sys.close(running.disk_wake);
     }
     for (&running.reports) |*report| report.publish(&reportAt(.running));
-    try running.awaitOutputs(.up, 3_000);
+    // standby is taken from running alone: the mute open, by the driver's word, which on a
+    // machine just started is the power controller's own time after its start
+    try running.awaitMachine(.running, 20_000);
     const row = for (deck.links.control_map.map) |r| {
         if (r.reads == .control and r.reads.control == .standby) break r;
     } else return error.TestUnexpectedResult;
