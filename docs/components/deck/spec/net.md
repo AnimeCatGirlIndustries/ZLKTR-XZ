@@ -57,6 +57,7 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 | `net.peers` | 8 | devices kept from their announcements |
 | `net.reconnect_ms` | 5,000 | the wait before the client tries a desktop again |
 | `net.open_within_ms` | 5,000 | what the client's connect and its session's opening may take together |
+| `net.prove_within_ms` | 60,000 | how long a connection served may go without proving itself: as long as a code shown stands |
 | `net.stop_within_ms` | 500 | what the server's stop allows for work in flight (see Open) |
 | `net.stack_bytes` | 262,144 | the thread's stack |
 | `files.peer_files`, `files.peer_in_flight` | 4, 4 | files open and requests in flight on the outgoing session |
@@ -70,13 +71,14 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 
 `deck-net` runs on `board.cores.program` in the default class. It waits in one ring and
 nowhere else: the accept, each connection's receive and its send, its wake counter, the mDNS
-receive, and one timer.
+receive, the kernel's word that the network changed, and one timer.
 
 | When | What happens |
 |---|---|
 | The program starts | `lifecycle.run` reads `net.identity_record` and makes the uid. With no uid (the record unreadable, `missing <why>`, or with no `mac` line; its `serial` line is not read: the uid is from the address alone) the thread is not started and nothing is served, announced or connected to: `the unit has no uid (...): the deck serves nothing` |
 | The thread starts | after the disk thread, before the decks. It binds `net.port`, opens the mDNS socket, publishes an idle `Pairing`, and only then says it is in place: `serving 9P on port 564`. The program waits 5 s for that |
 | The start fails | a port or a socket that cannot be had ends the thread; nothing is published, so the screen says PAIR NOT SERVING and the controls ask nothing. The program plays on |
+| The thread ends by itself | the program's beat sees it ended, joins it and starts it again at once, keeping the session keys it kept (a desktop that paired comes back with its key; a code that was shown is gone). A PAIR asked meanwhile waits on the thread's ring for the thread that comes back. One that cannot be started again leaves the deck serving nothing, and PAIR looking live (Open). The log says the first three times and every sixtieth after |
 | The program stops | after the draw thread, before the disk thread: one goodbye is sent, every socket is shut down, and what is in flight is waited for |
 
 Nothing of the thread ends the program. It allocates nothing: two connections of core's
@@ -88,7 +90,7 @@ datagram buffers of 9,000 bytes, all in the thread's value, which the program pl
 
 | Part | Behaviour |
 |---|---|
-| Connections | accepted while fewer than `net.connections` are held; a third waits in the backlog. Each is one of core's server links over the tree (`net.fids` fids, one request held at a time, and none ever is: the tree answers at once). `TCP_NODELAY` is set |
+| Connections | accepted while fewer than `net.connections` are held; a third waits in the backlog. One that has not proved itself (paired by the code, or resumed by a key) within `net.prove_within_ms` of its accept is closed, its place free again. Each is one of core's server links over the tree (`net.fids` fids, one request held at a time, and none ever is: the tree answers at once). `TCP_NODELAY` is set |
 | A message | the link gathers the bytes received into whole messages and hands the machine one at a time. A size word under 7 or over `net.msize` ends the connection. Before each, the host is given the time, 48 fresh random bytes and the count of free connections; the machine answers, and the link holds the reply until it is sent. The next message is taken when the reply's buffer is free |
 | The version | `9P2000`; the size agreed is the lesser of the client's and `net.msize`. Anything before it is refused `unsupported_version` |
 | The connection's end | the client's close, a failed receive or send, bytes that are no 9P message, a reply sent by the client: the machine is reset and the socket closed |
@@ -148,7 +150,7 @@ Keys are in the thread's memory only and are gone when the program ends.
 | What is announced | one datagram of four records: PTR `_zlktr._tcp.local` to the instance `DECK-<uid>._zlktr._tcp.local` (TTL 4,500 s); SRV to port 564 at the host `deck-<uid>.local` (120 s); TXT `uid=<16 hex digits>`, `kind=deck`, `name=DECK` (4,500 s); A, the host's address (120 s). The last three carry the cache-flush bit. Sent twice, a second apart, at each join |
 | What is asked | a PTR question for the service: at each join, a second later, then every `net.browse_every_s` |
 | A question heard | for the service (PTR), the instance (SRV, TXT) or the host (A, AAAA), or ANY of one: answered at once with the announcement, to the group |
-| An answer heard | decoded into storage core's `Discovery` holds; a malformed datagram gives nothing. Records of class IN in the answer and additional sections are used |
+| An answer heard | only one that arrived on the joined interface and was sent to the group or to the deck's address, as the kernel says with each datagram (`IP_PKTINFO`); anything else is not the link's and is not decoded. Its IP TTL is not looked at. Then decoded into storage core's `Discovery` holds; a malformed datagram gives nothing. Records of class IN in the answer and additional sections are used |
 | What makes a peer known | one datagram holding a PTR for the service, and for the instance it names an SRV with a port that is not 0, a TXT with a `uid` of exactly sixteen hexadecimal digits and a `name` of 1 to 32 bytes of UTF-8 with no control character, and an A or an AAAA record for the SRV's target. A datagram short of any of these gives no peer. The peer is its uid, kind (`desktop`, `deck`, else `other`), name, an IPv4 address, an IPv6 address (the link-local one of several) or both, port, and an expiry of the lesser of the PTR's and the SRV's TTL. The deck's own uid is ignored. The deck connects only to a peer that gave an IPv4 address (Proposed: IPv6) |
 | A goodbye | the PTR with TTL 0, with the instance's SRV and TXT in the same datagram: the peer is let go at once |
 | The table | `net.peers` entries. A uid heard again replaces its entry, and is published again only when something of it but its expiry changed; full, the entry that runs out soonest gives way. Entries past their expiry are let go each turn, and the thread wakes at the earliest expiry |
@@ -373,10 +375,9 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | The seal's cost on the unit | A sealed session has crossed between the unit and the desktop's application: it paired and sent files (the owner's report; nothing captured). Its cost a message on the unit's processor is not read |
 | A deck and a desktop of different cores cannot talk | The seal has no unsealed mode and pairing's records changed with it: a far end built with a core before the seal is refused by name (`unsupported_version`, or the opening's `version`). Both ends are built with the core `core.lock` names, or a later one |
 | The opening's deadline is not run by a test | No test gives a far end that takes the connection and says nothing; `net.open_within_ms` is a first value, read on no link |
-| Server places are taken before any proof and have no deadline | Two connections that send nothing hold both places: no desktop can pair or resume until they close |
 | The secret the IPv6 addresses are made from has no source yet | The owner's decision is RFC 7217 addresses. The secret is written before the interface comes up and is the same at every start: where it comes from is not designed. Until it is written the kernel makes the addresses from the Ethernet address, so the deck gives discovery no IPv6 address before then |
 | A pulled or moved cable is not seen | The Ethernet's carrier is always up: the FEC's link is fixed to the board's switch, so the kernel never says the link changed (the board, Network). A peer heard before stays until its records run out (120 s), and a network changed under the deck is seen only when its IPv4 address or its route changes. The switch's port 6 is the USB-B port's USB-to-LAN chip, so a computer on USB-B is on the deck's network and is found as one on the Ethernet is |
-| mDNS's source is not checked | Neither the sender's address, the interface a datagram arrived on, nor its IP TTL is looked at: any host that can reach port 5353 can replace a paired peer's address and port or withdraw it. The next connect then goes to the address given |
+| An mDNS datagram's IP TTL is not checked | A datagram is heard only from the joined interface, sent to the group or the deck (`IP_PKTINFO`), but a host on the link can still announce what it likes. RFC 6762's TTL of 255 would tell a datagram routed from beyond the link; it is not required because the desktop is not known to send at 255 |
 | The stop's bound is not a bound | `net.stop_within_ms` is compared only between completions; the wait itself has no timer, so work in flight that never completes holds the stop |
 | Every unit is named `DECK` | `net.name`; there is no way to set one |
 | Keys do not survive a restart | Of the deck program, or of the desktop: the code is typed again |
@@ -386,7 +387,7 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | A unit with an address and no serial has no uid | The supervisor's record says `missing no-serial` for it, though the uid needs the address alone: the record's to change |
 | The emulator's machine has no identity | Its record says `missing`, so the program serves nothing there; the tests start the thread with a uid of their own |
 | No test runs both threads | The network thread and the disk thread are never started together, and nothing meets the real desktop server; one machine case calls `Net.discover` on a thread that is not started |
-| The network thread is not watched | One that ends by itself is logged and not started again; the last `Pairing` stays published, so PAIR still looks live and its requests go nowhere |
 | The mDNS profile is partial | One whole datagram of four records is needed: no assembly across datagrams, no per-record expiry (TXT's and A's TTLs are unused), no cache-flush or goodbye grace, no known-answer or duplicate suppression, no truncation handling. The deck's names are not probed or defended |
+| A network thread that cannot be started again leaves PAIR looking live | The screen's `Pairing` is core's scene's (`scene.pairing.Pairing`) and has no word for not serving, so while the beat fails to start the thread again the last pairing stays published and PAIR asks a thread that is not there. A field for it is core's to add |
 | A Tauth costs the server a scalar multiplication | Before any proof, on the network thread: about 10 ms on the unit |
 | Not shown on the unit | A load replaced while in flight, a cached track playing through a lost link, and the reconnect after one |

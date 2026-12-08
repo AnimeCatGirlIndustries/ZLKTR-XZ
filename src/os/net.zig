@@ -284,10 +284,46 @@ pub fn groupSocket(port: u16, ttl: u8) Made {
     }
     const lived = linux.errno(linux.setsockopt(fd, linux.IPPROTO.IP, linux.IP.MULTICAST_TTL, std.mem.asBytes(&ttl), 1));
     if (lived != .SUCCESS) return closed(fd, .option, lived);
+    // each datagram received says the interface it came in on and where it was sent
+    const told = linux.errno(linux.setsockopt(fd, linux.IPPROTO.IP, linux.IP.PKTINFO, std.mem.asBytes(&one), @sizeOf(c_int)));
+    if (told != .SUCCESS) return closed(fd, .option, told);
     const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = 0 };
     const bound = linux.errno(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.in)));
     if (bound != .SUCCESS) return closed(fd, .bind, bound);
     return .{ .fd = fd };
+}
+
+/// Where a datagram a group socket received came from: the interface it arrived on and the
+/// address it was sent to, as the kernel says with each one (`IP_PKTINFO`).
+pub const Arrival = struct { index: i32, destination: [4]u8 };
+
+/// Room for what the kernel says with a datagram: its packet information, aligned.
+pub const arrival_bytes = 64;
+
+/// A received message's header made ready for the next receive into `into`, its control
+/// room `control`: what the kernel wrote in it the last time is set back.
+pub fn receiving(message: *linux.msghdr, vector: *std.posix.iovec, into: []u8, control: []align(@alignOf(linux.cmsghdr)) u8) void {
+    vector.* = .{ .base = into.ptr, .len = into.len };
+    message.* = .{ .name = null, .namelen = 0, .iov = @ptrCast(vector), .iovlen = 1, .control = control.ptr, .controllen = control.len, .flags = 0 };
+}
+
+/// Where the datagram just received into `message` came from; null when the kernel said
+/// nothing of it, or cut what it said short.
+pub fn arrival(message: *const linux.msghdr) ?Arrival {
+    if (message.flags & linux.MSG.CTRUNC != 0) return null;
+    const control: [*]align(@alignOf(linux.cmsghdr)) const u8 = @ptrCast(@alignCast(message.control orelse return null));
+    const header_bytes = std.mem.alignForward(usize, @sizeOf(linux.cmsghdr), @sizeOf(usize));
+    var at: usize = 0;
+    while (at + @sizeOf(linux.cmsghdr) <= message.controllen) {
+        const header: *const linux.cmsghdr = @ptrCast(@alignCast(control + at));
+        if (header.len < @sizeOf(linux.cmsghdr) or at + header.len > message.controllen) return null;
+        if (header.level == linux.IPPROTO.IP and header.type == linux.IP.PKTINFO and header.len >= header_bytes + @sizeOf(linux.in_pktinfo)) {
+            const info: *align(1) const linux.in_pktinfo = @ptrCast(control + at + header_bytes);
+            return .{ .index = info.ifindex, .destination = @bitCast(info.addr) };
+        }
+        at += std.mem.alignForward(usize, header.len, @sizeOf(usize));
+    }
+    return null;
 }
 
 /// The group joined on the membership's interface, which its multicast then leaves by: the

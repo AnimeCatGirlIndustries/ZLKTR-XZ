@@ -775,6 +775,13 @@ pub const net = struct {
     /// that takes the connection and says nothing is being reached for ever.
     pub const open_within_ms = 5000;
 
+    /// A choice: how long a connection the deck serves may go without proving itself (a
+    /// pairing by the code, or a resume by a key) before it is closed: as long as a code
+    /// shown stands (zlktr-core's `constants.ninep.pairing.code_life_ns`, asserted in
+    /// threads/Net.zig), since a person types the code while the connection waits. Without
+    /// it two connections that say nothing hold both places for good.
+    pub const prove_within_ms = 60_000;
+
     /// A choice: how long the stop waits for what is in flight on its sockets to end, once
     /// each is shut down. A shutdown ends a queued accept or receive at once.
     pub const stop_within_ms = 500;
