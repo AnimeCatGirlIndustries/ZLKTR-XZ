@@ -40,8 +40,7 @@ const pulled = bench.pulled;
 /// drive was closed. A file closed by a ring's request is let go of by the kernel a moment
 /// after that request's completion, not with it: seen here once in about 25 unmounts as
 /// BUSY at the first try, and in twelve more, every one at once (7 to 52 ms a call). So an
-/// unmount is asked again while it is busy, for this long and no longer. xzii's disk thread
-/// met the same refusal and closed its whole ring to be rid of it.
+/// unmount is asked again while it is busy, for this long and no longer.
 const let_go_within_ns = std.time.ns_per_s;
 
 /// Unmount a drive whose files are all closed: asked again while the kernel still holds a

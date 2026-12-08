@@ -88,7 +88,7 @@
 //! Such a start is made with the emulator's `--gpu-logs`, and once a picture has been taken
 //! the run fails unless the 3D core's stand-in refused nothing of what it was asked: a
 //! refused operation is not done, and each is a line of the run directory's `gpu3d.log`. A
-//! start without `--picture` is made as before; a test that asks for a picture in one
+//! start without `--picture` is made without `--gpu-logs`; a test that asks for a picture in one
 //! fails the run.
 //!
 //! With NAMEs, the initramfs is the tests' (tools/initramfs.zig), whose init
@@ -172,7 +172,7 @@ const far_mark = "zlktr-far: ";
 const look_ms = 10;
 
 /// What no start's console may hold: a kernel that panicked, by its own word or by the first
-/// program ending (which is a panic too, and is how a power-off that fell through used to end).
+/// program ending (which is a panic too, and is how a power-off that falls through ends).
 const never_says = [_][]const u8{ "Kernel panic", "ttempted to kill init" };
 
 /// The kernel's first line at every start of the machine: more than one is a machine that

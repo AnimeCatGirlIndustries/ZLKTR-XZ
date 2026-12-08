@@ -235,8 +235,8 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     platter.rest();
     platter.send(.jog_l);
     // the held place is the anchor plus every count moved: exact, with no band behind it
-    // after a move; the band holds only a rest's jitter (D38, "keep its position and not
-    // drift"; spec/controls.md, "Still, and the band")
+    // after a move; the band holds only a rest's jitter ("keep its position and not drift";
+    // spec/controls.md, "Still, and the band")
     const want = anchor + framesOf(1600);
     const limit = os.sys.monotonicNs() + patience_ns;
     while (@abs(running.at() - want) > count_frames or !held(&running.report)) {
@@ -253,7 +253,7 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     try testing.expect(@abs(running.at() - want) <= count_frames);
 
     // let go while turning: on a stopped deck the record is the platter's still, the hand's
-    // spin carried on (D115): the deck follows the turning jog, untouched, place and speed
+    // spin carried on: the deck follows the turning jog, untouched, place and speed
     platter.touched = false;
     var counted: i64 = 1600;
     // the deck has every reply before these: its held place was reached

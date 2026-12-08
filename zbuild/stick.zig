@@ -46,7 +46,7 @@ pub const volume = struct {
     /// "ZLKT", as the volume's serial number.
     pub const serial = "0x5A4C4B54";
     /// The volume's bytes, as the pinned formatter makes them from the above: made three
-    /// times on 2026-11-22, once by this build and twice by hand seconds apart, with the
+    /// times, once by this build and twice by hand seconds apart, with the
     /// same result each time. The tool stops the build when a volume is anything else.
     pub const sha256 = "2ef4d20cf194ef4a013e45f45465639efe99305013dac9313f5aa70088ed6cd6";
 };

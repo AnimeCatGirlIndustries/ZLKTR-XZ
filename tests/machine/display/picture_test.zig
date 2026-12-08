@@ -141,8 +141,8 @@ test "a picture of each thing a list asks for holds what the list says" {
     for ([_][2]u16{ .{ 206, 300 }, .{ 209, 300 }, .{ 206, 303 }, .{ 209, 303 }, .{ 207, 301 } }) |at| far.pixel(at[0], at[1], rgb[white]);
     try step.caughtUp();
 
-    // a part of a cover. What it leaves is the core's own rounding, as the emulator's session
-    // gave it from its model, fitted to the unit on xzii's probe cases: the shaded source
+    // a part of a cover. What it leaves is the core's own rounding, as the emulator's model
+    // gives it, fitted to the unit on probe cases: the shaded source
     // is the ink's byte and the cover, and the blend is (s * a + d * (255 - a) + 127) / 255
     // a channel, in whole numbers. These pixels are that formula's, not measured on the unit.
     list.reset();
@@ -193,7 +193,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     far.pixel(315, 102, rgb[white]);
     far.pixel(316, 102, rgb[black]);
     // row 3: white at a cover of 160 over black. By the core's rounding as the emulator's
-    // session gave it (its model, fitted to the unit on xzii's probe cases): the shaded
+    // model gives it (fitted to the unit on probe cases): the shaded
     // source 255 at alpha 160, blended (255 * 160 + 0 * 95 + 127) / 255 = 160, 0xA0
     far.pixel(300, 103, 0xA0A0A0);
     far.pixel(319, 103, 0xA0A0A0);

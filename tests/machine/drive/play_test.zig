@@ -74,7 +74,7 @@ const patience_ns = 20 * std.time.ns_per_s;
 
 /// The deck's jog answering at its far end with PLAY down or up, its platter still at one
 /// count and untouched: what a hand on PLAY makes the jog's link say (spec/controls.md, "The
-/// jog's reply"). The deck's thread reads its own jog (D44, D55).
+/// jog's reply"). The deck's thread reads its own jog.
 fn jogPlay(link: board.links.Id, down: bool) void {
     var frame: [deck.jog.reply.len]u8 = @splat(0);
     frame[4] = @intFromBool(down);

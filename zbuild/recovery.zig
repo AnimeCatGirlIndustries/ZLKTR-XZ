@@ -29,9 +29,8 @@
 //!                                made and written, a partition erased, written and read
 //!                                through the kernel's error correction, the table shown
 //!
-//! No deck program, no probe, no tracer. The old project's recovery root also carried
-//! strace, a link for every tool BusyBox has, a host name file and two mount points of its
-//! own layout; none of them is called by the controller's software, and none is here.
+//! No deck program, no probe, no tracer, no strace, no link for every tool BusyBox has, no
+//! host name file: none of them is called by the controller's software.
 //!
 //! The kernel's recovery variant has UBI and attaches nothing by itself (its command line
 //! names no partition for it), so the flash is free for a writer: the controller's install

@@ -95,40 +95,31 @@ pub const Spec = struct {
     root: Root,
 };
 
-// Budgets: what each took on the emulator on 2026-11-22 (kernel 4a89c671, two runs), in
-// milliseconds, and a few times that. os 38 to 42; deck 1,949 to 4,200 (the sinc tests'
-// arithmetic under emulation); supervisor 105 to 111; os-system 121 to 146; deck-system 95 to
-// 108; os-machine 57 to 59; supervisor-machine 2,246 to 2,344 (it waits for a program's
-// restarts); links-machine 615 to 630 (the driver's 500 ms time-out is in it); far-machine 163
-// to 169 (and it waits on the runner, which looks at the console every 10 ms); os-watchdog
-// 3,029 to 3,039 (it sits out the watchdog's hand-back). The deck program's life, which
-// waits out one of its beats, was run in deck-system and took 1,088 there (one run, the
-// same day); it is deck-machine's since it starts the decks' threads on the card.
-// supervisor-machine waits out a beat too, half a second more than it did.
-// drive-machine took 10,358 (one run, 2026-11-23, kernel a24a39f1): a stick plugged three
-// times and pulled three, the kernel finding it and letting it go each time. With the disk
-// thread's cases and the load's, each of which plugs a stick or two, the area's start took
-// 25.0 s whole, the machine's own start in it (one run, 2026-11-23, kernel 9f68b230, the
-// host's load at 4). The binary took 30.0 s with three load cases (the host's load at 8),
-// and 43.0 s with the fourth, a page's read failing, which loads twice from a stick slowed
-// to 200,000 bytes a second and plugs it twice more (the host's load from 15 to 8; one run
-// each, 2026-11-23). With the fifth, a track loaded and played by a deck's thread (a few
-// seconds of playing), the area's start took 64.5 s whole, the machine's own start in it
-// (the host's load from 16 to 9; one run). With the load stage's cases (a file bigger than
-// the load window, an AIFF, a FLAC, two of them 5.6 MB written to the stick and read back),
-// the area's start took 82.1 s whole (the host's load at 6.5; one run, 2026-11-23). Its
-// budget is a few times the binary's time:
-// that time is the kernel's finding and letting go of sticks and a slowed stick's reads,
-// not the program's.
+// Budgets: what each takes on the emulator, in milliseconds, and a few times that. os 38 to
+// 42; deck 1,949 to 4,200 (the sinc tests' arithmetic under emulation); supervisor 105 to
+// 111; os-system 121 to 146; os-machine 57 to 59; supervisor-machine 2,246 to 2,344 (it waits
+// for a program's restarts), and half a second more for the program's beat it waits out;
+// links-machine 615 to 630 (the driver's 500 ms time-out is in it); far-machine 163 to 169
+// (and it waits on the runner, which looks at the console every 10 ms); os-watchdog 3,029 to
+// 3,039 (it sits out the watchdog's hand-back). The deck program's life, which waits out one of its beats, is
+// deck-machine's since it starts the decks' threads on the card.
+// drive-machine plugs a stick and pulls it, the kernel finding it and letting it go each
+// time; its disk thread's cases and the load's each plug a stick or two; a page's read
+// failing loads twice from a stick slowed to 200,000 bytes a second and plugs it twice more;
+// a track is loaded and played by a deck's thread for a few seconds; the load stage's cases
+// (a file bigger than the load window, an AIFF, a FLAC) write two files of 5.6 MB to the
+// stick and read them back. The area's start took 82.1 s whole, the machine's own start in
+// it, at the host's load of 6.5. Its budget is a few times the binary's time: that time is
+// the kernel's finding and letting go of sticks and a slowed stick's reads, not the
+// program's.
 pub const specs = [_]Spec{
     .{ .name = "os", .kind = .pure, .area = .os, .budget_s = 2, .root = .{ .module = .os } },
     .{ .name = "board", .kind = .pure, .area = .board, .budget_s = 2, .root = .{ .module = .board } },
     // the drawing library: of the deck's area, since the deck's screen is what it is for here
     .{ .name = "draw", .kind = .pure, .area = .deck, .budget_s = 2, .root = .{ .module = .draw } },
-    // every pure test of the deck's library: about 4 s on a quiet host when the budget was
-    // 15, and it met 15 three times on 2026-11-23 with the host's load at 15 to 27 and its
-    // tests grown (the sinc walks, the arena, the scene). 30 until it is split by directory,
-    // which is the cure when it grows again: a larger budget is not
+    // every pure test of the deck's library: about 4 s on a quiet host, and it met 15 s three
+    // times with the host's load at 15 to 27 (the sinc walks, the arena, the scene). 30 until
+    // it is split by directory, which is the cure when it grows again: a larger budget is not
     .{ .name = "deck", .kind = .pure, .area = .deck, .budget_s = 30, .root = .{ .module = .deck } },
     .{ .name = "supervisor", .kind = .pure, .area = .supervisor, .budget_s = 2, .root = .{ .module = .supervisor } },
     // what the recovery image's two tools decide (src/recovery/)
@@ -136,61 +127,57 @@ pub const specs = [_]Spec{
     // the charting probe's lines (src/probes/links-chart/): of the links' area, whose replies it says
     .{ .name = "links-chart", .kind = .pure, .area = .links, .budget_s = 2, .root = .{ .module = .links_chart } },
     .{ .name = "os-system", .kind = .system, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
-    // deck-system's budget: 1,865 ms on main and 1,958 to 2,434 ms with the jog rebuilt, at the
-    // host's load 6 to 10 (2026-11-25). A budget is for a binary that hangs, on the slowest
-    // host the tests run on, and that is one of origin's runners, not the development
-    // machine: there every binary before this one took three to four times its time here
-    // (os 181 ms, os-system 587), and this one was still running at 6 s. So about twice its
-    // time there
+    // deck-system's budget: 1,958 to 2,434 ms at the host's load 6 to 10. A budget is for a
+    // binary that hangs, on the slowest host the tests run on, and that is one of origin's
+    // runners, not the development machine: there every binary before this one took three to
+    // four times its time here (os 181 ms, os-system 587), and this one was still running at
+    // 6 s there. So about twice its time there
     .{ .name = "deck-system", .kind = .system, .area = .deck, .budget_s = 15, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .deck } } } },
     .{ .name = "os-machine", .kind = .machine, .area = .os, .budget_s = 2, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
-    // its turn cases start the deck program four times, and the program now starts its
+    // its turn cases start the deck program four times, and the program starts its
     // threads whole (its memory locked, both decks' devices prepared, the controls' links
     // opened) and stops them with a fade: 5,040 to 6,533 ms at the host's load 11 to 17,
-    // over 8 s at 19 (2026-11-23)
+    // over 8 s at 19
     .{ .name = "supervisor-machine", .kind = .machine, .area = .supervisor, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
     .{ .name = "links-machine", .kind = .machine, .area = .links, .budget_s = 3, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
-    // after links-machine, whose cases are of links nothing has yet answered on. Its budget
-    // holds the charting probe's case (1.3 s of waits on the runner and the probe). The
+    // after links-machine, whose cases are of links nothing has answered on before them. Its
+    // budget holds the charting probe's case (1.3 s of waits on the runner and the probe). The
     // controls thread's case waits for the tenth second since the kernel's start, when the
-    // outputs come up:
-    // run alone, soon after the start, that is up to seven seconds of waiting; in the
-    // whole set the tenth second has passed before this binary begins. 5.9 to 6.1 s at the
-    // host's load 6 to 8 (2026-11-25, three runs), its jog cases moved to far-jog-machine
+    // outputs come up: run alone, soon after the start, that is up to seven seconds of
+    // waiting; in the whole set the tenth second has passed before this binary begins. 5.9 to
+    // 6.1 s at the host's load 6 to 8, its jog cases in far-jog-machine.
     // far-machine's budget: 13.5 s on one of origin's runners with the emulator's power
-    // controller as its firmware is read, and each controls case's start now waits on a part
-    // or two; about three times that
+    // controller as its firmware is read, each controls case's start waiting on a part or
+    // two; about three times that
     .{ .name = "far-machine", .kind = .machine, .area = .far, .budget_s = 40, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
     // a deck's thread reading its jog, the runner sending the platter's replies: each case
     // waits for the deck to say where it has come to rest, at the correction's floor after a
-    // stop. 7.6 to 11.3 s at the host's load 6 to 8 (2026-11-25, three runs)
+    // stop. 7.6 to 11.3 s at the host's load 6 to 8
     .{ .name = "far-jog-machine", .kind = .machine, .area = .far, .budget_s = 30, .root = .{ .file = .{ .path = "tests/machine/far/jog_root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a deck's device on the card, the runner listening at the far end of its links: its
     // cases play sound to the card and sit out held clocks and an underrun, the device's
-    // own and a deck's thread's: about 11 s when nothing stalls (four runs of the area less
-    // its other binaries and the boot, 2026-11-23, the host's load 4); a case plays on
-    // until it has a run of
-    // blocks with no stall in it, so a loaded host makes it longer: 44,929 ms at the host's
-    // load 8.5 with fourteen seconds of stalls in one case (2026-11-23)
+    // own and a deck's thread's: about 11 s when nothing stalls (the host's load at 4); a
+    // case plays on until it has a run of blocks with no stall in it, so a loaded host makes
+    // it longer: 44,929 ms at the host's load 8.5 with fourteen seconds of stalls in one case
     .{ .name = "deck-machine", .kind = .machine, .area = .deck, .budget_s = 60, .root = .{ .file = .{ .path = "tests/machine/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
     .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 200, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
-    // the file layer's volumes, split from drive-machine (2026-12-08), which ran out of its
-    // 200 s with the host's load at 36 to 96 before these cases began. Run alone, each with
-    // the machine's own start, the stick's three cases took 83 s and the peer's five about
-    // 70 s, with the host's load near 40; no reading on a quiet host yet. So the budget is
+    // the file layer's volumes, a binary of their own beside drive-machine: one binary with
+    // both ran out of its 200 s with the host's load at 36 to 96 before these cases began.
+    // Run alone, each with the machine's own start, the stick's three cases took 83 s and the peer's five about
+    // 70 s, with the host's load near 40; no reading on a quiet host. So the budget is
     // drive-machine's own
     .{ .name = "files-machine", .kind = .machine, .area = .drive, .budget_s = 200, .root = .{ .file = .{ .path = "tests/machine/drive/files_root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // the measuring program started as it is run on the unit, told to read 40 blocks a
     // reading, and held to its whole run: a binary of its own, since its time is the
-    // program's and not a test's. With it the area's four binaries took 11.9 s where its
-    // three took 10 to 12 (2026-11-23, the host's load at 13): a few seconds, most of them
+    // program's and not a test's. With it the area's binaries took 11.9 s where the
+    // others alone took 10 to 12 (the host's load at 13): a few seconds, most of them
     // the arena's filling and the float arithmetic the emulator is slow at
     .{ .name = "measure-machine", .kind = .machine, .area = .deck, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/measure/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // the display's card on the machine's display unit: found, its mode set
-    // its budget: about 1.7 s of its own on a quiet host; it met 5 s twice on 2026-11-23 with
-    // the host's load at 25 and another machine running beside it
+    // its budget: about 1.7 s of its own on a quiet host; it met 5 s twice with the host's
+    // load at 25 and another machine running beside it
     .{ .name = "display-machine", .kind = .machine, .area = .display, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/display/root.zig", .imports = &.{ .os, .board, .draw, .deck, .far } } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take

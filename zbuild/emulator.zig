@@ -623,7 +623,7 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
 /// work for them then runs under emulation: on one of origin's 4-core runners the machine does
 /// its other work at about half its speed and binaries meet their budgets; on an 8-core
 /// development machine it costs about a tenth (the emulator's project's measure, its
-/// parity.md). Held 20 ms the machine is as fast on such a runner as before those models,
+/// parity.md). Held 20 ms the machine is as fast on such a runner as with no models of them,
 /// and the kernel sees 50 exchanges a second at the most on each of those links: a start so
 /// says nothing of them at the unit's rate. `-Dlink-hold-us=0` runs them at the unit's rate.
 var link_hold_asked = false;

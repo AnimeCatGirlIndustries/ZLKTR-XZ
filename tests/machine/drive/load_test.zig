@@ -325,8 +325,8 @@ test "a track is made from its start whatever its deck's playhead: moved far int
     try testing.expect(!resident(arena, ready.loaded, 70));
 
     // the playhead moved to page 70: the track is still made in the file's order, so when
-    // page 70 is there every page before it is (Colin, 2026-11-23: converted whole from
-    // the start, for now)
+    // page 70 is there every page before it is: a track is converted whole from
+    // the start
     running.reports[0].publish(&reportAt(ready.loaded, long_frames, 70 * 4096 + 17));
     const until = os.sys.monotonicNs() + within_ns;
     while (os.sys.monotonicNs() < until and !resident(arena, ready.loaded, 70)) far.sleepMs(5);
@@ -398,7 +398,7 @@ fn pageAt(page: u64) u64 {
 /// asked on by `Files` from there; the kernel reads ahead, which it does not ask again, and
 /// asks the page's own read again five times, the emulator's disk answering a failed read
 /// as an aborted command (the emulator project's word). Measured on the emulator,
-/// 2026-11-23, a load from the stick each: 8 and 12 failed reads made no failure the loader
+/// a load from the stick each: 8 and 12 failed reads made no failure the loader
 /// saw, 14 to 24 made one, 26 to 36 two, and 40 three. The middle of the one-failure band.
 const one_failure = 18;
 

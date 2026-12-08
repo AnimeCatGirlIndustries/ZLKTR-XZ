@@ -182,9 +182,9 @@ pub fn board(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
 ///
 /// On the deck
 /// it keeps the safety checks on as every build for the deck does: a fault in the first program is then a
-/// named stop and a watchdog reset, not undefined behaviour. That costs size (xzii's
-/// supervisor was 80 KB without the checks and 285 KB with them); the root image has about
-/// 3 MB of room, and size is looked at as a whole when that runs short (Colin, 2026-11-22).
+/// named stop and a watchdog reset, not undefined behaviour. That costs size (a
+/// supervisor of this kind measured 80 KB without the checks and 285 KB with them); the root
+/// image has about 3 MB of room, and size is looked at as a whole when that runs short.
 pub fn supervisorModule(b: *std.Build, os_module: *std.Build.Module, board_module: *std.Build.Module, strip: bool) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("src/supervisor/main.zig"),
