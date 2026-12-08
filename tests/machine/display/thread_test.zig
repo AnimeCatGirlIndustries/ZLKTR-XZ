@@ -151,14 +151,15 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(398, 200, 0x101010);
     try step.caughtUp();
 
-    // the lane has committed another track, the first let go, and the next is not yet
-    // ready: the deck still plays the first, whose name the lane no longer says, so no name
-    // is shown over it
+    // the lane has committed another track and the next is not yet ready: the first is let
+    // go, its pages the next's, and reads as silence though the report still names it. The
+    // band is a deck's loading the next: the next's name, dim, on the first line, its N's
+    // top row lit at either end
     lanes[left].publish(&.{ .asked = .{ .loading = .{ .request = 2, .name = .of("NEXT.WAV") } } });
     try awaitFrames(frames(), 3);
     far.picture();
-    far.pixel(123, 3, column);
-    far.pixel(131, 4, column);
+    far.pixel(123, 3, 0x686868);
+    far.pixel(131, 4, 0x686868);
     try step.caughtUp();
 
     // the left deck's brake and start locked, its panel whole for half a minute: drawn dark
