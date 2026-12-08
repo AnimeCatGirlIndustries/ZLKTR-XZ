@@ -184,14 +184,13 @@ the container's code, the deck's reader) until the owner has read them.
 | A USB file browser: its first page the sources (USB 1, USB 2, the desktop); LOAD loads the file chosen; LOAD with the browser closed opens it on the last source. The first-loadable-file stand-in is deleted | built ([library.md](components/deck/spec/library.md), "A file browser for a stick"); the owner reads it at the unit | Filesystem and cache abstraction layer |
 | Eject a stick | built: `EJECT` at the right end of a present stick's row on the browser's first page (this line's choice, the owner having named no control); the settings owed it written first, then let go; its row says `EJECTED`; the owner reads it at the unit | Filesystem and cache abstraction layer |
 | A track over about 17 minutes is refused | open | Filesystem and cache abstraction layer |
-| Cover art is dropped when the last page is made before the file's tail arrives. (The other half, a picture whose bytes straddle a read, is fixed in core's `audio.picture`: it waits) | open (`disk/Loader.zig` `endLoad`) | Filesystem and cache abstraction layer |
+| Cover art is dropped when the last page is made before the file's tail arrives | fixed: a load ends once its picture is found or no more of the file will come, the window kept from the audio's end (`disk/Loader.zig`; the drive area's case with 768 KiB between the audio and the tag, on a slow stick); not seen on the unit | Filesystem and cache abstraction layer |
 | A listing read refused for want of room is never asked again: the load hangs | fixed: asked again at the loader's next turn (`disk/Loader.zig`, `advance`). No test fills the table at that moment | 9p and network code audit |
 | A stick prepared on macOS (`._name` files first) can refuse LOAD | built: the browser hides names beginning `.`, and LOAD loads the file chosen, never a first file; not seen on the unit | Filesystem and cache abstraction layer |
 | The decoder tests reimplement the loader's decode loop; the only MP3 through the loader is silence | open (`tests/encoded/`) | Filesystem and cache abstraction layer |
 | MPEG-2, MPEG-2.5 and 32 kHz MP3 are refused by the rate check | open | Filesystem and cache abstraction layer |
 | Waveforms are peak only; one stem | not built further | Filesystem and cache abstraction layer |
 | A picture in an AIFF-C `sowt` file is never found (chunk sizes read in the samples' byte order) | built: core's `audio.picture` walks chunks in the container's order (its vector `aifc_sowt_tag`); not seen on the unit | Filesystem and cache abstraction layer |
-| A stop during a peer connect runs the full stop time and logs that the drives were not let go | open (`threads/Disk.zig`) | Filesystem and cache abstraction layer |
 
 ## Network and the peer
 

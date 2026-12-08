@@ -621,3 +621,82 @@ test "idle peer connection retries its failed first connect without unrelated ac
     _ = try awaitPeer(&running.shared, .present, retry_ns + 3 * std.time.ns_per_s);
     try testing.expect(far_end.far.attached.load(.acquire));
 }
+
+/// A far end that accepts the connection and says nothing until the case lets it go.
+const Silent = struct {
+    listener: i32,
+    connection: std.atomic.Value(i32) = .init(-1),
+    let_go: std.atomic.Value(bool) = .init(false),
+
+    fn run(self: *Silent) void {
+        const rc = linux.accept4(self.listener, null, null, linux.SOCK.CLOEXEC);
+        if (linux.errno(rc) != .SUCCESS) return;
+        const fd: i32 = @intCast(rc);
+        self.connection.store(fd, .release);
+        while (!self.let_go.load(.acquire)) far.sleepMs(5);
+        os.sys.close(fd);
+    }
+};
+
+test "a stop while a desktop that accepted says nothing lets the drives and the peer go at once, not at the stop's limit" {
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    const listener = try bindPeer();
+    defer os.sys.close(listener);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
+    var silent: Silent = .{ .listener = listener };
+    const thread = try std.Thread.spawn(.{}, Silent.run, .{&silent});
+    defer {
+        silent.let_go.store(true, .release);
+        _ = linux.shutdown(listener, linux.SHUT.RDWR);
+        thread.join();
+    }
+    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
+    const desktop: Peer = .{ .peer = .{ .uid = theirs, .kind = .desktop, .address4 = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64) }, .key = key };
+    try testing.expect(peers.publish(&.{desktop}));
+    var running: bench.Running = undefined;
+    try running.beginWith(.{ .peers = &peers, .ours = ours });
+    // connected, and the session's opening waiting on a far end that says nothing
+    const accepted_by = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    while (silent.connection.load(.acquire) == -1 and os.sys.monotonicNs() < accepted_by) far.sleepMs(5);
+    try testing.expect(silent.connection.load(.acquire) != -1);
+    _ = try awaitPeer(&running.shared, .reaching, 5 * std.time.ns_per_s);
+    far.sleepMs(100);
+    const began = os.sys.monotonicNs();
+    running.end();
+    const took_ms = (os.sys.monotonicNs() - began) / std.time.ns_per_ms;
+    std.debug.print("the stop took {d} ms\n", .{took_ms});
+    try testing.expect(took_ms < deck.config.disk.stop_within_ms / 4);
+}
+
+test "a stop while the desktop's connect is not answered gives the connect up at once, not at the stop's limit" {
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    const listener = try bindPeer();
+    defer os.sys.close(listener);
+    // a backlog of one, filled by the case's own connections and never accepted: the
+    // deck's connect is not answered
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 0)));
+    var fillers: [3]i32 = undefined;
+    for (&fillers) |*f| {
+        const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
+        f.* = @intCast(rc);
+        const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = std.mem.nativeToBig(u32, 0x7F00_0001) };
+        _ = linux.connect(f.*, @ptrCast(&address), @sizeOf(linux.sockaddr.in));
+    }
+    defer for (fillers) |f| os.sys.close(f);
+    far.sleepMs(200);
+    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
+    const desktop: Peer = .{ .peer = .{ .uid = theirs, .kind = .desktop, .address4 = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64) }, .key = key };
+    try testing.expect(peers.publish(&.{desktop}));
+    var running: bench.Running = undefined;
+    try running.beginWith(.{ .peers = &peers, .ours = ours });
+    _ = try awaitPeer(&running.shared, .reaching, 5 * std.time.ns_per_s);
+    far.sleepMs(300);
+    const began = os.sys.monotonicNs();
+    running.end();
+    const took_ms = (os.sys.monotonicNs() - began) / std.time.ns_per_ms;
+    std.debug.print("the stop took {d} ms\n", .{took_ms});
+    try testing.expect(took_ms < deck.config.disk.stop_within_ms / 4);
+}

@@ -283,6 +283,7 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 | It leaves after commit, the lane holding the region | nothing more is read; as a read failed to the end |
 | It leaves once the track is whole | `gone` |
 | A FLAC frame does not decode, or is not where the last ended; the window is full of bytes that make no page | `gone` |
+| Every page made, its picture not yet found | the load reads on, the window kept from the audio's end (a WAV's or an AIFF's tag lies after the audio), until the picture is found or no more of the file will come; the window full of what follows the audio ends it without the picture |
 | Another load is asked | the load asked before is let go; the track held stays until the new one is committed. One still being made stops being made: kept as `gone` if it was ready, else let go |
 | A row of a page the browser no longer shows is chosen | `refused` `unknown_item`, the track held staying |
 | Its load ends with an op in flight | the op is abandoned at the loader's next turn (`Files.abandon`). The region and the path stay the op's until its result, which a peer gives at once and a drive when the kernel or the helper lets go; a file that result opened is closed; then the next load begins |
@@ -463,7 +464,6 @@ neither conversion nor the resampler for its library.
 Defects:
 
 - A lane that holds the load region with every byte read, its pages still being made, goes on saying `ready` after its drive leaves and never says `gone` (`Loader.left`).
-- The picture find is dropped when the last page is made before the file's tail arrives (`Loader.endLoad`).
 - MPEG-2, MPEG-2.5 and 32,000 Hz MP3 files are refused `unsupported_rate`, though the decoder parses them.
 - A first sector's read in flight when the thread stops leaves its descriptor open to the program's end.
 - The drive the settings are kept on is the first with a file to be looked at: with both sticks in at the start that is whichever mounts first, and a drive that comes later is not looked at.
@@ -477,5 +477,5 @@ Unbuilt, or a stand-in:
 - An MP3 with no Xing or Info tag, and a header with more than the window before its audio, are refused `incomplete`.
 - The rates taken (`config.arena.file_rates`) are recorded in `config.zig` as a proposal.
 - `tests/encoded/` runs its own decode loop, not the loader's. Through the loader an MP3 is decoded only as silent frames and a FLAC only as the test's own verbatim frames.
-- Not run by a test: a pull at each step of the settings' write; a read in flight when a stick is pulled; a peer that takes the connection and says nothing, given up at `config.net.open_within_ms`; a list asked again after it found no room.
+- Not run by a test: a pull at each step of the settings' write; a read in flight when a stick is pulled; a peer that takes the connection and says nothing, given up at `config.net.open_within_ms` (a stop meanwhile is run: `peer_test`'s two stop cases); a list asked again after it found no room.
 - Not known: whether a cancel brings back a read a stick holds up before the stick answers.
