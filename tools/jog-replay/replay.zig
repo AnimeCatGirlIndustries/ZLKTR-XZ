@@ -22,7 +22,7 @@ const engine = deck_lib.engine;
 const report = engine.report;
 const arena_mod = deck_lib.arena;
 const config = deck_lib.config;
-const Tracker = deck_lib.jog.tracker.Tracker;
+const Tracker = deck_lib.jog.Tracker;
 const Position = deck_lib.core.sinc.position.Position;
 
 const page_frames = config.arena.page_frames;
@@ -70,6 +70,7 @@ const Replay = struct {
     out: *std.Io.Writer,
     deck: engine.Deck = .{},
     jog: Tracker = .{},
+    keys: deck_lib.jog.reply.Keys = .{},
     seq: u32 = 0,
     wake: u64 = 0,
     /// Following the trace, not yet comparing with it.
@@ -104,15 +105,15 @@ const Replay = struct {
                 self.wake = try num(u64, &w);
                 const reply: deck_lib.jog.reply.Reply = .{ .play = play, .cue = cue, .down = down, .touch = touch, .count = count, .period = if (period == 0) null else period };
                 try self.write(.{ .reply = .{ .ns = ns, .count = count, .period = period, .down = down, .touch = touch, .play = play, .cue = cue, .wake = self.wake } });
-                const edges = self.jog.feed(reply, ns, self.seq);
+                const edges = self.jog.feed(reply.sample(), ns, self.seq);
                 self.seq +%= 1;
                 self.replies += 1;
-                self.apply(.{ .reply = .{ .edges = edges, .ns = ns } });
+                self.apply(.{ .reply = .{ .edges = edges, .pressed = self.keys.feed(reply), .ns = ns } });
             },
             'l' => {
                 self.wake = try num(u64, &w);
                 try self.write(.{ .lost = self.wake });
-                self.apply(.{ .reply = .{ .edges = self.jog.lost(self.wake), .ns = self.wake } });
+                self.apply(.{ .reply = .{ .edges = self.jog.lost(self.wake), .pressed = self.keys.lost(), .ns = self.wake } });
             },
             'u' => {
                 self.wake = try num(u64, &w);

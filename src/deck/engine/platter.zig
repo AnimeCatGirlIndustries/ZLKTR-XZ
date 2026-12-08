@@ -10,8 +10,8 @@ const std = @import("std");
 const config = @import("../config.zig");
 const sinc = @import("zlktr_core").sinc;
 const tracker = @import("../jog/tracker.zig");
+const Tracker = @import("../jog/root.zig").Tracker;
 
-const Tracker = tracker.Tracker;
 const Step = sinc.position.Step;
 const unit = sinc.position.unit;
 const jog = config.deck.jog;
@@ -448,9 +448,9 @@ pub fn nudgePpm(speed: Step) i64 {
 
 const testing = std.testing;
 
-/// A reply of the case's, touched, counting up.
-fn touchedReply(count: u16, period: ?u16) @import("../jog/reply.zig").Reply {
-    return .{ .play = false, .cue = false, .down = false, .touch = true, .count = count, .period = period };
+/// A sample of the case's, touched, counting up.
+fn touchedReply(count: u16, period: ?u16) tracker.Sample {
+    return .{ .down = false, .touch = true, .count = count, .period = period };
 }
 
 test "a load that ends a touched spin judges the platter at the load's time; a load ends a nudge" {

@@ -11,8 +11,9 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 
 | File | Holds |
 |---|---|
-| `src/deck/jog/reply.zig` | the jog reply's byte table: `read` |
-| `src/deck/jog/tracker.zig` | `Tracker`: `feed`, `lost`, `at`, `readAt`, `rested`, `pastNewest`; `speedOf`, `still` |
+| `src/deck/jog/reply.zig` | the jog reply's byte table: `read`; the reply as the tracker's `Sample` (`sample`); PLAY's and CUE's edges (`Keys`) |
+| `src/deck/jog/tracker.zig` | `Tracker(jog)`, a jog's tracker given its numbers as a `Jog`: `feed`, `lost`, `at`, `readAt`, `rested`, `pastNewest`; `speedOf`, `still`. Fed a `Sample`. No controller's bytes, keys or numbers are in it |
+| `src/deck/jog/root.zig` | the deck's `Tracker`, its numbers from `config.deck.jog` |
 | `src/deck/engine/platter.zig` | the platter's state machine: `State`, `touched`, `turned`, `unshifted`, `loaded`, `tick`; the hold's `follow` and `correction`; `nudgePpm` |
 | `src/deck/engine/deck.zig` | `next` and `render`, which call the machine ([deck.md](deck.md)) |
 | `src/deck/engine/command.zig` | `Command`, its `Ring`, and `Surface` |
@@ -90,8 +91,14 @@ What the hardware gives, and what the code takes from it:
 ## The jog tracker
 
 One a deck, on the deck's thread, held beside the deck's state, pure (`jog/tracker.zig`). It
-is fed each reply with its time and number (`feed`), told when the link stops answering
-(`lost`), and answers where the platter is and how fast it turns at any time (`at`).
+is fed each reply as a sample (the count, the period in ticks, the direction, the touch) with
+its time and number (`feed`), told when the link stops answering (`lost`), and answers where
+the platter is and how fast it turns at any time (`at`). The jog's numbers are its parameter
+(`Jog`: the counts a turn, a turn's time, the tick, the counts a period, the still speed,
+`cadence_most_ms`, `look_back_ms`, `rest_after_ms`, the replies kept); the deck's are
+`config.deck.jog`'s (`jog/root.zig`). PLAY and CUE are not the tracker's: `reply.zig`'s `Keys`
+gives their edges, levels at a link's first reply or the first after it was not answering,
+and CUE let go when the link stops answering while it is down.
 
 ### What it keeps
 
@@ -103,12 +110,12 @@ is fed each reply with its time and number (`feed`), told when the link stops an
 | `believed`, `way` | whether the period is believed, and the way the count last moved |
 | `moved_ns`, `cadence_ns`, `reply_ns` | when the count last moved; how long before that reply the one before it came; when the latest reply came |
 | `stopped_ns` | the reply that showed the platter stopped: no period and the count where it was. Null once the count moves |
-| `touch`, `touch_ns`, `play`, `cue` | the switch and the keys as the latest reply had them, and when the touch last changed |
+| `touch`, `touch_ns` | the switch as the latest reply had it, and when it last changed |
 | `seq` | the number the next reply should carry |
 | `recent` | the last `deck.jog.recent` (8) replies: each its time, count, speed as decayed at its own time, period, and when its next count was due |
 
-`feed` returns the reply's edges: the touch gone on or off, PLAY pressed, CUE pressed, a gap
-in the numbers, and the counts moved, signed.
+`feed` returns the reply's edges: the touch gone on or off, a gap in the numbers, and the
+counts moved, signed.
 
 **A period is believed** only when the last two counts went the same way (two or more counts
 in this reply, or this movement the same way as the one before) and byte 6 agrees with the
@@ -422,7 +429,7 @@ What the deck and the engine do with each is [engine.md](engine.md) and
 
 | Key | Read by | What the controls do |
 |---|---|---|
-| CUE | the deck: byte 5 of the jog's reply, an edge given by `jog/tracker.zig` | nothing. Its gating is the platter's machine; the only control state the deck needs with it is SHIFT, which the surface carries |
+| CUE | the deck: byte 5 of the jog's reply, an edge given by `jog/reply.zig`'s `Keys` | nothing. Its gating is the platter's machine; the only control state the deck needs with it is SHIFT, which the surface carries |
 | LOOP IN, LOOP OUT, RELOOP/EXIT | the controls: the power controller's reply, LOOP IN byte 8 bit 0, LOOP OUT byte 8 bit 1, RELOOP byte 9 bit 0, the right deck's each the left's byte plus 12 (`links/control_map.zig`; candidates, read from the stock host's reading of the reply in `../xz-vault`, not yet seen on the unit) | each press its event on that deck's ring: `loop_in`, `loop_out`, `reloop`, with nothing carried. The deck takes the press at the turn it reads it. LOOP IN and LOOP OUT held are also a level on the surface, `adjust` (IN's while LOOP IN is down, else OUT's), as a found-down key is: on a looping deck the jog moves that end |
 | 4 BEAT/8 BEAT; later CALL, MEMORY, DELETE | not bound: a beat loop needs a beat grid, which no deck has. Their bits are read too (the same reading: 4 BEAT byte 8 bit 2, CALL NEXT and PREV bits 4 and 5, MEMORY bit 6, DELETE bit 7) | nothing yet |
 
@@ -499,8 +506,8 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 
 | Tests | Binary | Check |
 |---|---|---|
-| `src/deck/jog/reply.zig` | `deck` | each field from a reply with that field alone set |
-| `src/deck/jog/tracker.zig` | `deck` | the speed of a period both ways; no period; ten turns through the wrap; the first reply; the touch's edges; due and the fall; sparse steady replies; the wait held to 10 ms; replies with the count standing; a gap in which the platter came to rest; a gap in the numbers; the link not answering; a turn-round; a time between two replies; past the newest |
+| `src/deck/jog/reply.zig` | `deck` | each field from a reply with that field alone set; the sample; the keys levels at the first reply, CUE's edges, CUE let go at a loss |
+| `src/deck/jog/tracker.zig` | `deck` | the speed of a period both ways; no period; ten turns through the wrap; the first reply (in a jog described by the test); the touch's edges; due and the fall; sparse steady replies; the wait held to 10 ms; replies with the count standing; a gap in which the platter came to rest; a gap in the numbers; the link not answering; a turn-round; a time between two replies; past the newest |
 | `src/deck/engine/platter.zig` | `deck` | the follow point and the band; the correction; a count's frames; the nudge's bend |
 | `src/deck/engine/deck.zig` | `deck` | every transition through `next` and `render`: a steady drag, ten held turns, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the provisional let-go, a flick past 8, a nudge, a scrub, a load in a spin, the coast, a press and a braking hand in a spin, a drift under the hand's speed not caught, a slow move, a creep, a hand found down when the link answers again |
 | `src/deck/control/step.zig`, `settings.zig`, `surface.zig`, `tempo.zig` | `deck` | the slider; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up, dead band and stops; the presets; the lock; the overlay; LOAD; the outputs; a drive's settings |

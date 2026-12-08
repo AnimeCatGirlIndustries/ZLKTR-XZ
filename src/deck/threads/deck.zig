@@ -44,7 +44,7 @@ const timing = @import("../timing/report.zig");
 const phase = @import("deck_phase.zig");
 const links = @import("../links/root.zig");
 const jog_reply = @import("../jog/reply.zig");
-const Tracker = @import("../jog/tracker.zig").Tracker;
+const Tracker = @import("../jog/root.zig").Tracker;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.deck);
@@ -319,6 +319,8 @@ const Jog = struct {
     fd: ?i32 = null,
     reader: links.Reader,
     tracker: Tracker = .{},
+    /// PLAY and CUE as the replies have had them.
+    keys: jog_reply.Keys = .{},
     /// When the node is next tried, while it is not open.
     retry_ns: u64 = 0,
 
@@ -335,10 +337,11 @@ const Jog = struct {
                         if (frame.bytes.len != jog_reply.len) continue;
                         const reply = jog_reply.read(frame.bytes[0..jog_reply.len]);
                         trace(shared, counts, .{ .reply = .{ .ns = frame.t_ns, .count = reply.count, .period = reply.period orelse 0, .down = reply.down, .touch = reply.touch, .play = reply.play, .cue = reply.cue, .wake = woke } });
-                        const edges = self.tracker.feed(reply, frame.t_ns, frame.seq);
+                        const edges = self.tracker.feed(reply.sample(), frame.t_ns, frame.seq);
+                        const pressed = self.keys.feed(reply);
                         counts.jog_replies +%= 1;
                         counts.jog_gaps +%= @intFromBool(edges.gap);
-                        applied(deck, counts, engine.deck.next(deck.*, &self.tracker, .{ .reply = .{ .edges = edges, .ns = frame.t_ns } }, woke));
+                        applied(deck, counts, engine.deck.next(deck.*, &self.tracker, .{ .reply = .{ .edges = edges, .pressed = pressed, .ns = frame.t_ns } }, woke));
                     },
                     .state => |said| switch (said.now) {
                         .answering => {},
@@ -372,7 +375,7 @@ const Jog = struct {
         counts.jog_lost +%= 1;
         trace(shared, counts, .{ .lost = woke });
         const edges = self.tracker.lost(woke);
-        applied(deck, counts, engine.deck.next(deck.*, &self.tracker, .{ .reply = .{ .edges = edges, .ns = woke } }, woke));
+        applied(deck, counts, engine.deck.next(deck.*, &self.tracker, .{ .reply = .{ .edges = edges, .pressed = self.keys.lost(), .ns = woke } }, woke));
     }
 
     fn close(self: *Jog) void {

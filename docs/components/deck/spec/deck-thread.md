@@ -48,8 +48,8 @@ takes no lock and has one wait.
 | The deck moves only by a block the device took | then the deck is the block's, the block is counted and traced, and its step and starved stems go into the report |
 | A block refused (no room, a stream suspended) | is made again next turn from the same place; what step 3 learnt stays applied, and the report's step is 0 |
 | An empty deck, a stopped one | make their block of silence by the same turn |
-| A jog's reply | traced with the turn's wake, fed to the tracker (`jog/tracker.zig`), counted, a gap in its number counted; its edges go to `engine.deck.next`. A frame of another length is passed over |
-| The jog's link not answering (the driver's word that a transfer failed), or its node gone | counted in `jog_lost` and traced; the tracker's speed 0 and its touch let go, applied to the deck, which plays on under its motor |
+| A jog's reply | traced with the turn's wake, its sample fed to the tracker (`jog/tracker.zig`) and its keys to `jog/reply.zig`'s `Keys`, counted, a gap in its number counted; both's edges go to `engine.deck.next`. A frame of another length is passed over |
+| The jog's link not answering (the driver's word that a transfer failed), or its node gone | counted in `jog_lost` and traced; the tracker's speed 0 and its touch let go, and CUE let go when it was down, applied to the deck, which plays on under its motor |
 | The jog's node | the deck's own (`jog_l`, `jog_r`), opened read-only and never waiting, the thread its one reader. Gone, or not there at the start, it is tried again every `config.deck.jog.reopen_ms` (1,000), each open counted |
 
 ## The phase

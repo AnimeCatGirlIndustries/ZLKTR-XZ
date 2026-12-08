@@ -4,6 +4,8 @@
 //! evidence is the spec's). Pure.
 const std = @import("std");
 const board = @import("board");
+const Sample = @import("tracker.zig").Sample;
+const Pressed = @import("../engine/command.zig").Pressed;
 
 /// The bytes of a reply.
 pub const len = board.links.of(.jog_l).read;
@@ -39,6 +41,34 @@ pub const Reply = struct {
     count: u16,
     /// Ticks of 1.92 us the last two counts took; null when the jog says none (0 or ffff).
     period: ?u16,
+
+    /// The reply as the tracker takes it.
+    pub fn sample(self: Reply) Sample {
+        return .{ .count = self.count, .period = self.period, .down = self.down, .touch = self.touch };
+    }
+};
+
+/// PLAY and CUE as the jog's replies have had them: at a link's first reply, or the first
+/// after it was not answering, they are levels, not edges, a key found down not pressed now.
+pub const Keys = struct {
+    answering: bool = false,
+    play: bool = false,
+    cue: bool = false,
+
+    /// What a reply's keys did.
+    pub fn feed(self: *Keys, reply: Reply) Pressed {
+        const was = self.*;
+        self.* = .{ .answering = true, .play = reply.play, .cue = reply.cue };
+        if (!was.answering) return .{};
+        return .{ .play = reply.play and !was.play, .cue = reply.cue and !was.cue, .cue_up = !reply.cue and was.cue };
+    }
+
+    /// The link not answering: CUE let go when it was down; the next reply is a first.
+    pub fn lost(self: *Keys) Pressed {
+        const cued = self.answering and self.cue;
+        self.* = .{};
+        return .{ .cue_up = cued };
+    }
 };
 
 /// The reply in `bytes`.
@@ -110,4 +140,40 @@ test "the period is bytes 10 and 11, high byte first; 0 and ffff are none" {
     timed[10] = 0;
     timed[11] = 0;
     try testing.expectEqual(@as(?u16, null), read(&timed).period);
+}
+
+test "the first reply's keys are levels, not edges: PLAY still down at the next is no press; let go and pressed again, it is" {
+    var keys: Keys = .{};
+    var r = read(&quiet());
+    r.play = true;
+    try testing.expectEqual(Pressed{}, keys.feed(r));
+    try testing.expectEqual(Pressed{}, keys.feed(r));
+    r.play = false;
+    _ = keys.feed(r);
+    r.play = true;
+    try testing.expectEqual(Pressed{ .play = true }, keys.feed(r));
+}
+
+test "CUE's edges, down and up; the link lost while CUE is down lets it go, and the next reply is a first" {
+    var keys: Keys = .{};
+    var r = read(&quiet());
+    _ = keys.feed(r);
+    r.cue = true;
+    try testing.expectEqual(Pressed{ .cue = true }, keys.feed(r));
+    r.cue = false;
+    try testing.expectEqual(Pressed{ .cue_up = true }, keys.feed(r));
+    r.cue = true;
+    _ = keys.feed(r);
+    try testing.expectEqual(Pressed{ .cue_up = true }, keys.lost());
+    try testing.expectEqual(Pressed{}, keys.lost());
+    try testing.expectEqual(Pressed{}, keys.feed(r));
+}
+
+test "a reply's sample is its count, period, direction and touch" {
+    var bytes = quiet();
+    bytes[6] = 1;
+    bytes[7] = 1;
+    bytes[9] = 7;
+    bytes[11] = 200;
+    try testing.expectEqual(Sample{ .count = 7, .period = 200, .down = true, .touch = true }, read(&bytes).sample());
 }

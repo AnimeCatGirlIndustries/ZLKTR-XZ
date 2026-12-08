@@ -52,6 +52,14 @@ pub const Slider = struct {
     readings: u32,
 };
 
+/// What the jog's keys did at a reply (spec/deck.md, "What a deck is sent"): PLAY or CUE
+/// went down; CUE came up, or the link stopped answering while it was down.
+pub const Pressed = struct {
+    play: bool = false,
+    cue: bool = false,
+    cue_up: bool = false,
+};
+
 /// The ring's events: each happened once. PLAY is the deck's own, from its jog's reply; the
 /// tempo, the brake and start and SHIFT are levels on the surface (spec/controls.md, "What
 /// is removed").

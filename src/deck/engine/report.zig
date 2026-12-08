@@ -465,7 +465,7 @@ var memory: [Small.memory_bytes]u8 = undefined;
 
 /// The device as a deck's thread would say it after a block: stream 3, 4,096 frames taken
 /// at the fifth second, 4,608 written.
-const Tracker = @import("../jog/tracker.zig").Tracker;
+const Tracker = @import("../jog/root.zig").Tracker;
 const idle: Tracker = .{};
 
 fn sent(d: deck.Deck, event: deck.Event) deck.Next {
@@ -473,7 +473,7 @@ fn sent(d: deck.Deck, event: deck.Event) deck.Next {
 }
 
 /// PLAY pressed: an edge of the jog's reply.
-const play: deck.Event = .{ .reply = .{ .edges = .{ .play = true }, .ns = 0 } };
+const play: deck.Event = .{ .reply = .{ .pressed = .{ .play = true }, .ns = 0 } };
 
 const said: Device = .{
     .clock = .{ .stream = 3, .edge_frames = 4096, .edge_ns = 5_000_000_000 },
@@ -528,7 +528,7 @@ test "a playing deck's report: its load, its length, where its next block starts
     // cue is marked at the whole frame nearest where the next block starts, 141, and the
     // report says it
     try testing.expectEqual(@as(u32, 0), report.cue);
-    const marked = sent(sent(r.deck, play).deck, .{ .reply = .{ .edges = .{ .cue = true }, .ns = 0 } }).deck;
+    const marked = sent(sent(r.deck, play).deck, .{ .reply = .{ .pressed = .{ .cue = true }, .ns = 0 } }).deck;
     try testing.expectEqual(@as(u32, 141), of(&marked, .of(&r), said, false).cue);
     try testing.expectEqual(deck.Transport.playing, report.transport);
     try testing.expectEqual(@as(i32, 100_000), report.tempo);

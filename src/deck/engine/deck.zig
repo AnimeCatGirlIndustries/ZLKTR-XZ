@@ -28,13 +28,13 @@ const block = @import("block.zig");
 const command = @import("command.zig");
 const platter = @import("platter.zig");
 const tracker = @import("../jog/tracker.zig");
+const Tracker = @import("../jog/root.zig").Tracker;
 const Loaded = @import("../arena/arena.zig").Loaded;
 
 const Position = sinc.position.Position;
 const Step = sinc.position.Step;
 const unit = sinc.position.unit;
 const Command = command.Command;
-const Tracker = tracker.Tracker;
 const jog = config.deck.jog;
 
 /// What a deck that holds a track has been asked to do. One union for the report, the
@@ -205,12 +205,14 @@ pub const Event = union(enum) {
     command: Command,
     /// The controls' surface, read this turn and changed since the last.
     surface: command.Surface,
-    /// A reply of its jog, just taken in by its tracker: what it changed, and its time.
+    /// A reply of its jog, just taken in by its tracker: what it changed of the platter,
+    /// what its keys did, and its time.
     reply: Reply,
 };
 
 pub const Reply = struct {
-    edges: tracker.Edges,
+    edges: tracker.Edges = .{},
+    pressed: command.Pressed = .{},
     ns: u64,
 };
 
@@ -331,9 +333,9 @@ fn taken(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
             if (adjustingOf(to)) |adjusting| {
                 // the platter has nothing of the jog while it moves a loop's end: the tracker
                 // keeps the touch for after. PLAY and CUE are the deck's still
-                if (reply.edges.play) out.cut = pressPlay(&out.deck);
-                if (reply.edges.cue) out.cut = pressCue(&out.deck, jog_) orelse out.cut;
-                if (reply.edges.cue_up) out.cut = letGoCue(&out.deck, jog_) orelse out.cut;
+                if (reply.pressed.play) out.cut = pressPlay(&out.deck);
+                if (reply.pressed.cue) out.cut = pressCue(&out.deck, jog_) orelse out.cut;
+                if (reply.pressed.cue_up) out.cut = letGoCue(&out.deck, jog_) orelse out.cut;
                 if (reply.edges.moved != 0) out.cut = moveEnd(&out.deck, adjusting, reply.edges.moved) orelse out.cut;
                 return out;
             }
@@ -343,9 +345,9 @@ fn taken(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
                 out.deck.platter = moved.state;
                 out.noted = moved.noted;
             }
-            if (reply.edges.play) out.cut = pressPlay(&out.deck);
-            if (reply.edges.cue) out.cut = pressCue(&out.deck, jog_) orelse out.cut;
-            if (reply.edges.cue_up) out.cut = letGoCue(&out.deck, jog_) orelse out.cut;
+            if (reply.pressed.play) out.cut = pressPlay(&out.deck);
+            if (reply.pressed.cue) out.cut = pressCue(&out.deck, jog_) orelse out.cut;
+            if (reply.pressed.cue_up) out.cut = letGoCue(&out.deck, jog_) orelse out.cut;
             if (reply.edges.moved != 0) {
                 const moved = platter.turned(out.deck.platter, jog_, seenOf(out.deck, wake_ns), reply.edges.moved, reply.ns);
                 out.deck.platter = moved.state;
@@ -749,7 +751,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
 const testing = std.testing;
 const arena_mod = @import("../arena/arena.zig");
 const sample = @import("../arena/sample.zig");
-const Reply_ = @import("../jog/reply.zig").Reply;
+const Sample = tracker.Sample;
 
 /// An arena of 64 pages of 256 frames, for two lanes.
 const Small = arena_mod.Arena(.{ .pages = 64, .page_bytes = 256 * sample.frame_bytes, .lanes = 2, .max_track_pages = 64, .filling = 2 });
@@ -799,15 +801,15 @@ fn loadedDeck(a: *Small) Deck {
 
 /// PLAY pressed, as an edge of the jog's reply.
 fn play(deck: Deck) Next {
-    return next(deck, &idle, .{ .reply = .{ .edges = .{ .play = true }, .ns = 0 } }, 0);
+    return next(deck, &idle, .{ .reply = .{ .pressed = .{ .play = true }, .ns = 0 } }, 0);
 }
 
 /// CUE pressed, and CUE let go, as edges of the jog's reply.
 fn cueDown(deck: Deck) Next {
-    return next(deck, &idle, .{ .reply = .{ .edges = .{ .cue = true }, .ns = 0 } }, 0);
+    return next(deck, &idle, .{ .reply = .{ .pressed = .{ .cue = true }, .ns = 0 } }, 0);
 }
 fn cueUp(deck: Deck) Next {
-    return next(deck, &idle, .{ .reply = .{ .edges = .{ .cue_up = true }, .ns = 0 } }, 0);
+    return next(deck, &idle, .{ .reply = .{ .pressed = .{ .cue_up = true }, .ns = 0 } }, 0);
 }
 
 /// The frame a block began on, from the counting track.
@@ -1087,7 +1089,7 @@ const Hand = struct {
     fn reply(h: *Hand, deck: *Deck, ns: u64, moved: i32, period: ?u16) void {
         h.raw = @bitCast(@as(i16, @bitCast(h.raw)) +% @as(i16, @intCast(moved)));
         h.period = period;
-        const r: Reply_ = .{ .play = false, .cue = false, .down = moved < 0, .touch = h.touch, .count = h.raw, .period = period };
+        const r: Sample = .{ .down = moved < 0, .touch = h.touch, .count = h.raw, .period = period };
         const edges = h.jog.feed(r, ns, h.seq);
         h.seq +%= 1;
         const n = next(deck.*, &h.jog, .{ .reply = .{ .edges = edges, .ns = ns } }, ns);
@@ -1564,7 +1566,7 @@ test "a held platter turned steadily, its replies 10 ms apart, is heard steadily
             const r = h.block_(&a, &deck, wake);
             // past the first replies, the platter read at every block at the replies' speed,
             // never fallen between them; the step that and the correction's 15% of it at most
-            const speed = tracker.speedOf(periodFor(2000));
+            const speed = Tracker.speedOf(periodFor(2000));
             if (n >= 2) {
                 try testing.expectEqual(speed, r.platter_at.speed);
                 try testing.expect(@abs(r.step - speed) * 1_000_000 <= speed * config.deck.jog.correction_share_ppm + unit / 1000);
@@ -1664,7 +1666,7 @@ test "a hold that outlasts the jog's link going and coming back moves by the cou
     // it comes back, the hand on, which confirms the hold: the platter ten counts on, through
     // the 16-bit wrap
     h.raw = 4;
-    const r: Reply_ = .{ .play = false, .cue = false, .down = false, .touch = true, .count = h.raw, .period = null };
+    const r: Sample = .{ .down = false, .touch = true, .count = h.raw, .period = null };
     deck = next(deck, &h.jog, .{ .reply = .{ .edges = h.jog.feed(r, wake, 0), .ns = wake } }, wake).deck;
     for (0..200) |_| {
         _ = h.block_(&a, &deck, wake);
@@ -2180,13 +2182,12 @@ test "a hand already on the record when the jog's link answers again holds it at
         wake += block_ns;
     }
     try testing.expect(deck.platter == .free);
-    // it answers again, the hand still on and PLAY found down: held at once where the deck is,
-    // and the transport as it was
+    // it answers again, the hand still on (and PLAY found down, a level and no press: the
+    // keys' rule, jog/reply.zig): held at once where the deck is, and the transport as it was
     const at: i64 = @intCast(deck.track.loaded.at.fixed());
-    const r: Reply_ = .{ .play = true, .cue = false, .down = false, .touch = true, .count = h.raw, .period = null };
+    const r: Sample = .{ .down = false, .touch = true, .count = h.raw, .period = null };
     const first = h.jog.feed(r, wake, h.seq);
     try testing.expectEqual(@as(?bool, true), first.touch);
-    try testing.expect(!first.play);
     deck = next(deck, &h.jog, .{ .reply = .{ .edges = first, .ns = wake } }, wake).deck;
     try testing.expect(deck.platter == .held);
     try testing.expectEqual(at, deck.platter.held.anchor_frame);
@@ -2262,8 +2263,8 @@ test "PLAY pressed while the deck sounds from its cue point: it plays on when CU
 
 /// CUE pressed and let go through the hand's tracker, at `ns`.
 fn cueAt(h: *Hand, deck: *Deck, ns: u64, down: bool) ?Cut {
-    const edges: tracker.Edges = if (down) .{ .cue = true } else .{ .cue_up = true };
-    const n = next(deck.*, &h.jog, .{ .reply = .{ .edges = edges, .ns = ns } }, ns);
+    const pressed: command.Pressed = if (down) .{ .cue = true } else .{ .cue_up = true };
+    const n = next(deck.*, &h.jog, .{ .reply = .{ .pressed = pressed, .ns = ns } }, ns);
     deck.* = n.deck;
     return n.cut;
 }

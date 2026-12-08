@@ -45,7 +45,8 @@ read by the deck once a turn, one attempt. Levels: the latest is the truth.
 
 **The jog's link.** The deck's thread opens its jog's node read-only and reads up to
 `deck.jog.records_a_turn` (16) records a turn, never waiting. Each reply goes into the deck's
-jog tracker, and its edges (the touch, PLAY, the counts moved) into `next`.
+jog tracker as its sample, and the tracker's edges (the touch, the counts moved) with the
+keys' (PLAY and CUE, `jog/reply.zig`'s `Keys`) into `next`.
 
 ## A deck's state
 
@@ -67,7 +68,7 @@ comparing. The tempo is the deck's, not the track's: a load keeps it and its loc
 
 | Call | Does |
 |---|---|
-| `next(deck, tracker, event, wake_ns)` | one event applied: a command, the surface, or a reply's edges with its time. Returns the deck after it, the cut it made if any, and what the platter's machine did that is counted |
+| `next(deck, tracker, event, wake_ns)` | one event applied: a command, the surface, or a reply's edges (the tracker's and the keys', `command.Pressed`) with its time. Returns the deck after it, the cut it made if any, and what the platter's machine did that is counted |
 | `stepOf(tempo_ppm)` | the step of a tempo, in whole numbers: the one place a speed is made from a tempo |
 | `render(A, arena, out, deck, tracker, wake_ns)` | the deck's block made into `out` through `block.make`, and the deck after it |
 
@@ -363,7 +364,7 @@ this arena:
 | File | Ties | Decided |
 |---|---|---|
 | `jog/reply.zig` | the 24 bytes of this jog's microcontroller and where each field sits (`board.links`) | stays: the bytes on the wire are this controller's, as `links/` is |
-| `jog/tracker.zig` | it is fed this jog's `Reply` and finds PLAY's and CUE's edges in it; this jog's timer (a tick of 1.92 µs, a period of two counts, `counts_a_turn` 6,480); stock's still speed and decay; a turn's frames at the arena's rate; `Step` from `zlktr_core.sinc` | to core, after two changes here: it takes a neutral sample (the count, the period in ticks, the direction, the touch; the keys' edges stay with `reply.zig`), and the jog's description (counts a turn, the tick, counts a period, the still speed, `cadence_most_ms`, `rest_after_ms`, `look_back_ms`) is a parameter, the deck's values given from `config.zig`. `Step` is core's already |
+| `jog/tracker.zig` | nothing of this machine: it takes a neutral `Sample` (the count, the period in ticks, the direction, the touch), the keys' edges being `reply.zig`'s, and the jog's numbers are its parameter (`Jog`), the deck's given from `config.zig` in `jog/root.zig`; it imports only std and core's `sinc` | to core, with the platter. `Step` is core's already |
 | `engine/platter.zig` | its thresholds are read from `config.deck.jog` where they are used (the hand's speed, the grab, the release, the band, the correction, the nudge); a turn's frames at the arena's rate; `Step` | to core with the tracker, its thresholds one parameter. Made a parameter first, here, because the replay below tries thresholds against one recording without rebuilding. Moved after the recording's round (controls.md, "Proposed: refining the jog from a recording"), which may change the machine's shape: a move through core's session costs a round of its own |
 | `engine/deck.zig` | `render` makes the block: it is generic over the arena type, reads the track by `arena.Loaded` and its `Position`s are this arena's frames, and it calls `block.make` with the track's stems. The rest is a turntable deck: the tempo, its lock and catch-up, the motor's ramps, the transport, the platter's gating, the step | split, then the model to core: `render` becomes the step (pure: the deck, the tracker and the time give the step and the state after) and the making (the block, the arena, the track's end). The step, `next` and the state go to core with the platter; the making stays beside `engine/block.zig` and the arena, whose move is the engine's and the disk's lines' to decide |
 | `engine/command.zig` | `load` carries `arena.Loaded`; the surface's fields are no machine's | to core with the model, the loaded track a type parameter of the deck |
