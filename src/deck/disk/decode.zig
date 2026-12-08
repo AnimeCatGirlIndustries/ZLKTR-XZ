@@ -59,6 +59,22 @@ pub const Window = struct {
 /// ending before them or a frame not decoding (said in `failed`).
 pub const Supply = union(enum) { ready: []const [2]i32, wait, later, lost };
 
+/// Where a compressed file's frames can be had again without the frames before: a frame's
+/// first byte, and the first frame of the track it gives. Each fits 32 bits: a file read so
+/// far, and an hour at the highest rate, are under 2^32.
+pub const Point = struct { byte: u32, frame: u32 };
+
+/// Frames of the track an MP3's decoding is begun before the frame a page needs: eight of
+/// the largest frames. A frame's data begins at most 511 bytes back (minimp3's bit
+/// reservoir), six of the smallest frames (96 bytes, 32 kbit/s at 48 kHz); two more and the
+/// overlap and the synthesis's history are the frames' own again, so what the decoder gives
+/// from there is what it gives from the start.
+const mp3_preroll = 8 * core.audio.mp3.max_frame_samples;
+
+/// The frames last decoded, kept to note a resume point from: enough to reach back past the
+/// preroll and a page's frames at the smallest frames, MPEG-2's of 576.
+const recent_most = 64;
+
 /// Why a compressed file's decoding stopped short of its end, and at which byte.
 pub const Failed = struct {
     at: u64,
@@ -84,6 +100,14 @@ pub const Decoding = struct {
     frame_most_ns: u64 = 0,
     /// Why decoding stopped short, when it did.
     failed: ?Failed = null,
+    /// Where the last frames decoded began, oldest first from `recent_from`, as a ring.
+    recent: [recent_most]Point = undefined,
+    recent_from: u8 = 0,
+    recent_count: u8 = 0,
+    /// The resume point of the page whose first frame needed is `noted_for`: noted when its
+    /// frames are first asked for. Null for one had from the file's start.
+    noted: ?Point = null,
+    noted_for: ?u64 = null,
     /// A page's frames unpacked from the window; a compressed file's decoded frames at
     /// 24-bit scale, and the block one frame is decoded into. A page's frames stay where
     /// they are until the next page's are asked for.
@@ -109,6 +133,25 @@ pub const Decoding = struct {
         self.clipped = 0;
         self.frame_most_ns = 0;
         self.failed = null;
+        self.recent_count = 0;
+        self.noted_for = null;
+    }
+
+    /// The file whose header is `header` is to be decoded again from a page's resume point,
+    /// `noted` when the page was first made: from the point's frame, or from the start when
+    /// there is none. The window is then to be read from `keepFrom`.
+    pub fn resumeAt(self: *Decoding, header: core.audio.Header, point: ?Point) void {
+        self.begin(header);
+        const at = point orelse return;
+        switch (header) {
+            .pcm => {},
+            .flac, .mp3 => {
+                self.cursor = at.byte;
+                self.decoded_from = at.frame;
+                // a point is noted only where the start's delay has been passed over
+                self.skip = 0;
+            },
+        }
     }
 
     /// The first byte of the file any page from `needs` on wants: the first frame's samples,
@@ -142,8 +185,53 @@ pub const Decoding = struct {
                 codec.pcm.unpack(info, held, out);
                 return .{ .ready = out };
             },
-            .flac, .mp3 => return self.decode(header, window, needs, until),
+            .flac, .mp3 => {
+                if (self.noted_for != needs.first) {
+                    self.noted = self.pointFor(header, needs.first);
+                    self.noted_for = needs.first;
+                }
+                return self.decode(header, window, needs, until);
+            },
         }
+    }
+
+    /// The latest frame decoded from which the track's frame `first` can be had again: one
+    /// that begins at or before it, an MP3's the preroll before it. Null for the file's start:
+    /// `first` is within the preroll, or no frame kept reaches back far enough.
+    fn pointFor(self: *const Decoding, header: core.audio.Header, first: u64) ?Point {
+        const preroll: u64 = if (header == .mp3) mp3_preroll else 0;
+        if (first < preroll) return null;
+        const target = first - preroll;
+        var i = self.recent_count;
+        while (i > 0) {
+            i -= 1;
+            const point = self.recent[(@as(usize, self.recent_from) + i) % recent_most];
+            if (point.frame <= target) return point;
+        }
+        return null;
+    }
+
+    /// A frame decoded begins at the cursor and gives the track's frame `frame` first: kept,
+    /// the oldest given up, when both fit a point.
+    fn keep(self: *Decoding, frame: u64) void {
+        if (self.cursor > std.math.maxInt(u32) or frame > std.math.maxInt(u32)) return;
+        const point: Point = .{ .byte = @intCast(self.cursor), .frame = @intCast(frame) };
+        if (self.recent_count < recent_most) {
+            self.recent[(@as(usize, self.recent_from) + self.recent_count) % recent_most] = point;
+            self.recent_count += 1;
+        } else {
+            self.recent[self.recent_from] = point;
+            self.recent_from = @intCast((@as(usize, self.recent_from) + 1) % recent_most);
+        }
+    }
+
+    /// The frames held before `first` let go: no page's from here.
+    fn dropBefore(self: *Decoding, first: u64) void {
+        if (first <= self.decoded_from) return;
+        const drop: usize = @intCast(@min(first - self.decoded_from, self.decoded_count));
+        std.mem.copyForwards([2]i32, self.decoded[0 .. self.decoded_count - drop], self.decoded[drop..self.decoded_count]);
+        self.decoded_from += drop;
+        self.decoded_count -= drop;
     }
 
     /// A compressed file's frames for a page: what is held of frames before them let go,
@@ -151,19 +239,16 @@ pub const Decoding = struct {
     /// the page's frames where they are held. A frame not wholly arrived waits for more.
     fn decode(self: *Decoding, header: core.audio.Header, window: Window, needs: convert.Frames, until: u64) Supply {
         if (needs.count == 0) return .{ .ready = &.{} };
-        // the frames before this page's first are no page's from here
-        if (needs.first > self.decoded_from) {
-            const drop: usize = @intCast(@min(needs.first - self.decoded_from, self.decoded_count));
-            std.mem.copyForwards([2]i32, self.decoded[0 .. self.decoded_count - drop], self.decoded[drop..self.decoded_count]);
-            self.decoded_from += drop;
-            self.decoded_count -= drop;
-        }
+        self.dropBefore(needs.first);
         const end = @as(u64, needs.first) + needs.count;
         while (self.decoded_from + self.decoded_count < end and !self.decoded_end) {
             const began = os.sys.monotonicNs();
             const one = self.decodeOne(header, window);
             const now = os.sys.monotonicNs();
             self.frame_most_ns = @max(self.frame_most_ns, now - began);
+            // what a frame gave before this page's first is let go as it comes: the frames a
+            // resume point is before the page are never all held at once
+            self.dropBefore(needs.first);
             switch (one) {
                 .more => if (now >= until and self.decoded_from + self.decoded_count < end) return .later,
                 .wait => return .wait,
@@ -207,6 +292,7 @@ pub const Decoding = struct {
                 // frames come in order, each where the last ended
                 if (frame.first != self.decoded_from + self.decoded_count) return self.fail(.out_of_place);
                 if (self.decoded_count + frame.samples > self.decoded.len) return self.fail(.too_many);
+                self.keep(frame.first);
                 self.cursor += frame.bytes;
                 const scale: i32 = if (info.depth == .s16) 256 else 1;
                 for (self.decoded[self.decoded_count..][0..frame.samples], self.block[0][0..frame.samples], self.block[1][0..frame.samples]) |*f, on_left, on_right| {
@@ -218,9 +304,15 @@ pub const Decoding = struct {
             },
             .mp3 => |info| {
                 const frame = self.mp3.frame(bytes, window.read_end) orelse return short(window);
-                self.cursor += frame.bytes;
                 // bytes passed over that held no frame
-                if (frame.samples == 0) return .more;
+                if (frame.samples == 0) {
+                    self.cursor += frame.bytes;
+                    return .more;
+                }
+                // a frame wholly of the track begins here: a point to resume from. Bytes
+                // passed over before the frame (minimp3 finds it past them) are its own
+                if (self.skip == 0) self.keep(self.decoded_from + self.decoded_count);
+                self.cursor += frame.bytes;
                 // the encoder's delay and the decoder's, at the start, are no part of the track
                 const skipped = @min(self.skip, frame.samples);
                 self.skip -= skipped;

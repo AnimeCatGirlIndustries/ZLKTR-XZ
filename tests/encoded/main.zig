@@ -71,8 +71,10 @@ pub fn main(init: std.process.Init) !u8 {
 
 /// Every frame of a file at its own rate, had as the loader has them: each page of the track
 /// in order, its frames as `convert.needs` names them, from a window holding the whole file.
-/// Null, with the line that says where, when a page's frames are not had, or a frame of the
-/// file is no page's.
+/// Then each page had again as a streamed lane's refill has it, from the resume point noted
+/// as it was first made and a window from there on: the same frames, exactly. Null, with the
+/// line that says where, when a page's frames are not had, a frame of the file is no page's,
+/// or a page resumed is not the page.
 fn throughLoader(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, header: core.audio.Header) !?[]const [2]i32 {
     const frames: u32 = @intCast(header.frames());
     const out = try arena.alloc([2]i32, frames);
@@ -80,10 +82,13 @@ fn throughLoader(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, 
     const length: u32 = @intCast(core.units.framesAt(header.frames(), header.rate(), convert.rate));
     const pages = std.math.divCeil(u32, length, deck.arena.read.pageFrames(Arena)) catch unreachable;
     const window: decode.Window = .{ .bytes = bytes, .file_bytes = bytes.len, .read_end = true };
+    const points = try arena.alloc(?decode.Point, pages);
     decoding.begin(header);
     for (0..pages) |p| {
         const needs = convert.needs(Arena, @intCast(p), header.rate(), frames);
-        switch (decoding.frames(header, window, needs, std.math.maxInt(u64))) {
+        const supplied = decoding.frames(header, window, needs, std.math.maxInt(u64));
+        points[p] = decoding.noted;
+        switch (supplied) {
             .ready => |got| for (got, needs.first..) |frame, n| {
                 out[n] = frame;
                 given.set(n);
@@ -104,6 +109,28 @@ fn throughLoader(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, 
         std.debug.print("codec-encoded: {s}: frame {d} of {d} is no page's\n", .{ name, n, frames });
         return null;
     };
+    for (0..pages) |p| {
+        const needs = convert.needs(Arena, @intCast(p), header.rate(), frames);
+        // a compressed file's page well into it resumes from a frame of its own, not the start
+        if (header != .pcm and needs.first >= 32_768 and points[p] == null) {
+            std.debug.print("codec-encoded: {s}: page {d}, from frame {d}, noted no point to resume from\n", .{ name, p, needs.first });
+            return null;
+        }
+        decoding.resumeAt(header, points[p]);
+        const from = decoding.keepFrom(header, needs);
+        const resumed: decode.Window = .{ .bytes = bytes[@intCast(from)..], .base = from, .file_bytes = bytes.len, .read_end = true };
+        const got = switch (decoding.frames(header, resumed, needs, std.math.maxInt(u64))) {
+            .ready => |got| got,
+            .wait, .later, .lost => {
+                std.debug.print("codec-encoded: {s}: page {d} resumed from byte {d} is not had\n", .{ name, p, from });
+                return null;
+            },
+        };
+        for (got, needs.first..) |frame, n| if (!std.meta.eql(frame, out[n])) {
+            std.debug.print("codec-encoded: {s}: page {d} resumed from byte {d}: frame {d} is {any}, where the first pass gave {any}\n", .{ name, p, from, n, frame, out[n] });
+            return null;
+        };
+    }
     return out;
 }
 

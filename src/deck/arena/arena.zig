@@ -278,6 +278,16 @@ pub fn Arena(comptime shape: Shape) type {
             me.* = .{};
         }
 
+        /// A resident page of the lane's track leaves it and is free, as a released lane's
+        /// pages do; the lane's load goes on, and the page can be taken again within its
+        /// reservation. False, with nothing changed, when the lane does not hold that page
+        /// resident. A streamed track's pages the playhead has left (disk/Loader.zig).
+        pub fn giveUp(self: *Self, l: u8, track_page: u32) bool {
+            const page = self.lookup(l, track_page) orelse return false;
+            self.takeBack(l, track_page, page);
+            return true;
+        }
+
         /// The present load of a lane: what the disk thread gives a deck with the track it
         /// has loaded there. The disk thread's, and so never called while a `release` of
         /// the lane is under way: a handle taken between the load's end and the pages'
@@ -586,6 +596,67 @@ test "a page handed back unfilled is free again, and the lane holds nothing for 
     try expectConsistent(&a);
 }
 
+test "a resident page given up is free and unreadable, the lane's load goes on, and the page can be had again within the reservation" {
+    var a: Small = undefined;
+    small(&a);
+    _ = a.reserve(0, 2);
+    _ = try load(&a, 0, 3, 0x30);
+    _ = try load(&a, 0, 4, 0x40);
+    const before = a.loaded(0);
+    try testing.expectEqual(@as(Small.Taken, .over_reservation), a.take(0, 5));
+    try testing.expect(a.giveUp(0, 3));
+    try testing.expectEqual(@as(?u8, null), read(&a, 0, 3));
+    try testing.expectEqual(@as(?u8, 0x40), read(&a, 0, 4));
+    try testing.expectEqual(before, a.loaded(0));
+    try testing.expect(a.isLoaded(before));
+    try testing.expectEqual(Small.Held{ .reserved = 2, .held = 1 }, a.held(0));
+    try testing.expectEqual(@as(u32, 15), a.free_len);
+    try expectConsistent(&a);
+    // its room is the lane's again: another page of the track is had in it
+    _ = try load(&a, 0, 5, 0x50);
+    try testing.expectEqual(@as(?u8, 0x50), read(&a, 0, 5));
+    try expectConsistent(&a);
+    // a page not resident is not given up: one never held, one being filled, one given up
+    try testing.expect(!a.giveUp(0, 9));
+    try testing.expect(a.giveUp(0, 5));
+    const filling = a.take(0, 6).fresh;
+    try testing.expect(!a.giveUp(0, 6));
+    try testing.expect(!a.giveUp(0, 5));
+    try testing.expectEqual(Small.Given.done, a.abandon(filling));
+    try expectConsistent(&a);
+    // and the lane is released as any: what it holds is free
+    a.release(0);
+    try testing.expectEqual(@as(u32, 16), a.free_len);
+    try expectConsistent(&a);
+}
+
+test "a page given up under a read is a miss, and so is one given up and had again for the same page of the track" {
+    var a: Small = undefined;
+    small(&a);
+    var copy: [Small.page_bytes]u8 = undefined;
+    _ = a.reserve(0, 1);
+    // given up between the reader's look at the entry and the end
+    {
+        _ = try load(&a, 0, 2, 0x21);
+        const reading = a.begin(0, 2).?;
+        for (&copy, a.contents(reading)) |*c, b| c.* = b;
+        try testing.expect(a.giveUp(0, 2));
+        try testing.expect(!a.end(0, 2, reading));
+    }
+    // given up and made again, from the same page of the arena, before the end
+    {
+        const first = try load(&a, 0, 2, 0x22);
+        const reading = a.begin(0, 2).?;
+        for (&copy, a.contents(reading)) |*c, b| c.* = b;
+        try testing.expect(a.giveUp(0, 2));
+        try testing.expectEqual(first, try load(&a, 0, 2, 0x23));
+        try testing.expectEqual(@as(?Page, reading.page), a.lookup(0, 2));
+        try testing.expect(!a.end(0, 2, reading));
+        try testing.expectEqual(@as(?u8, 0x23), read(&a, 0, 2));
+    }
+    try expectConsistent(&a);
+}
+
 test "several pages are filled at once, for one lane or more, up to the arena's count; then later" {
     var a: Small = undefined;
     small(&a);
@@ -868,7 +939,7 @@ test "unloading a lane looks only at that lane's own table, between the first an
     try expectConsistent(&a);
 }
 
-test "through a long run of reservations, loads, fills left under way, hand-backs and unloads the counts agree with the tables" {
+test "through a long run of reservations, loads, fills left under way, hand-backs, pages given up and unloads the counts agree with the tables" {
     var a: Small = undefined;
     small(&a);
     var prng = std.Random.DefaultPrng.init(0x61_72_65_6e_61);
@@ -891,7 +962,8 @@ test "through a long run of reservations, loads, fills left under way, hand-back
         const track_page = r.uintLessThan(u32, Small.max_track_pages);
         switch (r.uintLessThan(u8, 20)) {
             0 => a.release(l),
-            1, 2 => _ = a.reserve(l, r.uintLessThan(u32, 8)),
+            1 => _ = a.reserve(l, r.uintLessThan(u32, 8)),
+            2 => _ = a.giveUp(l, track_page),
             3, 4, 5, 6, 7 => {
                 const slot = &held[r.uintLessThan(u32, held.len)];
                 if (slot.*) |ticket| {

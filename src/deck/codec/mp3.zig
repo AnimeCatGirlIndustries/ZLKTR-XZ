@@ -43,7 +43,9 @@ pub const Decoder = struct {
     }
 
     pub const Frame = struct {
-        /// Samples a channel in `pcm`; 0 for bytes passed over that held no frame.
+        /// Samples a channel in `pcm`; 0 for bytes passed over that held no frame. A frame
+        /// found whose bit reservoir is not whole (the first frames after a decoding begins
+        /// mid-file) is silence of its length, so frames are counted as from the start.
         samples: u32,
         /// One channel, or two.
         channels: u32,
@@ -63,10 +65,19 @@ pub const Decoder = struct {
                 if (bytes.len < h.bytes) return null;
             } else if (bytes.len < 2 * max_frame_bytes) return null;
         }
-        var info: FrameInfo = undefined;
+        // what minimp3 sets of it says what it found: `channels` only for a frame
+        var info = std.mem.zeroes(FrameInfo);
         const n = mp3dec_decode_frame(&self.state, bytes.ptr, @intCast(@min(bytes.len, std.math.maxInt(c_int))), &self.pcm, &info);
         if (info.frame_bytes <= 0) return null;
-        return .{ .samples = @intCast(n), .channels = @intCast(@max(info.channels, 1)), .bytes = @intCast(info.frame_bytes) };
+        const channels: u32 = @intCast(@max(info.channels, 1));
+        if (n == 0 and info.channels != 0) {
+            // a frame, not made: its samples are silence
+            const offset: usize = @intCast(info.frame_offset);
+            const header = frameHeader(bytes[offset..][0..4]) orelse return .{ .samples = 0, .channels = channels, .bytes = @intCast(info.frame_bytes) };
+            @memset(self.pcm[0 .. header.samples * channels], 0);
+            return .{ .samples = header.samples, .channels = channels, .bytes = @intCast(info.frame_bytes) };
+        }
+        return .{ .samples = @intCast(n), .channels = channels, .bytes = @intCast(info.frame_bytes) };
     }
 };
 
@@ -137,4 +148,22 @@ test "frames decoded one after another: silence decodes to silence, 1,152 sample
     const first = e.frame(file[417..][0..600], false).?;
     try testing.expectEqual(@as(usize, 417), first.bytes);
     try testing.expectEqual(@as(?Decoder.Frame, null), e.frame(file[417 + 417 ..][0..183], false));
+}
+
+test "a frame whose bit reservoir is not whole, as at a decoding begun mid-file, is silence of a frame's length" {
+    var buf: [8 * 417]u8 = undefined;
+    for (0..8) |i| _ = silentFrame(buf[i * 417 ..]);
+    // the first frame's data begins 32 bytes back, in frames this decoding never had: its
+    // side information's first nine bits
+    buf[4] = 0x10;
+    var d: Decoder = .{};
+    d.init();
+    @memset(&d.pcm, 1);
+    const first = d.frame(&buf, true).?;
+    try testing.expectEqual(@as(u32, 1152), first.samples);
+    try testing.expectEqual(@as(usize, 417), first.bytes);
+    for (d.pcm[0 .. 2 * first.samples]) |s| try testing.expectEqual(@as(f32, 0), s);
+    // the next, whose data is its own, is made as any
+    const second = d.frame(buf[417..], true).?;
+    try testing.expectEqual(@as(u32, 1152), second.samples);
 }
