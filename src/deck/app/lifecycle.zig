@@ -362,8 +362,7 @@ pub fn run() Exit {
     // what the controls thread had counted when it was last said in the log
     var controls_said: Controls.Said = .{};
     // each controller link's count of replies at the last beat, for INFO's replies a second
-    var replies: [board.links.count]u32 = @splat(0);
-    var jog_replies: [board.decks]u32 = @splat(0);
+    var gathered: Gathered = .{};
     while (true) {
         if (!polling) {
             const poll = io.get_sqe() catch return .event_ring;
@@ -405,7 +404,7 @@ pub fn run() Exit {
             }
             sayDrawn(&drawn);
             sayControls(&controls_said);
-            gather(&replies, &jog_replies);
+            gather(&gathered);
             // the decks' traces kept, and written when asked
             trace.gather(&decks_shared);
             trace.dumpIfAsked();
@@ -434,21 +433,35 @@ pub fn run() Exit {
     }
 }
 
+/// What INFO's status is made from across beats: the last status, each part kept until its
+/// source is read whole again, and each count of replies with when it was read.
+const Gathered = struct {
+    status: info.Status = .{},
+    replies: [board.links.count]u32 = @splat(0),
+    replies_ns: u64 = 0,
+    jog_replies: [board.decks]u32 = @splat(0),
+    jog_ns: [board.decks]u64 = @splat(0),
+};
+
 /// INFO's status as of this beat, published for the draw thread: what the controls thread,
 /// the decks, the draw thread and the disk thread last said, the SoC's temperature and the
-/// network's interface. `replies` is each link's count of replies the controls thread read at
-/// the last beat, and `jog_replies` each deck's of its own jog's, both moved on to this one's.
-fn gather(replies: *[board.links.count]u32, jog_replies: *[board.decks]u32) void {
-    var status: info.Status = .{};
+/// network's interface. A source read while it was being written keeps what it said last,
+/// and its rate is worked over the time since it was last read.
+fn gather(g: *Gathered) void {
+    const status = &g.status;
+    const now_ns = os.sys.monotonicNs();
     var said: Controls.Said = undefined;
     if (controls_shared.said.read(&said) != null) {
-        for (&status.replies, said.replies, replies) |*per, now, *last| {
-            per.* = info.perSecond(now, last.*, config.heartbeat.period_ms);
+        // a rate from the first read is none: there is nothing to measure it from
+        const elapsed = if (g.replies_ns == 0) 0 else now_ns - g.replies_ns;
+        for (&status.replies, said.replies, &g.replies) |*per, now, *last| {
+            per.* = info.perSecond(now, last.*, elapsed);
             last.* = now;
         }
+        g.replies_ns = now_ns;
         status.touch = said.touch;
     }
-    for (&status.sound, &status.jogs, &decks_shared, jog_replies) |*sound, *jog, *of_deck, *last| {
+    for (&status.sound, &status.jogs, &decks_shared, &g.jog_replies, &g.jog_ns) |*sound, *jog, *of_deck, *last, *last_ns| {
         var report: engine.Report = undefined;
         if (of_deck.report.read(&report) != null) sound.phase = report.phase;
         // each deck reads its own jog (the deck session's jog-read): its counts, not the
@@ -456,8 +469,10 @@ fn gather(replies: *[board.links.count]u32, jog_replies: *[board.decks]u32) void
         var c: engine.report.Counts = undefined;
         if (of_deck.counts.read(&c) != null) {
             sound.underruns = c.underruns;
-            jog.* = .{ .replies = info.perSecond(c.jog_replies, last.*, config.heartbeat.period_ms), .opens = c.jog_opens, .gaps = c.jog_gaps };
+            const elapsed = if (last_ns.* == 0) 0 else now_ns - last_ns.*;
+            jog.* = .{ .replies = info.perSecond(c.jog_replies, last.*, elapsed), .opens = c.jog_opens, .gaps = c.jog_gaps };
             last.* = c.jog_replies;
+            last_ns.* = now_ns;
         }
     }
     var drawn: Draw.Said = undefined;
@@ -471,7 +486,7 @@ fn gather(replies: *[board.links.count]u32, jog_replies: *[board.decks]u32) void
     }
     status.temperature_mc = info.readTemperature();
     status.network = info.readNetwork();
-    status_shared.publish(&status);
+    status_shared.publish(status);
 }
 
 /// Say what the draw thread has counted and timed, when a count of trouble or a longest time

@@ -64,8 +64,10 @@ pub const screen = struct {
     pub const menu_tab = 40;
     pub const menu_row = 24;
     pub const menu_pad = 8;
-    /// A choice: the characters a row's label has, its value the rest of the row.
-    pub const menu_label_chars = 13;
+    /// A choice: the characters a row's label has, its value the rest of the row: the longest
+    /// label (TEMPERATURE, BOOT LOADER) and a space, which leaves a value 33 characters, the
+    /// loader's version with its build.
+    pub const menu_label_chars = 12;
 
     /// The pairing code's box, centred across both decks under their bands
     /// (docs/components/deck/spec/screen.md, "The pairing box"). Each a choice: its size;

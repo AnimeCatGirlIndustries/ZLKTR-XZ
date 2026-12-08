@@ -167,7 +167,6 @@ the container's code, the deck's reader) until the owner has read them.
 | Fonts: the face is a 5x7 stand-in; characters outside A-Z, 0-9 and `. + - % /` draw as boxes | open | UI port development plan |
 | The overlay's layout, greys, pop time, blink and the three presets' values; the flank block, the menu, the pairing box | built; never shown to the owner; listed in screen.md, "Proposed" | UI port development plan |
 | MIXER tab | empty; its shape proposed in screen.md; the list of settings waits on the links line and the owner | UI port development plan |
-| INFO: values over 32 characters are cut; a torn read shows a wrong value for a second, and a link's next rate doubled | open (`scene/menu.zig`, `app/lifecycle.zig` `gather`): keep the last good copy of each source | UI port development plan |
 | No test runs a touch through the controls and draw threads to a picture | open | UI port development plan |
 | Unverified on the unit: the overlay on the knob, INFO's values, the pairing box, the blink | open: a picture of the whole program at the unit closes it | UI port development plan |
 | The scene takes the program's types (`engine.Report`, `lane.Said`, `Controls.Said`, `settings.Settings`, `net.pairing.Pairing`, `info.Status`), so it cannot be built apart from the deck | proposed: a screen model of plain fields, filled by the draw thread (screen.md, "Portability") | UI port development plan |

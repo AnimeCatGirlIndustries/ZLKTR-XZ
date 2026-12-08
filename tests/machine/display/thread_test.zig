@@ -232,17 +232,17 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     try step.caughtUp();
     // SYSTEM's PAIR: a pairing publication with no snapshot yet (a start pending or failed)
     // says NOT SERVING in dim ink, not WITH THE DESKTOP in the label's. The value's first
-    // glyph's top-left stroke: the value starts at x 284, row 0's text at y 116
+    // glyph's top-left stroke: the value starts at x 272 (the label's 12 characters from x 128), row 0's text at y 116
     said.menu = .{ .tab = .system };
     controls.publish(&said);
     try awaitFrames(frames(), 3);
     far.picture();
-    far.pixel(285, 117, 0x686868);
+    far.pixel(273, 117, 0x686868);
     try step.caughtUp();
     pairing.publish(&.{});
     try awaitFrames(frames(), 3);
     far.picture();
-    far.pixel(285, 117, label);
+    far.pixel(273, 117, label);
     try step.caughtUp();
     var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .path = .of("lib/library/audio"), .count = 2 };
     file_page.rows[0] = .{ .name = .of("FIRST.WAV"), .directory = false, .bytes = 100 };

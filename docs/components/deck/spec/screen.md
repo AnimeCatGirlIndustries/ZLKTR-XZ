@@ -386,7 +386,7 @@ Between the side columns under the bands: x 120, y 56, 560 by 424 (`targets.menu
 | Part | Place |
 |---|---|
 | The tabs | five cells 102 by 40 at y 64: `DECK` x 128, `MIXER` x 238, `SYSTEM` x 348, `INFO` x 458, `NETWORK` x 568; a bar 2 tall in `chosen` along the foot of the one shown |
-| The rows | fifteen at once (`targets.rows_fit`), from y 112, x 128, 544 wide; a label 156 wide (13 characters), a value 388 wide (32 characters) |
+| The rows | fifteen at once (`targets.rows_fit`), from y 112, x 128, 544 wide; a label 144 wide (12 characters, `config.screen.menu_label_chars`), a value 400 wide (33 characters) |
 
 | Control | Does |
 |---|---|
@@ -432,8 +432,9 @@ A value that could not be had is dim.
 | 17 | `ADDRESS` | the deck's IPv4 address as discovery announces it (the DHCP lease while there is one, else the link-local address), `NONE`, or `--` | `os.net.sourceTo` |
 | 18 | `PEER` | the last desktop paired, folded; `UNNAMED`; `NONE`; `NOT SERVING` | `net.pairing.Pairing` |
 
-The status is made whole by the main thread at each beat (`lifecycle.gather`). A rate is
-the count's move since the last beat, as a second's worth (`info.perSecond`).
+The status is made by the main thread at each beat (`lifecycle.gather`) on the last one: a
+source read while it was being written keeps what it said last. A rate is the count's move
+since the source was last read, as a second's worth (`info.perSecond`).
 
 ### The file browser
 
@@ -697,8 +698,7 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - The MIXER tab has no rows.
 - The band's third line is unused.
 - A waveform is one ink: a bar as wide as the peak, brighter with the high band. The low and mid bands are not drawn.
-- An INFO value over 32 characters is cut.
-- `lifecycle.gather` makes each beat's status from nothing with one read attempt a source and keeps no last good copy: a read that meets a write shows `SILENT`, `--`, `NOT FOUND` or `EMPTY` for a beat, and a link's next rate is doubled because its last count was not moved on.
+- An INFO value over 33 characters is cut: none of today's values is longer (the longest, the loader's version with a build marked `-dirty`, is 33).
 - The browser's path line keeps the path's first 64 bytes and draws 45 characters of them: a deep folder's own name is cut off.
 - The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values were chosen in the implementation; the owner has not seen or set them.
 - After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (`control/settings.zig`). Whether the knob should instead take the time over at its first turn is open with the owner (board, "Waiting on the owner").

@@ -141,10 +141,11 @@ pub const Status = struct {
     network: ?Network = null,
 };
 
-/// The replies a link gave between two beats, `beat_ms` apart, a second's worth: its count
-/// of replies wraps.
-pub fn perSecond(now: u32, last: u32, beat_ms: u32) u32 {
-    return @intCast(@as(u64, now -% last) * std.time.ms_per_s / beat_ms);
+/// A count's moves a second, from `last` to `now` over `elapsed_ns`: a count wraps. None
+/// over no time.
+pub fn perSecond(now: u32, last: u32, elapsed_ns: u64) u32 {
+    if (elapsed_ns == 0) return 0;
+    return std.math.lossyCast(u32, @as(u64, now -% last) * std.time.ns_per_s / elapsed_ns);
 }
 
 /// The SoC's first thermal zone: its temperature in thousandths of a degree, a number and a
@@ -216,11 +217,15 @@ test "the loader's version is its property up to the NUL, its trailing space kep
     try testing.expectEqual(@as(?Text, null), loaderOf(""));
 }
 
-test "a link's replies a second, over a beat and across its count's wrap" {
-    try testing.expectEqual(@as(u32, 500), perSecond(1_500, 1_000, 1_000));
-    try testing.expectEqual(@as(u32, 1_000), perSecond(1_000, 500, 500));
-    try testing.expectEqual(@as(u32, 20), perSecond(9, std.math.maxInt(u32) - 10, 1_000));
-    try testing.expectEqual(@as(u32, 0), perSecond(7, 7, 1_000));
+test "a link's replies a second, over the time since they were last read and across the count's wrap" {
+    const ms = std.time.ns_per_ms;
+    try testing.expectEqual(@as(u32, 500), perSecond(1_500, 1_000, 1_000 * ms));
+    try testing.expectEqual(@as(u32, 1_000), perSecond(1_000, 500, 500 * ms));
+    try testing.expectEqual(@as(u32, 20), perSecond(9, std.math.maxInt(u32) - 10, 1_000 * ms));
+    try testing.expectEqual(@as(u32, 0), perSecond(7, 7, 1_000 * ms));
+    // a count read two beats apart, the beat between missed: a second's worth, not two
+    try testing.expectEqual(@as(u32, 500), perSecond(2_000, 1_000, 2_000 * ms));
+    try testing.expectEqual(@as(u32, 0), perSecond(9, 1, 0));
 }
 
 test "a kernel's number: digits and a line's end, a sign; anything else is none" {
