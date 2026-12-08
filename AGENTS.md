@@ -122,6 +122,11 @@ runners need: no start there is about those links at the unit's rate. This machi
 them unheld, so a change to `src/deck/links/`, `threads/Controls.zig` or the jog's code is
 also run here with `-Dlink-hold-us=0` on its areas.
 
+When this host's one-minute load is above 50, no emulator run here says anything: binaries
+meet their budgets on the host's load, not the code. Then nothing waits on a run here; the
+branch's run on `origin` stands for every area, and the commit says the local run was not made
+and why.
+
 ## Landing work
 
 1. Work on a branch in your own worktree under `.claude/worktrees/`, cut from `main`.
@@ -144,6 +149,13 @@ finished branch whose run on `origin` has passed, the same day, delegating the l
 that is faster, and lands it itself when its session has not. It then tells the owner what
 landed, and when something is ready for the unit, builds and selects the image. Finished work
 that is not on `main` is the coordinator's failure, not the branch's.
+
+So a branch on `origin` is taken for finished: the coordinator lands it once its run passes on
+its head, with no further word. Work not ready to land is pushed as `wip/NAME`, which is never
+landed. A branch is kept on `main` by rebasing it (`git rebase origin/main`), never by merging
+`main` into it: `tools/land` replays the branch's commits, and one already on `main` under
+another hash stops the landing. A branch that needs moving after it is pushed is pushed again
+under a new name (`NAME-2`), since nothing is force pushed.
 
 `origin` is public: what is pushed is published, and "Never in a commit or a message" below
 is checked before a push, not after. Every session may push to `origin`. Nothing is force
