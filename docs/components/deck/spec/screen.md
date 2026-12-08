@@ -21,7 +21,7 @@ is in [net.md](net.md).
 | `src/draw/display.zig` | what a display type must state and offer |
 | `src/draw/pace.zig` | when the next frame is drawn |
 | `src/deck/scene/palette.zig` | the inks and their colours |
-| `src/deck/scene/face.zig` | the face, its page, `fold` |
+| `src/deck/scene/face.zig` | the face and its page, read at compile time from `vendor/spleen/` |
 | `src/deck/scene/screen.zig` | the frame's list type, its order, the blink |
 | `src/deck/scene/decks.zig` | the ground, side columns, bands, strips, lanes |
 | `src/deck/scene/overlay.zig` | each deck's flank block and brake/start/lift panel |
@@ -233,22 +233,24 @@ the larger of the menu and the browser, the pairing box, both overlays).
 
 ## The face
 
-`scene/face.zig`. Every glyph moves the pen 12 pixels; a line is 16 tall.
+`scene/face.zig`: Spleen 8x16, a monospaced bitmap face under the BSD 2-Clause licence,
+vendored as `vendor/spleen/` (its README says the release and the cut). Every glyph is 8
+pixels across and moves the pen 8; a line is 16 tall, 12 above the baseline and 4 below
+it, where a `g`'s or a `y`'s tail hangs. Its glyphs sit at the pen with no margin of their
+own. The page is the face's glyphs in cells of 10 by 18, 25 across, eight rows (250 by 144),
+which a display is given once.
 
 | Has a drawing | Drawn as |
 |---|---|
-| space | a cell of nothing |
-| `0` to `9`, `A` to `Z` | five by seven, each dot two pixels square, in a cell 12 by 16 with a pixel's margin |
-| `a` to `z` | its capital |
-| `.` `+` `-` `%` `/` | the same way |
-| anything else | the box, an outline |
+| U+0020 to U+007E | the face's: the ASCII characters, small letters their own |
+| U+00A0 to U+00FF | the face's: Latin-1's, the accented letters among them (`é`, `ü`, `ñ`, `ß`) |
+| a space, a no-break space | nothing, the pen moving on |
+| a control (U+0000 to U+001F, U+007F to U+009F) | nothing, and no width (`draw.text`) |
+| anything past U+00FF, and bytes that are not UTF-8 | the box: an outline as tall as a capital, one a character or a byte |
 
-A name is drawn two ways:
-
-| Where | How | A character the face lacks |
-|---|---|---|
-| A deck's band | the bytes as they are (`list.text`) | one box a character |
-| The browser's rows and path, the peer's name in INFO, NETWORK and the pairing box | through `face.fold` | one `-` a byte |
+Every text is drawn one way, as its bytes are (`list.text`): a file's name, a desktop's,
+a track's, the path. Text the program writes itself is in capitals, a refusal's word
+among it.
 
 ## The views
 
@@ -267,7 +269,7 @@ the same load) has, in its band:
 
 | Line | y | Text | Driven by |
 |---:|---:|---|---|
-| 1 | 2 | the track's name, from x + 2, cut to 276 pixels (23 characters) | the lane's `Track.name` |
+| 1 | 2 | the track's name, from x + 2, cut to 276 pixels (34 characters) | the lane's `Track.name` |
 | 2 | 20 | `PLAY` or `PAUSE`, at the left | the report's `transport` |
 | 2 | 20 | the tempo, ending 2 pixels from the band's right edge: signed percent to two places, `+0.00%` at none, held to 99.99 | the report's `tempo`, parts a million |
 | 3 | 38 | the next track: while it loads, `LOADING` and its name, dim, on the blink; refused, why, in `chosen` | the lane's `Said.asked` |
@@ -397,7 +399,7 @@ Between the side columns under the bands: x 120, y 56, 560 by 424 (`targets.menu
 | Part | Place |
 |---|---|
 | The tabs | five cells 102 by 40 at y 64: `DECK` x 128, `MIXER` x 238, `SYSTEM` x 348, `INFO` x 458, `NETWORK` x 568; a bar 2 tall in `chosen` along the foot of the one shown |
-| The rows | fifteen at once (`targets.rows_fit`), from y 112, x 128, 544 wide; a label 144 wide (12 characters, `config.screen.menu_label_chars`), a value 400 wide (33 characters) |
+| The rows | fifteen at once (`targets.rows_fit`), from y 112, x 128, 544 wide; a label 96 wide (12 characters, `config.screen.menu_label_chars`), a value 448 wide (56 characters) |
 
 | Control | Does |
 |---|---|
@@ -422,7 +424,7 @@ A key found already down at a link's first reply is not a press.
 | MIXER | 6 | `LIMITER` (a cell) | `ON` or `OFF`; `ON` by default | as row 0 |
 | SYSTEM | 0 | `PAIR` (a cell) | `WITH THE DESKTOP`; `NOT SERVING` dim when no pairing was read | asks the deck-net thread for a code, when one was read |
 | NETWORK | 0 | `9P CLIENT` | `DISCONNECTED`, `CONNECTING`, `CONNECTED` | |
-| NETWORK | 1 | `SERVER` | the server's name folded, `UNNAMED`, or `--` | |
+| NETWORK | 1 | `SERVER` | the server's name, `UNNAMED`, or `--` | |
 | NETWORK | 2 | `SERVER IP` | its address, or `--` | |
 | NETWORK | 3 | `PORT` | its port, or `--` | |
 | NETWORK | 4 | `FILES` (a cell) | `BROWSE SERVER`; `NO SERVER` dim | opens the file browser |
@@ -447,7 +449,7 @@ A value that could not be had is dim.
 | 15 | `NETWORK` | heading | |
 | 16 | `ETHERNET` | the interface, then `UP N MB/S`, `UP`, `DOWN` or `NOT READY`; `NOT FOUND` | `/sys/class/net/<name>/operstate`, `speed` |
 | 17 | `ADDRESS` | the deck's IPv4 address as discovery announces it (the DHCP lease while there is one, else the link-local address), `NONE`, or `--` | `os.net.sourceTo` |
-| 18 | `PEER` | the last desktop paired, folded; `UNNAMED`; `NONE`; `NOT SERVING` | `net.pairing.Pairing` |
+| 18 | `PEER` | the last desktop paired, by its name; `UNNAMED`; `NONE`; `NOT SERVING` | `net.pairing.Pairing` |
 
 The status is made by the main thread at each beat (`lifecycle.gather`) on the last one: a
 source read while it was being written keeps what it said last. A rate is the count's move
@@ -463,9 +465,9 @@ beginning `.` never shown (`disk/browser.zig`).
 | Part | Place |
 |---|---|
 | The toolbar | six cells 84 by 40 at y 64, placed as the tabs are (`targets.topCell`): `UP` x 128, `OPEN` x 220, `PREV` x 312, `NEXT` x 404, `REFRESH` x 496, `CLOSE` x 588; a label is dim when its button does nothing now |
-| The path | one dim line at y 112: `SOURCES` on the first page, else the source's name and the folders below its root (`USB 1/a folder`, `DESKTOP/a library/audio`), folded, cut to 544 pixels |
+| The path | one dim line at y 112: `SOURCES` on the first page, else the source's name and the folders below its root (`USB 1/a folder`, `DESKTOP/a library/audio`), cut to 544 pixels, 64 characters at most (a run's most, `draw.text.run_most`) |
 | The rows | eight at once (`targets.browser_rows_fit`), each 544 by 40 (`config.screen.overlay_row`) from y 136, placed as a tab's rows are (`targets.rowAt`) |
-| A row | a `cell`; the name folded, from a cell in, 34 characters at most, ending a cell short of the row's end; across the middle of the row's end, 108 wide (`config.screen.browser_row_end`, `targets.browserRowEnd`), dim, `DIR` or `FILE`; on the first page a present stick's `EJECT` in the label's ink on panel grey, an ejected one's `EJECTED`, else `EMPTY`; the desktop `PRESENT` or `NO SERVER` |
+| A row | a `cell`; the name, from a character in, 52 characters at most, ending a character short of the row's end; across the middle of the row's end, 108 wide (`config.screen.browser_row_end`, `targets.browserRowEnd`), dim, `DIR` or `FILE`; on the first page a present stick's `EJECT` in the label's ink on panel grey, an ejected one's `EJECTED`, else `EMPTY`; the desktop `PRESENT` or `NO SERVER` |
 | The row chosen | the mark along its foot (`cell.mark`), as a chosen cell of the overlay or the menu has; its name in `chosen` |
 
 A message takes the first row's place, dim, and no rows are drawn:
@@ -510,7 +512,7 @@ ink `panel`.
 | While | Shows |
 |---|---|
 | A code stands | `TYPE THIS CODE ON THE DESKTOP` at y 168; the six digits as seven-segment figures, each 40 by 64 with strokes 8 wide, 16 apart, from x 240, y 196; `N S LEFT  N TRIES LEFT` at y 276 (whole seconds rounded up, held to 999; tries held to 9; `1 TRY` for one); `CANCEL`, a cell 160 by 40 at x 320, y 332 |
-| A code ended less than 3000 ms ago | `PAIRED`, `TIMED OUT`, `TOO MANY TRIES` or `CANCELLED` across its middle; under `PAIRED` the desktop's name folded, when known |
+| A code ended less than 3000 ms ago | `PAIRED`, `TIMED OUT`, `TOO MANY TRIES` or `CANCELLED` across its middle; under `PAIRED` the desktop's name, when known |
 | Otherwise | nothing |
 
 While the box is up a touch that goes down on it never reaches the menu or the browser
@@ -549,7 +551,7 @@ against these in turn; the first that takes it ends it.
 | The menu's tabs, rows and values | `src/deck/scene/menu.zig` | pure |
 | The browser's largest frame, a stale page, the chosen row's mark, a long name short of the row's end | `src/deck/scene/browser.zig` | pure |
 | The pairing box | `src/deck/scene/pairing.zig` | pure |
-| The face, `fold` | `src/deck/scene/face.zig` | pure |
+| The face: every printable character to U+00FF its own glyph, the box past it, the page as the file draws it | `src/deck/scene/face.zig` | pure |
 | The blink, the refresh count, the largest frame fits | `src/deck/scene/screen.zig` | pure |
 | INFO's values from their bytes | `src/deck/app/info.zig` | pure |
 | Touches and keys to the menu, browser, overlay | `src/deck/control/step.zig`, `settings.zig` | pure |
@@ -679,11 +681,12 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 ## Open
 
 - This file is the first specification of the screen: the owner has read none of the behaviour here as a spec.
-- The face is a 5 by 7 stand-in. A character outside `A` to `Z`, `0` to `9`, space and `. + - % /` in a track's name draws as a box on the band, and as `-` in the browser, so one name reads two ways.
+- The face stops at U+00FF: a name in another script (Greek, Cyrillic, Japanese) or with a sign past Latin-1 (`€`, a curly quote) draws a box for each such character. A face holds 256 code points; a block of more is the drawing library's to add.
+- The face's strokes are a pixel wide, where the stand-in it replaced drew two; the owner has not seen it on the panel.
 - `BEAT` and the four beat fractions are drawn dim, hit-tested and discarded: there is no BEAT setting until a deck has a beat grid.
 - A waveform is one ink: a bar as wide as the peak, brighter with the high band. The low and mid bands are not drawn.
-- An INFO value over 33 characters is cut: none of the values is longer (the longest, the loader's version with a build marked `-dirty`, is 33).
-- The browser's path line keeps the path's first 45 bytes, as many as it draws: a deep folder's own name is cut off.
+- An INFO value over 56 characters is cut: none of the values is longer (the longest, the loader's version with a build marked `-dirty`, is 33).
+- The browser's path line draws the path's first 64 characters: a deep folder's own name is cut off.
 - The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values were chosen in the implementation; the owner has not seen or set them.
 - After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (`control/settings.zig`). Whether the knob should instead take the time over at its first turn is open with the owner (board, "Waiting on the owner").
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.

@@ -72,16 +72,16 @@ test "the scene's frames are drawn and shown: the first with the mode set, each 
     far.pixel(500, 10, column);
     far.pixel(300, 60, background);
     far.pixel(400, 300, background);
-    // the name's first letter, an A: two pixels in from the band's corner with a pixel's
-    // margin, each of its five by seven drawn twice. Its top row is the middle three of
-    // five; its second the two ends
-    far.pixel(125, 3, label);
-    far.pixel(130, 4, label);
-    far.pixel(123, 3, column);
-    far.pixel(131, 3, column);
-    far.pixel(123, 5, label);
-    far.pixel(132, 6, label);
-    far.pixel(127, 5, column);
+    // the name's first letter, an A, its box at the pen two pixels in from the band's corner.
+    // Its top stroke, the box's third row, is pixels 1 to 5 of eight; the row under it the
+    // two sides, 0 and 1, 5 and 6
+    far.pixel(123, 4, label);
+    far.pixel(127, 4, label);
+    far.pixel(122, 4, column);
+    far.pixel(128, 4, column);
+    far.pixel(122, 5, label);
+    far.pixel(128, 5, label);
+    far.pixel(125, 5, column);
     // each band's pixels whose centres lie on the edge its two triangles share, which the
     // emulator's stand-in drew for neither until its QEMU 096b226d44b0: drawn once, in the
     // band's colour

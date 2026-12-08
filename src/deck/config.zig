@@ -59,12 +59,12 @@ pub const screen = struct {
     pub const menu_row = 24;
     pub const menu_pad = 8;
     /// A choice: the characters a row's label has, its value the rest of the row: the longest
-    /// label (TEMPERATURE, BOOT LOADER) and a space, which leaves a value 33 characters, the
-    /// loader's version with its build.
+    /// label (TEMPERATURE, BOOT LOADER) and a space, which leaves a value 56 characters, more
+    /// than the longest (the loader's version with its build, 33).
     pub const menu_label_chars = 12;
     /// A choice: the width of a browser's row's right end, where what the row is is drawn
-    /// and a present stick's EJECT is touched: nine of the face's 12-pixel cells, for the
-    /// longest it says (NO SERVER).
+    /// and a present stick's EJECT is touched: a fingertip's width and more; the longest it
+    /// says, NO SERVER, is 72 of it in the face's 8 pixels a character.
     pub const browser_row_end = 108;
 
     /// The pairing code's box, centred across both decks under their bands

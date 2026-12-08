@@ -34,12 +34,13 @@ const Painter = @This();
 
 /// The most commands and glyphs of a frame's list, and the largest page (the display's
 /// limits are made from these). The glyphs: the settings menu's rows of text over the decks'
-/// bands, the pairing code's box and both overlays with their lift rows come to some 1,090 at
-/// the most; a glyph costs a quad's vertices.
+/// bands, the pairing code's box and both overlays with their lift rows come to some 1,330 at
+/// the most in the screen's face, 8 pixels a character; a glyph costs a quad's vertices. The
+/// page: the face's, 25 cells of 10 by 18 across and eight rows of them.
 pub const max_commands = 256;
-pub const max_glyphs = 1280;
+pub const max_glyphs = 1536;
 pub const page_w = 256;
-pub const page_h = 64;
+pub const page_h = 144;
 /// A waveform's slot: the widest strip, the tallest, and how many sources a frame has: a
 /// deck's overview and its scrolling rows, each, for two decks.
 pub const wave_w = 256;
