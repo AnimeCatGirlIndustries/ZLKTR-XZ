@@ -228,7 +228,7 @@ and 8 BEAT, as printed on the unit).
 
 | | |
 |---|---|
-| The loop keys are not bound | the deck takes `loop_in`, `loop_out` and `reloop`, but nothing sends them until the controls line binds the keys |
+| The loop keys' bits are candidates | the controls send `loop_in`, `loop_out` and `reloop` from LOOP IN, LOOP OUT and RELOOP/EXIT (controls.md), at bits read from the stock host, not yet seen pressed at the unit |
 | A press is taken at the turn | a loop's end is where the deck's next block starts when it reads the event: up to a turn, 3 to 10 ms, after the press. A first value |
 | The cue point at a load is the track's first frame | stored cues are not read yet: the disk line's |
 | `still_below` is a proposal | 1,024 is not settled |
