@@ -200,10 +200,12 @@ pub fn Of(comptime A: type) type {
                         var made: [words.block_frames][2]f32 = undefined;
                         const rendered = engine.deck.render(A, self.arena, &made, deck, &jog.tracker, woke);
                         var as_words: [words.block_frames]words.Frame = undefined;
-                        counts.clipped +%= words.make(&as_words, &made, level.from, level.to);
+                        const clipped = words.make(&as_words, &made, level.from, level.to);
                         const wrote = write(out, &as_words, &counts);
-                        // the deck moves only by a block the device took
+                        // the deck moves only by a block the device took, and its clips are
+                        // counted then: a block refused is made again, and counted once
                         if (wrote == .done) {
+                            counts.clipped +%= clipped;
                             deck = rendered.deck;
                             counts.rendered(&rendered);
                             last = .of(&rendered);

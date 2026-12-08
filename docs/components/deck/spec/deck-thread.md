@@ -82,10 +82,10 @@ has changed since the line was last said.
 | Count | Counted | In the log line |
 |---|---|---|
 | `starts`, `stops`, `replaced`, `jumps` | a cut, by its kind: a start or a stop with no time to come or go in, a track taken from under a playing deck, a scrub's jump | said; brings the line |
-| `ended`, `moved` | a block `render` said ended the track; a block that put the position on a whole frame | said; brings the line |
+| `ended`, `moved` | a block the track's end stopped playing, or that ran onto it: a hand pushing the record on against it after is held there and not counted again; a block that put the position on a whole frame | said; brings the line |
 | `at_greatest` | a block whose step was held to the greatest | said; brings the line |
 | `starved`, `missing` | blocks with frames not resident; those frames | said; brings the line |
-| `clipped` | samples held to full scale in `words.make` | said; brings the line |
+| `clipped` | samples held to full scale in `words.make`, counted when the device takes the block, so a block refused and made again counts once | said; brings the line |
 | `underruns`, `suspensions`, `no_room` | what the device said to a write | said; brings the line |
 | `over_budget`, `turn_us_most` | turns over the budget; the longest turn | said; brings the line |
 | `turns`, `turn_us_total` | every turn, and its time | said as their mean |
@@ -160,7 +160,6 @@ device, the jog's node). What of its turn's work moves to core is decided per fi
 | The counts are published every turn | `turns` moves every turn, so the counts always differ from the last published |
 | Counts said but not brought | `jog_past_newest` is said but does not bring the line; `Made.still` is in no count, only an episode's `stilled` |
 | A wake with no completion | the ring's wait can return with none (a signal after the request was taken); the thread takes it for a wake and makes its turn with the device not known ready |
-| Clips of a refused block | `clipped` is counted before the write, so a block refused and made again counts its clips twice |
 | The turn's cost | the readings above are of an earlier turn; today's, with the jog read and the trace, is not measured. Nor is a turn at the wheel's faster steps (to 8) or with stems |
 | `src/measure/turn.zig` at twice the tempo | the track holds the reading's turns at twice the speed and eight pages more, counted from when both decks play; a deck whose PLAY was pressed more than a third of a second before the other's runs off its track, and the reading is still reported, its mean taken over a stopped deck's turns too, with the track's end counted in its line |
 | Two periods with the whole program | not shown on the unit with the draw thread, the controls and a drive read running and both decks playing |

@@ -730,13 +730,16 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             };
             // an end of the track stops the deck there, whatever was moving it; its start
             // only holds it, as a record's lead-in holds the needle
-            const ended = made.ended and !off_start and (playing.transport == .playing or to != 0);
-            if (ended) {
+            const at_end = made.ended and !off_start and (playing.transport == .playing or to != 0);
+            if (at_end) {
                 now.transport = .stopped;
                 now.motor = 0;
                 now.step = 0;
                 now.slid = false;
             }
+            // an end is the block the end stopped playing, or that ran onto it: a hand pushing
+            // the record on against it after is held there, block by block, and is not another
+            const ended = at_end and (playing.transport == .playing or !std.meta.eql(made.at, playing.at));
             after.track = .{ .loaded = now };
             return .{ .deck = after, .made = made, .step = to, .ended = ended, .jumped = jumped, .given_up = given_up, .past_newest = past_newest, .noted = ticked.noted, .correction = correction, .platter_at = a };
         },
@@ -1211,6 +1214,25 @@ test "ten held turns forwards through the 16-bit wrap: the held place is ten tur
 fn heldPlace(deck: Deck) i64 {
     const held = deck.platter.held;
     return held.anchor_frame + platter.framesOfPlace(held.follow - held.anchor_count);
+}
+
+test "a hand pushing a held record on against its track's end counts one end: the block that ran onto it" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    // a turn's frames short of the end, forwards at twice the record's speed until well past it
+    deck.track.loaded.at = .{ .frame = 64 * page_frames - 400 };
+    var h = handAt(&deck, 0);
+    h.press(&deck, 1 * ms, true);
+    var t: u64 = 1 * ms;
+    var wake: u64 = 4 * ms;
+    var ends: u32 = 0;
+    for (0..200) |_| {
+        t += 1 * ms;
+        while (wake < t) : (wake += block_ns) ends += @intFromBool(h.block_(&a, &deck, wake).ended);
+        h.reply(&deck, t, 7, periodFor(1944));
+    }
+    try testing.expectEqual(@as(u32, 1), ends);
+    try testing.expectEqual(@as(u32, 64 * page_frames), deck.track.loaded.at.frame);
 }
 
 test "a held deck moved a tenth of a turn and left at rest comes to its place, to within the correction's dead band" {
