@@ -56,14 +56,7 @@ pub fn files(b: *std.Build) std.Build.LazyPath {
 
 /// The check of the decoders against `files`, built for the host's processor: compiled by
 /// `zig build`, run (in the tests' container) only by `zig build test`.
-pub fn check(b: *std.Build, target: std.Build.ResolvedTarget, core_module: *std.Build.Module) *std.Build.Step.Compile {
-    const codec = b.createModule(.{
-        .root_source_file = b.path("src/deck/codec/root.zig"),
-        .target = target,
-        .optimize = .Debug,
-        .imports = &.{.{ .name = "zlktr_core", .module = core_module }},
-    });
-    program.minimp3(b, codec);
+pub fn check(b: *std.Build, target: std.Build.ResolvedTarget, core_module: *std.Build.Module, deck_library: *std.Build.Module) *std.Build.Step.Compile {
     return b.addExecutable(.{
         .name = "codec-encoded",
         .root_module = b.createModule(.{
@@ -71,7 +64,7 @@ pub fn check(b: *std.Build, target: std.Build.ResolvedTarget, core_module: *std.
             .target = target,
             .optimize = .Debug,
             .imports = &.{
-                .{ .name = "codec", .module = codec },
+                .{ .name = "deck", .module = deck_library },
                 .{ .name = "zlktr_core", .module = core_module },
                 .{ .name = "tones", .module = tonesModule(b, target) },
             },

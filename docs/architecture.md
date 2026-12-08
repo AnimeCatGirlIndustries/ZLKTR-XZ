@@ -44,7 +44,7 @@ these parts of it today:
 |---|---|---|
 | `rt` | `Published`, `PublishedList`, `Ring`, `Generation`: what threads share without a lock | `threads/`, `arena/arena.zig`, `engine/command.zig` |
 | `sinc` | the windowed-sinc resampler, positions and steps | `engine/block.zig`, `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`, `disk/convert.zig` |
-| `audio` | the reading side of the formats: a file's header, where its audio lies, its embedded picture | `disk/Loader.zig`, `codec/` |
+| `audio` | the reading side of the formats: a file's header, where its audio lies, its embedded picture | `disk/Loader.zig`, `disk/decode.zig`, `codec/` |
 | `ninep` | the 9P server machine and protocol, the client, the link, the opening, pairing and the table of pairs | `net/tree.zig`, `net/pairing.zig`, `files/Files.zig` |
 | `discovery`, `mdns` | finding devices on the local network | `threads/Net.zig`, `net/multicast.zig` |
 | `listing` | the form of a directory's entries, the same from a drive and a peer | `files/dir.zig`, `disk/browser.zig`, `disk/Loader.zig` |

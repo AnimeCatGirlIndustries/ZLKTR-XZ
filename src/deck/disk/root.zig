@@ -10,6 +10,7 @@
 //!   io      who asks an op of the thread's files, which volume is which, and where a file is read from
 //!   browser the file navigator: the sources, then a source's folders, a page at a time
 //!   Loader  a lane's load: the file chosen, read through the load region, its pages made in the arena, its overview and rows, what it says
+//!   decode  a file's frames for a page, from the bytes of it that have arrived: unpacked, or decoded in order
 //!   convert which of a file's frames a page needs, and the page made from them: stored, or converted from another rate
 //!   whole   a file written whole on a drive by core's rule
 //!   preferences a DJ's settings kept on a drive's deck.conf: written 5 s after the last change a hand made, at once at an eject
@@ -20,6 +21,7 @@ pub const lane = @import("lane.zig");
 pub const request = @import("request.zig");
 pub const io = @import("io.zig");
 pub const Loader = @import("Loader.zig");
+pub const decode = @import("decode.zig");
 pub const convert = @import("convert.zig");
 pub const whole = @import("whole.zig");
 pub const preferences = @import("preferences.zig");
@@ -35,6 +37,7 @@ test {
     _ = request;
     _ = io;
     _ = Loader;
+    _ = decode;
     _ = convert;
     _ = whole;
     _ = preferences;

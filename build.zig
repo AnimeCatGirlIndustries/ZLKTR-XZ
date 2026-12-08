@@ -185,7 +185,7 @@ pub fn build(b: *std.Build) void {
             }
             // and the decoders against the reference encoders' files, which only running
             // makes (zbuild/encoded.zig: Docker, and the network the first time)
-            const checker = encoded.check(b, host, host_core);
+            const checker = encoded.check(b, host, host_core, host_library);
             suite_compile.dependOn(&checker.step);
             suite.dependOn(&encoded.run(b, host, checker).step);
         }
