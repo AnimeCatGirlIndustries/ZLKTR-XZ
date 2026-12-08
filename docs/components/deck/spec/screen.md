@@ -197,7 +197,7 @@ What a frame is made from, each read once a frame with one attempt:
 The frame's time is `lit_ns`: when the playhead's row (y 360) of the frame drawn next is
 lit, from the last flip's time, the panel's period and its blanking (`Display.litNs`);
 before any frame was shown, the clock now. Each deck is drawn where it is heard at that
-time (`decks.heardFrame`), not at its next block.
+time (`engine.Report.heardFrame`, which the jog's display shows too), not at its next block.
 
 The thread publishes `Draw.Said`: `frames`, `repeated`, `late`, `dropped`,
 `missed`, the longest `times` of a frame's parts, and `refresh_us`.

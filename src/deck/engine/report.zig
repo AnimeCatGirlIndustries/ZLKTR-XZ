@@ -7,6 +7,7 @@
 const std = @import("std");
 const sinc = @import("zlktr_core").sinc;
 const timing = @import("../timing/report.zig");
+const config = @import("../config.zig");
 const Loaded = @import("../arena/arena.zig").Loaded;
 const block = @import("block.zig");
 const deck = @import("deck.zig");
@@ -73,6 +74,21 @@ pub const Report = struct {
     /// 1 when the deck's track missed frames in the last block, else 0.
     starved: u8,
     phase: Phase,
+
+    /// The frame of the track a deck is heard at at `t_ns`, by the deck thread's reckoning
+    /// (above): the frame leaving the device then is `written - (edge_frames +
+    /// frames from edge_ns to t)` output frames behind the report's playhead, at its step a
+    /// frame. Held to the track. A deck whose device has no edge yet is heard at its playhead.
+    /// The screen and the jog's display show this place.
+    pub fn heardFrame(report: *const Report, t_ns: u64) u32 {
+        if (report.clock.edge_ns == 0) return @min(report.at.frame, report.frames);
+        const since: i128 = @divFloor((@as(i128, t_ns) - report.clock.edge_ns) * config.arena.rate, std.time.ns_per_s);
+        const behind: i128 = @as(i128, report.written) - report.clock.edge_frames - since;
+        const at: i128 = @as(i128, report.at.frame) << 32 | report.at.part;
+        const heard = at - behind * report.step;
+        if (heard <= 0) return 0;
+        return @intCast(@min(heard >> 32, report.frames));
+    }
 };
 
 comptime {
@@ -511,4 +527,45 @@ test "a watched hold, then its spin: each said when it ends, with its length, it
     const spun = w.saw(.{ .free = .{} }, 1_500_000_000, 0).?;
     try testing.expectEqual(platter.Tag.spin, spun.left);
     try testing.expectEqual(@as(u32, 1), spun.stilled);
+}
+
+/// A deck playing at `step`, its next block at frame 10,000, 4,608 frames of its stream
+/// written, of which the device had taken 4,096 at the fifth second.
+fn moving(step: i64) Report {
+    var r: Report = .{ .clock = undefined, .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = .{ .lane = 0, .load = 1 }, .frames = 0, .tempo = 0, .transport = .playing, .starved = 0, .phase = .running };
+    r.at = .{ .frame = 10_000 };
+    r.frames = 44_100;
+    r.step = step;
+    r.written = 4_608;
+    r.clock = .{ .stream = 1, .edge_frames = 4_096, .edge_ns = 5 * std.time.ns_per_s };
+    return r;
+}
+
+test "a deck is heard behind its playhead by what is queued and not yet played, at its step" {
+    const unit = @import("zlktr_core").sinc.position.unit;
+    // at the edge itself: 512 queued, so heard 512 frames behind the playhead
+    try testing.expectEqual(@as(u32, 10_000 - 512), moving(unit).heardFrame(5 * std.time.ns_per_s));
+    // a millisecond on, 44 frames more have left the device
+    try testing.expectEqual(@as(u32, 10_000 - 512 + 44), moving(unit).heardFrame(5 * std.time.ns_per_s + std.time.ns_per_ms));
+    // twice the speed: twice as far behind in the track
+    try testing.expectEqual(@as(u32, 10_000 - 1_024), moving(2 * unit).heardFrame(5 * std.time.ns_per_s));
+    // backwards: as far ahead
+    try testing.expectEqual(@as(u32, 10_000 + 512), moving(-unit).heardFrame(5 * std.time.ns_per_s));
+    // still: where it is
+    try testing.expectEqual(@as(u32, 10_000), moving(0).heardFrame(5 * std.time.ns_per_s));
+}
+
+test "a time ahead of what is queued is past the playhead; and the track holds it" {
+    const unit = @import("zlktr_core").sinc.position.unit;
+    // 20 ms on, 882 frames have left: 370 past what was queued, so 370 past the playhead
+    try testing.expectEqual(@as(u32, 10_000 + 370), moving(unit).heardFrame(5 * std.time.ns_per_s + 20 * std.time.ns_per_ms));
+    // a second on, held to the track's end; far behind, held to its start
+    try testing.expectEqual(@as(u32, 44_100), moving(unit).heardFrame(6 * std.time.ns_per_s + 0));
+    var near_start = moving(unit);
+    near_start.at = .{ .frame = 100 };
+    try testing.expectEqual(@as(u32, 0), near_start.heardFrame(5 * std.time.ns_per_s));
+    // no edge yet: at its playhead
+    var fresh = moving(unit);
+    fresh.clock = .{};
+    try testing.expectEqual(@as(u32, 10_000), fresh.heardFrame(5 * std.time.ns_per_s));
 }

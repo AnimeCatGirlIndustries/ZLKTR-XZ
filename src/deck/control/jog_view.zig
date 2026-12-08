@@ -35,13 +35,14 @@ fn msOf(frames: u32) Ms {
     return @intCast(@as(u64, frames) * 1000 / config.arena.rate);
 }
 
-/// The view of the deck `report` describes.
-pub fn of(report: engine.Report) View {
+/// The view of the deck `report` describes, its playhead where the deck is heard at `t_ns`
+/// (`engine.Report.heardFrame`, as the main screen draws it).
+pub fn of(report: engine.Report, t_ns: u64) View {
     // a tempo is held to the deck's limit, 100%: in hundredths of a percent it fits
     const tempo: i16 = @intCast(std.math.clamp(@divTrunc(report.tempo, ppm_a_hundredth), std.math.minInt(i16), std.math.maxInt(i16)));
     const loaded = report.of orelse return .{ .tempo = tempo };
-    // where the next block starts: before the first frame is the start, past the end the end
-    const at = if (report.at.frame == Position.before_start.frame) 0 else @min(report.at.frame, report.frames);
+    // where it is heard: before the first frame is the start, past the end the end
+    const at = if (report.at.frame == Position.before_start.frame) 0 else report.heardFrame(t_ns);
     return .{ .tempo = tempo, .track = .{ .loaded = .{
         .id = @bitCast(loaded),
         .transport = switch (report.transport) {
@@ -147,14 +148,14 @@ fn reportOf(of_load: ?Loaded, at: u32, frames: u32, tempo: i32, transport: engin
 }
 
 test "an empty deck: no track, its tempo still shown, in hundredths of a percent" {
-    const v = of(reportOf(null, 0, 0, 25_000, .stopped));
+    const v = of(reportOf(null, 0, 0, 25_000, .stopped), 0);
     try testing.expectEqual(@as(i16, 250), v.tempo);
     try testing.expect(v.track == .empty);
 }
 
 test "a loaded deck: its load as the view's number, the playhead, the length and the cue in milliseconds, its transport" {
     const load: Loaded = .{ .lane = 1, .load = 7 };
-    const v = of(reportOf(load, 44_100 * 10 + 441, 44_100 * 319 + 31_444, -8_000, .playing));
+    const v = of(reportOf(load, 44_100 * 10 + 441, 44_100 * 319 + 31_444, -8_000, .playing), 0);
     const l = v.track.loaded;
     try testing.expectEqual(@as(u32, @bitCast(load)), l.id);
     try testing.expectEqual(jog_display.Transport.playing, l.transport);
@@ -166,10 +167,10 @@ test "a loaded deck: its load as the view's number, the playhead, the length and
     // stopped where its cue is: cued; stopped elsewhere: paused
     var r = reportOf(load, 44_100, 44_100 * 60, 0, .stopped);
     r.cue = 44_100;
-    try testing.expectEqual(jog_display.Transport.cued, of(r).track.loaded.transport);
-    try testing.expectEqual(@as(?Ms, 1000), of(r).track.loaded.cue);
+    try testing.expectEqual(jog_display.Transport.cued, of(r, 0).track.loaded.transport);
+    try testing.expectEqual(@as(?Ms, 1000), of(r, 0).track.loaded.cue);
     r.at = .{ .frame = 44_101 };
-    try testing.expectEqual(jog_display.Transport.paused, of(r).track.loaded.transport);
+    try testing.expectEqual(jog_display.Transport.paused, of(r, 0).track.loaded.transport);
 }
 
 test "the lights' state: no track, loading whatever is held, cued, playing, stopped elsewhere" {
@@ -233,13 +234,25 @@ test "a cue marked: stopped at the cue from playing or from elsewhere, or the sa
     try testing.expect(!cueMarked(.{}, .loading, at(2, 0, .cued), .cued));
 }
 
+test "a playing deck's playhead is where it is heard: behind its next block by what is queued and not yet played" {
+    const load: Loaded = .{ .lane = 0, .load = 1 };
+    var r = reportOf(load, 44_100, 44_100 * 60, 0, .playing);
+    r.step = @import("zlktr_core").sinc.position.unit;
+    // 4,608 frames of the stream written, 4,096 of them taken at the fifth second: at that
+    // second 512 frames are queued, so the deck is heard 512 frames, 11 ms, behind its block
+    r.written = 4_608;
+    r.clock = .{ .stream = 1, .edge_frames = 4_096, .edge_ns = 5 * std.time.ns_per_s };
+    try testing.expectEqual(@as(Ms, msOf(44_100 - 512)), of(r, 5 * std.time.ns_per_s).track.loaded.playhead);
+    try testing.expect(of(r, 5 * std.time.ns_per_s).track.loaded.playhead < 1000);
+}
+
 test "a playhead run off either end is shown at that end" {
     const load: Loaded = .{ .lane = 0, .load = 1 };
     var r = reportOf(load, 0, 44_100, 0, .stopped);
     r.at = Position.before_start;
-    try testing.expectEqual(@as(Ms, 0), of(r).track.loaded.playhead);
+    try testing.expectEqual(@as(Ms, 0), of(r, 0).track.loaded.playhead);
     r.at = .{ .frame = 88_200 };
-    try testing.expectEqual(@as(Ms, 1000), of(r).track.loaded.playhead);
+    try testing.expectEqual(@as(Ms, 1000), of(r, 0).track.loaded.playhead);
 }
 
 test "a strip from a whole overview: each column the largest peak it covers, a full peak the tallest column; none from one not whole or of no load" {

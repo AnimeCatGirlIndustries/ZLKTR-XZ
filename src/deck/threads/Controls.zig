@@ -606,11 +606,12 @@ pub fn look(self: *Controls) void {
 /// Each deck's jog view made from its report, and each jog given this tick's frames. A
 /// report that cannot be read whole this time leaves the view as it was.
 fn viewJogs(self: *Controls) void {
-    const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
+    const now_ns = os.sys.monotonicNs();
+    const now_ms = now_ns / std.time.ns_per_ms;
     for (self.decks, &self.jogs, std.enums.values(board.Deck)) |deck, *jog_of, which| {
         var report: engine.Report = undefined;
         const was = jog_of.view;
-        if (deck.report.read(&report) != null) jog_of.view = jog_view.of(report);
+        if (deck.report.read(&report) != null) jog_of.view = jog_view.of(report, now_ns);
         // the lights' state, when it began, and a cue marked
         const lit = jog_view.litOf(jog_of.view, jog_of.loading);
         if (jog_view.cueMarked(was, jog_of.lit, jog_of.view, lit)) jog_of.marked_ms = now_ms;

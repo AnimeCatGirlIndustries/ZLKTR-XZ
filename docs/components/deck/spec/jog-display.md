@@ -157,16 +157,17 @@ decoded. Any other picture is not sent, and the jog keeps the load's cleared art
 
 ## Where the bytes come from
 
-`jog_view.of` makes a `View` from the deck's `engine.Report`.
+`jog_view.of` makes a `View` from the deck's `engine.Report` and the controls thread's clock.
 
 | Report | View | Frame |
 |---|---|---|
 | `tempo`, parts a million | `View.tempo`: over 100, held to 16 bits | status 35 |
-| `of`, the load | `Track.loaded.id`; no load is `Track.empty` | header 6; status 21, 31, 72; and it starts the load's records |
-| `transport` | `playing` is `.playing`; `stopped` is `.paused` | status 14 |
-| `at.frame`, the next block's place | `playhead`: milliseconds at `config.arena.rate` (44,100), held to the track; before its start, 0 | status 23 and 46 |
+| `of`, the load | `Track.loaded.id`; no load is `Track.empty` | status 21, 31, 72; and it starts the load's records |
+| `transport`, `at.frame`, `cue` | `playing` is `.playing`; `stopped` at the cue is `.cued`, elsewhere `.paused` | status 14; with the lane's loading, header 6 (`litOf`, `lightsOf`) |
+| `heardFrame` at the controls' clock: where the deck is heard, as the main screen draws it | `playhead`: milliseconds at `config.arena.rate` (44,100), held to the track; before its start, 0 | status 23 and 46 |
 | `frames` | `length`, milliseconds | status 27; the `3f` record |
-| nothing | `cue`, `loop`, `bpm`: null | status 33, 34, 37 to 45, 50, 59 at their values for none |
+| `cue` | `cue`, milliseconds | status 37 to 39 (the loop's start, with no loop) and 43 to 45 |
+| nothing | `loop`, `bpm`: null | status 33, 34, 40 to 42, 50, 59 at their values for none |
 
 | Other source | Published by | Becomes |
 |---|---|---|
@@ -264,8 +265,6 @@ sample.
 - The loop and the BPM are written only by tests: `jog_view.of` never sets them, so bytes 33,
   34, 40 to 42, 50 and 59 always carry their values for none.
 - Nothing shows the end of a track.
-- The playhead sent is the report's next block, not where the deck is heard; the main screen
-  draws where it is heard.
 - `config.control.jog_frames_a_tick` (4) is unproven on the unit under this program.
 - Whether the unit's jog has ever drawn this program's frames, strip or artwork is not known.
 - The strip is sent once a load, when the overview is whole: it is not sent again as the

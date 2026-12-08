@@ -167,7 +167,7 @@ the container's code, the deck's reader) until the owner has read them.
 | The cell helpers (a line across a cell, two lines, the mark, a box to a rectangle) are written four times, in `overlay.zig`, `menu.zig`, `pairing.zig`, `browser.zig` | one in `scene/cell.zig` for the overlay, the menu and the pairing box; `browser.zig` moves to it after the disk line's stick browser lands | UI port development plan |
 | The browser's parts of the audit: `targets.zig`'s `browserButton` and `browserRow` beside `tabBox` and `rowBox`; `browser.zig`'s glyph budget written by hand and its widths and buffers not in `config.zig` | after the disk line's stick browser lands, which is changing `browser.zig` | UI port development plan |
 | CUE and loop drawing; standby; a stick in the browser | proposed in screen.md; each waits on its line's spec (engine, controls and power, disk) | UI port development plan |
-| The jog display's playhead is the next block's place, not where the deck is heard | open (`control/jog_view.zig`) | — |
+| The jog display's playhead is the next block's place, not where the deck is heard | fixed: the jog's view takes `engine.Report.heardFrame` at the controls' clock, the main screen's own reckoning moved onto the report (`control/jog_view.zig`); not seen at the unit | Jog wheel interface development |
 | Whether the unit's jog draws this program's frames, its strip and its artwork (the frame is named by jog.md, field by field, and its literals named) | not known: a look at the unit's jog closes it ([jog-display.md](components/deck/spec/jog-display.md), Open) | Jog wheel interface development |
 
 ## Files and loading
