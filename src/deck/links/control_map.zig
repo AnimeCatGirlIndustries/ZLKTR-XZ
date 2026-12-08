@@ -32,6 +32,10 @@ pub const Control = union(enum) {
     jog_mode: board.Deck,
     /// A deck's TEMPO RESET key: 1 while it is down.
     tempo_reset: board.Deck,
+    /// A deck's LOOP IN, LOOP OUT and RELOOP/EXIT keys: 1 while each is down.
+    loop_in: board.Deck,
+    loop_out: board.Deck,
+    reloop: board.Deck,
     /// A deck's VINYL SPEED ADJUST knob: 10 bits, 0 at one stop.
     vinyl_speed: board.Deck,
     /// The browse encoder's push, 1 while down.
@@ -128,6 +132,16 @@ pub const map = [_]Row{
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .right } } },
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .left } } },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .right } } },
+    // LOOP IN, LOOP OUT, RELOOP/EXIT: candidates, each 1 while it is down, the right deck's the left's
+    // byte plus 12. Read from the stock host's reading of this reply (../xz-vault, the
+    // v1.26 review's power-keys-20261207), which gives SHIFT, JOG MODE and TEMPO RESET where
+    // the sitting of 2026-11-23 found them; not yet seen on the unit
+    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .left } } },
+    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .right } } },
+    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .left } } },
+    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .right } } },
+    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .left } } },
+    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .right } } },
     // The second key, standby and wake, 1 while pressed (after 20 ms), and one more key, which
     // not known: the power controller's firmware (xz-linux's mculink spec,
     // power-controller.md, "The reply"). Bound when standby and wake are built
@@ -299,7 +313,7 @@ test "a reply off the unit passes the check and gives both tempo sliders where t
     try testing.expect(links.checked(&first));
     const levels = d.feed(.power, .{ .t_ns = 5, .seq = 40, .bytes = &first }, &out);
     // the link's first reply: every control on it as it stands, the sliders first
-    try testing.expectEqual(@as(usize, 10), levels.len);
+    try testing.expectEqual(@as(usize, 16), levels.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 8156, .t_ns = 5, .level = true }, levels[0]);
     try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 0, .t_ns = 5, .level = true }, levels[1]);
     // its keys up and its knobs at 0
@@ -336,7 +350,7 @@ test "a reply that repeats tells nothing; a reply after a gap tells levels" {
     try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &same }, &out).len);
     // seq 2 was never read: nothing is known of what happened between
     const after = d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = &same }, &out);
-    try testing.expectEqual(@as(usize, 10), after.len);
+    try testing.expectEqual(@as(usize, 16), after.len);
     for (after) |change| try testing.expect(change.level);
 }
 
@@ -453,6 +467,7 @@ test "every row lies inside its link's checked bytes and no two rows of a link r
             try testing.expect(apart or bits_apart);
         }
     }
-    // the power controller's ten: each deck's slider, SHIFT, JOG MODE, TEMPO RESET and knob
-    try testing.expectEqual(@as(usize, 10), max_changes);
+    // the power controller's sixteen: each deck's slider, SHIFT, JOG MODE, TEMPO RESET, LOOP IN,
+    // LOOP OUT, RELOOP and knob
+    try testing.expectEqual(@as(usize, 16), max_changes);
 }

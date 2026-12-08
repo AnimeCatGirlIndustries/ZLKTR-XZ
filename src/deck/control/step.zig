@@ -194,6 +194,18 @@ pub fn step(state: *State, input: Input) Effects {
                         effects.add(.{ .deck = .{ .deck = deck, .command = .{ .tempo_reset = .{ .shift = shift } } } });
                     }
                 },
+                // The loop keys: each press an event on its deck's ring. What it does, and whether it
+                // is refused, is the deck's, which alone knows its loop; SHIFT with IN it reads in
+                // its surface.
+                .loop_in => |deck| if (!change.level and change.value != 0) {
+                    effects.add(.{ .deck = .{ .deck = deck, .command = .loop_in } });
+                },
+                .loop_out => |deck| if (!change.level and change.value != 0) {
+                    effects.add(.{ .deck = .{ .deck = deck, .command = .loop_out } });
+                },
+                .reloop => |deck| if (!change.level and change.value != 0) {
+                    effects.add(.{ .deck = .{ .deck = deck, .command = .reloop } });
+                },
                 // VINYL SPEED ADJUST: the brake, the start or the lift, whichever it sets now,
                 // once it has caught the value; a turn past its dead band shows the overlay.
                 .vinyl_speed => |deck| {
@@ -939,4 +951,17 @@ test "no input leaves more to be done than an input may" {
         try testing.expect(step(&state, first).len <= Effects.max);
         for (inputs) |second| try testing.expect(step(&state, second).len <= Effects.max);
     }
+}
+
+test "LOOP IN, LOOP OUT and RELOOP/EXIT pressed are each its event on that deck's ring, SHIFT or not; let go, or found down after a gap, nothing" {
+    var state: State = .{};
+    try expectCommand(.left, .loop_in, step(&state, changed(.{ .loop_in = .left }, 1)));
+    try expectNothing(step(&state, changed(.{ .loop_in = .left }, 0)));
+    try expectCommand(.left, .loop_out, step(&state, changed(.{ .loop_out = .left }, 1)));
+    try expectCommand(.right, .reloop, step(&state, changed(.{ .reloop = .right }, 1)));
+    // SHIFT with IN is the same event: the deck reads SHIFT in its surface
+    _ = step(&state, changed(.{ .shift = .left }, 1));
+    try expectCommand(.left, .loop_in, step(&state, changed(.{ .loop_in = .left }, 1)));
+    try expectNothing(step(&state, level(.{ .loop_out = .right }, 1)));
+    try expectNothing(step(&state, level(.{ .reloop = .left }, 1)));
 }

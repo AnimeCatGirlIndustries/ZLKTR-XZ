@@ -394,40 +394,26 @@ A drive's file is applied only while no hand has changed anything since the star
 (`State.changed` is 0): each time and the lock taken, the knob to catch up. The tempo and its
 lock are not kept.
 
-## CUE and the loop keys: the controls' half (Proposed)
+## CUE and the loop keys: the controls' half
 
-Not built. Agreed with the cues and loops line, whose half (what the deck and the engine do
-with each) is [engine.md](engine.md), "Proposed: cues and loops".
+What the deck and the engine do with each is [engine.md](engine.md) and
+[deck.md](deck.md), "Cues and loops".
 
 | Key | Read by | What the controls do |
 |---|---|---|
 | CUE | the deck: byte 5 of the jog's reply, an edge given by `jog/tracker.zig` | nothing. Its gating is the platter's machine; the only control state the deck needs with it is SHIFT, which the surface carries |
-| IN, OUT, RELOOP/EXIT, 4 BEAT/8 BEAT; later CALL, MEMORY, DELETE | the controls, once charted: no row in `links/control_map.zig` yet, and which link carries them is not known | each press an event on the deck's ring |
-
-The events, each happened once, as `tempo_reset`:
-
-| Event | Carries |
-|---|---|
-| `loop_in`, `loop_out` | `at_ns`: the monotonic time of the key's reply. The deck sets the end at the frame heard then, from its report's clock, rounded to a whole frame of the arena |
-| `reloop` | `at_ns`. RELOOP/EXIT toggles; whether a loop is held is the deck's to know |
-| `beat_loop` | `beats`: 4 or 8, and `at_ns`. Refused by the controls while a deck has no beat grid, as BEAT is: a beat's length comes only from core's grid |
-| later `call`, `memory`, `delete` | `call` its way, back or on |
-
-The holds, as levels in the published surface beside `shift`:
-
-| Field | Is |
-|---|---|
-| `in_held`, `out_held` | IN or OUT held: with a turn of the jog, IN ADJUST and OUT ADJUST move that end. The turn's gating is the platter's machine (the jog line's) |
+| LOOP IN, LOOP OUT, RELOOP/EXIT | the controls: the power controller's reply, LOOP IN byte 8 bit 0, LOOP OUT byte 8 bit 1, RELOOP byte 9 bit 0, the right deck's each the left's byte plus 12 (`links/control_map.zig`; candidates, read from the stock host's reading of the reply in `../xz-vault`, not yet seen on the unit) | each press its event on that deck's ring: `loop_in`, `loop_out`, `reloop`, with nothing carried. The deck takes the press at the turn it reads it |
+| 4 BEAT/8 BEAT; later CALL, MEMORY, DELETE | not bound: a beat loop needs a beat grid, which no deck has. Their bits are read too (the same reading: 4 BEAT byte 8 bit 2, CALL NEXT and PREV bits 4 and 5, MEMORY bit 6, DELETE bit 7) | nothing yet |
 
 Rules:
 
-- A key found down at a link's first reply, or the first after lost replies, is a level, not a press: nothing is sent.
-- The controls send every charted press. A loop key on an empty deck, OUT with no IN, RELOOP/EXIT with no loop: refused and counted by the deck, which alone knows its state.
+- A press is a change to down. A key found down at a link's first reply, or the first after lost replies, is a level, not a press: nothing is sent. Let go is nothing.
+- Every press is sent. A loop key on an empty deck, OUT with no IN, RELOOP/EXIT with no loop: refused and counted by the deck, which alone knows its state.
+- SHIFT with LOOP IN (back to the loop's start) is the deck's to read, from SHIFT in its surface: the same `loop_in` is sent.
+- No long press: LOOP IN held is a 4-beat loop on the stock unit, which needs a grid.
+- IN ADJUST and OUT ADJUST (IN or OUT held while the jog turns) are not built: they wait on the jog line's rate and a reader.
 - The keys' lights (CUE, IN, OUT, RELOOP) follow the deck's report (a cue set, a loop held, a loop set and not held), not the presses: the links line's.
 - Stored points are core's `model.points`; the controls hold none.
-
-Needs a reading: which link and bits carry each loop key, and the names printed on the unit,
-by a charting run with each key pressed.
 
 ## The play meter (Proposed)
 

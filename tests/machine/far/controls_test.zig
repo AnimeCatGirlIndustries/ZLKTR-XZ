@@ -259,7 +259,7 @@ test "LOAD pressed at its link's far end is a load asked of the disk thread, wit
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => bound += 1,
-            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
+            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .vinyl_speed => {},
         }
     }
     if (bound == 0) {
@@ -278,7 +278,7 @@ test "LOAD pressed at its link's far end is a load asked of the disk thread, wit
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => |of| try press(&running, row, &loadAsked, of),
-            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .vinyl_speed => {},
+            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .vinyl_speed => {},
         }
     }
 }
