@@ -39,6 +39,9 @@ pub const DeckView = struct {
     frames: u32 = 0,
     /// What the deck's lane says of the load asked of it, beside the track it holds.
     next: Next = .none,
+    /// Whether the deck holds a track. With no name it is one the lane no longer says (let go
+    /// for the next): still the deck's, so its band is not an empty deck's.
+    holds: bool = false,
 };
 
 /// A load asked of a deck's lane and not yet held: the file's name while it loads, or why it
@@ -67,11 +70,12 @@ pub fn of(report: *const engine.Report, said: *const lane.Said, overview_of: ?Lo
     const loaded = report.of orelse return .{ .next = next };
     const track: *const lane.Track = switch (said.held) {
         .ready, .gone => |*t| t,
-        .none => return .{ .next = next },
+        .none => return .{ .next = next, .holds = true },
     };
-    if (!std.meta.eql(track.loaded, loaded)) return .{ .next = next };
+    if (!std.meta.eql(track.loaded, loaded)) return .{ .next = next, .holds = true };
     return .{
         .next = next,
+        .holds = true,
         .name = track.name.slice(),
         .playing = switch (report.transport) {
             .playing => true,
@@ -223,7 +227,7 @@ pub fn build(list: *List, decks: *const [board.decks]DeckView, blink_on: bool) v
         var why: [32]u8 = undefined;
         // a deck that holds no track says only what is asked of it: the file it loads, dim,
         // and LOADING on the blink; or NOT LOADED and why
-        if (deck.name.len == 0) {
+        if (deck.name.len == 0 and !deck.holds) {
             switch (deck.next) {
                 .none => {},
                 .loading => |name| {
@@ -237,12 +241,16 @@ pub fn build(list: *List, decks: *const [board.decks]DeckView, blink_on: bool) v
             }
             continue;
         }
-        list.text(&face.face, x, b.y + pad, deck.name, text_w, palette.label, whole);
-        list.text(&face.face, x, second, if (deck.playing) playing else paused, text_w, palette.label, whole);
-        var buf: [tempo_chars]u8 = undefined;
-        const tempo = tempoText(deck.tempo_ppm, &buf);
-        const right: i16 = @intCast(@as(i32, b.x) + half_w - pad - draw.text.measure(&face.face, tempo));
-        list.text(&face.face, right, second, tempo, text_w, palette.label, whole);
+        // a track the lane no longer names (let go for the next) has no lines of its own:
+        // only the next under where they would be
+        if (deck.name.len != 0) {
+            list.text(&face.face, x, b.y + pad, deck.name, text_w, palette.label, whole);
+            list.text(&face.face, x, second, if (deck.playing) playing else paused, text_w, palette.label, whole);
+            var buf: [tempo_chars]u8 = undefined;
+            const tempo = tempoText(deck.tempo_ppm, &buf);
+            const right: i16 = @intCast(@as(i32, b.x) + half_w - pad - draw.text.measure(&face.face, tempo));
+            list.text(&face.face, right, second, tempo, text_w, palette.label, whole);
+        }
         // under them, the next track: LOADING and its name on the blink, or why it was refused
         switch (deck.next) {
             .none => {},
@@ -400,12 +408,14 @@ test "a deck that holds nothing, or whose lane speaks of another load, shows no 
     // the deck is empty, whatever its lane says
     try testing.expectEqual(DeckView{}, of(&reported(null, .stopped, 0), &.{ .held = .{ .ready = held(first, "tone.wav") } }, null, null, 0));
     // the lane is ready with the next load while the deck still plays the one before
-    try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.{ .held = .{ .ready = held(next, "other.wav") } }, null, null, 0));
+    try testing.expectEqual(DeckView{ .holds = true }, of(&reported(first, .playing, 0), &.{ .held = .{ .ready = held(next, "other.wav") } }, null, null, 0));
     // the lane has nothing to say of a track
-    try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.{}, null, null, 0));
-    // a load asked and nothing held: no track, the load its next
+    try testing.expectEqual(DeckView{ .holds = true }, of(&reported(first, .playing, 0), &.{}, null, null, 0));
+    // a load asked and nothing held while the deck plays the last: a track not named, the
+    // load its next
     const asked = of(&reported(first, .playing, 0), &.{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } }, null, null, 0);
     try testing.expectEqualStrings("", asked.name);
+    try testing.expect(asked.holds);
     try testing.expectEqualStrings("next.wav", asked.next.loading);
 }
 
@@ -533,6 +543,7 @@ test "a lane's asked load is the deck's next, whether or not it holds a track" {
     const loading_only: lane.Said = .{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } };
     const empty = of(&reported(null, .stopped, 0), &loading_only, null, null, 0);
     try testing.expectEqualStrings("", empty.name);
+    try testing.expect(!empty.holds);
     try testing.expectEqualStrings("next.wav", empty.next.loading);
     // a track held and playing, the next refused: the track as it was, and why
     const refused: lane.Said = .{ .held = .{ .ready = held(first, "tone.wav") }, .asked = .{ .refused = .{ .request = 3, .why = .unsupported_rate } } };
@@ -578,6 +589,16 @@ test "a deck playing while the next loads: its own lines, and LOADING and the ne
     build(&list, &.{ .{}, .{ .name = "NOW.WAV", .playing = true, .next = .{ .loading = "NEXT.WAV" } } }, true);
     try testing.expectEqualStrings("NOW.WAV", bandLine(&list, .right, pad, &buf));
     try testing.expectEqualStrings("LOADINGNEXT.WAV", bandLine(&list, .right, third, &buf));
+}
+
+test "a deck playing a track its lane let go for the next: no lines of its own, and the next under where they would be" {
+    var list: List = .empty;
+    var buf: [128]u8 = undefined;
+    const third: i16 = 3 * pad + 2 * face.line;
+    build(&list, &.{ .{ .holds = true, .playing = true, .next = .{ .loading = "NEXT.WAV" } }, .{} }, true);
+    try testing.expectEqualStrings("", bandLine(&list, .left, pad, &buf));
+    try testing.expectEqualStrings("", bandLine(&list, .left, pad + pad + face.line, &buf));
+    try testing.expectEqualStrings("LOADINGNEXT.WAV", bandLine(&list, .left, third, &buf));
 }
 
 test "a refused load: NOT LOADED on an empty deck, and why in the mark's ink on the third line, held or not" {

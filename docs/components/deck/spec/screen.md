@@ -279,6 +279,12 @@ core's word for the refusal (`core.Refusal`), its parts spaced: `UNSUPPORTED RAT
 STICK`, `TOO LONG`. It stands until the next load is asked of the lane, which is state: it
 has no time of its own (`decks.of`, `decks.build`).
 
+A deck whose report names a load that its lane does not say (the lane has let it go for the
+next, or speaks of another) still holds a track, whose name is not shown over it: lines 1
+and 2 are empty, line 3 is as above, and there is no strip, lane or line (`DeckView.holds`).
+It is not drawn as an empty deck, so the next file's name never sits where a playing track's
+would.
+
 ### The overview strip and the scrolling lane
 
 Drawn for a deck that holds a track.
