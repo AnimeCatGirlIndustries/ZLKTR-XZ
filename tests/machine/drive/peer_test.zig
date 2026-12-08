@@ -801,6 +801,8 @@ test "the network thread and the disk thread together: a desktop announcing itse
     try joined_shared.init();
     defer joined_shared.deinit();
     joined_net.init(&joined_shared, ours, "net-disk-test");
+    // the machine's network for this case is the loopback, the group routed over it
+    joined_net.network = .{ .name = "lo" };
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &joined_shared.peers, .ours = ours });
     defer running.end();

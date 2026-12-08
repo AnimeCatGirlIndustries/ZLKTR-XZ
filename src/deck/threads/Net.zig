@@ -76,6 +76,8 @@ comptime {
     std.debug.assert(ring_entries >= std.enums.values(Tag).len + 2 * config.net.connections);
     // what `init` gives discovery is a name and a port it takes
     std.debug.assert(@import("zlktr_core").discovery.nameOk(config.net.name) and config.net.port != 0);
+    // a connection waits for a code a person types for as long as the code stands
+    std.debug.assert(config.net.prove_within_ms * std.time.ns_per_ms >= @import("zlktr_core").constants.ninep.pairing.code_life_ns);
 }
 
 /// A connection being served: its socket, core's link over the tree, and what of the
@@ -88,6 +90,8 @@ const Served = struct {
     /// The connection is over: closed once nothing of it is in flight.
     closing: bool = false,
     shut: bool = false,
+    /// When it was accepted: closed if it has not proved itself by `net.prove_within_ms`.
+    accepted_ns: u64 = 0,
 };
 
 shared: *Shared,
@@ -114,8 +118,12 @@ republish: bool = false,
 /// A failed send keeps its datagram until it is tried again or the membership changes.
 datagram_pending: usize = 0,
 send_after_ns: u64 = 0,
-/// A datagram received, and one to send.
+/// A datagram received, and one to send; the receive's header, its one vector, and the
+/// room for what the kernel says of where the datagram came from.
 datagram_in: [mdns.datagram_most]u8 = undefined,
+datagram_message: linux.msghdr = undefined,
+datagram_vector: std.posix.iovec = undefined,
+datagram_arrival: [os.net.arrival_bytes]u8 align(@alignOf(linux.cmsghdr)) = undefined,
 datagram_out: [mdns.datagram_most]u8 = undefined,
 /// The pairing as last published: its peer's name is filled in when discovery hears it.
 pairing: net.pairing.Pairing = .{},
@@ -126,6 +134,20 @@ wait_for: linux.kernel_timespec = .{ .sec = 0, .nsec = 0 },
 /// the build `device` names. Nothing runs until `start`.
 pub fn init(self: *Net, shared: *Shared, uid: tree.Uid, program: []const u8) void {
     self.* = .{ .shared = shared, .host = .init(uid, program), .port = config.net.port, .discovery = Discovery.init(.{ .uid = uid, .kind = .deck, .name = config.net.name, .host_prefix = "deck", .port = config.net.port }) catch unreachable }; // config's name and port, checked below
+}
+
+/// Make the thread's value again after it ended by itself, to be started again: as
+/// `init` makes it, keeping the session keys kept (a desktop that paired comes back with
+/// its key) and the interface it was told is the network's. The code shown, if one was,
+/// is gone with the thread.
+pub fn again(self: *Net) void {
+    var pairs = self.host.pairs;
+    pairs.cancel(.from(os.sys.monotonicNs()));
+    _ = pairs.take();
+    const network = self.network;
+    self.init(self.shared, self.host.uid, self.host.program);
+    self.host.pairs = pairs;
+    self.network = network;
 }
 
 pub fn start(self: *Net) std.Thread.SpawnError!void {
@@ -189,6 +211,7 @@ fn run(self: *Net, thread: *Thread) !void {
             if (view.ended) |why| if (view.code == null) log.info("the pairing code is gone: {t}", .{why});
         }
         self.discover(&group, now);
+        self.unproved(now);
 
         if (!armed.accept and self.free() != null) {
             _ = try io.accept(@backingInt(Tag.accept), listener, null, null, linux.SOCK.CLOEXEC);
@@ -205,6 +228,7 @@ fn run(self: *Net, thread: *Thread) !void {
             var wait: ?u64 = if (self.look_at_ns) |at| at -| now else null;
             if (self.host.pairs.showing()) wait = @min(wait orelse std.math.maxInt(u64), config.net.tick_ms * std.time.ns_per_ms);
             if (self.discoveryDue()) |at| wait = @min(wait orelse std.math.maxInt(u64), at -| now);
+            if (self.proveBy()) |at| wait = @min(wait orelse std.math.maxInt(u64), at -| now);
             if (wait) |w| {
                 self.wait_for = .{ .sec = @intCast(w / std.time.ns_per_s), .nsec = @intCast(w % std.time.ns_per_s) };
                 _ = try io.timeout(@backingInt(Tag.tick), &self.wait_for, 0, 0);
@@ -216,7 +240,8 @@ fn run(self: *Net, thread: *Thread) !void {
             armed.changed = true;
         }
         if (!armed.mdns) {
-            _ = try io.recv(@backingInt(Tag.mdns), group.fd, .{ .buffer = &self.datagram_in }, 0);
+            os.net.receiving(&self.datagram_message, &self.datagram_vector, &self.datagram_in, &self.datagram_arrival);
+            _ = try io.recvmsg(@backingInt(Tag.mdns), group.fd, &self.datagram_message, 0);
             armed.mdns = true;
         }
         for (&self.connections, 0..) |*c, i| try arm(&io, c, i);
@@ -252,7 +277,12 @@ fn run(self: *Net, thread: *Thread) !void {
                 .tick => armed.tick = false,
                 .mdns => {
                     armed.mdns = false;
-                    if (group.joined != null and cqe.res > 0) self.discovery.heard(self.datagram_in[0..@intCast(cqe.res)], os.sys.monotonicNs());
+                    // heard only from the joined interface, sent to the group or to the
+                    // deck: a datagram from anywhere else is not the link's
+                    if (group.joined) |joined| if (cqe.res > 0) if (os.net.arrival(&self.datagram_message)) |from| {
+                        if (from.index == joined.index and (std.mem.eql(u8, &from.destination, &mdns.group) or std.mem.eql(u8, &from.destination, &joined.address)))
+                            self.discovery.heard(self.datagram_in[0..@intCast(cqe.res)], os.sys.monotonicNs());
+                    };
                 },
                 // an interface, an address or a route changed, or the kernel's words were
                 // too many to keep (`NOBUFS`), which says the same: the interface is looked
@@ -342,6 +372,7 @@ fn accepted(self: *Net, res: i32) void {
     _ = os.net.noDelay(res);
     reset(c);
     c.fd = res;
+    c.accepted_ns = os.sys.monotonicNs();
     c.link.init();
 }
 
@@ -518,6 +549,34 @@ fn turn(self: *Net, group: *multicast.Socket, now: u64) void {
             if (self.shared.peer_wake) |wake| os.sys.signal(wake);
         }
     }
+}
+
+/// Every connection that has not proved itself by its time is ended: it holds a place no
+/// client that can prove itself may have.
+pub fn unproved(self: *Net, now: u64) void {
+    for (&self.connections) |*c| {
+        if (c.fd == null or c.closing or c.link.sealed != null) continue;
+        if (now < c.accepted_ns + config.net.prove_within_ms * std.time.ns_per_ms) continue;
+        log.warn("a connection did not prove itself within {d} ms: closed", .{config.net.prove_within_ms});
+        c.closing = true;
+        // with nothing of it in flight no completion will close it: closed now
+        if (!c.receiving and !c.sending) {
+            c.link.closed(&self.host);
+            os.sys.close(c.fd.?);
+            reset(c);
+        }
+    }
+}
+
+/// When the next connection not yet proved runs out of time, if one is open.
+fn proveBy(self: *const Net) ?u64 {
+    var soonest: ?u64 = null;
+    for (&self.connections) |*c| {
+        if (c.fd == null or c.closing or c.link.sealed != null) continue;
+        const by = c.accepted_ns + config.net.prove_within_ms * std.time.ns_per_ms;
+        soonest = @min(soonest orelse by, by);
+    }
+    return soonest;
 }
 
 /// Whether a connection has a receive or a send in flight.

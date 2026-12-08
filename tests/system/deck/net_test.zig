@@ -607,6 +607,27 @@ test "discovery looks again after a failed join, and only then; a failed send ke
     try testing.expectEqual(@as(u64, 0), thread.send_after_ns);
 }
 
+test "a connection that has not proved itself by its time is closed, its place free again; one that has stays" {
+    try shared.init();
+    defer shared.deinit();
+    thread.init(&shared, deck_uid, "test-build");
+    var pair: [2]i32 = undefined;
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair)));
+    defer os.sys.close(pair[1]);
+    const prove_ns = deck.config.net.prove_within_ms * std.time.ns_per_ms;
+    const c = &thread.connections[0];
+    c.fd = pair[0];
+    c.link.init();
+    c.accepted_ns = 1_000;
+    thread.unproved(1_000 + prove_ns - 1);
+    try testing.expectEqual(@as(?i32, pair[0]), c.fd);
+    thread.unproved(1_000 + prove_ns);
+    try testing.expectEqual(@as(?i32, null), c.fd);
+    // the far end sees its connection closed
+    var byte: [1]u8 = undefined;
+    try testing.expectEqual(@as(usize, 0), linux.read(pair[1], &byte, 1));
+}
+
 test "a code ended at the deck is said cancelled, and a desktop that types it then is refused" {
     const brought = try loopbackUp();
     defer if (brought) loopbackDown();

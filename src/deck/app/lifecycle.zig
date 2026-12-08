@@ -360,6 +360,8 @@ pub fn run() Exit {
     var reports: [board.decks]u32 = @splat(0);
     var counts: [board.decks]engine.report.Counts = @splat(.{});
     var first = true;
+    // how many times the network thread was started again after it ended by itself
+    var net_restarts: u32 = 0;
     // what the draw thread had said when it was last said in the log
     var drawn: Draw.Said = .{};
     // what the controls thread had counted when it was last said in the log
@@ -388,6 +390,23 @@ pub fn run() Exit {
                 log.err("the controls thread has ended by itself", .{});
                 return .internal;
             }
+            // the network thread ended by itself: joined and started again at once, its
+            // session keys kept; a PAIR asked meanwhile waits on its ring for the thread that
+            // comes back. A deck that cannot serve still plays: this ends nothing
+            if (serving) switch (network.thread.current()) {
+                .ended => |fault| {
+                    network.thread.join();
+                    net_restarts +%= 1;
+                    // said the first times and then now and again, not at every beat
+                    if (net_restarts <= 3 or net_restarts % 60 == 0) log.err("the network thread has ended by itself ({t}): started again ({d} times)", .{ fault, net_restarts });
+                    network.again();
+                    network.start() catch |e| {
+                        log.warn("the network thread cannot be started again ({t}): the deck serves nothing", .{e});
+                        serving = false;
+                    };
+                },
+                else => {},
+            };
             var going = true;
             for (std.enums.values(board.Deck), &decks, &decks_shared, &reports, &counts) |which, *d, *of_deck, *said, *counted| {
                 if (d.thread.current() != .in_place) {
