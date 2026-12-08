@@ -16,7 +16,7 @@ pub const overview: draw.Ink = 3;
 pub const position: draw.Ink = 4;
 /// The playhead's line across a deck's lanes.
 pub const playhead: draw.Ink = 5;
-/// A deck's lane's waveform: the first lane's colour of xzii's eight.
+/// A deck's lane's waveform: the first lane's colour of the design guide's eight.
 pub const lane: draw.Ink = 6;
 /// The brake and start overlay's panel, behind its cells.
 pub const panel: draw.Ink = 7;
@@ -27,8 +27,7 @@ pub const dim: draw.Ink = 9;
 /// The mark on what is chosen, or what the knob sets.
 pub const chosen: draw.Ink = 10;
 
-/// The colour of each ink, by its number: the design guide's (xzii deck/ui/palette.zig,
-/// `built_in`), and the overlay's, chosen beside them (a grey a step above the columns, a
+/// The colour of each ink, by its number: the design guide's, and the overlay's, chosen beside them (a grey a step above the columns, a
 /// step above that, a grey between the strip's and the columns', and the playhead mark's
 /// amber).
 pub const built_in = [_]Colour{

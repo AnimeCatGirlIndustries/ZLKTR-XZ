@@ -2,8 +2,7 @@
 //! between them, each with a band at its top that names its track, says whether it plays
 //! and gives its tempo, and under it, along the deck's outer edge, the whole track's
 //! waveform with a mark where the playhead is; beside that strip the deck's lane, its
-//! track scrolling past the playhead's line, time running up. xzii's areas (its
-//! ui/Controller.zig, ui/layout.zig and ui/view.zig), with one lane a deck.
+//! track scrolling past the playhead's line, time running up. One lane a deck.
 //!
 //! `build` is the whole of it: a list made from what it is given and nothing else.
 const std = @import("std");

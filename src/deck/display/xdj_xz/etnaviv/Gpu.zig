@@ -3,7 +3,6 @@
 //! the display's card, and a command stream submitted, which gives back a fence: a
 //! descriptor that signals when the core has run the stream. The kernel's driver is asked
 //! directly; no libdrm and no Mesa. `prepare` is pure.
-//! xzii deck/gfx/etnaviv/Device.zig, less the 2D core's half.
 const std = @import("std");
 const os = @import("os");
 const config = @import("../../../config.zig");

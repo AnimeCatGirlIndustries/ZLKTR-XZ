@@ -8,8 +8,7 @@
 //! glyph, found by index with no search; no shaping. A face holds the first 256 code points
 //! so far: the faces baked from a font file bring more, a block of 256 at a time.
 //!
-//! The rules of a run are xzii's assets spec's (docs/components/assets/spec/README.md, "From
-//! text to glyphs"): bytes that are not UTF-8 are one missing-glyph box and reading goes on
+//! The rules of a run: bytes that are not UTF-8 are one missing-glyph box and reading goes on
 //! at the next byte; a code point the face has no glyph for is the box; a control draws
 //! nothing and takes no width; a line break ends the run; a run that does not fit is cut at
 //! a glyph's edge. A run is at most `run_most` glyphs and reads at most four bytes a glyph,

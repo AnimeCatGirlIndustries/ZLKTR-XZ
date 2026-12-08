@@ -11,7 +11,6 @@
 //! flips at the next refresh, and `shown` says when that was, once the card's descriptor
 //! (`fd`) is readable. A frame is drawn only when the one before has been shown, so no
 //! frame is drawn that cannot be shown and nothing the core still reads is written.
-//! xzii deck/display/Screen.zig.
 const std = @import("std");
 const os = @import("os");
 const draw_ = @import("draw");
@@ -74,8 +73,8 @@ times: Times = .{},
 committed_ns: ?u64 = null,
 
 /// The parts of a frame, in microseconds, each the longest yet: the painter and its
-/// encoding, the graphics core's submit call (which xzii measured at up to 15.2 ms on the
-/// unit, the plan's N1), the flip's commit, and from the commit to the frame shown.
+/// encoding, the graphics core's submit call (measured at up to 15.2 ms on the
+/// unit), the flip's commit, and from the commit to the frame shown.
 pub const Times = struct {
     paint_us: u32 = 0,
     submit_us: u32 = 0,
@@ -153,7 +152,7 @@ pub fn periodNs(self: *const Display) u64 {
 }
 
 /// When the picture's row `y` of the frame drawn next is lit: the refresh after the last
-/// shown, then the mode's blanking and `y` rows of it (xzii display/Screen.zig, `scanoutNs`).
+/// shown, then the mode's blanking and `y` rows of it.
 /// Null before any frame has been shown. The panel's own delay from its input to light is
 /// not counted.
 pub fn litNs(self: *const Display, y: u16) ?u64 {

@@ -1,5 +1,5 @@
 //! The Vivante 3D core's registers, as far as the stream uses them: the resolve engine, then
-//! drawing. xzii deck/gfx/viv3d/regs.zig, less what only its probes used.
+//! drawing.
 //! Names and values are the etnaviv project's register database's (rnndb/state_3d.xml,
 //! stripe RS); the sequence is Mesa's for a core with more than one pixel pipe
 //! (etnaviv_rs.c). Read, never linked.

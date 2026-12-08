@@ -29,10 +29,10 @@ pub const Box = struct {
 };
 
 /// The parts of a panel. BRAKE and START side by side, and under them LIFT, which the knob
-/// sets (LIFT with JOG MODE held, D122) and a touch does nothing to; beside LIFT the
+/// sets (LIFT with JOG MODE held) and a touch does nothing to; beside LIFT the
 /// lock; the time presets two by two, BEAT in the bank's fourth place; the beat fractions two
-/// by two. The lift's row is the screen's choice of where it goes (D117 says only that the
-/// panel shows it), made because a third value does not fit beside BRAKE and START.
+/// by two. The lift's row is the screen's choice of where it goes (the rule says only that
+/// the panel shows it), made because a third value does not fit beside BRAKE and START.
 pub const Part = enum { brake, start, lift, lock, immediate, turntable, power, beat, eighth, quarter, half, one };
 
 /// The parts a touch acts on.
@@ -122,8 +122,8 @@ pub fn opener(deck: board.Deck) Box {
 pub const Tab = enum(u8) { deck, mixer, system, info, network };
 
 /// The settings menu while it is open: the tab shown, and how many rows it is scrolled
-/// from the top. The controller holds it and the scene draws it (ui-plan.md, "The menu's
-/// seam, agreed").
+/// from the top. The controller holds it and the scene draws it (spec/screen.md, "The
+/// settings menu").
 pub const Menu = struct { tab: Tab, scroll: u16 = 0 };
 
 /// INFO's rows, top to bottom: a heading before each group. A fixed list, so its count is
@@ -216,8 +216,8 @@ pub fn scrollMost(t: Tab) u16 {
 /// row, each the first of its tab's rows.
 pub const MenuPart = enum(u8) { pair, jog_display, files };
 
-/// DECK's rows, top to bottom: the jogs' display's mode, one for the machine (the jog display
-/// session's JD8; Colin, 2026-11-24, JDQ2: a setting of the menu's, SIMPLE by default).
+/// DECK's rows, top to bottom: the jogs' display's mode, one for the machine: a setting of
+/// the menu's, SIMPLE by default.
 pub const DeckRow = enum(u8) { jog_display };
 
 /// SYSTEM's rows, top to bottom.

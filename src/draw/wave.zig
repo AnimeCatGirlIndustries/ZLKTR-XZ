@@ -104,10 +104,10 @@ pub const Look = struct {
 };
 
 /// The cover of a row not read yet: an even faint band the whole width, so a track that is
-/// loading shows where it will be (xzii display/Painter.zig:401, `unread_coverage`).
+/// loading shows where it will be.
 pub const unread_cover: u8 = 0x30;
 /// A read row's cover with nothing in its high band, and the most the band adds: a bar is
-/// brighter where the track has more treble (xzii display/Painter.zig:423).
+/// brighter where the track has more treble.
 pub const read_cover: u8 = 160;
 pub const high_adds: u8 = 95;
 

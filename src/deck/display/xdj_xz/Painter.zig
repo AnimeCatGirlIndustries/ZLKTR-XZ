@@ -15,17 +15,15 @@
 //! height, and what each texel row holds is kept across frames (`Slots`), so a frame writes
 //! only the rows that came into sight or changed: one or two a lane while it plays, its
 //! whole height after a jump or a load. At most a slot's width by its height a source in a
-//! frame, the bound on what a frame writes there. (The unit, 2026-11-23: both lanes written
-//! whole each frame cost the painting 10.3 ms and the panel 15 repeated refreshes in three
-//! minutes.)
+//! frame, the bound on what a frame writes there. (On the unit, both lanes written whole each
+//! frame cost the painting 10.3 ms and the panel 15 repeated refreshes in three minutes.)
 //!
 //! Pure but for the memory it is given: the atlas's texels and the vertices are the
 //! graphics cores', mapped, and what the scrolling slots hold is the caller's to keep; this
 //! writes them and builds the stream. A frame's work is
 //! bounded by the list's two sizes and the waveforms' slots, which a display states. It is
 //! called only once the frame before has been shown, which was after the core had drawn
-//! it, so nothing it writes is being read. xzii deck/display/Painter.zig,
-//! its fills and its text.
+//! it, so nothing it writes is being read.
 const std = @import("std");
 const draw = @import("draw");
 const core = @import("zlktr_core");

@@ -7,7 +7,6 @@
 //!
 //! Every state a draw depends on is set by the draw: the stream assumes nothing of the
 //! core's. The registers and the values this core takes are regs.zig's.
-//! xzii deck/gfx/viv3d/Stream.zig, less what only its probes called.
 const std = @import("std");
 const reg = @import("regs.zig");
 
@@ -443,8 +442,7 @@ test "a draw: its states, the buffers as relocations, two fragment instructions,
     try testing.expectEqual(@as(u32, 128), lastState(w, reg.te_sampler_linear_stride_0).?);
     const sampler = lastState(w, reg.te_sampler_config0_0).?;
     try testing.expect(sampler & reg.te_config0_v_clamp != 0 and sampler & reg.te_config0_u_clamp != 0);
-    // the words themselves, as xzii's stream carried them to the unit's core: the port has
-    // changed none of them
+    // the words themselves, as they are known to draw on the unit's core
     try testing.expectEqual(@as(u32, 0x003088D2), sampler);
     try testing.expectEqual(@as(u32, 0x00100F06), lastState(w, reg.pe_color_format).?);
     try testing.expectEqual(@as(u32, 0x05400541), lastState(w, reg.pe_alpha_config).?);

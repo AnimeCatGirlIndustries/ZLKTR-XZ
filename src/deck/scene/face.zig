@@ -1,5 +1,4 @@
-//! The face the screen's text is set in until fonts are baked: xzii's stand-in (its
-//! deck/gfx/font.zig and the cells its painter laid out, display/Painter.zig:41-73), as a
+//! The face the screen's text is set in until fonts are baked: a stand-in, as a
 //! `draw.Face`. It has a space, the digits, the capitals and the marks numbers are written
 //! with (. + - % /): five by seven drawings, each drawn twice its size in a cell 12 wide and 16
 //! tall with a pixel's margin. A small letter is its capital. What it lacks is the box.
@@ -26,8 +25,8 @@ const box_drawing = drawings - 1;
 const page_w = across * cell_w;
 const page_h = ((drawings + across - 1) / across) * cell_h;
 
-/// The drawings: five by seven, a row five bits with the left pixel the highest (xzii
-/// deck/gfx/font.zig, and the box, which is new).
+/// The drawings: five by seven, a row five bits with the left pixel the highest; the last
+/// is the box.
 const drawn = [drawings][7]u5{
     .{ 0, 0, 0, 0, 0, 0, 0 },
     .{ 0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110 },
