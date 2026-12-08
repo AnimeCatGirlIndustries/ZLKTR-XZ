@@ -158,8 +158,29 @@ pub const menu: Box = .{
     .h = config.panel.height - screen.header_height,
 };
 
-const tabs = std.enums.values(Tab).len;
-const tab_w = (menu.w - (tabs + 1) * screen.menu_pad) / tabs;
+/// The `i`th of `n` cells along the menu's top, the space round them: the tabs, and the
+/// browser's buttons in their place.
+fn topCell(i: u16, comptime n: u16) Box {
+    const w = (menu.w - (n + 1) * screen.menu_pad) / n;
+    return .{
+        .x = menu.x + @as(i16, @intCast(screen.menu_pad + i * (w + screen.menu_pad))),
+        .y = menu.y + screen.menu_pad,
+        .w = w,
+        .h = screen.menu_tab,
+    };
+}
+
+/// The `n`th row `h` high down the menu from `top`, across it inside its space: a tab's
+/// rows, and the browser's.
+fn rowAt(top: i16, n: u16, h: u16) Box {
+    return .{
+        .x = menu.x + screen.menu_pad,
+        .y = top + @as(i16, @intCast(n * h)),
+        .w = menu.w - 2 * screen.menu_pad,
+        .h = h,
+    };
+}
+
 /// Where the rows are: under the tabs to the menu's foot, the space round them.
 const rows_top = menu.y + screen.menu_pad + screen.menu_tab + screen.menu_pad;
 const rows_h = menu.y + menu.h - screen.menu_pad - rows_top;
@@ -169,12 +190,7 @@ pub const rows_fit: u16 = rows_h / screen.menu_row;
 
 /// A tab's place along the menu's top.
 pub fn tabBox(t: Tab) Box {
-    return .{
-        .x = menu.x + @as(i16, @intCast(screen.menu_pad + @as(u16, @backingInt(t)) * (tab_w + screen.menu_pad))),
-        .y = menu.y + screen.menu_pad,
-        .w = tab_w,
-        .h = screen.menu_tab,
-    };
+    return topCell(@backingInt(t), std.enums.values(Tab).len);
 }
 
 /// The tab a touch at x, y on the open menu is on: none off them.
@@ -188,12 +204,7 @@ pub fn tab(x: i32, y: i32) ?Tab {
 /// The place of the row shown `n` rows from the top, of `rows_fit`.
 pub fn rowBox(n: u16) Box {
     std.debug.assert(n < rows_fit);
-    return .{
-        .x = menu.x + screen.menu_pad,
-        .y = rows_top + @as(i16, @intCast(n * screen.menu_row)),
-        .w = menu.w - 2 * screen.menu_pad,
-        .h = screen.menu_row,
-    };
+    return rowAt(rows_top, n, screen.menu_row);
 }
 
 /// A tab's rows: none yet on MIXER.
@@ -239,38 +250,29 @@ pub fn menuHit(t: Tab, x: i32, y: i32) ?MenuPart {
 /// A navigator's selection belongs to a published directory generation. The controller
 /// and scene use the same scroll and places; a new generation starts at its first row.
 pub const Browser = struct { generation: u32 = 0, selected: u8 = 0, scroll: u8 = 0, pending: bool = false };
+/// The browser's buttons, along the menu's top where the tabs are.
 pub const BrowserPart = enum { up, open, previous, next, refresh, close };
-const browser_buttons = std.enums.values(BrowserPart).len;
-const browser_button_w = (menu.w - (browser_buttons + 1) * screen.menu_pad) / browser_buttons;
+/// The browser's rows: under the line saying where it is, which takes a tab's row; a touch
+/// target's height each, to the menu's foot.
 pub const browser_rows_top = rows_top + screen.menu_row;
 pub const browser_rows_fit: u8 = (menu.y + menu.h - screen.menu_pad - browser_rows_top) / screen.overlay_row;
 
+/// A button's place.
 pub fn browserButton(part: BrowserPart) Box {
-    return .{
-        .x = menu.x + @as(i16, @intCast(screen.menu_pad + @as(u16, @backingInt(part)) * (browser_button_w + screen.menu_pad))),
-        .y = menu.y + screen.menu_pad,
-        .w = browser_button_w,
-        .h = screen.menu_tab,
-    };
+    return topCell(@backingInt(part), std.enums.values(BrowserPart).len);
 }
 
+/// The place of the row shown `n` rows from the top, of `browser_rows_fit`.
 pub fn browserRow(n: u8) Box {
     std.debug.assert(n < browser_rows_fit);
-    return .{
-        .x = menu.x + screen.menu_pad,
-        .y = browser_rows_top + @as(i16, n) * screen.overlay_row,
-        .w = menu.w - 2 * screen.menu_pad,
-        .h = screen.overlay_row,
-    };
+    return rowAt(browser_rows_top, n, screen.overlay_row);
 }
 
 /// A row's right end, where what it is is drawn: on the browser's first page a present
-/// stick's `EJECT`.
-pub const browser_row_end_w = 96;
-
+/// stick's `EJECT`, a target of its own.
 pub fn browserRowEnd(n: u8) Box {
     const row = browserRow(n);
-    return .{ .x = row.x + @as(i16, @intCast(row.w - browser_row_end_w)), .y = row.y, .w = browser_row_end_w, .h = row.h };
+    return .{ .x = row.x + @as(i16, @intCast(row.w - screen.browser_row_end)), .y = row.y, .w = screen.browser_row_end, .h = row.h };
 }
 
 /// A touch on the browser: a toolbar button, a row's right end, or the rest of a row.
