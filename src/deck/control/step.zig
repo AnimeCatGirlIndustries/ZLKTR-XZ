@@ -758,21 +758,21 @@ test "on the browser's first page a touch on a present stick's row end ejects it
     _ = step(&state, .{ .listing = &page });
     _ = step(&state, changed(.browse_open, 1));
     const end_0 = targets.browserRowEnd(0);
-    try expectDisk(.{ .eject = .{ .socket = .usb_1 } }, step(&state, touchAt(end_0.x + 5, end_0.y + 5, 1)));
+    try expectDisk(.{ .eject = .{ .socket = .usb_1 } }, tap(&state, touchAt(end_0.x + 5, end_0.y + 5, 1)));
     _ = step(&state, touchAt(-1, -1, 2));
     _ = step(&state, .{ .touch = .{ .at = null, .t_ns = 2 } });
     const end_1 = targets.browserRowEnd(1);
-    try expectNothing(step(&state, touchAt(end_1.x + 5, end_1.y + 5, 3)));
+    try expectNothing(tap(&state, touchAt(end_1.x + 5, end_1.y + 5, 3)));
     try testing.expectEqual(@as(u8, 1), state.browser.?.selected);
     _ = step(&state, .{ .touch = .{ .at = null, .t_ns = 4 } });
     const end_2 = targets.browserRowEnd(2);
-    try expectNothing(step(&state, touchAt(end_2.x + 5, end_2.y + 5, 5)));
+    try expectNothing(tap(&state, touchAt(end_2.x + 5, end_2.y + 5, 5)));
     try testing.expectEqual(@as(u8, 2), state.browser.?.selected);
     // in a stick's folder a row's end is the row
     _ = step(&state, .{ .touch = .{ .at = null, .t_ns = 6 } });
     const files = listedPage(13);
     _ = step(&state, .{ .listing = &files });
-    try expectNothing(step(&state, touchAt(end_0.x + 5, end_0.y + 5, 7)));
+    try expectNothing(tap(&state, touchAt(end_0.x + 5, end_0.y + 5, 7)));
 }
 
 test "LOAD on the browser's first page, the sources, asks nothing" {
