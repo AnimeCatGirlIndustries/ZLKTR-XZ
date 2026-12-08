@@ -5,9 +5,8 @@
 //!
 //! The arena holds one rate (`config.arena.rate`). A file at that rate is stored as it is.
 //! A file at another is converted once, here, with the sinc engine's `resample` at a step
-//! of the file's rate over the arena's (Colin, 2026-11-22: "we'll use the same engine, but
-//! convert once on load"; docs/components/deck/notes/sinc-plan.md, "A file at another
-//! rate"). Nothing after this knows a file had another rate.
+//! of the file's rate over the arena's (docs/components/deck/spec/files.md, "Formats and
+//! conversion"). Nothing after this knows a file had another rate.
 //!
 //! A page is made alone. The place in the file of every block of a page is worked from the
 //! block's own frame number and the two rates by whole-number division, never by a sum

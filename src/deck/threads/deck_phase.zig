@@ -1,6 +1,5 @@
-//! What a deck's thread is at with its device, as one union and two functions (zlktr-core's
-//! review, R16): what a turn is to do in a state, and the state after what the device said
-//! to it. Pure: the thread's body does what `turn` names and hands `after` what came of
+//! What a deck's thread is at with its device, as one union and two functions: what a turn
+//! is to do in a state, and the state after what the device said to it. Pure: the thread's body does what `turn` names and hands `after` what came of
 //! it, and decides nothing itself.
 //!
 //!   running    a block of the deck a period

@@ -3,8 +3,8 @@
 //! mounted taken away, and a drive's directory listed (`files/dir.zig`). Each waits in the
 //! caller, and on a failing stick for as long as the
 //! kernel's own error handling takes; made here, they hold up nothing but the next of
-//! their kind: never a read, a request or the stop (docs/components/deck/notes/
-//! files-plan.md, What the kernel gives no completion for).
+//! their kind: never a read, a request or the stop (docs/components/deck/spec/files.md,
+//! "The helper thread").
 //!
 //! It is asked through a ring and answers through another; whoever asks is woken by a
 //! counter its own ring waits on (`answered`), and never waits here. One asker.

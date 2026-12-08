@@ -1,5 +1,4 @@
-//! The format of a page of the arena: 24 bits for every file (Colin, 2026-11-22: "24 bit
-//! for one format"). A frame is two samples, left then right; a sample is three bytes, low
+//! The format of a page of the arena: 24 bits for every file. A frame is two samples, left then right; a sample is three bytes, low
 //! byte first, a signed whole number whose full scale is 2^23. So a frame is 6 bytes
 //! whatever its file was, a page holds the same count of frames for every track, and
 //! there is one way to read one.

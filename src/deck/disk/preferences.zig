@@ -1,5 +1,5 @@
-//! A DJ's settings kept on a drive (Colin, OQ3: "synced to user preferences on drive. after
-//! ~5 seconds"): what the controller holds, written to a drive's `deck.conf` in core's form
+//! A DJ's settings kept on a drive (docs/components/deck/spec/files.md, "The settings kept
+//! on a drive"): what the controller holds, written to a drive's `deck.conf` in core's form
 //! (its `settings` table and `config_file` codec), written whole and read back
 //! (`whole.zig`). Pure: the disk thread tells it what the controller published, which drives
 //! are present and which is being read for a load, asks the ops it names, tells it their
@@ -18,7 +18,7 @@
 //! comes later. With no drive that has a file, it goes to the first present. A write is not
 //! begun while that drive is being read for a load. A write that fails is tried again at
 //! the next change or on another drive. When the program stops, what is owed is written at
-//! once (Colin, 2026-11-24: "Yes, write at stop"), neither its wait nor a load waited for.
+//! once, neither its wait nor a load waited for.
 //!
 //! The values written are those that are not the table's defaults: a file of the defaults
 //! is empty.
@@ -45,13 +45,13 @@ pub const file_name = core.config_file.name;
 /// for the machine. Plain, no rules: the controller's step makes them.
 pub const Preferences = struct {
     deck: [board.decks]Deck = @splat(.{}),
-    /// What both jogs' displays show (Colin, the jog display plan's JD8; default simple).
+    /// What both jogs' displays show; simple by default.
     jog_display: jog_display.Mode = .simple,
 
     pub const Deck = struct {
         brake_ms: u16 = 0,
         start_ms: u16 = 0,
-        /// The lift ramp (D117, D118; spec/controls.md, "What is kept in deck.conf").
+        /// The lift ramp.
         lift_ms: u16 = config.control.lift_default_ms,
         locked: bool = false,
     };

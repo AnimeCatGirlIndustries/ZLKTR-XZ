@@ -2,7 +2,7 @@
 //! is to be done about it. Pure: the thread that owns the drives feeds each socket's `Drive`
 //! what happened (`Event`) and carries out what it says (`Effect`); the kernel's events, the
 //! read of a first sector, the mount and the unmount are made elsewhere
-//! (docs/components/deck/notes/files-plan.md, A volume's life).
+//! (docs/components/deck/spec/files.md, "A drive's life in a socket").
 //!
 //!   absent     nothing in the socket that is known of
 //!   checking   a block device appeared there: its first sector is being read

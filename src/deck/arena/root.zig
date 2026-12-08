@@ -1,7 +1,8 @@
 //! The audio arena, which is the deck's cache of audio: one pool of pages for every lane of
 //! both decks, filled by the disk thread and read by each deck without waiting. This file
-//! is the map: one line a file, and the arena at the deck's own sizes. The disk thread that
-//! fills the arena is not here yet (docs/components/deck/notes/cache-plan.md).
+//! is the map: one line a file, and the arena at the deck's own sizes. The disk thread
+//! fills it (`threads/Disk.zig`, `disk/Loader.zig`); its spec is
+//! docs/components/deck/spec/arena.md.
 //!
 //!   arena   the pool: its tables, a page's life, the disk thread's calls, a deck's read of a page
 //!   sample  the format of a page: 24-bit frames in, `f32` out

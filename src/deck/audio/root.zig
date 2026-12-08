@@ -1,6 +1,6 @@
 //! The deck's audio out: the kernel's PCM device a deck's blocks are written to. This file
-//! is the map: one line a file. The deck's thread that writes a device is not here yet
-//! (docs/components/deck/notes/deck-thread-plan.md, DS5).
+//! is the map: one line a file. The deck's thread that writes a device is
+//! `threads/deck.zig` (docs/components/deck/spec/deck-thread.md).
 //!
 //!   pcm     the kernel's PCM interface as data: its records, its requests, what a deck asks of a device
 //!   words   a deck's block as the device's 24-bit words; clips counted

@@ -48,9 +48,8 @@ const linux = std.os.linux;
 const log = std.log.scoped(.deck);
 
 /// The program's exit status: 0 for a requested stop, otherwise the class of what failed.
-/// The supervisor reads it. The numbers are published and are xzii's
-/// (deck/runtime/Runtime.zig:58-68), where the whole list is: usage 2 and stop_incomplete 8
-/// are not here because nothing in this program can end with them yet.
+/// The supervisor reads it. The numbers are published: usage 2 and stop_incomplete 8 are
+/// theirs too, and are not here because nothing in this program can end with them yet.
 /// Each comes back with its number when its cause does; none is ever given another.
 pub const Exit = enum(u8) {
     /// It was told to stop, and did.
@@ -66,7 +65,7 @@ pub const Exit = enum(u8) {
     /// or said what the thread cannot go on from.
     audio = 4,
     /// A ring the program waits in could not be set up, or its wait failed: this thread's,
-    /// or another thread's at its start, as in xzii; or the disk thread ended by itself.
+    /// or another thread's at its start; or the disk thread ended by itself.
     event_ring = 7,
 };
 
@@ -168,7 +167,7 @@ pub fn run() Exit {
     // each page is had when the disk thread first fills it, and the machine has nowhere to
     // page it out to. And it is not unmapped: the program's end gives it back at once,
     // where taking the mapping away is paid for by the page (a second for it on the
-    // emulator's machine, 2026-11-23)
+    // emulator's machine)
     const pages = os.sys.mapAnonymous(arena.Deck.memory_bytes) orelse {
         log.err("the arena's {d} MiB cannot be mapped", .{arena.Deck.memory_bytes / (1024 * 1024)});
         return .internal;
@@ -468,7 +467,7 @@ fn gather(g: *Gathered) void {
     for (&status.sound, &status.jogs, &decks_shared, &g.jog_replies, &g.jog_ns) |*sound, *jog, *of_deck, *last, *last_ns| {
         var report: engine.Report = undefined;
         if (of_deck.report.read(&report) != null) sound.phase = report.phase;
-        // each deck reads its own jog (the deck session's jog-read): its counts, not the
+        // each deck reads its own jog: its counts, not the
         // controls thread's replies, say whether its link answers
         var c: engine.report.Counts = undefined;
         if (of_deck.counts.read(&c) != null) {
@@ -522,9 +521,8 @@ fn sayDrawn(last: *Draw.Said) void {
 }
 
 /// Say what a deck has counted, when a cut, a count of trouble or its longest turn has
-/// moved since it was last said: the cuts it made in what is heard, by kind (Colin,
-/// 2026-11-23: cuts stay exact, "count them and log where they happen"), what went wrong at
-/// its device and in its turns, with its turns' mean. Said at the beat, so a cut is placed in
+/// moved since it was last said: the cuts it made in what is heard, by kind (cuts stay
+/// exact, counted and logged where they happen), what went wrong at its device and in its turns, with its turns' mean. Said at the beat, so a cut is placed in
 /// the log to the second it was made in. A deck at work counts every turn, so the counts move
 /// every turn; the log is quiet while nothing is cut and nothing goes wrong. The deck's thread
 /// says nothing itself.
@@ -544,7 +542,7 @@ fn sayCounts(which: board.Deck, of_deck: *deck_thread.Shared, said: *engine.repo
 }
 
 /// Say each of a deck's platter episodes that ended since the last beat: a hold or a spin,
-/// how long, and which limit it met (a diagnostic: the coordinator, 2026-11-25). Speeds and
+/// how long, and which limit it met, a diagnostic. Speeds and
 /// steps are the record's own speed's thousandths. Said by the main thread; the deck's
 /// thread says nothing itself.
 fn sayEpisodes(which: board.Deck, of_deck: *deck_thread.Shared) void {

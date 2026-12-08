@@ -1,9 +1,8 @@
 //! A lane as every other thread hears of it: what the disk thread says of the track a lane
 //! holds, and which lane is which deck's. The disk thread publishes one of these a lane
 //! and writes nothing else for another thread to read of a load; there is no answer and no
-//! queue of them (docs/components/deck/notes/files-plan.md, A lane's life, and its seams
-//! with a deck's thread). How a lane comes to each state is the loader's, which is not
-//! here yet.
+//! queue of them (docs/components/deck/spec/files.md, "What the thread is asked, and what a
+//! lane says"). How a lane comes to each state is the loader's (`Loader.zig`).
 const std = @import("std");
 const board = @import("board");
 const core = @import("zlktr_core");
@@ -35,8 +34,7 @@ pub const Name = struct {
 };
 
 /// A track a lane holds, as a deck is given it.
-/// A track's picture, as the loader found it embedded in its file (the jog display plan's
-/// JD6): a JPEG's bytes as they lie, `len` 0 for none. Published once a load, at its ready,
+/// A track's picture, as the loader found it embedded in its file: a JPEG's bytes as they lie, `len` 0 for none. Published once a load, at its ready,
 /// and again when one is found only later, in a chunk after the audio; `of` is the load it
 /// is of, as the lane's `ready` names it. A read copies it whole: read it when its generation
 /// moves.

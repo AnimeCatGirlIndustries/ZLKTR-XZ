@@ -1,8 +1,7 @@
 //! A track's overview: the whole track as a fixed count of columns, each the largest
 //! sample of the frames it covers, made by the disk thread as the track's pages are made
 //! and read by whatever draws it. One type below both: the screen imports it and adds
-//! nothing; the loader's pass fills it (the shape agreed with the screen's session,
-//! 2026-11-23: docs/components/deck/notes/files-plan.md).
+//! nothing; the loader's pass fills it (docs/components/deck/spec/files.md, "Waveforms").
 //!
 //! A column is zlktr-core's (`model.waveform.Column`): its `peak` is made here; its three
 //! bands are 0, which is what core's type says where no analysis has run.

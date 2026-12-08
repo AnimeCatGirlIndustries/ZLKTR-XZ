@@ -1,8 +1,7 @@
 //! What a deck reads of the arena: a run of one lane's frames, as `f32`, across however
 //! many pages it lies in, with the count of its frames that were not resident. One call,
 //! one pass over the pages' bytes: the frames are made float as they are copied, into the
-//! caller's own memory, and the run is as long as the caller's block needs and no longer
-//! (zlktr-core's review, R24; the sinc plan's C4).
+//! caller's own memory, and the run is as long as the caller's block needs and no longer.
 //!
 //! A hot path. For each page the run touches it makes one read of that page (arena.zig:
 //! the lane's entry, the page's generation, the copy, the entry again, the generation

@@ -144,12 +144,12 @@ test "a report at the greatest pressure is not a point: not at a release, not as
 
 test "the line puts a place pressed on the unit where it was on the screen, within the fit" {
     // The one witness kept of the measurement the line was fitted to (../config.zig,
-    // `touch`): the raw X and Y read while the owner pressed the middle of a place on the
+    // `touch`): the raw X and Y read while a finger pressed the middle of a place on the
     // unit's screen, and that place's pixel. It is the one of the five the line fits worst,
     // by 7.8 pixels across and 3.2 down, so it is also the witness of the tolerance: 8
     // pixels, a fingertip on a place some tens of pixels wide. One of the `points` of
-    // `second_pass` in xzii's docs/components/bench/reference/touch-calibration-2026-11-14.json
-    // at bfd982e7.
+    // `second_pass` in the touch calibration's measurements:
+    // ../xzii/docs/components/bench/reference/touch-calibration-2026-11-14.json (at bfd982e7).
     const raw_x = 449;
     const raw_y = 2375;
     const pressed: Point = .{ .x = 717, .y = 278 };

@@ -1,6 +1,6 @@
 //! A drive as it is first met: what a block device in one of the unit's sockets holds, by
 //! its first sector. Pure: whoever reads the sector and mounts the drive is elsewhere
-//! (docs/components/deck/notes/files-plan.md, A volume's life).
+//! (docs/components/deck/spec/files.md, "A drive's life in a socket").
 //!
 //! A drive is exFAT, and nothing else is mounted: the kernel carries no other file system
 //! for a stick (xz-linux's kernel spec: "exFAT and no other file system for a stick"), and

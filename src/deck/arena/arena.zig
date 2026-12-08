@@ -35,13 +35,12 @@
 //! not change under the copy; the entry naming the page at a moment inside that interval
 //! says the contents are this lane's page of its track. Neither check carries the other,
 //! and the second look at the entry must come before the end, not after: a page given to
-//! another track and back between an end and a later look would pass both (found by an
-//! independent review, 2026-11-22). The fences and the order are core's (`rt.Generation`,
-//! `endNamed`); none is written here.
+//! another track and back between an end and a later look would pass both. The fences and
+//! the order are core's (`rt.Generation`, `endNamed`); none is written here.
 //!
 //! What the disk thread's calls cost. Unloading a lane walks that lane's own table between
 //! the first and last pages it held and looks at nothing else of the arena: there is no
-//! table of pages to scan (zlktr-core's review, R27). `walked` counts the entries looked at.
+//! table of pages to scan. `walked` counts the entries looked at.
 const std = @import("std");
 const rt = @import("zlktr_core").rt;
 

@@ -264,7 +264,7 @@ fn episodeEnded(shared: *Shared, counts: *engine.report.Counts, ended: ?engine.r
     if (!shared.episodes.push(&e)) counts.episodes_dropped +%= 1;
 }
 
-/// The jog link of a deck: its own, which its thread alone reads (D44, D55).
+/// The jog link of a deck: its own, which its thread alone reads.
 fn jogLink(which: board.Deck) board.links.Id {
     return switch (which) {
         .left => .jog_l,

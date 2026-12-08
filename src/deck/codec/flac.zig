@@ -1,7 +1,6 @@
 //! FLAC: a frame decoded. Pure: a frame is decoded from bytes its caller holds (the load
 //! window), into a block of its caller's, by the file's facts as zlktr-core's header reader
-//! gives them (`core.audio.flac.Info`). Nothing here allocates. Carried over from xzii's
-//! decoder (deck/stream/flac.zig), its frame decoding as it was; the load stage reads a file
+//! gives them (`core.audio.flac.Info`). Nothing here allocates. The load stage reads a file
 //! from its start and takes frames as `[2]i32`.
 //!
 //! A FLAC frame stands alone: it says how many samples it holds and which sample is its

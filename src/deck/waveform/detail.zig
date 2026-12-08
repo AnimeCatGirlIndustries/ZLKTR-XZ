@@ -1,8 +1,7 @@
 //! A track's detail waveform around a deck's playhead: a window of rows, each a hundredth
 //! of a second of the track (zlktr-core's detail row), made by the disk thread as the
 //! track's pages are made and as the playhead moves, and read by whatever draws the track
-//! scrolling past it. One type below both, as the overview is (the shape agreed with the
-//! screen's session, 2026-11-23).
+//! scrolling past it. One type below both, as the overview is.
 //!
 //! A row's column is zlktr-core's (`model.waveform.Column`): its `peak` is made here, the
 //! largest absolute sample of either channel among the row's frames; its three bands are 0.
