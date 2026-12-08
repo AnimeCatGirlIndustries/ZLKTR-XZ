@@ -136,8 +136,14 @@ also run here with `-Dlink-hold-us=0` on its areas.
    (`git push origin --delete BRANCH`) once it has landed.
 
 Nobody holds a branch, and a landing waits for a review only where the owner has said that
-change needs his read. A branch that is neither landed nor deleted after a day is a defect on
-the board. A landing that turns out wrong is reverted; the history is the undo.
+change needs his read. A landing that turns out wrong is reverted; the history is the undo.
+
+**The coordinator (the session named `zlktr-xz`) owns getting work onto `main`.** A session
+that finishes a branch pushes it and tells the coordinator. The coordinator lands every
+finished branch whose run on `origin` has passed, the same day, delegating the landing where
+that is faster, and lands it itself when its session has not. It then tells the owner what
+landed, and when something is ready for the unit, builds and selects the image. Finished work
+that is not on `main` is the coordinator's failure, not the branch's.
 
 `origin` is public: what is pushed is published, and "Never in a commit or a message" below
 is checked before a push, not after. Every session may push to `origin`. Nothing is force
