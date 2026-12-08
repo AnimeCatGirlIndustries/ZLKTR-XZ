@@ -433,7 +433,7 @@ A value that could not be had is dim.
 | Row | Label | Value | From |
 |---:|---|---|---|
 | 0 | `VERSIONS` | heading | |
-| 1 | `BUILD` | the commit, then ` CHANGED` for a build from changed files | the build |
+| 1 | `BUILD` | the commit, then `CORE` and the first seven places of zlktr-core's commit it was built with (`core.lock`), then ` CHANGED` for a build from changed files | the build (`build_version`) |
 | 2 | `KERNEL` | the release, or `--` | `uname` |
 | 3 | `BOOT LOADER` | the version, then our build of it when the tree names one; `--` | `/proc/device-tree/chosen/u-boot,version`, `.../xzii,u-boot-build` |
 | 4 | `HARDWARE` | heading | |

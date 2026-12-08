@@ -39,6 +39,8 @@ pub const Versions = struct {
     /// The commit the program was built from, and whether its tracked files had changes.
     build: Text,
     changed: bool,
+    /// The commit of zlktr-core it was built with, `core.lock`'s.
+    core: Text = .{},
     /// The kernel's release, as `uname` gives it.
     kernel: Text,
     /// U-Boot's, as it puts it in the tree it hands the kernel; null when it is not there.
@@ -67,6 +69,7 @@ pub fn readVersions() Versions {
     return .{
         .build = .of(build_version.commit),
         .changed = build_version.changed,
+        .core = .of(build_version.core),
         .kernel = if (named) .of(std.mem.sliceTo(&uts.release, 0)) else .{},
         .loader = property(loader_path, &buf),
         .loader_build = property(loader_build_path, &buf),

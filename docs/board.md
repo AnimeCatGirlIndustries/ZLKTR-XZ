@@ -203,7 +203,6 @@ the container's code, the deck's reader) until the owner has read them.
 | Keys are kept in memory only: any restart of either end means pairing again | by design so far | 9p and network code audit |
 | Several peers, deck to deck, the tree beyond `device` | not built | 9p and network code audit |
 | No test runs the net and disk threads together, or meets the real desktop server | open | 9p and network code audit |
-| A deck binary cannot name the core it was built with | open: `core.lock`'s commit into the program's version (`zbuild/program.zig`) | remediation |
 | The network thread ending by itself is not noticed by the beat and never restarted; PAIR still looks live | open (`app/lifecycle.zig`) | 9p and network code audit |
 | The program panics if an interface's carrier file cannot be read | open (`net/multicast.zig`) | 9p and network code audit |
 | `device` was core's record on the deck and lines of text on the desktop | fixed by the desktop (its `4a89359`): both serve core's `Device` record | 9p and network code audit |

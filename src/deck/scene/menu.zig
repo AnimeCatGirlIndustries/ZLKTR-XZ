@@ -267,11 +267,14 @@ pub fn labelOf(row: InfoRow) []const u8 {
 /// be had. Null for a heading, which says nothing beside its label.
 pub const Said = struct { text: ?[]const u8, ink: draw.Ink = palette.label };
 
+/// Places of the core's commit BUILD shows after the program's own, so the row fits.
+const core_shown = 7;
+
 /// What a row says, written into `buf` where it is made.
 pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairing: ?*const net_pairing.Pairing, buf: []u8) Said {
     return switch (row) {
         .versions, .hardware, .network => .{ .text = null },
-        .build => .{ .text = print(buf, "{s}{s}", .{ v.build.slice(), if (v.changed) " CHANGED" else "" }) },
+        .build => .{ .text = print(buf, "{s} CORE {s}{s}", .{ v.build.slice(), v.core.slice()[0..@min(v.core.len, core_shown)], if (v.changed) " CHANGED" else "" }) },
         .kernel => if (v.kernel.len == 0) none() else .{ .text = v.kernel.slice() },
         .loader => if (v.loader) |*l| .{ .text = if (v.loader_build) |*b| print(buf, "{s} {s}", .{ std.mem.trimEnd(u8, l.slice(), " "), b.slice() }) else l.slice() } else none(),
         .link_power => if (s.replies[@backingInt(board.links.Id.power)] == 0) link(0, buf) else .{ .text = print(buf, "{d}/S OUTPUTS {s}", .{ s.replies[@backingInt(board.links.Id.power)], if (s.outputs_open) "OPEN" else "NOT OPEN" }) },
@@ -389,7 +392,7 @@ test "NETWORK shows the outgoing authenticated connection, clears stale endpoint
 }
 const Cmd = draw.Cmd;
 
-const versions: info.Versions = .{ .build = .of("0123456789ab"), .changed = true, .kernel = .of("6.6.0-xz"), .loader = .of("2026.10-xdj-xz-dev ") };
+const versions: info.Versions = .{ .build = .of("0123456789ab"), .changed = true, .core = .of("981a693fa685"), .kernel = .of("6.6.0-xz"), .loader = .of("2026.10-xdj-xz-dev ") };
 
 /// What a run of glyphs says, spaces left out.
 fn saidBy(list: *const List, c: Cmd, out: []u8) []const u8 {
@@ -431,7 +434,7 @@ test "open on INFO: its ground, the tabs with INFO's marked, and its rows from t
     try testing.expectEqual(@as(?[]const u8, null), heading[1]);
     const build_row = rowTexts(&list, 1, &buf);
     try testing.expectEqualStrings("BUILD", build_row[0].?);
-    try testing.expectEqualStrings("0123456789abCHANGED", build_row[1].?);
+    try testing.expectEqualStrings("0123456789abCORE981a693CHANGED", build_row[1].?);
     try testing.expectEqualStrings("6.6.0-xz", rowTexts(&list, 2, &buf)[1].?);
     try testing.expectEqualStrings("BOOTLOADER", rowTexts(&list, 3, &buf)[0].?);
     try testing.expectEqualStrings("2026.10-xdj-xz-dev", rowTexts(&list, 3, &buf)[1].?);
