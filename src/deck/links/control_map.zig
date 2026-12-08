@@ -6,7 +6,7 @@
 //!
 //! The rows are our own findings on the unit, one control moved at a time while the link
 //! was recorded, except where a row says otherwise. Their record, with what each is not yet
-//! known to do, is xzii's docs/boards/xdj-xz/panel-protocol.md, "Fields with evidence".
+//! known to do, is ../xzii/docs/boards/xdj-xz/panel-protocol.md, "Fields with evidence".
 //! Offsets are in the order the kernel's link driver hands a reply over in.
 //!
 //! Pure: no I/O, no allocation.
@@ -97,7 +97,8 @@ pub const map = [_]Row{
     .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x08 }, .reads = .charted },
     // DECK QUANTIZE button, 1 while pressed: validated
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x80 }, .reads = .charted },
-    // Browse rotation: candidate, with sign confirmed in the marked 2026-11-23 capture:
+    // Browse rotation: candidate, with sign confirmed in the charting sitting's marked
+    // capture (../xz-vault/sittings/20261123-first-trip-zlktr/):
     // five clockwise clicks increase the counter by five, anticlockwise returns it.
     // spec/links.md, "The mixer", gives its standing.
     .{ .link = .mixer, .offset = 20, .field = .word, .reads = .{ .control = .browse } },
@@ -107,22 +108,22 @@ pub const map = [_]Row{
     // validated, 25 a candidate. Bound as `on_air` by the play meter (controls.md)
     .{ .link = .mixer, .offset = 24, .field = .byte, .reads = .charted },
     .{ .link = .mixer, .offset = 25, .field = .byte, .reads = .charted },
-    // LOAD 1, LOAD 2: validated. Charted under our own program at a sitting at the unit,
-    // 2026-11-23 (the charting probe, src/probes/links-chart/): each key pressed three
+    // LOAD 1, LOAD 2: validated. Charted under our own program at a sitting at the unit
+    // (the charting probe, src/probes/links-chart/): each key pressed three
     // times alone, and again in another order; nothing else of any link changed with them
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .load = .left } } },
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .load = .right } } },
-    // Rotary selector push: candidate, three presses in the marked 2026-11-23 capture.
+    // Rotary selector push: candidate, three presses in the charting sitting's marked capture.
     // Bit 7 of this byte also changes transiently; only bit 0 follows the held key.
     .{ .link = .mixer, .offset = 19, .field = .{ .bits = 0x01 }, .reads = .{ .control = .browse_push } },
-    // MENU and BROWSE: candidates, three isolated presses each on 2026-11-25.
+    // MENU and BROWSE: candidates, three isolated presses each at a sitting at the unit.
     // spec/links.md, "The mixer", gives their standing.
     .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x08 }, .reads = .{ .control = .menu } },
     .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x01 }, .reads = .{ .control = .browse_open } },
     // The jogs' links have no row: a jog's reply is read by its deck, through the jog's own
     // table of what its bytes say (src/deck/jog/reply.zig; spec/controls.md, "The jog's reply")
 
-    // The rest, candidates: seen at the sitting of 2026-11-23, one control moved at a time,
+    // The rest, candidates: seen at the charting sitting, one control moved at a time,
     // in one run, not yet in the held-out repeat.
     //
     // SHIFT, JOG MODE, TEMPO RESET: each 1 while it is down, pressed twice a second apart;
@@ -137,7 +138,7 @@ pub const map = [_]Row{
     // LOOP IN, LOOP OUT, RELOOP/EXIT: candidates, each 1 while it is down, the right deck's the left's
     // byte plus 12. Read from the stock host's reading of this reply (../xz-vault, the
     // v1.26 review's power-keys-20261207), which gives SHIFT, JOG MODE and TEMPO RESET where
-    // the sitting of 2026-11-23 found them; not yet seen on the unit
+    // the charting sitting found them; not yet seen on the unit
     .{ .link = .power, .offset = 8, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .left } } },
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .right } } },
     .{ .link = .power, .offset = 8, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .left } } },
@@ -276,13 +277,13 @@ fn reply(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(id)
 /// are at bytes 2 and 14, 16 bits each, high byte first, once the reply is in the wire's
 /// order. Every other reply in these tests is made in the test.
 ///
-/// Recorded on the unit under the stock software on 2026-11-13 by xzii's panel capture
-/// harness, the left slider being moved while the stock program's reads of the link were
+/// Recorded on the unit under the stock software by a panel capture harness, the left
+/// slider being moved while the stock program's reads of the link were
 /// traced: bus traffic, nothing of the deck's software or storage. The capture's own
 /// analysis read the left slider as 8156 in it, and records that the right slider's bytes held
 /// 0 throughout that run. It is
-/// the sample `first_observed` of the first run in xzii's
-/// docs/components/bench/reference/panel-tempo-fixtures.json at bfd982e7, kept in that
+/// the sample `first_observed` of the first run in
+/// ../xzii/docs/components/bench/reference/panel-tempo-fixtures.json at bfd982e7, kept in that
 /// file's byte order so that it can be compared with it: the stock program's, in which each
 /// group of four bytes is the wire's reversed.
 const unit_reply = "dc1f000000009f1f00000000000000000000f01e00000000010000000000000100007b7c";

@@ -140,7 +140,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(397, 100, lane_ink);
     far.pixel(270, 61, lane_ink);
     // the faint band: the lane's colour at 48 of 255 over the background, by the core's
-    // rounding as the emulator's session gave it: (67 * 48 + 16 * 207 + 127) / 255 = 26,
+    // rounding as the emulator's model of it gives: (67 * 48 + 16 * 207 + 127) / 255 = 26,
     // (160 * 48 + 16 * 207 + 127) / 255 = 43, (71 * 48 + 16 * 207 + 127) / 255 = 26
     far.pixel(270, 56, 0x1A2B1A);
     far.pixel(270, 60, 0x1A2B1A);

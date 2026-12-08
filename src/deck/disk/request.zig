@@ -1,6 +1,6 @@
 //! What the disk thread is asked: one union on one ring, sent by the controls thread and by
-//! nobody else, with the thread's wake after it (docs/components/deck/notes/files-plan.md,
-//! What it is asked, and what it says). The disk thread loads nothing unasked.
+//! nobody else, with the thread's wake after it (docs/components/deck/spec/files.md, "What
+//! the thread is asked, and what a lane says"). The disk thread loads nothing unasked.
 const std = @import("std");
 const board = @import("board");
 const rt = @import("zlktr_core").rt;

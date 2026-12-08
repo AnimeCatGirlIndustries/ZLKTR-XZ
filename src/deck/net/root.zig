@@ -1,5 +1,5 @@
-//! The deck on the network: its own 9P server and pairing (docs/components/deck/notes/
-//! peer-plan.md). This file is the map: one line a file. The thread is
+//! The deck on the network: its own 9P server and pairing (docs/components/deck/spec/
+//! net.md). This file is the map: one line a file. The thread is
 //! `threads/Net.zig`.
 //!
 //!   identity  the deck's uid, from the unit's identity as the supervisor records it

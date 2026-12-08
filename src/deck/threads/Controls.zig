@@ -650,7 +650,8 @@ fn viewJogs(self: *Controls) void {
 }
 
 /// The deck's lane's picture, read when its slot has moved: taken when it is a JPEG of the
-/// form the jog shows, and nothing shown otherwise (Colin, JDQ3).
+/// form the jog shows, and nothing shown otherwise (the owner's; spec/jog-display.md, "The
+/// artwork (`33`)").
 fn takeArt(self: *Controls, jog_of: *JogDisplay, deck: board.Deck) void {
     const published = &self.disk.artworks[loader.lane.of(deck)];
     if (published.generation() == jog_of.art_seen) return;

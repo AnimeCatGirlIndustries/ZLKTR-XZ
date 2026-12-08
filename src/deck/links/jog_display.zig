@@ -1,16 +1,18 @@
 //! What a jog's display is sent: the 148-byte frame written to a jog's link, made from
 //! what the jog is to show (`View`), and the order of the records a jog is sent
 //! (`Sender`). Pure: it reads no link and knows nothing of the program but the frame.
-//! The plan is docs/components/deck/notes/jog-display-plan.md (JD2, JD3).
+//! The spec is docs/components/deck/spec/jog-display.md.
 //!
-//! Offsets are of the frame in the driver's byte order, as xzii's
-//! docs/boards/xdj-xz/panel-protocol.md counts them ("Jog artwork and waveform strip", "Jog
-//! display modes", "Jog playhead, cue and loop positions"), and as the plan's tables add.
+//! Offsets are of the frame in the driver's byte order, as
+//! ../xzii/docs/boards/xdj-xz/panel-protocol.md counts them ("Jog artwork and waveform
+//! strip", "Jog display modes", "Jog playhead, cue and loop positions"), and as the spec's
+//! tables add.
 //! A field is written by name when its meaning is known or a candidate; every other byte
 //! is a named constant labelled `copied`: sent as the stock program sent it, its meaning
-//! not understood, until a capture explains it (Colin, 2026-11-24: "Yes, labelled as
-//! copied"). A candidate is matched against tracks of known length and tempo in one or two
-//! captures of xzii's (its branch bench/jog-display-capture), with no held-out repeat.
+//! not understood, until a capture explains it (the owner's: "Yes, labelled as copied"). A
+//! candidate is matched against tracks of known length and tempo in one or two captures
+//! (../xz-vault/sittings/20261117-jog-display-capture/, 20261118-jog-display-capture/),
+//! with no held-out repeat.
 //!
 //! A frame carries two records. The first is one record of the stock program's kinds, a
 //! status or one fragment of something longer; the second is the same in every frame
@@ -40,8 +42,8 @@ pub fn linkOf(deck: board.Deck) links.Id {
 /// A time in milliseconds.
 pub const Ms = u32;
 
-/// The display's mode: what the jog draws. Which sets it, and what each shows, is open
-/// with Colin (the plan's JDQ2); the bytes are documented.
+/// The display's mode: what the jog draws (spec/jog-display.md, "The display mode"); the
+/// bytes are documented.
 pub const Mode = enum { info, simple, artwork };
 
 /// The transport as the jog draws it. Not the deck's transport: the controls thread
@@ -82,8 +84,9 @@ pub const View = struct {
     track: Track = .empty,
 };
 
-/// The waveform strip: one prefix byte, then 600 columns of seven bytes (documented: xzii's
-/// panel-protocol.md, "Jog artwork and waveform strip"), sent as fragments of 58 bytes.
+/// The waveform strip: one prefix byte, then 600 columns of seven bytes (documented:
+/// ../xzii/docs/boards/xdj-xz/panel-protocol.md, "Jog artwork and waveform strip"), sent as
+/// fragments of 58 bytes.
 pub const strip_columns = 600;
 pub const strip_bytes = 1 + strip_columns * 7;
 pub const fragment_bytes = 58;
@@ -93,7 +96,7 @@ pub const strip_fragments = (strip_bytes + fragment_bytes - 1) / fragment_bytes;
 /// the jog draws, are not measured.
 pub const strip_height_most = 39;
 /// copied: the strip's prefix, `80` as the stock program sends it. A strip with `90`, sent
-/// by xzii's probe, drew coloured bars in the detailed mode; the prefix's bits are not
+/// by a probe, drew coloured bars in the detailed mode; the prefix's bits are not
 /// understood.
 const strip_prefix = 0x80;
 /// copied: the colour the stock program gave most columns, RGB565 `0x00d3`. It gave a few
@@ -151,7 +154,7 @@ pub const Fragment = struct {
 };
 
 /// A picture to show on the jog: a JPEG embedded in the loaded file, passed through as it is
-/// (Colin, JDQ3), with the load it is of and a number that moves each time the thread takes
+/// (the owner's), with the load it is of and a number that moves each time the thread takes
 /// a picture, so that one arriving late for the same load is sent again.
 pub const Picture = struct {
     of: u32,
@@ -170,7 +173,7 @@ pub const picture_side = 240;
 /// Whether `jpeg` is of the form the jog was seen to show: a baseline JPEG (SOF0) of 240 x
 /// 240, eight bits, YCbCr 4:2:0 (the first component sampled 2 x 2, the others 1 x 1), with
 /// no restart interval. Read from the markers before the scan alone, never decoded; other
-/// forms are not known to show, and are not sent (the jog display plan's JD6).
+/// forms are not known to show, and are not sent (spec/jog-display.md, "The artwork (`33`)").
 pub fn pictureFits(jpeg: []const u8) bool {
     if (jpeg.len < 4 or jpeg[0] != 0xff or jpeg[1] != 0xd8) return false;
     var at: usize = 2;
@@ -558,12 +561,12 @@ fn ofLoad(track: Track, sends: Sender.Sends) Sender.Sends {
     };
 }
 
-/// Which records go to one jog, in the stock program's order (the plan, "The records sent
-/// at a load"): with no track, a status in every frame. At a load, `2d`, `30`, an empty
+/// Which records go to one jog, in the stock program's order (spec/jog-display.md, "Which
+/// record goes next"): with no track, a status in every frame. At a load, `2d`, `30`, an empty
 /// `3f`, the strip and the artwork cleared, then the status. While a track is loaded,
 /// rounds of the status, `2d`, `30` and `3f`, the `3f` carrying the length in the first
-/// round after it changed. A track let go: the strip and the artwork cleared, which xzii
-/// planned and no capture shows, then a status in every frame.
+/// round after it changed. A track let go: the strip and the artwork cleared, which no
+/// capture shows, then a status in every frame.
 ///
 /// Fixed size and nothing queued: each call says one record, from the view as it is.
 pub const Sender = struct {
@@ -720,9 +723,10 @@ const hex = @import("hex.zig").hex;
 /// record's fields are where this file writes them is a frame the stock program sent to a
 /// jog that took it. The left jog, in SIMPLE, a track loaded and paused at its cue: 5:19.713
 /// long, the cue and the playhead at 140 ms, its tempo 83.00 BPM, the slider at its centre.
-/// Record number 0x6db7, frame counter 0x3991 (the stock program's). From xzii's capture of a load on the left
-/// deck (branch bench/jog-display-capture, .tmp/jog-left-heat-01/frames.json, the bus of
-/// the left jog, at 289.248 s), each group of four bytes reversed to the driver's order.
+/// Record number 0x6db7, frame counter 0x3991 (the stock program's). From a capture of a
+/// load on the left deck (../xz-vault/sittings/20261117-jog-display-capture/,
+/// jog-left-heat-01, the bus of the left jog, at 289.248 s), each group of four bytes
+/// reversed to the driver's order.
 const witness = hex("0000000012220f8301406db710210c044041010000fe8000008c000513c90201" ++
     "00530000008c0080ffffff8c000000008c005302000000ffff00003e53000000" ++
     "0000000000000000020d000001c03991100020010100000000000000007f7f00" ++

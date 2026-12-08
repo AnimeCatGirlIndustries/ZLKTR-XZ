@@ -4,7 +4,8 @@
 //! connection's machine.
 //!
 //! What is served first is `device` alone, and the auth file core's machine keeps; the rest
-//! of the tree comes with what it serves (docs/components/deck/notes/peer-plan.md). Every
+//! of the tree comes with what it serves (docs/components/deck/spec/net.md, "The 9P
+//! server"). Every
 //! answer is given at once: nothing waits on another thread yet.
 const std = @import("std");
 const core = @import("zlktr_core");

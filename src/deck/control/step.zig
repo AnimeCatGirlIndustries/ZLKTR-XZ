@@ -1,5 +1,5 @@
 //! What every input means to the controls: one function, `step`, which is the only writer of
-//! the controls' state (zlktr-core's review, R21) and says what is to be done as effects.
+//! the controls' state and says what is to be done as effects.
 //! Pure: it reads no link, pushes no ring and makes no call. The controls thread feeds it
 //! each input and carries out each effect, and nothing else decides what a control does.
 //!
@@ -7,8 +7,8 @@
 //! its cool-down, the brake, start and lift settings with the knob and the overlay, the TEMPO
 //! slider's reading and TEMPO RESET's press, LOAD and a drive's settings. The outputs are the
 //! machine's (`machine/`). The
-//! jog, PLAY and the platter's state are the deck's, read from its own link (D44, D55); the
-//! tempo and its lock are the deck's too (D51). What the deck is given goes two ways: events
+//! jog, PLAY and the platter's state are the deck's, read from its own link; the
+//! tempo and its lock are the deck's too. What the deck is given goes two ways: events
 //! on its ring (load, unload, TEMPO RESET), and levels in its published surface.
 //!
 //! A load is two steps with the disk thread between them. LOAD pressed asks the disk
@@ -52,7 +52,7 @@ pub const State = struct {
     /// applied.
     changed: u32 = 0,
     /// What the jogs' displays show, one for the machine: a setting of the menu's, kept on a
-    /// drive, SIMPLE by default (Colin, the jog display plan's JDQ2).
+    /// drive, SIMPLE by default (the owner's; spec/jog-display.md, "The display mode").
     jog_display: jog_display.Mode = .simple,
     menu: ?targets.Menu = null,
     last_tab: targets.Tab = .info,
@@ -175,7 +175,7 @@ pub fn step(state: *State, input: Input) Effects {
             const now_ms = change.t_ns / std.time.ns_per_ms;
             switch (change.control) {
                 // A slider is where it stands: the tempo it asks goes to the deck, which
-                // decides whether it moves the tempo (locked, or not yet caught: D50, D53).
+                // decides whether it moves the tempo (locked, or not yet caught).
                 .tempo => |deck| {
                     const d = &state.surface[@backingInt(deck)];
                     if (d.slide(tempo.of(deck, change.value), change.level)) effects.add(.{ .surface = deck });
@@ -230,7 +230,7 @@ pub fn step(state: *State, input: Input) Effects {
                         m.scroll = @intCast(std.math.clamp(@as(i32, m.scroll) + delta, 0, targets.scrollMost(m.tab)));
                     }
                 },
-                // SHIFT: held, or let go into its cool-down, which is the knob's alone (D120).
+                // SHIFT: held, or let go into its cool-down, which is the knob's alone.
                 // The deck is given only whether it is down.
                 .shift => |deck| {
                     const d = &state.surface[@backingInt(deck)];
@@ -239,16 +239,15 @@ pub fn step(state: *State, input: Input) Effects {
                     d.settings.follow(d.knob(now_ms));
                     if (d.down() != was) effects.add(.{ .surface = deck });
                 },
-                // JOG MODE, the button printed "VINYL": held, the brake knob sets the lift
-                // (D122); let go, it cools down as SHIFT does (D120). The deck is given
-                // nothing of it.
+                // JOG MODE, the button printed "VINYL": held, the brake knob sets the lift;
+                // let go, it cools down as SHIFT does. The deck is given nothing of it.
                 .jog_mode => |deck| {
                     const d = &state.surface[@backingInt(deck)];
                     d.jog_mode = d.jog_mode.next(change.value != 0, now_ms);
                     d.settings.follow(d.knob(now_ms));
                 },
-                // TEMPO RESET pressed: the deck's rule (D51), sent with whether SHIFT is down,
-                // not cooling (D53).
+                // TEMPO RESET pressed: the deck's rule, sent with whether SHIFT is down, not
+                // cooling.
                 .tempo_reset => |deck| {
                     if (!change.level and change.value != 0) {
                         const shift = state.surface[@backingInt(deck)].down();
@@ -573,7 +572,7 @@ test "TEMPO RESET is sent with SHIFT down, and without in SHIFT's cool-down; a p
     try expectSurface(.left, step(&state, changedAt(.{ .shift = .left }, 1, 30)));
     try expectCommand(.left, .{ .tempo_reset = .{ .shift = true } }, step(&state, changedAt(.{ .tempo_reset = .left }, 1, 40)));
     _ = step(&state, changedAt(.{ .tempo_reset = .left }, 0, 50));
-    // SHIFT let go: within its cool-down TEMPO RESET is not shifted (D53)
+    // SHIFT let go: within its cool-down TEMPO RESET is not shifted
     try expectSurface(.left, step(&state, changedAt(.{ .shift = .left }, 0, 60)));
     try expectCommand(.left, .{ .tempo_reset = .{ .shift = false } }, step(&state, changedAt(.{ .tempo_reset = .left }, 1, 70)));
     // found down after a gap: no press; let go and pressed, one

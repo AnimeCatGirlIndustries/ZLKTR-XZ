@@ -7,7 +7,7 @@
 //! one `Drive` a socket; this file feeds each what happened and carries out what it says.
 //! And a track's: a load asked on its request ring is `disk/Loader.zig`'s, which this file
 //! hands each request, each op's result and the helper's answers, and turns once a turn
-//! (docs/components/deck/notes/files-plan.md, The thread).
+//! (docs/components/deck/spec/files.md, "The disk thread").
 //!
 //! It makes no call that waits on a drive: a first sector is read through `files`, and a
 //! mount and an unmount are the helper's (`disk/Mounter.zig`). At its start it has the
@@ -54,7 +54,7 @@ pub const Shared = struct {
     overview: [Loader.lanes]rt.Published(waveform.Overview) = @splat(.{}),
     /// Each lane's detail rows around its deck's playhead.
     detail: [Loader.lanes]rt.Published(detail.Detail) = @splat(.{}),
-    /// Each lane's picture, found in its file (the jog display plan's JD6).
+    /// Each lane's picture, found in its file (spec/jog-display.md, "The artwork (`33`)").
     artwork: [Loader.lanes]rt.Published(lane.Artwork) = @splat(.{}),
     /// What the thread is asked: the controls thread pushes, then adds to `wake`.
     requests: asking.Ring = .{},

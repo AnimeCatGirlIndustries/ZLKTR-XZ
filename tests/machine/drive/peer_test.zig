@@ -1,6 +1,6 @@
 //! A track loaded from another device: the disk thread handed a desktop the network thread
 //! found, with the key a pairing gave, connects to it on the loopback, resumes, and LOAD
-//! with no stick in takes the desktop's first loadable file (Colin, 2026-11-23). The far
+//! with no stick in takes the desktop's first loadable file. The far
 //! end is zlktr-core's server link on a thread of the test's, serving a library whose
 //! files the test makes, as a desktop's `zlktr serve` serves `lib/<library>/audio/`.
 const std = @import("std");

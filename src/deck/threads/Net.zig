@@ -1,7 +1,7 @@
-//! The network thread (`deck-net`): the deck's own 9P server (docs/components/deck/notes/
-//! peer-plan.md). It waits in its own ring and nowhere else. On that ring: the listening
-//! socket's accept, each connection's receive and send, its wake, and a tick while a
-//! pairing code is shown.
+//! The network thread (`deck-net`): the deck's own 9P server (docs/components/deck/spec/
+//! net.md, "The thread"). It waits in its own ring and nowhere else. On that ring: the
+//! listening socket's accept, each connection's receive and send, its wake, and a tick while
+//! a pairing code is shown.
 //!
 //! Each connection is one of zlktr-core's server links over the deck's tree
 //! (`net/tree.zig`), which every connection shares: the link gathers the bytes received

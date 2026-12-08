@@ -210,8 +210,8 @@ test "the controls thread: a slider moved at the power controller's far end is t
 
     // The thread has let go of its links: each can be opened again at once, by a thread
     // it is lent to or, as here, by whoever comes after. (A poll left waiting in the
-    // thread's ring kept a node open past its close, and the driver gives a node to one
-    // opener: this open was refused one run in three until the ring let go first.)
+    // thread's ring keeps a node open past its close, and the driver gives a node to one
+    // opener: unless the ring lets go first, this open is refused one run in three.)
     var power = deck.links.Link.init(.power, .read_write);
     try testing.expect(power.open());
     // and the driver holds no release asked: the thread took it back at its stop, and its
@@ -323,7 +323,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
 /// the one standing at the far end, which an earlier case may have left there: the driver
 /// hands over a polled link's reply when it changes, and once after an open, so a frame
 /// the same as the one standing is read or not by whether the thread's open came after
-/// it, and the wait below meets that race (one whole run in three, 2026-11-24).
+/// it, and the wait below meets that race (one whole run in three).
 fn powerRead(running: *Running, frame: []const u8) !void {
     const before = try repliesOf(running, .power);
     far.reply(.power, frame);

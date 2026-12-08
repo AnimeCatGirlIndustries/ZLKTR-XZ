@@ -1,9 +1,9 @@
 //! Pairing on the deck: zlktr-core's table of the code shown and the session keys kept
 //! (`ninep.pairs`), at the deck's capacity, and what the screen draws of it
-//! (docs/components/deck/notes/peer-plan.md, What the screen shows).
+//! (docs/components/deck/spec/net.md, "Pairing"; screen.md, "The pairing box").
 //!
-//! The key an accepted pairing gives is kept by the client's uid, in memory only (Colin,
-//! 2026-11-23), for the client to come back with and for the deck to connect out with.
+//! The key an accepted pairing gives is kept by the client's uid, in memory only (the
+//! owner's), for the client to come back with and for the deck to connect out with.
 const std = @import("std");
 const core = @import("zlktr_core");
 const config = @import("../config.zig");
@@ -19,8 +19,7 @@ pub const Pairs = pairs.Pairs(config.net.keys);
 /// The longest name of a peer kept: discovery's.
 const name_most = core.discovery.name_most;
 
-/// What the screen draws, published when it changes (agreed with the screen's session,
-/// 2026-11-24).
+/// What the screen draws, published when it changes.
 pub const Pairing = struct {
     /// The code's six digits, as values 0 to 9, while it is shown.
     code: ?[6]u8 = null,
@@ -43,7 +42,7 @@ pub const Pairing = struct {
     }
 
     /// Paired by it; its minute out; its tries spent; ended by a person at the deck
-    /// (CANCEL: Colin, 2026-11-24).
+    /// (CANCEL).
     pub const Ended = pairs.Ended;
 
     /// What core's table says is to be drawn, with no name yet.

@@ -5,10 +5,10 @@
 //! each request, each op's result and the helper's answers, and calls `turn` once a turn
 //! of its own.
 //!
-//! One load at a time holds the region (Colin, 2026-11-23): a second deck's load waits its
+//! One load at a time holds the region (the owner's): a second deck's load waits its
 //! turn, saying `loading`. The region is a window of the file's bytes read ahead of the
-//! decoder ("I would rather a window if that's feasible"): read front to back in large
-//! reads, the bytes a page still needs moved to the window's start when there is no room.
+//! decoder (his words: "I would rather a window if that's feasible"): read front to back in
+//! large reads, the bytes a page still needs moved to the window's start when there is no room.
 //! As they arrive the header is parsed and the pages are made in order, so a track is ready
 //! after its first pages. When the track is whole the region's pages go back to the kernel
 //! and the next load begins. A track longer than its lane's share is streamed: its first

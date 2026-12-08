@@ -4,7 +4,7 @@
 //!
 //! A volume is where files are: a drive in one of the unit's sockets, or another device.
 //! The same ops are asked of either, and the same results come back, so what reads a file
-//! does not know which it is on (docs/components/deck/notes/files-plan.md, The vocabulary).
+//! does not know which it is on (docs/components/deck/spec/files.md, "The file interface").
 //!
 //! An op's memory is its asker's: a path, the bytes written and the buffer read into stay
 //! as they are, and are touched by nobody else, from the op handed over to its result.

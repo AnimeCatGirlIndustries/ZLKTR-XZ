@@ -45,18 +45,17 @@ pub const Versions = struct {
     loader: ?Text,
     /// Which build of ours the loader is, as our board's fix-up puts it in the tree: the git
     /// tree hash of xz-uboot's loader sources, eight places, "-dirty" after it for a build from
-    /// uncommitted sources, "unknown" for one made outside its build (the U-Boot session,
-    /// 2026-11-24, from its build 4422dbd0). Null when it is not there, as on a loader from
-    /// before it.
+    /// uncommitted sources, "unknown" for one made outside its build (xz-uboot, from its
+    /// build 4422dbd0). Null when it is not there, as on a loader older than that build.
     loader_build: ?Text = null,
 };
 
-/// Where U-Boot puts its version: its standard fix-up of the tree's /chosen at boot (the
-/// U-Boot session, 2026-11-24, on the unit's two loaders and the emulator's).
+/// Where U-Boot puts its version: its standard fix-up of the tree's /chosen at boot (seen on
+/// the unit's two loaders and the emulator's).
 const loader_path = "/proc/device-tree/chosen/u-boot,version";
 
-/// Where our board's fix-up puts the loader's build (Colin, 2026-11-24, MNQ5: name it; the
-/// U-Boot session's property).
+/// Where our board's fix-up puts the loader's build: xz-uboot's property, by the name the
+/// loader writes.
 const loader_build_path = "/proc/device-tree/chosen/xzii,u-boot-build";
 
 /// The versions, read: the build's from what it was compiled with, the kernel's from

@@ -1,8 +1,8 @@
 //! The draw thread: the one thread that has the display. It reads what the decks and the
 //! disk thread publish, makes the screen's frame from it, and gives the frame to the
 //! display; then it waits, in one place, for the frame to be shown or for a frame's time
-//! to pass, and looks then whether it was told to stop. Nothing waits on it: whatever time the graphics core's
-//! kernel calls take is spent here and nowhere else (the prototype plan's Q5).
+//! to pass, and looks then whether it was told to stop. Nothing waits on it: whatever time
+//! the graphics core's kernel calls take is spent here and nowhere else.
 //!
 //! A frame is drawn when the one before was shown, and at no other time (`draw.pace`). What
 //! it reads is read once a frame, one attempt each; a read that meets a write keeps last

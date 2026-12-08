@@ -1,6 +1,6 @@
 //! What the network thread is asked: one union on one ring, sent by the controls thread and
-//! by nobody else, with the thread's wake after it (docs/components/deck/notes/peer-plan.md,
-//! The shape). A code is shown only when a person at the deck asks: never because of
+//! by nobody else, with the thread's wake after it (docs/components/deck/spec/net.md, "What
+//! the controls ask"). A code is shown only when a person at the deck asks: never because of
 //! anything on the network (zlktr-core's pairing).
 const std = @import("std");
 const rt = @import("zlktr_core").rt;
@@ -8,7 +8,7 @@ const rt = @import("zlktr_core").rt;
 pub const Request = union(enum) {
     /// Show a pairing code, a new one in place of any shown.
     pair,
-    /// End the code shown, if one is (CANCEL: Colin, 2026-11-24).
+    /// End the code shown, if one is (CANCEL).
     cancel,
 };
 
