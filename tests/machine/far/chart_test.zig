@@ -19,11 +19,81 @@ fn replyOf(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(i
     return frame;
 }
 
-/// A pipe: what is written to the second end is read from the first.
+/// A pipe: what is written to the second end is read from the first, neither end waiting:
+/// the probe's lines are read as they come, never filling it.
 fn pipe() ![2]i32 {
     var ends: [2]i32 = undefined;
-    if (os.sys.failed(linux.pipe2(&ends, .{ .CLOEXEC = true }))) return error.TestUnexpectedResult;
+    if (os.sys.failed(linux.pipe2(&ends, .{ .CLOEXEC = true, .NONBLOCK = true }))) return error.TestUnexpectedResult;
     return ends;
+}
+
+/// The probe's lines as far as they have come.
+const Said = struct {
+    fd: i32,
+    text: [32 * 1024]u8 = undefined,
+    len: usize = 0,
+
+    fn take(self: *Said) void {
+        while (self.len < self.text.len) switch (os.sys.read(self.fd, self.text[self.len..])) {
+            .bytes => |got| if (got.len == 0) return else {
+                self.len += got.len;
+            },
+            .err => return,
+        };
+    }
+
+    fn sofar(self: *const Said) []const u8 {
+        return self.text[0..self.len];
+    }
+
+    /// Until a line of the probe's after byte `from` is a reply of `label` that `says`: where
+    /// it starts. Each step waits so for what it did to be said, never for a time.
+    fn awaitReply(self: *Said, from: usize, label: []const u8, comptime says: fn ([]const u8) bool) !usize {
+        const limit = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+        var head: [24]u8 = undefined;
+        const name = try std.fmt.bufPrint(&head, " {s} reply ", .{label});
+        while (true) {
+            self.take();
+            var at = from;
+            while (std.mem.indexOfPos(u8, self.sofar(), at, name)) |found| {
+                const end = std.mem.indexOfScalarPos(u8, self.sofar(), found, '\n') orelse break;
+                if (says(self.sofar()[found..end])) return found;
+                at = end;
+            }
+            if (os.sys.monotonicNs() > limit) {
+                std.debug.print("the probe never said the {s} reply awaited after byte {d}:\n{s}\n", .{ label, from, self.sofar() });
+                return error.TestUnexpectedResult;
+            }
+            far.sleepMs(5);
+        }
+    }
+
+    /// Until `needle` is said after byte `from`: where it is.
+    fn await(self: *Said, from: usize, needle: []const u8) !usize {
+        const limit = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+        while (true) {
+            self.take();
+            if (std.mem.indexOfPos(u8, self.sofar(), from, needle)) |at| return at;
+            if (os.sys.monotonicNs() > limit) return after(self.sofar(), from, needle);
+            far.sleepMs(5);
+        }
+    }
+};
+
+/// The power controller's reply with the left slider at 0x1f 0xdc taken: whole as the link's
+/// first, or those two bytes changed to it.
+fn sliderAt1fdc(line: []const u8) bool {
+    return std.mem.indexOf(u8, line, "00001fdc") != null or (std.mem.indexOf(u8, line, " 2:") != null and std.mem.indexOf(u8, line, ">1f") != null and std.mem.indexOf(u8, line, ">dc") != null);
+}
+
+/// The left jog's reply with its byte 10 at 0x01 taken: whole as the link's first, or that
+/// byte changed to it.
+fn jogAt01(line: []const u8) bool {
+    if (std.mem.indexOf(u8, line, " whole ")) |w| {
+        const hex = line[w + " whole ".len ..];
+        return hex.len >= 22 and std.mem.eql(u8, hex[20..22], "01");
+    }
+    return std.mem.indexOf(u8, line, " 10:") != null and std.mem.indexOf(u8, line, ">01") != null;
 }
 
 /// Where `needle` is in `text` at or after `from`, or the test fails saying what was sought.
@@ -38,25 +108,28 @@ test "the charting probe: a slider moved at the power controller's far end and a
     const input = try pipe();
     const output = try pipe();
     const run = try std.Thread.spawn(.{}, probe.run, .{ input[0], output[1] });
+    var probe_said: Said = .{ .fd = output[0] };
 
-    // the probe has opened the links. The power controller is made to stand at a reply with
-    // its left TEMPO slider's two bytes at 0x1f 0xdc, the switch on; the left jog is sent a
-    // reply with its byte 10 at 0x01
-    far.sleepMs(300);
+    // the probe opens the links. The power controller is made to stand at a reply with its
+    // left TEMPO slider's two bytes at 0x1f 0xdc, the switch on; the left jog is sent a reply
+    // with its byte 10 at 0x01; each taken before anything is moved
+    const opened = @max(try probe_said.await(0, " power open\n"), try probe_said.await(0, " jog-l open\n"));
     far.reply(.power, &replyOf(.power, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } }));
     far.reply(.jog_l, &replyOf(.jog_l, &.{.{ 10, 0x01 }}));
-    far.sleepMs(300);
+    _ = try probe_said.awaitReply(opened, "power", sliderAt1fdc);
+    _ = try probe_said.awaitReply(opened, "jog-l", jogAt01);
 
-    // the operator says what is about to be moved, and moves it: the slider to 0x20 0x00
+    // the operator says what is about to be moved, and moves it, once the mark is said: the
+    // slider to 0x20 0x00
     _ = os.sys.write(input[1], "the left TEMPO slider, up\n");
-    far.sleepMs(50);
+    const slider_marked = try probe_said.await(0, " mark the left TEMPO slider, up\n");
     far.reply(.power, &replyOf(.power, &.{ .{ 2, 0x20 }, .{ 3, 0x00 }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } }));
-    far.sleepMs(300);
+    const slider_moved = try probe_said.await(slider_marked, " 2:1f>20 3:dc>00\n");
     // then the left jog: its byte 10 to 0x40
     _ = os.sys.write(input[1], "the left jog, turned\n");
-    far.sleepMs(50);
+    const jog_marked = try probe_said.await(slider_moved, " mark the left jog, turned\n");
     far.reply(.jog_l, &replyOf(.jog_l, &.{.{ 10, 0x40 }}));
-    far.sleepMs(300);
+    _ = try probe_said.await(jog_marked, " 10:01>40\n");
 
     // the input ends: the probe says what it counted and returns
     os.sys.close(input[1]);
@@ -64,18 +137,8 @@ test "the charting probe: a slider moved at the power controller's far end and a
     os.sys.close(output[1]);
     os.sys.close(input[0]);
     defer os.sys.close(output[0]);
-
-    var text: [32 * 1024]u8 = undefined;
-    var len: usize = 0;
-    while (len < text.len) {
-        switch (os.sys.read(output[0], text[len..])) {
-            .bytes => |got| if (got.len == 0) break else {
-                len += got.len;
-            },
-            .err => break,
-        }
-    }
-    const said = text[0..len];
+    probe_said.take();
+    const said = probe_said.sofar();
 
     // every link was opened, the two asked of among them
     _ = try after(said, 0, " power open\n");
