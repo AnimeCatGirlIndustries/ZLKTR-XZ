@@ -487,6 +487,35 @@ test "PLAY in the jog's reply moves the transport: pressed, the deck plays; pres
     try running.until(stopped, "stopped after PLAY again");
 }
 
+/// The power controller's far end stood at a reply with nothing held, its switch on and its
+/// `01 00` at 28 and 29 (the kernel's power-controller.md), and read back through the link
+/// until it stands: no other opener holds the node while it is read.
+fn powerAtRest() !void {
+    var rest: [board.links.of(.power).read]u8 = @splat(0);
+    rest[board.links.power_switch_byte] = 1;
+    rest[28] = 0x01;
+    board.links.stamp(&rest);
+    far.reply(.power, &rest);
+    var link = deck.links.Link.init(.power, .read_write);
+    try testing.expect(link.open());
+    defer link.close();
+    const limit = os.sys.monotonicNs() + patience_ns;
+    while (true) {
+        switch (link.next()) {
+            .record => |r| switch (r) {
+                .frame => |frame| if (std.mem.eql(u8, frame.bytes, &rest)) return,
+                .state => {},
+            },
+            .nothing => far.sleepMs(2),
+            .gone => return error.TestUnexpectedResult,
+        }
+        if (os.sys.monotonicNs() > limit) {
+            std.debug.print("the power controller's reply never stood at rest\n", .{});
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
 test "the deck reads its jog while the controls thread writes the jog's display to the same node" {
     var running: Running = .{};
     try running.begin(.{}, 500);
@@ -510,6 +539,9 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     // the draw thread's state as the machine reads it: a frame shown, there being no screen here
     var screen: rt.Published(deck.threads.Draw.Said) = .{};
     screen.publish(&.{ .frames = 1 });
+    // the power controller's far end at rest, nothing held, before the controls thread reads
+    // it: a key an earlier binary left down (SHIFT makes a touch a scrub) is not this case's
+    try powerAtRest();
     var controls: Controls = undefined;
     controls.init(&shared, .{
         .{ .commands = &running.shared.commands, .surface = &running.shared.surface, .report = &running.shared.report },
