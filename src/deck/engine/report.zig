@@ -54,6 +54,8 @@ pub const Report = struct {
     written: u64,
     /// The playhead: where the next block starts.
     at: Position,
+    /// The cue point, a whole frame of the load `of`; 0 when the deck is empty.
+    cue: u32 = 0,
     /// The signed step the last block was made at: 0 for a deck that is not playing.
     step: Step,
     /// The load the playhead is of; absent when the deck is empty. It is the value the
@@ -100,6 +102,7 @@ pub fn of(d: *const deck.Deck, last: Last, device: Device, touch: bool) Report {
         .clock = device.clock,
         .written = device.written,
         .at = if (loaded) |playing| playing.at else .{ .frame = 0 },
+        .cue = if (loaded) |playing| playing.cue else 0,
         .step = last.step,
         .of = if (loaded) |playing| playing.of else null,
         .frames = if (loaded) |playing| playing.frames else 0,
@@ -381,8 +384,8 @@ const said: Device = .{
     .phase = .running,
 };
 
-test "a report is 72 bytes" {
-    try testing.expectEqual(72, @sizeOf(Report));
+test "a report is 80 bytes" {
+    try testing.expectEqual(80, @sizeOf(Report));
 }
 
 test "an empty deck's report: no load, no length, stopped, its tempo and the device's clock all the same" {
@@ -397,6 +400,7 @@ test "an empty deck's report: no load, no length, stopped, its tempo and the dev
     try testing.expectEqual(@as(?Loaded, null), report.of);
     try testing.expectEqual(@as(u32, 0), report.frames);
     try testing.expectEqual(Position{ .frame = 0 }, report.at);
+    try testing.expectEqual(@as(u32, 0), report.cue);
     try testing.expectEqual(@as(Step, 0), report.step);
     try testing.expectEqual(deck.Transport.stopped, report.transport);
     try testing.expectEqual(@as(i32, -40_000), report.tempo);
@@ -424,6 +428,8 @@ test "a playing deck's report: its load, its length, where its next block starts
     try testing.expectEqual(deck.stepOf(100_000), report.step);
     try testing.expectEqual(r.made.at, report.at);
     try testing.expectEqual(@as(u32, 140), report.at.frame);
+    // a load's cue point is the track's first frame
+    try testing.expectEqual(@as(u32, 0), report.cue);
     try testing.expectEqual(deck.Transport.playing, report.transport);
     try testing.expectEqual(@as(i32, 100_000), report.tempo);
     try testing.expectEqual(@as(u8, 0), report.starved);

@@ -104,21 +104,22 @@ const Lane = struct {
     held_path: [config.browser.path_bytes:0]u8 = undefined,
     held_path_len: u16 = 0,
     held_peer_epoch: u32 = 0,
-    /// The deck's playhead, by its page, as last published; and the first page of the
-    /// playhead's window the refills last aimed at.
+    /// The deck's playhead and its cue point, by their pages, as last published; and the
+    /// first page of the playhead's window the refills last aimed at.
     playhead_page: u32 = 0,
+    cue_page: u32 = 0,
     aimed: u32 = 0,
     /// A streamed track's refill: none; waiting for the region; under way, holding it.
     refill: enum { none, waiting, running } = .none,
 };
 
-/// A streamed lane's head: the track's first pages, always kept, where a cue usually is.
-const head_pages = config.load.stream_head_pages;
-/// A streamed lane's playhead's window: its share less the head.
-const window_pages = Arena.share - head_pages;
+/// A streamed lane's pages kept from its deck's cue point.
+const cue_pages = config.load.stream_cue_pages;
+/// A streamed lane's playhead's window: its share less the cue's pages.
+const window_pages = Arena.share - cue_pages;
 
 comptime {
-    std.debug.assert(head_pages + config.load.stream_behind_pages < Arena.share);
+    std.debug.assert(cue_pages + config.load.stream_behind_pages < Arena.share);
     std.debug.assert(config.load.stream_refill_pages < window_pages);
 }
 
@@ -608,8 +609,10 @@ fn parse(self: *Loader, l: u8) void {
     lane.streamed = pages > Arena.share;
     lane.indexed = false;
     lane.playhead_page = 0;
-    // the share made by the first pass: the head, and the playhead's window from its end
-    lane.aimed = head_pages;
+    // the share made by the first pass: the cue's pages from a load's cue, the track's
+    // first frame, and the playhead's window after them
+    lane.cue_page = 0;
+    lane.aimed = cue_pages;
     const path = lane.path[0..lane.path_len];
     // a peer's file is named by its last name, as a drive's in its root
     lane.held_name = .of(if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| path[slash + 1 ..] else path);
@@ -782,30 +785,39 @@ pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engi
             lane.rows_changed = true;
         }
         lane.playhead_page = report.at.frame / page_frames;
+        lane.cue_page = report.cue / page_frames;
         self.follow(l);
     }
 }
 
-/// A streamed lane's window, kept about its playhead: a refill asked when the window by the
-/// playhead has moved far enough from the one last aimed at, or the playhead stands on a
-/// page the lane does not hold. Once its first pass has ended, while it plays on its source,
-/// with no load of its own asked and no refill already asked.
+/// A streamed lane's window, kept about its playhead, and its cue's pages: a refill asked
+/// when the window by the playhead has moved far enough from the one last aimed at, the
+/// playhead stands on a page the lane does not hold, or a page of the cue's is not held.
+/// Once its first pass has ended, while it plays on its source, with no load of its own
+/// asked and no refill already asked.
 fn follow(self: *Loader, l: u8) void {
     const lane = &self.lane[l];
     if (!lane.streamed or !lane.indexed or lane.holds != .ready or lane.asked != .none or lane.refill != .none) return;
     const at = windowAt(lane);
     const moved = @max(at, lane.aimed) - @min(at, lane.aimed) >= config.load.stream_refill_pages;
     const missing = lane.playhead_page < lane.pages and self.arena.lookup(l, lane.playhead_page) == null;
-    if (!moved and !missing) return;
+    const cue = cueOf(lane);
+    if (!moved and !missing and self.firstMissing(l, cue.first, cue.end) == null) return;
     lane.aimed = at;
     self.askRefill(l);
 }
 
 /// The first page of a streamed lane's window by its playhead: a minute behind it, the
-/// window held after the head and inside the track.
+/// window held inside the track.
 fn windowAt(lane: *const Lane) u32 {
     const behind = lane.playhead_page -| config.load.stream_behind_pages;
-    return std.math.clamp(behind, head_pages, lane.pages - window_pages);
+    return @min(behind, lane.pages - window_pages);
+}
+
+/// A streamed lane's cue's pages: from its cue point's page, inside the track.
+fn cueOf(lane: *const Lane) Run {
+    const first = @min(lane.cue_page, lane.pages);
+    return .{ .first = first, .end = @min(first + cue_pages, lane.pages) };
 }
 
 /// A refill asked: in the queue for the region, after what was asked before it.
@@ -815,16 +827,25 @@ fn askRefill(self: *Loader, l: u8) void {
     self.queued += 1;
 }
 
-/// The next run of a streamed lane's window a refill makes: the window's pages it does not
-/// hold, from the first after the playhead (the first in the window when none is), up to the
-/// next it holds. Null when the window is whole.
+/// The next run a refill makes of a streamed lane's window and its cue's pages: the pages it
+/// does not hold, from the first after the playhead in the window, then the first of the
+/// cue's, then the first in the window behind the playhead; up to the next page it holds or
+/// the end of what it was found in. Null when both are whole.
 fn nextRun(self: *const Loader, l: u8) ?Run {
     const lane = &self.lane[l];
     const end = lane.aimed + window_pages;
     const from = std.math.clamp(lane.playhead_page, lane.aimed, end);
-    const first = self.firstMissing(l, from, end) orelse self.firstMissing(l, lane.aimed, from) orelse return null;
+    const cue = cueOf(lane);
+    const in: Run, const first = if (self.firstMissing(l, from, end)) |p|
+        .{ .{ .first = from, .end = end }, p }
+    else if (self.firstMissing(l, cue.first, cue.end)) |p|
+        .{ cue, p }
+    else if (self.firstMissing(l, lane.aimed, from)) |p|
+        .{ .{ .first = lane.aimed, .end = from }, p }
+    else
+        return null;
     var stop = first;
-    while (stop < end and self.arena.lookup(l, stop) == null) stop += 1;
+    while (stop < in.end and self.arena.lookup(l, stop) == null) stop += 1;
     return .{ .first = first, .end = stop };
 }
 
@@ -847,10 +868,12 @@ fn beginRefill(self: *Loader, l: u8) bool {
     };
     if (!there) return false;
     const run = self.nextRun(l) orelse return false;
-    var p: u32 = head_pages;
+    const cue = cueOf(lane);
+    var p: u32 = 0;
     var given: u32 = 0;
     while (p < lane.pages) : (p += 1) {
         if (p >= lane.aimed and p < lane.aimed + window_pages) continue;
+        if (p >= cue.first and p < cue.end) continue;
         given += @intFromBool(self.arena.giveUp(l, p));
     }
     self.active = .{ .lane = l, .source = lane.held_source, .refill = true, .next_page = run.first, .end_page = run.end };

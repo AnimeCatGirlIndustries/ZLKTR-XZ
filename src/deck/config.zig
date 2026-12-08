@@ -632,9 +632,9 @@ pub const load = struct {
     /// seconds, which was xzii's window at a point (its `stream.point_frames`).
     pub const ready_pages = 22;
 
-    /// A choice: a streamed track's head, its first pages always kept: half a minute, where a
-    /// cue usually is (the deck's cue point is not published to the disk thread).
-    pub const stream_head_pages = 323;
+    /// A choice: a streamed track's pages kept from the deck's cue point, so CUE finds them
+    /// resident wherever the playhead has gone: half a minute.
+    pub const stream_cue_pages = 323;
 
     /// A choice: a streamed track's pages kept behind the deck's playhead, for a scratch or a
     /// jump back: a minute. The rest of the lane's share, less the head, is ahead of it.

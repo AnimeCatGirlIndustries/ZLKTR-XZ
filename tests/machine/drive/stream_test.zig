@@ -28,9 +28,10 @@ fn awaitReady(shared: *Disk.Shared, l: u8, request: u32) !lane.Track {
     return error.TestUnexpectedResult;
 }
 
-/// A deck's report as its thread publishes it: playing `of`, its playhead at `frame`.
-fn reportAt(of: deck.arena.Loaded, frames: u32, frame: u32) deck.engine.Report {
-    return .{ .clock = .{}, .written = 0, .at = .{ .frame = frame }, .step = 0, .of = of, .frames = frames, .tempo = 0, .transport = .stopped, .starved = 0, .phase = .running };
+/// A deck's report as its thread publishes it: playing `of`, its playhead at page `page`
+/// and its cue point at page `cue`.
+fn reportAt(of: deck.arena.Loaded, frames: u32, page: u32, cue: u32) deck.engine.Report {
+    return .{ .clock = .{}, .written = 0, .at = .{ .frame = page * 4096 }, .cue = cue * 4096, .step = 0, .of = of, .frames = frames, .tempo = 0, .transport = .stopped, .starved = 0, .phase = .running };
 }
 
 /// Pages of the streamed case's track: more than a lane's share, so it is streamed.
@@ -126,7 +127,7 @@ fn awaitPages(arena: *Arena, of: deck.arena.Loaded, first: u32, end: u32, within
     }
 }
 
-test "a track longer than its lane's share is streamed: its first pass keeps the share and makes the whole overview; the window follows the playhead forwards and back, the head kept, each page its own" {
+test "a track longer than its lane's share is streamed: its first pass keeps the share and makes the whole overview; the window follows the playhead forwards and back, the cue's pages kept wherever the cue is, each page its own" {
     var running: bench.Running = undefined;
     try running.begin();
     defer running.end();
@@ -134,9 +135,10 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     const left = lane.of(.left);
     const arena = running.arena();
     const path = "/run/stick/1/a long set.flac";
-    const head = deck.config.load.stream_head_pages;
-    const window = Arena.share - head;
+    const cue_pages = deck.config.load.stream_cue_pages;
+    const window = Arena.share - cue_pages;
     const behind = deck.config.load.stream_behind_pages;
+    const wait = 60 * std.time.ns_per_s;
 
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
@@ -159,28 +161,42 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     std.debug.print("the streamed track's first pass: {d} ms\n", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
     // the last column holds the last page's value: the pages past the share were made for it
     try testing.expect(overview.columns[deck.waveform.overview.columns - 1].peak != 0);
-    for ([_]u32{ 0, head, Arena.share - 1 }) |p| try testing.expect(try pageIs(arena, ready.loaded, p));
+    for ([_]u32{ 0, cue_pages, Arena.share - 1 }) |p| try testing.expect(try pageIs(arena, ready.loaded, p));
     try testing.expect(!try pageIs(arena, ready.loaded, Arena.share));
     try testing.expect(!try pageIs(arena, ready.loaded, stream_pages - 1));
 
-    // the playhead near the end: the window is the track's last pages, made from the
-    // playhead on and then behind it; the pages before the window are given up, the head kept
+    // the playhead near the end, the cue at the track's start: the window is the track's
+    // last pages, made from the playhead on and then behind it; the pages before the window
+    // are given up, the cue's kept
     const far_page = stream_pages - 500;
-    running.reports[0].publish(&reportAt(ready.loaded, ready.frames, far_page * 4096));
+    running.reports[0].publish(&reportAt(ready.loaded, ready.frames, far_page, 0));
     const last_window = stream_pages - window;
-    try awaitPages(arena, ready.loaded, far_page, stream_pages, 60 * std.time.ns_per_s);
-    try awaitPages(arena, ready.loaded, last_window, stream_pages, 60 * std.time.ns_per_s);
+    try awaitPages(arena, ready.loaded, far_page, stream_pages, wait);
+    try awaitPages(arena, ready.loaded, last_window, stream_pages, wait);
     try testing.expect(!try pageIs(arena, ready.loaded, last_window - 1));
-    try testing.expect(!try pageIs(arena, ready.loaded, head));
-    try awaitPages(arena, ready.loaded, 0, head, 0);
+    try testing.expect(!try pageIs(arena, ready.loaded, cue_pages));
+    try awaitPages(arena, ready.loaded, 0, cue_pages, 0);
 
-    // a jump back into what was given up: the window from the head on again
-    const back_page = head + behind / 2;
-    running.reports[0].publish(&reportAt(ready.loaded, ready.frames, back_page * 4096));
-    try awaitPages(arena, ready.loaded, back_page, back_page + 1, 60 * std.time.ns_per_s);
-    try awaitPages(arena, ready.loaded, head, head + window, 60 * std.time.ns_per_s);
-    try testing.expect(!try pageIs(arena, ready.loaded, head + window));
+    // a jump back into what was given up: the window from the track's start again
+    const back_page = cue_pages + behind / 2;
+    running.reports[0].publish(&reportAt(ready.loaded, ready.frames, back_page, 0));
+    try awaitPages(arena, ready.loaded, back_page, back_page + 1, wait);
+    try awaitPages(arena, ready.loaded, 0, window, wait);
+    try testing.expect(!try pageIs(arena, ready.loaded, window));
     try testing.expect(!try pageIs(arena, ready.loaded, stream_pages - 1));
+
+    // the cue marked at page 700, where the deck stands; the playhead then near the end:
+    // the cue's pages stay, outside the window, and the track's start goes
+    const cue_page = 700;
+    running.reports[0].publish(&reportAt(ready.loaded, ready.frames, cue_page, cue_page));
+    far.sleepMs(200);
+    running.reports[0].publish(&reportAt(ready.loaded, ready.frames, far_page, cue_page));
+    try awaitPages(arena, ready.loaded, last_window, stream_pages, wait);
+    try awaitPages(arena, ready.loaded, cue_page, cue_page + cue_pages, 0);
+    for ([_]u32{ 0, cue_page - 1, cue_page + cue_pages, last_window - 1 }) |p| try testing.expect(!try pageIs(arena, ready.loaded, p));
+    // CUE: the deck back on its cue finds it resident at once
+    running.reports[0].publish(&reportAt(ready.loaded, ready.frames, cue_page, cue_page));
+    try testing.expect(try pageIs(arena, ready.loaded, cue_page));
     // still the load the deck was given, and ready
     try testing.expect(arena.isLoaded(ready.loaded));
     _ = try awaitReady(shared, left, 71);
