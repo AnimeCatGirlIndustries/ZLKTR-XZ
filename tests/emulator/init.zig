@@ -89,7 +89,7 @@ fn runOne(name: []const u8, budget_s: u32) void {
     const argv = [_:null]?[*:0]const u8{path.ptr};
     const envp = [_:null]?[*:0]const u8{};
     const began = os.sys.monotonicNs();
-    const pid = os.process.spawn(path.ptr, &argv, &envp) orelse return say("{s} exit=not-started", .{name});
+    const pid = os.process.spawn(path.ptr, &argv, &envp, null) orelse return say("{s} exit=not-started", .{name});
     const until = began + @as(u64, budget_s) * std.time.ns_per_s;
     var timed_out = false;
     while (true) {

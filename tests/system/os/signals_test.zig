@@ -21,7 +21,7 @@ test "a child that ended is a signal on the descriptor, and the child is there t
     defer os.sys.close(fd);
     const argv = [_:null]?[*:0]const u8{"/no/such/program"};
     const envp = [_:null]?[*:0]const u8{};
-    const pid = os.process.spawn("/no/such/program", &argv, &envp).?;
+    const pid = os.process.spawn("/no/such/program", &argv, &envp, null).?;
     // the signal is asked for until it has come: the child ends in its own time
     const limit = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
     const got = while (os.sys.monotonicNs() < limit) {

@@ -13,12 +13,24 @@ pub const not_run = 127;
 ///
 /// The child starts with no signal blocked, whatever this process blocks to read from a
 /// descriptor. Between the fork and the program it makes system calls and nothing else.
-pub fn spawn(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: [*:null]const ?[*:0]const u8) ?u32 {
+///
+/// With `group`, a cgroup's `cgroup.procs`, the child joins that cgroup before the program
+/// runs, so no instruction of the program runs outside it; a join the kernel refuses leaves
+/// the child where it was, and the program runs all the same.
+pub fn spawn(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: [*:null]const ?[*:0]const u8, group: ?[*:0]const u8) ?u32 {
     const pid = linux.fork();
     if (sys.failed(pid)) return null;
     if (pid == 0) {
         const none = linux.sigemptyset();
         _ = linux.sigprocmask(linux.SIG.SETMASK, &none, null);
+        if (group) |procs| {
+            // "0" is the writing process itself
+            const fd = linux.open(procs, .{ .ACCMODE = .WRONLY }, 0);
+            if (!sys.failed(fd)) {
+                _ = linux.write(@intCast(fd), "0", 1);
+                _ = linux.close(@intCast(fd));
+            }
+        }
         _ = linux.execve(path, argv, envp);
         linux.exit_group(not_run);
     }

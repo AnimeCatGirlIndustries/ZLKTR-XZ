@@ -13,7 +13,7 @@ test "with no child there is none to take in" {
 test "a program that cannot be run is a child that ends at once with the status for that" {
     const argv = [_:null]?[*:0]const u8{"/no/such/program"};
     const envp = [_:null]?[*:0]const u8{};
-    const pid = os.process.spawn("/no/such/program", &argv, &envp).?;
+    const pid = os.process.spawn("/no/such/program", &argv, &envp, null).?;
     // it ends in its own time: looked for until it has, for no longer than five seconds
     const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
     const ended = while (os.sys.monotonicNs() < until) {

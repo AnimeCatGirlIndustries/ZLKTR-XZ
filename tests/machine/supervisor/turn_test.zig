@@ -280,7 +280,7 @@ test "the loop's sleep ends at its deadline, or at once when a child has ended" 
     try testing.expect(slept >= 300 * std.time.ns_per_ms and slept < 2 * std.time.ns_per_s);
     // a child that ends wakes it long before a deadline ten seconds away
     const argv = [_:null]?[*:0]const u8{"/no/such/program"};
-    const pid = os.process.spawn("/no/such/program", &argv, &turn.environment).?;
+    const pid = os.process.spawn("/no/such/program", &argv, &turn.environment, null).?;
     const asleep = os.sys.monotonicNs();
     w.wait(asleep + 10 * std.time.ns_per_s);
     try testing.expect(os.sys.monotonicNs() - asleep < 2 * std.time.ns_per_s);

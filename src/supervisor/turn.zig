@@ -59,25 +59,20 @@ pub fn find(sv: plan.Service, binary: *[services.path_max + 1]u8) services.Found
 /// environment of its own.
 pub const environment = [_:null]?[*:0]const u8{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"};
 
-/// Start a process and put it in its service's cgroup: its process number, or null when no
-/// process could be made. An argument that is the plan's word for the Ethernet interface is
+/// Start a process in its service's cgroup, which it joins before it runs: its process
+/// number, or null when no process could be made. An argument that is the plan's word for the Ethernet interface is
 /// given as that interface's name.
 pub fn spawn(sv: plan.Service, path: [:0]const u8, args: []const [:0]const u8) ?u32 {
     std.debug.assert(args.len <= plan.max_args);
     var argv: [plan.max_args + 2:null]?[*:0]const u8 = @splat(null);
     argv[0] = path.ptr;
     for (args, 1..) |arg, i| argv[i] = kernel.interface(arg).ptr;
-    const pid = os.process.spawn(path.ptr, &argv, &environment) orelse {
+    var group: [kernel.path_max]u8 = undefined;
+    const procs = std.fmt.bufPrintSentinel(&group, "/sys/fs/cgroup/{s}/cgroup.procs", .{sv.cgroup}, 0) catch unreachable;
+    return os.process.spawn(path.ptr, &argv, &environment, procs.ptr) orelse {
         log.warn("spawn {s}: no process could be made", .{sv.name});
         return null;
     };
-    var group: [kernel.path_max]u8 = undefined;
-    var number: [std.fmt.count("{d}", .{std.math.maxInt(u32)})]u8 = undefined;
-    kernel.write(
-        std.fmt.bufPrint(&group, "/sys/fs/cgroup/{s}/cgroup.procs", .{sv.cgroup}) catch unreachable,
-        std.fmt.bufPrint(&number, "{d}", .{pid}) catch unreachable,
-    );
-    return pid;
 }
 
 /// A report of the machine's, carried out: its lines said, how a process ended written to

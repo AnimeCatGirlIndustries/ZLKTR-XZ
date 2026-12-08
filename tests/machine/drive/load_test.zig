@@ -459,7 +459,7 @@ const measure = "/fixtures/measure";
 /// running at the limit, and was ended.
 fn ran(argv: [*:null]const ?[*:0]const u8) ?os.process.Ended.How {
     const envp = [_:null]?[*:0]const u8{};
-    const pid = os.process.spawn(measure, argv, &envp).?;
+    const pid = os.process.spawn(measure, argv, &envp, null).?;
     const began = os.sys.monotonicNs();
     while (os.sys.monotonicNs() - began < within_ns) {
         if (os.process.reap()) |child| {
