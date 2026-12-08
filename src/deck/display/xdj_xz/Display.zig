@@ -173,9 +173,7 @@ pub fn fd(self: *const Display) i32 {
 pub fn show(self: *Display, list: anytype, waves: []const draw_.wave.Source) Error!void {
     const fence = try self.submit(0, list, waves);
     defer os.sys.close(fence);
-    var fds = [1]linux.pollfd{.{ .fd = fence, .events = linux.POLL.IN, .revents = 0 }};
-    const ready = linux.poll(&fds, 1, config.display.first_frame_ms);
-    if (os.sys.failed(ready) or ready != 1) return error.FirstFrameNotDrawn;
+    if (!os.sys.poll(fence, linux.POLL.IN, config.display.first_frame_ms)) return error.FirstFrameNotDrawn;
     try self.card.modeSet();
     self.frames += 1;
     log.info("the first frame is on the panel, with the mode set", .{});
