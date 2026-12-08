@@ -545,6 +545,7 @@ against these in turn; the first that takes it ends it.
 | The draw thread: the picture follows what is published (decks, overlay, menu, browser, pairing box) | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |
+| A finger on a flank block through the controls thread and the draw thread to the panel on the picture | `tests/machine/far/touch_picture_test.zig` | machine |
 | The browser's and pairing's requests reach their rings | `tests/system/deck/controls_test.zig` | system |
 
 The areas are `deck` (the pure suites and `src/draw/`), `display`, and `far`.
@@ -693,7 +694,6 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values were chosen in the implementation; the owner has not seen or set them.
 - After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (`control/settings.zig`). Whether the knob should instead take the time over at its first turn is open with the owner (board, "Waiting on the owner").
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
-- No test takes a touch through the controls thread and the draw thread to a picture: the far cases stop at `Controls.Said`, and the draw thread's case publishes `Controls.Said` itself.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
 - MENU, BROWSE, the browse knob's push and its rotation are candidate fields of the control map (`links/control_map.zig`), each from a few presses or clicks in one capture.
 - Layout numbers that are not in `config.zig`: the browser's widths and buffers (`scene/browser.zig`).
