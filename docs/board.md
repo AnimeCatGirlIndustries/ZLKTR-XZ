@@ -158,6 +158,7 @@ the container's code, the deck's reader) until the owner has read them.
 | Item | State | Who |
 |---|---|---|
 | No machine test holds the draw thread to the panel's rate: the whole `test-deck` passed on the kernel that halves it, on an emulator that gives the unit's timing (`v20261205-1`), where the kernel's own display cases fail | open. The emulator's session gives the cheapest check: its display controller's counters over the monitor (`/machine/ipu1`, `count-frames` and `count-flips`): flips over frames near 1 at 61.6 frames a second is the unit's rate, about a half is the halving. In a start that runs the deck program, by the runner (`tools/emu_test.zig`) | UI port development plan, with remediation for the runner |
+| A loading or refused track on its deck's band (LOADING and the next name on the blink; why in amber until the next load) | built (`scene/decks.zig`); not seen at the unit | UI port development plan |
 | Fonts: the face is a 5x7 stand-in; characters outside A-Z, 0-9 and `. + - % /` draw as boxes | open | UI port development plan |
 | The overlay's layout, greys, pop time, blink and the three presets' values; the flank block, the menu, the pairing box | built; never shown to the owner; listed in screen.md, "Proposed" | UI port development plan |
 | MIXER tab | empty; its shape proposed in screen.md; the list of settings waits on the links line and the owner | UI port development plan |
