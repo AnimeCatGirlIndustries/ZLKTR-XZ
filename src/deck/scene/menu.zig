@@ -267,6 +267,7 @@ fn phaseName(phase: ?engine.report.Phase) []const u8 {
         .suspended => "SUSPENDED",
         .trying => "TRYING",
         .fading => "FADING",
+        .opened => "OPENED",
         .done => "DONE",
         .failed => "FAILED",
     };

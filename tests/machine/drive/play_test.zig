@@ -237,6 +237,8 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     defer if (deck_going) left.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, left.thread.awaitInPlace(5 * std.time.ns_per_s));
     const shared = &running.shared;
+    // its stream begun, as the owner of the machine's state begins it in the program
+    try testing.expect(decks[0].commands.push(&.start));
     const l = lane.of(.left);
 
     far.stickPlug(.usb_1);

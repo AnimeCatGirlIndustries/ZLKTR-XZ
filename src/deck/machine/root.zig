@@ -95,7 +95,12 @@ pub const DeckSeen = struct {
     /// Still to be told to fade: heard, or getting its clock back.
     fn unfaded(self: DeckSeen) bool {
         const at = self.phase orelse return false;
-        return at == .running or at == .suspended or at == .trying;
+        return at == .running or at == .suspended or at == .trying or at == .opened;
+    }
+
+    /// Its device open and its stream not begun: to be told to start.
+    fn waiting(self: DeckSeen) bool {
+        return self.phase == .opened;
     }
 
     /// Said its last, or never ran: nothing is waited for from a deck that never published.
@@ -226,6 +231,8 @@ pub const Effect = union(enum) {
     outputs: bool,
     /// Tell every deck to fade: its last blocks, each quieter, then silence, then done.
     fade,
+    /// Tell every deck to begin its stream: its thread, opened, writes from then.
+    start,
     /// The screen and the jogs' displays dark, or back.
     dark: bool,
     say: Line,
@@ -236,7 +243,7 @@ pub const Effects = struct {
     list: [max]Effect = undefined,
     len: u8 = 0,
 
-    pub const max = 6;
+    pub const max = 8;
 
     pub fn slice(self: *const Effects) []const Effect {
         return self.list[0..self.len];
@@ -394,6 +401,11 @@ pub const Machine = struct {
         if (self.selection.mixer == .settled and !self.mixer_settled) effects.add(.{ .write = .mixer_settled });
         var streams_ready = true;
         for (seen.decks) |deck| streams_ready = streams_ready and deck.ready();
+        // the streams begun once the mixer holds its frame: told at each tick while a deck has
+        // not left `opened`, so a command its ring had no room for is not lost
+        var waiting = false;
+        for (seen.decks) |deck| waiting = waiting or deck.waiting();
+        if (mixer_ready and waiting) effects.add(.start);
 
         self.part(.power, seen.power_carried, .power_answered, .power_waiting, now, effects);
         if (self.selection.mixer == .none) {
@@ -573,7 +585,7 @@ test "the screen does not hold the outputs: they are asked with no frame ever sh
             .say => |l| if (l.what == .screen_waiting) {
                 screen_waits += 1;
             },
-            .fade, .dark => {},
+            .fade, .start, .dark => {},
         };
     }
     try testing.expect(asked);
@@ -637,7 +649,7 @@ test "the selection: held at starting, the outputs held muted, the mixer's frame
             .say => |l| if (l.what == .held_starting) {
                 held += 1;
             },
-            .fade, .dark => {},
+            .fade, .start, .dark => {},
         };
     }
     try testing.expectEqual(@as(u32, 1), held);
@@ -783,4 +795,33 @@ test "at the stop a jog's display not yet dark is said once and waited for: the 
     try testing.expectEqual(@as(u32, 1), waits);
     s.jogs_dark = true;
     try testing.expect(has(m.next(.{ .seen = s }), .{ .outputs = false }));
+}
+
+test "the streams begun by the owner: no deck told to start before the mixer's frame has gone out; told at each tick while one is opened; not once each has begun" {
+    var m: Machine = .{};
+    const opened: [board.decks]DeckSeen = @splat(.{ .phase = .opened });
+    var s: Seen = .{ .now_ms = 0, .power_carried = true, .decks = opened };
+    // the mixer's frame written, not yet gone out: no start
+    try testing.expect(!has(m.next(.{ .seen = s }), .start));
+    _ = m.next(.{ .taken = .mixer_settled });
+    s.now_ms = 10;
+    try testing.expect(!has(m.next(.{ .seen = s }), .start));
+    // gone out: every deck told, and told again while one is still opened
+    s.mixer_gone = true;
+    s.now_ms = 20;
+    try testing.expect(has(m.next(.{ .seen = s }), .start));
+    s.decks = .{ running_silent, .{ .phase = .opened } };
+    s.now_ms = 30;
+    try testing.expect(has(m.next(.{ .seen = s }), .start));
+    // each begun: no more
+    s.decks = all_ready;
+    s.now_ms = 40;
+    try testing.expect(!has(m.next(.{ .seen = s }), .start));
+}
+
+test "a stop while the decks are opened tells them to fade, which ends each unheard" {
+    var m: Machine = .{};
+    _ = m.next(.{ .stop_asked = 0 });
+    const opened: [board.decks]DeckSeen = @splat(.{ .phase = .opened });
+    try testing.expect(has(m.next(.{ .seen = .{ .now_ms = 10, .decks = opened } }), .fade));
 }

@@ -185,6 +185,11 @@ pub const deck = struct {
     /// A turn's work has a bound, and four turns empty the ring.
     pub const commands_a_turn = 16;
 
+    /// A choice: the wait of a turn while a deck is `opened`, its stream not begun, in
+    /// milliseconds: it reads its jog then, and a jog unheld sends about 1,700 replies a second,
+    /// under `jog.records_a_turn` (16) in this time, so its node's queue does not back up.
+    pub const opened_wait_ms = 5;
+
     /// A deck's trace (src/deck/app/trace.zig): every jog reply and every block, pushed by
     /// the deck's thread and kept by the main thread, written to /run when asked.
     pub const trace = struct {

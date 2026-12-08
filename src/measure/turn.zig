@@ -139,6 +139,8 @@ fn reading(blocks: u32, frames: u32, ppm: i32, what: []const u8) bool {
         const lane: u8 = @backingInt(which);
         const load: engine.Command = .{ .load = .{ .of = cache.loaded(lane), .frames = frames } };
         std.debug.assert(s.commands.push(&load));
+        // its stream begun: the program's owner of the machine's state does it there
+        std.debug.assert(s.commands.push(&.start));
         s.surface.publish(&.{ .slider = .{ .ppm = ppm, .readings = 1 } });
     }
     // each jog written its display's first frame, as the controls thread writes it in the

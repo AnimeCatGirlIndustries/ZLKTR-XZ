@@ -30,6 +30,9 @@ pub const Phase = enum(u8) {
     done,
     /// The device said what the thread cannot go on from: the thread returns.
     failed,
+    /// The device and the jog open, nothing written: the stream not begun, until the owner of
+    /// the machine's state sends `start`.
+    opened,
 };
 
 /// What the deck's thread knows of its device after a block.

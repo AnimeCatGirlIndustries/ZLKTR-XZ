@@ -764,6 +764,7 @@ fn runMachine(self: *Controls, event: machine.Event) void {
         },
         .outputs => |open| self.outputs(open),
         .fade => for (std.enums.values(board.Deck)) |deck| self.send(deck, .fade),
+        .start => for (std.enums.values(board.Deck)) |deck| self.send(deck, .start),
         .dark => |dark| {
             self.dark = dark;
             for (&self.jogs) |*j| j.dark_written = false;

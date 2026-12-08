@@ -65,6 +65,8 @@ const Running = struct {
         try self.thread.start();
         self.going = true;
         try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+        // its stream begun, as the owner of the machine's state begins it in the program
+        try testing.expect(self.shared.commands.push(&.start));
         // every page placed, silence: what the disk thread does for a track
         const silence: [page_frames][2]i32 = @splat(.{ 0, 0 });
         try testing.expectEqual(arena.Deck.Reserved.reserved, self.cache.reserve(0, pages));

@@ -60,6 +60,7 @@ an edge seen)` the next state.
 
 | Phase | Waits on | The turn | Leaves by |
 |---|---|---|---|
+| `opened` | a timer in the ring, `config.deck.opened_wait_ms` (5): a jog unheld sends about 1,700 replies a second, under `jog.records_a_turn` in that time | nothing written nor prepared: the stream not begun. Its jog read, its surface and its ring taken, its report published, as in `running`. The thread's first phase | `start` on its ring (sent by the owner of the machine's state, [machine.md](machine.md), or by whatever runs a deck with no owner): `running`. A stop asked, or `fade`: `done`, unheard |
 | `running` | the device, polled in the ring: a period (2.9 ms), or, the link's clock gone, the driver's 8 to 12 periods (23 to 35 ms) | the deck's block, at a level of 1 | the stream suspended: `suspended`. A stop asked: `fading`. An underrun that could not be prepared over, or any other error: `failed` |
 | `suspended` | a timer in the ring, `retry_ms` | the device prepared; nothing written, the deck held | prepared: `trying`. Still suspended: `suspended`. A stop asked: `done` |
 | `trying` | the device | silence written, the deck held | a period of the new stream has ended: `running`. Suspended again: `suspended`. A stop asked: `done` |

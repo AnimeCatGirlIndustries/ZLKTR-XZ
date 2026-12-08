@@ -110,6 +110,8 @@ const Running = struct {
         self.going = true;
         self.started = true;
         try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+        // its stream begun, as the owner of the machine's state begins it in the program
+        try testing.expect(self.shared.commands.push(&.start));
     }
 
     /// What the disk thread does for a track: every page of a 1 kHz tone placed in lane 0.

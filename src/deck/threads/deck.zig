@@ -144,14 +144,18 @@ pub fn Of(comptime A: type) type {
             var deck: engine.Deck = .{};
             var surface_seen: ?u32 = null;
             var watch: engine.report.Watch = .{};
-            var state: phase.State = .running;
+            // the stream not begun until the owner of the machine's state, or whatever runs the
+            // deck with no owner, sends `start`
+            var state: phase.State = .opened;
             // told to fade by the owner of the machine's state, by a command in its ring
             var fade_told = false;
+            var start_told = false;
             var counts = opened;
             var published = counts;
             var clock: timing.Report = .{};
             const silence: [words.block_frames]words.Frame = @splat(.{ 0, 0 });
             const retry: linux.kernel_timespec = .{ .sec = 0, .nsec = config.audio.retry_ms * std.time.ns_per_ms };
+            const opened_wait: linux.kernel_timespec = .{ .sec = 0, .nsec = config.deck.opened_wait_ms * std.time.ns_per_ms };
             while (true) {
                 // 1: the one wait; a state that waits on nothing is the thread's end, already said
                 const waits = phase.waits(state);
@@ -160,6 +164,7 @@ pub fn Of(comptime A: type) type {
                 switch (waits) {
                     .device => sqe.prep_poll_add(out.fd, linux.POLL.OUT),
                     .timer => sqe.prep_timeout(&retry, 0, 0),
+                    .opened => sqe.prep_timeout(&opened_wait, 0, 0),
                     .nothing => unreachable,
                 }
                 var cqes: [ring_entries]linux.io_uring_cqe = undefined;
@@ -167,7 +172,7 @@ pub fn Of(comptime A: type) type {
 
                 // 2: the turn the phase names
                 const woke = os.sys.monotonicNs();
-                const now, const does = phase.turn(state, fade_told or thread.stopAsked());
+                const now, const does = phase.turn(state, fade_told or thread.stopAsked(), start_told);
                 state = now;
 
                 // 3: what the deck learns: its jog's replies, the controls' surface, its ring
@@ -181,6 +186,7 @@ pub fn Of(comptime A: type) type {
                 var sent: engine.Command = undefined;
                 while (taken < config.deck.commands_a_turn and self.shared.commands.pop(&sent)) : (taken += 1) {
                     if (sent == .fade) fade_told = true;
+                    if (sent == .start) start_told = true;
                     applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, .{ .command = sent }, woke));
                 }
                 // the platter's episode, when what was learnt ended one
@@ -209,6 +215,8 @@ pub fn Of(comptime A: type) type {
                     },
                     .silence => write(out, &silence, &counts),
                     .prepare => out.prepare(),
+                    // nothing written: the stream not begun
+                    .learn => .done,
                     .end => {
                         self.shared.report.publish(&engine.report.of(&deck, .{}, .{ .clock = clock, .written = out.written, .phase = state }, jog.tracker.touch));
                         return if (state == .done) .requested else .failed;

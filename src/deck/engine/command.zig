@@ -64,6 +64,10 @@ pub const Command = union(enum) {
     /// state tells every deck at a stop: the deck's thread takes it (`threads/deck_phase.zig`),
     /// and the deck itself is unchanged by it.
     fade,
+    /// The deck's stream begun: its thread, `opened` until now, writes from here. Sent by the
+    /// owner of the machine's state once the mixer holds its frame, and by whatever runs a
+    /// deck with no owner (a test, a measuring program). The thread's, like `fade`.
+    start,
 };
 
 /// The ring a deck's commands come by: pushed by the one thread that sends, popped by the

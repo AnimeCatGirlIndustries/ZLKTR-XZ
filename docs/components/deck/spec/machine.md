@@ -57,9 +57,14 @@ for it.
 
 The backlight: at the draw thread's first frame a level of 0, which a stop or a standby of the program before left, is given the tree's default (`config.display.backlight_default`); a level that lights is left as it is.
 
-The streams run from each deck thread's start, silent, before the owner's first tick: a
-deck's device is its own thread's from the open. The jogs' displays are written from the
-start: they carry no sound.
+The streams are begun by the owner. A deck's thread opens its device and its jog and is
+`opened`: it writes nothing, so its stream has not begun, and it reads its jog, its surface
+and its ring and publishes its report. Once the mixer holds its frame (gone out, or held
+`none` by the selection) the owner tells every deck `start` (`engine.Command.start`), again
+at each tick while a deck is still `opened`, so a command its ring had no room for is not
+lost. Each then writes silence, and the streams part above waits for them to run silent. A
+stop while a deck is `opened` tells it to fade, which ends it unheard. The jogs' displays
+are written from the start: they carry no sound.
 
 ## The stop
 
@@ -119,7 +124,6 @@ power-off.
 
 | | |
 |---|---|
-| The streams' start | a deck's stream starts at its thread's start, before the owner's first tick, so the owner observes the streams rather than starting them. Silent from the first block, so nothing is heard of it |
 | No mute on a warm path | by the power controller's firmware its mute, once released, closes only at its power-down; by the mixer's firmware (`../xz-vault/vendor/pioneer-dj/xdj-xz/extracted/v1.26-review-20261124/mixer-protocol-20261205/findings.md`) no field mutes its converters and its standby request holds the DSP in reset. So a restart of the program, a reboot, a kexec or a program that died have no mute to close. Read in the firmware; untested at the unit |
 | A flick of the power switch | the power controller powers the machine down and starts it again by itself; nothing of the program's stop runs past that ([supervisor](../../supervisor/spec/README.md), "A flick of the switch") |
 | The lights in each state | uncharted ([links.md](links.md)) |
