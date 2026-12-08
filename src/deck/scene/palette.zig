@@ -26,6 +26,8 @@ pub const cell: draw.Ink = 8;
 pub const dim: draw.Ink = 9;
 /// The mark on what is chosen, or what the knob sets.
 pub const chosen: draw.Ink = 10;
+/// A deck's cue point: its tick on the whole-track strip and its line across the lane.
+pub const cue: draw.Ink = 11;
 
 /// The colour of each ink, by its number: the design guide's, and the overlay's, chosen beside them (a grey a step above the columns, a
 /// step above that, a grey between the strip's and the columns', and the playhead mark's
@@ -42,10 +44,12 @@ pub const built_in = [_]Colour{
     .rgb(0x3C, 0x3C, 0x3C),
     .rgb(0x68, 0x68, 0x68),
     .rgb(0xFF, 0xB3, 0x00),
+    // the cue's red, a choice (screen.md, "Cues and loops")
+    .rgb(0xE5, 0x39, 0x35),
 };
 
 comptime {
     // an ink is its colour's place
     std.debug.assert(background == 0 and column == 1 and label == 2 and overview == 3 and position == 4 and playhead == 5 and lane == 6);
-    std.debug.assert(panel == 7 and cell == 8 and dim == 9 and chosen == 10 and built_in.len == 11);
+    std.debug.assert(panel == 7 and cell == 8 and dim == 9 and chosen == 10 and cue == 11 and built_in.len == 12);
 }

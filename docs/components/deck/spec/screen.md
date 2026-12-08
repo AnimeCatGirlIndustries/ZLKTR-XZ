@@ -230,6 +230,7 @@ the larger of the menu and the browser, the pairing box, both overlays).
 | `cell` | 8 | `#3C3C3C` | a cell, a tab, a button, a row that takes a touch |
 | `dim` | 9 | `#686868` | text of what cannot be chosen or could not be had |
 | `chosen` | 10 | `#FFB300` | the mark on what is chosen; INFO's headings |
+| `cue` | 11 | `#E53935` | a deck's cue point: its tick on the strip, its line across the lane (a choice) |
 
 ## The face
 
@@ -272,7 +273,7 @@ the same load) has, in its band:
 | 1 | 2 | the track's name, from x + 2, cut to 276 pixels (34 characters) | the lane's `Track.name` |
 | 2 | 20 | `PLAY` or `PAUSE`, at the left | the report's `transport` |
 | 2 | 20 | the tempo, ending 2 pixels from the band's right edge: signed percent to two places, `+0.00%` at none, held to 99.99 | the report's `tempo`, parts a million |
-| 3 | 38 | the next track: while it loads, `LOADING` and its name, dim, on the blink; refused, why, in `chosen` | the lane's `Said.asked` |
+| 3 | 38 | the next track: while it loads, `LOADING` and its name, dim, on the blink; refused, why, in `chosen`. With neither, where the cue point is: `CUE 1:23.45`, minutes and seconds to the hundredth into the track (`decks.cueText`) | the lane's `Said.asked`; the report's `cue` |
 
 A deck that holds no track shows in its band only what is asked of its lane: while a file
 loads, its name dim on line 1 and `LOADING` dim on line 3, on the blink; refused, `NOT
@@ -294,14 +295,17 @@ Drawn for a deck that holds a track.
 | Part | Left deck | Right deck | Command | Drawn when |
 |---|---|---|---|---|
 | The strip | x 120, y 56, 20 by 424 | x 660, y 56, 20 by 424 | `wave_whole`, source the deck's number, ink `overview` | the overview read is of the deck's load |
+| The cue's tick | the strip's width, 2 tall, under the mark where they meet | the same | `fill`, ink `cue` | the track has a length |
 | The playhead's mark | the strip's width, 2 tall | the same | `fill`, ink `position` | the track has a length |
 | The lane | x 142, y 56, 256 by 424 | x 402, y 56, 256 by 424 | `wave_up`, source 2 + the deck's number, ink `lane` | the detail rows read are of the deck's load |
+| The cue's line | the lane's width at the cue point's row, 1 tall, under the playhead's line | the same | `fill`, ink `cue` | the track has a length and the lane shows the cue's row |
 | The playhead's line | the lane's width at y 360, 1 tall | the same | `fill`, ink `playhead` | always |
 
 | Number | Entry | Value |
 |---|---|---:|
 | The strip's width | `config.screen.overview_width` | 20 |
 | The mark's height | `config.screen.marker_height` | 2 |
+| The cue's tick's height | `config.screen.cue_tick_height` | 2 |
 | The space each side of the lane | `config.screen.lane_margin` | 2 |
 | The line's row under the band | `config.screen.playhead_row` | 304 |
 | The detail window's rows | `config.waveform.detail_rows` | 1024 |
@@ -309,7 +313,10 @@ Drawn for a deck that holds a track.
 
 The mark is `min(at, frames) * (424 - 2) / frames` rows down the strip. The lane puts the
 playhead's row on the line, time running up: 304 rows (3.04 s) to come above it, 119 rows
-below. The place is `frame * 256 / 441` in 256ths of a row (`decks.placeOf`).
+below. The place is `frame * 256 / 441` in 256ths of a row (`decks.placeOf`). The cue's
+tick is `min(cue, frames) * (424 - 2) / frames` rows down the strip, as the mark is; its line
+is as many rows above the playhead's line as the cue is ahead of where the deck is heard,
+below as it is behind, to the nearest row (`decks.cueRow`).
 
 ### The flank block
 
@@ -611,18 +618,18 @@ the owner:
 
 ### Cues and loops
 
-Waits on the engine line's spec of cues and loops (core holds `model.points`). What the
-screen would draw, whatever the controls are:
+The deck's cue point and loop are the engine's ([deck.md](deck.md), "Cues and loops"),
+said in its report (`engine.Report`: `cue`, and `loop` once it is there).
 
 | Where | Cue | Loop |
 |---|---|---|
-| The overview strip | a tick 2 tall across the strip at the cue's place, ink `cue` | the strip between in and out under ink `loop` at cover 64 (a choice) |
-| The scrolling lane | a line 1 tall across the lane at the cue's row, ink `cue` | the lane between in and out under `loop` at cover 48, its in and out lines 1 tall in `loop`; while the deck loops, the out line 2 tall |
-| The band's third line, while no next track is loading or refused | `CUE 1:23.45`: minutes, seconds to two places | while looping, `LOOP 4 BEATS` with a beat grid, else `LOOP 2.00 S`; it replaces the cue's line |
+| The overview strip | built: a tick 2 tall across the strip at the cue's place, ink `cue` ("The overview strip and the scrolling lane") | proposed: the strip between in and out under ink `loop` at cover 64 (a choice) |
+| The scrolling lane | built: a line 1 tall across the lane at the cue's row, ink `cue` | proposed: the lane between in and out under `loop` at cover 48, its in and out lines 1 tall in `loop`; while the deck loops, the out line 2 tall. A started loop (an in and no out) draws its in line alone |
+| The band's third line, while no next track is loading or refused | built: `CUE 1:23.45` | proposed: while looping, `LOOP 2.00 S`, the loop's length; `LOOP 4 BEATS` once a deck has a beat grid; it replaces the cue's line |
 
-New inks, a choice: `cue` `#E53935` (red), `loop` `#00ACC1` (cyan). A `:` is added to the
-face for the times. Hot cues, saved loops and their list are not proposed until the engine
-line's spec says what a deck holds.
+The loop's part waits on the report's `loop` on `main`. Its ink, a choice: `loop` `#00ACC1`
+(cyan). Hot cues, saved loops and their list are not proposed until the engine's spec says
+what a deck holds.
 
 ### The mixer's settings
 

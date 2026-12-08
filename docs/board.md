@@ -164,7 +164,8 @@ the container's code, the deck's reader) until the owner has read them.
 | MIXER tab | empty; its shape proposed in screen.md; the list of settings waits on the links line and the owner | UI port development plan |
 | Unverified on the unit: the overlay on the knob, INFO's values, the pairing box, the blink | open: a picture of the whole program at the unit closes it | UI port development plan |
 | The scene takes the program's types (`engine.Report`, `lane.Said`, `Controls.Said`, `settings.Settings`, `net.pairing.Pairing`, `info.Status`), so it cannot be built apart from the deck | proposed: a screen model of plain fields, filled by the draw thread (screen.md, "Portability") | UI port development plan |
-| CUE and loop drawing; standby; a stick in the browser | proposed in screen.md; each waits on its line's spec (engine, controls and power, disk) | UI port development plan |
+| The cue and the loop on screen: the cue's tick on the strip, its line across the lane, `CUE 1:23.45` on the band; the loop's span, its lines and `LOOP 2.00 S` | the cue built (`scene/decks.zig`, from the report's `cue`); not seen at the unit. The loop waits on the report's `loop` on `main` | UI port development plan |
+| Standby; a stick in the browser | proposed in screen.md; each waits on its line's spec (controls and power, disk) | UI port development plan |
 | The jog display's playhead is the next block's place, not where the deck is heard | fixed: the jog's view takes `engine.Report.heardFrame` at the controls' clock, the main screen's own reckoning moved onto the report (`control/jog_view.zig`); not seen at the unit | Jog wheel interface development |
 | Whether the unit's jog draws this program's frames, its strip and its artwork (the frame is named by jog.md, field by field, and its literals named) | not known: a look at the unit's jog closes it ([jog-display.md](components/deck/spec/jog-display.md), Open) | Jog wheel interface development |
 
