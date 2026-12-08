@@ -940,9 +940,16 @@ const cover = "\xFF\xD8a front cover\xFF\xD9";
 
 /// The tone's WAV with an `id3 ` chunk after its audio: an ID3v2.3 tag of one `APIC` frame,
 /// a front cover, its MIME image/jpeg.
-fn wavWithCover(buf: []u8) []const u8 {
-    const wav = makeWav(buf, 44_100, tone_frames);
+fn wavWithCover(buf: []u8, frames: u32, junk: u32) []const u8 {
+    const wav = makeWav(buf, 44_100, frames);
     var n = wav.len;
+    // a padding chunk of `junk` bytes between the audio and the tag, when not 0
+    if (junk != 0) {
+        @memcpy(buf[n..][0..4], "JUNK");
+        std.mem.writeInt(u32, buf[n + 4 ..][0..4], junk, .little);
+        @memset(buf[n + 8 ..][0..junk], 0);
+        n += 8 + junk;
+    }
     const frame_len: u32 = @intCast(1 + "image/jpeg".len + 1 + 1 + 1 + cover.len);
     const tag_len: u32 = 10 + 10 + frame_len;
     @memcpy(buf[n..][0..4], "id3 ");
@@ -987,7 +994,7 @@ test "a picture in a chunk after a WAV's audio: found as the file's end arrives,
     errdefer far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
     try clearRoot("/run/stick/1");
-    try bench.putFile("/run/stick/1/a tone.wav", wavWithCover(&file_bytes));
+    try bench.putFile("/run/stick/1/a tone.wav", wavWithCover(&file_bytes, tone_frames, 0));
 
     try bench.loadNamed(shared, .left, 40, .{ .drive = .usb_1 }, "a tone.wav");
     const ready = (try awaitLane(shared, left, .ready, 40)).held.ready;
@@ -1001,11 +1008,33 @@ test "a picture in a chunk after a WAV's audio: found as the file's end arrives,
     try testing.expectEqual(@as(?deck.arena.Loaded, ready.loaded), art.of);
     try testing.expectEqualStrings(cover, art.jpeg());
 
+    // 768 KiB of padding between the audio and the tag, read slowly from the stick: every
+    // page is made seconds before the tag arrives. The load waits for it, keeping the bytes
+    // from the audio's end, and the picture is found
+    try bench.takeFile("/run/stick/1/a tone.wav");
+    try bench.putFile("/run/stick/1/a tone.wav", wavWithCover(&file_bytes, tone_frames, 768 * 1024));
+    const view = try bench.browseTo(shared, .{ .drive = .usb_1 });
+    try bench.forgetFiles();
+    far.stickSlow(.usb_1, 200_000, 0);
+    far.sleepMs(500);
+    const row: u8 = for (view.rows[0..view.count], 0..) |r, i| {
+        if (std.mem.eql(u8, r.name.slice(), "a tone.wav")) break @intCast(i);
+    } else return error.TestUnexpectedResult;
+    try ask(shared, .{ .load = .{ .deck = .left, .request = 42, .choice = .{ .generation = view.generation, .row = row } } });
+    const late = (try awaitLane(shared, left, .ready, 42)).held.ready;
+    const late_until = os.sys.monotonicNs() + within_ns;
+    while (os.sys.monotonicNs() < late_until) : (far.sleepMs(5)) {
+        if (shared.artwork[left].read(&art) != null and art.len != 0 and std.meta.eql(art.of, @as(?deck.arena.Loaded, late.loaded))) break;
+    }
+    try testing.expectEqual(@as(?deck.arena.Loaded, late.loaded), art.of);
+    try testing.expectEqualStrings(cover, art.jpeg());
+    far.stickSlow(.usb_1, 0, 0);
+
     // the same tone with no chunk after it: the slot of its load says none
     try bench.takeFile("/run/stick/1/a tone.wav");
     try bench.putFile("/run/stick/1/a tone.wav", makeWav(&file_bytes, 44_100, tone_frames));
-    try bench.loadNamed(shared, .left, 41, .{ .drive = .usb_1 }, "a tone.wav");
-    const plain = (try awaitLane(shared, left, .ready, 41)).held.ready;
+    try bench.loadNamed(shared, .left, 43, .{ .drive = .usb_1 }, "a tone.wav");
+    const plain = (try awaitLane(shared, left, .ready, 43)).held.ready;
     try testing.expect(shared.artwork[left].read(&art) != null);
     try testing.expectEqual(@as(?deck.arena.Loaded, plain.loaded), art.of);
     try testing.expectEqual(@as(u16, 0), art.len);

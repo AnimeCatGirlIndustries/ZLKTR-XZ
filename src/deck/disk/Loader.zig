@@ -757,7 +757,12 @@ fn makePages(self: *Loader, until: u64) void {
     const blocks = convert.blocksOf(Arena, info.rate());
     while (true) {
         if (load.making == null) {
-            if (load.next_page >= lane.pages) return;
+            // every page made: the load ends once the picture is found, or no more of the
+            // file will come (a WAV's or an AIFF's tag lies after the audio)
+            if (load.next_page >= lane.pages) {
+                if (load.find == null or load.read_end) self.endLoad();
+                return;
+            }
             const p = load.next_page;
             // the page's plan, worked once
             const named = convert.needs(Arena, p, info.rate(), @intCast(info.frames()));
@@ -823,7 +828,8 @@ fn makePages(self: *Loader, until: u64) void {
             const spent = load.spent;
             log.info("lane {d}: on the disk thread: decoding {d} ms (its longest frame {d} us), making the pages {d} ms, the waveforms {d} ms, moving the load window {d} ms ({d} times, {d} kB); its longest turn {d} us", .{ l, spent.decode_ns / std.time.ns_per_ms, spent.frame_most_ns / std.time.ns_per_us, spent.convert_ns / std.time.ns_per_ms, spent.waveform_ns / std.time.ns_per_ms, spent.window_ns / std.time.ns_per_ms, spent.window_moves, spent.window_moved / 1000, spent.turn_most_ns / std.time.ns_per_us });
             if (load.clipped != 0) log.info("lane {d}: {d} samples held to full scale", .{ l, load.clipped });
-            return self.endLoad();
+            if (load.find == null or load.read_end) return self.endLoad();
+            return;
         }
         if (now >= until) return;
     }
@@ -920,6 +926,13 @@ fn advance(self: *Loader, until: u64) !void {
                 log.warn("lane {d}: the load window's {d} bytes from byte {d} make no page", .{ l, self.region.len, load.base });
                 return self.lost(l);
             }
+            if (free == 0 and load.next_page >= lane.pages) {
+                // every page made and the window full of what follows the audio: the
+                // picture is not in reach, and the load ends without it
+                log.warn("lane {d}: the picture lies past the load window's {d} bytes after the audio: not looked for further", .{ l, self.region.len });
+                load.find = null;
+                return self.endLoad();
+            }
             if (free != 0) {
                 const at: usize = @intCast(load.arrived - load.base);
                 const want: usize = @intCast(@min(config.load.read_bytes, free, load.file_bytes - load.arrived));
@@ -947,7 +960,12 @@ fn room(self: *Loader, load: *Load) usize {
     const lane = &self.lane[load.lane];
     // the first byte any page from the next on needs: the next's first source frame, or a
     // compressed file's next frame to decode
-    const keep_from = if (load.next_page >= lane.pages) load.arrived else switch (load.info.?) {
+    // with every page made, what is still read is for the picture: a WAV's or an AIFF's tag
+    // after its audio, which the find walks to from the audio's end
+    const keep_from = if (load.next_page >= lane.pages) switch (load.info.?) {
+        .pcm => |info| @min(load.arrived, info.audio_offset + info.audio_bytes),
+        .flac, .mp3 => load.arrived,
+    } else switch (load.info.?) {
         .pcm => |info| @min(load.arrived, info.bytesOf(convert.needs(Arena, load.next_page, info.rate, @intCast(info.frames)).first, 0).offset),
         .flac, .mp3 => @min(load.arrived, load.cursor),
     };
