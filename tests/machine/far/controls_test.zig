@@ -786,4 +786,7 @@ test "at the power controller's far end: JOG MODE held, the left knob turned pas
     }
     var command: engine.Command = undefined;
     while (running.rings[1].pop(&command)) try testing.expect(command != .tempo_reset);
+    // every key let go before the case ends: the reply stands at the far end for the cases
+    // after it, and SHIFT left down there would have the left jog scrub where they hold it
+    try powerRead(&running, &leftKeys(false, false, false, 100));
 }
