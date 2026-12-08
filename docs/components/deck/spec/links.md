@@ -115,7 +115,7 @@ numbers), `malformed`, `unknown`.
 | 21, `0x08` | `jog_mode` right | as 9 | candidate |
 | 21, `0x80` | `tempo_reset` right | as 9 | candidate |
 | 23, `0x01` | `shift` right | as 11 | candidate |
-| 24, `0x01` | known, bound to nothing | the second key, standby and wake (the light shared with REC), 1 while pressed, after 20 ms | read |
+| 24, `0x01` | `standby` | the standby key, labelled REC (the light shared with REC), 1 while pressed, after 20 ms; a press is its 0 to 1 edge ([controls.md](controls.md), "Standby and wake") | read |
 | 25, `0x01` | known, bound to nothing | one more key, which not known | read |
 | 27 | the power switch | 1 on, 0 off; read by the driver, which keeps the machine on and turns it off (`board.links.power_switch_byte`) | validated |
 | 28–29 | | `01 00` | read |

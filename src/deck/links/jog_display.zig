@@ -1094,6 +1094,18 @@ test "the header by name: brightness and mode in byte 4, the display's and ring'
     try testing.expectEqual(@as(u16, 1), std.mem.readInt(u16, out[31..33], .little));
 }
 
+test "a frame made dark for standby: bytes 6 and 7 zero, byte 0 untouched (the jog's own standby never asked), every other byte as the frame was" {
+    var out: [frame_len]u8 = undefined;
+    const held: View = .{ .track = .{ .loaded = .{ .id = 1, .transport = .cued, .playhead = 0, .length = 60_000 } } };
+    frame(.{ .number = 3, .held = true, .body = .{ .status = held } }, .right, .simple, &out);
+    const lit = out;
+    darken(&out);
+    try testing.expectEqual(@as(u8, 0), out[6]);
+    try testing.expectEqual(@as(u8, 0), out[7]);
+    try testing.expectEqual(lit[0], out[0]);
+    for (out, lit, 0..) |dark, was, i| if (i != 6 and i != 7) try testing.expectEqual(was, dark);
+}
+
 test "the BPM heard: its whole part in 12 bits, low byte first, and its tenths digit in byte 34's high nibble" {
     var out: [frame_len]u8 = undefined;
     // 250.00 BPM at +100 %: 500.0, past a byte

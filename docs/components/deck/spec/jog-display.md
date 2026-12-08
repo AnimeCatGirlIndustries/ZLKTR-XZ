@@ -44,6 +44,7 @@ Offsets are of the frame in the link driver's byte order.
 | 5 | `22`: the display's brightness less one, 2, and the ring's brightness, 2 | `display_brightness_less_one`, `ring_brightness` | as captured |
 | 6 | the PLAY, CUE, LOOP IN and LOOP OUT lights: LOOP IN and LOOP OUT with no track, CUE too with one | `Lights`, `lightsOf` | as captured: the program does not light them from the deck's state |
 | 7 | `83`: the JogRing light, the Vinyl light, the RT display flag (the backlight's gate); slip never | `header_7` | as captured |
+| 6, 7 in standby | both `00`: the four lights, the ring and Vinyl lights and the backlight's gate off, the records unchanged. Byte 0 bit 7, the jog's one-way standby, is never sent ([controls.md](controls.md), "Standby and wake") | `darken` | built; not seen at the unit |
 | 8 | `01 40`: the first record there, its length 64 | `record_head` | named |
 | 10 | the record's number, big endian | `Record.number` | ours |
 | 12 | the deck: `10` left, `20` right | `sideOf` | named |
