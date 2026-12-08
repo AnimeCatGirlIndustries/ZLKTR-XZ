@@ -42,7 +42,7 @@ Offsets are of the frame in the link driver's byte order.
 | 1 to 3 | zero: no PC control, calibration or test number; no Jog light value | `header_1` | as captured |
 | 4 | the buttons' brightness less one, 2, in bits 0 to 3; the display mode in bits 4 and 5 (0 INFO, 1 SIMPLE, 2 ARTWORK) | `button_brightness_less_one`, `modeOf` | as captured; the mode named |
 | 5 | `22`: the display's brightness less one, 2, and the ring's brightness, 2 | `display_brightness_less_one`, `ring_brightness` | as captured |
-| 6 | the PLAY, CUE, LOOP IN and LOOP OUT lights: LOOP IN and LOOP OUT with no track, CUE too with one | `Lights`, `lightsOf` | as captured: the program does not light them from the deck's state |
+| 6 | the PLAY, CUE, LOOP IN and LOOP OUT lights: the deck's state in the stock program's patterns ([links.md](links.md), "The patterns"), as the controls thread gives them at the frame's making | `Lights`; `control/jog_view.zig`, `litOf`, `lightsOf` | named; the patterns candidate |
 | 7 | `83`: the JogRing light, the Vinyl light, the RT display flag (the backlight's gate); slip never | `header_7` | as captured |
 | 6, 7 in standby | both `00`: the four lights, the ring and Vinyl lights and the backlight's gate off, the records unchanged. Byte 0 bit 7, the jog's one-way standby, is never sent ([controls.md](controls.md), "Standby and wake") | `darken` | built; not seen at the unit |
 | 8 | `01 40`: the first record there, its length 64 | `record_head` | named |
@@ -189,8 +189,11 @@ decoded. Any other picture is not sent, and the jog keeps the load's cleared art
 
 A new load part way through anything starts the load's records again. A strip or a picture
 of another load than the view's is not sent. A record's number is one more than the last
-and wraps at 16 bits; `Record.held`, whether the view holds a track, sets header byte 6 in
-every frame.
+and wraps at 16 bits. Header byte 6 in every frame is the lights the controls thread gives
+`frame` for that moment: the deck's state (`jog_view.litOf`: no track, its lane loading,
+stopped at its cue, playing, stopped elsewhere), how long it has been in it, and how long
+since a cue was set or returned to (`jog_view.cueMarked`); each blink begins lit when its
+state begins.
 
 ## Which thread writes, and when
 
@@ -255,13 +258,12 @@ sample.
 
 ## Open
 
-- The lights in header byte 6 are sent as the stock program sent them at rest, not from the
-  deck's state: PLAY does not blink on a paused deck, and LOOP IN and LOOP OUT stay lit.
+- The lights' patterns are candidate: each state was seen once or twice in a capture, the
+  lights themselves never looked at. The owner reads them at the unit.
 - The kinds `2d`, `30` and `3f` go in rounds, where jog.md has them on a change only.
-- The cue, the loop and the BPM are written only by tests: `jog_view.of` never sets them, so
-  bytes 33, 34, 37 to 45, 50 and 59 always carry their values for none.
-- The transport is `paused` for any stop: `cued` is never sent, and nothing shows the end of
-  a track.
+- The loop and the BPM are written only by tests: `jog_view.of` never sets them, so bytes 33,
+  34, 40 to 42, 50 and 59 always carry their values for none.
+- Nothing shows the end of a track.
 - The playhead sent is the report's next block, not where the deck is heard; the main screen
   draws where it is heard.
 - `config.control.jog_frames_a_tick` (4) is unproven on the unit under this program.

@@ -182,7 +182,7 @@ test "the left jog's first open, read as its deck reads it and written as its di
     // only with a frame that passes its check, and the driver sends zeros until the first
     // write and the frame last written from then on (xz-linux jog.md, "The transfer")
     var shown: [links.of(.jog_l).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, &shown);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, deck.control.jog_view.lightsOf(.empty, 0, null), &shown);
     try testing.expectEqual(deck.links.Link.Wrote.wrote, display.write(&shown));
     try testing.expectEqual(@as(u32, 1), display.written);
 

@@ -265,9 +265,10 @@ What is counted is the reader's and the link's: replies read, lost, malformed an
 frames written; the decoder's `ok`, `bad_check` and `uncharted`. The controls
 thread publishes the replies and frames written per link in its `Said`.
 
-## Proposed: the lights and the mixer's settings
+## The lights and the mixer's settings
 
-Not built. For the owner to read before it is built: what a light shows is felt at the unit.
+Each jog's PLAY, CUE, LOOP IN and LOOP OUT are built, in the patterns below, for the owner to
+read at the unit. The rest of this section is proposed, not built.
 The evidence for the stock side is `../xzii/docs/boards/xdj-xz/panel-protocol.md`
 ("Transmit commands"), `../xzii/docs/boards/xdj-xz/panel-inventory.csv`, the firmware
 analysis on branch `review/firmware-inventory-20261124` (`notes/controller-protocol-fields.md`,
@@ -290,9 +291,10 @@ alone; the rest have none. They are reached by five routes.
 
 USB 1's and USB 2's access lights have no known route.
 
-Today the program drives none of them; the key lights stay off as the kernel leaves them. Its jog frames send byte 6 as `0c` with no track and
-`0e` with one ([jog-display.md](jog-display.md)); the power controller is sent the driver's
-recorded frame, whose light blocks are the stock program's at rest; no GPIO line is written.
+Today the program drives each jog's PLAY, CUE, LOOP IN and LOOP OUT, in its byte 6, by the
+patterns below ([jog-display.md](jog-display.md)). The key lights stay off as the kernel leaves
+them; the power controller is sent the driver's recorded frame, whose light blocks are the
+stock program's at rest; no GPIO line is written.
 
 ### The patterns
 
@@ -314,11 +316,16 @@ two decks' blinks are not in phase. Other blinks seen: USB1 at 0.25 s through a 
 rotary selector's light at about 0.12 s for 2 s after a setting is saved; LOAD 1 at about
 0.3 s while its track loads.
 
-Proposed: each light shows these patterns as the stock program does, from the deck's report
-(its transport, whether a track is held or loading, where its cue is), written in the jog's
-byte 6 by the controls thread, which writes the jog's frames already; the key lights by the
-same thread on the GPIO lines. The patterns are data (below, "Where the line falls"); the
-bits are this file's.
+Built for the jogs: each light shows these patterns from the deck's report (its transport,
+and whether it stands at its cue) and its lane (loading), worked out by
+`control/jog_view.zig` (`litOf`, `lightsOf`, `cueMarked`) and written in the jog's byte 6 by
+the controls thread with each frame. A blink begins lit when its state begins, so the two
+decks' blinks fall in phase only by chance, as the stock program's do not. The blink times
+are `config.control.lights`. "A cue just set or returned to" is the deck stopped at its cue
+from playing or from elsewhere, or the same track's cue moved.
+
+Proposed, not built: the key lights by the same thread on the GPIO lines. The patterns are
+data (below, "Where the line falls"); the bits are this file's.
 
 ### The mixer's settings
 

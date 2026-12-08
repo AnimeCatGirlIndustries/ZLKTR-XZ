@@ -33,6 +33,9 @@ fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
 }
 
 /// A deck's report as its thread publishes it once a block, at `phase`.
+/// A playing deck's lights, which stand still: PLAY, CUE, LOOP IN and LOOP OUT lit.
+const playing_lights = deck.control.jog_view.lightsOf(.playing, 0, null);
+
 fn reportAt(phase: engine.report.Phase) engine.Report {
     return .{ .clock = .{ .stream = 1, .edge_frames = 4096, .edge_ns = 1 }, .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = null, .frames = 0, .tempo = 0, .transport = .stopped, .starved = 0, .phase = phase };
 }
@@ -361,14 +364,16 @@ test "the standby key (REC) at the power controller's far end: standby, the ligh
 
 test "each jog is written its deck's display: the left, holding a track, the records of a load and then its status; the right, empty, the status of no track" {
     var running: Running = .{};
-    // the left deck holds a track before the thread starts: 90 s long, stopped at 2 s, its
-    // tempo +0.25%; the right deck has published nothing
+    // the left deck holds a track before the thread starts: 90 s long, playing at 2 s, its
+    // tempo +0.25%; the right deck has published nothing. Playing, so that its lights stand
+    // still: a stopped deck's blink in a frame cannot be told from here
     const load: deck.arena.Loaded = .{ .lane = 0, .load = 5 };
     var held = reportAt(.running);
     held.of = load;
     held.frames = 90 * deck.config.arena.rate;
     held.at = .{ .frame = 2 * deck.config.arena.rate };
     held.tempo = 25_000;
+    held.transport = .playing;
     running.reports[@backingInt(board.Deck.left)].publish(&held);
     try running.begin();
     defer {
@@ -388,9 +393,10 @@ test "each jog is written its deck's display: the left, holding a track, the rec
     const mode = (deck.control.step.State{}).jog_display;
     var shown: deck.links.jog_display.View = .{ .tempo = 250, .track = .{ .loaded = .{
         .id = @bitCast(load),
-        .transport = .paused,
+        .transport = .playing,
         .playhead = 2000,
         .length = 90_000,
+        .cue = 0,
     } } };
     var sender: deck.links.jog_display.Sender = .{};
     var buf: [links.of(.jog_l).write]u8 = undefined;
@@ -398,11 +404,11 @@ test "each jog is written its deck's display: the left, holding a track, the rec
         // no overview is published: no strip
         const record = sender.next(shown, .{});
         try testing.expectEqual(@as(u16, @intCast(k)), record.number);
-        deck.links.jog_display.frame(record, .left, mode, &buf);
+        deck.links.jog_display.frame(record, .left, mode, playing_lights, &buf);
         far.sent(.jog_l, &buf);
     }
     shown = .{};
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, &buf);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, deck.control.jog_view.lightsOf(.empty, 0, null), &buf);
     far.sent(.jog_r, &buf);
 }
 
@@ -414,6 +420,8 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
     var held = reportAt(.running);
     held.of = load;
     held.frames = 60 * deck.config.arena.rate;
+    // playing, so that its lights stand still
+    held.transport = .playing;
     running.reports[@backingInt(board.Deck.left)].publish(&held);
     const Overview = deck.waveform.overview.Overview;
     var overview: Overview = .{ .of = load, .filled = deck.waveform.overview.columns };
@@ -429,7 +437,7 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
     // 105 frames, each taken out by a transfer; all of them written before the case ends
     const jd = deck.links.jog_display;
     const mode = (deck.control.step.State{}).jog_display;
-    const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(load), .transport = .paused, .playhead = 0, .length = 60_000 } } };
+    const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(load), .transport = .playing, .playhead = 0, .length = 60_000, .cue = 0 } } };
     var strip: jd.Strip = undefined;
     try testing.expect(deck.control.jog_view.stripOf(&overview, &strip));
     var sender: jd.Sender = .{};
@@ -439,7 +447,7 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
     while (fragments < jd.strip_fragments) : (k += 1) {
         const record = sender.next(shown, .{ .strip = &strip });
         if (record.body == .strip) fragments += 1;
-        jd.frame(record, .left, mode, &buf);
+        jd.frame(record, .left, mode, playing_lights, &buf);
         far.sent(.jog_l, &buf);
     }
     try running.written(.jog_l, k);
@@ -454,6 +462,8 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     var held = reportAt(.running);
     held.of = load;
     held.frames = 30 * deck.config.arena.rate;
+    // playing, so that its lights stand still
+    held.transport = .playing;
     running.reports[@backingInt(board.Deck.left)].publish(&held);
     const head = [_]u8{
         0xff, 0xd8, 0xff, 0xc0, 0x00, 17, 8, 0x00, 240,  0x00, 240,  3, 1,    0x22, 0,    2,    0x11, 1,    3,    0x11, 1,
@@ -471,7 +481,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     // the records the sender gives with that picture, the first taken (its number 1), up to
     // and with its one fragment, in the default mode
     const jd = deck.links.jog_display;
-    const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(load), .transport = .paused, .playhead = 0, .length = 30_000 } } };
+    const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(load), .transport = .playing, .playhead = 0, .length = 30_000, .cue = 0 } } };
     const picture: jd.Picture = .{ .of = @bitCast(load), .serial = 1, .jpeg = &head };
     try testing.expect(jd.pictureFits(picture.jpeg));
     var sender: jd.Sender = .{};
@@ -479,7 +489,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     var k: u16 = 0;
     while (true) : (k += 1) {
         const record = sender.next(shown, .{ .picture = picture });
-        jd.frame(record, .left, .simple, &buf);
+        jd.frame(record, .left, .simple, playing_lights, &buf);
         far.sent(.jog_l, &buf);
         if (record.body == .artwork) break;
     }

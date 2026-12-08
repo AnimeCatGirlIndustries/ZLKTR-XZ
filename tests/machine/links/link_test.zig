@@ -140,7 +140,7 @@ test "a jog's node is read by one opener and written by another at once: a write
     try testing.expect(writes.open());
     defer writes.close();
     var frame: [board.links.of(.jog_l).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, &frame);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, deck.control.jog_view.lightsOf(.empty, 0, null), &frame);
     // taken, or refused because a frame written before still waits: either way the node
     // took the write from an opener that is not its reader
     switch (writes.write(&frame)) {
@@ -184,7 +184,7 @@ test "the mixer's first open: the state, nothing written; its frame, asked, take
 /// The right jog display's first frame with nothing loaded.
 fn displayFirst() [board.links.of(.jog_r).write]u8 {
     var frame: [board.links.of(.jog_r).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .right, .simple, &frame);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .right, .simple, deck.control.jog_view.lightsOf(.empty, 0, null), &frame);
     return frame;
 }
 

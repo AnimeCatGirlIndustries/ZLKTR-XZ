@@ -430,6 +430,23 @@ pub const control = struct {
     /// round every 2.5 ms (xzii's load capture, docs/components/deck/notes/jog-display-plan.md).
     pub const jog_frames_a_tick = 4;
 
+    /// The jog's PLAY, CUE and LOOP IN lights' blinks, each the time a light stays on and
+    /// then off: the stock program's, read from a jog's byte 6 against its display's
+    /// transport in two captures (docs/components/deck/spec/links.md, "The patterns";
+    /// candidate, each state seen once or twice, the lights themselves never looked at).
+    pub const lights = struct {
+        /// PLAY on a deck stopped at its cue: 0.5 s on, 0.5 s off.
+        pub const play_at_cue_ms = 500;
+        /// PLAY on a deck stopped elsewhere: 1 Hz.
+        pub const play_stopped_ms = 500;
+        /// CUE on a deck stopped elsewhere: 2 Hz.
+        pub const cue_stopped_ms = 250;
+        /// LOOP IN while a track loads, and after a cue is set or returned to: about 0.3 s.
+        pub const loop_in_ms = 300;
+        /// How long LOOP IN blinks after a cue is set or returned to: about 1.5 s.
+        pub const marked_for_ms = 1500;
+    };
+
     /// The controls thread's stack: its ring's completions and a link's reply at a time.
     /// A choice, with room to spare over what it uses.
     pub const stack_bytes = 64 * 1024;

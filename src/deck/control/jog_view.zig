@@ -4,8 +4,13 @@
 //! its tick from the report it reads there, and hands it to the jog's sender
 //! (`links/jog_display.zig`).
 //!
-//! What the report does not hold yet reads as none: the cue, the loop and the track's
-//! tempo arrive with CUE, loops and a grid. With no cue, a stopped deck is `paused`.
+//! A deck stopped where its cue is, is `cued`; stopped elsewhere, `paused`. What the report
+//! does not hold yet reads as none: the loop and the track's tempo arrive with loops and a
+//! grid.
+//!
+//! The jog's PLAY, CUE, LOOP IN and LOOP OUT lights show the deck's state in the stock
+//! program's patterns (spec/links.md, "The patterns"): `litOf` says the state, `lightsOf`
+//! the lights a time into it, as the controls thread asks at each frame it writes.
 const std = @import("std");
 const config = @import("../config.zig");
 const engine = @import("../engine/root.zig");
@@ -16,6 +21,7 @@ const overview = @import("../waveform/overview.zig");
 
 const View = jog_display.View;
 const Ms = jog_display.Ms;
+const Lights = jog_display.Lights;
 
 /// Parts a million in a hundredth of a percent: the report's tempo is the first, the jog's
 /// the second.
@@ -40,11 +46,68 @@ pub fn of(report: engine.Report) View {
         .id = @bitCast(loaded),
         .transport = switch (report.transport) {
             .playing => .playing,
-            .stopped => .paused,
+            .stopped => if (report.at.frame == report.cue) .cued else .paused,
         },
         .playhead = msOf(at),
         .length = msOf(report.frames),
+        .cue = msOf(report.cue),
     } } };
+}
+
+/// What a deck's lights show: its track, whether it plays, and where it stands.
+pub const Lit = enum { empty, loading, cued, playing, stopped };
+
+/// The deck's state for its lights: a lane loading is `loading` whatever the deck holds.
+pub fn litOf(view: View, loading: bool) Lit {
+    if (loading) return .loading;
+    return switch (view.track) {
+        .empty => .empty,
+        .loaded => |l| switch (l.transport) {
+            .cued => .cued,
+            .playing => .playing,
+            .paused => .stopped,
+        },
+    };
+}
+
+/// The lights `lit` shows `in_ms` after it began, `marked_ms` after a cue was last set or
+/// returned to (null when none was): each blink lit first. LOOP OUT is lit in every state.
+pub fn lightsOf(lit: Lit, in_ms: u64, marked_ms: ?u64) Lights {
+    const c = config.control.lights;
+    var lights: Lights = switch (lit) {
+        .empty => .{ .loop_in = true, .loop_out = true },
+        .loading => .{ .play = true, .loop_in = blink(in_ms, c.loop_in_ms), .loop_out = true },
+        .cued => .{ .play = blink(in_ms, c.play_at_cue_ms), .cue = true, .loop_in = true, .loop_out = true },
+        .playing => .{ .play = true, .cue = true, .loop_in = true, .loop_out = true },
+        .stopped => .{ .play = blink(in_ms, c.play_stopped_ms), .cue = blink(in_ms, c.cue_stopped_ms), .loop_in = true, .loop_out = true },
+    };
+    switch (lit) {
+        .empty, .loading => {},
+        .cued, .playing, .stopped => if (marked_ms) |since| if (since < c.marked_for_ms) {
+            lights.loop_in = blink(since, c.loop_in_ms);
+        },
+    }
+    return lights;
+}
+
+/// A light blinking `half_ms` on, then `half_ms` off, `ms` after it began: on first.
+fn blink(ms: u64, half_ms: u64) bool {
+    return (ms / half_ms) % 2 == 0;
+}
+
+/// Whether a cue was set or returned to between `was` and `now`: the deck stopped at its cue
+/// from playing or from elsewhere, or the same track's cue moved.
+pub fn cueMarked(was: View, was_lit: Lit, now: View, now_lit: Lit) bool {
+    if (now_lit == .cued and (was_lit == .playing or was_lit == .stopped)) return true;
+    const before = switch (was.track) {
+        .loaded => |l| l,
+        .empty => return false,
+    };
+    const after = switch (now.track) {
+        .loaded => |l| l,
+        .empty => return false,
+    };
+    return before.id == after.id and !std.meta.eql(before.cue, after.cue);
 }
 
 /// The jog's strip made from a lane's overview, once every column of it is finished: each
@@ -89,7 +152,7 @@ test "an empty deck: no track, its tempo still shown, in hundredths of a percent
     try testing.expect(v.track == .empty);
 }
 
-test "a loaded deck: its load as the view's number, the playhead and the length in milliseconds, its transport" {
+test "a loaded deck: its load as the view's number, the playhead, the length and the cue in milliseconds, its transport" {
     const load: Loaded = .{ .lane = 1, .load = 7 };
     const v = of(reportOf(load, 44_100 * 10 + 441, 44_100 * 319 + 31_444, -8_000, .playing));
     const l = v.track.loaded;
@@ -98,10 +161,76 @@ test "a loaded deck: its load as the view's number, the playhead and the length 
     try testing.expectEqual(@as(Ms, 10_010), l.playhead);
     try testing.expectEqual(@as(Ms, 319_713), l.length);
     try testing.expectEqual(@as(i16, -80), v.tempo);
-    try testing.expectEqual(@as(?Ms, null), l.cue);
+    try testing.expectEqual(@as(?Ms, 0), l.cue);
     try testing.expectEqual(@as(?u16, null), l.bpm);
-    // stopped, with no cue yet: paused
-    try testing.expectEqual(jog_display.Transport.paused, of(reportOf(load, 0, 100, 0, .stopped)).track.loaded.transport);
+    // stopped where its cue is: cued; stopped elsewhere: paused
+    var r = reportOf(load, 44_100, 44_100 * 60, 0, .stopped);
+    r.cue = 44_100;
+    try testing.expectEqual(jog_display.Transport.cued, of(r).track.loaded.transport);
+    try testing.expectEqual(@as(?Ms, 1000), of(r).track.loaded.cue);
+    r.at = .{ .frame = 44_101 };
+    try testing.expectEqual(jog_display.Transport.paused, of(r).track.loaded.transport);
+}
+
+test "the lights' state: no track, loading whatever is held, cued, playing, stopped elsewhere" {
+    const loaded = struct {
+        fn of(transport: jog_display.Transport) View {
+            return .{ .track = .{ .loaded = .{ .id = 1, .transport = transport, .playhead = 0, .length = 1000 } } };
+        }
+    }.of;
+    try testing.expectEqual(Lit.empty, litOf(.{}, false));
+    try testing.expectEqual(Lit.loading, litOf(.{}, true));
+    try testing.expectEqual(Lit.loading, litOf(loaded(.playing), true));
+    try testing.expectEqual(Lit.cued, litOf(loaded(.cued), false));
+    try testing.expectEqual(Lit.playing, litOf(loaded(.playing), false));
+    try testing.expectEqual(Lit.stopped, litOf(loaded(.paused), false));
+}
+
+fn fourOf(lights: Lights) [4]bool {
+    return .{ lights.play, lights.cue, lights.loop_in, lights.loop_out };
+}
+
+test "the patterns: steady with no track and playing; PLAY lit through a load, LOOP IN blinking; at the cue PLAY blinking; stopped elsewhere PLAY at 1 Hz and CUE at 2 Hz; LOOP OUT always lit" {
+    const c = config.control.lights;
+    for ([_]u64{ 0, 333, 10_000 }) |t| {
+        try testing.expectEqual([4]bool{ false, false, true, true }, fourOf(lightsOf(.empty, t, null)));
+        try testing.expectEqual([4]bool{ true, true, true, true }, fourOf(lightsOf(.playing, t, null)));
+    }
+    // a load: PLAY lit, LOOP IN on then off every 0.3 s
+    try testing.expectEqual([4]bool{ true, false, true, true }, fourOf(lightsOf(.loading, 0, null)));
+    try testing.expectEqual([4]bool{ true, false, false, true }, fourOf(lightsOf(.loading, c.loop_in_ms, null)));
+    try testing.expectEqual([4]bool{ true, false, true, true }, fourOf(lightsOf(.loading, 2 * c.loop_in_ms, null)));
+    // at the cue: PLAY 0.5 s on, 0.5 s off; CUE lit
+    try testing.expectEqual([4]bool{ true, true, true, true }, fourOf(lightsOf(.cued, c.play_at_cue_ms - 1, null)));
+    try testing.expectEqual([4]bool{ false, true, true, true }, fourOf(lightsOf(.cued, c.play_at_cue_ms, null)));
+    // stopped elsewhere: CUE turns twice as often as PLAY
+    try testing.expectEqual([4]bool{ true, true, true, true }, fourOf(lightsOf(.stopped, 0, null)));
+    try testing.expectEqual([4]bool{ true, false, true, true }, fourOf(lightsOf(.stopped, c.cue_stopped_ms, null)));
+    try testing.expectEqual([4]bool{ false, true, true, true }, fourOf(lightsOf(.stopped, c.play_stopped_ms, null)));
+    try testing.expectEqual([4]bool{ false, false, true, true }, fourOf(lightsOf(.stopped, c.play_stopped_ms + c.cue_stopped_ms, null)));
+}
+
+test "a cue set or returned to blinks LOOP IN for 1.5 s, then it is steady again; not while loading or empty" {
+    const c = config.control.lights;
+    try testing.expect(!lightsOf(.cued, 0, c.loop_in_ms).loop_in);
+    try testing.expect(lightsOf(.cued, 0, 2 * c.loop_in_ms).loop_in);
+    try testing.expect(!lightsOf(.playing, 0, c.loop_in_ms).loop_in);
+    try testing.expect(lightsOf(.cued, 0, c.marked_for_ms + c.loop_in_ms).loop_in);
+    try testing.expect(lightsOf(.empty, 0, c.loop_in_ms).loop_in);
+}
+
+test "a cue marked: stopped at the cue from playing or from elsewhere, or the same track's cue moved; not a new track, not a load's arrival" {
+    const at = struct {
+        fn of(id: u32, cue: Ms, transport: jog_display.Transport) View {
+            return .{ .track = .{ .loaded = .{ .id = id, .transport = transport, .playhead = 0, .length = 9000, .cue = cue } } };
+        }
+    }.of;
+    try testing.expect(cueMarked(at(1, 0, .playing), .playing, at(1, 0, .cued), .cued));
+    try testing.expect(cueMarked(at(1, 0, .paused), .stopped, at(1, 0, .cued), .cued));
+    try testing.expect(cueMarked(at(1, 0, .paused), .stopped, at(1, 500, .paused), .stopped));
+    try testing.expect(!cueMarked(at(1, 0, .cued), .cued, at(1, 0, .cued), .cued));
+    try testing.expect(!cueMarked(at(1, 0, .paused), .stopped, at(2, 500, .paused), .stopped));
+    try testing.expect(!cueMarked(.{}, .loading, at(2, 0, .cued), .cued));
 }
 
 test "a playhead run off either end is shown at that end" {

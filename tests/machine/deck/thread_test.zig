@@ -138,7 +138,7 @@ const Running = struct {
         self.display = deck.links.Link.init(jogOf(self.which), .write);
         try testing.expect(self.display.open());
         var shown: [board.links.of(.jog_l).write]u8 = undefined;
-        deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, self.which, .simple, &shown);
+        deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, self.which, .simple, deck.control.jog_view.lightsOf(.empty, 0, null), &shown);
         // refused as busy where a display's frame written before still waits: the emulator's
         // locked model clocks a jog only when its far end has a reply for it. That frame is
         // a display's too, and goes first

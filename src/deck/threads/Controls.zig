@@ -180,6 +180,13 @@ const JogDisplay = struct {
     art: ?loader.lane.Artwork = null,
     art_taken: u32 = 0,
     art_seen: u32 = 0,
+    /// The deck's lane is loading, as the disk thread last said.
+    loading: bool = false,
+    /// What the jog's lights show, since when, and when a cue was last set or returned to:
+    /// the controls' clock, in milliseconds.
+    lit: jog_view.Lit = .empty,
+    lit_since_ms: u64 = 0,
+    marked_ms: ?u64 = null,
 };
 
 /// The events a deck's ring had no room for, oldest first. Each happened once, so each is
@@ -556,7 +563,10 @@ pub fn look(self: *Controls) void {
     for (std.enums.values(board.Deck)) |deck| {
         var said: loader.lane.Said = undefined;
         // a state that cannot be read whole this time is no news until the next
-        if (self.disk.lanes[loader.lane.of(deck)].read(&said) != null) self.feed(.{ .lane = .{ .deck = deck, .said = said } });
+        if (self.disk.lanes[loader.lane.of(deck)].read(&said) != null) {
+            self.jogs[@backingInt(deck)].loading = said.asked == .loading;
+            self.feed(.{ .lane = .{ .deck = deck, .said = said } });
+        }
     }
     // the settings a drive held, once each time the disk thread reads a drive's
     var kept: loader.preferences.Preferences = undefined;
@@ -596,9 +606,18 @@ pub fn look(self: *Controls) void {
 /// Each deck's jog view made from its report, and each jog given this tick's frames. A
 /// report that cannot be read whole this time leaves the view as it was.
 fn viewJogs(self: *Controls) void {
+    const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     for (self.decks, &self.jogs, std.enums.values(board.Deck)) |deck, *jog_of, which| {
         var report: engine.Report = undefined;
+        const was = jog_of.view;
         if (deck.report.read(&report) != null) jog_of.view = jog_view.of(report);
+        // the lights' state, when it began, and a cue marked
+        const lit = jog_view.litOf(jog_of.view, jog_of.loading);
+        if (jog_view.cueMarked(was, jog_of.lit, jog_of.view, lit)) jog_of.marked_ms = now_ms;
+        if (lit != jog_of.lit) {
+            jog_of.lit = lit;
+            jog_of.lit_since_ms = now_ms;
+        }
         jog_of.budget = config.control.jog_frames_a_tick;
         // the strip, made again only when the overview has moved and is whole
         const published = &self.disk.overviews[loader.lane.of(which)];
@@ -671,8 +690,10 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
         .cue_points, .memory_hot_cues, .hot_cues, .strip_clear, .artwork_clear, .strip, .artwork => {},
     }
     const mode = self.state.jog_display;
+    const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
+    const lights = jog_view.lightsOf(jog_of.lit, now_ms -| jog_of.lit_since_ms, if (jog_of.marked_ms) |m| now_ms -| m else null);
     var frame: [jog_display.frame_len]u8 = undefined;
-    jog_display.frame(record, deck, mode, &frame);
+    jog_display.frame(record, deck, mode, lights, &frame);
     if (self.dark) jog_display.darken(&frame);
     switch (link.write(&frame)) {
         .wrote => {
