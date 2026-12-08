@@ -256,12 +256,21 @@ pub fn step(state: *State, input: Input) Effects {
                 },
                 // The loop keys: each press an event on its deck's ring. What it does, and whether it
                 // is refused, is the deck's, which alone knows its loop; SHIFT with IN it reads in
-                // its surface.
-                .loop_in => |deck| if (!change.level and change.value != 0) {
-                    effects.add(.{ .deck = .{ .deck = deck, .command = .loop_in } });
+                // its surface. IN and OUT held are levels on the surface too: on a looping deck the
+                // jog moves that end while one is (IN and OUT ADJUST).
+                .loop_in => |deck| {
+                    if (!change.level and change.value != 0) effects.add(.{ .deck = .{ .deck = deck, .command = .loop_in } });
+                    const d = &state.surface[@backingInt(deck)];
+                    const was = d.adjust();
+                    d.loop_in = change.value != 0;
+                    if (d.adjust() != was) effects.add(.{ .surface = deck });
                 },
-                .loop_out => |deck| if (!change.level and change.value != 0) {
-                    effects.add(.{ .deck = .{ .deck = deck, .command = .loop_out } });
+                .loop_out => |deck| {
+                    if (!change.level and change.value != 0) effects.add(.{ .deck = .{ .deck = deck, .command = .loop_out } });
+                    const d = &state.surface[@backingInt(deck)];
+                    const was = d.adjust();
+                    d.loop_out = change.value != 0;
+                    if (d.adjust() != was) effects.add(.{ .surface = deck });
                 },
                 .reloop => |deck| if (!change.level and change.value != 0) {
                     effects.add(.{ .deck = .{ .deck = deck, .command = .reloop } });
@@ -1122,17 +1131,43 @@ test "no input leaves more to be done than an input may" {
     }
 }
 
-test "LOOP IN, LOOP OUT and RELOOP/EXIT pressed are each its event on that deck's ring, SHIFT or not; let go, or found down after a gap, nothing" {
+/// A press's event on the deck's ring, then the surface it changed.
+fn expectCommandAndSurface(deck: board.Deck, command: engine.Command, effects: Effects) !void {
+    try testing.expectEqual(@as(usize, 2), effects.slice().len);
+    try testing.expectEqual(Effect{ .deck = .{ .deck = deck, .command = command } }, effects.slice()[0]);
+    try testing.expectEqual(Effect{ .surface = deck }, effects.slice()[1]);
+}
+
+test "LOOP IN, LOOP OUT and RELOOP/EXIT pressed are each its event on that deck's ring, SHIFT or not; let go, or found down after a gap, no event" {
     var state: State = .{};
-    try expectCommand(.left, .loop_in, step(&state, changed(.{ .loop_in = .left }, 1)));
-    try expectNothing(step(&state, changed(.{ .loop_in = .left }, 0)));
-    try expectCommand(.left, .loop_out, step(&state, changed(.{ .loop_out = .left }, 1)));
+    try expectCommandAndSurface(.left, .loop_in, step(&state, changed(.{ .loop_in = .left }, 1)));
+    try expectSurface(.left, step(&state, changed(.{ .loop_in = .left }, 0)));
+    try expectCommandAndSurface(.left, .loop_out, step(&state, changed(.{ .loop_out = .left }, 1)));
+    try expectSurface(.left, step(&state, changed(.{ .loop_out = .left }, 0)));
     try expectCommand(.right, .reloop, step(&state, changed(.{ .reloop = .right }, 1)));
     // SHIFT with IN is the same event: the deck reads SHIFT in its surface
     _ = step(&state, changed(.{ .shift = .left }, 1));
-    try expectCommand(.left, .loop_in, step(&state, changed(.{ .loop_in = .left }, 1)));
+    try expectCommandAndSurface(.left, .loop_in, step(&state, changed(.{ .loop_in = .left }, 1)));
+    // found down after a gap: no event, but the level is the surface's
+    try expectSurface(.right, step(&state, level(.{ .loop_out = .right }, 1)));
     try expectNothing(step(&state, level(.{ .loop_out = .right }, 1)));
     try expectNothing(step(&state, level(.{ .reloop = .left }, 1)));
+}
+
+test "LOOP IN or LOOP OUT held is the end the deck's jog moves: IN's while it is down, else OUT's" {
+    var state: State = .{};
+    try testing.expectEqual(engine.command.Adjust.none, surfaceOf(&state, .left).adjust);
+    _ = step(&state, changed(.{ .loop_out = .left }, 1));
+    try testing.expectEqual(engine.command.Adjust.out, surfaceOf(&state, .left).adjust);
+    // IN down as well: IN's; IN let go, OUT's again
+    _ = step(&state, changed(.{ .loop_in = .left }, 1));
+    try testing.expectEqual(engine.command.Adjust.in, surfaceOf(&state, .left).adjust);
+    _ = step(&state, changed(.{ .loop_in = .left }, 0));
+    try testing.expectEqual(engine.command.Adjust.out, surfaceOf(&state, .left).adjust);
+    _ = step(&state, changed(.{ .loop_out = .left }, 0));
+    try testing.expectEqual(engine.command.Adjust.none, surfaceOf(&state, .left).adjust);
+    // the other deck's surface is untouched
+    try testing.expectEqual(engine.command.Adjust.none, surfaceOf(&state, .right).adjust);
 }
 
 test "a touch presses at the median of its first reports, once: a half-read first report is outvoted, a held finger's wandering after it presses nothing" {

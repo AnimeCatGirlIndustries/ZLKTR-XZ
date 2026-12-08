@@ -77,9 +77,20 @@ pub const Playing = struct {
     /// meanwhile, so it plays on when CUE is let go: `play_on`.
     preview: Preview = .none,
     loop: Loop = .none,
+    /// The loop's end the jog is moving, while LOOP IN or LOOP OUT is held on a looping deck.
+    adjusting: ?Adjusting = null,
 };
 
 pub const Preview = enum(u8) { none, held, play_on };
+
+/// A loop's end moved by the jog (spec/deck.md, "IN and OUT ADJUST"): which, and where the
+/// jog's counts have put it past that whole frame, in 2^-32 of a frame: within half a frame.
+pub const Adjusting = struct {
+    rest: i32 = 0,
+    end: End,
+
+    pub const End = enum(u8) { in, out };
+};
 
 /// A deck's loop (spec/deck.md, "Cues and loops"): its start set; a loop set and not
 /// played round; a loop played round. Its ends are whole frames, `in < out <= frames`.
@@ -138,6 +149,8 @@ pub const Deck = struct {
     settings: Settings = .{},
     /// SHIFT held, from the surface: the jog scrubs while it is.
     shift: bool = false,
+    /// LOOP IN or LOOP OUT held, from the surface: on a looping deck the jog moves that end.
+    adjust: command.Adjust = .none,
     platter: platter.State = .{ .free = .{} },
     track: Track = .empty,
 };
@@ -239,6 +252,13 @@ fn setTempo(deck: *Deck, ppm: i32) void {
 /// the turn's wake, on the clock the jog's replies are stamped by. The gating table of
 /// spec/controls.md is this function and the platter's state machine.
 pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
+    var out = taken(deck, jog_, event, wake_ns);
+    settle(&out.deck, jog_, wake_ns);
+    return out;
+}
+
+/// An event applied, before an adjustment of the loop is begun or ended by what it changed.
+fn taken(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
     const sounding = switch (deck.track) {
         .empty => false,
         .loaded => |playing| playing.transport == .playing,
@@ -285,7 +305,8 @@ pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
                             playing.at = .{ .frame = l.in };
                             return .{ .deck = to, .cut = .reloop };
                         } else {
-                            playing.loop = .{ .started = here(playing.*) };
+                            // IN on a looping deck keeps the start, for the jog to move while
+                            // it is held (IN ADJUST)
                         },
                         .none, .started, .set => playing.loop = .{ .started = here(playing.*) },
                     },
@@ -299,6 +320,7 @@ pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
         .surface => |surface| {
             to.settings = .{ .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms };
             to.shift = surface.shift;
+            to.adjust = surface.adjust;
             // SHIFT let go: a scrub ends (no cool-down for the jog)
             if (deck.shift and !surface.shift) to.platter = platter.unshifted(deck.platter, jog_, seenOf(to, wake_ns));
             if (surface.slider) |slider| slid(&to, slider);
@@ -306,6 +328,15 @@ pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
         },
         .reply => |reply| {
             var out: Next = .{ .deck = to };
+            if (adjustingOf(to)) |adjusting| {
+                // the platter has nothing of the jog while it moves a loop's end: the tracker
+                // keeps the touch for after. PLAY and CUE are the deck's still
+                if (reply.edges.play) out.cut = pressPlay(&out.deck);
+                if (reply.edges.cue) out.cut = pressCue(&out.deck, jog_) orelse out.cut;
+                if (reply.edges.cue_up) out.cut = letGoCue(&out.deck, jog_) orelse out.cut;
+                if (reply.edges.moved != 0) out.cut = moveEnd(&out.deck, adjusting, reply.edges.moved) orelse out.cut;
+                return out;
+            }
             const seen = seenOf(to, wake_ns);
             if (reply.edges.touch) |on| {
                 const moved = platter.touched(to.platter, jog_, seen, on);
@@ -432,6 +463,8 @@ fn loopOut(deck: Deck) Next {
         .empty => return .{ .deck = deck, .refused = .loop_out },
         .loaded => |*p| p,
     };
+    // OUT on a looping deck keeps the end, for the jog to move while it is held (OUT ADJUST)
+    if (playing.loop == .looping) return .{ .deck = deck };
     const in = playing.loop.start() orelse return .{ .deck = deck, .refused = .loop_out };
     const out = here(playing.*);
     if (out <= in) return .{ .deck = deck, .refused = .loop_out };
@@ -459,6 +492,75 @@ fn reloop(deck: Deck) Next {
             return .{ .deck = to, .cut = .reloop };
         },
     }
+}
+
+/// The end of the loop the jog is moving, if it is: LOOP IN or LOOP OUT held on a looping
+/// deck (spec/deck.md, "IN and OUT ADJUST").
+fn adjustingOf(deck: Deck) ?Adjusting {
+    return switch (deck.track) {
+        .empty => null,
+        .loaded => |playing| playing.adjusting,
+    };
+}
+
+/// An adjustment begun or ended by what an event changed: begun when LOOP IN or LOOP OUT is
+/// held on a looping deck, the jog taken from the platter; ended when the key is let go or
+/// the deck no longer loops, the jog given back to the platter as a scrub's end gives it.
+fn settle(deck: *Deck, jog_: *const Tracker, wake_ns: u64) void {
+    const playing = switch (deck.track) {
+        .empty => return,
+        .loaded => |*p| p,
+    };
+    const wanted: ?Adjusting = switch (playing.loop) {
+        .looping => switch (deck.adjust) {
+            .none => null,
+            .in => .{ .end = .in },
+            .out => .{ .end = .out },
+        },
+        .none, .started, .set => null,
+    };
+    if (wanted) |w| {
+        if (playing.adjusting) |a| if (a.end == w.end) return;
+        if (playing.adjusting == null) deck.platter = .{ .free = .{ .coasting = true } };
+        playing.adjusting = w;
+    } else if (playing.adjusting != null) {
+        playing.adjusting = null;
+        deck.platter = platter.resumed(jog_, seenOf(deck.*, wake_ns));
+    }
+}
+
+/// The jog turned by `moved` counts while a loop's end is held: the end moves at the
+/// platter's own rate, a count 12.25 frames, to the nearest whole frame, within the track
+/// and at least a frame from the other end. The deck loops on; past an end moved before
+/// it, it goes to the loop's start (a cut).
+fn moveEnd(deck: *Deck, adjusting: Adjusting, moved: i32) ?Cut {
+    const playing = &deck.track.loaded;
+    const l = playing.loop.looping;
+    const end: i64 = switch (adjusting.end) {
+        .in => l.in,
+        .out => l.out,
+    };
+    // where the counts put the end, and the whole frame nearest it, held to where the end
+    // can go: a held end keeps nothing past it, so that a turn back moves it at once
+    const put = (end << 32) + adjusting.rest + @as(i64, moved) * platter.count_frames;
+    const lowest: i64, const highest: i64 = switch (adjusting.end) {
+        .in => .{ 0, @as(i64, l.out) - 1 },
+        .out => .{ @as(i64, l.in) + 1, playing.frames },
+    };
+    const nearest = std.math.clamp((put + (1 << 31)) >> 32, lowest, highest);
+    const rest = std.math.clamp(put - (nearest << 32), @as(i64, if (nearest == lowest) 0 else -(1 << 31)), @as(i64, if (nearest == highest) 0 else (1 << 31) - 1));
+    var to = l;
+    switch (adjusting.end) {
+        .in => to.in = @intCast(nearest),
+        .out => to.out = @intCast(nearest),
+    }
+    playing.loop = .{ .looping = to };
+    playing.adjusting = .{ .end = adjusting.end, .rest = @intCast(rest) };
+    if (playing.at.frame >= to.out) {
+        playing.at = .{ .frame = to.in };
+        return .reloop;
+    }
+    return null;
 }
 
 /// The slider read: it writes the tempo once it has caught it, unless the tempo is locked.
@@ -2271,6 +2373,114 @@ test "IN, then OUT past it: the deck loops at once; RELOOP leaves the loop and p
     try testing.expectEqual(@as(i32, 2 * block.block_frames), firstHeard(&a, &deck));
 }
 
+/// A deck looping 256 up to 640 of the counting track, playing, its jog's hand on the
+/// link and off the record.
+fn looping(a: *Small, deck: *Deck) Hand {
+    a.init(&memory);
+    place(a, &counting());
+    deck.* = play(loadedDeck(a)).deck;
+    _ = renderBlocks(a, deck, 2);
+    deck.* = command_(deck.*, .loop_in).deck;
+    _ = renderBlocks(a, deck, 3);
+    deck.* = command_(deck.*, .loop_out).deck;
+    return handAt(deck, 0);
+}
+
+fn loopOf(deck: Deck) sinc.Loop {
+    return deck.track.loaded.loop.looping;
+}
+
+test "LOOP OUT held on a looping deck: the jog moves the loop's end, 12.25 frames a count, to the nearest whole frame; the platter has nothing of it; let go, the jog is the platter's again" {
+    var a: Small = undefined;
+    var deck: Deck = undefined;
+    var h = looping(&a, &deck);
+    deck = surfaced(deck, .{ .adjust = .out });
+    try testing.expectEqual(Adjusting{ .end = .out }, deck.track.loaded.adjusting.?);
+    // eight counts on: 98 frames later
+    h.reply(&deck, 1 * ms, 8, periodFor(500));
+    try testing.expectEqual(sinc.Loop{ .in = 256, .out = 738 }, loopOf(deck));
+    // a count back: 725.75, so 726; another: 713.5, so 714
+    h.reply(&deck, 2 * ms, -1, periodFor(500));
+    try testing.expectEqual(@as(u32, 726), loopOf(deck).out);
+    h.reply(&deck, 3 * ms, -1, periodFor(500));
+    try testing.expectEqual(@as(u32, 714), loopOf(deck).out);
+    // a touch and the turns took nothing of the platter: it is free, and the deck goes on
+    // from where it was, inside the longer loop
+    h.press(&deck, 4 * ms, true);
+    try testing.expect(deck.platter == .free);
+    try testing.expectEqual(@as(i32, 640), firstHeard(&a, &deck));
+    // OUT let go with the hand on the record: the hand holds it where the deck is
+    deck = next(deck, &h.jog, .{ .surface = .{} }, 5 * ms).deck;
+    try testing.expectEqual(@as(?Adjusting, null), deck.track.loaded.adjusting);
+    try testing.expect(deck.platter == .held);
+    try testing.expectEqual(sinc.Loop{ .in = 256, .out = 714 }, loopOf(deck));
+}
+
+test "LOOP IN held on a looping deck moves the start; IN and OUT pressed on a looping deck keep the loop and are not refused" {
+    var a: Small = undefined;
+    var deck: Deck = undefined;
+    var h = looping(&a, &deck);
+    const in = command_(deck, .loop_in);
+    try testing.expectEqual(sinc.Loop{ .in = 256, .out = 640 }, loopOf(in.deck));
+    const out = command_(deck, .loop_out);
+    try testing.expectEqual(@as(?Refused, null), out.refused);
+    try testing.expectEqual(sinc.Loop{ .in = 256, .out = 640 }, loopOf(out.deck));
+    deck = surfaced(deck, .{ .adjust = .in });
+    h.reply(&deck, 1 * ms, -4, periodFor(500));
+    try testing.expectEqual(sinc.Loop{ .in = 207, .out = 640 }, loopOf(deck));
+    // let go, no hand on the record: free, the platter's turning on ignored until it is still
+    deck = surfaced(deck, .{});
+    try testing.expectEqual(platter.State{ .free = .{ .coasting = true } }, deck.platter);
+}
+
+test "a loop's end moved stops at the track's ends and a frame from the other end; an end moved back past the deck sends it to the loop's start, a cut" {
+    var a: Small = undefined;
+    var deck: Deck = undefined;
+    var h = looping(&a, &deck);
+    deck = surfaced(deck, .{ .adjust = .in });
+    // the start turned past the end: a frame before it
+    h.reply(&deck, 1 * ms, 100, periodFor(500));
+    try testing.expectEqual(sinc.Loop{ .in = 639, .out = 640 }, loopOf(deck));
+    // and back at once: the turn past the end is not owed
+    h.reply(&deck, 2 * ms, -1, periodFor(500));
+    try testing.expectEqual(@as(u32, 627), loopOf(deck).in);
+    // to the track's first frame and no further
+    h.reply(&deck, 3 * ms, -200, periodFor(500));
+    try testing.expectEqual(@as(u32, 0), loopOf(deck).in);
+    // the end turned back to before where the deck is: the deck goes to the start
+    deck = surfaced(deck, .{ .adjust = .out });
+    _ = renderBlocks(&a, &deck, 3);
+    const at = deck.track.loaded.at.frame;
+    try testing.expect(at > 2 * block.block_frames);
+    var cut: ?Cut = null;
+    var ns: u64 = 4 * ms;
+    while (loopOf(deck).out > at) : (ns += 1 * ms) {
+        const n = next(deck, &h.jog, .{ .reply = .{ .edges = .{ .moved = -4 }, .ns = ns } }, ns);
+        deck = n.deck;
+        cut = n.cut orelse cut;
+    }
+    try testing.expectEqual(@as(?Cut, .reloop), cut);
+    try testing.expectEqual(Position{ .frame = 0 }, deck.track.loaded.at);
+    // to the track's end and no further
+    h.reply(&deck, ns, 1000, periodFor(500));
+    try testing.expectEqual(@as(u32, track_frames), loopOf(deck).out);
+}
+
+test "RELOOP/EXIT while an end is held: the deck leaves its loop, and the jog is the platter's again" {
+    var a: Small = undefined;
+    var deck: Deck = undefined;
+    _ = looping(&a, &deck);
+    deck = surfaced(deck, .{ .adjust = .out });
+    deck = command_(deck, .reloop).deck;
+    try testing.expectEqual(@as(?Adjusting, null), deck.track.loaded.adjusting);
+    try testing.expect(deck.track.loaded.loop == .set);
+    // a load lets go of the loop, and of an adjustment with it
+    deck = command_(deck, .reloop).deck;
+    try testing.expect(deck.track.loaded.adjusting != null);
+    deck = command_(deck, .{ .load = .{ .of = a.loaded(0), .frames = track_frames } }).deck;
+    try testing.expectEqual(@as(?Adjusting, null), deck.track.loaded.adjusting);
+}
+
 test "OUT with no start, or at or before the start, and RELOOP with no loop set, are refused and change nothing" {
     var a: Small = undefined;
     a.init(&memory);
@@ -2289,7 +2499,7 @@ test "OUT with no start, or at or before the start, and RELOOP with no loop set,
     try testing.expectEqual(@as(?Refused, .reloop), command_(.{}, .reloop).refused);
 }
 
-test "SHIFT and IN while looping goes back to the loop's start; IN alone sets a new start and lets the loop go" {
+test "SHIFT and IN while looping goes back to the loop's start; IN alone keeps the loop, for its start to be moved while IN is held; out of the loop, IN sets a new start" {
     var a: Small = undefined;
     a.init(&memory);
     place(&a, &counting());
@@ -2305,7 +2515,10 @@ test "SHIFT and IN while looping goes back to the loop's start; IN alone sets a 
     shifted = back.deck;
     try testing.expectEqual(@as(i32, 2 * block.block_frames), firstHeard(&a, &shifted));
     try testing.expect(shifted.track.loaded.loop == .looping);
-    // without SHIFT: a new start where the deck is, the loop let go
-    const anew = command_(deck, .loop_in).deck;
+    // without SHIFT: the loop kept
+    try testing.expect(command_(deck, .loop_in).deck.track.loaded.loop == .looping);
+    // out of the loop: a new start where the deck is, the loop let go
+    const exited = command_(deck, .reloop).deck;
+    const anew = command_(exited, .loop_in).deck;
     try testing.expectEqual(Loop{ .started = 3 * block.block_frames }, anew.track.loaded.loop);
 }

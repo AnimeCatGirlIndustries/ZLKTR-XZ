@@ -271,9 +271,16 @@ pub fn turned(state: State, jog_: *const Tracker, seen: Seen, moved: i32, ns: u6
 /// SHIFT let go: a scrub ends, held if touched, else free with the scrub's coast ignored.
 pub fn unshifted(state: State, jog_: *const Tracker, seen: Seen) State {
     return switch (state) {
-        .scrub => if (jog_.touch) .{ .held = holdHere(jog_, seen) } else .{ .free = .{ .coasting = true } },
+        .scrub => resumed(jog_, seen),
         .free, .nudge, .held, .spin => state,
     };
+}
+
+/// The jog given back to the platter after something else had it (a scrub, a loop's end
+/// moved): held where the deck is if touched, else free with the platter's turning on
+/// ignored until it has been still.
+pub fn resumed(jog_: *const Tracker, seen: Seen) State {
+    return if (jog_.touch) .{ .held = holdHere(jog_, seen) } else .{ .free = .{ .coasting = true } };
 }
 
 /// A load or an unload at `ns`: a spin ends, held if touched (anchored at the new track's

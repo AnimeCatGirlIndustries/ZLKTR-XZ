@@ -50,6 +50,9 @@ pub const Deck = struct {
     /// The TEMPO slider's reading as the tempo it asks, and its readings counted; null
     /// before it was read.
     slider: ?command.Slider = null,
+    /// LOOP IN and LOOP OUT down: the deck moves that end of a loop with the jog while it is.
+    loop_in: bool = false,
+    loop_out: bool = false,
 
     /// Whether SHIFT is down now: what the deck is given, and what TEMPO RESET carries
     /// The cool-down is not down.
@@ -76,6 +79,13 @@ pub const Deck = struct {
         return true;
     }
 
+    /// The loop's end the deck's jog moves: IN's while LOOP IN is down, else OUT's.
+    pub fn adjust(self: Deck) command.Adjust {
+        if (self.loop_in) return .in;
+        if (self.loop_out) return .out;
+        return .none;
+    }
+
     /// What the deck is given.
     pub fn published(self: Deck) command.Surface {
         return .{
@@ -83,6 +93,7 @@ pub const Deck = struct {
             .brake_ms = self.settings.brake_ms,
             .start_ms = self.settings.start_ms,
             .lift_ms = self.settings.lift_ms,
+            .adjust = self.adjust(),
             .slider = self.slider,
         };
     }

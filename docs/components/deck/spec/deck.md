@@ -39,6 +39,7 @@ read by the deck once a turn, one attempt. Levels: the latest is the truth.
 | Field | Is |
 |---|---|
 | `shift` | SHIFT held: the jog scrubs only while it is, with no cool-down |
+| `adjust` | `none`, `in` or `out`: LOOP IN held, else LOOP OUT held. On a looping deck the jog moves that end of the loop while it is ("IN and OUT ADJUST") |
 | `brake_ms`, `start_ms`, `lift_ms` | the brake's and the start's times and the lift ramp, each the time to change the speed by one. `lift_ms` is `control.lift_default_ms` (100) until set |
 | `slider` | the tempo the TEMPO slider asks, in parts a million, and a count of its readings; null before it is read |
 
@@ -56,6 +57,7 @@ beside it, not in it. Others read the report.
 | `tempo` | `ppm`, the deck's one tempo in parts a million; `locked`; `caught`, whether the slider writes it; `slider`, the last reading seen |
 | `settings` | `brake_ms`, `start_ms`, `lift_ms`, from the surface |
 | `shift` | SHIFT held, from the surface |
+| `adjust` | LOOP IN or LOOP OUT held, from the surface |
 | `platter` | the platter's state, a union: `free`, `nudge`, `held`, `spin`, `scrub`, each with what it keeps ([controls.md](controls.md), "The states") |
 | `track` | `empty`, or `loaded`: the track's load of its lane (`arena.Loaded`), its length, `at` (where the next block starts), `transport` (`stopped` or `playing`), `motor`, `step` (the step the last block ended at), `slid`, `made_as` (the platter's state the last block was made in) |
 
@@ -264,6 +266,7 @@ proposed, are [engine.md](engine.md#proposed-cues-and-loops).
 | `Playing.cue` | the cue point, a whole frame: the track's first frame at a load (stored cues are not read yet) |
 | `Playing.preview` | `none`; `held`, CUE is down and the deck sounds from its cue point; `play_on`, and PLAY was pressed meanwhile |
 | `Playing.loop` | `Loop`, a union: `none`; `started` (a start set); `set` (a loop not played round); `looping` (played round). A loop's ends are whole frames, `in < out <= frames` |
+| `Playing.adjusting` | while an end is moved by the jog: which (`in`, `out`) and the jog's counts past that whole frame, within half a frame (`rest`, 2^-32 of a frame) |
 
 "Where the deck is" for a press is the whole frame nearest where its next block starts, held
 within the track (`here`).
@@ -277,23 +280,29 @@ within the track (`here`).
 | PLAY pressed | sounding from the cue, CUE held | `preview` is `play_on`: it plays on when CUE is let go | |
 | CUE let go | `preview` held | back to the cue point and stopped at once, as above | `cue` |
 | CUE let go | `preview` play_on | plays on | |
-| `loop_in` | loaded | the loop's start where the deck is (a loop played round is let go) | |
+| `loop_in` | loaded, not looping | the loop's start where the deck is (a loop set is let go) | |
+| `loop_in` | looping | the loop kept: its start is the jog's to move while IN is held | |
 | `loop_in`, SHIFT held | looping | back to the loop's start, looping on | `reloop` |
 | `loop_out` | a start set, the deck past it | the loop's end where the deck is, and the deck loops: it goes on from the start | |
+| `loop_out` | looping | the loop kept, not refused: its end is the jog's to move while OUT is held | |
 | `loop_out` | no start, or at or before it; empty | refused | |
 | `reloop` | looping | leaves the loop and plays on; the loop is `set` | |
 | `reloop` | a loop `set` | to its start, looping | `reloop` |
 | `reloop` | nothing set; empty | refused | |
+| `adjust` `in` or `out` | looping | that end moved by the jog (below); the platter has nothing of the jog, and the tracker keeps the touch | `reloop` when an end moved back past the deck sends it to the start |
+| `adjust` `none`, or the deck no longer loops | an end being moved | the jog the platter's again, as a scrub's end gives it (`platter.resumed`): held where the deck is if touched, else Free and coasting | |
 | `load`, `unload` | | the cue point the track's first frame, no loop, no preview | |
 
 A CUE let go is also the link not answering while CUE was down (`Tracker.lost`). A refused
 press changes nothing and is counted (`Counts.refused`); cues and reloops are counted as cuts
 (`Counts.cues`, `reloops`). `render` passes `block.make` the loop while looping.
 
-### Proposed: CUE under the platter, and ADJUST
+### CUE under the platter, and IN and OUT ADJUST
 
-**CUE in the platter's other states**, proposed by this line: felt, so for the owner to read
-with engine.md's table. The rule is one: on a stopped deck CUE marks where the record stands;
+Both felt, so for the owner to read at the unit; built as written here, and changed if he
+says so.
+
+**CUE in the platter's other states**. The rule is one: on a stopped deck CUE marks where the record stands;
 on a playing deck it returns to the cue point and stops, whatever the platter is doing.
 
 | The platter | The deck | CUE pressed | CUE let go |
@@ -305,15 +314,17 @@ on a playing deck it returns to the cue point and stops, whatever the platter is
 | Held, touched, while sounding from the cue | | the hand takes the record where it is | the deck goes back to the cue point and stops, as engine.md's table |
 | Scrub | | none: a scrub lasts only while SHIFT is held, so this is SHIFT and CUE, a control the controls line names | |
 
-**IN ADJUST and OUT ADJUST**: with IN or OUT held, that end of the loop moves at the
-platter's own rate, as a hold moves the track: a turn is `turn_frames` (1.8 s at 33⅓), one
-count 12.25 frames, the end rounded to a whole frame. A loop under adjustment goes on
-looping, so its new length is heard at once. The end stays within the track, and the start
-at least one frame before the end: the engine walks a loop of any length from one frame
+**IN ADJUST and OUT ADJUST**: with IN or OUT held on a looping deck, that end of the loop
+moves at the platter's own rate, as a hold moves the track: a turn is `turn_frames` (1.8 s at
+33⅓), one count 12.25 frames (`platter.count_frames`), the end the nearest whole frame. IN
+held wins over OUT held. A loop under adjustment goes on looping, so its new length is heard
+at once; an end moved back past where the deck is sends the deck to the loop's start, a cut
+(`reloop`). Pressing IN or OUT on a looping deck keeps the loop, as on the stock unit: a new
+loop is begun from out of it (RELOOP/EXIT, then IN). The end stays within the track, and
+the start at least one frame before the end, a turn past that limit not owed: the engine walks a loop of any length from one frame
 ([engine.md](engine.md#proposed-cues-and-loops)). A longer least loop, if one is wanted by
 ear, is a number in `config.deck` beside this rate.
 
-CUE under a hold, a coast and a spin is built as the table above says; ADJUST is not.
 
 ## How it is checked
 

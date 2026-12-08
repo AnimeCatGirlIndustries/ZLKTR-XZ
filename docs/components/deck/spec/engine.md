@@ -136,11 +136,12 @@ the block is checked in `src/deck/engine/deck.zig` ([deck.md](deck.md#how-it-is-
 
 ## Proposed: cues and loops
 
-**Built of it**: CUE, and the manual loop (IN, OUT, RELOOP/EXIT, and SHIFT with IN while
-looping), in the deck's state as [deck.md](deck.md#cues-and-loops) specifies; the block plays
-the loop. **Not built**: the beat loop, IN and OUT ADJUST, the track's stored cue at a load,
-the report's cue and loop, a count of seams; and the keys' bindings, which the controls line
-makes once the deck reads them. The rest of this section is the proposal those come from.
+**Built of it**: CUE, the manual loop (IN, OUT, RELOOP/EXIT, and SHIFT with IN while
+looping), and IN and OUT ADJUST, in the deck's state as [deck.md](deck.md#cues-and-loops)
+specifies, the keys bound by the controls; the block plays the loop; the report carries the
+cue. **Not built**: the beat loop, which waits on a deck having a beat grid (nothing loads
+one: the library's reader); the track's stored cue at a load; the report's loop; a count of
+seams. The rest of this section is the proposal those come from.
 
 What follows is what a deck will do with CUE and with a loop, and what the engine needs for it.
 The controls' half (which keys, what they send) is [controls.md](controls.md), "CUE and the

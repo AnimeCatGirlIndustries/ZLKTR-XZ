@@ -423,16 +423,16 @@ What the deck and the engine do with each is [engine.md](engine.md) and
 | Key | Read by | What the controls do |
 |---|---|---|
 | CUE | the deck: byte 5 of the jog's reply, an edge given by `jog/tracker.zig` | nothing. Its gating is the platter's machine; the only control state the deck needs with it is SHIFT, which the surface carries |
-| LOOP IN, LOOP OUT, RELOOP/EXIT | the controls: the power controller's reply, LOOP IN byte 8 bit 0, LOOP OUT byte 8 bit 1, RELOOP byte 9 bit 0, the right deck's each the left's byte plus 12 (`links/control_map.zig`; candidates, read from the stock host's reading of the reply in `../xz-vault`, not yet seen on the unit) | each press its event on that deck's ring: `loop_in`, `loop_out`, `reloop`, with nothing carried. The deck takes the press at the turn it reads it |
+| LOOP IN, LOOP OUT, RELOOP/EXIT | the controls: the power controller's reply, LOOP IN byte 8 bit 0, LOOP OUT byte 8 bit 1, RELOOP byte 9 bit 0, the right deck's each the left's byte plus 12 (`links/control_map.zig`; candidates, read from the stock host's reading of the reply in `../xz-vault`, not yet seen on the unit) | each press its event on that deck's ring: `loop_in`, `loop_out`, `reloop`, with nothing carried. The deck takes the press at the turn it reads it. LOOP IN and LOOP OUT held are also a level on the surface, `adjust` (IN's while LOOP IN is down, else OUT's), as a found-down key is: on a looping deck the jog moves that end |
 | 4 BEAT/8 BEAT; later CALL, MEMORY, DELETE | not bound: a beat loop needs a beat grid, which no deck has. Their bits are read too (the same reading: 4 BEAT byte 8 bit 2, CALL NEXT and PREV bits 4 and 5, MEMORY bit 6, DELETE bit 7) | nothing yet |
 
 Rules:
 
-- A press is a change to down. A key found down at a link's first reply, or the first after lost replies, is a level, not a press: nothing is sent. Let go is nothing.
+- A press is a change to down. A key found down at a link's first reply, or the first after lost replies, is a level, not a press: nothing is sent on the ring. Let go sends nothing on the ring; for LOOP IN and LOOP OUT it changes the surface's `adjust`, as a found-down key does.
 - Every press is sent. A loop key on an empty deck, OUT with no IN, RELOOP/EXIT with no loop: refused and counted by the deck, which alone knows its state.
 - SHIFT with LOOP IN (back to the loop's start) is the deck's to read, from SHIFT in its surface: the same `loop_in` is sent.
 - No long press: LOOP IN held is a 4-beat loop on the stock unit, which needs a grid.
-- IN ADJUST and OUT ADJUST (IN or OUT held while the jog turns) are not built: they wait on the jog line's rate and a reader.
+- IN ADJUST and OUT ADJUST (IN or OUT held while the jog turns) are the deck's, from `adjust` in its surface ([deck.md](deck.md#cues-and-loops)); the controls give only which key is held.
 - The keys' lights (CUE, IN, OUT, RELOOP) follow the deck's report (a cue set, a loop held, a loop set and not held), not the presses: the links line's.
 - Stored points are core's `model.points`; the controls hold none.
 

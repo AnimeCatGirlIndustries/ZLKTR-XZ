@@ -34,9 +34,15 @@ pub const Surface = struct {
     brake_ms: u16 = 0,
     start_ms: u16 = 0,
     lift_ms: u16 = config.control.lift_default_ms,
+    /// LOOP IN or LOOP OUT held: the end of a looping deck's loop that the jog moves.
+    adjust: Adjust = .none,
     /// The tempo the TEMPO slider asks where it stands; null before it is read.
     slider: ?Slider = null,
 };
+
+/// The loop's end the jog moves while its key is held (spec/deck.md, "IN and OUT ADJUST"):
+/// IN's while LOOP IN is down, else OUT's while LOOP OUT is down.
+pub const Adjust = enum(u8) { none, in, out };
 
 /// The TEMPO slider's reading as the tempo it asks.
 pub const Slider = struct {
