@@ -1,7 +1,10 @@
 //! The one way a test binary built for the host's processor is run: in a Linux container,
 //! on a machine that is Linux and on one that is not alike, so the tests meet the same
 //! system everywhere. It allows what the deck allows its program: io_uring (which Docker's
-//! default seccomp profile refuses) and a real-time class (CAP_SYS_NICE).
+//! default seccomp profile refuses) and a real-time class (CAP_SYS_NICE). Each run has a
+//! network of its own, the loopback alone (`--network none`), so that runs side by side do
+//! not hear each other's multicast; a test routes the group over it (CAP_NET_ADMIN), as the
+//! emulator's machine does.
 const std = @import("std");
 
 /// The image the tests run in. They are static binaries: it gives a kernel's view and a
@@ -22,12 +25,14 @@ pub fn run(b: *std.Build, target: std.Build.ResolvedTarget, tests: []const *std.
     const checkout = std.mem.trimEnd(u8, b.run(&.{ "git", "-C", b.root.root_dir.path orelse ".", "rev-parse", "--path-format=absolute", "--show-toplevel" }), "\n");
     const each = b.fmt("for t in \"$@\"; do out=$(timeout {d} \"$t\" 2>&1) || {{ echo \"== ${{t##*/}}\" >&2; echo \"$out\" >&2; failed=1; }}; done; exit ${{failed:-0}}", .{limit_seconds});
     const container = b.addSystemCommand(&.{
-        "docker",     "run",                                        "--rm",
-        "--platform", platform,                                     "--cap-add",
-        "SYS_NICE",   "--security-opt",                             "seccomp=unconfined",
-        "--volume",   b.fmt("{s}:{s}:ro", .{ checkout, checkout }), "--workdir",
-        checkout,     image,                                        "sh",
-        "-c",         each,                                         "sh",
+        "docker",             "run",       "--rm",
+        "--platform",         platform,    "--cap-add",
+        "SYS_NICE",           "--cap-add", "NET_ADMIN",
+        "--network",          "none",      "--security-opt",
+        "seccomp=unconfined", "--volume",  b.fmt("{s}:{s}:ro", .{ checkout, checkout }),
+        "--workdir",          checkout,    image,
+        "sh",                 "-c",        each,
+        "sh",
     });
     for (tests) |t| container.addArtifactArg(t);
     container.expectExitCode(0);
