@@ -30,7 +30,7 @@ is in [net.md](net.md).
 | `src/deck/scene/pairing.zig` | the pairing code's box |
 | `src/deck/scene/targets.zig` | every touch target's place; read by the scene and by the controller |
 | `src/deck/scene/overlay_times.zig` | when a deck's panel is out, from the controller's two times; read by both |
-| `src/deck/scene/cell.zig` | a cell's text and mark: a line across its middle, two lines, the bar along its foot |
+| `src/deck/scene/cell.zig` | a cell's text and mark: a line across its middle, two lines, the bar along its foot; the overlay, the menu, the pairing box and the browser draw with it |
 | `src/deck/display/xdj_xz/` | the unit's display: `Display.zig`, `Painter.zig`, `kms/Card.zig`, `etnaviv/Gpu.zig`, `vivante/Stream.zig`, `drm.zig` |
 | `src/deck/threads/Draw.zig` | the draw thread |
 | `src/deck/app/info.zig` | INFO's versions and status, and the reads behind them |
@@ -456,11 +456,11 @@ beginning `.` never shown (`disk/browser.zig`).
 
 | Part | Place |
 |---|---|
-| The toolbar | six cells 84 by 40 at y 64: `UP` x 128, `OPEN` x 220, `PREV` x 312, `NEXT` x 404, `REFRESH` x 496, `CLOSE` x 588; a label is dim when its button does nothing now |
+| The toolbar | six cells 84 by 40 at y 64, placed as the tabs are (`targets.topCell`): `UP` x 128, `OPEN` x 220, `PREV` x 312, `NEXT` x 404, `REFRESH` x 496, `CLOSE` x 588; a label is dim when its button does nothing now |
 | The path | one dim line at y 112: `SOURCES` on the first page, else the source's name and the folders below its root (`USB 1/a folder`, `DESKTOP/a library/audio`), folded, cut to 544 pixels |
-| The rows | eight at once (`targets.browser_rows_fit`), each 544 by 40 (`config.screen.overlay_row`) from y 136 |
-| A row | a `cell`; the name folded, 38 characters at most; at its right, dim, `DIR` or `FILE`; on the first page a present stick's `EJECT` in the label's ink, in a panel-grey cell 96 wide at the row's right end (`targets.browserRowEnd`), an ejected one's `EJECTED`, else `EMPTY`; the desktop `PRESENT` or `NO SERVER` |
-| The row chosen | a bar 4 wide in `chosen` at its left, its name in `chosen` |
+| The rows | eight at once (`targets.browser_rows_fit`), each 544 by 40 (`config.screen.overlay_row`) from y 136, placed as a tab's rows are (`targets.rowAt`) |
+| A row | a `cell`; the name folded, from a cell in, 34 characters at most, ending a cell short of the row's end; across the middle of the row's end, 108 wide (`config.screen.browser_row_end`, `targets.browserRowEnd`), dim, `DIR` or `FILE`; on the first page a present stick's `EJECT` in the label's ink on panel grey, an ejected one's `EJECTED`, else `EMPTY`; the desktop `PRESENT` or `NO SERVER` |
+| The row chosen | the mark along its foot (`cell.mark`), as a chosen cell of the overlay or the menu has; its name in `chosen` |
 
 A message takes the first row's place, dim, and no rows are drawn:
 
@@ -541,7 +541,7 @@ against these in turn; the first that takes it ends it.
 | The overlay's cells, marks, blink, dark, pop | `src/deck/scene/overlay.zig` | pure |
 | Every target's place, hit-testing, the overlay's times | `src/deck/scene/targets.zig` | pure |
 | The menu's tabs, rows and values | `src/deck/scene/menu.zig` | pure |
-| The browser's largest frame, a stale page | `src/deck/scene/browser.zig` | pure |
+| The browser's largest frame, a stale page, the chosen row's mark, a long name short of the row's end | `src/deck/scene/browser.zig` | pure |
 | The pairing box | `src/deck/scene/pairing.zig` | pure |
 | The face, `fold` | `src/deck/scene/face.zig` | pure |
 | The blink, the refresh count, the largest frame fits | `src/deck/scene/screen.zig` | pure |
@@ -625,7 +625,7 @@ moves to core"). The shape, whatever the list:
 | Kind of setting | Row | A touch | The browse knob |
 |---|---|---|---|
 | One of a few values (a curve, on or off) | the label and its value, a cell | steps to the next value, as JOG DISPLAY does | nothing |
-| A number in a range (a level, a time) | the label and its value, a cell | chooses the row: a bar 4 wide in `chosen` at its left | turns the chosen row's value, held to its range |
+| A number in a range (a level, a time) | the label and its value, a cell | chooses the row: the mark along its foot (`cell.mark`) | turns the chosen row's value, held to its range |
 
 A change is kept on a drive as the deck's other settings are. The tab scrolls as INFO does
 when its rows outnumber fifteen.
@@ -677,11 +677,10 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - The MIXER tab has no rows.
 - A waveform is one ink: a bar as wide as the peak, brighter with the high band. The low and mid bands are not drawn.
 - An INFO value over 33 characters is cut: none of the values is longer (the longest, the loader's version with a build marked `-dirty`, is 33).
-- The browser's path line keeps the path's first 64 bytes and draws 45 characters of them: a deep folder's own name is cut off.
+- The browser's path line keeps the path's first 45 bytes, as many as it draws: a deep folder's own name is cut off.
 - The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values were chosen in the implementation; the owner has not seen or set them.
 - After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (`control/settings.zig`). Whether the knob should instead take the time over at its first turn is open with the owner (board, "Waiting on the owner").
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
 - MENU, BROWSE, the browse knob's push and its rotation are candidate fields of the control map (`links/control_map.zig`), each from a few presses or clicks in one capture.
-- Layout numbers that are not in `config.zig`: the browser's widths and buffers (`scene/browser.zig`).
 - The scene takes the program's types (`engine.Report`, `lane.Said`, `Controls.Said`, `settings.Settings`, `net.pairing.Pairing`, `info.Status`), so it is built only inside the deck program ("Portability" above).

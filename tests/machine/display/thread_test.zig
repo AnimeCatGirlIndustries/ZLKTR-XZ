@@ -254,14 +254,16 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     controls.publish(&said);
     try awaitFrames(frames(), 3);
     far.picture();
-    far.pixel(129, 178, 0xFFB300);
-    far.pixel(129, 138, 0x3C3C3C);
+    // the chosen row, the second (176 to 215), has the mark along its foot; the first's
+    // foot is its cell's grey
+    far.pixel(129, 214, 0xFFB300);
+    far.pixel(129, 174, 0x3C3C3C);
     try step.caughtUp();
     file_page.generation += 1;
     browser.publish(&file_page);
     try awaitFrames(frames(), 3);
     far.picture();
-    far.pixel(129, 178, 0x3C3C3C);
+    far.pixel(129, 214, 0x3C3C3C);
     try step.caughtUp();
     said.browser = null;
 

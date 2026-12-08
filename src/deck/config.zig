@@ -62,6 +62,10 @@ pub const screen = struct {
     /// label (TEMPERATURE, BOOT LOADER) and a space, which leaves a value 33 characters, the
     /// loader's version with its build.
     pub const menu_label_chars = 12;
+    /// A choice: the width of a browser's row's right end, where what the row is is drawn
+    /// and a present stick's EJECT is touched: nine of the face's 12-pixel cells, for the
+    /// longest it says (NO SERVER).
+    pub const browser_row_end = 108;
 
     /// The pairing code's box, centred across both decks under their bands
     /// (docs/components/deck/spec/screen.md, "The pairing box"). Each a choice: its size;
