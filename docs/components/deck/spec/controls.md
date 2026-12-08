@@ -585,7 +585,7 @@ Unbuilt, or a stand-in:
 - The tracker and the platter's state machine move to core, decided per file in
   [deck.md](deck.md), "Open".
 - The outputs' settle and what the outputs call does are the machine's ([machine.md](machine.md)).
-- CUE is decoded and ignored. The loop keys are not charted. What the controls do with both is proposed above ("CUE and the loop keys").
+- The loop keys' bits (LOOP IN, LOOP OUT, RELOOP/EXIT) are read from the stock host's reading of the power controller's reply, not seen on the unit: a press of each at the unit confirms them. 4 BEAT and the IN/OUT ADJUSTs are not built ("CUE and the loop keys").
 - Standby and wake are not built: the shape is settled (the program's, the system running), the rest proposed above for the owner to read.
 - CDJ mode does not exist.
 - BEAT and the beat fractions have no effect: no deck has a beat grid.
