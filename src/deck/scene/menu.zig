@@ -93,8 +93,17 @@ fn mixerValue(row: targets.MixerRow, m: mixer_frame.Settings) []const u8 {
     };
 }
 
+/// MIXER's longest value, which `worst` counts.
+const mixer_value_most = "MASTER+BOOTH".len;
+
 comptime {
     for (std.enums.values(targets.MixerRow)) |row| std.debug.assert(mixerLabel(row).len < config.screen.menu_label_chars);
+    // every value of every setting within the longest counted
+    const all = [_]mixer_frame.Settings{
+        .{},                                                                                                                               .{ .channel_fader_curve = .curve1, .crossfader_curve = .curve1, .master_attenuator = .minus6db, .booth_attenuator = .minus6db, .eq_curve = .isolator, .master_eq = .master_out_and_booth, .peak_limiter = false },
+        .{ .channel_fader_curve = .curve3, .crossfader_curve = .curve3, .master_attenuator = .minus12db, .booth_attenuator = .minus12db },
+    };
+    for (all) |m| for (std.enums.values(targets.MixerRow)) |row| std.debug.assert(mixerValue(row, m).len <= mixer_value_most);
 }
 
 /// The width a row's label has, and its value the rest, right of it.
@@ -105,8 +114,15 @@ const value_w = targets.rowBox(0).w - label_w;
 /// name and the mark on the one shown; every row a label and a value, each at its longest.
 pub const worst = struct {
     const tabs = std.enums.values(targets.Tab).len;
-    pub const commands = 1 + 2 * tabs + 1 + @max(2 * targets.rows_fit, 2 * targets.rows(.network) + 2);
-    pub const glyphs = "DECKMIXERSYSTEMINFONETWORK".len + @max(infoGlyphs(), targets.rows(.network) * ((label_w + value_w) / face.advance));
+    pub const commands = 1 + 2 * tabs + 1 + @max(2 * targets.rows_fit, 2 * targets.rows(.network) + 2, 3 * targets.rows(.mixer));
+    pub const glyphs = "DECKMIXERSYSTEMINFONETWORK".len + @max(infoGlyphs(), targets.rows(.network) * ((label_w + value_w) / face.advance), mixerGlyphs());
+
+    /// MIXER's rows, each its label and its longest value.
+    fn mixerGlyphs() usize {
+        var count: usize = 0;
+        for (std.enums.values(targets.MixerRow)) |row| count += mixerLabel(row).len + mixer_value_most;
+        return count;
+    }
 
     fn infoGlyphs() usize {
         var most: usize = 0;
