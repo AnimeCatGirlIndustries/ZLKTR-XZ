@@ -60,7 +60,8 @@ pub const Settings = struct {
     /// The knob's reading at its last change, the centre of its dead band; null before it
     /// was read.
     reading: ?u16 = null,
-    /// The knob's own place, as the milliseconds it would set; null before it was read.
+    /// The knob's own place, as the milliseconds it would set on the line of what it sets;
+    /// null before it was read.
     knob_ms: ?u16 = null,
     /// Whether the knob has reached the value it sets since that last changed under it.
     /// Not at the start: the knob's place at power-on sets nothing (N1).
@@ -93,11 +94,12 @@ pub const Settings = struct {
         return (from <= v and v <= now) or (now <= v and v <= from);
     }
 
-    /// What the knob sets is now `knob`: if that is not what it set, it is caught only if
-    /// it stands on the new value.
+    /// What the knob sets is now `knob`: if that is not what it set, its place is read on
+    /// the new value's line, and it is caught only if it stands on the new value.
     pub fn follow(self: *Settings, knob: Knob) void {
         if (knob == self.sets) return;
         self.sets = knob;
+        self.knob_ms = if (self.reading) |r| knobMs(r, knob) else null;
         self.uncatch();
     }
 
@@ -122,7 +124,7 @@ pub const Settings = struct {
         if (!level) self.overlay = self.overlay.adjust(t_ns);
         self.reading = reading;
         const was = self.knob_ms;
-        const at = knobMs(reading);
+        const at = knobMs(reading, self.sets);
         self.knob_ms = at;
         if (self.locked) return false;
         if (!self.caught) self.caught = self.reaches(self.sets, was, at);
@@ -168,18 +170,26 @@ pub const Settings = struct {
     }
 };
 
-/// VINYL SPEED ADJUST's reading as a time, the same line for the brake, the start and the
-/// lift. A reading within the knob's dead band of a stop is that stop: no time at the 0
-/// stop, the longest at the top. A pot cannot pass its own stop, and one that rests a few
-/// readings short of it would never reach a value held at the end of the range, so the knob
-/// would never catch it (D54; the dead knob of Colin's unit test, 2026-11-24). Between the
-/// two a line.
-pub fn knobMs(reading: u16) u16 {
+/// VINYL SPEED ADJUST's reading as the time it sets as `knob`. A reading within the knob's
+/// dead band of a stop is that stop: no time at the 0 stop, the longest at the top. A pot
+/// cannot pass its own stop, and one that rests a few readings short of it would never reach
+/// a value held at the end of the range, so the knob would never catch it (D54; the dead
+/// knob of Colin's unit test, 2026-11-24). Between the two, for the brake and the start a
+/// line; for the lift its square, over the same range: a lift is set in tens to hundreds of
+/// milliseconds, where a line's dead band is about 45 ms a step and the square's about 13 at
+/// 100 ms, and every lift a drive can hold is still reached.
+pub fn knobMs(reading: u16, knob: Knob) u16 {
     const zone = config.control.knob_dead_band;
     const top = config.control.vinyl_top;
+    const most: u64 = config.control.vinyl_most_ms;
     if (reading <= zone) return 0;
     if (reading >= top - zone) return config.control.vinyl_most_ms;
-    return @intCast(@as(u32, reading - zone) * config.control.vinyl_most_ms / (top - 2 * zone));
+    const x: u64 = reading - zone;
+    const span: u64 = top - 2 * zone;
+    return @intCast(switch (knob) {
+        .brake, .start => x * most / span,
+        .lift => x * x * most / (span * span),
+    });
 }
 
 comptime {
@@ -196,37 +206,74 @@ comptime {
 const testing = std.testing;
 const band = config.control.knob_dead_band;
 
-/// The least reading of the knob that sets `ms` or more: 1,023 readings make 5,000
-/// milliseconds, so not every time has a reading.
+/// The least reading of the knob that sets `ms` or more as the brake: 1,023 readings make
+/// 5,000 milliseconds, so not every time has a reading.
 fn readingOf(ms: u16) u16 {
     var r: u16 = 0;
-    while (knobMs(r) < ms) r += 1;
+    while (knobMs(r, .brake) < ms) r += 1;
     return r;
 }
 
-/// The time the knob sets at the reading for `ms`: what a test holds and expects, so that
-/// a reading lands on it.
+/// The time the knob sets as the brake at the reading for `ms`: what a test holds and
+/// expects, so that a reading lands on it.
 fn held(ms: u16) u16 {
-    return knobMs(readingOf(ms));
+    return knobMs(readingOf(ms), .brake);
 }
 
-test "VINYL SPEED ADJUST is no time within its dead band of 0, the longest within it of its top and past it, a line between" {
+test "VINYL SPEED ADJUST is no time within its dead band of 0, the longest within it of its top and past it, rising between: a line for the brake and the start, a square for the lift" {
     const top = config.control.vinyl_top;
     const most: u16 = config.control.vinyl_most_ms;
-    try testing.expectEqual(@as(u16, 0), knobMs(0));
-    try testing.expectEqual(@as(u16, 0), knobMs(band));
-    try testing.expect(knobMs(band + 1) > 0);
-    try testing.expectEqual(most, knobMs(top));
-    try testing.expectEqual(most, knobMs(top - band));
-    try testing.expect(knobMs(top - band - 1) < most);
-    try testing.expectEqual(most, knobMs(std.math.maxInt(u16)));
-    try testing.expectEqual(@as(u16, 2_497), knobMs(511));
-    var last: u16 = 0;
-    for (0..config.control.vinyl_top + 1) |r| {
-        const ms = knobMs(@intCast(r));
-        try testing.expect(ms >= last);
-        last = ms;
+    for ([_]Knob{ .brake, .start, .lift }) |knob| {
+        try testing.expectEqual(@as(u16, 0), knobMs(0, knob));
+        try testing.expectEqual(@as(u16, 0), knobMs(band, knob));
+        try testing.expectEqual(most, knobMs(top, knob));
+        try testing.expectEqual(most, knobMs(top - band, knob));
+        try testing.expect(knobMs(top - band - 1, knob) < most);
+        try testing.expectEqual(most, knobMs(std.math.maxInt(u16), knob));
+        var last: u16 = 0;
+        for (0..config.control.vinyl_top + 1) |r| {
+            const ms = knobMs(@intCast(r), knob);
+            try testing.expect(ms >= last);
+            last = ms;
+        }
     }
+    try testing.expect(knobMs(band + 1, .brake) > 0);
+    // the middle reading: half the range as the brake, a quarter as the lift
+    try testing.expectEqual(@as(u16, 2_497), knobMs(511, .brake));
+    try testing.expectEqual(@as(u16, 1_247), knobMs(511, .lift));
+}
+
+test "the lift moves in steps of under 15 ms about its default and under a second's range, where the brake's line moves in about 45" {
+    // the least change a hand makes past the dead band, about the default lift
+    const r = blk: {
+        var at: u16 = 0;
+        while (knobMs(at, .lift) < config.control.lift_default_ms) at += 1;
+        break :blk at;
+    };
+    const step_lift = knobMs(r + band + 1, .lift) - knobMs(r, .lift);
+    const step_brake = knobMs(r + band + 1, .brake) - knobMs(r, .brake);
+    try testing.expect(step_lift < 15);
+    try testing.expect(step_brake >= 40);
+    // a second of lift is under half the knob's travel
+    var second: u16 = 0;
+    while (knobMs(second, .lift) < 1_000) second += 1;
+    try testing.expect(second < config.control.vinyl_top / 2);
+}
+
+test "with JOG MODE the knob's place is read on the lift's line: a knob caught on the brake is not caught on the lift unless it stands on it" {
+    var s: Settings = .{ .brake_ms = held(1_000), .lift_ms = 100 };
+    _ = s.turned(readingOf(1_000), true, 1);
+    try testing.expect(s.caught);
+    s.follow(.lift);
+    try testing.expectEqual(knobMs(readingOf(1_000), .lift), s.knob_ms.?);
+    try testing.expect(!s.caught);
+    // turned down past the lift's value on its own line: caught, and it sets the lift there
+    var r = readingOf(1_000);
+    while (knobMs(r, .lift) > 100) r -= band + 1;
+    try testing.expect(s.turned(r, false, 2));
+    try testing.expect(s.caught);
+    try testing.expectEqual(knobMs(r, .lift), s.lift_ms);
+    try testing.expectEqual(held(1_000), s.brake_ms);
 }
 
 test "the knob reaches its value on it or passing over it, either way; not read before, only on it" {
@@ -277,7 +324,7 @@ test "a reading within the dead band of the last change is nothing: no value mov
     }
     // past it: a change
     try testing.expect(s.turned(r + band + 1, false, 30));
-    try testing.expectEqual(knobMs(r + band + 1), s.brake_ms);
+    try testing.expectEqual(knobMs(r + band + 1, .brake), s.brake_ms);
     // the band is around the last change, not the first: a slow turn moves on
     try testing.expect(s.turned(r + 2 * band + 2, false, 40));
 }
@@ -395,7 +442,7 @@ test "a value held at either end of the range is caught at its stop within the d
         try testing.expect(low.caught);
         try testing.expectEqual(@as(u16, 0), low.of(knob));
         try testing.expect(low.turned(100, false, 3));
-        try testing.expectEqual(knobMs(100), low.of(knob));
+        try testing.expectEqual(knobMs(100, knob), low.of(knob));
         // the longest held, the knob resting a few readings short of its top: caught
         var high: Settings = .{ .brake_ms = most, .start_ms = most, .lift_ms = most };
         high.follow(knob);

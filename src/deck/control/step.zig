@@ -690,10 +690,10 @@ fn lifted(ns: u64) Input {
     return .{ .touch = .{ .at = null, .t_ns = ns } };
 }
 
-/// The knob's reading that sets `ms` or more, the least.
-fn readingOf(ms: u16) u16 {
+/// The knob's reading that sets `ms` or more as the lift, the least.
+fn liftReadingOf(ms: u16) u16 {
     var r: u16 = 0;
-    while (settings.knobMs(r) < ms) r += 1;
+    while (settings.knobMs(r, .lift) < ms) r += 1;
     return r;
 }
 
@@ -703,7 +703,7 @@ test "VINYL SPEED ADJUST sets the brake, given the deck; with SHIFT held or in i
     try expectNothing(step(&state, level(.{ .vinyl_speed = .left }, 0)));
     try testing.expect(state.surface[0].settings.caught);
     try expectSurface(.left, step(&state, knobAt(.left, 200, 1_000)));
-    const brake = settings.knobMs(200);
+    const brake = settings.knobMs(200, .brake);
     try testing.expectEqual(brake, surfaceOf(&state, .left).brake_ms);
     // SHIFT held: the start, at 0, which the knob at 200 must come back to
     _ = step(&state, changedAt(.{ .shift = .left }, 1, 1_100));
@@ -712,24 +712,24 @@ test "VINYL SPEED ADJUST sets the brake, given the deck; with SHIFT held or in i
     try expectNothing(step(&state, knobAt(.left, 0, 1_300)));
     try testing.expect(state.surface[0].settings.caught);
     try expectSurface(.left, step(&state, knobAt(.left, 100, 1_400)));
-    try testing.expectEqual(settings.knobMs(100), surfaceOf(&state, .left).start_ms);
+    try testing.expectEqual(settings.knobMs(100, .start), surfaceOf(&state, .left).start_ms);
     try testing.expectEqual(brake, surfaceOf(&state, .left).brake_ms);
     // SHIFT let go: still the start through its cool-down
     _ = step(&state, changedAt(.{ .shift = .left }, 0, 1_500));
     try expectSurface(.left, step(&state, knobAt(.left, 120, 1_600)));
-    try testing.expectEqual(settings.knobMs(120), surfaceOf(&state, .left).start_ms);
+    try testing.expectEqual(settings.knobMs(120, .start), surfaceOf(&state, .left).start_ms);
     // the cool-down over at the tick: the brake again, which the knob must reach
     _ = step(&state, tickAt(1_500 + config.control.shift_cool_down_ms));
     try expectNothing(step(&state, knobAt(.left, 150, 2_100)));
     try expectSurface(.left, step(&state, knobAt(.left, 220, 2_200)));
-    try testing.expectEqual(settings.knobMs(220), surfaceOf(&state, .left).brake_ms);
+    try testing.expectEqual(settings.knobMs(220, .brake), surfaceOf(&state, .left).brake_ms);
     // JOG MODE held: the lift, caught when the knob reaches it
     _ = step(&state, changedAt(.{ .jog_mode = .left }, 1, 2_300));
-    const lift = readingOf(config.control.lift_default_ms);
+    const lift = liftReadingOf(config.control.lift_default_ms);
     try expectNothing(step(&state, knobAt(.left, lift + 20, 2_400)));
     try expectSurface(.left, step(&state, knobAt(.left, lift - 10, 2_500)));
-    try testing.expectEqual(settings.knobMs(lift - 10), surfaceOf(&state, .left).lift_ms);
-    try testing.expectEqual(settings.knobMs(220), surfaceOf(&state, .left).brake_ms);
+    try testing.expectEqual(settings.knobMs(lift - 10, .lift), surfaceOf(&state, .left).lift_ms);
+    try testing.expectEqual(settings.knobMs(220, .brake), surfaceOf(&state, .left).brake_ms);
     // let go, and its cool-down over: the brake again, not caught
     _ = step(&state, changedAt(.{ .jog_mode = .left }, 0, 2_600));
     _ = step(&state, tickAt(2_600 + config.control.shift_cool_down_ms));
@@ -805,7 +805,7 @@ test "a time preset touched sets brake and start and is given the deck; the knob
     try testing.expect(!state.surface[1].settings.caught);
     try expectNothing(step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .right }, .value = 140, .t_ns = whole + 1, .level = false } }));
     try expectSurface(.right, step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .right }, .value = 150, .t_ns = whole + 2, .level = false } }));
-    try testing.expectEqual(settings.knobMs(150), surfaceOf(&state, .right).brake_ms);
+    try testing.expectEqual(settings.knobMs(150, .brake), surfaceOf(&state, .right).brake_ms);
     try expectSurface(.right, step(&state, touchOn(.right, .power, whole + 3)));
     _ = step(&state, lifted(whole + 3));
     try testing.expect(settings.Preset.power.holds(state.surface[1].settings));
@@ -858,7 +858,7 @@ test "the knob's place at power-on sets nothing: the held value stands, and the 
     // turned down through 0: caught at once, and the brake set where it stands
     try expectNothing(step(&state, knobAt(.left, 0, 5_000)));
     try expectSurface(.left, step(&state, knobAt(.left, 100, 6_000)));
-    try testing.expectEqual(settings.knobMs(100), surfaceOf(&state, .left).brake_ms);
+    try testing.expectEqual(settings.knobMs(100, .brake), surfaceOf(&state, .left).brake_ms);
 }
 
 test "a hand's change is counted: a knob's turn that sets a value, a preset, the lock; not a turn that sets nothing" {

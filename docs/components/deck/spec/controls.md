@@ -337,7 +337,7 @@ down. The deck is given nothing of JOG MODE.
 ### The brake, start and lift settings, and the knob
 
 `Settings`, a deck each: `brake_ms`, `start_ms`, `lift_ms` (each 0 to `control.vinyl_most_ms`,
-5,000), `locked`, `beat` (always off), the overlay's times, and the knob's `reading`,
+5,000), `locked`, the overlay's times, and the knob's `reading`,
 `knob_ms`, `caught` and `sets`. Each time is a rate: the time to change the speed by one.
 The lift is `control.lift_default_ms` (100) until it is set.
 
@@ -349,7 +349,7 @@ The lift is `control.lift_default_ms` (100) until it is set.
 
 | Rule | |
 |---|---|
-| A reading as a time | `knobMs`: within `control.knob_dead_band` (8) of 0 it is 0; within it of `control.vinyl_top` (1,023), or above, it is 5,000; a line between. A value held at either end is so caught at its stop |
+| A reading as a time | `knobMs`, by what the knob sets: within `control.knob_dead_band` (8) of 0 it is 0; within it of `control.vinyl_top` (1,023), or above, it is 5,000. Between, a line for the brake and the start, and its square for the lift: a lift is set in tens to hundreds of milliseconds, where the line moves about 45 ms a step past the dead band and the square about 13 at the default 100 ms; a second of lift is under half the knob's travel (Proposed: for the owner's hand at the unit). The square keeps the whole 0 to 5,000, so every lift a drive holds is reached. A value held at either end is caught at its stop. When what the knob sets changes, its place is read again on the new value's line |
 | The dead band | a change within `control.knob_dead_band` of the last change's reading is nothing: no value moves and the overlay is not kept up. A level (a link's first reply, or the first after lost replies) within the band is nothing as well; past it, it is taken and shows nothing. The first reading of all is taken whatever it is |
 | Catch-up | the knob is absolute. It sets nothing until its reading reaches or passes the value it sets, then follows it. Never read before, it catches only on the value |
 | What uncatches it | the program's start; what it sets changing (SHIFT or JOG MODE held, or a cool-down's end); a preset; an unlock; a drive's settings. After each it is caught only if it stands on the value |
@@ -672,7 +672,6 @@ Never measured on the unit:
 
 Defects:
 
-- The lift ramp shares the knob's 0 to 5 s line and its dead band, so it moves in steps of about 45 ms.
 - `Link.Use.read` and the deck thread's own open of its jog's node (`threads/deck.zig`, `Jog.open`) are two ways to open a jog for reading; only tests use `Link.Use.read`.
 - The first reply after the link was not answering restarts the tracker's `count` from the reply's 16-bit count (`jog/tracker.zig`, `feed`). A hold that outlasts the gap (let go on a motor at rest and confirmed by that reply's touch, or by motion) and a scrub's `last` keep the earlier unwrapped count: where the count had wrapped, or the platter moved meanwhile, the track's place jumps.
 - A load that ends a touched spin judges whether the platter is still at time 0, which is the oldest kept reply's speed, not the present one (`engine/platter.zig`, `loaded`).
