@@ -420,10 +420,10 @@ fn pressCue(deck: *Deck, jog_: *const Tracker) ?Cut {
         .held, .spin, .scrub => false,
     };
     if (on_cue and motor_heard) {
-        const step = stepOf(deck.tempo.ppm);
+        const tempo_step = stepOf(deck.tempo.ppm);
         playing.transport = .playing;
-        playing.motor = step;
-        playing.step = step;
+        playing.motor = tempo_step;
+        playing.step = tempo_step;
         playing.slid = false;
         playing.preview = .held;
         return .cue;
@@ -619,12 +619,35 @@ pub const Rendered = struct {
     platter_at: tracker.At = .{ .place = 0, .speed = 0 },
 };
 
-/// Make `out`, the deck's block, from its track in `arena`, and say what the deck is after
-/// it. A hot path, and one path: a deck that is empty or stopped makes its block of
-/// silence by this same call, at a step of 0 with its position held. `wake_ns` is the turn's
-/// wake; the platter is read `look_back_ms` before it, or at a reply that showed it stopped
-/// (spec/deck.md, "A block's step").
-pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, deck: Deck, jog_: *const Tracker, limits: *const platter.Limits, wake_ns: u64) Rendered {
+/// What a block is to be, as the step gives it: the deck as the block begins, and how the
+/// block moves it.
+pub const Stepped = struct {
+    /// The deck as the block begins: its platter after what the clock moved, and a loaded
+    /// deck's place where a rest or a scrub put it, its motor, step and slide the block's.
+    deck: Deck,
+    /// The step the block slides from, and the step it asks.
+    from: Step = 0,
+    asked: Step = 0,
+    /// A held platter's place, in 2^-32 of a frame: what a block held at the greatest step
+    /// gives up is measured from it.
+    held_place: ?i64 = null,
+    /// A scrub jumped the playhead.
+    jumped: bool = false,
+    /// A held platter's correction in the step.
+    correction: Step = 0,
+    /// The platter was read past the newest reply while it moved.
+    past_newest: bool = false,
+    /// What the clock alone moved in the platter's state machine that is counted.
+    noted: ?platter.Noted = null,
+    /// The tracker's answer at the block's time on the platter.
+    platter_at: tracker.At,
+};
+
+/// The step of the deck's next block, and the deck as it begins (spec/deck.md, "A block's
+/// step"). Pure: the deck, its tracker and the turn's wake give it, and nothing is read of a
+/// track. A deck that is empty or stopped has its step of 0 by this same call. The platter
+/// is read `look_back_ms` before `wake_ns`, or at a reply that showed it stopped.
+pub fn step(deck: Deck, jog_: *const Tracker, limits: *const platter.Limits, wake_ns: u64) Stepped {
     var after = deck;
     const t = jog_.readAt(wake_ns);
     const ticked = platter.tick(deck.platter, jog_, seenOf(deck, limits, wake_ns), t);
@@ -633,13 +656,12 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
     const past_newest = a.speed != 0 and jog_.pastNewest(t);
     switch (deck.track) {
         .empty => {
-            // no stem: silence, and nothing is read; the platter tracked
+            // no stem: the platter tracked
             switch (after.platter) {
                 .scrub => |*scrub| scrub.last = jog_.count,
                 .free, .nudge, .held, .spin => {},
             }
-            const made = block.make(A, arena, out, null, .{ .frame = 0 }, 0, 0, null, 0);
-            return .{ .deck = after, .made = made, .step = 0, .ended = false, .past_newest = past_newest, .noted = ticked.noted, .platter_at = a };
+            return .{ .deck = after, .past_newest = past_newest, .noted = ticked.noted, .platter_at = a };
         },
         .loaded => |playing| {
             var now = playing;
@@ -711,19 +733,38 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             // a line from the spin or the motor it caught
             const grabbed = after.platter == .held and playing.made_as != .held;
             const from: Step = if (!grabbed and !at_rest and (slides or playing.slid)) playing.step else to;
-            const made = block.make(A, arena, out, playing.of, now.at, from, asked, playing.loop.played(), playing.frames);
-            // run back off the track's start, the deck rests on its first frame
-            const off_start = std.meta.eql(made.at, Position.before_start);
-            now.at = if (off_start) .{ .frame = 0 } else made.at;
             now.motor = motor;
             now.step = to;
             now.slid = slides;
             now.made_as = after.platter;
+            after.track = .{ .loaded = now };
+            return .{ .deck = after, .from = from, .asked = asked, .held_place = held_place, .jumped = jumped, .correction = correction, .past_newest = past_newest, .noted = ticked.noted, .platter_at = a };
+        },
+    }
+}
+
+/// Make `out`, the deck's block, from its track in `arena` at the step `stepped`, and say
+/// what the deck is after it: where the block left it, a place past the greatest step given
+/// up, and an end of the track met. `deck` is the deck before the step. A hot path, and one
+/// path: a deck that is empty or stopped makes its block of silence by this same call.
+pub fn make(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, deck: Deck, stepped: Stepped) Rendered {
+    var after = stepped.deck;
+    switch (after.track) {
+        .empty => {
+            const made = block.make(A, arena, out, null, .{ .frame = 0 }, 0, 0, null, 0);
+            return .{ .deck = after, .made = made, .step = 0, .ended = false, .past_newest = stepped.past_newest, .noted = stepped.noted, .platter_at = stepped.platter_at };
+        },
+        .loaded => |*now| {
+            const was = deck.track.loaded;
+            const made = block.make(A, arena, out, now.of, now.at, stepped.from, stepped.asked, now.loop.played(), now.frames);
+            // run back off the track's start, the deck rests on its first frame
+            const off_start = std.meta.eql(made.at, Position.before_start);
+            now.at = if (off_start) .{ .frame = 0 } else made.at;
             // held past the greatest: the place the deck cannot reach is given up, the anchor
             // moved so that the deck is on it at the block's end
             var given_up: u32 = 0;
             if (made.held) switch (after.platter) {
-                .held => |*held| if (held_place) |p| {
+                .held => |*held| if (stepped.held_place) |p| {
                     const e = p - @as(i64, @intCast(now.at.fixed()));
                     held.anchor_frame -= e;
                     given_up = @intCast(@min(std.math.maxInt(u32), @abs(e) >> 32));
@@ -732,7 +773,8 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             };
             // an end of the track stops the deck there, whatever was moving it; its start
             // only holds it, as a record's lead-in holds the needle
-            const at_end = made.ended and !off_start and (playing.transport == .playing or to != 0);
+            const to = now.step;
+            const at_end = made.ended and !off_start and (was.transport == .playing or to != 0);
             if (at_end) {
                 now.transport = .stopped;
                 now.motor = 0;
@@ -741,15 +783,19 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             }
             // an end is the block the end stopped playing, or that ran onto it: a hand pushing
             // the record on against it after is held there, block by block, and is not another
-            const ended = at_end and (playing.transport == .playing or !std.meta.eql(made.at, playing.at));
-            after.track = .{ .loaded = now };
-            return .{ .deck = after, .made = made, .step = to, .ended = ended, .jumped = jumped, .given_up = given_up, .past_newest = past_newest, .noted = ticked.noted, .correction = correction, .platter_at = a };
+            const ended = at_end and (was.transport == .playing or !std.meta.eql(made.at, was.at));
+            return .{ .deck = after, .made = made, .step = to, .ended = ended, .jumped = stepped.jumped, .given_up = given_up, .past_newest = stepped.past_newest, .noted = stepped.noted, .correction = stepped.correction, .platter_at = stepped.platter_at };
         },
     }
 }
 
 const testing = std.testing;
 const deck_limits = &@import("../jog/root.zig").limits;
+
+/// A block as the deck's thread makes it: the step, then the making.
+fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, deck: Deck, jog_: *const Tracker, limits: *const platter.Limits, wake_ns: u64) Rendered {
+    return make(A, arena, out, deck, step(deck, jog_, limits, wake_ns));
+}
 const arena_mod = @import("../arena/arena.zig");
 const sample = @import("../arena/sample.zig");
 const Sample = tracker.Sample;

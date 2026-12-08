@@ -212,7 +212,7 @@ pub fn Of(comptime A: type) type {
                 const said: Output.Said = switch (does) {
                     .block => |level| block: {
                         var made: [words.block_frames][2]f32 = undefined;
-                        const rendered = engine.deck.render(A, self.arena, &made, deck, &jog.tracker, limits, woke);
+                        const rendered = engine.deck.make(A, self.arena, &made, deck, engine.deck.step(deck, &jog.tracker, limits, woke));
                         var as_words: [words.block_frames]words.Frame = undefined;
                         const clipped = words.make(&as_words, &made, level.from, level.to);
                         const wrote = write(out, &as_words, &counts);

@@ -181,7 +181,7 @@ const Replay = struct {
                 self.wake = try num(u64, &w);
                 try self.stateSaid(self.wake);
                 var made: [engine.block.block_frames][2]f32 = undefined;
-                const rendered = engine.deck.render(A, &a, &made, self.deck, &self.jog, &self.limits, self.wake);
+                const rendered = engine.deck.make(A, &a, &made, self.deck, engine.deck.step(self.deck, &self.jog, &self.limits, self.wake));
                 self.deck = rendered.deck;
                 self.blocks += 1;
                 const ours = report.traced(self.wake, &rendered).block;

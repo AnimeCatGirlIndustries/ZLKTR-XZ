@@ -9,7 +9,7 @@ is pure and runs on a deck's thread ([deck-thread.md](deck-thread.md)).
 | File | Holds | Specified in |
 |---|---|---|
 | `block.zig` | `Made`, `make`: a deck's block | here |
-| `deck.zig` | `Deck`, `next`, `stepOf`, `render`: a deck's state, an event applied, a block made of the deck | [deck.md](deck.md); `render`'s call of the block [below](#how-a-deck-calls-it) |
+| `deck.zig` | `Deck`, `next`, `stepOf`, `step`, `make`: a deck's state, an event applied, a block's step, a block made of the deck | [deck.md](deck.md); `make`'s call of the block [below](#how-a-deck-calls-it) |
 | `platter.zig` | the platter's state machine | [controls.md](controls.md) |
 | `command.zig` | `Command`, `Ring`, `Surface`: what a deck is sent | [deck.md](deck.md) |
 | `report.zig` | `Report`, `Counts`, `Episode`, `Watch`, `Trace`: what a deck says and counts | [deck.md](deck.md), [deck-thread.md](deck-thread.md#what-it-says) |
@@ -64,9 +64,9 @@ but `out`.
 
 ### How a deck calls it
 
-`engine.deck.render` is the block's one caller in the deck program.
+`engine.deck.make` is the block's one caller in the deck program.
 
-| Argument | What `render` passes |
+| Argument | What `make` passes |
 |---|---|
 | `of` | the deck's `Playing.of`, the load its `load` command carried. An empty deck passes none |
 | `loop` | the deck's loop while it loops (`Loop.played`); none otherwise |
@@ -74,7 +74,7 @@ but `out`.
 | `to` | the step asked ([deck.md](deck.md#a-blocks-step)): the motor's, bent by a nudge; a held platter's speed and correction; a spin's ramp |
 | `from` | the step the last block ended at, when this block or the last slid (the platter, the motor's brake or start, or a spin moving the speed) and the block is neither the first of a hold nor a held platter at rest; else the same step as `to`, so a change of step is a cut on the block's first frame |
 
-| `Made` | What `render` does with it |
+| `Made` | What `make` does with it |
 |---|---|
 | `at` | the deck's position. `Position.before_start` becomes frame 0: a deck run back off its start rests on its first frame, its transport kept |
 | `ended` | `Rendered.ended`, when the walk ran off the track's last frame and the deck was playing or its step was not 0: the deck is stopped there, its motor and step 0 |
@@ -95,8 +95,8 @@ A hot path: no allocation, no lock, no system call, nothing shared written.
 
 ### What a block costs on the unit
 
-`measure BLOCKS` (`src/measure/block.zig`) calls `block.make` directly with no loop, as
-`render` does, one track, and goes back to the far end of its resident frames by a cut
+`measure BLOCKS` (`src/measure/block.zig`) calls `block.make` directly with no loop, one
+track, and goes back to the far end of its resident frames by a cut
 between two blocks before one could leave them. The readings below are of a block round a
 held loop (the same work a block, its seams aside), with one stem and with eight, its stems
 summed through a third run on the stack: a shape the block does not have now; the block as
@@ -124,7 +124,7 @@ the one-stem rows are its cost or a little over; they are to be read again.
 ## How it is checked
 
 Pure tests in `src/deck/engine/block.zig`, in the `deck` test binary, on an arena of 64
-pages of 256 frames for two lanes, every track noise made in the test. `render`'s use of
+pages of 256 frames for two lanes, every track noise made in the test. `make`'s use of
 the block is checked in `src/deck/engine/deck.zig` ([deck.md](deck.md#how-it-is-checked)).
 
 | Checks | |
@@ -196,7 +196,7 @@ and 8 BEAT, as printed on the unit).
 
 | | |
 |---|---|
-| A deck's cue and loop | `Playing` gains the cue point and the loop's state, in the arena's whole frames ([deck.md](deck.md#cues-and-loops)). `next` makes them from CUE's edges and the loop events; `render` passes the loop to `block.make` while looping, and nothing else changes in the call |
+| A deck's cue and loop | `Playing` gains the cue point and the loop's state, in the arena's whole frames ([deck.md](deck.md#cues-and-loops)). `next` makes them from CUE's edges and the loop events; `make` passes the loop to `block.make` while looping, and nothing else changes in the call |
 | A loop made only in `next` | `in < out <= frames`, both whole frames; the block's assertion stands (`Behaviour`, step 1) |
 | The frame heard at a press | from the event's `at_ns` and the deck's report's clock, as the report reckons a frame heard, rounded to the nearest whole frame |
 | A cue's exact cut | `at` set to the cue point and the block handed one step at both ends. At exactly its own speed the block is then the track's frames from the cue |
@@ -210,7 +210,7 @@ and 8 BEAT, as printed on the unit).
 
 | Line | Needs |
 |---|---|
-| Jog | builds the deck's half: `next`, `render`, `Cut`, `Counts` and `Report`, with their cases ([deck.md](deck.md#cues-and-loops), which also says what CUE does under a hand, a spin and a scrub, and the rate of IN and OUT ADJUST). This line builds the block's half: `Made.seams` |
+| Jog | builds the deck's half: `next`, `make`, `Cut`, `Counts` and `Report`, with their cases ([deck.md](deck.md#cues-and-loops), which also says what CUE does under a hand, a spin and a scrub, and the rate of IN and OUT ADJUST). This line builds the block's half: `Made.seams` |
 | Controls | the loop keys charted, and their events and held levels as its section says. CUE needs nothing from it |
 | Links | the lights of CUE, IN, OUT and RELOOP from the report; the jog display's cue and loop fields (`links/jog_display.zig`, written today only by tests) from the report |
 | Screen | the cue point, a set start, the loop and whether it is looping, on the track's waveform |
@@ -221,7 +221,7 @@ and 8 BEAT, as printed on the unit).
 
 | Code | |
 |---|---|
-| The held loop: `sinc.position.Loop`, the walk round a seam, the second span, `block.make`'s `loop` | gets its caller in `render` while a deck loops. Its first press is a loop key, which a sitting must chart first; until then the row stays open with this line's name |
+| The held loop: `sinc.position.Loop`, the walk round a seam, the second span, `block.make`'s `loop` | gets its caller in `make` while a deck loops. Its first press is a loop key, which a sitting must chart first; until then the row stays open with this line's name |
 | Mutes, a stem's level, a set of more than one stem | not built (the owner: "stems is going to be alpha 2"). The block takes one track's load; its runs go straight to the filter. Stems come back in the second alpha as a sum of their runs before the one filter |
 | `src/measure/block.zig` timing the loop path | changed: it times the program's path, one track, no loop, going back by a cut before a block could leave its resident frames. A loop's rows come back with loops |
 
@@ -236,5 +236,4 @@ and 8 BEAT, as printed on the unit).
 | Still is a cut, uncounted | a step under `still` is silence with no fade, and `Made.still` is in no count of `Counts` |
 | A step past the greatest | held at `zlktr_core.constants.sinc.greatest_step` (8); a held platter's place the deck could not reach is given up. Counted in `Counts.at_greatest` and said in the counts line |
 | The whole-frame move is forwards only | a deck at exactly its own speed in reverse from between two frames filters every frame |
-| `ended` every block | while a hand turns a held platter forwards at the track's end, `render` says `ended` in every block, and `Counts.ended` counts each |
 | The cost on a deck's thread | the readings above are of `block.make` alone round a loop: not of a block inside a turn, not from the deck's 512 MiB arena, and not with eight stems a deck sharing the audio core, where two decks at the greatest step would take 2,160 us of a 2,902 us period at worst |

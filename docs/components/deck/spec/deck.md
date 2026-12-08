@@ -13,7 +13,7 @@ the gating table are in [controls.md](controls.md).
 | File | Holds |
 |---|---|
 | `src/deck/engine/command.zig` | `Command` and its `Ring`; `Surface` and its `Slider` |
-| `src/deck/engine/deck.zig` | `Deck`, `Tempo`, `Settings`, `Track`; `next`, `stepOf`, `render` |
+| `src/deck/engine/deck.zig` | `Deck`, `Tempo`, `Settings`, `Track`; `next`, `stepOf`; a block's `step` and its `make` |
 | `src/deck/engine/platter.zig` | the platter's state machine, the hold's follow point and correction, the nudge's bend |
 | `src/deck/engine/report.zig` | `Report` and `of`; `Counts`; the diagnostics `Watch`, `Episode`, `Trace` |
 | `src/deck/engine/block.zig` | `make`: a block from the arena at a step ([engine.md](engine.md)) |
@@ -70,7 +70,8 @@ comparing. The tempo is the deck's, not the track's: a load keeps it and its loc
 |---|---|
 | `next(deck, tracker, limits, event, wake_ns)` | one event applied, with the platter's thresholds: a command, the surface, or a reply's edges (the tracker's and the keys', `command.Pressed`) with its time. Returns the deck after it, the cut it made if any, and what the platter's machine did that is counted |
 | `stepOf(tempo_ppm)` | the step of a tempo, in whole numbers: the one place a speed is made from a tempo |
-| `render(A, arena, out, deck, tracker, limits, wake_ns)` | the deck's block made into `out` through `block.make`, and the deck after it |
+| `step(deck, tracker, limits, wake_ns)` | the step of the deck's next block and the deck as it begins (`Stepped`): the platter after what the clock moved, its follow point and correction, a rest or a scrub's place, the motor's ramp, the step asked and the step it slides from. Pure: nothing is read of a track |
+| `make(A, arena, out, deck, stepped)` | the block made into `out` at that step through `block.make`, and the deck after it: where the block left it, a place past the greatest step given up, an end of the track met. `deck` is the deck before the step |
 
 ## An event applied
 
@@ -119,7 +120,7 @@ a deck is stopped, or at twice its speed.
 
 ## A block of a deck
 
-One call, `render`, for every deck.
+Two calls for every deck, the step and the making (`step`, then `make`).
 
 | The deck | Its block |
 |---|---|
@@ -203,7 +204,7 @@ What the deck learns each turn, in this order, each with a bound that is a count
 `deck.jog.records_a_turn` (16) records from the jog's node, each reply into the tracker and
 its edges into `next`; the surface, read once, into `next` when it has changed; up to
 `deck.commands_a_turn` (16) commands from the ring into `next`. Then the block is made at the
-turn's wake. What `next` applied stands; the deck `render` returns is kept only when the
+turn's wake. What `next` applied stands; the deck `make` returns is kept only when the
 device took the block.
 
 The jog's node is opened before the thread is in place. When it is not there, or goes, it is
@@ -297,7 +298,7 @@ within the track (`here`).
 
 A CUE let go is also the link not answering while CUE was down (`Tracker.lost`). A refused
 press changes nothing and is counted (`Counts.refused`); cues and reloops are counted as cuts
-(`Counts.cues`, `reloops`). `render` passes `block.make` the loop while looping.
+(`Counts.cues`, `reloops`). `make` passes `block.make` the loop while looping.
 
 ### CUE under the platter, and IN and OUT ADJUST
 
@@ -345,7 +346,6 @@ the tests, in an arena of 256-frame pages, and every reply is made in the test.
 
 Unbuilt, or a stand-in:
 
-- Loops: `render` passes `block.make` no loop.
 - The brake's and the start's beat fractions: no deck knows its track's tempo.
 - The platter's speed is the constant `deck.jog.turn_frames` (33⅓ turns a minute), not a setting.
 - Stems: one stereo file a deck. Stems are the second alpha's (the owner); `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
@@ -366,7 +366,7 @@ this arena:
 | `jog/reply.zig` | the 24 bytes of this jog's microcontroller and where each field sits (`board.links`) | stays: the bytes on the wire are this controller's, as `links/` is |
 | `jog/tracker.zig` | nothing of this machine: it takes a neutral `Sample` (the count, the period in ticks, the direction, the touch), the keys' edges being `reply.zig`'s, and the jog's numbers are its parameter (`Jog`), the deck's given from `config.zig` in `jog/root.zig`; it imports only std and core's `sinc` | to core, with the platter. `Step` is core's already |
 | `engine/platter.zig` | its thresholds are one value given at run time (`Limits`: the hand's speed, the grab, the release, the band, the correction, the nudge), carried in `Seen`, the deck's from `config.deck.jog` in `jog/root.zig`, so the replay tries them against one recording without rebuilding; it still reads a turn's frames and counts from `config.deck.jog` at the arena's rate, and takes the deck's `Tracker`; `Step` | to core with the tracker. Moved after the recording's round (controls.md, "Proposed: refining the jog from a recording"), which may change the machine's shape: a move through core's session costs a round of its own |
-| `engine/deck.zig` | `render` makes the block: it is generic over the arena type, reads the track by `arena.Loaded` and its `Position`s are this arena's frames, and it calls `block.make` with the track's stems. The rest is a turntable deck: the tempo, its lock and catch-up, the motor's ramps, the transport, the platter's gating, the step | split, then the model to core: `render` becomes the step (pure: the deck, the tracker and the time give the step and the state after) and the making (the block, the arena, the track's end). The step, `next` and the state go to core with the platter; the making stays beside `engine/block.zig` and the arena, whose move is the engine's and the disk's lines' to decide |
+| `engine/deck.zig` | `make` makes the block: it is generic over the arena type, reads the track by `arena.Loaded` and its `Position`s are this arena's frames, and it calls `block.make` with the track's stems. The rest is a turntable deck, `step` among it: the tempo, its lock and catch-up, the motor's ramps, the transport, the platter's gating, the step | the model to core: the step, `next` and the state go to core with the platter; the making stays beside `engine/block.zig` and the arena, whose move is the engine's and the disk's lines' to decide |
 | `engine/command.zig` | `load` carries `arena.Loaded`; the surface's fields are no machine's | to core with the model, the loaded track a type parameter of the deck |
 | `engine/report.zig` | the deck thread's counters and the trace's text, which the unit's tools read | stays: it is this program's telemetry |
 | `threads/deck.zig` | the thread on the audio core, the sound device, the jog's node, `os` | stays: it is the machine. Its defects are in [deck-thread.md](deck-thread.md), "Open" |

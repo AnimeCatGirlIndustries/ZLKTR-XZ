@@ -15,7 +15,7 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | `src/deck/jog/tracker.zig` | `Tracker(jog)`, a jog's tracker given its numbers as a `Jog`: `feed`, `lost`, `at`, `readAt`, `rested`, `pastNewest`; `speedOf`, `still`. Fed a `Sample`. No controller's bytes, keys or numbers are in it |
 | `src/deck/jog/root.zig` | the deck's `Tracker`, its numbers from `config.deck.jog` |
 | `src/deck/engine/platter.zig` | the platter's state machine: `State`, `touched`, `turned`, `unshifted`, `loaded`, `tick`; its thresholds, one value given at run time (`Limits`, carried in `Seen`; the deck's are `jog/root.zig`'s `limits`, from `config.deck.jog`), with the hold's `follow` and `correction` and a nudge's `nudgePpm` |
-| `src/deck/engine/deck.zig` | `next` and `render`, which call the machine ([deck.md](deck.md)) |
+| `src/deck/engine/deck.zig` | `next` and a block's `step`, which call the machine ([deck.md](deck.md)) |
 | `src/deck/engine/command.zig` | `Command`, its `Ring`, and `Surface` |
 | `src/deck/threads/deck.zig` | the deck's thread: its jog's node read (`Jog`), the surface and the ring taken each turn |
 | `src/deck/control/step.zig` | `step`, the one writer of the controls' state: `State`, `Input`, `Effect` |
@@ -164,7 +164,7 @@ moved are counted (`Counts.jog_past_newest`).
 ## The platter's state machine
 
 One a deck, on the deck's thread, pure (`engine/platter.zig`). `deck.next` calls it with each
-edge of the jog's reply, each SHIFT change and each load; `deck.render` calls `tick` once a
+edge of the jog's reply, each SHIFT change and each load; `deck.step` calls `tick` once a
 block for what the clock alone moves. A deck that holds no track runs the same machine and
 nothing is heard.
 
@@ -509,7 +509,7 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 | `src/deck/jog/reply.zig` | `deck` | each field from a reply with that field alone set; the sample; the keys levels at the first reply, CUE's edges, CUE let go at a loss |
 | `src/deck/jog/tracker.zig` | `deck` | the speed of a period both ways; no period; ten turns through the wrap; the first reply (in a jog described by the test); the touch's edges; due and the fall; sparse steady replies; the wait held to 10 ms; replies with the count standing; a gap in which the platter came to rest; a gap in the numbers; the link not answering; a turn-round; a time between two replies; past the newest |
 | `src/deck/engine/platter.zig` | `deck` | the follow point and the band; the correction; a count's frames; the nudge's bend |
-| `src/deck/engine/deck.zig` | `deck` | every transition through `next` and `render`: a steady drag, ten held turns, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the provisional let-go, a flick past 8, a nudge, a scrub, a load in a spin, the coast, a press and a braking hand in a spin, a drift under the hand's speed not caught, a slow move, a creep, a hand found down when the link answers again |
+| `src/deck/engine/deck.zig` | `deck` | every transition through `next` and a block's step and making: a steady drag, ten held turns, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the provisional let-go, a flick past 8, a nudge, a scrub, a load in a spin, the coast, a press and a braking hand in a spin, a drift under the hand's speed not caught, a slow move, a creep, a hand found down when the link answers again |
 | `src/deck/control/step.zig`, `settings.zig`, `surface.zig`, `tempo.zig` | `deck` | the slider; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up, dead band and stops; the presets; the lock; the overlay; LOAD; the outputs; a drive's settings |
 | `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: a surface published whatever the ring holds, the events a full ring refused sent at the next look in order, one past those kept dropped and counted, the settings published at a hand's change, a drive's file applied once |
 | `tests/machine/far/jog_test.zig` | `far-jog-machine`, area `far` | a deck's thread reading its jog at the far end: a held platter through the wrap, let-gos on a stopped deck, a platter stopped dead, the link dropped and back, PLAY, the display written to the same node meanwhile |

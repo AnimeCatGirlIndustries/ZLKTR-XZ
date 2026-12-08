@@ -176,8 +176,9 @@ lock. What it has to say is its report and its counts, which the main thread log
 
 The deck's state is a plain value (`engine/deck.zig`, [deck.md](components/deck/spec/deck.md)).
 `next` applies one event and returns the state after it: a command (a load, an unload,
-TEMPO RESET), the surface, or a jog reply's edges (the touch, PLAY, a movement). `render`
-makes a block of the deck. It reads the tracker a little before the turn's wake, lets the
+TEMPO RESET), the surface, or a jog reply's edges (the touch, PLAY, a movement). A block of
+the deck is its step (`step`, pure) and then its making (`make`, which reads the track and
+finds its end). The step reads the tracker a little before the turn's wake, lets the
 platter's state machine move by the clock, and moves the motor towards the tempo's step, or
 towards rest, over the start or brake time. The step asked depends on the platter's state
 (section 5). A block either starts at its step, which is an exact cut, or slides in a
