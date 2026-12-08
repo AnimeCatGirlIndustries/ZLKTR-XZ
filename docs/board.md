@@ -235,8 +235,7 @@ the container's code, the deck's reader) until the owner has read them.
 |---|---|---|
 | The ring wait's count is discarded: a wait that returns nothing is taken for a wake | fixed (branch `deck-wait-count`): a wait with no completion is waited again | Deck thread architecture and performance |
 | An `open()` can happen in a turn while the jog's node is not there (once every `reopen_ms`) | open; the log line in the turn and `links/Reader.zig`'s loop on malformed records are fixed (branch `deck-reader-skipped`) | Deck thread architecture and performance |
-| `ended` is counted every block while a hand turns a held platter forwards at the track's end; clips are counted twice on a block made again | fixed (branch `deck-counts`): an end is counted at the block that ran onto it; clips when the device takes the block | Deck thread architecture and performance |
-| The report's `platter` and `touch` are read only by the jog's machine tests, through the far end; nothing shows the tempo's lock (the report's `tempo_locked` and `slider_caught` are gone until a reader asks) | open | Deck thread architecture and performance |
+| Nothing shows the tempo's lock (the report's `tempo_locked` and `slider_caught` are gone until a reader asks) | open; the report's `platter` is gone, the jog's machine tests reading the platter's state from the deck's trace, and its `touch` is read by the controls' standby wake (branch `report-platter-trace`) | Deck thread architecture and performance |
 | The turn's cost on the unit was read before the turn read its jog, ran the platter and pushed a trace | measure again | Deck thread architecture and performance |
 | The measuring program wrote no jog its display, so on the jog's firmware (and the emulator's model of it) no press of PLAY reached a deck and a reading never began | fixed: `src/measure/turn.zig` writes each jog its display's first frame before asking for PLAY; not yet run on the unit | Deck thread architecture and performance |
 
@@ -246,7 +245,6 @@ Each is deleted with the tests that exist only for it, or given its caller.
 
 | Code | Who |
 |---|---|
-| `Report.platter` and `Report.touch` (`engine/report.zig`): read only by `tests/machine/far/jog_test.zig`; the program's record of both is the trace, so the far-jog cases wait on the deck's trace and the two fields go (after `audit-engine` lands) | Deck thread architecture and performance |
 | The jog display's cue, loop and BPM path (`links/jog_display.zig`) | — |
 | `Said.outputs` and `Said.written` of the controls thread, read by the far tests alone | — |
 | `Peer.forget` | — |

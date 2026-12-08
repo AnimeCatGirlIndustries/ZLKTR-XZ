@@ -69,10 +69,8 @@ pub const Report = struct {
     frames: u32,
     /// The deck's tempo, in parts a million, whatever the transport makes of the step.
     tempo: i32,
-    /// The jog's top touched, as its latest reply had it.
+    /// The jog's top touched, as its latest reply had it: what wakes the machine from standby.
     touch: bool = false,
-    /// The platter's state, by its tag (spec/controls.md, "The states").
-    platter: platter.Tag = .free,
     transport: deck.Transport,
     /// 1 when the deck's track missed frames in the last block, else 0.
     starved: u8,
@@ -127,7 +125,6 @@ pub fn of(d: *const deck.Deck, last: Last, device: Device, touch: bool) Report {
         .frames = if (loaded) |playing| playing.frames else 0,
         .tempo = d.tempo.ppm,
         .touch = touch,
-        .platter = d.platter,
         .transport = if (loaded) |playing| playing.transport else .stopped,
         .starved = last.starved,
         .phase = device.phase,
@@ -403,8 +400,8 @@ const said: Device = .{
     .phase = .running,
 };
 
-test "a report is 80 bytes" {
-    try testing.expectEqual(80, @sizeOf(Report));
+test "a report is 72 bytes" {
+    try testing.expectEqual(72, @sizeOf(Report));
 }
 
 test "an empty deck's report: no load, no length, stopped, its tempo and the device's clock all the same" {
@@ -415,7 +412,6 @@ test "an empty deck's report: no load, no length, stopped, its tempo and the dev
     const r = deck.render(Small, &a, &out, tempo, &idle, 0);
     const report = of(&r.deck, .of(&r), said, true);
     try testing.expect(report.touch);
-    try testing.expectEqual(@import("platter.zig").Tag.free, report.platter);
     try testing.expectEqual(@as(?Loaded, null), report.of);
     try testing.expectEqual(@as(u32, 0), report.frames);
     try testing.expectEqual(Position{ .frame = 0 }, report.at);

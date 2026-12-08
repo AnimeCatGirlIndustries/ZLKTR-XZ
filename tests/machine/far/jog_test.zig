@@ -49,6 +49,11 @@ const Running = struct {
     thread: DeckThread = undefined,
     report: engine.Report = undefined,
     counts: engine.report.Counts = .{},
+    /// The platter's state after the deck's last block, as its trace says it.
+    platter: engine.platter.Tag = .free,
+    /// A count the case waits for the deck to have read a reply at, and whether it has.
+    awaited: ?u16 = null,
+    reached: bool = false,
     going: bool = false,
     /// The jog's display, written once as the controls thread first writes it.
     display: deck.links.Link = deck.links.Link.init(.jog_l, .write),
@@ -86,12 +91,12 @@ const Running = struct {
     /// it. The load waits for it: a load anchors the platter where the tracker's count is.
     fn readAt(self: *Running, count: u16) !void {
         const limit = os.sys.monotonicNs() + patience_ns;
+        self.awaited = count;
+        self.reached = false;
+        defer self.awaited = null;
         while (true) {
-            var line: engine.report.Trace = undefined;
-            while (self.shared.trace.pop(&line)) switch (line) {
-                .reply => |reply| if (reply.count == count) return,
-                .block => {},
-            };
+            self.look();
+            if (self.reached) return;
             if (os.sys.monotonicNs() > limit) {
                 std.debug.print("the deck never read its jog's reply at count {d}\n", .{count});
                 return error.TestUnexpectedResult;
@@ -124,20 +129,29 @@ const Running = struct {
         }
     }
 
+    /// What the deck says: its report and its counts, and from its trace the platter's state
+    /// after each block, in the order the deck's thread pushed them.
     fn look(self: *Running) void {
+        var line: engine.report.Trace = undefined;
+        while (self.shared.trace.pop(&line)) switch (line) {
+            .reply => |reply| if (self.awaited) |count| if (reply.count == count) {
+                self.reached = true;
+            },
+            .block => |block| self.platter = block.state,
+        };
         var report: engine.Report = undefined;
         if (self.shared.report.read(&report) != null) self.report = report;
         var counts: engine.report.Counts = undefined;
         if (self.shared.counts.read(&counts) != null) self.counts = counts;
     }
 
-    fn until(self: *Running, comptime is: fn (*const engine.Report) bool, what: []const u8) !void {
+    fn until(self: *Running, comptime is: fn (*const Running) bool, what: []const u8) !void {
         const limit = os.sys.monotonicNs() + patience_ns;
         while (true) {
             self.look();
-            if (self.shared.report.generation() != 0 and is(&self.report)) return;
+            if (self.shared.report.generation() != 0 and is(self)) return;
             if (os.sys.monotonicNs() > limit) {
-                std.debug.print("the deck never said {s}: its report is {any}, its counts {any}\n", .{ what, self.report, self.counts });
+                std.debug.print("the deck never said {s}: the platter {t}, its report {any}, its counts {any}\n", .{ what, self.platter, self.report, self.counts });
                 return error.TestUnexpectedResult;
             }
             far.sleepMs(2);
@@ -173,28 +187,28 @@ const Running = struct {
     }
 };
 
-fn loaded(r: *const engine.Report) bool {
-    return r.of != null and r.platter == .free and r.transport == .stopped;
+fn loaded(r: *const Running) bool {
+    return r.report.of != null and r.platter == .free and r.report.transport == .stopped;
 }
 
-fn held(r: *const engine.Report) bool {
-    return r.platter == .held and r.touch;
+fn held(r: *const Running) bool {
+    return r.platter == .held and r.report.touch;
 }
 
-fn untouched(r: *const engine.Report) bool {
-    return !r.touch;
+fn untouched(r: *const Running) bool {
+    return !r.report.touch;
 }
 
-fn atRest(r: *const engine.Report) bool {
-    return r.platter == .free and r.step == 0;
+fn atRest(r: *const Running) bool {
+    return r.platter == .free and r.report.step == 0;
 }
 
-fn playing(r: *const engine.Report) bool {
-    return r.transport == .playing;
+fn playing(r: *const Running) bool {
+    return r.report.transport == .playing;
 }
 
-fn stopped(r: *const engine.Report) bool {
-    return r.transport == .stopped;
+fn stopped(r: *const Running) bool {
+    return r.report.transport == .stopped;
 }
 
 /// The frames `counts` of the platter take the track: a turn is `turn_frames`.
@@ -241,7 +255,7 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     // spec/controls.md, "Still, and the band")
     const want = anchor + framesOf(1600);
     const limit = os.sys.monotonicNs() + patience_ns;
-    while (@abs(running.at() - want) > count_frames or !held(&running.report)) {
+    while (@abs(running.at() - want) > count_frames or !held(&running)) {
         if (os.sys.monotonicNs() > limit) {
             std.debug.print("the held platter's place: the deck at {d}, the counts at {d}; its report {any}\n", .{ running.report.at.frame, want, running.report });
             return error.TestUnexpectedResult;
@@ -251,7 +265,7 @@ test "a platter turned under a hand, through its count's wrap, is held where the
 
     // a gap in the replies, the hand still on it: the place stands
     jog_far.gap(100);
-    try testing.expect(held(&running.report));
+    try testing.expect(held(&running));
     try testing.expect(@abs(running.at() - want) <= count_frames);
 
     // let go while turning: on a stopped deck the record is the platter's still, the hand's
@@ -415,7 +429,7 @@ test "a platter under the hand stopped dead from 5.6 times the record's speed: t
     const limit = os.sys.monotonicNs() + 500 * std.time.ns_per_ms;
     while (true) {
         running.look();
-        if (held(&running.report) and running.report.step == 0 and @abs(placeOf(&running.report) - want) <= engine.platter.count_frames) break;
+        if (held(&running) and running.report.step == 0 and @abs(placeOf(&running.report) - want) <= engine.platter.count_frames) break;
         if (os.sys.monotonicNs() > limit) {
             std.debug.print("stopped dead, not on its place within 500 ms: the deck at {d}, the counts at {d}: its report {any}\n", .{ running.report.at.frame, want >> 32, running.report });
             return error.TestUnexpectedResult;
