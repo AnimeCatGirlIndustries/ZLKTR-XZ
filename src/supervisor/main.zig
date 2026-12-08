@@ -91,6 +91,7 @@ pub fn main() void {
         if (begun.kick) {
             if (device) |fd| os.watchdog.kick(fd);
         }
+        if (begun.kill) |pid| turn.signal(&.{pid}, .kill);
         turn.carryOut(&report);
 
         for (machine.items[0..machine.n], 0..) |*it, i| {

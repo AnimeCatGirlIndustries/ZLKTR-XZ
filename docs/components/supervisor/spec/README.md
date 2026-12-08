@@ -173,7 +173,7 @@ count said.
 
 | Rule | Is |
 |---|---|
-| The gate | the watchdog is kicked every turn unless the program is running and its last beat is `heartbeat_limit_s` (10) old or older (`watchdog.shouldKick`) |
+| The gate | the watchdog is kicked every turn. A running program whose last beat is `heartbeat_limit_s` (10) old or older (`watchdog.shouldKick`) is hung: it is sent SIGKILL, said `program heartbeat stalled: the program is ended`, and started again as after any failure, the kicks going on. One still running a second after (`loop.hung_kill_wait`) has not ended: the kicks stop, said once (`the hung program did not end: watchdog not kicked`), and the hardware watchdog resets the machine |
 | A start's grace | each run has 10 s from its start; a beat from before the start is an earlier run's and counts for nothing |
 | Not running | a program waiting to be started again, held, or given up is no hang: the kicks go on. So do they through the whole stop |
 | A stalled beat | no kick, and `program heartbeat stalled: watchdog not kicked` every turn. The program is not signalled. The hardware watchdog resets the machine at its own period, the kernel driver's, which nothing here sets |
@@ -424,7 +424,6 @@ recovery plan with `emu`. What a change here needs before it is merged is in `AG
 | | |
 |---|---|
 | The give-up is silent | A program that fails five times within 60 s is given up until the machine is restarted: two lines in the log, nothing on the screen, the watchdog kicked. A service likewise, with one line |
-| A hung program is never killed | The kicks stop and the hardware watchdog resets the whole machine; the program is not sent a signal or started again |
 | A failed fork spins | A process waiting to be started again whose fork fails stays due: the loop turns without sleeping, a line each turn, until one succeeds |
 | No session | A child is not made a session's leader and has no controlling terminal from the supervisor |
 | `/proc/mounts` is read into 4,096 bytes | A longer list is not read: nothing under the sticks' directory and none of the volumes is let go of, and that is said |

@@ -1,6 +1,7 @@
-//! The gate on the hardware watchdog: it is kicked unless the running program has hung. A hung program
-//! stops the kicks; the SoC watchdog reboots the deck instead of leaving it frozen. A
-//! program that is not running (waiting to be restarted, or failed for good) is no hang:
+//! The gate on the hardware watchdog: whether the running program's beat is fresh. A program
+//! whose beat has stalled has hung: the loop ends it and keeps kicking, and stops the kicks only
+//! if it does not end (loop.zig, `gate`), so the SoC watchdog resets a machine whose hung
+//! program cannot be ended. A program that is not running (waiting to be restarted, or failed for good) is no hang:
 //! the supervisor is healthy and kicks, and the deck stays up with its diagnostic.
 //!
 //! The program's beat is the time of its heartbeat file (`os.heartbeat`); the device that is

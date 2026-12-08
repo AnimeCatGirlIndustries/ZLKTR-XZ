@@ -14,6 +14,10 @@ const os = @import("os");
 const services = @import("services.zig");
 const units = @import("units.zig");
 const wake = @import("wake.zig");
+
+/// How long a hung program sent SIGKILL is given to end before the kicks stop: the kernel's,
+/// as the stop's wait for an ended program is.
+const hung_kill_wait: u64 = 1 * units.s;
 const Plan = @import("plan.zig").Plan;
 const Stop = @import("stop.zig").Stop;
 const Ending = @import("stop.zig").Ending;
@@ -33,6 +37,10 @@ pub const Loop = struct {
     kick_period: u64,
     /// That the kernel did not end the run was said.
     off_said: bool = false,
+    /// When the hung program was sent SIGKILL, while it is still running; and whether its not
+    /// ending was said.
+    hung_ended: ?u64 = null,
+    hung_said: bool = false,
 
     /// The loop of a plan: its services and its program, none started yet.
     pub fn init(plan: Plan) Loop {
@@ -51,8 +59,12 @@ pub const Loop = struct {
     }
 
     pub const Begin = struct {
-        /// Kick the watchdog. False only when the running program's heartbeat has stalled.
+        /// Kick the watchdog. False when the kernel did not end the run, or a hung program
+        /// sent SIGKILL has not ended `hung_kill_wait` later.
         kick: bool,
+        /// The running program, hung: its beat stalled. It is sent SIGKILL, and started again
+        /// as after any failure.
+        kill: ?u32 = null,
         /// Which of `items` are to be started now.
         due: [max_supervised]bool,
     };
@@ -64,13 +76,14 @@ pub const Loop = struct {
         // while the program is being stopped its heartbeat means nothing; one that is not
         // running has not hung. Once the kernel has been asked for the end the loop is here
         // only if that call came back: the watchdog is fed no more, and resets the machine
+        var kill: ?u32 = null;
         const kick = switch (l.stop) {
-            .running => l.watchdog.shouldKick(l.programRunningSince(), now),
+            .running => l.gate(now, &kill, report),
             .stopping => true,
             .off => false,
         };
         if (!kick) switch (l.stop) {
-            .running => report.say("program heartbeat stalled: watchdog not kicked", .{}),
+            .running => {},
             .stopping => {},
             .off => if (!l.off_said) {
                 l.off_said = true;
@@ -88,7 +101,7 @@ pub const Loop = struct {
             if (it.state == .running) it.policy.onHealthy(now);
             due[i] = it.due(now);
         };
-        return .{ .kick = kick, .due = due };
+        return .{ .kick = kick, .kill = kill, .due = due };
     }
 
     pub const End = struct {
@@ -153,6 +166,39 @@ pub const Loop = struct {
         };
         out.sleep_until = wake.deadline(now, l.kick_period, &.{next});
         return out;
+    }
+
+    /// The gate on the watchdog while running. A program whose beat has stalled is hung: it is
+    /// sent SIGKILL (into `kill`) and the kicks go on, since the supervisor is well and the
+    /// program is started again; one still running `hung_kill_wait` after its SIGKILL has not
+    /// ended, and the kicks stop, said once, so the hardware watchdog resets the machine.
+    fn gate(l: *Loop, now: u64, kill: *?u32, report: *Report) bool {
+        const since = l.programRunningSince() orelse {
+            l.hung_ended = null;
+            l.hung_said = false;
+            return true;
+        };
+        if (l.watchdog.shouldKick(since, now)) return true;
+        if (l.hung_ended) |at| {
+            if (now -| at < hung_kill_wait) return true;
+            if (!l.hung_said) {
+                l.hung_said = true;
+                report.say("the hung program did not end: watchdog not kicked", .{});
+            }
+            return false;
+        }
+        l.hung_ended = now;
+        kill.* = l.programPid();
+        report.say("program heartbeat stalled: the program is ended", .{});
+        return true;
+    }
+
+    fn programPid(l: *const Loop) ?u32 {
+        for (l.items[0..l.n]) |it| if (it.is_program) switch (it.state) {
+            .running => |pid| return pid,
+            else => {},
+        };
+        return null;
     }
 
     /// When the program's present run was started; null when it is not running. The run the
@@ -251,16 +297,23 @@ test "every plan's processes fit, the program marked; the first turn starts them
     }
 }
 
-test "the watchdog is kicked while the running program beats, not when its heartbeat stalls, and again once it is not running" {
+test "a running program whose heartbeat stalls is ended, the kicks going on; one that does not end within a second stops them; once it is not running they go on" {
     var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
     const t0: u64 = 500 * s;
     _ = m.turn(t0, null, &.{}, false);
     try testing.expect(m.turn(t0 + 9 * s, null, &.{}, false).begin.kick); // its grace
     const stalled = m.turn(t0 + 11 * s, null, &.{}, false);
-    try testing.expect(!stalled.begin.kick);
-    try testing.expect(m.said("program heartbeat stalled: watchdog not kicked"));
-    try testing.expect(m.turn(t0 + 12 * s, t0 + 12 * s, &.{}, false).begin.kick); // it beat
-    try testing.expect(!m.turn(t0 + 23 * s, t0 + 12 * s, &.{}, false).begin.kick);
+    try testing.expect(stalled.begin.kick);
+    try testing.expectEqual(@as(?u32, m.pidOf("deck")), stalled.begin.kill);
+    try testing.expect(m.said("program heartbeat stalled: the program is ended"));
+    // within the second its end is waited for, kicked, and it is not sent SIGKILL again
+    const waiting = m.turn(t0 + 11 * s + 500 * ms, null, &.{}, false);
+    try testing.expect(waiting.begin.kick and waiting.begin.kill == null);
+    // a second on and still there: the kicks stop, said once
+    try testing.expect(!m.turn(t0 + 12 * s + 100 * ms, null, &.{}, false).begin.kick);
+    try testing.expect(m.said("the hung program did not end: watchdog not kicked"));
+    try testing.expect(!m.turn(t0 + 13 * s, null, &.{}, false).begin.kick);
+    try testing.expect(!m.said("the hung program did not end: watchdog not kicked"));
     // it exits: waiting to be restarted is no hang. The gate is asked before the exit is
     // taken in, so the kicks go on from the turn after
     _ = m.turn(t0 + 24 * s, t0 + 12 * s, &.{.{ .pid = m.pidOf("deck"), .how = .{ .exited = 1 } }}, false);
