@@ -37,6 +37,17 @@ pub const DeckView = struct {
     /// The playhead and the track's length, in the arena's frames: where the mark is.
     at: u32 = 0,
     frames: u32 = 0,
+    /// What the deck's lane says of the load asked of it, beside the track it holds.
+    next: Next = .none,
+};
+
+/// A load asked of a deck's lane and not yet held: the file's name while it loads, or why it
+/// was refused, which stands until the next load is asked. The name is read during `build`
+/// and not kept.
+pub const Next = union(enum) {
+    none,
+    loading: []const u8,
+    refused: core.Refusal,
 };
 
 /// What the view shows of a deck, from what the deck's thread reports and what the disk
@@ -48,13 +59,19 @@ pub const DeckView = struct {
 /// it is heard at `lit_ns`, when the playhead's row is lit (`engine.Report.heardFrame`). The name is read
 /// from `said`, which must stay as it is until the frame is built.
 pub fn of(report: *const engine.Report, said: *const lane.Said, overview_of: ?Loaded, detail_of: ?Loaded, lit_ns: u64) DeckView {
-    const loaded = report.of orelse return .{};
+    const next: Next = switch (said.asked) {
+        .none => .none,
+        .loading => |*l| .{ .loading = l.name.slice() },
+        .refused => |r| .{ .refused = r.why },
+    };
+    const loaded = report.of orelse return .{ .next = next };
     const track: *const lane.Track = switch (said.held) {
         .ready, .gone => |*t| t,
-        .none => return .{},
+        .none => return .{ .next = next },
     };
-    if (!std.meta.eql(track.loaded, loaded)) return .{};
+    if (!std.meta.eql(track.loaded, loaded)) return .{ .next = next };
     return .{
+        .next = next,
         .name = track.name.slice(),
         .playing = switch (report.transport) {
             .playing => true,
@@ -148,18 +165,37 @@ const paused = "PAUSE";
 const tempo_chars = 7;
 
 /// The frame at its largest, which the list is made to hold: the screen, the two columns,
-/// and for each deck its band, its track's name, whether it plays, its tempo, its strip, the
-/// strip's mark, its lane's waveform and the playhead's line.
+/// and for each deck its band, its track's name, whether it plays, its tempo, its third line
+/// (a word and a name), its strip, the strip's mark, its lane's waveform and the playhead's
+/// line.
 pub const worst = struct {
-    pub const commands = 3 + board.decks * (1 + 3 + 2 + 2);
-    pub const glyphs = board.decks * (text_w / face.advance + @max(playing.len, paused.len) + tempo_chars);
+    pub const commands = 3 + board.decks * (1 + 3 + 2 + 2 + 2);
+    pub const glyphs = board.decks * (text_w / face.advance + @max(playing.len, paused.len) + tempo_chars + text_w / face.advance - 1);
 };
+
+const loading = "LOADING";
+const not_loaded = "NOT LOADED";
+
+comptime {
+    // the third line at its widest is LOADING, a space and the rest of the line a name
+    std.debug.assert(loading.len + 1 + (text_w - (loading.len + 1) * face.advance) / face.advance == text_w / face.advance);
+}
+
+/// A refusal in words: core's word for it, its parts spaced (core.Refusal: one word for a
+/// refusal everywhere). The face draws a small letter as its capital.
+fn reason(why: core.Refusal, out: *[32]u8) []const u8 {
+    const word = @tagName(why);
+    const n = @min(word.len, out.len);
+    for (word[0..n], out[0..n]) |c, *o| o.* = if (c == '_') ' ' else c;
+    return out[0..n];
+}
 
 /// The screen's list, which holds this view and the overlays over it.
 const List = @import("screen.zig").List;
 
-/// The frame for these decks, written into `list` from nothing.
-pub fn build(list: *List, decks: *const [board.decks]DeckView) void {
+/// The frame for these decks, written into `list` from nothing; `blink_on`, the screen's one
+/// blink in this frame (`screen.Frame.blinkOn`).
+pub fn build(list: *List, decks: *const [board.decks]DeckView, blink_on: bool) void {
     list.reset();
     list.fill(screen, palette.background, whole);
     list.fill(left_flank, palette.column, whole);
@@ -167,16 +203,42 @@ pub fn build(list: *List, decks: *const [board.decks]DeckView) void {
     for (decks, std.enums.values(board.Deck)) |*deck, which| {
         const b = band(which);
         list.fill(b, palette.column, whole);
-        // a deck that holds no track says nothing
-        if (deck.name.len == 0) continue;
         const x = b.x + pad;
         const second = b.y + 2 * pad + face.line;
+        const third = b.y + 3 * pad + 2 * face.line;
+        var why: [32]u8 = undefined;
+        // a deck that holds no track says only what is asked of it: the file it loads, dim,
+        // and LOADING on the blink; or NOT LOADED and why
+        if (deck.name.len == 0) {
+            switch (deck.next) {
+                .none => {},
+                .loading => |name| {
+                    list.text(&face.face, x, b.y + pad, name, text_w, palette.dim, whole);
+                    if (blink_on) list.text(&face.face, x, third, loading, text_w, palette.dim, whole);
+                },
+                .refused => |r| {
+                    list.text(&face.face, x, b.y + pad, not_loaded, text_w, palette.dim, whole);
+                    list.text(&face.face, x, third, reason(r, &why), text_w, palette.chosen, whole);
+                },
+            }
+            continue;
+        }
         list.text(&face.face, x, b.y + pad, deck.name, text_w, palette.label, whole);
         list.text(&face.face, x, second, if (deck.playing) playing else paused, text_w, palette.label, whole);
         var buf: [tempo_chars]u8 = undefined;
         const tempo = tempoText(deck.tempo_ppm, &buf);
         const right: i16 = @intCast(@as(i32, b.x) + half_w - pad - draw.text.measure(&face.face, tempo));
         list.text(&face.face, right, second, tempo, text_w, palette.label, whole);
+        // under them, the next track: LOADING and its name on the blink, or why it was refused
+        switch (deck.next) {
+            .none => {},
+            .loading => |name| if (blink_on) {
+                list.text(&face.face, x, third, loading, text_w, palette.dim, whole);
+                const after = x + @as(i16, (loading.len + 1) * face.advance);
+                list.text(&face.face, after, third, name, text_w - (loading.len + 1) * face.advance, palette.dim, whole);
+            },
+            .refused => |r| list.text(&face.face, x, third, reason(r, &why), text_w, palette.chosen, whole),
+        }
         // the whole track down its strip, the deck's number its source; and where the
         // playhead is on it: a mark as far down the strip as the playhead is into the track
         const s = strip(which);
@@ -212,7 +274,7 @@ fn fill(rect: Rect, ink: draw.Ink) Cmd {
 
 test "two decks that hold nothing: the screen, the two columns and each deck's band, and no text" {
     var list: List = .empty;
-    build(&list, &.{ .{}, .{} });
+    build(&list, &.{ .{}, .{} }, true);
     try testing.expectEqualSlices(Cmd, &.{
         fill(.{ .x = 0, .y = 0, .w = 800, .h = 480 }, palette.background),
         fill(.{ .x = 0, .y = 0, .w = 120, .h = 480 }, palette.column),
@@ -226,7 +288,7 @@ test "two decks that hold nothing: the screen, the two columns and each deck's b
 test "a deck that holds a track: its name on the band's first line, whether it plays and its tempo on the second" {
     var list: List = .empty;
     // the right deck, playing a track named in four characters, three percent fast
-    build(&list, &.{ .{}, .{ .name = "LOOP", .playing = true, .tempo_ppm = 30_000 } });
+    build(&list, &.{ .{}, .{ .name = "LOOP", .playing = true, .tempo_ppm = 30_000 } }, true);
     const got = list.items();
     // the band, the three texts and the playhead's line (no strip, no mark: no overview and
     // no length)
@@ -244,7 +306,7 @@ test "a deck that holds a track: its name on the band's first line, whether it p
 
 test "a deck that holds a track and does not play says so" {
     var list: List = .empty;
-    build(&list, &.{ .{ .name = "A" }, .{} });
+    build(&list, &.{ .{ .name = "A" }, .{} }, true);
     const state = list.items()[5];
     try testing.expectEqual(@as(u16, paused.len), state.run().count);
     try testing.expectEqual(@as(u16, 'P'), list.placed()[state.run().first].glyph);
@@ -253,7 +315,7 @@ test "a deck that holds a track and does not play says so" {
 
 test "a name longer than the band is cut to it" {
     var list: List = .empty;
-    build(&list, &.{ .{ .name = "A TRACK WITH A NAME LONGER THAN ITS BAND.WAV" }, .{} });
+    build(&list, &.{ .{ .name = "A TRACK WITH A NAME LONGER THAN ITS BAND.WAV" }, .{} }, true);
     const name = list.items()[4];
     // 276 pixels of text are 23 glyphs' room; the name's first 23 characters, "A TRACK WITH A
     // NAME LON", hold five spaces
@@ -266,8 +328,8 @@ test "the frame at its largest fits the list: nothing is dropped" {
     var list: List = .empty;
     // names with no space in them, longer than a band; a tempo of the most characters
     const name: [64]u8 = @splat('W');
-    const full: DeckView = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .detail = true, .at = 1, .frames = 2 };
-    build(&list, &.{ full, full });
+    const full: DeckView = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .detail = true, .at = 1, .frames = 2, .next = .{ .loading = &name } };
+    build(&list, &.{ full, full }, true);
     try testing.expectEqual(@as(u32, 0), list.dropped);
     try testing.expectEqual(@as(usize, worst.commands), list.items().len);
     try testing.expectEqual(@as(usize, worst.glyphs), list.placed().len);
@@ -277,8 +339,8 @@ test "the same decks are the same list" {
     var a: List = .empty;
     var b: List = .empty;
     const decks: [board.decks]DeckView = .{ .{ .name = "ONE", .playing = true }, .{ .name = "TWO", .tempo_ppm = -12_345 } };
-    build(&a, &decks);
-    build(&b, &decks);
+    build(&a, &decks, true);
+    build(&b, &decks, true);
     try testing.expectEqualSlices(Cmd, a.items(), b.items());
     try testing.expectEqualSlices(draw.text.Placed, a.placed(), b.placed());
 }
@@ -318,7 +380,7 @@ test "a deck is shown from its report and its lane: the lane's name, the report'
     try testing.expectEqualStrings("tone.wav", of(&reported(first, .stopped, 0), &.{ .held = .{ .gone = held(first, "tone.wav") } }, null, null, 0).name);
 }
 
-test "a deck that holds nothing, or whose lane speaks of another load, shows nothing" {
+test "a deck that holds nothing, or whose lane speaks of another load, shows no track" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     const next: Loaded = .{ .lane = 0, .load = 8 };
     // the deck is empty, whatever its lane says
@@ -327,7 +389,10 @@ test "a deck that holds nothing, or whose lane speaks of another load, shows not
     try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.{ .held = .{ .ready = held(next, "other.wav") } }, null, null, 0));
     // the lane has nothing to say of a track
     try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.{}, null, null, 0));
-    try testing.expectEqual(DeckView{}, of(&reported(first, .playing, 0), &.{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } }, null, null, 0));
+    // a load asked and nothing held: no track, the load its next
+    const asked = of(&reported(first, .playing, 0), &.{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } }, null, null, 0);
+    try testing.expectEqualStrings("", asked.name);
+    try testing.expectEqualStrings("next.wav", asked.next.loading);
 }
 
 test "a deck's overview is shown only when it is of the load the deck plays; the mark follows the playhead" {
@@ -348,7 +413,7 @@ test "a deck's overview is shown only when it is of the load the deck plays; the
 test "a deck with its overview: the whole track down the strip on its outer edge, the mark a quarter down when the playhead is a quarter in" {
     var list: List = .empty;
     const deck: DeckView = .{ .name = "A", .overview = true, .at = 11_025, .frames = 44_100 };
-    build(&list, &.{ deck, deck });
+    build(&list, &.{ deck, deck }, true);
     const got = list.items();
     // after the screen, the columns and the left deck's band and three texts: its strip,
     // on the band's left edge under it, the deck's number its source
@@ -364,7 +429,7 @@ test "a deck with its overview: the whole track down the strip on its outer edge
 
 test "a deck at its track's end has its mark at the strip's foot, and with no overview no strip" {
     var list: List = .empty;
-    build(&list, &.{ .{ .name = "A", .at = 44_100, .frames = 44_100 }, .{} });
+    build(&list, &.{ .{ .name = "A", .at = 44_100, .frames = 44_100 }, .{} }, true);
     const got = list.items();
     for (got) |c| try testing.expect(c.op != .wave_whole);
     // the left deck's mark, then its playhead's line, then the right deck's band
@@ -374,7 +439,7 @@ test "a deck at its track's end has its mark at the strip's foot, and with no ov
 test "a deck with its rows: its lane beside its strip, scrolling with the playhead's row on the line, and the line over it" {
     var list: List = .empty;
     // a quarter of a second in: row 25 of the track
-    build(&list, &.{ .{ .name = "A", .detail = true, .at = 11_025, .frames = 44_100 }, .{} });
+    build(&list, &.{ .{ .name = "A", .detail = true, .at = 11_025, .frames = 44_100 }, .{} }, true);
     const got = list.items();
     // the left deck: its strip's mark, then its lane and the playhead's line
     const scroll = got[8];
@@ -390,7 +455,7 @@ test "a deck with its rows: its lane beside its strip, scrolling with the playhe
 
 test "the right deck's lane is between its inner edge and its strip, the decks mirrored" {
     var list: List = .empty;
-    build(&list, &.{ .{}, .{ .name = "B", .detail = true, .at = 0, .frames = 44_100 } });
+    build(&list, &.{ .{}, .{ .name = "B", .detail = true, .at = 0, .frames = 44_100 } }, true);
     const got = list.items();
     try testing.expectEqual(draw.Rect{ .x = 402, .y = 56, .w = 256, .h = 424 }, got[got.len - 2].rect);
     try testing.expectEqual(scrollSource(.right), got[got.len - 2].source);
@@ -405,4 +470,71 @@ test "a playhead's place is its frames in rows of 441, in 256ths" {
     try testing.expectEqual(@as(i32, 127), placeOf(220));
     // an hour of frames is well inside what a place can say
     try testing.expectEqual(@as(i32, 360_000 * 256), placeOf(3_600 * 44_100));
+}
+test "a lane's asked load is the deck's next, whether or not it holds a track" {
+    const first: Loaded = .{ .lane = 0, .load = 7 };
+    // nothing held, a file being loaded: an empty deck with its next named
+    const loading_only: lane.Said = .{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } };
+    const empty = of(&reported(null, .stopped, 0), &loading_only, null, null, 0);
+    try testing.expectEqualStrings("", empty.name);
+    try testing.expectEqualStrings("next.wav", empty.next.loading);
+    // a track held and playing, the next refused: the track as it was, and why
+    const refused: lane.Said = .{ .held = .{ .ready = held(first, "tone.wav") }, .asked = .{ .refused = .{ .request = 3, .why = .unsupported_rate } } };
+    const held_on = of(&reported(first, .playing, 0), &refused, null, null, 0);
+    try testing.expectEqualStrings("tone.wav", held_on.name);
+    try testing.expectEqual(core.Refusal.unsupported_rate, held_on.next.refused);
+}
+
+/// What the texts of the band of `deck` on line `y` say, spaces left out, in order.
+fn bandLine(list: *const List, deck: board.Deck, y: i16, out: []u8) []const u8 {
+    const b = band(deck);
+    var n: usize = 0;
+    for (list.items()) |c| {
+        if (c.op != .glyphs or c.rect.y != y or c.rect.x < b.x or c.rect.x >= b.x + @as(i16, @intCast(b.w))) continue;
+        const run = c.run();
+        for (list.placed()[run.first..][0..run.count]) |p| {
+            out[n] = @intCast(p.glyph);
+            n += 1;
+        }
+    }
+    return out[0..n];
+}
+
+test "an empty deck loading: the file's name dim on the first line, LOADING on the third on the blink" {
+    var list: List = .empty;
+    var buf: [128]u8 = undefined;
+    const third: i16 = 3 * pad + 2 * face.line;
+    build(&list, &.{ .{ .next = .{ .loading = "NEXT.WAV" } }, .{} }, true);
+    try testing.expectEqualStrings("NEXT.WAV", bandLine(&list, .left, pad, &buf));
+    try testing.expectEqualStrings("LOADING", bandLine(&list, .left, third, &buf));
+    for (list.items()) |c| {
+        if (c.op == .glyphs) try testing.expectEqual(palette.dim, c.ink);
+    }
+    list.reset();
+    build(&list, &.{ .{ .next = .{ .loading = "NEXT.WAV" } }, .{} }, false);
+    try testing.expectEqualStrings("", bandLine(&list, .left, third, &buf));
+}
+
+test "a deck playing while the next loads: its own lines, and LOADING and the next's name under them on the blink" {
+    var list: List = .empty;
+    var buf: [128]u8 = undefined;
+    const third: i16 = 3 * pad + 2 * face.line;
+    build(&list, &.{ .{}, .{ .name = "NOW.WAV", .playing = true, .next = .{ .loading = "NEXT.WAV" } } }, true);
+    try testing.expectEqualStrings("NOW.WAV", bandLine(&list, .right, pad, &buf));
+    try testing.expectEqualStrings("LOADINGNEXT.WAV", bandLine(&list, .right, third, &buf));
+}
+
+test "a refused load: NOT LOADED on an empty deck, and why in the mark's ink on the third line, held or not" {
+    var list: List = .empty;
+    var buf: [128]u8 = undefined;
+    const third: i16 = 3 * pad + 2 * face.line;
+    build(&list, &.{ .{ .next = .{ .refused = .unsupported_rate } }, .{ .name = "NOW.WAV", .next = .{ .refused = .no_stick } } }, false);
+    try testing.expectEqualStrings("NOTLOADED", bandLine(&list, .left, pad, &buf));
+    try testing.expectEqualStrings("unsupportedrate", bandLine(&list, .left, third, &buf));
+    try testing.expectEqualStrings("nostick", bandLine(&list, .right, third, &buf));
+    var marked: usize = 0;
+    for (list.items()) |c| {
+        if (c.op == .glyphs and c.ink == palette.chosen) marked += 1;
+    }
+    try testing.expectEqual(@as(usize, 2), marked);
 }
