@@ -478,9 +478,11 @@ pub const arena = struct {
     /// 2026-11-22; docs/components/deck/notes/sinc-plan.md, S7).
     pub const rate = 44_100;
 
-    /// The rates of the files it takes, in hertz. A proposal: the four of the sinc plan's
-    /// C1, waiting on the owner; a file at any other is refused at its load, by name.
-    pub const file_rates = [_]u32{ 44_100, 48_000, 88_200, 96_000 };
+    /// The rates of the files it takes, in hertz: the sinc plan's four (its C1), and MPEG's
+    /// lower ones, 32,000 and those of MPEG-2 and 2.5, which an MP3 may be at. Each is
+    /// converted to `rate` by the same arithmetic, under the kernel's narrowing; a file at
+    /// any other rate is refused at its load, by name.
+    pub const file_rates = [_]u32{ 44_100, 48_000, 88_200, 96_000, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000 };
 
     /// Its memory, in bytes: xzii's (deck/config.zig:353, `stream.arena_bytes`), half the
     /// unit's 1 GB (xzii docs/components/deck/spec/board.md:75,79). A first value: xzii's

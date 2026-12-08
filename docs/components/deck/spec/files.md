@@ -301,7 +301,7 @@ zlktr-core's `audio.parse` reads the header, through the load window as a source
 
 | | |
 |---|---|
-| Rates taken | `config.arena.file_rates`: 44,100, 48,000, 88,200 and 96,000 Hz |
+| Rates taken | `config.arena.file_rates`: 44,100, 48,000, 88,200 and 96,000 Hz, and MPEG's lower rates (32,000, and MPEG-2's and 2.5's 24,000, 22,050, 16,000, 12,000, 11,025 and 8,000), for an MP3 or any other file |
 | What a page holds | 44,100 Hz (`config.arena.rate`), 24-bit, stereo (`arena/sample.zig`). A 16-bit sample is handed over times 256; an MP3's float is rounded to 24 bits |
 | At 44,100 Hz | the file's frames stored as they are |
 | At another rate (`disk/convert.zig`) | converted once: 32 blocks of 128 frames through the sinc engine's `resample`, each block from its own exact place in the file, worked by whole-number division from its frame number, so pages made in any order meet exactly at their edges |
@@ -475,7 +475,6 @@ Unbuilt, or a stand-in:
 - The navigator lists a whole directory for every page, and shows nothing until its end; the loader keeps one op in flight, so a read of `config.load.read_bytes` is several messages one after another.
 - Waveform bands are 0; one stem (`config.deck.stems`).
 - An MP3 with no Xing or Info tag, and a header with more than the window before its audio, are refused `incomplete`.
-- The rates taken (`config.arena.file_rates`) are recorded in `config.zig` as a proposal.
 - `tests/encoded/` runs its own decode loop, not the loader's. Through the loader an MP3 is decoded only as silent frames and a FLAC only as the test's own verbatim frames.
 - Not run by a test: a pull at each step of the settings' write; a read in flight when a stick is pulled; a peer that takes the connection and says nothing, given up at `config.net.open_within_ms` (a stop meanwhile is run: `peer_test`'s two stop cases); a list asked again after it found no room.
 - Not known: whether a cancel brings back a read a stick holds up before the stick answers.

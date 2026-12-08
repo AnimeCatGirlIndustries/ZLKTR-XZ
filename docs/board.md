@@ -188,9 +188,10 @@ the container's code, the deck's reader) until the owner has read them.
 | A listing read refused for want of room is never asked again: the load hangs | fixed: asked again at the loader's next turn (`disk/Loader.zig`, `advance`). No test fills the table at that moment | 9p and network code audit |
 | A stick prepared on macOS (`._name` files first) can refuse LOAD | built: the browser hides names beginning `.`, and LOAD loads the file chosen, never a first file; not seen on the unit | Filesystem and cache abstraction layer |
 | The decoder tests reimplement the loader's decode loop; the only MP3 through the loader is silence | open (`tests/encoded/`) | Filesystem and cache abstraction layer |
-| MPEG-2, MPEG-2.5 and 32 kHz MP3 are refused by the rate check | open | Filesystem and cache abstraction layer |
 | Waveforms are peak only; one stem | not built further | Filesystem and cache abstraction layer |
 | A picture in an AIFF-C `sowt` file is never found (chunk sizes read in the samples' byte order) | built: core's `audio.picture` walks chunks in the container's order (its vector `aifc_sowt_tag`); not seen on the unit | Filesystem and cache abstraction layer |
+| MPEG-2, MPEG-2.5 and 32 kHz MP3 are refused by the rate check | built: MPEG's lower rates are in `config.arena.file_rates`, converted as any other (the drive area loads an MPEG-2 file at 22,050 Hz); not seen on the unit | Filesystem and cache abstraction layer |
+| A stop during a peer connect runs the full stop time and logs that the drives were not let go | not reproduced on today's code: a stop with the desktop silent after accepting, and with its connect unanswered, each lets everything go at once (`peer_test`'s two stop cases); not seen on the unit | Filesystem and cache abstraction layer |
 
 ## Network and the peer
 

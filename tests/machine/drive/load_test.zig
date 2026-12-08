@@ -790,7 +790,28 @@ fn makeMp3(buf: []u8, count: u32, delay: u12, padding: u12) []const u8 {
     return buf[0 .. (count + 1) * frame_bytes];
 }
 
-test "an MP3 on the stick is decoded as it is read: its length is what its tags say less the encoder's delay and padding, and every page of it is made" {
+/// An MP3 of MPEG-2 at 22,050 Hz and 64 kbit/s, two channels, `count` silent frames after
+/// the encoder's tag frame, as `makeMp3`: 576 samples a frame, 208 bytes, 17 of side
+/// information.
+fn makeMpeg2(buf: []u8, count: u32, delay: u12, padding: u12) []const u8 {
+    const frame_bytes = 208;
+    for (0..count + 1) |f| {
+        const frame = buf[f * frame_bytes ..][0..frame_bytes];
+        @memset(frame, 0);
+        frame[0..4].* = .{ 0xFF, 0xF3, 0x80, 0x00 };
+    }
+    const tag = 4 + 17;
+    @memcpy(buf[tag..][0..4], "Info");
+    std.mem.writeInt(u32, buf[tag + 4 ..][0..4], 1, .big);
+    std.mem.writeInt(u32, buf[tag + 8 ..][0..4], count, .big);
+    @memcpy(buf[tag + 12 ..][0..9], "LAME3.100");
+    buf[tag + 12 + 21] = @intCast(delay >> 4);
+    buf[tag + 12 + 22] = @intCast((@as(u16, delay) & 0x0F) << 4 | padding >> 8);
+    buf[tag + 12 + 23] = @intCast(padding & 0xFF);
+    return buf[0 .. (count + 1) * frame_bytes];
+}
+
+test "an MP3 on the stick is decoded as it is read: its length is what its tags say less the encoder's delay and padding, and every page of it is made; one of MPEG-2 at 22,050 Hz is converted" {
     var running: bench.Running = undefined;
     try running.begin();
     defer running.end();
@@ -824,8 +845,25 @@ test "an MP3 on the stick is decoded as it is read: its length is what its tags 
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, @intCast(first), heard[0..n]));
         for (heard[0..n]) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     }
-
     try bench.takeFile(path);
+
+    // MPEG-2 at 22,050 Hz: half the arena's rate, so its track is twice its frames, made
+    // whole, and silence
+    const half_path = "/run/stick/1/a silent mpeg-2.mp3";
+    const half_frames = count * 576 - 576;
+    try bench.putFile(half_path, makeMpeg2(&file_bytes, count, 576, 0));
+    try bench.loadNamed(shared, .left, 72, .{ .drive = .usb_1 }, half_path["/run/stick/1/".len..]);
+    const half = (try awaitLane(shared, left, .ready, 72)).held.ready;
+    try testing.expectEqual(@as(u32, 2 * half_frames), half.frames);
+    const half_until = os.sys.monotonicNs() + within_ns;
+    while (os.sys.monotonicNs() < half_until) : (far.sleepMs(5)) {
+        if (shared.overview[left].read(&overview) != null and std.meta.eql(overview.of, @as(?deck.arena.Loaded, half.loaded)) and overview.filled == deck.waveform.overview.columns) break;
+    }
+    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), half.loaded, 0, &heard));
+    for (heard) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
+    try bench.takeFile(half_path);
+
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }

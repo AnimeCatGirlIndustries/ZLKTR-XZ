@@ -230,9 +230,9 @@ test "a page's frames found from its first and last blocks are those every block
     }
 }
 
-test "the arena takes files at the four rates of its configuration and no other" {
-    for ([_]u32{ 44_100, 48_000, 88_200, 96_000 }) |r| try testing.expect(takes(r));
-    for ([_]u32{ 0, 22_050, 32_000, 44_099, 176_400, 192_000 }) |r| try testing.expect(!takes(r));
+test "the arena takes files at the rates of its configuration, MPEG's lower ones among them, and no other" {
+    for ([_]u32{ 44_100, 48_000, 88_200, 96_000, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000 }) |r| try testing.expect(takes(r));
+    for ([_]u32{ 0, 44_099, 64_000, 176_400, 192_000 }) |r| try testing.expect(!takes(r));
 }
 
 test "a page of a file at the arena's rate needs its own frames, cut to the file's end" {
