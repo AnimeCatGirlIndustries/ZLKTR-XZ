@@ -37,13 +37,13 @@ test "the scene's frames are drawn and shown: the first with the mode set, each 
 
     var list: scene.screen.List = .empty;
     // the left deck holds a track and plays it a little fast; the right holds nothing
-    scene.decks.build(&list, &.{ .{ .name = "A TRACK.WAV", .playing = true, .tempo_ppm = 12_300 }, .{} });
+    scene.decks.build(&list, &.{ .{ .name = "A TRACK.WAV", .playing = true, .tempo_ppm = 12_300 }, .{} }, true);
     try display.show(&list, &.{});
 
     var last: ?u32 = null;
     for (0..8) |frame| {
         // the tempo moves, so each frame's text is another
-        scene.decks.build(&list, &.{ .{ .name = "A TRACK.WAV", .playing = frame % 2 == 0, .tempo_ppm = @intCast(frame * 1_000) }, .{} });
+        scene.decks.build(&list, &.{ .{ .name = "A TRACK.WAV", .playing = frame % 2 == 0, .tempo_ppm = @intCast(frame * 1_000) }, .{} }, true);
         try display.draw(&list, &.{});
 
         const shown = awaitShown(&display, 1000) orelse return error.FrameNotShown;

@@ -45,7 +45,7 @@ pub fn refreshOf(shown: ?draw.display.Shown, period_ns: u64, t_ns: u64) u64 {
 /// box if it is up, and the decks' panels, written into `list` from nothing: in that order,
 /// each over the last.
 pub fn build(list: *List, deck_views: *const [board.decks]decks.DeckView, open: ?menu.Shown, files: ?browser.Shown, code: ?*const pairing.Pairing, overlays: *const [board.decks]overlay.PanelView, frame: Frame) void {
-    decks.build(list, deck_views);
+    decks.build(list, deck_views, frame.blinkOn());
     if (files) |f| browser.build(list, f) else if (open) |m| menu.build(list, m);
     if (code) |p| pairing.build(list, p, frame.lit_ns);
     overlay.build(list, overlays, frame);
