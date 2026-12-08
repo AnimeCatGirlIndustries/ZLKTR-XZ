@@ -272,7 +272,7 @@ sample.
 - A picture of any other form than the one `pictureFits` takes is not shown.
 - The status fields sent as captured (tempo range, master tempo, vinyl mode, the track's
   number, the key) are the capture's values, not the deck's.
-- Times past a minute were in no capture.
+- No capture holds a time past a minute.
 - What each mode draws on the jog is not stated anywhere in the code.
 - No test steps the mode by a touch (`step.zig`, the `.jog_display` case), and no machine
   case sees byte 4 change: the far cases send the mode at its start value.

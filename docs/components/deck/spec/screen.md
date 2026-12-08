@@ -576,7 +576,7 @@ that is said. Numbers marked "a choice" are the screen's, to be set by eye at th
 
 ### Already built, never shown to the owner
 
-Each was chosen in the implementation and is on the unit now; none has been seen or set by
+Each was chosen in the implementation and is on the unit; none has been seen or set by
 the owner:
 
 | Choice | Where |
@@ -592,7 +592,7 @@ the owner:
 
 ### A loading or refused track
 
-Each deck's band has a third line, unused today. It would carry what the deck is doing
+Each deck's band has a third line, unused. It would carry what the deck is doing
 with its next track, in the band's text at its left, cut to the band:
 
 | The lane says | Line 1 (the name) | Line 3 |
@@ -643,8 +643,8 @@ when its rows outnumber fifteen.
 
 ### Standby
 
-Waits on the controls and power line's spec of standby and wake, with the kernel's session
-(whether the panel's backlight can be turned off). What the screen would do:
+Waits on the controls and power line's spec of standby and wake, and on the kernel (whether
+the panel's backlight can be turned off). What the screen would do:
 
 | When | Shows |
 |---|---|
@@ -669,7 +669,7 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 
 - `src/draw/` already imports nothing of the program (only `zlktr_core`, for the waveform's
   column and a colour). It moves to core as it is.
-- The scene takes the program's own types today (`engine.Report`, `lane.Said`,
+- The scene takes the program's own types (`engine.Report`, `lane.Said`,
   `Controls.Said`, `settings.Settings`, `net.pairing.Pairing`, `info.Status`). It would
   take one value of its own instead, a screen model of plain fields, filled by the draw
   thread from what it reads. Then the scene imports `draw`, its numbers and nothing else,
@@ -689,7 +689,7 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - The MIXER tab has no rows.
 - The band's third line is unused.
 - A waveform is one ink: a bar as wide as the peak, brighter with the high band. The low and mid bands are not drawn.
-- An INFO value over 33 characters is cut: none of today's values is longer (the longest, the loader's version with a build marked `-dirty`, is 33).
+- An INFO value over 33 characters is cut: none of the values is longer (the longest, the loader's version with a build marked `-dirty`, is 33).
 - The browser's path line keeps the path's first 64 bytes and draws 45 characters of them: a deep folder's own name is cut off.
 - The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values were chosen in the implementation; the owner has not seen or set them.
 - After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (`control/settings.zig`). Whether the knob should instead take the time over at its first turn is open with the owner (board, "Waiting on the owner").

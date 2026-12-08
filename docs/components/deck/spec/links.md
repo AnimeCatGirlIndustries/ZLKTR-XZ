@@ -143,8 +143,8 @@ ignores the lights for its first 7 s.
 
 Under the locked kernel the program asks the driver by its outputs call on this node
 (`Link.outputs`: `_IOW(0xd8, 1, int)`, 1 up, 0 down), which makes the driver send the stock
-program's settled frame or the one with its lights dark. The dark-lights frame was taken for
-"outputs down"; it darkens the lights and does not close the mute. The controls thread makes
+program's settled frame or the one with its lights dark. The dark-lights frame is "outputs
+down" by name only: it darkens the lights and does not close the mute. The controls thread makes
 the call ([machine.md](machine.md)). Nothing written, the controller is sent zeros, which
 fail its check and are ignored. The driver that composes the frame from its fields and takes
 the program's fields in place of that call is the kernel's next key.
@@ -297,7 +297,7 @@ alone; the rest have none. They are reached by five routes.
 
 USB 1's and USB 2's access lights have no known route.
 
-Today the program drives each jog's PLAY, CUE, LOOP IN and LOOP OUT, in its byte 6, by the
+The program drives each jog's PLAY, CUE, LOOP IN and LOOP OUT, in its byte 6, by the
 patterns below ([jog-display.md](jog-display.md)). The key lights stay off as the kernel leaves
 them; the power controller is sent the driver's recorded frame, whose light blocks are the
 stock program's at rest; no GPIO line is written.
@@ -360,7 +360,7 @@ What the mixer's frame carries, besides its counter and check.
 
 Each validated setting moved in its bits within 2 ms of the utility menu's encoder being
 turned, and nothing else moved; the mixer echoes nothing
-(`2026-11-xzii-bench/stock-capture-20261116/mixer-*`). Byte 33, `0x10` early in a stock start,
+(`../xz-vault/sittings/2026-11-xzii-bench/stock-capture-20261116/mixer-*`). Byte 33, `0x10` early in a stock start,
 is the second player's tempo word: its own speed.
 
 Proposed: the settings are the owner's to change (his words: "adjusting the mixer settings"),
@@ -383,8 +383,8 @@ bytes stay here (the board, "What moves to core").
 | The lights' names (PLAY, CUE, the jog's light, LOAD, the key lights) as a fixed list | each light's route on this unit |
 
 The line: core answers "what does PLAY show now", and this program answers "which byte lights
-PLAY on an XDJ-XZ". The settings' table moves through core's session as `jog.display` did; the
-patterns arrive as a plan on a branch of core first (core's `docs/design.md`).
+PLAY on an XDJ-XZ". The settings' table goes to core's `settings.zig` beside `jog.display`;
+the patterns arrive as a plan on a branch of core first (core's `docs/design.md`).
 
 ### What only a sitting at the unit can chart
 

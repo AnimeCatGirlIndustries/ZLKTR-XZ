@@ -438,7 +438,7 @@ Rules:
 
 ## The play meter (Proposed)
 
-Not built. The owner's rule, relayed through zlktr-core's sessions: a deck that plays a file
+Not built. The owner's rule: a deck that plays a file
 it reads over 9P has the play counted on the device that holds the file, and a load counts
 once heard 30 s in total (core's `model.library.Play.counts`, `constants.play.counted_heard_ms`).
 The disk thread's half (`played` on its ring, and what it reports to the peer) is
@@ -454,7 +454,7 @@ current load and whether that load is counted.
 | When it is counted | the first tick at which `Play.counts` says the heard time counts: `played { deck, request }` goes on the disk thread's ring, once |
 | Not lost, not twice | the disk thread makes a new play for every `played` it takes for a held load, with no check for one taken before, and drops a `played` for a load its lane no longer holds. So the load is marked counted only when the ring takes the request: one the ring has no room for is tried again at each tick, while the load is still the deck's, and never again once taken. (The ring holds 8 requests and is emptied at each of the disk thread's turns; a refusal is rare) |
 | Unloaded or replaced before it counts | nothing is sent; the next load starts at 0 |
-| On air | `Control.on_air`, a deck each, from the mixer's reply: byte 24 for CH1, the left deck (validated), and byte 25 for CH2, the right (a candidate; its held-out reading is in [links.md](links.md)'s sitting steps). The byte is the mixer's own judgment that the channel is on air, by its firmware's rule (xz-linux `xz/docs/mculink/spec/mixer.md`, "A channel's on-air flag"): its trim above 2 of 255, the master level above 22, its fader at 6 or more of 1,023 (5 with the fader curve's third value), not all three EQ knobs down with the ISOLATOR curve, and its crossfader side passing, that term standing 250 ms; made only while the mixer's tasks run. A fader alone moved off its stop agrees with it. The two rows are charted today and bound to nothing; they are bound in the meter's change, their only caller |
+| On air | `Control.on_air`, a deck each, from the mixer's reply: byte 24 for CH1, the left deck (validated), and byte 25 for CH2, the right (a candidate; its held-out reading is in [links.md](links.md)'s sitting steps). The byte is the mixer's own judgment that the channel is on air, by its firmware's rule (xz-linux `xz/docs/mculink/spec/mixer.md`, "A channel's on-air flag"): its trim above 2 of 255, the master level above 22, its fader at 6 or more of 1,023 (5 with the fader curve's third value), not all three EQ knobs down with the ISOLATOR curve, and its crossfader side passing, that term standing 250 ms; made only while the mixer's tasks run. A fader alone moved off its stop agrees with it. The two rows are charted and bound to nothing; they are bound in the meter's change, their only caller |
 | Which channel is which deck | CH1 is the left deck and CH2 the right only while each channel's input selector is on its deck, the stock routing. This program neither reads nor sets the selector, and no byte of it is charted: a deck routed to the other channel is counted against the wrong channel's on-air flag |
 
 Needs, before it is built: the `played` request on `main` (the network line's branch
@@ -561,7 +561,7 @@ With no band the worst lag on the real slow turns is 7 counts, but a resting han
 
 ### The replay reading a recorded trace
 
-`tools/jog-replay/run.sh` reads the first sitting's log today ([unit.md](../../../unit.md)). To read a recording:
+`tools/jog-replay/run.sh` reads the first sitting's log ([unit.md](../../../unit.md)). To read a recording:
 
 1. The trace gains the deck's inputs that it lacks: a line when the transport, the tempo's
    step, SHIFT or the brake, start and lift change, and that line at the head of each

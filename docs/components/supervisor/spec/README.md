@@ -258,7 +258,7 @@ with no way to take it is.
 
 ## Standby (Proposed)
 
-Not built. The owner's choice, in his words as the kernel's session quoted them: "It doesn't
+Not built. The owner's choice, in his words: "It doesn't
 suspend to disk or ram, it's still running, just nothing is on except the standby led".
 The deck program's half is [controls.md](../../deck/spec/controls.md), "Standby and wake
 (Proposed)".
@@ -270,7 +270,7 @@ stock unit calls standby.
 
 If a lowered processor clock is offered for standby, the supervisor's start still writes
 `performance` to `cpufreq/policy0/scaling_governor`; the program changes the clock on the way
-in and back on the way out, through whatever the kernel's session offers.
+in and back on the way out, through whatever the kernel offers.
 
 ## The root on the unit's flash (Proposed)
 
@@ -287,7 +287,7 @@ boots it here: the emulator's runner has no release start.
 
 ### How it starts
 
-| | Today | With the root on flash |
+| | On a RAM root | With the root on flash |
 |---|---|---|
 | The root | the image's RAM root, the kernel running `/init` (`rdinit=/init`) | the release image: the kernel attaches UBI and mounts `ubi0:system` read-only itself (`ubi.mtd=ubi root=ubi0:system rootfstype=ubifs ro rootwait`), then runs `init=/sbin/supervisor`. No RAM root. The utility image and the recovery image keep their RAM roots and `rdinit=/init` |
 | The plan's words | read from `/proc/cmdline`, wherever they are | the same: the release plan is still the line with neither `dev` nor `recovery` |
@@ -306,13 +306,13 @@ recovery mounts nothing of it, and that no plan mounts `ubi0:system`.
 | Plan | With the root on flash |
 |---|---|
 | release | the flash root, and the mounts above |
-| utility | the RAM root by TFTP, and the same volumes as the release, read-write. The owner's answer, relayed by the kernel's session: the program writes the NAND in its use, and development is to exercise that, not avoid it; the kernel's next key attaches the `ubi` partition in the utility image too |
+| utility | the RAM root by TFTP, and the same volumes as the release, read-write. The owner's answer: the program writes the NAND in its use, and development is to exercise that, not avoid it; the kernel's next key attaches the `ubi` partition in the utility image too |
 | recovery | unchanged: its RAM root from `kernel_b`, nothing of the NAND mounted. Its use grows: the image a person repairs or lays out the UBI partition from, by SSH, with the tools its image holds ([recovery](../../recovery/spec/README.md); its kernel has UBI and attaches nothing by itself, so the layout is made whole from it), and the image the loader's boot count falls back to |
 
 ### What it must not assume is in RAM
 
 - The root is read-only. Every directory a mount needs must be in the `system` volume, since a mount on a read-only root cannot make its target: `/dev`, `/proc`, `/sys`, `/run`, `/tmp`, `/mnt/cache`, `/var/log`, `/var/lib/config`, `/var/lib/data`. The volume's build makes them, and leaves out `/init` (`zbuild/system.zig`).
-- Nothing is written outside `/run`, `/tmp`, `/mnt/cache`, `/var/log`, the two writable volumes and the sticks. The supervisor and the program meet that today: the identity's record, the exit file, the heartbeat and the program's traces are under `/run`, and `deck.conf` is on the stick. `dropbear -R` makes its host keys under `/etc/dropbear` at its first connection, always there whatever `-r` says. On the flash root that is a link to `/var/lib/config/dropbear` (`zbuild/system.zig`), which the utility plan makes after mounting `config` (step 5b): so the utility plan, which the unit's flash root runs while the deck is developed (`dev` on the release tree's line), keeps one host key across starts. The release plan runs no SSH.
+- Nothing is written outside `/run`, `/tmp`, `/mnt/cache`, `/var/log`, the two writable volumes and the sticks. The supervisor and the program meet that: the identity's record, the exit file, the heartbeat and the program's traces are under `/run`, and `deck.conf` is on the stick. `dropbear -R` makes its host keys under `/etc/dropbear` at its first connection, always there whatever `-r` says. On the flash root that is a link to `/var/lib/config/dropbear` (`zbuild/system.zig`), which the utility plan makes after mounting `config` (step 5b): so the utility plan, which the unit's flash root runs while the deck is developed (`dev` on the release tree's line), keeps one host key across starts. The release plan runs no SSH.
 - The programs' code is read from flash, not from RAM. The program locks every page mapped at its start (`os.sched.lockPresentMemory`, `mlockall(MCL_CURRENT)`), so its code is read once, as it starts, and never faulted in from NAND by a real-time thread. The supervisor locks nothing: its code can be evicted and read again from flash, which costs a stop or a restart a few milliseconds. Proposed: the supervisor locks its pages at its start too, so a stop never waits on the flash for code.
 - Reading the identity from the `env` partition (`/proc/mtd`, `/dev/mtdN`) is unchanged: `env` keeps its name and place.
 
@@ -320,8 +320,8 @@ recovery mounts nothing of it, and that no plan mounts `ubi0:system`.
 `ubi` partition, the utility's included. On a unit whose NAND has not been laid out the
 attach is refused and nothing is written: the stock software keeps two UBI images in that
 region, and UBI refuses a partition whose images disagree. That was measured on the emulator
-over a copy of the unit's flash as it was on 2026-11-15, the chip byte-identical afterwards;
-the unit's flash today has not been measured. An attach formats a partition only when it is
+over a copy of the unit's flash (`../xz-vault/unit/xz-1/flash/20261115-full-nand-backup/`),
+the chip byte-identical afterwards; the unit's flash as it stands has not been measured. An attach formats a partition only when it is
 blank or already laid out ([unit.md](../../../unit.md), "A new image"). The utility plan then
 goes on with no volumes, its mounts of `config` and `data` refused and said; a release image
 has no root and the kernel restarts for ever. The first boot of an attaching image on the
@@ -334,7 +334,7 @@ each unmounted; or made read-only where it stands when it is busy, which the ker
 only while nothing on it is open for writing; or else left mounted, the `sync` before having
 written it out. A place with nothing mounted on it is passed over unsaid.
 
-The watchdog is not kicked from step 4, as today: a commit that never ends is ended by the
+The watchdog is not kicked from step 4: a commit that never ends is ended by the
 reset, and the line not said says where it waited. A power cut with no stop (the supply
 pulled) never risks the root, which is read-only; the writable volumes lose what was written
 since their last commit, and UBIFS replays its journal at the next mount. `/proc/mounts` is
@@ -349,9 +349,9 @@ read into 4,096 bytes ("Open"): with the new mounts its list is about a kilobyte
 
 ### The `config` volume: the system's configuration
 
-The owner's answer, relayed by the kernel's session and not yet seen in his own words: the
+The owner's answer: the
 `config` volume holds the system's configuration only. A DJ's settings stay in `deck.conf`
-on the stick, and the program reads them there, as it does today; the unit keeps no second
+on the stick, and the program reads them there; the unit keeps no second
 copy.
 
 What the system's configuration is for this project: nothing yet. The supervisor's plan is
@@ -371,7 +371,7 @@ Until one exists the volume is made and mounted, and empty.
 
 Beyond the kernel's own list (`io_uring`, `signalfd`, `epoll`, `timerfd`, `eventfd`,
 `inotify`, devtmpfs, tmpfs, proc, sysfs, UBI, UBIFS, the watchdog, the link driver, exFAT),
-what the supervisor and the program open today:
+what the supervisor and the program open:
 
 | What | For |
 |---|---|
@@ -391,7 +391,7 @@ what the supervisor and the program open today:
 | `/sys/class/thermal/thermal_zone0` | INFO's temperature |
 | the backlight and LED classes | standby, if shape A is built |
 
-Nothing beyond what runs today: the kernel's session finds all of it in the release kernel's built configuration. The init path is `/sbin/supervisor`; the RAM roots keep
+Nothing beyond what runs: the kernel project finds all of it in the release kernel's built configuration. The init path is `/sbin/supervisor`; the RAM roots keep
 `/init` as a link to it.
 
 ## Tests
