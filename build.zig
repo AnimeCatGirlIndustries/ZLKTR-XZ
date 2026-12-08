@@ -19,8 +19,11 @@
 //! The test suites. Each has a `-compile` twin that builds it and runs nothing, and
 //! `-Dtest-filter=TEXT` narrows any of them to the tests whose names hold TEXT:
 //!
-//!   zig build test            pure and system, on the host's processor: the everyday check
+//!   zig build test            pure and system, on the host's processor, and the pure tests
+//!                             built for the deck's processor: the everyday check
 //!   zig build test-pure       the tests that need nothing of the kernel
+//!   zig build test-pure-deck  the same, built for the deck's processor (32-bit), in an ARMv7
+//!                             container: a pure change needs no emulator
 //!   zig build test-system     the tests that call the kernel
 //!   zig build test-deck       every test, the machine tests with them, built for the deck
 //!                             (32-bit), on the emulator's machine: only when asked for,
@@ -198,6 +201,11 @@ pub fn build(b: *std.Build) void {
     const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (default 120; 0: refused at once when none is free)") orelse 120;
     const area_names = b.option([]const []const u8, "test-area", "Run on the emulator only the binaries of this area (" ++ tests.Area.all_names ++ "); as many as wanted") orelse &.{};
     const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .draw = deck_draw, .deck = deck_library, .supervisor = deck_supervisor, .recovery = deck_recovery, .far = program.far(b, deck_os, deck_board), .links_chart = deck_chart }, filters, .deck);
+    // the pure tests built for the deck's processor, in an ARMv7 container: what a 32-bit
+    // build changes of a pure test is seen without the emulator
+    const pure_on_deck = b.step("test-pure-deck", "Run the pure tests built for the deck's processor (32-bit), in an ARMv7 container");
+    pure_on_deck.dependOn(&container.run(b, deck, ofKind(b, .pure, deck_tests)).step);
+    all.dependOn(pure_on_deck);
     const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
     if (tests.Area.chosen(area_names)) |areas| {

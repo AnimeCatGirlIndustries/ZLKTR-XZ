@@ -20,7 +20,10 @@ pub fn run(b: *std.Build, target: std.Build.ResolvedTarget, tests: []const *std.
     const platform = switch (target.result.cpu.arch) {
         .aarch64 => "linux/arm64",
         .x86_64 => "linux/amd64",
-        else => @panic("the test container is built for arm64 and amd64"),
+        // the deck's processor, 32-bit: Docker runs it by the host's own support or by QEMU
+        // in user mode, which the system registers for it
+        .arm => "linux/arm/v7",
+        else => @panic("the test container is built for arm64, amd64 and the deck's arm"),
     };
     const checkout = std.mem.trimEnd(u8, b.run(&.{ "git", "-C", b.root.root_dir.path orelse ".", "rev-parse", "--path-format=absolute", "--show-toplevel" }), "\n");
     const each = b.fmt("for t in \"$@\"; do out=$(timeout {d} \"$t\" 2>&1) || {{ echo \"== ${{t##*/}}\" >&2; echo \"$out\" >&2; failed=1; }}; done; exit ${{failed:-0}}", .{limit_seconds});

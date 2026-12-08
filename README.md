@@ -53,7 +53,7 @@ for a directory `zlktr-core` beside this one, or where `-Dzlktr-core=PATH` says.
 ```sh
 zig build fmt        # checks the sources' format; changes nothing
 zig build            # compiles every program and every test, for the host and for the deck
-zig build test       # the tests that need no machine, in a Linux container (needs Docker)
+zig build test       # the tests that need no machine, in Linux containers, the pure ones for the deck's processor too (needs Docker)
 ```
 
 The machine tests run on the emulated XDJ-XZ and need more than this repository: the

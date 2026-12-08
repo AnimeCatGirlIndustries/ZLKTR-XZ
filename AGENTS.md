@@ -71,7 +71,7 @@ same commit. What core holds is imported, never copied.
 zig fmt <files>      # format; `zig build fmt` only checks, read its exit status
 zig build fmt
 zig build            # every program and every test compiled, for the host and for the deck
-zig build test       # pure and system tests, in a Linux container (needs Docker)
+zig build test       # pure and system tests, and the pure ones built for the deck, in Linux containers (needs Docker)
 ZLKTR_HOLDER='<session>' zig build test-deck -Dtest-area=AREA   # machine tests, on the emulator
 ```
 

@@ -16,7 +16,9 @@
 //! A spec states its kind and its area; there is no default for either. The suites (build.zig):
 //!
 //!   test-pure, test-system   a kind, built for the host's processor, run in the container
-//!   test                     both
+//!   test-pure-deck           the pure kind built for the deck's processor (32-bit), run in an
+//!                            ARMv7 container
+//!   test                     all three
 //!   test-deck                all three, built for the deck, run on the emulator's machine:
 //!                            only when asked for. The whole set, or with -Dtest-area=AREA
 //!                            (as many as wanted) only the binaries of those areas

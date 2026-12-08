@@ -80,6 +80,15 @@ jobs:
         run: zig build fmt
       - name: Build
         run: zig build
+      # the pure tests built for the deck's processor run in an ARMv7 container: QEMU in user
+      # mode, registered for it, where the runner's processor has no 32-bit mode of its own
+      - name: The deck's processor in a container
+        run: |
+          for attempt in 1 2 3 4 5; do
+            docker run --rm --platform linux/arm/v7 alpine:3.21 true > /dev/null 2>&1 && exit 0
+            sudo apt-get update -q && sudo apt-get install -y -q qemu-user-static binfmt-support || sleep $((attempt * 15))
+          done
+          docker run --rm --platform linux/arm/v7 alpine:3.21 true
       - name: Test
         run: zig build test
       # what a root image takes, built for the deck: bin/deck, release/bin/deck, sbin/
