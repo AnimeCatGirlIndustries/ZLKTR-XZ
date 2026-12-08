@@ -45,6 +45,8 @@ const phase = @import("deck_phase.zig");
 const links = @import("../links/root.zig");
 const jog_reply = @import("../jog/reply.zig");
 const Tracker = @import("../jog/root.zig").Tracker;
+/// The platter's thresholds, the deck's jog's.
+const limits = &@import("../jog/root.zig").limits;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.deck);
@@ -185,7 +187,7 @@ pub fn Of(comptime A: type) type {
                 if (self.shared.surface.read(&surface)) |generation| if (surface_seen != generation) {
                     surface_seen = generation;
                     trace(self.shared, &counts, .{ .surface = .{ .wake = woke, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider } });
-                    applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, .{ .surface = surface }, woke));
+                    applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, limits, .{ .surface = surface }, woke));
                 };
                 var taken: u32 = 0;
                 var sent: engine.Command = undefined;
@@ -198,7 +200,7 @@ pub fn Of(comptime A: type) type {
                         .frames = if (sent == .load) sent.load.frames else 0,
                         .shift = if (sent == .tempo_reset) sent.tempo_reset.shift else false,
                     } });
-                    applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, .{ .command = sent }, woke));
+                    applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, limits, .{ .command = sent }, woke));
                 }
                 stateTraced(self.shared, &counts, &said_state, woke, &deck);
                 // the platter's episode, when what was learnt ended one
@@ -210,7 +212,7 @@ pub fn Of(comptime A: type) type {
                 const said: Output.Said = switch (does) {
                     .block => |level| block: {
                         var made: [words.block_frames][2]f32 = undefined;
-                        const rendered = engine.deck.render(A, self.arena, &made, deck, &jog.tracker, woke);
+                        const rendered = engine.deck.render(A, self.arena, &made, deck, &jog.tracker, limits, woke);
                         var as_words: [words.block_frames]words.Frame = undefined;
                         const clipped = words.make(&as_words, &made, level.from, level.to);
                         const wrote = write(out, &as_words, &counts);
@@ -341,7 +343,7 @@ const Jog = struct {
                         const pressed = self.keys.feed(reply);
                         counts.jog_replies +%= 1;
                         counts.jog_gaps +%= @intFromBool(edges.gap);
-                        applied(deck, counts, engine.deck.next(deck.*, &self.tracker, .{ .reply = .{ .edges = edges, .pressed = pressed, .ns = frame.t_ns } }, woke));
+                        applied(deck, counts, engine.deck.next(deck.*, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = pressed, .ns = frame.t_ns } }, woke));
                     },
                     .state => |said| switch (said.now) {
                         .answering => {},
@@ -375,7 +377,7 @@ const Jog = struct {
         counts.jog_lost +%= 1;
         trace(shared, counts, .{ .lost = woke });
         const edges = self.tracker.lost(woke);
-        applied(deck, counts, engine.deck.next(deck.*, &self.tracker, .{ .reply = .{ .edges = edges, .pressed = self.keys.lost(), .ns = woke } }, woke));
+        applied(deck, counts, engine.deck.next(deck.*, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = self.keys.lost(), .ns = woke } }, woke));
     }
 
     fn close(self: *Jog) void {

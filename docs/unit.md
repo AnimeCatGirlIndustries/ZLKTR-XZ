@@ -159,6 +159,7 @@ differs, and summarizes its own trace as `trace_summary.py` does.
 
 ```sh
 tools/jog-replay/run.sh .tmp/jog-capture/NAME/deck-1.trace --episodes
+tools/jog-replay/run.sh .tmp/jog-capture/NAME/deck-1.trace hold_band=16 release_ms=40   # with other thresholds of the platter's, no rebuild
 uv run --no-project python tools/jog-replay/chart_trace.py LOG jog-l 44 48 playing > .tmp/jog-replay/l.trace   # a links-chart log's replies as a trace
 ```
 

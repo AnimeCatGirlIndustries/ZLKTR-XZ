@@ -467,9 +467,10 @@ var memory: [Small.memory_bytes]u8 = undefined;
 /// at the fifth second, 4,608 written.
 const Tracker = @import("../jog/root.zig").Tracker;
 const idle: Tracker = .{};
+const deck_limits = &@import("../jog/root.zig").limits;
 
 fn sent(d: deck.Deck, event: deck.Event) deck.Next {
-    return deck.next(d, &idle, event, 0);
+    return deck.next(d, &idle, deck_limits, event, 0);
 }
 
 /// PLAY pressed: an edge of the jog's reply.
@@ -490,7 +491,7 @@ test "an empty deck's report: no load, no length, stopped, its tempo and the dev
     a.init(&memory);
     var out: [block.block_frames][2]f32 = undefined;
     const tempo = sent(.{}, .{ .surface = .{ .slider = .{ .ppm = -40_000, .readings = 1 } } }).deck;
-    const r = deck.render(Small, &a, &out, tempo, &idle, 0);
+    const r = deck.render(Small, &a, &out, tempo, &idle, deck_limits, 0);
     const report = of(&r.deck, .of(&r), said, true);
     try testing.expect(report.touch);
     try testing.expectEqual(@as(?Loaded, null), report.of);
@@ -517,7 +518,7 @@ test "a playing deck's report: its load, its length, where its next block starts
     d = sent(d, .{ .surface = .{ .slider = .{ .ppm = 100_000, .readings = 1 } } }).deck;
     d = sent(d, play).deck;
     var out: [block.block_frames][2]f32 = undefined;
-    const r = deck.render(Small, &a, &out, d, &idle, 0);
+    const r = deck.render(Small, &a, &out, d, &idle, deck_limits, 0);
     const report = of(&r.deck, .of(&r), said, false);
     try testing.expectEqual(@as(?Loaded, a.loaded(0)), report.of);
     try testing.expectEqual(@as(u32, 3000), report.frames);
@@ -534,7 +535,7 @@ test "a playing deck's report: its load, its length, where its next block starts
     try testing.expectEqual(@as(i32, 100_000), report.tempo);
     try testing.expectEqual(@as(u8, 0), report.starved);
     // stopped: the step is 0, the tempo still the deck's, the playhead kept
-    const paused = deck.render(Small, &a, &out, sent(r.deck, play).deck, &idle, 0);
+    const paused = deck.render(Small, &a, &out, sent(r.deck, play).deck, &idle, deck_limits, 0);
     const stopped = of(&paused.deck, .of(&paused), said, false);
     try testing.expectEqual(@as(Step, 0), stopped.step);
     try testing.expectEqual(@as(i32, 100_000), stopped.tempo);
@@ -553,11 +554,11 @@ test "a deck that missed frames says which stem; the counts take each cut by its
     d = started.deck;
     var out: [block.block_frames][2]f32 = undefined;
     // the first block: 128 frames asked and none there
-    const first = deck.render(Small, &a, &out, d, &idle, 0);
+    const first = deck.render(Small, &a, &out, d, &idle, deck_limits, 0);
     counts.rendered(&first);
     try testing.expectEqual(@as(u8, 1), of(&first.deck, .of(&first), said, false).starved);
     // the second runs off the track's end, 72 frames in
-    const second = deck.render(Small, &a, &out, first.deck, &idle, 0);
+    const second = deck.render(Small, &a, &out, first.deck, &idle, deck_limits, 0);
     counts.rendered(&second);
     try testing.expectEqual(true, second.ended);
     // played again and paused, then a track loaded over a playing deck

@@ -14,7 +14,7 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | `src/deck/jog/reply.zig` | the jog reply's byte table: `read`; the reply as the tracker's `Sample` (`sample`); PLAY's and CUE's edges (`Keys`) |
 | `src/deck/jog/tracker.zig` | `Tracker(jog)`, a jog's tracker given its numbers as a `Jog`: `feed`, `lost`, `at`, `readAt`, `rested`, `pastNewest`; `speedOf`, `still`. Fed a `Sample`. No controller's bytes, keys or numbers are in it |
 | `src/deck/jog/root.zig` | the deck's `Tracker`, its numbers from `config.deck.jog` |
-| `src/deck/engine/platter.zig` | the platter's state machine: `State`, `touched`, `turned`, `unshifted`, `loaded`, `tick`; the hold's `follow` and `correction`; `nudgePpm` |
+| `src/deck/engine/platter.zig` | the platter's state machine: `State`, `touched`, `turned`, `unshifted`, `loaded`, `tick`; its thresholds, one value given at run time (`Limits`, carried in `Seen`; the deck's are `jog/root.zig`'s `limits`, from `config.deck.jog`), with the hold's `follow` and `correction` and a nudge's `nudgePpm` |
 | `src/deck/engine/deck.zig` | `next` and `render`, which call the machine ([deck.md](deck.md)) |
 | `src/deck/engine/command.zig` | `Command`, its `Ring`, and `Surface` |
 | `src/deck/threads/deck.zig` | the deck's thread: its jog's node read (`Jog`), the surface and the ring taken each turn |
@@ -581,8 +581,10 @@ the step, the correction) and each `s` line, and says the first that differs.
 Replaying its own trace, from its start or begun part way, it matches block for block. Not yet
 done: a trace the program wrote replayed block for block, the proof that the trace holds
 every input; the next capture at the unit gives one. Only then is a change tried against it.
-Then, with the thresholds one parameter (deck.md, "Open"), the replay sweeps a threshold over
-the recording without rebuilding.
+The platter's thresholds are one value given at run time (`platter.Limits`), so the replay
+tries any of them against the recording with no rebuild: `run.sh TRACE hold_band=0` replays
+the first sitting's left turn with no band, its worst stray 6.7 counts where the band of 24
+gives 23.5. The tracker's numbers are a compile-time parameter, tried by a rebuild.
 
 ## Open
 

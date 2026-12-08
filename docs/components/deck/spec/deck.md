@@ -68,9 +68,9 @@ comparing. The tempo is the deck's, not the track's: a load keeps it and its loc
 
 | Call | Does |
 |---|---|
-| `next(deck, tracker, event, wake_ns)` | one event applied: a command, the surface, or a reply's edges (the tracker's and the keys', `command.Pressed`) with its time. Returns the deck after it, the cut it made if any, and what the platter's machine did that is counted |
+| `next(deck, tracker, limits, event, wake_ns)` | one event applied, with the platter's thresholds: a command, the surface, or a reply's edges (the tracker's and the keys', `command.Pressed`) with its time. Returns the deck after it, the cut it made if any, and what the platter's machine did that is counted |
 | `stepOf(tempo_ppm)` | the step of a tempo, in whole numbers: the one place a speed is made from a tempo |
-| `render(A, arena, out, deck, tracker, wake_ns)` | the deck's block made into `out` through `block.make`, and the deck after it |
+| `render(A, arena, out, deck, tracker, limits, wake_ns)` | the deck's block made into `out` through `block.make`, and the deck after it |
 
 ## An event applied
 
@@ -169,7 +169,7 @@ band"). The anchor is set once, when the hold begins:
 | by motion | the count at the reply where the motion began, and where the deck was then: where it is less what it has played since at its last step |
 | at a load | the follow point, and the track's first frame |
 
-The step keeps the deck locked to the place (`platter.correction`), with `e = place − at`:
+The step keeps the deck locked to the place (`Limits.correction`), with `e = place − at`:
 
 | The platter | The step | |
 |---|---|---|
@@ -365,7 +365,7 @@ this arena:
 |---|---|---|
 | `jog/reply.zig` | the 24 bytes of this jog's microcontroller and where each field sits (`board.links`) | stays: the bytes on the wire are this controller's, as `links/` is |
 | `jog/tracker.zig` | nothing of this machine: it takes a neutral `Sample` (the count, the period in ticks, the direction, the touch), the keys' edges being `reply.zig`'s, and the jog's numbers are its parameter (`Jog`), the deck's given from `config.zig` in `jog/root.zig`; it imports only std and core's `sinc` | to core, with the platter. `Step` is core's already |
-| `engine/platter.zig` | its thresholds are read from `config.deck.jog` where they are used (the hand's speed, the grab, the release, the band, the correction, the nudge); a turn's frames at the arena's rate; `Step` | to core with the tracker, its thresholds one parameter. Made a parameter first, here, because the replay below tries thresholds against one recording without rebuilding. Moved after the recording's round (controls.md, "Proposed: refining the jog from a recording"), which may change the machine's shape: a move through core's session costs a round of its own |
+| `engine/platter.zig` | its thresholds are one value given at run time (`Limits`: the hand's speed, the grab, the release, the band, the correction, the nudge), carried in `Seen`, the deck's from `config.deck.jog` in `jog/root.zig`, so the replay tries them against one recording without rebuilding; it still reads a turn's frames and counts from `config.deck.jog` at the arena's rate, and takes the deck's `Tracker`; `Step` | to core with the tracker. Moved after the recording's round (controls.md, "Proposed: refining the jog from a recording"), which may change the machine's shape: a move through core's session costs a round of its own |
 | `engine/deck.zig` | `render` makes the block: it is generic over the arena type, reads the track by `arena.Loaded` and its `Position`s are this arena's frames, and it calls `block.make` with the track's stems. The rest is a turntable deck: the tempo, its lock and catch-up, the motor's ramps, the transport, the platter's gating, the step | split, then the model to core: `render` becomes the step (pure: the deck, the tracker and the time give the step and the state after) and the making (the block, the arena, the track's end). The step, `next` and the state go to core with the platter; the making stays beside `engine/block.zig` and the arena, whose move is the engine's and the disk's lines' to decide |
 | `engine/command.zig` | `load` carries `arena.Loaded`; the surface's fields are no machine's | to core with the model, the loaded track a type parameter of the deck |
 | `engine/report.zig` | the deck thread's counters and the trace's text, which the unit's tools read | stays: it is this program's telemetry |

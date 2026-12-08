@@ -2,7 +2,11 @@
 //! machine: every input line (a reply, a link lost, the surface, a command) applied in the
 //! trace's order at its turn's wake, and a block made at each block line's wake.
 //!
-//! usage: replay TRACE > OUT.trace
+//! usage: replay TRACE [THRESHOLD=VALUE ...] > OUT.trace
+//!
+//! A threshold of the platter's (`engine.platter.Limits`: `hold_band=16`, `release_ms=40`)
+//! replaces the deck's for the replay, so that one recording tries a value without a
+//! rebuild; the blocks then differ from the trace's where the value changes them.
 //!
 //! Writes the replay's own trace, in the program's text (`src/deck/app/trace.zig`), and says
 //! on stderr how it compares. A trace kept by the program begins part way through a run, so
@@ -35,8 +39,8 @@ pub fn main(init: std.process.Init) !u8 {
     const gpa = init.arena.allocator();
     const io = init.io;
     const args = try init.minimal.args.toSlice(gpa);
-    if (args.len != 2) {
-        std.debug.print("run as: replay TRACE > OUT.trace\n", .{});
+    if (args.len < 2) {
+        std.debug.print("run as: replay TRACE [THRESHOLD=VALUE ...] > OUT.trace\n", .{});
         return 2;
     }
     const text = try std.Io.Dir.cwd().readFileAlloc(io, args[1], gpa, .unlimited);
@@ -46,6 +50,10 @@ pub fn main(init: std.process.Init) !u8 {
     a.init(&memory);
 
     var r: Replay = .{ .out = out };
+    for (args[2..]) |arg| set(&r.limits, arg) catch |e| {
+        std.debug.print("{s}: {t}; the thresholds are engine.platter.Limits' fields\n", .{ arg, e });
+        return 2;
+    };
     var lines = std.mem.splitScalar(u8, text, '\n');
     var number: u32 = 0;
     while (lines.next()) |line| {
@@ -71,6 +79,8 @@ const Replay = struct {
     deck: engine.Deck = .{},
     jog: Tracker = .{},
     keys: deck_lib.jog.reply.Keys = .{},
+    /// The platter's thresholds: the deck's, but for those the command line names.
+    limits: engine.platter.Limits = deck_lib.jog.limits,
     seq: u32 = 0,
     wake: u64 = 0,
     /// Following the trace, not yet comparing with it.
@@ -171,7 +181,7 @@ const Replay = struct {
                 self.wake = try num(u64, &w);
                 try self.stateSaid(self.wake);
                 var made: [engine.block.block_frames][2]f32 = undefined;
-                const rendered = engine.deck.render(A, &a, &made, self.deck, &self.jog, self.wake);
+                const rendered = engine.deck.render(A, &a, &made, self.deck, &self.jog, &self.limits, self.wake);
                 self.deck = rendered.deck;
                 self.blocks += 1;
                 const ours = report.traced(self.wake, &rendered).block;
@@ -212,7 +222,7 @@ const Replay = struct {
     }
 
     fn apply(self: *Replay, event: engine.deck.Event) void {
-        self.deck = engine.deck.next(self.deck, &self.jog, event, self.wake).deck;
+        self.deck = engine.deck.next(self.deck, &self.jog, &self.limits, event, self.wake).deck;
     }
 
     /// The deck put where the trace's block left it, while the replay follows the trace: its
@@ -251,6 +261,19 @@ const Replay = struct {
         f.len = if (std.fmt.bufPrint(&f.said, fmt, args)) |s| s.len else |_| f.said.len;
     }
 };
+
+/// A threshold set from `NAME=VALUE`.
+fn set(limits: *engine.platter.Limits, arg: []const u8) !void {
+    const eq = std.mem.indexOfScalar(u8, arg, '=') orelse return error.NoValue;
+    const info = @typeInfo(engine.platter.Limits).@"struct";
+    inline for (info.field_names, info.field_types) |name, T| {
+        if (std.mem.eql(u8, arg[0..eq], name)) {
+            @field(limits, name) = try std.fmt.parseInt(T, arg[eq + 1 ..], 10);
+            return;
+        }
+    }
+    return error.UnknownThreshold;
+}
 
 /// The deck as an `s` line says it, while the replay follows the trace.
 fn adopt(deck: *engine.Deck, s: report.TraceState) void {
