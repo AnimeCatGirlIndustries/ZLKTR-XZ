@@ -337,7 +337,7 @@ test "the standby key (REC) at the power controller's far end: standby, the ligh
     var running: Running = .{};
     try running.begin();
     defer {
-        running.controls.stop();
+        running.stop();
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
