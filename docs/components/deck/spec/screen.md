@@ -270,9 +270,20 @@ the same load) has, in its band:
 | 1 | 2 | the track's name, from x + 2, cut to 276 pixels (23 characters) | the lane's `Track.name` |
 | 2 | 20 | `PLAY` or `PAUSE`, at the left | the report's `transport` |
 | 2 | 20 | the tempo, ending 2 pixels from the band's right edge: signed percent to two places, `+0.00%` at none, held to 99.99 | the report's `tempo`, parts a million |
-| 3 | 38 | nothing | |
+| 3 | 38 | the next track: while it loads, `LOADING` and its name, dim, on the blink; refused, why, in `chosen` | the lane's `Said.asked` |
 
-Any other deck shows its band alone: no text, strip, lane or line.
+A deck that holds no track shows in its band only what is asked of its lane: while a file
+loads, its name dim on line 1 and `LOADING` dim on line 3, on the blink; refused, `NOT
+LOADED` dim on line 1 and why on line 3 in `chosen`. No strip, lane or line. Why is
+core's word for the refusal (`core.Refusal`), its parts spaced: `UNSUPPORTED RATE`, `NO
+STICK`, `TOO LONG`. It stands until the next load is asked of the lane, which is state: it
+has no time of its own (`decks.of`, `decks.build`).
+
+Once the lane commits the next file, the track it held is let go: its pages are the next's,
+and the deck's load reads as silence though its report still names it ([files.md](files.md),
+the lane's `holds`). Until the next is ready the deck holds no track, and its band is a
+deck's loading the next. It is never the old track's name, which nothing of it is heard
+under.
 
 ### The overview strip and the scrolling lane
 
@@ -596,28 +607,6 @@ the owner:
 | The menu's tabs, rows and their sizes; INFO's wording | "The settings menu" |
 | The pairing box: seven-segment figures, its lines, CANCEL | "The pairing box" |
 
-### A loading or refused track
-
-Each deck's band has a third line, unused. It would carry what the deck is doing
-with its next track, in the band's text at its left, cut to the band:
-
-| The lane says | Line 1 (the name) | Line 3 |
-|---|---|---|
-| `loading`, the deck empty | the file's name, dim | `LOADING`, on the screen's blink |
-| `loading`, the deck playing another track | the playing track's name, as now | `LOADING <name>`, dim, on the blink |
-| `refused` | as before the LOAD: the track that was there, or nothing | `NOT LOADED <reason>` for `config.screen.refused_said_ms` (5000, a choice), then nothing |
-| `ready`, `gone` | as now | the cue and loop line below, when built; else nothing |
-
-The reason is `core.Refusal` in words: `NO STICK`, `CANNOT OPEN`, `CANNOT READ`, `UNKNOWN
-FORMAT`, `BROKEN FILE` (a header that is not its format's, or incomplete), `UNSUPPORTED
-RATE`, `UNSUPPORTED DEPTH`, `UNSUPPORTED CHANNELS`, `UNSUPPORTED ENCODING`, `EMPTY FILE`,
-`TOO LONG`, `NO ROOM`.
-
-The disk line's part is built: a lane says the track it holds (`lane.Said.held`) and the
-load asked (`asked`: `loading` with the file's name, or `refused` with why) apart, and keeps
-the track held until the new file is committed. The deck's band draws from `held`; the third
-line is this line's to draw.
-
 ### Cues and loops
 
 Waits on the engine line's spec of cues and loops (core holds `model.points`). What the
@@ -627,7 +616,7 @@ screen would draw, whatever the controls are:
 |---|---|---|
 | The overview strip | a tick 2 tall across the strip at the cue's place, ink `cue` | the strip between in and out under ink `loop` at cover 64 (a choice) |
 | The scrolling lane | a line 1 tall across the lane at the cue's row, ink `cue` | the lane between in and out under `loop` at cover 48, its in and out lines 1 tall in `loop`; while the deck loops, the out line 2 tall |
-| The band's third line | `CUE 1:23.45`: minutes, seconds to two places | while looping, `LOOP 4 BEATS` with a beat grid, else `LOOP 2.00 S`; it replaces the cue's line |
+| The band's third line, while no next track is loading or refused | `CUE 1:23.45`: minutes, seconds to two places | while looping, `LOOP 4 BEATS` with a beat grid, else `LOOP 2.00 S`; it replaces the cue's line |
 
 New inks, a choice: `cue` `#E53935` (red), `loop` `#00ACC1` (cyan). A `:` is added to the
 face for the times. Hot cues, saved loops and their list are not proposed until the engine
@@ -691,9 +680,7 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 
 - This file is the first specification of the screen: the owner has read none of the behaviour here as a spec.
 - The face is a 5 by 7 stand-in. A character outside `A` to `Z`, `0` to `9`, space and `. + - % /` in a track's name draws as a box on the band, and as `-` in the browser, so one name reads two ways.
-- A deck whose lane says `loading` or `refused` is drawn as an empty deck: no message, no reason for a refusal (`scene/decks.zig`, `of`).
 - `BEAT` and the four beat fractions are drawn dim, hit-tested and discarded: there is no BEAT setting until a deck has a beat grid.
-- The band's third line is unused.
 - A waveform is one ink: a bar as wide as the peak, brighter with the high band. The low and mid bands are not drawn.
 - An INFO value over 33 characters is cut: none of the values is longer (the longest, the loader's version with a build marked `-dirty`, is 33).
 - The browser's path line keeps the path's first 64 bytes and draws 45 characters of them: a deep folder's own name is cut off.
