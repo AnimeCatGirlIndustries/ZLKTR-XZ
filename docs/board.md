@@ -124,8 +124,8 @@ the container's code, the deck's reader) until the owner has read them.
 | The unit's jog is recorded continuously and summarized (`tools/jog-replay/capture.py`, `trace_summary.py`); the replay still reads the sitting's log only | make the replay read a recorded trace | Deck thread architecture and performance |
 | CDJ mode | not built | — |
 | CUE | built ([deck.md](components/deck/spec/deck.md#cues-and-loops)); the owner hears it at the unit | Sinc engine build and design |
-| After the jog's link stops answering and returns, the count restarts from the raw 16-bit value while a hold keeps its old anchor: the track's place can jump | open (`jog/tracker.zig` `feed`, `engine/platter.zig`) | Deck thread architecture and performance |
-| A load during a touched spin judges the platter's stillness at time 0; a nudge keeps the old track's place across a load | open (`engine/platter.zig` `loaded`) | Deck thread architecture and performance |
+| After the jog's link stops answering and returns, the count restarts from the raw 16-bit value while a hold keeps its old anchor: the track's place can jump | fixed (branch `jog-link-load`): after a loss the count goes on from the last, the nearer way round 16 bits | Deck thread architecture and performance |
+| A load during a touched spin judges the platter's stillness at time 0; a nudge keeps the old track's place across a load | fixed (branch `jog-link-load`): a load judges the platter at its own time, and ends a nudge, Free | Deck thread architecture and performance |
 | A hold begun on an empty deck was anchored at a load at the count it began at, so the platter's movement while the deck was empty was followed at once after the load, to the track's end: seen in `far-jog-machine` after other binaries, whose last reply was the deck's first (`engine/platter.zig`, `loaded`) | fixed: a load anchors a hold where the platter is | Deck thread architecture and performance |
 
 ## Controls

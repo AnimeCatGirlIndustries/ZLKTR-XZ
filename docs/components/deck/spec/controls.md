@@ -152,7 +152,7 @@ moved are counted (`Counts.jog_past_newest`).
 | A gap in the numbers | the count taken the nearer way: exact unless the platter moved more than 32,767 counts unseen. Counted (`Counts.jog_gaps`) |
 | The link not answering (`lost`): the driver's word that a transfer failed | the speed is 0 at once, the kept replies are dropped, the touch is taken as off and its edge given. Counted (`Counts.jog_lost`) |
 | No reply comes | nothing: a jog at rest, starting or busy is silence, and the driver does not call a ready line that does not come a loss. A hold with the touch down stays held until a reply, a failed transfer or the node's going: no time ends it, since the platter's state follows the jog's state and not a clock |
-| The first reply after an open, or after not answering | the count taken as it is, with no movement and no speed; PLAY and CUE are levels, not presses; a touch found down is given as the touch going on |
+| The first reply after an open, or after not answering | no movement and no speed; PLAY and CUE are levels, not presses; a touch found down is given as the touch going on. The link's very first reply's count is taken as it is; after a loss the count goes on from the last one, the nearer way round 16 bits, so a hold's anchor and a scrub's last count stay in the same count |
 
 ## The platter's state machine
 
@@ -197,7 +197,8 @@ after PLAY is a running motor. **At rest** is its step at 0.
 | Spin | a braking hand seen in the motion | Held, by motion | anchored at the sight's count and the deck's place then. Counted |
 | Spin | the step reaches the motor's | Free | coasting if the platter still moves |
 | Spin | a block finds the transport stopped | Held, let go | anchored where the deck is |
-| Spin | a load or an unload | Held if touched, anchored at the first frame; else Free, coasting | |
+| Nudge | a load or an unload | Free | the load stops the motor the nudge bent |
+| Spin | a load or an unload | Held if touched, anchored at the first frame, at rest if the platter is still at the load; else Free, coasting | |
 | Held | a load or an unload | Held | anchored where the platter is at the load, at the first frame: a hold begun on an empty deck, whose follow point no block moved, keeps no count from before |
 | any but Scrub | SHIFT held, and a turn | Scrub | from the count before the turn |
 | Scrub | SHIFT let go | Held by the switch if touched, anchored where the deck is; else Free, coasting | |
@@ -294,7 +295,7 @@ Every input of a deck in every state. It is `deck.next` and the state machine.
 | SHIFT let go | | | | | Held if touched, else Free, coasting. No cool-down |
 | PLAY pressed | the motor starts or brakes | as Free | the motor starts or brakes underneath, heard after the let-go | the spin aims at the motor; a deck now stopped follows the platter from the next block | as Free |
 | CUE pressed | ignored in every state | | | | |
-| `load`, `unload` | the track taken or dropped, stopped at its first frame | as Free | the hold goes on at the first frame | the spin ends: Held if touched, else Free | the scrub goes on |
+| `load`, `unload` | the track taken or dropped, stopped at its first frame | the nudge ends, Free: the load stops the motor it bent | the hold goes on at the first frame | the spin ends: Held if touched (at rest if the platter is still at the load), else Free | the scrub goes on |
 | `tempo_reset`, the slider, the surface's times | the same in every state ([deck.md](deck.md)) | | | | |
 | JOG MODE | nothing to the deck in any state | | | | |
 
@@ -656,8 +657,4 @@ Never measured on the unit:
 - Which way a TEMPO slider is faster on the stock unit is unconfirmed; the top is taken as slower. The sliders' readings (`control.sliders`) are one unit's.
 - The brake presets' values are untuned.
 
-Defects:
-
-- The first reply after the link was not answering restarts the tracker's `count` from the reply's 16-bit count (`jog/tracker.zig`, `feed`). A hold that outlasts the gap (let go on a motor at rest and confirmed by that reply's touch, or by motion) and a scrub's `last` keep the earlier unwrapped count: where the count had wrapped, or the platter moved meanwhile, the track's place jumps.
-- A load that ends a touched spin judges whether the platter is still at time 0, which is the oldest kept reply's speed, not the present one (`engine/platter.zig`, `loaded`).
-- A load leaves a nudge's `rest` with the old track's place: a hold by motion begun from that nudge is anchored there (`engine/platter.zig`, `loaded`).
+Defects: none known.

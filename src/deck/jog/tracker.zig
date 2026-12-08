@@ -81,6 +81,8 @@ pub const At = struct {
 pub const Tracker = struct {
     /// The link has answered since it was opened, or since it last did not.
     answering: bool = false,
+    /// The link has answered once: a count goes on from `count` and `raw` after a loss.
+    heard: bool = false,
     /// The platter's place: the first reply's count, plus every movement since.
     count: i64 = 0,
     /// The latest reply's count as it came, to take the next movement from.
@@ -119,9 +121,12 @@ pub const Tracker = struct {
     pub fn feed(self: *Tracker, reply: Reply, ns: u64, seq: u32) Edges {
         var edges: Edges = .{};
         if (!self.answering) {
-            // the first reply: the count as it is, with no movement and no speed; the keys
-            // levels; a touch found down a hand already on the record
-            self.* = .{ .answering = true, .count = reply.count, .raw = reply.count, .period = reply.period, .moved_ns = ns, .reply_ns = ns, .stopped_ns = if (reply.period == null) ns else null, .touch = reply.touch, .touch_ns = ns, .play = reply.play, .cue = reply.cue, .seq = seq +% 1 };
+            // the first reply: no movement and no speed; the keys levels; a touch found down
+            // a hand already on the record. The link's very first reply's count is taken as
+            // it is; after a loss the count goes on from the last, the nearer way round 16
+            // bits, so that a hold's anchor and a scrub's last count are in the same count
+            const count: i64 = if (self.heard) self.count + @as(i16, @bitCast(reply.count -% self.raw)) else reply.count;
+            self.* = .{ .answering = true, .heard = true, .count = count, .raw = reply.count, .period = reply.period, .moved_ns = ns, .reply_ns = ns, .stopped_ns = if (reply.period == null) ns else null, .touch = reply.touch, .touch_ns = ns, .play = reply.play, .cue = reply.cue, .seq = seq +% 1 };
             self.keep(.{ .ns = ns, .count = self.count, .speed = 0 });
             if (reply.touch) edges.touch = true;
             return edges;
@@ -449,6 +454,17 @@ test "a link not answering zeroes the speed and lets go of the touch; its next r
     r.count = 3000;
     try testing.expectEqual(Edges{ .touch = true }, t.feed(r, 1600 * ms, 40));
     try testing.expectEqual(@as(i64, 3000), t.count);
+}
+
+test "the first reply after the link was lost goes on from the count before it, the nearer way through the wrap, with no movement and no speed" {
+    var t: Tracker = .{};
+    _ = t.feed(turning(65_530, null), 0, 0);
+    _ = t.lost(10 * ms);
+    // the platter moved ten counts while the link was down, through the 16-bit wrap
+    const edges = t.feed(turning(4, 289), 500 * ms, 0);
+    try testing.expectEqual(@as(i64, 65_540), t.count);
+    try testing.expectEqual(@as(i32, 0), edges.moved);
+    try testing.expectEqual(@as(Step, 0), t.at(500 * ms).speed);
 }
 
 test "a period after a turn-round is not believed until two counts go the same way" {

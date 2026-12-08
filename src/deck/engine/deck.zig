@@ -253,12 +253,12 @@ pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
                     .at = .{ .frame = 0 },
                     .transport = .stopped,
                 } };
-                to.platter = platter.loaded(deck.platter, jog_);
+                to.platter = platter.loaded(deck.platter, jog_, wake_ns);
                 return .{ .deck = to, .cut = if (sounding) .replaced else null };
             },
             .unload => {
                 to.track = .empty;
-                to.platter = platter.loaded(deck.platter, jog_);
+                to.platter = platter.loaded(deck.platter, jog_, wake_ns);
                 return .{ .deck = to, .cut = if (sounding) .replaced else null };
             },
             // D51: locked, it unlocks and the slider catches up to the tempo; else with SHIFT
@@ -1512,6 +1512,40 @@ test "a hold begun on an empty deck is anchored at a load where the platter is t
         wake += block_ns;
     }
     try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed()))) <= platter.count_frames);
+}
+
+test "a hold that outlasts the jog's link going and coming back moves by the counts the platter moved meanwhile, through the wrap: the track's place does not jump" {
+    var a: Small = undefined;
+    var deck = longTrack(&a);
+    deck.track.loaded.at = .{ .frame = 8000 };
+    var h: Hand = .{ .raw = 65_530 };
+    h.reply(&deck, 0, 0, null);
+    h.press(&deck, 1 * ms, true);
+    const anchor = deck.platter.held.anchor_frame;
+    var wake: u64 = 4 * ms;
+    for (0..20) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    // the link goes for less than the release time: the touch taken as off, the platter
+    // followed as a let-go on a deck at rest, the hold not yet over
+    deck = next(deck, &h.jog, .{ .reply = .{ .edges = h.jog.lost(wake), .ns = wake } }, wake).deck;
+    for (0..5) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    try testing.expect(deck.platter == .held);
+    // it comes back, the hand on, which confirms the hold: the platter ten counts on, through
+    // the 16-bit wrap
+    h.raw = 4;
+    const r: Reply_ = .{ .play = false, .cue = false, .down = false, .touch = true, .count = h.raw, .period = null };
+    deck = next(deck, &h.jog, .{ .reply = .{ .edges = h.jog.feed(r, wake, 0), .ns = wake } }, wake).deck;
+    for (0..200) |_| {
+        _ = h.block_(&a, &deck, wake);
+        wake += block_ns;
+    }
+    const at: i64 = @intCast(deck.track.loaded.at.fixed());
+    try testing.expect(@abs(at - (anchor + platter.framesOfPlace(10 * tracker.one))) <= platter.count_frames);
 }
 
 test "on a running motor an untouched movement past the hand's speed is held from the reply where it left rest; a slow one-way turn is a nudge" {

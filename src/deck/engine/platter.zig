@@ -276,10 +276,12 @@ pub fn unshifted(state: State, jog_: *const Tracker, seen: Seen) State {
     };
 }
 
-/// A load or an unload: a spin ends, held if touched (anchored at the new track's first
-/// frame), else free; a hold's place is the new track's first frame; anything else goes on.
-pub fn loaded(state: State, jog_: *const Tracker) State {
-    const first: Seen = .{ .at = 0, .step = 0, .motor = 0, .wake_ns = 0, .shift = false };
+/// A load or an unload at `ns`: a spin ends, held if touched (anchored at the new track's
+/// first frame, at rest there if the platter is still then), else free; a hold's place is
+/// the new track's first frame; a nudge ends, since the load stops the motor it bent; a
+/// scrub goes on.
+pub fn loaded(state: State, jog_: *const Tracker, ns: u64) State {
+    const first: Seen = .{ .at = 0, .step = 0, .motor = 0, .wake_ns = ns, .shift = false };
     return switch (state) {
         .spin => if (jog_.touch) .{ .held = holdHere(jog_, first) } else .{ .free = .{ .coasting = true } },
         .held => |held| blk: {
@@ -293,7 +295,8 @@ pub fn loaded(state: State, jog_: *const Tracker) State {
             moved.rest = if (held.rest != null) count else null;
             break :blk .{ .held = moved };
         },
-        .free, .nudge, .scrub => state,
+        .nudge => .{ .free = .{} },
+        .free, .scrub => state,
     };
 }
 
@@ -437,6 +440,23 @@ pub fn nudgePpm(speed: Step) i64 {
 }
 
 const testing = std.testing;
+
+/// A reply of the case's, touched, counting up.
+fn touchedReply(count: u16, period: ?u16) @import("../jog/reply.zig").Reply {
+    return .{ .play = false, .cue = false, .down = false, .touch = true, .count = count, .period = period };
+}
+
+test "a load that ends a touched spin judges the platter at the load's time; a load ends a nudge" {
+    var jog_: Tracker = .{};
+    _ = jog_.feed(touchedReply(1000, null), 1000 * ns_per_ms, 0);
+    _ = jog_.feed(touchedReply(1004, 289), 1001 * ns_per_ms, 1);
+    _ = jog_.feed(touchedReply(1008, 289), 1002 * ns_per_ms, 2);
+    // turning at the load: the hold is not at rest, as it would be judged at the oldest reply
+    const held = loaded(.{ .spin = undefined }, &jog_, 1002 * ns_per_ms).held;
+    try testing.expectEqual(@as(?i64, null), held.rest);
+    try testing.expectEqual(@as(i64, 1008 * one), held.anchor_count);
+    try testing.expectEqual(State{ .free = .{} }, loaded(.{ .nudge = .{ .rest = .{ .count = 0, .frame = 0, .way = 1 } } }, &jog_, 1002 * ns_per_ms));
+}
 
 test "the follow point is the exact count while the platter moves; at rest the band holds its jitter; leaving the band, the exact count again with no lag" {
     const band = jog.hold_band * one;
