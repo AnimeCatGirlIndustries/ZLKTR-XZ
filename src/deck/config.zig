@@ -30,6 +30,8 @@ pub const screen = struct {
     pub const overview_width = 20;
     /// A choice: the height of the mark at the playhead's place on that strip.
     pub const marker_height = 2;
+    /// A choice: the height of the tick at the cue point's place on that strip.
+    pub const cue_tick_height = 2;
     /// A choice: pixels between a deck's lanes' area and what is beside it.
     pub const lane_margin = 2;
     /// A choice: the playhead's row, in pixels from the top of the lanes' area: three
