@@ -334,7 +334,7 @@ Unbuilt, or a stand-in:
 - Loops: `render` passes `block.make` no loop.
 - The brake's and the start's beat fractions: no deck knows its track's tempo.
 - The platter's speed is the constant `deck.jog.turn_frames` (33⅓ turns a minute), not a setting.
-- Stems: one stereo file a deck. Stems are the second alpha's (the owner, 2026-11-29); `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
+- Stems: one stereo file a deck. Stems are the second alpha's (the owner); `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
 - Nothing shows the tempo's lock or whether the slider has caught the tempo: the deck keeps both (`Tempo.locked`, `caught`), and the report carries neither until a reader asks.
 
 Never measured on the unit:

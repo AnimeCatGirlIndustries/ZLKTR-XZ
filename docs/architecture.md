@@ -9,8 +9,8 @@ This document says how the pieces fit and how the main mechanisms work. The deta
 component is its spec: the deck's under `components/deck/spec/`, linked below section by
 section, the [supervisor's](components/supervisor/spec/README.md) and the
 [recovery image's](components/recovery/spec/README.md). Running things on the emulator and
-the unit is [unit.md](unit.md). What is open is [board.md](board.md). Much of this has run
-only on the emulator; the last section lists what is not proven.
+the unit is [unit.md](unit.md). What is open, and what has run only on the emulator, is
+[board.md](board.md).
 
 The sibling projects are other repositories:
 [ZLKTR-Core](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core) (the shared library),
@@ -414,15 +414,3 @@ machine, one after another:
 `-Dtest-area` narrows a run to named areas and `-Dtest-filter` to named cases. The emulator
 is not the unit: the links' microcontrollers are a test's own frames, the graphics core
 runs 2D only, audio has no clock master, and timing means nothing ([unit.md](unit.md)).
-
-## 9. What is not proven
-
-Drawn from [board.md](board.md) and the specs' "Open" sections.
-
-| | |
-|---|---|
-| Only on the emulator, never on the unit | The flash root: the system volume booted, `config` and `data` mounted and let go, and the install and restore of the flash layout. The recovery root image and its two tools. The sealed 9P link: no sealed session has crossed between a unit and the desktop program |
-| Built, not tried or not measured on the unit | The jog's tracker and state machine since they were built; every jog threshold is a first value. A deck's turn as it is now: its cost was measured before it read the jog. The whole program with both decks playing on a sound buffer of two periods. The arena's read order on the unit's processor, which no test shows. On the screen: the overlay, the settings menu's values, the pairing box and the blink. Whether the jog's own display draws the frames this program sends |
-| Stand-ins | LOAD from a stick takes the first loadable file of its root. The text face is 5 by 7. The frames written to the panel and mixer at each open are copied, not understood. The 10 s wait before the analogue outputs come up stands in for an unknown cause. The system volume holds the utility image's userland, its SSH server and keys with it. The arena's size, the supervisor's cgroup memory numbers and many values in `src/deck/config.zig` are first values; the file rates taken are a proposal |
-| Not built | CUE, loops, hot cues and the beat grid; CDJ mode; stems. A track longer than a lane's share, about 17 minutes, is refused. The library database on a drive, a file browser for a stick, and eject. Lights, setting the mixer's settings, and standby. A timing thread, a MIDI clock and Link; a mixer thread. IPv6, several peers, deck to deck, and the 9P tree beyond `device`. A release userland, and a start of a release kernel in this project's test runner |
-| Known gaps in behaviour | A deck program that fails five times in a minute is given up until the machine restarts, with nothing on the screen. A hung program is never killed: the watchdog resets the machine. A deck event that finds its ring full is dropped. A refused LOAD drops the track that was playing. The network thread ending by itself is not noticed |

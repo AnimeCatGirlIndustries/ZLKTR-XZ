@@ -62,11 +62,11 @@ from kernel `66e1116b` the utility image attaches too.
 
 On a unit that has not been laid out the attach is refused and nothing is written: the
 stock software keeps two UBI images in that region, and UBI refuses a partition whose
-images disagree. That was measured on the emulator over a copy of the unit's flash as it
-was on 2026-11-15, and the chip was byte-identical afterwards; the unit's flash today has
-not been measured. A utility image then goes on with no volumes; a release image has no
-root and restarts for ever. An attach formats a partition only when it is blank or already
-laid out. Check the line (`bootargs` in the package's `manifest.json`, or `xs image inspect DIR/boot.itb`)
+images disagree. That was measured on the emulator over a copy of the unit's flash
+(`../xz-vault/unit/xz-1/flash/20261115-full-nand-backup`), and the chip was byte-identical
+afterwards; the unit's flash as it is now has not been measured. A utility image then goes
+on with no volumes; a release image has no root and restarts for ever. An attach
+formats a partition only when it is blank or already laid out. Check the line (`bootargs` in the package's `manifest.json`, or `xs image inspect DIR/boot.itb`)
 before `xs select` or `xs load`, and
 make the first boot of an attaching image on a unit with the owner's knowledge.
 
@@ -153,8 +153,8 @@ straight after a let-go, where it ended. A recording worth keeping goes to
 `../xz-vault/sittings/`.
 
 `tools/jog-replay/run.sh` replays real replies through the program's own tracker, platter
-and deck code on this machine, so a change can be tried against the same hand. It reads the
-2026-11-23 sitting's log
+and deck code on this machine, so a change can be tried against the same hand. It reads a
+sitting's log at the unit
 (`../xz-vault/sittings/20261123-first-trip-zlktr/links-chart-20261123-2120.log`); reading a
 recorded trace is on the board.
 

@@ -58,9 +58,8 @@ Four more packages are pinned and nothing of them is kept (`libcrypto3`, `libuui
 `zstd-libs`): `mtd-utils-ubi` does not unpack without them, and only its `mkfs.ubifs`, which
 is not kept, loads them.
 
-Not in it: the deck program, a probe, a tracer. The old project's recovery root also had
-`strace`, a link for every tool BusyBox has, a host name file and mount points of its own
-layout; nothing the controller calls is among them.
+Not in it: the deck program, a probe, a tracer, `strace`, a link for every tool BusyBox has,
+a host name file: nothing the controller calls is among them.
 
 The manifest has what the utility root's has (`image`, `sha256`, `bytes`, `commit`,
 `uncommitted_changes`, `authorized_keys`, `userland`, `ours`), with `kind` `recovery`, and:
@@ -107,12 +106,10 @@ again, and nothing is erased a second time.
 | Not written, or not all of it | the one word above and a line end, on standard error; status 1 |
 | `--version`, alone | `mtd-block-write v1` and a line end, on standard output; status 0 |
 
-The form, the words and the two statuses are the old project's tool's (`xzii`,
-`recovery/mtd.zig`), kept: the controller calls it as
+The form, the words and the two statuses are published: the controller calls it as
 `/sbin/mtd-block-write /dev/mtdN OFFSET FILE` and refuses a writer whose `--version` says
-anything else. Two differences, both still status 1: `--version` with a word after it is
-`Arguments` (the old tool then took `--version` for a device's name); and the old tool's
-word `NotLinux` is retired, never said, since no build of this one is for another system.
+anything else. `--version` with a word after it is `Arguments`, status 1. The word
+`NotLinux` is retired, never said, since no build of this one is for another system.
 
 ## recovery-reboot
 
@@ -146,8 +143,8 @@ Each of the three files must be shorter than 8 KiB, or it is not judged.
 | The argument is not one of the two words, alone | nothing said; status 2 |
 | One of the conditions does not hold, a file could not be read whole, or the kernel refused the restart | nothing said; status 1 |
 
-The form and the statuses are the old project's tool's (`xzii`, `recovery/reboot.zig`),
-kept: the controller runs `/sbin/recovery-reboot secondary` from a script it stages.
+The form and the statuses are published: the controller runs
+`/sbin/recovery-reboot secondary` from a script it stages.
 
 ## Tests
 

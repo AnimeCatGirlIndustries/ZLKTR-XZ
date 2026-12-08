@@ -18,7 +18,7 @@ is pure and runs on a deck's thread ([deck-thread.md](deck-thread.md)).
 
 | Term | Is |
 |---|---|
-| Track | what a deck plays: one stereo file, its audio a lane of the arena by the load the disk thread gave the deck (`arena.Loaded`). Stems, several streams of one track played as one, are the second alpha's (the owner, 2026-11-29) |
+| Track | what a deck plays: one stereo file, its audio a lane of the arena by the load the disk thread gave the deck (`arena.Loaded`). Stems, several streams of one track played as one, are the second alpha's (the owner) |
 | Block | `config.audio.block_frames` (128) output frames, stereo, as `f32`: 2.9 ms |
 | Still | a block both of whose steps are smaller than `block.still`: one frame in `config.deck.still_below` (1,024) output frames |
 
@@ -97,15 +97,15 @@ A hot path: no allocation, no lock, no system call, nothing shared written.
 
 `measure BLOCKS` (`src/measure/block.zig`) calls `block.make` directly with no loop, as
 `render` does, one track, and goes back to the far end of its resident frames by a cut
-between two blocks before one could leave them. The readings below were taken before that,
-on the block as it then was: round a held loop (the same work a block, its seams aside),
-with one stem and with eight, its stems summed through a third run on the stack. Read on
-the unit by `measure 20000`: noise in an arena of 512 of the deck's pages, on the audio core at the deck
-threads' priority, memory locked, the deck program stopped and no device open. 20,000
-blocks a case, each timed alone, the clock's two reads (2.3 us mean) included. A block is
-2,902 us.
+between two blocks before one could leave them. The readings below are of a block round a
+held loop (the same work a block, its seams aside), with one stem and with eight, its stems
+summed through a third run on the stack: a shape the block does not have now; the block as
+it is has no reading on the unit. Read on the unit by `measure 20000`: noise in an arena
+of 512 of the deck's pages, on the audio core at the deck threads' priority, memory locked,
+the deck program stopped and no device open. 20,000 blocks a case, each timed alone, the
+clock's two reads (2.3 us mean) included. A block is 2,902 us.
 
-| A block at | 1 stem, mean | worst | 8 stems, as the block then was, mean | worst |
+| A block at | 1 stem, mean | worst | 8 stems, mean | worst |
 |---|---|---|---|---|
 | exactly 1 from a whole frame: the frames copied | 38.1 us | 80.3 us | 91.6 us | 130.0 us |
 | one part in 2^32 over 1: the kernel, unstretched | 151.5 us | 233.3 us | 218.9 us | 312.0 us |
@@ -142,11 +142,11 @@ the loop. **Not built**: the beat loop, IN and OUT ADJUST, the track's stored cu
 the report's cue and loop, a count of seams; and the keys' bindings, which the controls line
 makes once the deck reads them. The rest of this section is the proposal those come from.
 
-What follows was What a deck will do with CUE and with a loop, and what the engine needs for it.
+What follows is what a deck will do with CUE and with a loop, and what the engine needs for it.
 The controls' half (which keys, what they send) is [controls.md](controls.md), "CUE and the
 loop keys: the controls' half (Proposed)"; the deck's state is
 [deck.md](deck.md#cues-and-loops). The held loop the block takes is built and tested
-(zlktr-core's `docs/spec/sinc.md`, "A block's walk"); nothing makes one yet.
+(zlktr-core's `docs/spec/sinc.md`, "A block's walk"); the manual loop makes one.
 
 ### What is felt, to be read by the owner before it is built
 
@@ -199,7 +199,7 @@ and 8 BEAT, as printed on the unit).
 | A loop made only in `next` | `in < out <= frames`, both whole frames; the block's assertion stands (`Behaviour`, step 1) |
 | The frame heard at a press | from the event's `at_ns` and the deck's report's clock, as the report reckons a frame heard, rounded to the nearest whole frame |
 | A cue's exact cut | `at` set to the cue point and the block handed one step at both ends. At exactly its own speed the block is then the track's frames from the cue |
-| What is counted | each cue's cut, as a kind of `deck.Cut`; each block that went round the loop's seam, from `Made.seams`, a count the block will add (the walk already knows); each refused press, by its kind. Colin, of what a cut leaves: count them and decide by ear |
+| What is counted | each cue's cut, as a kind of `deck.Cut`; each block that went round the loop's seam, from `Made.seams`, a count the block will add (the walk already knows); each refused press, by its kind. The owner, of what a cut leaves: "count them, decide by ear" |
 | What the report says | the cue point and the loop's state, so the screen and the jog display can show them and the keys' lights follow them |
 | Points from the track | the disk line publishes, with a lane's `ready`, the track's stored cue and loops in the arena's frames: read from its file's tags (`zlktr_core.serato`), held as `zlktr_core.model.points`, converted from the file's frames with `units.framesAt` |
 | Audio at the points | a cue or a reloop to a place not yet made is silence until it is, counted, and the block does not wait. So the loader makes the pages round the stored cue and each stored loop's start next after the first two seconds |
@@ -221,7 +221,7 @@ and 8 BEAT, as printed on the unit).
 | Code | |
 |---|---|
 | The held loop: `sinc.position.Loop`, the walk round a seam, the second span, `block.make`'s `loop` | gets its caller in `render` while a deck loops. Its first press is a loop key, which a sitting must chart first; until then the row stays open with this line's name |
-| Mutes, a stem's level, a set of more than one stem | gone (the owner, 2026-11-29: "stems is going to be alpha 2"; deleted now and rebuilt then). The block takes one track's load; its runs go straight to the filter. Stems come back in the second alpha as a sum of their runs before the one filter |
+| Mutes, a stem's level, a set of more than one stem | not built (the owner: "stems is going to be alpha 2"). The block takes one track's load; its runs go straight to the filter. Stems come back in the second alpha as a sum of their runs before the one filter |
 | `src/measure/block.zig` timing the loop path | changed: it times the program's path, one track, no loop, going back by a cut before a block could leave its resident frames. A loop's rows come back with loops |
 
 ## Open
@@ -231,9 +231,9 @@ and 8 BEAT, as printed on the unit).
 | The loop keys are not bound | the deck takes `loop_in`, `loop_out` and `reloop`, but nothing sends them until the controls line binds the keys |
 | A press is taken at the turn | a loop's end is where the deck's next block starts when it reads the event: up to a turn, 3 to 10 ms, after the press. A first value |
 | The cue point at a load is the track's first frame | stored cues are not read yet: the disk line's |
-| `still_below` is a proposal | 1,024 was never settled |
+| `still_below` is a proposal | 1,024 is not settled |
 | Still is a cut, uncounted | a step under `still` is silence with no fade, and `Made.still` is in no count of `Counts` |
 | A step past the greatest | held at `zlktr_core.constants.sinc.greatest_step` (8); a held platter's place the deck could not reach is given up. Counted in `Counts.at_greatest` and said in the counts line |
 | The whole-frame move is forwards only | a deck at exactly its own speed in reverse from between two frames filters every frame |
 | `ended` every block | while a hand turns a held platter forwards at the track's end, `render` says `ended` in every block, and `Counts.ended` counts each |
-| The cost on a deck's thread | the readings above are of `block.make` alone round a loop: not of a block inside a turn, not from the deck's 512 MiB arena, and not with eight stems a deck (which the block took then) sharing the audio core, where two decks at the greatest step would take 2,160 us of a 2,902 us period at worst |
+| The cost on a deck's thread | the readings above are of `block.make` alone round a loop: not of a block inside a turn, not from the deck's 512 MiB arena, and not with eight stems a deck sharing the audio core, where two decks at the greatest step would take 2,160 us of a 2,902 us period at worst |
