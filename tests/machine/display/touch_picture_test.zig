@@ -88,14 +88,24 @@ test "a finger on the left deck's flank block opens its panel on the picture, th
     for (&of_decks, &rings, &surfaces, &reports) |*d, *ring, *surface, *report| d.* = .{ .commands = ring, .surface = surface, .report = report };
     controls.init(&controls_shared, of_decks, .{ .requests = &requests, .wake = disk_wake, .lanes = &lanes, .read = &read, .overviews = &overviews, .artworks = &artworks, .browser = &browser }, &draw_shared.said);
     try controls.start();
-    defer controls.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, controls.thread.awaitInPlace(5 * std.time.ns_per_s));
+    if (controls.thread.awaitInPlace(5 * std.time.ns_per_s) != .in_place) {
+        controls.stop();
+        return error.TestUnexpectedResult;
+    }
 
     var from_decks: [board.decks]Draw.FromDeck = undefined;
     for (&from_decks, &reports) |*d, *report| d.* = .{ .report = report };
     drawing.init(&draw_shared, from_decks, .{ .lanes = &lanes, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls_shared.said, .{ .versions = &versions, .status = &status }, null);
-    try drawing.start();
-    defer drawing.stop();
+    drawing.start() catch |e| {
+        controls.stop();
+        return e;
+    };
+    // stopped as the program stops them: the controls first, whose stop darkens the screen
+    // and waits for the draw thread to say so; then the draw thread
+    defer {
+        controls.stop();
+        drawing.stop();
+    }
     try testing.expectEqual(deck.Thread.Placed.in_place, drawing.thread.awaitInPlace(5 * std.time.ns_per_s));
 
     // the finger down on the block's middle, and held: the panel grows, and stays while the
