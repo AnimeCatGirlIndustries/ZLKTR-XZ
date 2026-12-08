@@ -24,7 +24,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | `src/deck/disk/browser.zig` | the file navigator |
 | `src/deck/disk/whole.zig`, `preferences.zig` | a file written whole and read back; the settings kept in `deck.conf` |
 | `src/deck/codec/` | the decoders: a WAV's or an AIFF's frames out of its bytes (`pcm`), a FLAC frame (`flac`), an MP3's frames (`mp3`). A file's header and its embedded picture are zlktr-core's `audio` (its `docs/spec/audio.md`) |
-| `src/deck/waveform/` | a track's overview and its detail rows |
+| `src/deck/waveform/` | a track's overview and its detail rows as they are published, with the load each is of; made by zlktr-core's `audio.waveform` |
 | `vendor/minimp3/` | the MP3 frame decoder, compiled freestanding into the deck's library (`zbuild/program.zig`); `codec/mp3.zig` alone calls it |
 | `src/deck/config.zig` | every number named `config.…` below |
 
@@ -157,7 +157,7 @@ thread and read by any thread with one attempt.
 | Field | Is |
 |---|---|
 | `drive[socket]` | `volume.State` |
-| `lane[l]`, `overview[l]`, `detail[l]`, `artwork[l]` | `lane.Said`, `waveform.Overview`, `waveform.Detail`, `lane.Artwork`; `l` is `lane.of(deck, stem)` |
+| `lane[l]`, `overview[l]`, `detail[l]`, `artwork[l]` | `lane.Said`, `waveform.Overview`, `waveform.Detail`, `lane.Artwork`; `l` is `lane.of(deck)` |
 | `requests` | the ring of `Request`: the controls thread alone pushes, then signals `wake` |
 | `report[deck]` | where each deck publishes its `engine.Report`; set by the program |
 | `preferences` | where the controls thread publishes the settings it holds; set by the program |
@@ -342,7 +342,7 @@ zlktr-core's `audio.picture.Find`, stepped over what has arrived of the file as 
 
 ### Waveforms
 
-| | Overview (`waveform/overview.zig`) | Detail (`waveform/detail.zig`) |
+| | Overview (core's `audio.waveform.Overview`, published as `waveform/overview.zig`'s) | Detail (core's `audio.waveform.Detail`, published as `waveform/detail.zig`'s) |
 |---|---|---|
 | Covers | the whole track in 1,024 columns | a window of `config.waveform.detail_rows` (1,024) rows of 441 frames, a hundredth of a second |
 | Published | `of`, `filled` (the unbroken run of finished columns from the start), the columns | `of`, `first` (the track's row the window starts at), which rows are made, the columns |
@@ -459,7 +459,7 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | Each container's header and what it refuses; a picture found | zlktr-core's `src/audio/`, its vectors |
 | A WAV's or an AIFF's frames unpacked; a FLAC frame's header checking itself; MP3 frames decoded | `codec/*.zig` |
 | The loader's decoding against the reference encoders' files, each page's frames had as the loader has them (FLAC 1.4.3 exact at 24-bit scale; LAME 3.100 within 0.02 of full scale), every frame of the file some page's | `tests/encoded/main.zig` |
-| The overview and the detail rows | `waveform/overview.zig`, `waveform/detail.zig` |
+| The overview and the detail rows | zlktr-core's `src/audio/waveform.zig`; the program's row, `waveform/detail.zig`; the drive area's loads (the overview finished, the rows following the playhead) |
 
 ## Portability: what moves to core
 
@@ -474,7 +474,7 @@ the library's database itself; the deck's side of it is [library.md](library.md)
 | 1 | The formats' reading side, to `src/audio/`: **moved** (core `3222182`, `b41ce04`), the deck's copy deleted; core's spec `docs/spec/audio.md` | `codec/root.zig` (`parse`, `Header`, `refusal`), `wav.zig`, `aiff.zig`, the header of `flac.zig` and `mp3.zig` (Xing/LAME, the encoder's delay), `pcm.zig`'s `Info` and `Depth`, `picture.zig` | `parse(source) Error!Header`, where a source is anything with `readAt(offset, buffer) error{ReadFailed}!usize`, short only at the file's end; `Header` and each `Info` (where the audio lies, frames, rate, depth, order); `refusal(e)` to core's `Refusal`; `picture.Find`, stepped over the same source. They import only `std` and core already | the window the loader reads through (`disk/decode.zig`'s `Window`) and every call to them | the pure tests beside each file |
 | 2 | The files' vocabulary, beside core's `listing` | `files/op.zig` (`Op`, `Done`, `Fault`, `Volume`, `File`, a path's rule), `files/Flights.zig`, `disk/whole.zig` (a file written whole and read back, the rule every writer of a drive follows) | `Op` and `Done` as values, generic in nothing; `Flights(Who, shape)`; `whole.Write` and `whole.Read` as machines naming the next op and told its result | `files/Files.zig` (the ring), `files/dir.zig` and the helper, `disk/io.zig`, every thread | the pure tests of `op`, `Flights` and `whole` |
 | 3 | The navigator's paging, beside `listing` | the page logic of `disk/browser.zig`: a sorted page of entries after or before a name, out of listing entries in any order | fed `listing.Entry` values one at a time, gives a page of `entries` rows and its `before` and `after` names; the count is a compile-time parameter | the navigator's machine (its ops, generation, epoch, the choice handed to the loader) | the page tests |
-| 4 | Waveforms, to `src/audio/` | `waveform/overview.zig`, `waveform/detail.zig` | builders fed a page's samples at a time, giving an overview's columns and a run of detail rows; the columns, rows and frames a row are compile-time parameters. The load a view belongs to (`arena.Loaded`) leaves the type: the deck publishes the load beside core's value | the detail window that follows a deck's playhead; publishing; the numbers in `config` | the builders' pure tests, with the load taken out |
+| 4 | Waveforms, to `src/audio/`: **moved** (core `6c70934`, its `docs/spec/waveform.md`), the deck's builders deleted | `waveform/overview.zig`, `waveform/detail.zig` | builders fed a chunk's frames at a time, giving an overview's columns and a window of detail rows; the columns, the window's rows and a chunk's frames compile-time, a row's frames given at its start. The load a view belongs to (`arena.Loaded`) leaves the type: the deck publishes the load beside core's value | the detail window that follows a deck's playhead; publishing; the numbers in `config` | the builders' pure tests, with the load taken out |
 | 5 | The decoders | the frame decoding of `flac.zig` (pure Zig), `mp3.zig` with `vendor/minimp3/` (C), `pcm.zig`'s unpacking | a decoder fed a frame's bytes, giving its samples into the caller's buffer. The MP3 decoder links C, so it is a module of its own, not reached from core's root | the loader's decoding (`disk/decode.zig`) | the decoders' pure tests, and vectors as data; `tests/encoded/` stays here |
 | 6 | Conversion, after the resampler | `disk/convert.zig` | which source frames a page needs, and the page made at the target rate, through core's resampler (the `sinc` line's move); the page's frames and the target rate compile-time parameters | the arena's page and sample format | `convert`'s pure tests |
 
