@@ -253,7 +253,6 @@ Each is deleted with the tests that exist only for it, or given its caller.
 | `Said.outputs` and `Said.written` of the controls thread, read by the far tests alone | — |
 | `Peer.forget` | — |
 | `List.line`, `Op.wave_down`, the unused `Limits` fields (`src/draw/`) | — |
-| `board.links.Pacing` | — |
 | Source comments: about 200 lines carry a date, a name or a decision id, and about 60 point at documents that are gone | — |
 
 ## Process and build
