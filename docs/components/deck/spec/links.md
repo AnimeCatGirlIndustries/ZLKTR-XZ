@@ -259,18 +259,11 @@ touch made only of such reports is no touch, and its lift is not told. `calibrat
 raw reading on the panel's pixels by the measured line in `config.touch`, held to the
 panel's edges.
 
-## Counted, and the published names
+## Counted
 
 What is counted is the reader's and the link's: replies read, lost, malformed and unknown;
 frames written; the decoder's `ok`, `bad_check` and `uncharted`. The controls
 thread publishes the replies and frames written per link in its `Said`.
-
-The names under which xzii's `/run/deck.stats` printed these are kept for when the stats are
-built here: `mcu.<label>.frames`, `.lost`, `.malformed`, `.unknown`, `.open`, `.answering`,
-`.written`, `.refused`; `jog.ok`, `jog.bad_crc`, `jog.period.0`, `jog.period.1`;
-`touch.open`, `touch.reports`. `<label>` is `power`, `mixer`, `jog-l` or `jog-r`; `panel` and
-`panel.uncharted` are retired with the panel's link, and `.refused` with the count of refused
-writes. A published name is never renamed.
 
 ## Proposed: the lights and the mixer's settings
 

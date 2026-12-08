@@ -338,16 +338,32 @@ const status_17: u8 = 0x41;
 /// Status byte 18: the cue countdown running (bits 0, 1), quantize (bit 3), its beat value
 /// (bits 4 to 7). copied: `01`, as captured; the jog does not read it.
 const status_18: u8 = 0x01;
-/// Status byte 21, the validity flags: bits 1, 2, 3 and 6 always set; bit 5 the BPM is
-/// valid; bit 7 a track's device is chosen and the times are valid. Bit 4, which the host
-/// names "no tempo BPM", is set in every frame captured, with a BPM or without (`5e` no
-/// track, `de` a track before its BPM, `fe` with one): set, as captured.
+/// Status byte 21, the validity flags, as jog.md names them. Captured: `5e` no track, `de` a
+/// track before its BPM, `fe` with one.
+const Validity = packed struct(u8) {
+    _: u1 = 0,
+    /// Bit 1: always set; jog.md names it no further.
+    set_1: bool = true,
+    /// Bit 2, the cue is valid: set, as captured, with a cue or without.
+    cue: bool = true,
+    /// Bit 3, the loop is valid: set, as captured, with a loop or without.
+    loop: bool = true,
+    /// Bit 4, which the host names "no tempo BPM": set in every frame captured, with a BPM
+    /// or without, so set, as captured.
+    no_tempo_bpm: bool = true,
+    /// Bit 5: the BPM is valid.
+    bpm: bool = false,
+    /// Bit 6: always set; jog.md names it no further.
+    set_6: bool = true,
+    /// Bit 7: a track's device is chosen, so the times are valid.
+    times: bool = false,
+};
+
 fn status21(track: Track) u8 {
-    const always: u8 = 0x02 | 0x04 | 0x08 | 0x40 | 0x10;
-    return switch (track) {
-        .empty => always,
-        .loaded => |l| always | 0x80 | (if (l.bpm != null) @as(u8, 0x20) else 0),
-    };
+    return @bitCast(switch (track) {
+        .empty => Validity{},
+        .loaded => |l| Validity{ .times = true, .bpm = l.bpm != null },
+    });
 }
 /// Status byte 22: the beat loop's index, 1 to 22, bits 0 to 6; bit 7 set when there is none.
 const no_beat_loop: u8 = 0x80;
@@ -358,6 +374,11 @@ const track_number: u16 = 1;
 /// track's own BPM, with none `99 59`. The jog reads neither.
 const no_bpm_50 = [2]u8{ 0x99, 0x95 };
 const no_bpm_59 = [2]u8{ 0x99, 0x59 };
+/// A BPM's 12 bits, in 33 and 34 and in 59 and 60.
+const bpm_bits_most: u16 = 0x0fff;
+/// Byte 60's high nibble, by jog.md the track's own BPM's hundredths digit: copied, `5` in
+/// every capture whatever the BPM.
+const own_bpm_hundredths: u16 = 5;
 /// Status bytes 55 and 56: the cue countdown's value; none.
 const no_cue_countdown = [2]u8{ 0xff, 0xff };
 /// Status byte 72: the key's index (bits 0 to 5) and two bits of its table. copied: 0 with no
@@ -451,17 +472,17 @@ fn writeStatus(r: *[frame_len]u8, deck: board.Deck, view: View) void {
                 // 33 and 34: the BPM heard, its whole part in 12 bits low byte first, its
                 // tenths digit in 34's high nibble
                 const h = heard(bpm, view.tempo);
-                const whole: u16 = @intCast(@min(h / 100, 0x0fff));
+                const whole: u16 = @intCast(@min(h / 100, bpm_bits_most));
                 const tenths_digit: u8 = @intCast(h / 10 % 10);
                 r[33] = @truncate(whole);
                 r[34] = @as(u8, @intCast(whole >> 8)) | tenths_digit << 4;
                 // 50 and 51: the BPM in the other form, whole part first; 51 not known,
                 // written 0. 59 and 60: the track's own in tenths, 12 bits low byte first,
-                // and `5` in 60's high nibble as every capture had it
+                // then 60's high nibble
                 r[50] = @intCast(@min(bpm / 100, 255));
                 r[51] = 0;
-                const own_tenths: u16 = @min(bpm / 10, 0x0fff);
-                std.mem.writeInt(u16, r[59..61], 0x5000 | own_tenths, .little);
+                const own_tenths: u16 = @min(bpm / 10, bpm_bits_most);
+                std.mem.writeInt(u16, r[59..61], own_bpm_hundredths << 12 | own_tenths, .little);
             } else {
                 r[50..52].* = no_bpm_50;
                 r[59..61].* = no_bpm_59;

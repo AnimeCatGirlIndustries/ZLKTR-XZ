@@ -176,7 +176,7 @@ the container's code, the deck's reader) until the owner has read them.
 | `Display.show`'s wait for the first frame calls `linux.poll` | to `os.sys.poll` when the integration line lands it | UI port development plan |
 | CUE and loop drawing; standby; a stick in the browser | proposed in screen.md; each waits on its line's spec (engine, controls and power, disk) | UI port development plan |
 | The jog display's playhead is the next block's place, not where the deck is heard | open (`control/jog_view.zig`) | — |
-| The jog display: fields named against an older reading, unnamed literals, the second record copied whole; whether the unit's jog draws our frames is unknown | open ([jog-display.md](components/deck/spec/jog-display.md), Open) | — |
+| Whether the unit's jog draws this program's frames, its strip and its artwork (the frame is named by jog.md, field by field, and its literals named) | not known: a look at the unit's jog closes it ([jog-display.md](components/deck/spec/jog-display.md), Open) | Jog wheel interface development |
 
 ## Files and loading
 
