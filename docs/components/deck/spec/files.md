@@ -289,6 +289,27 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 | A row of a page the browser no longer shows is chosen | `refused` `unknown_item`, the track held staying |
 | Its load ends with an op in flight | the op is abandoned at the loader's next turn (`Files.abandon`). The region and the path stay the op's until its result, which a peer gives at once and a drive when the kernel or the helper lets go; a file that result opened is closed; then the next load begins |
 
+### A track longer than its lane's share (Proposed)
+
+A track of more pages than its lane's share (10,922 pages, about 17 minutes), up to the
+longest (`config.arena.max_track_frames`, an hour), is loaded streamed: its lane reserves its
+share, and the pages it keeps follow the deck's playhead.
+
+| Part | Does |
+|---|---|
+| The first pass | the load as any other: the whole file read front to back, ready after its first pages. The pages of the share, `0` to `share - 1`, are made and kept. Every later page is made into the loader's own page, taken into the overview and the detail rows, and not kept: the overview is the whole track's when the pass ends |
+| Resume points | as the pass decodes, each page's point is noted (`decode.Decoding`): where its frames can be had again without the frames before. A WAV's or an AIFF's needs none (a frame's bytes are worked from its number). A FLAC's is the frame at or before the page's first frame needed. An MP3's is the frame three before the one that holds it, so minimp3's bit reservoir and its overlap are whole again by then, with that frame's first frame of the track. A point is two 32-bit numbers, a page each, in a table of the longest track's pages for each lane |
+| The window | what a streamed lane keeps: the head, the track's first `config.load.stream_head_pages` (323, half a minute), where a cue usually is; and the playhead's window, its share less the head, from `config.load.stream_behind_pages` (646, a minute) behind the deck's playhead, held inside the track |
+| A refill | once the first pass has ended: when the playhead's window has moved `config.load.stream_refill_pages` (1,292, two minutes) from the one last aimed at, or the playhead stands on a page the lane does not hold, a refill is asked for that window. It waits for the region as a load does, first asked first. Its turn: the pages held outside the head and the window are given up (`arena.giveUp`); the file is opened again; the run of the window's missing pages from the playhead on (or the first run, when none is after it) is read from its first page's resume point and made; the file is let go and the region freed. Each run is a turn of its own, until the window is whole |
+| What a deck hears | the window and the head as any held track. A page not held (a jump beyond them, or played to before its refill comes) is silence until it is made, as a jump into a track still loading |
+| The MP3 decoder | a frame found whose bit reservoir it cannot make (the frames before a resume point) is silence of the frame's length, so a resumed decoding counts its frames as one from the start does |
+
+| When | The streamed lane |
+|---|---|
+| Another load is asked of the lane | its refill asked, or under way, is let go; the track held stays, and plays on what it holds, until the new one is committed. Refused, its refills begin again |
+| Its source leaves | `gone`: nothing more is refilled, what is held plays on |
+| A refill's file does not open, or its reads fail to the end | `gone` |
+
 ### Formats and conversion
 
 zlktr-core's `audio.parse` reads the header, through the load window as a source; it chooses by a file's first four bytes, and anything else is `unknown_format`. Its refusals are core's (`audio.refusal`), an MP3 that is no MP3 `not_mp3`. What each container takes is core's audio.md; in short:
@@ -470,7 +491,7 @@ Defects:
 
 Unbuilt, or a stand-in:
 
-- A track over the lane's share, about 17 minutes, is refused: a track is reserved and made whole. A jump far into a track still loading is silence until its pages are made.
+- A track over the lane's share, about 17 minutes, is refused: a track is reserved and made whole. A jump far into a track still loading is silence until its pages are made. Proposed: streamed (above, "A track longer than its lane's share").
 - The peer's default rule takes only the first library; one peer at a time, a desktop.
 - The navigator lists a whole directory for every page, and shows nothing until its end; the loader keeps one op in flight, so a read of `config.load.read_bytes` is several messages one after another.
 - Waveform bands are 0; one stem.

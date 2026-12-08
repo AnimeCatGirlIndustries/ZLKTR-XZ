@@ -67,6 +67,7 @@ The disk thread's alone.
 | `publish(ticket)` | the page is resident and readable |
 | `abandon(ticket)` | the page is free again |
 | `release(lane)` | the lane is unloaded: its load is over from that moment; then every page it held is free, those being filled too; its reservation is gone |
+| `giveUp(lane, track_page)` (Proposed) | a resident page leaves the lane and is free, as a page of a released lane does (the entry cleared, then the page closed); the lane's load goes on. False when the lane does not hold it. A streamed track's pages behind its playhead ([files.md](files.md), "A track longer than its lane's share") |
 | `loaded(lane)` | the lane's present load, the handle a deck is given. Never taken while a `release` of the lane is under way |
 | `lookup`, `held` | what the tables say |
 
@@ -187,7 +188,7 @@ the emulator. Every byte a test reads is written by the test.
 
 ## Open
 
-- A track longer than a lane's share, about 17 minutes, cannot be loaded: nothing streams a track through the arena.
+- A track longer than a lane's share, about 17 minutes, cannot be loaded: nothing streams a track through the arena. Proposed: `giveUp`, and the loader's streamed lane (files.md).
 - The loader fills one page at a time; `config.arena.filling` allows four.
 - The pages' memory is mapped and not locked.
 - A `Loaded` names a present load again after 2^24 unloads of its lane.
