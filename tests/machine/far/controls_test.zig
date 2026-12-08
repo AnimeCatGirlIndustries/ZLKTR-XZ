@@ -710,3 +710,80 @@ test "the left deck's knob turned at the power controller's far end shows its ov
     }
     try testing.expect(!(try running.said()).settings[1].locked);
 }
+
+/// The power controller's reply with the left deck's SHIFT, JOG MODE and TEMPO RESET as
+/// given, its VINYL SPEED ADJUST at `knob`, its switch on, the rest at 0. Each key's place
+/// is the map's own row for it, found by the control it reads.
+fn leftKeys(shift: bool, jog_mode: bool, tempo_reset: bool, knob: u16) [links.of(.power).read]u8 {
+    var frame: [links.of(.power).read]u8 = @splat(0);
+    std.mem.writeInt(u16, frame[0..2], knob, .big);
+    for (deck.links.control_map.map) |row| {
+        if (row.link != .power or row.reads != .control) continue;
+        const down = switch (row.reads.control) {
+            .shift => |of| of == .left and shift,
+            .jog_mode => |of| of == .left and jog_mode,
+            .tempo_reset => |of| of == .left and tempo_reset,
+            else => false,
+        };
+        if (down) frame[row.offset] |= row.field.bits;
+    }
+    frame[links.power_switch_byte] = 1;
+    // the controller's 01 00 at bytes 28 and 29, as every reply of its carries
+    frame[28] = 0x01;
+    links.stamp(&frame);
+    return frame;
+}
+
+test "at the power controller's far end: JOG MODE held, the left knob turned past the lift sets the lift in that deck's surface; SHIFT held, TEMPO RESET pressed is a reset with SHIFT on that deck's ring" {
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.controls.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    const lift = deck.config.control.lift_default_ms;
+    // JOG MODE held, the knob well above the lift's value on the lift's line, then below it:
+    // caught on the way down, and the lift is where the knob stands
+    try powerRead(&running, &leftKeys(false, true, false, 600));
+    try powerRead(&running, &leftKeys(false, true, false, 100));
+    const want = deck.control.settings.knobMs(100, .lift);
+    try testing.expect(want < lift);
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    var last: ?engine.command.Surface = null;
+    while (true) {
+        var surface: engine.command.Surface = undefined;
+        if (running.surfaces[0].read(&surface) != null) {
+            last = surface;
+            if (surface.lift_ms == want) break;
+        }
+        if (os.sys.monotonicNs() >= until) {
+            std.debug.print("the left deck's surface did not set the lift to {d}; the last: {any}\n", .{ want, last });
+            return error.TestUnexpectedResult;
+        }
+        far.sleepMs(2);
+    }
+    // the right deck's surface holds the default lift still
+    var right: engine.command.Surface = .{};
+    _ = running.surfaces[1].read(&right);
+    try testing.expectEqual(@as(u16, lift), right.lift_ms);
+
+    // JOG MODE let go; SHIFT held, then TEMPO RESET pressed with it
+    try powerRead(&running, &leftKeys(true, false, false, 100));
+    try powerRead(&running, &leftKeys(true, false, true, 100));
+    const reset_until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (true) {
+        var command: engine.Command = undefined;
+        if (running.rings[0].pop(&command) and command == .tempo_reset) {
+            try testing.expect(command.tempo_reset.shift);
+            break;
+        }
+        if (os.sys.monotonicNs() >= reset_until) {
+            std.debug.print("TEMPO RESET with SHIFT at the far end put no reset on the left deck's ring\n", .{});
+            return error.TestUnexpectedResult;
+        }
+        far.sleepMs(2);
+    }
+    var command: engine.Command = undefined;
+    while (running.rings[1].pop(&command)) try testing.expect(command != .tempo_reset);
+}
