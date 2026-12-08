@@ -26,7 +26,7 @@ takes no lock and has one wait.
 | `deck.Shared` | what every other thread reaches of a deck, placed once and never moved: the six below |
 | `Shared.commands` | a ring of `config.deck.command_ring` (64) `engine.Command`s (`load`, `unload`, `tempo_reset`), pushed by the controls thread |
 | `Shared.surface` | the controls' levels, published by the controls thread: SHIFT, the brake, start and lift times, the slider |
-| `Shared.report` | `engine.Report`, 72 bytes, published every turn; read by the controls, draw, disk and main threads. Its fields: [deck.md](deck.md#what-a-deck-says) |
+| `Shared.report` | `engine.Report`, 88 bytes, published every turn; read by the controls, draw, disk and main threads. Its fields: [deck.md](deck.md#what-a-deck-says) |
 | `Shared.counts` | `engine.report.Counts`, published; read by the main thread |
 | `Shared.episodes`, `Shared.trace` | rings of 16 `Episode`s and 2,048 `Trace` lines, popped by the main thread |
 
@@ -40,7 +40,7 @@ takes no lock and has one wait.
 | 4 | By the phase: the deck's block made (`engine.deck.step`, then `engine.deck.make`, the platter read `config.deck.jog.look_back_ms` (2) before the turn's wake, or at a reply that showed it stopped) and made the device's words at the phase's level (`words.make`), clips counted; or a block of silence; or nothing | the block's own | |
 | 5 | The write, or the prepare. After an underrun: one prepare, and the same block written once more | one write, or two and a prepare | one to three |
 | 6 | The device's status: its stream and last period's end; the phase after what the device said (`deck_phase.after`) | | one |
-| 7 | The report published | one copy of 72 bytes | |
+| 7 | The report published | one copy of 88 bytes | |
 | 8 | The clock: the turn's time added to the counts, counted when over `config.audio.turn_budget_us` (1,000), the longest kept; the counts published when they differ from the last published | | one clock read |
 
 | Rule | |

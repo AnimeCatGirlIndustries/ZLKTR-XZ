@@ -61,6 +61,8 @@ pub const Report = struct {
     at: Position,
     /// The cue point, a whole frame of the load `of`; 0 when the deck is empty.
     cue: u32 = 0,
+    /// The deck's loop: its state and its ends, whole frames of the load `of`.
+    loop: Loop = .{},
     /// The signed step the last block was made at: 0 for a deck that is not playing.
     step: Step,
     /// The load the playhead is of; absent when the deck is empty. It is the value the
@@ -110,6 +112,23 @@ pub const Last = struct {
     }
 };
 
+/// A deck's loop as other threads and the trace see it: its state, and its ends in whole
+/// frames of the load (a started loop's start alone; both 0 with none).
+pub const Loop = struct {
+    state: std.meta.Tag(deck.Loop) = .none,
+    in: u32 = 0,
+    out: u32 = 0,
+
+    pub fn of(loop: deck.Loop) Loop {
+        return switch (loop) {
+            .none => .{},
+            .started => |start| .{ .state = .started, .in = start },
+            .set => |l| .{ .state = .set, .in = l.in, .out = l.out },
+            .looping => |l| .{ .state = .looping, .in = l.in, .out = l.out },
+        };
+    }
+};
+
 /// The report of a deck as it stands after a turn, its jog's touch as its tracker has it.
 pub fn of(d: *const deck.Deck, last: Last, device: Device, touch: bool) Report {
     const loaded: ?deck.Playing = switch (d.track) {
@@ -121,6 +140,7 @@ pub fn of(d: *const deck.Deck, last: Last, device: Device, touch: bool) Report {
         .written = device.written,
         .at = if (loaded) |playing| playing.at else .{ .frame = 0 },
         .cue = if (loaded) |playing| playing.cue else 0,
+        .loop = if (loaded) |playing| .of(playing.loop) else .{},
         .step = last.step,
         .of = if (loaded) |playing| playing.of else null,
         .frames = if (loaded) |playing| playing.frames else 0,
@@ -308,11 +328,7 @@ pub const TraceState = struct {
             .empty => null,
             .loaded => |playing| playing,
         };
-        const in: u32, const out: u32 = if (loaded) |playing| switch (playing.loop) {
-            .none => .{ 0, 0 },
-            .started => |start| .{ start, 0 },
-            .set, .looping => |l| .{ l.in, l.out },
-        } else .{ 0, 0 };
+        const loop: Loop = if (loaded) |playing| .of(playing.loop) else .{};
         return .{
             .wake = wake,
             .playing = if (loaded) |playing| playing.transport == .playing else false,
@@ -321,9 +337,9 @@ pub const TraceState = struct {
             .caught = d.tempo.caught,
             .frames = if (loaded) |playing| playing.frames else 0,
             .cue = if (loaded) |playing| playing.cue else 0,
-            .loop = if (loaded) |playing| std.meta.activeTag(playing.loop) else .none,
-            .in = in,
-            .out = out,
+            .loop = loop.state,
+            .in = loop.in,
+            .out = loop.out,
         };
     }
 
@@ -482,8 +498,19 @@ const said: Device = .{
     .phase = .running,
 };
 
-test "a report is 72 bytes" {
-    try testing.expectEqual(72, @sizeOf(Report));
+test "a report is 88 bytes" {
+    try testing.expectEqual(88, @sizeOf(Report));
+}
+
+test "the report's loop: its state, and its ends as the deck holds them; none on an empty deck" {
+    try testing.expectEqual(Loop{}, Loop.of(.none));
+    try testing.expectEqual(Loop{ .state = .started, .in = 5 }, Loop.of(.{ .started = 5 }));
+    try testing.expectEqual(Loop{ .state = .set, .in = 5, .out = 9 }, Loop.of(.{ .set = .{ .in = 5, .out = 9 } }));
+    try testing.expectEqual(Loop{ .state = .looping, .in = 5, .out = 9 }, Loop.of(.{ .looping = .{ .in = 5, .out = 9 } }));
+    var d = sent(.{}, .{ .command = .{ .load = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 3000 } } }).deck;
+    d.track.loaded.loop = .{ .looping = .{ .in = 100, .out = 200 } };
+    try testing.expectEqual(Loop{ .state = .looping, .in = 100, .out = 200 }, of(&d, .{}, said, false).loop);
+    try testing.expectEqual(Loop{}, of(&deck.Deck{}, .{}, said, false).loop);
 }
 
 test "an empty deck's report: no load, no length, stopped, its tempo and the device's clock all the same" {

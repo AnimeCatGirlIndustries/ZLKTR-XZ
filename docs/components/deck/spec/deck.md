@@ -214,7 +214,7 @@ and the deck plays on under its motor.
 
 ## What a deck says
 
-`report.Report`, 72 bytes, made once a turn by `report.of` and published in
+`report.Report`, 88 bytes, made once a turn by `report.of` and published in
 `Shared.report`; every other thread reads it in place.
 
 | Field | Is |
@@ -223,6 +223,7 @@ and the deck plays on under its motor.
 | `written` | frames written to the device in this stream, the last block included |
 | `at`, `step` | where the next block starts; the signed step the last block ended at, 0 after a turn that made none |
 | `cue` | the cue point, a whole frame of the load `of`, 0 when the deck is empty: read by the disk thread, which keeps a streamed track's pages from it ([files.md](files.md), "A track longer than its lane's share") |
+| `loop` | the deck's loop (`report.Loop`): its state, `none`, `started`, `set` or `looping`, and its `in` and `out`, whole frames of `of` (a start alone has `in` only): read by the jog's display (`jog_view`) |
 | `of`, `frames` | the load the playhead is of, absent when the deck is empty; the track's length |
 | `tempo` | the deck's tempo |
 | `touch` | the jog's touch as its latest reply had it: read by the controls thread, which a touch wakes from standby. The platter's state is in the deck's trace, not its report |
@@ -338,7 +339,7 @@ the tests, in an arena of 256-frame pages, and every reply is made in the test.
 |---|---|
 | `src/deck/engine/command.zig` | a command is 12 bytes; the ring's capacity |
 | `src/deck/engine/deck.zig` | the tempo and the commands: a tempo as a step, a load and an unload, PLAY as an edge of the jog's reply, the slider, the lock and TEMPO RESET, a tempo changed while playing and during a start. A block: an empty and a stopped deck silent, a tempo of 0 gives the track's frames, a track's end, a lane unloaded under a deck, the brake and the start in a line. The platter: a steady drag moves the step less than 0.5% a block, ten held turns through the wrap end within a count, a resting hand is silent, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the correction's bounds, a flick past 8, a nudge, a scrub, a load in a spin |
-| `src/deck/engine/report.zig` | the report is 72 bytes; an empty and a playing deck's; the stem that missed; the counts; an episode |
+| `src/deck/engine/report.zig` | the report is 88 bytes; its loop; an empty and a playing deck's; the stem that missed; the counts; an episode |
 | `tests/machine/deck/thread_test.zig`, `deck-machine` | a deck's thread on the card: silence, a track played at its pitch, the tempo, a pause, a suspended link, both decks |
 | `tests/machine/far/jog_test.zig`, `far-jog-machine` | a deck's thread reading its jog at the far end ([controls.md](controls.md), "How it is checked") |
 

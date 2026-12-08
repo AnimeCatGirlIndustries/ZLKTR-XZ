@@ -167,7 +167,8 @@ decoded. Any other picture is not sent, and the jog keeps the load's cleared art
 | `heardFrame` at the controls' clock: where the deck is heard, as the main screen draws it | `playhead`: milliseconds at `config.arena.rate` (44,100), held to the track; before its start, 0 | status 23 and 46 |
 | `frames` | `length`, milliseconds | status 27; the `3f` record |
 | `cue` | `cue`, milliseconds | status 37 to 39 (the loop's start, with no loop) and 43 to 45 |
-| nothing | `loop`, `bpm`: null | status 33, 34, 40 to 42, 50, 59 at their values for none |
+| `loop`: `set` or `looping`, its `in` and `out` | `loop`, milliseconds; a start alone (`started`) or none is null | status 37 to 42 |
+| nothing | `bpm`: null | status 33, 34, 50, 59 at their values for none |
 
 | Other source | Published by | Becomes |
 |---|---|---|
@@ -262,8 +263,8 @@ sample.
 - The lights' patterns are candidate: each state was seen once or twice in a capture, the
   lights themselves never looked at. The owner reads them at the unit.
 - The kinds `2d`, `30` and `3f` go in rounds, where jog.md has them on a change only.
-- The loop and the BPM are written only by tests: `jog_view.of` never sets them, so bytes 33,
-  34, 40 to 42, 50 and 59 always carry their values for none.
+- The BPM is written only by tests: `jog_view.of` never sets it (no deck has a tempo of its
+  own until a grid), so bytes 33, 34, 50 and 59 always carry their values for none.
 - Nothing shows the end of a track.
 - `config.control.jog_frames_a_tick` (4) is unproven on the unit under this program.
 - Whether the unit's jog has ever drawn this program's frames, strip or artwork is not known.

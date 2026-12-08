@@ -4,9 +4,9 @@
 //! its tick from the report it reads there, and hands it to the jog's sender
 //! (`links/jog_display.zig`).
 //!
-//! A deck stopped where its cue is, is `cued`; stopped elsewhere, `paused`. What the report
-//! does not hold yet reads as none: the loop and the track's tempo arrive with loops and a
-//! grid.
+//! A deck stopped where its cue is, is `cued`; stopped elsewhere, `paused`. Its loop is
+//! shown once it has both ends, set or looping: a start alone (IN with no OUT yet) shows
+//! nothing. The track's tempo reads as none: it arrives with a grid.
 //!
 //! The jog's PLAY, CUE, LOOP IN and LOOP OUT lights show the deck's state in the stock
 //! program's patterns (spec/links.md, "The patterns"): `litOf` says the state, `lightsOf`
@@ -52,6 +52,10 @@ pub fn of(report: engine.Report, t_ns: u64) View {
         .playhead = msOf(at),
         .length = msOf(report.frames),
         .cue = msOf(report.cue),
+        .loop = switch (report.loop.state) {
+            .set, .looping => .{ .start = msOf(report.loop.in), .end = msOf(report.loop.out) },
+            .none, .started => null,
+        },
     } } };
 }
 
@@ -171,6 +175,17 @@ test "a loaded deck: its load as the view's number, the playhead, the length and
     try testing.expectEqual(@as(?Ms, 1000), of(r, 0).track.loaded.cue);
     r.at = .{ .frame = 44_101 };
     try testing.expectEqual(jog_display.Transport.paused, of(r, 0).track.loaded.transport);
+}
+
+test "a deck's loop in milliseconds once it has both ends, set or looping; a start alone shows none" {
+    var r = reportOf(.{ .lane = 0, .load = 3 }, 0, 44_100 * 60, 0, .playing);
+    try testing.expectEqual(@as(?jog_display.Loop, null), of(r, 0).track.loaded.loop);
+    r.loop = .{ .state = .started, .in = 44_100 };
+    try testing.expectEqual(@as(?jog_display.Loop, null), of(r, 0).track.loaded.loop);
+    r.loop = .{ .state = .looping, .in = 44_100, .out = 44_100 * 2 + 441 };
+    try testing.expectEqual(@as(?jog_display.Loop, .{ .start = 1_000, .end = 2_010 }), of(r, 0).track.loaded.loop);
+    r.loop.state = .set;
+    try testing.expectEqual(@as(?jog_display.Loop, .{ .start = 1_000, .end = 2_010 }), of(r, 0).track.loaded.loop);
 }
 
 test "the lights' state: no track, loading whatever is held, cued, playing, stopped elsewhere" {

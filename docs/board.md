@@ -241,7 +241,7 @@ Each is deleted with the tests that exist only for it, or given its caller.
 
 | Code | Who |
 |---|---|
-| The jog display's cue, loop and BPM path (`links/jog_display.zig`) | — |
+| The jog display's BPM path (`links/jog_display.zig`): a deck has no tempo of its own until a grid | — |
 | `Peer.forget` | — |
 | `List.line`, `Op.wave_down`, the unused `Limits` fields (`src/draw/`) | — |
 
