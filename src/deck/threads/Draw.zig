@@ -74,6 +74,8 @@ pub const Said = struct {
     times: Display.Times = .{},
     /// The panel's refresh, in microseconds: 0 until the display is open.
     refresh_us: u32 = 0,
+    /// The backlight put out, as the controls thread's `dark` asks.
+    dark: bool = false,
 };
 
 /// What the thread is handed of INFO: the versions, read before it starts and never changed,
@@ -186,6 +188,8 @@ fn run(self: *Draw, thread: *Thread) !void {
     var waves: [scene.decks.sources]draw.wave.Source = undefined;
     self.frame(&list, &waves);
     try display.show(&list, &waves);
+    // a stop before this program, or a standby it never woke from, left the light out
+    self.backlight.lit();
     self.publish(display);
     thread.inPlace();
     log.info("started: a frame every {d} us", .{display.periodNs() / std.time.ns_per_us});
@@ -273,10 +277,9 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         self.menu = controls.menu;
         self.browser = controls.browser;
         self.jog_display = controls.jog_display;
-        const standby = controls.machine == .standby;
-        if (standby != self.dark) {
-            self.dark = standby;
-            if (standby) self.backlight.off() else self.backlight.on();
+        if (controls.dark != self.dark) {
+            self.dark = controls.dark;
+            if (self.dark) self.backlight.off() else self.backlight.on();
         }
     } else if (self.controls.generation() != 0) self.missed +%= 1;
     // INFO's status, while the menu is open
@@ -364,5 +367,6 @@ fn publish(self: *Draw, display: *const Display) void {
         .missed = self.missed,
         .times = display.times,
         .refresh_us = @intCast(display.periodNs() / std.time.ns_per_us),
+        .dark = self.dark,
     });
 }

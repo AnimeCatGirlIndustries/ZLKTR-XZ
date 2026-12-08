@@ -106,9 +106,11 @@ pub const Said = struct {
     touch: bool = false,
     /// The analogue outputs as last confirmed.
     outputs: Outputs = .down,
-    /// The machine's state, as the owner holds it: the draw thread puts the backlight out
-    /// while it is `standby`.
+    /// The machine's state, as the owner holds it.
     machine: machine.State = .starting,
+    /// The screen and the jogs' displays dark, as the owner says (standby, and the stop's
+    /// last steps): the draw thread puts the backlight out while it is.
+    dark: bool = false,
     /// Events dropped past those kept for a deck whose ring was full; requests the disk or
     /// the network thread's ring had no room for; replies in which a byte no row of the map
     /// reads changed. Said at the beat when one moves.
@@ -170,6 +172,8 @@ const JogDisplay = struct {
     /// A write failed for another reason than the frame before still waiting, and it was
     /// said: said once until a frame is taken again.
     fault_said: bool = false,
+    /// A dark frame was taken by the driver since the owner last asked dark.
+    dark_written: bool = false,
     /// The strip of the deck's load, once its overview was whole; and the overview's
     /// generation last read, so it is read again only when it has moved.
     strip: ?jog_display.Strip = null,
@@ -239,7 +243,7 @@ selection_read_ns: u64 = 0,
 /// the stream running in fact (the bit and frame clocks are the processor's; the SoC's port
 /// only answers them). A report that cannot be read whole this time leaves it as it was.
 decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
-/// The screen and the jogs' displays dark, as the owner last said: standby.
+/// The screen and the jogs' displays dark, as the owner last said: standby, and the stop.
 dark: bool = false,
 jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
@@ -313,7 +317,7 @@ fn run(self: *Controls, thread: *Thread) !void {
         // the stop is the owner's: the decks told to fade, the lights once they are done; the
         // links are let go once it says the machine is off
         if (thread.stopAsked()) {
-            if (self.owner.state == .starting or self.owner.state == .running) self.runMachine(.{ .stop_asked = os.sys.monotonicNs() / std.time.ns_per_ms });
+            if (self.owner.state == .starting or self.owner.state == .running or self.owner.state == .standby) self.runMachine(.{ .stop_asked = os.sys.monotonicNs() / std.time.ns_per_ms });
             if (self.owner.state == .off) {
                 log.info("stopping: the links let go", .{});
                 break;
@@ -590,8 +594,17 @@ pub fn look(self: *Controls) void {
     // what the driver holds of the outputs call: the frame carried, and the release asked
     const held = if (power.isOpen()) power.outputsState() else null;
     var shown = false;
+    var screen_dark = false;
     var drawn: Draw.Said = undefined;
-    if (self.screen.read(&drawn) != null) shown = drawn.frames > 0;
+    if (self.screen.read(&drawn) != null) {
+        shown = drawn.frames > 0;
+        screen_dark = drawn.dark;
+    }
+    // every jog whose node is open written a dark frame, as the stop's dark step asks
+    var jogs_dark = true;
+    for (self.jogs, std.enums.values(board.Deck)) |j, deck| {
+        if (self.links[@backingInt(jog_display.linkOf(deck))].isOpen() and !j.dark_written) jogs_dark = false;
+    }
     self.runMachine(.{ .seen = .{
         .now_ms = now_ms,
         .power_open = power.isOpen(),
@@ -600,6 +613,8 @@ pub fn look(self: *Controls) void {
         .mixer_gone = self.links[@backingInt(board.links.Id.mixer)].goneOut(),
         .decks = self.decks_seen,
         .screen_shown = shown,
+        .screen_dark = screen_dark,
+        .jogs_dark = jogs_dark,
     } });
 }
 
@@ -700,6 +715,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
         .wrote => {
             jog_of.pending = null;
             jog_of.fault_said = false;
+            if (self.dark) jog_of.dark_written = true;
         },
         .busy => jog_of.pending = record,
         .failed => |e| {
@@ -746,7 +762,10 @@ fn runMachine(self: *Controls, event: machine.Event) void {
         },
         .outputs => |open| self.outputs(open),
         .fade => for (std.enums.values(board.Deck)) |deck| self.send(deck, .fade),
-        .dark => |dark| self.dark = dark,
+        .dark => |dark| {
+            self.dark = dark;
+            for (&self.jogs) |*j| j.dark_written = false;
+        },
         .say => |line| switch (line.what) {
             .starting, .stopping => machine_log.info("{s}", .{machine.Line.words(line.what)}),
             .power_waiting, .mixer_waiting, .streams_waiting, .screen_waiting, .release_refused, .decks_waiting => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
@@ -841,6 +860,7 @@ fn publish(self: *Controls) void {
         .jog_display = self.state.jog_display,
         .outputs = if (self.owner.outputsOpen()) .up else .down,
         .machine = self.owner.state,
+        .dark = self.dark,
         .events_dropped = self.events_dropped,
         .requests_dropped = self.requests_dropped,
         .uncharted = self.decoder.uncharted,

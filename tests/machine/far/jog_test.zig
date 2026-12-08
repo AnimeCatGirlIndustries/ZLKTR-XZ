@@ -537,9 +537,8 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     var shared: Controls.Shared = undefined;
     try shared.init();
     defer shared.deinit();
-    // the draw thread's state as the machine reads it: a frame shown, there being no screen here
+    // the draw thread's state as the machine reads it: never published, there being no screen here
     var screen: rt.Published(deck.threads.Draw.Said) = .{};
-    screen.publish(&.{ .frames = 1 });
     // the power controller's far end at rest, nothing held, before the controls thread reads
     // it: a key an earlier binary left down (SHIFT makes a touch a scrub) is not this case's
     try powerAtRest();

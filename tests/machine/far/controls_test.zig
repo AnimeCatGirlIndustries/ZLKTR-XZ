@@ -54,8 +54,8 @@ const Running = struct {
     browser: rt.Published(deck.disk.browser.View) = .{},
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
-    /// The draw thread's state as the machine reads it: a frame shown, so the start does not
-    /// wait on a screen these cases have none of.
+    /// The draw thread's state as the machine reads it: never published, as no draw thread
+    /// runs here, so the stop has no screen to darken.
     screen: rt.Published(deck.threads.Draw.Said) = .{},
     controls: Controls = undefined,
 
@@ -64,7 +64,6 @@ const Running = struct {
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, &self.rings, &self.surfaces, &self.reports) |*d, *ring, *published, *report| d.* = .{ .commands = ring, .surface = published, .report = report };
-        self.screen.publish(&.{ .frames = 1 });
         self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .browser = &self.browser }, &self.screen);
         try self.controls.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.controls.thread.awaitInPlace(5 * std.time.ns_per_s));

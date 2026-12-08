@@ -55,6 +55,8 @@ left the mute open the driver says so from its binding (bit 3 warm, bit 2 open),
 `OUTPUTS_WAIT` 2: the thread that reads it holds the jogs and the mixer, which must not stop
 for it.
 
+The backlight: at the draw thread's first frame a level of 0, which a stop or a standby of the program before left, is given the tree's default (`config.display.backlight_default`); a level that lights is left as it is.
+
 The streams run from each deck thread's start, silent, before the owner's first tick: a
 deck's device is its own thread's from the open. The jogs' displays are written from the
 start: they carry no sound.
@@ -64,7 +66,8 @@ start: they carry no sound.
 | | Step | Done when | Line |
 |---|---|---|---|
 | 1 | every deck told to fade (`engine.Command.fade` in its ring): its last blocks, each quieter, then the device's buffer of silence (`threads/deck_phase.zig`). Told again at each tick while a deck has not begun its fade, so a command its ring had no room for is not lost | every deck's report says `done` or `failed`; a deck that never published is not waited for | `stopping: every deck told to fade`, then `stopping: every deck's fade done` |
-| 2 | the outputs call with "muted": the wound-down frame, which darkens the power controller's lights and closes nothing. Asked again at each tick until it is taken. With the outputs never opened, or no power controller's node, there is nothing to darken | the call made | `off: the wound-down frame taken: …` |
+| 2 | the screen and the jogs' displays dark: the owner says `dark`, as standby does. The draw thread puts the backlight out (its level kept, then 0, `display/xdj_xz/Backlight.zig`) and says so (`Draw.Said.dark`); the controls thread writes each jog its display's frame darkened (`links/jog_display.zig`, `darken`). What the program gave them last is what they show after it: the driver repeats a jog's last frame, and the backlight keeps its level | the draw thread says the backlight out, or never showed a frame (none runs), and every jog whose node is open has had a dark frame taken by the driver. Not ready 1 s after the stop began: said once, and waited for | `stopping: the screen and the jogs' displays dark` |
+| 3 | the outputs call with "muted": the wound-down frame, which darkens the power controller's lights and closes nothing. Asked again at each tick until it is taken. With the outputs never opened, or no power controller's node, there is nothing to darken | the call made | `off: the wound-down frame taken: …` |
 
 The stop is the owner's from the first step: `lifecycle.zig` stops the controls thread
 first, then asks the decks' threads, done by then, to end, and joins them; then the draw,
@@ -117,7 +120,6 @@ power-off.
 | | |
 |---|---|
 | The streams' start | a deck's stream starts at its thread's start, before the owner's first tick, so the owner observes the streams rather than starting them. Silent from the first block, so nothing is heard of it |
-| The screen and the jogs' displays at a stop | nothing darkens them: the last frame stays on the panel |
 | No mute on a warm path | by the power controller's firmware its mute, once released, closes only at its power-down; by the mixer's firmware (`../xz-vault/vendor/pioneer-dj/xdj-xz/extracted/v1.26-review-20261124/mixer-protocol-20261205/findings.md`) no field mutes its converters and its standby request holds the DSP in reset. So a restart of the program, a reboot, a kexec or a program that died have no mute to close. Read in the firmware; untested at the unit |
 | A flick of the power switch | the power controller powers the machine down and starts it again by itself; nothing of the program's stop runs past that ([supervisor](../../supervisor/spec/README.md), "A flick of the switch") |
 | The lights in each state | uncharted ([links.md](links.md)) |

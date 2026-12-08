@@ -32,6 +32,10 @@ pub const State = enum(u8) { starting, running, standby, stopping, off };
 pub const StopStep = enum(u8) {
     /// every deck told to fade, and waited for until each says it is done
     fade,
+    /// the screen and the jogs' displays dark, waited for until each says it is: what the
+    /// program last gave them is what they show after it, the driver repeating a jog's last
+    /// frame and the backlight keeping its level
+    dark,
     /// the outputs call with "muted": the wound-down frame, which darkens lights
     lights,
 };
@@ -118,6 +122,10 @@ pub const Seen = struct {
     decks: [board.decks]DeckSeen = @splat(.{}),
     /// The draw thread has shown a frame.
     screen_shown: bool = false,
+    /// The draw thread has put the backlight out, as the owner's `dark` asked.
+    screen_dark: bool = false,
+    /// Every jog whose node is open has been written a dark frame since the owner's `dark`.
+    jogs_dark: bool = false,
 };
 
 pub const Event = union(enum) {
@@ -173,6 +181,8 @@ pub const Line = struct {
         stopping,
         decks_faded,
         decks_waiting,
+        dark,
+        dark_waiting,
         off,
         standby,
         standby_refused,
@@ -199,6 +209,8 @@ pub const Line = struct {
             .running => "running: the mute open, by the driver's word",
             .stopping => "stopping: every deck told to fade",
             .decks_faded => "stopping: every deck's fade done",
+            .dark => "stopping: the screen and the jogs' displays dark",
+            .dark_waiting => "stopping: the screen or a jog's display not yet dark; waiting",
             .decks_waiting => "stopping: a deck has not said its fade is done; waiting",
             .off => "off: the wound-down frame taken: the lights; the mute is not closed by it",
             .standby => "standby: the screen, the jogs' displays and the lights dark",
@@ -259,6 +271,7 @@ pub const Machine = struct {
     held_said: bool = false,
     stop_step: StopStep = .fade,
     fade_waiting_said: bool = false,
+    dark_waiting_said: bool = false,
     /// A deck was playing at the last tick: standby is refused while one is.
     playing: bool = false,
 
@@ -440,10 +453,26 @@ pub const Machine = struct {
                     return;
                 }
                 effects.add(.{ .say = .{ .what = .decks_faded, .ms = now -| self.stop_ms } });
-                self.stop_step = .lights;
-                self.lights(seen, effects);
+                self.stop_step = .dark;
+                effects.add(.{ .dark = true });
+                self.darkened(seen, effects);
             },
+            .dark => self.darkened(seen, effects),
             .lights => self.lights(seen, effects),
+        }
+    }
+
+    /// The stop's dark step done when the screen is dark, or never showed a frame (no draw
+    /// thread to darken it), and every open jog has had its dark frame; then the lights.
+    fn darkened(self: *Machine, seen: Seen, effects: *Effects) void {
+        if ((seen.screen_dark or !seen.screen_shown) and seen.jogs_dark) {
+            effects.add(.{ .say = .{ .what = .dark, .ms = seen.now_ms -| self.stop_ms } });
+            self.stop_step = .lights;
+            return self.lights(seen, effects);
+        }
+        if (!self.dark_waiting_said and seen.now_ms -| self.stop_ms >= config.machine.say_waiting_after_ms) {
+            self.dark_waiting_said = true;
+            effects.add(.{ .say = .{ .what = .dark_waiting, .ms = seen.now_ms -| self.stop_ms } });
         }
     }
 
@@ -626,7 +655,7 @@ test "the selection: held at starting, the outputs held muted, the mixer's frame
     try testing.expectEqualDeep(Selection{ .hold_starting = false, .outputs_muted = false, .mixer = .settled }, Selection.parse("starting\nrunning\noutputs=muted\noutputs=open\nmixer=bogus\n"));
 }
 
-test "the stop: every deck told to fade, the lights once each says it is done, asked again until taken, then off" {
+test "the stop: every deck told to fade; once each says it is done, the screen and the jogs dark, waited for; then the lights, asked again until taken; then off" {
     var m: Machine = .{ .state = .running, .open = true };
     const asked = m.next(.{ .stop_asked = 10_000 });
     try testing.expect(has(asked, .fade) and said(asked, .stopping));
@@ -637,8 +666,18 @@ test "the stop: every deck told to fade, the lights once each says it is done, a
     try testing.expect(!has(m.next(.{ .seen = s }), .{ .outputs = false }));
     s.decks = all_done;
     s.now_ms = 10_120;
+    s.screen_shown = true;
     const faded = m.next(.{ .seen = s });
-    try testing.expect(said(faded, .decks_faded) and has(faded, .{ .outputs = false }));
+    try testing.expect(said(faded, .decks_faded) and has(faded, .{ .dark = true }) and !has(faded, .{ .outputs = false }));
+    // the screen dark, a jog not yet: still waiting
+    s.screen_dark = true;
+    s.now_ms = 10_125;
+    try testing.expect(!has(m.next(.{ .seen = s }), .{ .outputs = false }));
+    // every jog dark too: said, and the lights
+    s.jogs_dark = true;
+    s.now_ms = 10_127;
+    const dark = m.next(.{ .seen = s });
+    try testing.expect(said(dark, .dark) and has(dark, .{ .outputs = false }));
     s.now_ms = 10_130;
     try testing.expect(has(m.next(.{ .seen = s }), .{ .outputs = false }));
     try testing.expect(said(m.next(.{ .outputs_done = .{ .open = false, .now_ms = 10_140 } }), .off));
@@ -648,12 +687,12 @@ test "the stop: every deck told to fade, the lights once each says it is done, a
 test "a stop with the outputs never opened, or no power controller's node, is off once the decks are done; a deck that never ran is not waited for" {
     var never: Machine = .{};
     _ = never.next(.{ .stop_asked = 0 });
-    const off = never.next(.{ .seen = .{ .now_ms = 10, .power_open = true } });
+    const off = never.next(.{ .seen = .{ .now_ms = 10, .power_open = true, .jogs_dark = true } });
     try testing.expect(said(off, .off) and !has(off, .{ .outputs = false }));
 
     var no_node: Machine = .{ .state = .running, .open = true };
     _ = no_node.next(.{ .stop_asked = 0 });
-    try testing.expect(said(no_node.next(.{ .seen = .{ .now_ms = 10, .power_open = false, .decks = all_done } }), .off));
+    try testing.expect(said(no_node.next(.{ .seen = .{ .now_ms = 10, .power_open = false, .decks = all_done, .jogs_dark = true } }), .off));
 }
 
 test "a deck whose fade never says done is said once and waited for: the stop is not passed on a time" {
@@ -722,5 +761,26 @@ test "a stop from standby fades the decks and ends as any stop" {
     var m: Machine = .{ .state = .standby };
     const asked = m.next(.{ .stop_asked = 0 });
     try testing.expect(has(asked, .fade));
-    try testing.expect(said(m.next(.{ .seen = .{ .now_ms = 10, .power_open = true, .decks = all_done } }), .off));
+    try testing.expect(said(m.next(.{ .seen = .{ .now_ms = 10, .power_open = true, .decks = all_done, .jogs_dark = true } }), .off));
+}
+
+test "at the stop a jog's display not yet dark is said once and waited for: the lights wait on it, not on a time" {
+    var m: Machine = .{ .state = .running, .open = true };
+    _ = m.next(.{ .stop_asked = 0 });
+    var s: Seen = .{ .now_ms = 0, .power_open = true, .decks = all_done, .screen_shown = true, .screen_dark = true };
+    var waits: u32 = 0;
+    var t: u64 = 0;
+    while (t < 20_000) : (t += config.control.tick_ms) {
+        s.now_ms = t;
+        for (m.next(.{ .seen = s }).slice()) |e| switch (e) {
+            .outputs => return error.TestUnexpectedResult,
+            .say => |l| if (l.what == .dark_waiting) {
+                waits += 1;
+            },
+            else => {},
+        };
+    }
+    try testing.expectEqual(@as(u32, 1), waits);
+    s.jogs_dark = true;
+    try testing.expect(has(m.next(.{ .seen = s }), .{ .outputs = false }));
 }

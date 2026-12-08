@@ -25,6 +25,17 @@ pub fn off(self: *Backlight) void {
     self.set(0);
 }
 
+/// The light lit at a start: a level of 0, which the last program's stop or standby left,
+/// given the tree's default; a level that lights, or none to be read, left as it is.
+pub fn lit(self: *Backlight) void {
+    var text: [16]u8 = undefined;
+    const level = switch (os.sys.readFile(config.display.backlight_path, &text)) {
+        .whole => |w| std.fmt.parseInt(u16, std.mem.trim(u8, w, " \n"), 10) catch return,
+        else => return,
+    };
+    if (level == 0) self.set(config.display.backlight_default);
+}
+
 /// The light given back the level kept, or the tree's default when none was read.
 pub fn on(self: *Backlight) void {
     self.set(self.kept orelse config.display.backlight_default);
