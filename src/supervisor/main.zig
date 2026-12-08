@@ -82,11 +82,12 @@ pub fn main() void {
     };
 
     var machine: loop.Loop = .init(duties);
+    var beats: turn.Beats = .{};
     while (true) {
         const now = os.sys.monotonicNs();
         var report: services.Report = .{};
         var ended: [turn.max_reaped]os.process.Ended = undefined;
-        const begun = machine.begin(now, turn.lastBeat(now), turn.reap(&ended), &report);
+        const begun = machine.begin(now, beats.last(now), turn.reap(&ended), &report);
         if (begun.kick) {
             if (device) |fd| os.watchdog.kick(fd);
         }

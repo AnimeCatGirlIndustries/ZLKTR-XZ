@@ -76,8 +76,9 @@ fn becomes(pid: u32, name: []const u8) bool {
 /// Wait until the program has beaten, which it does once it is ready to be told to stop:
 /// a signal sent before that ends it as any signal ends a program that has not asked for it.
 fn beats() bool {
+    var seen: turn.Beats = .{};
     for (0..patience_ms / 20) |_| {
-        if (turn.lastBeat(os.sys.monotonicNs()) != null) return true;
+        if (seen.last(os.sys.monotonicNs()) != null) return true;
         sleepMs(20);
     }
     return false;
@@ -153,21 +154,22 @@ test "a development binary named by the path file is a process called deck in th
     try testing.expectEqualStrings("0::/rt\n", textOf("/proc/{d}/cgroup", held.pid, &buf));
 }
 
-test "the program's last beat is the time its heartbeat file was written, and none before it has beaten" {
+test "the program's last beat is when its heartbeat file's stamp was seen to change, by the monotonic clock, and none before it has beaten" {
     _ = os.sys.unlink(os.heartbeat.beat_path);
-    try testing.expectEqual(@as(?u64, null), turn.lastBeat(os.sys.monotonicNs()));
+    var seen: turn.Beats = .{};
+    try testing.expectEqual(@as(?u64, null), seen.last(os.sys.monotonicNs()));
     var held: Held = .{ .pid = turn.spawn(.{ .name = "deck", .path = program, .cgroup = "rt" }, program, &.{}).? };
     defer held.end();
     // it beats once it is in place
     const beat = for (0..patience_ms / 20) |_| {
-        if (turn.lastBeat(os.sys.monotonicNs())) |at| break at;
+        if (seen.last(os.sys.monotonicNs())) |at| break at;
         sleepMs(20);
     } else return error.NoBeat;
     const now = os.sys.monotonicNs();
     try testing.expect(beat <= now and now - beat < 2 * std.time.ns_per_s);
     // and again, about a second later: a later beat is a later time
     const later = for (0..patience_ms / 20) |_| {
-        if (turn.lastBeat(os.sys.monotonicNs())) |at| if (at > beat) break at;
+        if (seen.last(os.sys.monotonicNs())) |at| if (at > beat) break at;
         sleepMs(20);
     } else return error.NoSecondBeat;
     try testing.expect(later > beat);

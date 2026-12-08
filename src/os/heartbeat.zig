@@ -13,16 +13,11 @@ pub fn touch() void {
     sys.close(fd);
 }
 
-/// How long ago the last beat was, in nanoseconds; null when there has been none. The beat
-/// is the time the file was last written, which the kernel keeps by the wall clock: its age
-/// is taken from that clock, and a beat ahead of it is one just made.
-pub fn age() ?u64 {
+/// The beat's stamp: the time the file was last written, as the kernel keeps it by the wall
+/// clock; null when there has been no beat. Only whether it has changed means anything: the
+/// wall clock can be set back or forward under it, so its age is never taken from it.
+pub fn stamp() ?i128 {
     var sx: linux.Statx = undefined;
     if (sys.failed(linux.statx(linux.AT.FDCWD, beat_path, 0, .{ .MTIME = true }, &sx))) return null;
-    var real: linux.timespec = undefined;
-    if (sys.failed(linux.clock_gettime(.REALTIME, &real))) return null;
-    const wall: i128 = @as(i128, real.sec) * std.time.ns_per_s + real.nsec;
-    const beat: i128 = @as(i128, sx.mtime.sec) * std.time.ns_per_s + sx.mtime.nsec;
-    if (beat > wall) return 0;
-    return @intCast(wall - beat);
+    return @as(i128, sx.mtime.sec) * std.time.ns_per_s + sx.mtime.nsec;
 }

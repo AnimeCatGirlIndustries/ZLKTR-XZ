@@ -22,11 +22,24 @@ pub fn reap(out: *[max_reaped]os.process.Ended) []const os.process.Ended {
     return out[0..n];
 }
 
-/// When the program last beat, as a time of the monotonic clock; null when it has not. The
-/// beat's age is the heartbeat file's (`os.heartbeat.age`), counted back from `now`.
-pub fn lastBeat(now: u64) ?u64 {
-    return now -| (os.heartbeat.age() orelse return null);
-}
+/// The program's beats, timed by the monotonic clock: a beat is a change of the heartbeat
+/// file's stamp (`os.heartbeat.stamp`), seen at a turn and timed then, so a wall clock set
+/// back or forward neither hides a hung program nor ages a live one. A beat is seen at the
+/// turn after it, a turn being at most `kick_period_ms` apart.
+pub const Beats = struct {
+    stamp: ?i128 = null,
+    at: ?u64 = null,
+
+    /// When the program last beat, as a time of the monotonic clock; null when it has not.
+    pub fn last(self: *Beats, now: u64) ?u64 {
+        const stamp = os.heartbeat.stamp() orelse return self.at;
+        if (self.stamp != stamp) {
+            self.stamp = stamp;
+            self.at = now;
+        }
+        return self.at;
+    }
+};
 
 /// What a process that is due finds: whether its hold file is there, and the binary its
 /// path file names (into `binary`) with whether that can be run.

@@ -158,7 +158,7 @@ read.
 
 | | `main` does | Decided by |
 |---|---|---|
-| 1 | reaps up to 16 ended children (`turn.max_reaped`); reads the time of the program's last beat, the heartbeat file's modification time | `turn.reap`, `turn.lastBeat` |
+| 1 | reaps up to 16 ended children (`turn.max_reaped`); reads the time of the program's last beat: the turn at which the heartbeat file's modification time was last seen to change, by the monotonic clock, so a wall clock set back or forward changes nothing | `turn.reap`, `turn.Beats` |
 | 2 | kicks the watchdog, or not; takes each exit; finds what is due | `Loop.begin` |
 | 3 | says the turn's lines, writes the exit file | `turn.carryOut` |
 | 4 | for each process due: looks at its hold and path files, starts it, puts it in its group | `Supervised.launch`, `turn.spawn` |
@@ -430,6 +430,5 @@ recovery plan with `emu`. What a change here needs before it is merged is in `AG
 | More than 16 exits at once | The rest are reaped at the next turn, up to `kick_period_ms` later: their signal was read before the first 16 were taken. The comment on `turn.max_reaped` says the turn comes at once |
 | The release plan is data alone | For the release plan only its root's volume is built, from the utility image's tree (`zig build system-volume`); no start boots that plan; only its pure tests read it |
 | The system volume is checked by its superblock alone | The build holds the image to the layout's sizes and the compressor; that it holds the root's files, the mount points and `/dev/console` is not checked by the build or by a test, and no start boots it |
-| The beat's age is by the wall clock | `turn.lastBeat` compares the file's time with the wall clock and counts a beat in the future as fresh: a clock set back hides a hung program for as long as it was set back |
 | A child is in the root group until it is moved | What it does or forks between its start and the write to `cgroup.procs` is outside its group |
 | Not run on the emulator | SIGKILL at the deadline, the power-off by SIGUSR2, the refusal of SIGUSR1, the give-up, and kicks withheld on a stalled beat. `wakes.zig` has one test, the machine case of the loop's sleep: which signal asks which end is checked only by the `restart` start's SIGTERM |
