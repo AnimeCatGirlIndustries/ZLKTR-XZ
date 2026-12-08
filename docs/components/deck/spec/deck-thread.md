@@ -34,7 +34,7 @@ takes no lock and has one wait.
 
 | | Step | Bound | Calls the kernel |
 |---|---|---|---|
-| 1 | The one wait, in the thread's ring: the device ready for a block; or, with the stream suspended, `config.audio.retry_ms` (20) | [the phase](#the-phase) | one |
+| 1 | The one wait, in the thread's ring: the device ready for a block; or, with the stream suspended, `config.audio.retry_ms` (20). A wait that a signal ends after its request was taken returns no completion and is waited again, the request not queued twice | [the phase](#the-phase) | one |
 | 2 | The clock; whether a stop is asked; the turn the phase names (`deck_phase.turn`) | | one clock read |
 | 3 | What the deck learns, each applied by `engine.deck.next`, its cut and what its platter did counted: its jog's records; the controls' surface, read once and applied when it has changed; commands popped from the ring. Then the platter's episode, when what was learnt ended one | `config.deck.jog.records_a_turn` (16) records, one surface, `config.deck.commands_a_turn` (16) commands; the rest wait a block | one read a record and one that finds none |
 | 4 | By the phase: the deck's block made (`engine.deck.render`, the platter read `config.deck.jog.look_back_ms` (2) before the turn's wake, or at a reply that showed it stopped) and made the device's words at the phase's level (`words.make`), clips counted; or a block of silence; or nothing | the block's own | |
@@ -159,7 +159,6 @@ device, the jog's node). What of its turn's work moves to core is decided per fi
 | An `open` inside a turn | while its jog's node is not there, step 3 opens it every `reopen_ms`: a non-blocking open of a device node, once a second, inside a turn |
 | The counts are published every turn | `turns` moves every turn, so the counts always differ from the last published |
 | Counts said but not brought | `jog_past_newest` is said but does not bring the line; `Made.still` is in no count, only an episode's `stilled` |
-| A wake with no completion | the ring's wait can return with none (a signal after the request was taken); the thread takes it for a wake and makes its turn with the device not known ready |
 | The turn's cost | the readings above are of an earlier turn; today's, with the jog read and the trace, is not measured. Nor is a turn at the wheel's faster steps (to 8) or with stems |
 | `src/measure/turn.zig` at twice the tempo | the track holds the reading's turns at twice the speed and eight pages more, counted from when both decks play; a deck whose PLAY was pressed more than a third of a second before the other's runs off its track, and the reading is still reported, its mean taken over a stopped deck's turns too, with the track's end counted in its line |
 | Two periods with the whole program | not shown on the unit with the draw thread, the controls and a drive read running and both decks playing |

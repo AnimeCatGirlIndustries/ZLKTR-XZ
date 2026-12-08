@@ -167,8 +167,10 @@ pub fn Of(comptime A: type) type {
                     .opened => sqe.prep_timeout(&opened_wait, 0, 0),
                     .nothing => unreachable,
                 }
+                // a wait a signal ended after its request was taken has no completion: the
+                // request stands, and is waited for again, never queued twice
                 var cqes: [ring_entries]linux.io_uring_cqe = undefined;
-                _ = os.uring.wait(io, &cqes) catch return .failed;
+                while ((os.uring.wait(io, &cqes) catch return .failed) == 0) {}
 
                 // 2: the turn the phase names
                 const woke = os.sys.monotonicNs();
