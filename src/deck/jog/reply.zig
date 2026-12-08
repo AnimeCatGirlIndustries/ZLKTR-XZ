@@ -1,6 +1,6 @@
 //! A jog's reply: the one table of what its bytes say (spec/controls.md, "The jog's reply").
 //! 24 bytes, in the order the kernel's link driver hands them over; what each means was read
-//! from the stock application, the service schematics and the 2026-11-23 sitting's log (the
+//! from the stock application, the service schematics and a sitting's log at the unit (the
 //! evidence is the spec's). Pure.
 const std = @import("std");
 const board = @import("board");

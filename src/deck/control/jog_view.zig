@@ -1,8 +1,8 @@
 //! What a jog's display is to show of a deck, made from the deck's report: the one place
 //! the report's frames and parts a million become the jog's milliseconds and hundredths
-//! (docs/components/deck/notes/jog-display-plan.md, JD4). Pure; the controls thread
-//! makes a view on its tick from the report it reads there, and hands it to the jog's
-//! sender (`links/jog_display.zig`).
+//! (docs/components/deck/spec/jog-display.md). Pure; the controls thread makes a view on
+//! its tick from the report it reads there, and hands it to the jog's sender
+//! (`links/jog_display.zig`).
 //!
 //! What the report does not hold yet reads as none: the cue, the loop and the track's
 //! tempo arrive with CUE, loops and a grid. With no cue, a stopped deck is `paused`.

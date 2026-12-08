@@ -1,7 +1,7 @@
 //! A track deck's block: the frames its track holds in the arena, made the deck's block by
 //! the sinc engine at the deck's step. One call, which holds nothing: everything it reads
 //! is an argument and everything it found is what it returns, for the deck's thread to
-//! keep and to publish (zlktr-core's review, R20).
+//! keep and to publish.
 //!
 //! A hot path. Its work a block has a bound made of counts: a run of the arena's frames for
 //! each of the block's two spans, each no longer than `span_frames`; then the sinc engine's
@@ -59,7 +59,7 @@ pub const Made = struct {
 /// whole frame to it (half a frame goes up). From a whole frame at that step the block is
 /// the track's frames as they are and stays on whole frames; left between two, every frame
 /// after would be filtered. The one place a position is moved that nothing asked to move:
-/// by half a frame at most, 11 microseconds (Colin, 2026-11-22: "yes on whole frame").
+/// by half a frame at most, 11 microseconds.
 fn begins(at: Position, from: Step, to: Step) Position {
     if (from != sinc.position.unit or to != from or at.part == 0 or std.meta.eql(at, Position.before_start)) return at;
     return .{ .frame = at.frame +| @intFromBool(at.part >= 1 << 31) };

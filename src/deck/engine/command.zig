@@ -4,7 +4,7 @@
 //! import this file, and each switches on every case. The deck reads its jog itself.
 //!
 //! A command is small and holds no pointer: a load is a handle and a number, never the
-//! track (zlktr-core's review, R22). A case is here when something sends it.
+//! track. A case is here when something sends it.
 const std = @import("std");
 const rt = @import("zlktr_core").rt;
 const config = @import("../config.zig");
@@ -17,8 +17,8 @@ pub const Load = struct {
     frames: u32,
 };
 
-/// TEMPO RESET pressed (spec/deck.md, "What a deck is sent"; the deck's rule is D51):
-/// whether SHIFT was down when it was pressed, not cooling (D53).
+/// TEMPO RESET pressed (spec/deck.md, "What a deck is sent"; the deck's rule is "The
+/// tempo"): whether SHIFT was down when it was pressed, not cooling.
 pub const TempoReset = struct {
     shift: bool,
 };
@@ -27,10 +27,10 @@ pub const TempoReset = struct {
 /// (spec/deck.md, "The surface"): the latest is the truth, so none is owed again when one is
 /// missed. Written by the controls thread alone.
 pub const Surface = struct {
-    /// SHIFT held: the jog scrubs only while it is, with no cool-down (D120).
+    /// SHIFT held: the jog scrubs only while it is, with no cool-down.
     shift: bool = false,
     /// The brake's and the start's times, and the lift ramp, the let-go's own ramp back to
-    /// the tempo on a playing deck: each a speed of one in that time (D41, D117, D118).
+    /// the tempo on a playing deck: each a speed of one in that time.
     brake_ms: u16 = 0,
     start_ms: u16 = 0,
     lift_ms: u16 = config.control.lift_default_ms,

@@ -22,13 +22,13 @@ const ns_per_ms = std.time.ns_per_ms;
 pub const Tag = enum(u8) {
     /// Not acted on: the motor is heard.
     free,
-    /// Turned untouched from rest, slowly and one way, while the motor runs: the rim (D39).
+    /// Turned untouched from rest, slowly and one way, while the motor runs: the rim.
     nudge,
-    /// The record under the hand (D39).
+    /// The record under the hand.
     held,
-    /// Let go of: the record carried on (D115), returning to the motor.
+    /// Let go of: the record carried on, returning to the motor.
     spin,
-    /// Turned with SHIFT held (D38, D120).
+    /// Turned with SHIFT held.
     scrub,
 };
 
@@ -49,7 +49,7 @@ pub const Free = struct {
 };
 
 /// The reply where the platter left rest, and where the deck was then: what a hold by motion
-/// is anchored at (D119).
+/// is anchored at.
 pub const Rest = struct {
     /// The count there, in `one`s.
     count: i64,
@@ -79,7 +79,7 @@ pub const Held = struct {
     rest: ?i64 = null,
     by: By,
     /// On a motor at rest, the touch went off then: let go, the deck goes on following the
-    /// platter exactly, the record carried on by the hand's spin (D115), until it is still.
+    /// platter exactly, the record carried on by the hand's spin, until it is still.
     off_ns: ?u64 = null,
     /// Untouched (let go, or a hold by motion): the platter still since then.
     still_ns: ?u64 = null,
@@ -149,7 +149,7 @@ pub const Moved = struct {
     noted: ?Noted = null,
 };
 
-/// The hand's speed (D119's threshold), as a step.
+/// The hand's speed, the threshold between a hand and a platter left to itself, as a step.
 const hand_speed: Step = tracker.partsOf(unit, jog.hand_speed_ppm);
 
 /// A hold by the switch, anchored where the deck is now: at rest from its start when the
@@ -161,7 +161,7 @@ fn holdHere(jog_: *const Tracker, seen: Seen) Held {
 }
 
 /// A let-go on a motor at rest, or a spin whose deck has stopped: the platter followed from
-/// where the deck is, untouched, until it is still (D115: a spin is "a continuation of the
+/// where the deck is, untouched, until it is still (a spin is "a continuation of the
 /// scratch state").
 pub fn released(jog_: *const Tracker, seen: Seen) Held {
     var held = holdHere(jog_, seen);
@@ -192,7 +192,7 @@ pub fn touched(state: State, jog_: *const Tracker, seen: Seen, on: bool) Moved {
             .state = .{ .held = holdHere(jog_, seen) },
             .noted = if (spin.provisional_until != null) .letgo_taken_back else null,
         },
-        // kept for after (D39): the tracker has it
+        // kept for after: the tracker has it
         .scrub => .{ .state = state },
     };
     return switch (state) {
@@ -431,7 +431,7 @@ pub fn correction(e: i64, speed: Step) Step {
 }
 
 /// The parts a million a nudge bends the motor by, from the platter's speed: a turn a second
-/// `nudge_ppm_a_turn_a_second`, held to `nudge_most_ppm` (N4).
+/// `nudge_ppm_a_turn_a_second`, held to `nudge_most_ppm`.
 pub fn nudgePpm(speed: Step) i64 {
     // turns a second: the speed in records' speeds over a turn's 1.8 s
     const turn_ms: i128 = @divTrunc(@as(i128, jog.turn_frames) * 1000, config.arena.rate);

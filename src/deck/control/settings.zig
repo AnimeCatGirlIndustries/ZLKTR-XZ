@@ -7,7 +7,7 @@
 //! The knob is absolute. After anything changes what it sets under it (the program's start,
 //! SHIFT over and back, the jog's top held and let go, a preset, an unlock, a drive's file)
 //! it is not caught: it sets nothing until its reading reaches or passes the value, then
-//! follows it (D54, D63). A reading within the knob's dead band of the last change's is not
+//! follows it. A reading within the knob's dead band of the last change's is not
 //! a change: it neither keeps the overlay up nor moves a value.
 //!
 //! Pure: no I/O, no allocation.
@@ -18,10 +18,10 @@ const overlay_times = @import("../scene/overlay_times.zig");
 const preferences = @import("../disk/preferences.zig");
 
 /// What the knob sets now: the brake; with SHIFT held or cooling, the start; with the jog's
-/// top held, the lift ramp (D38, D117, D120).
+/// top held, the lift ramp.
 pub const Knob = enum(u8) { brake, start, lift };
 
-/// The time presets: each sets brake and start together (D62; the values, N13).
+/// The time presets: each sets brake and start together.
 pub const Preset = enum(u8) {
     immediate,
     turntable,
@@ -47,14 +47,14 @@ pub const Preset = enum(u8) {
 pub const Kept = preferences.Preferences.Deck;
 
 pub const Settings = struct {
-    /// The brake's and the start's times: a speed of one lost or gained in that time (D41).
+    /// The brake's and the start's times: a speed of one lost or gained in that time.
     brake_ms: u16 = 0,
     start_ms: u16 = 0,
     /// The lift ramp: a let-go on a playing deck returns to the tempo at a speed of one in
-    /// this time (D117, D118).
+    /// this time.
     lift_ms: u16 = config.control.lift_default_ms,
     /// Frozen: the knob sets nothing and sends nothing, and of the overlay only the lock's
-    /// toggle takes a touch (D61, D63).
+    /// toggle takes a touch.
     locked: bool = false,
     /// When the overlay last began to show and was last changed.
     overlay: overlay_times.Times = .{},
@@ -65,7 +65,7 @@ pub const Settings = struct {
     /// null before it was read.
     knob_ms: ?u16 = null,
     /// Whether the knob has reached the value it sets since that last changed under it.
-    /// Not at the start: the knob's place at power-on sets nothing (N1).
+    /// Not at the start: the knob's place at power-on sets nothing.
     caught: bool = false,
     /// What the knob set when `caught` was last worked out.
     sets: Knob = .brake,
@@ -115,9 +115,8 @@ pub const Settings = struct {
     ///
     /// A reading within the dead band of the last is nothing, a level as well: the first
     /// reply after lost replies finds a knob nobody touched where it was, give or take its
-    /// wobble. A change past the band shows the overlay, locked or not (dark when locked,
-    /// D63). A level past it is where the knob is, moved while unheard: taken, and shows
-    /// nothing.
+    /// wobble. A change past the band shows the overlay, locked or not (dark when locked).
+    /// A level past it is where the knob is, moved while unheard: taken, and shows nothing.
     pub fn turned(self: *Settings, reading: u16, level: bool, t_ns: u64) bool {
         if (self.reading) |last| {
             if (@max(last, reading) - @min(last, reading) <= config.control.knob_dead_band) return false;
@@ -140,8 +139,8 @@ pub const Settings = struct {
         self.overlay = self.overlay.adjust(t_ns);
     }
 
-    /// A preset chosen: brake and start set together, and the knob catching up to them
-    /// (D62). Refused while locked.
+    /// A preset chosen: brake and start set together, and the knob catching up to them.
+    /// Refused while locked.
     pub fn choose(self: *Settings, preset: Preset) void {
         if (self.locked) return;
         const t = preset.times();
@@ -174,8 +173,8 @@ pub const Settings = struct {
 /// VINYL SPEED ADJUST's reading as the time it sets as `knob`. A reading within the knob's
 /// dead band of a stop is that stop: no time at the 0 stop, the longest at the top. A pot
 /// cannot pass its own stop, and one that rests a few readings short of it would never reach
-/// a value held at the end of the range, so the knob would never catch it (D54; the dead
-/// knob of Colin's unit test, 2026-11-24). Between the two, for the brake and the start a
+/// a value held at the end of the range, so the knob would never catch it (a knob at
+/// the unit was found so). Between the two, for the brake and the start a
 /// line; for the lift its square, over the same range: a lift is set in tens to hundreds of
 /// milliseconds, where a line's dead band is about 45 ms a step and the square's about 13 at
 /// 100 ms, and every lift a drive can hold is still reached.

@@ -5,7 +5,7 @@
 //! tracker beside it, and nobody else reads them: others read the report made from them
 //! (`report.zig`). spec/deck.md and spec/controls.md.
 //!
-//! A state is a union (zlktr-core's review, R4 and R15): a deck is empty or holds a track,
+//! A state is a union: a deck is empty or holds a track,
 //! and only a deck that holds one has a position, a length and a transport. The position
 //! is a fact and not a case: "at its end" is found by comparing.
 //!
@@ -16,7 +16,7 @@
 //!
 //! What the deck's own motor wants is the tempo's step while it plays and nothing while it
 //! is stopped, and it goes there over the start or brake time, or at once when that is 0:
-//! an exact cut (Colin, 2026-11-23: cuts stay exact, "count them, decide by ear"). What is
+//! an exact cut: cuts stay exact and are counted (`Cut`). What is
 //! heard is the platter state's: the motor, bent by a nudge; the platter's own speed and
 //! place, held; a spin's return to the motor; a scrub's jumps.
 const std = @import("std");
@@ -38,7 +38,7 @@ const Tracker = tracker.Tracker;
 const jog = config.deck.jog;
 
 /// What a deck that holds a track has been asked to do. One union for the report, the
-/// screen and, when it has a reader, the timing report (R4). A deck asked to stop may still
+/// screen and, when it has a reader, the timing report. A deck asked to stop may still
 /// sound while its brake runs: what is heard is the step, not the transport.
 pub const Transport = union(enum) {
     /// Still, the playhead kept: the motor wants no speed.
@@ -112,12 +112,12 @@ pub const Track = union(enum) {
     loaded: Playing,
 };
 
-/// The deck's one tempo (D51): its value, whether it is locked, and whether the slider has
-/// caught it since a reset or an unlock left it elsewhere (D53).
+/// The deck's one tempo: its value, whether it is locked, and whether the slider has
+/// caught it since a reset or an unlock left it elsewhere.
 pub const Tempo = struct {
     /// Parts a million of the track's own speed: 0 is as recorded.
     ppm: i32 = 0,
-    /// Locked: the slider moves nothing (D50, D51). A touch never locks it.
+    /// Locked: the slider moves nothing. A touch never locks it.
     locked: bool = false,
     /// The slider writes the tempo: it has caught it.
     caught: bool = true,
@@ -126,7 +126,7 @@ pub const Tempo = struct {
 };
 
 /// The brake's and start's times and the lift ramp, from the surface: each a speed of one
-/// in that time (D41, D117, D118).
+/// in that time.
 pub const Settings = struct {
     brake_ms: u16 = 0,
     start_ms: u16 = 0,
@@ -136,7 +136,7 @@ pub const Settings = struct {
 pub const Deck = struct {
     tempo: Tempo = .{},
     settings: Settings = .{},
-    /// SHIFT held, from the surface: the jog scrubs while it is (D120).
+    /// SHIFT held, from the surface: the jog scrubs while it is.
     shift: bool = false,
     platter: platter.State = .{ .free = .{} },
     track: Track = .empty,
@@ -144,7 +144,7 @@ pub const Deck = struct {
 
 comptime {
     // the whole of what a deck's thread reads of its deck every block, measured as built
-    // (N37's 128 bytes asked to be measured again: spec/deck.md, "A deck's state")
+    // (spec/deck.md, "A deck's state")
     std.debug.assert(@sizeOf(Deck) <= 192);
 }
 
@@ -160,9 +160,9 @@ pub fn stepOf(tempo_ppm: i32) Step {
     return sinc.position.unit + tracker.partsOf(sinc.position.unit, ppm);
 }
 
-/// A cut an event made in what is heard: for the deck's thread to count (Colin, 2026-11-23,
-/// of the click a hard cut can leave: cuts stay exact, are counted, and a filter is added
-/// only where one is heard on the unit).
+/// A cut an event made in what is heard: for the deck's thread to count. Of the click a
+/// hard cut can leave: cuts stay exact, are counted, and a filter is added only where one
+/// is heard on the unit.
 pub const Cut = enum {
     /// A stopped deck began to play at once: a start with no start time.
     start,
@@ -222,7 +222,7 @@ fn seenOf(deck: Deck, wake_ns: u64) platter.Seen {
     };
 }
 
-/// The deck's tempo set to `ppm` by any of its writers: at once (D52), a playing motor at the
+/// The deck's tempo set to `ppm` by any of its writers: at once, a playing motor at the
 /// tempo's speed at the new one from the next block, an exact step; a start or a brake goes
 /// on to the new speed at its own rate.
 fn setTempo(deck: *Deck, ppm: i32) void {
@@ -261,7 +261,7 @@ pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
                 to.platter = platter.loaded(deck.platter, jog_, wake_ns);
                 return .{ .deck = to, .cut = if (sounding) .replaced else null };
             },
-            // D51: locked, it unlocks and the slider catches up to the tempo; else with SHIFT
+            // locked, it unlocks and the slider catches up to the tempo; else with SHIFT
             // down it locks; else the tempo is 0 and the slider catches up from 0
             .tempo_reset => |reset| {
                 if (deck.tempo.locked) {
@@ -299,7 +299,7 @@ pub fn next(deck: Deck, jog_: *const Tracker, event: Event, wake_ns: u64) Next {
         .surface => |surface| {
             to.settings = .{ .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms };
             to.shift = surface.shift;
-            // SHIFT let go: a scrub ends (D120: no cool-down for the jog)
+            // SHIFT let go: a scrub ends (no cool-down for the jog)
             if (deck.shift and !surface.shift) to.platter = platter.unshifted(deck.platter, jog_, seenOf(to, wake_ns));
             if (surface.slider) |slider| slid(&to, slider);
             return .{ .deck = to };
@@ -461,8 +461,8 @@ fn reloop(deck: Deck) Next {
     }
 }
 
-/// The slider read: it writes the tempo once it has caught it, unless the tempo is locked
-/// (D50, D53). It catches the tempo when a reading reaches it or passes it.
+/// The slider read: it writes the tempo once it has caught it, unless the tempo is locked.
+/// It catches the tempo when a reading reaches it or passes it.
 fn slid(deck: *Deck, slider: command.Slider) void {
     const was = deck.tempo.slider;
     if (was) |w| if (w.readings == slider.readings) return;
@@ -545,10 +545,10 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             var jumped = false;
             var held_place: ?i64 = null;
             var correction: Step = 0;
-            // a held platter at rest: the record is where it is, heard at step 0 (D38, D115)
+            // a held platter at rest: the record is where it is, heard at step 0
             var at_rest = false;
             // a spin whose deck has stopped is the platter followed until it is still, not a
-            // wind-down of the deck's own (D115)
+            // wind-down of the deck's own
             if (after.platter == .spin and playing.transport == .stopped) after.platter = .{ .held = platter.released(jog_, seenOf(deck, wake_ns)) };
             const asked: Step = switch (after.platter) {
                 .free => motor,
@@ -564,9 +564,9 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
                     held_place = p;
                     // at rest, under the hand or let go: the record stops where the platter
                     // stopped, so the deck is put on its place at once and silently, a still
-                    // record heard at step 0, and never crawls back to it (the coordinator,
-                    // 2026-11-25: a deck that ran on past a platter stopped under the hand and
-                    // crawled back at the floor drifted)
+                    // record heard at step 0, and never crawls back to it (a deck that ran on
+                    // past a platter stopped under the hand and crawled back at the floor
+                    // drifts)
                     if (resting) {
                         at_rest = true;
                         now.at = .of(@intCast(p));
@@ -577,7 +577,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
                     break :held if (moving) a.speed + c else c;
                 },
                 // a playing deck's let-go: from the last block's step to the tempo's at the lift
-                // ramp, Colin's own ramp for it (D118). A stopped deck has no spin: its let-go is
+                // ramp, its own ramp. A stopped deck has no spin: its let-go is
                 // the platter followed, above
                 .spin => approach(playing.step, motor, deck.settings.lift_ms),
                 // the motor, and the playhead jumped by the counts moved since the last block
@@ -597,7 +597,7 @@ pub fn render(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, dec
             // the block holds a step past the greatest and says so
             const to = resample.held(asked);
             // a block slides from the last block's step while the platter, the motor or a
-            // spin moves the speed (D26; N10), and the one block after
+            // spin moves the speed, and the one block after
             const moved_by_platter = switch (after.platter) {
                 .free, .scrub => false,
                 .nudge, .held, .spin => true,
@@ -778,7 +778,7 @@ test "PLAY, an edge of the jog's reply, plays a stopped deck from its playhead a
     try testing.expectEqual(@as(?Cut, .replaced), command_(started.deck, .unload).cut);
 }
 
-test "the slider writes the tempo while unlocked and caught; TEMPO RESET is D51: it unlocks, with SHIFT down it locks, else the tempo is 0; after either the slider catches up" {
+test "the slider writes the tempo while unlocked and caught; TEMPO RESET: it unlocks, with SHIFT down it locks, else the tempo is 0; after either the slider catches up" {
     var deck = sliderAt(.{}, 30_000, 1);
     try testing.expectEqual(@as(i32, 30_000), deck.tempo.ppm);
     // the same reading again moves nothing
@@ -1193,9 +1193,9 @@ test "a let-go on a playing deck returns to the tempo at the lift ramp: from -3 
     try testing.expect(deck.platter == .free);
 }
 
-test "a let-go on a stopped deck goes on following the platter exactly as it coasts, the hand's spin carried on (D115), until it is still: then Free, stopped, where the counts put it" {
+test "a let-go on a stopped deck goes on following the platter exactly as it coasts, the hand's spin carried on, until it is still: then Free, stopped, where the counts put it" {
     var a: Small = undefined;
-    // a long brake, which a let-go on a stopped deck no longer runs: the platter is followed
+    // a long brake, which a let-go on a stopped deck does not run: the platter is followed
     var deck = surfaced(longTrack(&a), .{ .brake_ms = 2000 });
     deck.track.loaded.at = .{ .frame = 1000 };
     var h = handAt(&deck, 0);
@@ -1809,7 +1809,8 @@ test "a hand lifted off a playing deck leaves the platter drifting under a hand'
         h.reply(&deck, t, -1, periodFor(70));
     }
     // the hand lifts; the platter drifts on, a count every 5 ms, losing a third of its speed
-    // within 20 ms, as the unit's left jog did (the 2026-11-23 sitting's log, 1388.4 s)
+    // within 20 ms, as the unit's left jog did (a sitting's log at the unit, 1388.4 s:
+    // ../xz-vault/sittings/20261123-first-trip-zlktr/links-chart-20261123-2120.log)
     h.press(&deck, t, false);
     try testing.expect(deck.platter == .spin);
     const drift = [_]u32{ 73, 60, 44, 42, 36 };

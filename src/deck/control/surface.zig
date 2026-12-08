@@ -5,7 +5,7 @@
 //! "The surface"). `step` alone changes it; this file says what it is and answers what it
 //! says.
 //!
-//! JOG MODE (the button printed "VINYL") held turns the brake knob to the lift (D122).
+//! JOG MODE (the button printed "VINYL") held turns the brake knob to the lift.
 const std = @import("std");
 const config = @import("../config.zig");
 const command = @import("../engine/command.zig");
@@ -17,7 +17,7 @@ pub const Hold = union(enum) {
     up,
     down,
     /// Let go, and still held for the brake knob until this time, in milliseconds of the
-    /// monotonic clock: the cool-down (D38). It is the knob's alone, never the jog's (D120).
+    /// monotonic clock: the cool-down. It is the knob's alone, never the jog's.
     cooling: u64,
 
     /// Whether it is held for the brake knob at `now_ms`: down, or let go less than the
@@ -44,7 +44,7 @@ pub const Hold = union(enum) {
 /// One deck's controls.
 pub const Deck = struct {
     shift: Hold = .up,
-    /// JOG MODE, the button printed "VINYL": held, the brake knob sets the lift (D122).
+    /// JOG MODE, the button printed "VINYL": held, the brake knob sets the lift.
     jog_mode: Hold = .up,
     settings: settings.Settings = .{},
     /// The TEMPO slider's reading as the tempo it asks, and its readings counted; null
@@ -52,13 +52,13 @@ pub const Deck = struct {
     slider: ?command.Slider = null,
 
     /// Whether SHIFT is down now: what the deck is given, and what TEMPO RESET carries
-    /// (D53, D120). The cool-down is not down.
+    /// The cool-down is not down.
     pub fn down(self: Deck) bool {
         return self.shift == .down;
     }
 
     /// What VINYL SPEED ADJUST, the brake knob, sets at `now_ms`: with JOG MODE held or
-    /// cooling the lift (D122); with SHIFT held or cooling the start (D38); else the brake.
+    /// cooling the lift; with SHIFT held or cooling the start; else the brake.
     pub fn knob(self: Deck, now_ms: u64) settings.Knob {
         if (self.jog_mode.holding(now_ms)) return .lift;
         if (self.shift.holding(now_ms)) return .start;
@@ -101,7 +101,7 @@ test "a held button let go is held for the knob for the cool-down and not a mill
     try testing.expectEqual(Hold{ .cooling = 2_000 + cool }, d.shift);
     try testing.expect(d.shift.holding(2_000 + cool - 1));
     try testing.expect(!d.shift.holding(2_000 + cool));
-    // the deck and TEMPO RESET see no cool-down (D120, D53)
+    // the deck and TEMPO RESET see no cool-down
     try testing.expect(!d.down());
     try testing.expect(!d.published().shift);
     // up told again, as a level after a gap, does not start the cool-down over

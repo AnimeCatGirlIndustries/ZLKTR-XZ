@@ -19,7 +19,7 @@ const jog = config.deck.jog;
 /// One count in 2^16: a place between counts.
 pub const one: i64 = 1 << 16;
 
-/// A turn's time, in picoseconds and nanoseconds: 1.8 s at the arena's rate (D40).
+/// A turn's time, in picoseconds and nanoseconds: 1.8 s at the arena's rate.
 const turn_ps: i128 = @as(i128, jog.turn_frames) * 1_000_000_000_000 / config.arena.rate;
 const turn_ns: i128 = @divExact(turn_ps, 1000);
 
@@ -53,8 +53,7 @@ pub const Sample = struct {
 /// What a reply changed that the platter's state machine and the deck act on. At a link's
 /// first reply, or the first after it was not answering, PLAY and CUE are levels, not edges:
 /// a key found down was not pressed now. The touch found down there is a hand on the record,
-/// a state, as on a turntable: it is given as the touch going on, and the platter is held
-/// (the coordinator, for Colin, 2026-11-25).
+/// a state, as on a turntable: it is given as the touch going on, and the platter is held.
 pub const Edges = struct {
     /// The touch went on or off; at the first reply, on when it is found down.
     touch: ?bool = null,

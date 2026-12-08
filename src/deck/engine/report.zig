@@ -1,10 +1,9 @@
 //! What a deck says of itself: one value, made once a block by the deck's thread and
-//! published, which every other thread reads in place (zlktr-core's review, R20 and R26).
-//! There is no second snapshot. And what a deck counts: its cuts and what its blocks found.
+//! published, which every other thread reads in place. There is no second snapshot. And
+//! what a deck counts: its cuts and what its blocks found.
 //!
 //! Pure: a report is made here from the deck after a block and what the device said; the
-//! thread that publishes it is not here yet (docs/components/deck/notes/deck-thread-plan.md,
-//! DS5).
+//! thread that publishes it is `threads/deck.zig` (docs/components/deck/spec/deck-thread.md).
 const std = @import("std");
 const sinc = @import("zlktr_core").sinc;
 const timing = @import("../timing/report.zig");
@@ -16,7 +15,7 @@ const platter = @import("platter.zig");
 const Position = sinc.position.Position;
 const Step = sinc.position.Step;
 
-/// What a deck's thread is at with its device (R16).
+/// What a deck's thread is at with its device.
 pub const Phase = enum(u8) {
     /// Writing a block a period.
     running,
@@ -116,8 +115,8 @@ pub fn of(d: *const deck.Deck, last: Last, device: Device, touch: bool) Report {
 /// What a deck counts, each from the program's start and wrapping: published when one has
 /// moved, and read by the main thread, which says it in the log.
 ///
-/// The cuts are counted by kind so that a click heard on the unit can be put to its cause
-/// (Colin, 2026-11-23: cuts stay exact; "count them, decide by ear").
+/// The cuts are counted by kind so that a click heard on the unit can be put to its cause:
+/// cuts stay exact.
 pub const Counts = struct {
     /// A stopped deck began to play.
     starts: u32 = 0,
@@ -217,7 +216,7 @@ pub const Counts = struct {
     }
 };
 
-/// One line of a deck's trace (a diagnostic, the coordinator, 2026-11-25): every reply of its
+/// One line of a deck's trace, a diagnostic: every reply of its
 /// jog as it came, and every block as it was made, so that a spin on the unit can be read
 /// afterwards, reply by reply and block by block.
 pub const Trace = union(enum) {
@@ -272,8 +271,8 @@ pub fn traced(wake: u64, r: *const deck.Rendered) Trace {
 
 /// A held or spinning platter's episode, said when it ends: which limit it met. Speeds and
 /// steps in thousandths of the record's own speed. Gathered on the deck's thread
-/// (`Watch`), said by the main thread at its beat (a diagnostic, the coordinator,
-/// 2026-11-25: "which limit each spin hits").
+/// (`Watch`), said by the main thread at its beat: a diagnostic of which limit each spin
+/// hits.
 pub const Episode = struct {
     /// The state it was, and the one it went to.
     left: platter.Tag,

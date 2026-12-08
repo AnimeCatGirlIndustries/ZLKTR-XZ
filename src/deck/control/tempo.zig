@@ -1,13 +1,13 @@
 //! A TEMPO slider's reading as the tempo it asks: parts a million of the track's own speed,
-//! 0 as recorded. The deck owns its tempo, its lock and the slider's catch-up (D51, D53;
-//! spec/controls.md, "Who owns what"): the controls give it only what the slider asks, in
+//! 0 as recorded. The deck owns its tempo, its lock and the slider's catch-up
+//! (spec/controls.md, "Who owns what"): the controls give it only what the slider asks, in
 //! its published surface.
 //!
 //! Within the hold of the slider's centre the tempo is exactly 0, so the deck's step is
 //! exactly the track's and its block copies frames where it would otherwise filter them.
 //! Either side it runs in a straight line from the hold's edge to the range at the
-//! slider's stop, and is held there past it. Towards the top is slower, as xzii had it;
-//! which way the stock unit takes for faster was never confirmed, and is one sign here.
+//! slider's stop, and is held there past it. Towards the top is slower;
+//! which way the stock unit takes for faster is not confirmed, and is one sign here.
 //!
 //! Pure, and in whole numbers: no I/O, no allocation, and the same tempo for the same
 //! reading on any machine.

@@ -1,6 +1,6 @@
 //! What a control means: the controller's half of the deck program. This file is the map:
 //! one line a file. The thread that feeds the step and carries out what it says is
-//! `threads/Controls.zig` (docs/components/deck/notes/controls-plan.md).
+//! `threads/Controls.zig` (docs/components/deck/spec/controls.md).
 //!
 //!   tempo    a TEMPO slider's reading as the tempo it asks
 //!   settings a deck's brake, start and lift, the knob that sets them and the overlay
