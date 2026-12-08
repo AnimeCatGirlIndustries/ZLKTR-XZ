@@ -247,9 +247,9 @@ gives each change to its step ([controls.md](controls.md)).
 ## The touch controller
 
 The panel's resistive touch controller, through the kernel's tsc2007 driver as an input
-device named `TSC2007 Touchscreen` (`config.touch.name`). `TouchDevice` finds it among the
-first 16 input devices by that name, opens it read-only and non-blocking, and reads up to 16
-events a read. An input device takes any number of readers.
+device named `TSC2007 Touchscreen` (`config.touch.name`). `TouchDevice` finds it by that name
+through `os.input.findByName` (the first 32 input devices, as the supervisor finds its keys),
+opened read-only and non-blocking, and reads up to 16 events a read. An input device takes any number of readers.
 
 `touch.Decoder` keeps the last X, Y and pressure, since the input layer leaves out a value
 equal to the last sent, and makes a report at each `SYN_REPORT`: held at raw X, Y and a

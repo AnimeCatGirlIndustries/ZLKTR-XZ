@@ -15,32 +15,17 @@ const TouchDevice = @This();
 fd: ?i32 = null,
 decoder: touch.Decoder = .{},
 
-/// The input devices looked through for the touch controller's name: the kernel numbers
-/// them from 0 in the order it finds them, and this machine has a few.
-const looked_through = 16;
-
 /// The events read at a time: what one read takes off the device.
 pub const events_a_read = 16;
 
-/// Find the device by its name and open it. False when no input device has the name or it
-/// does not open; a device that is open stays as it is.
+/// Find the device by its name (`config.touch.name`, `os.input.findByName`) and open it.
+/// False when no input device has the name or it does not open; a device that is open stays
+/// as it is.
 pub fn open(self: *TouchDevice) bool {
     if (self.fd != null) return true;
-    for (0..looked_through) |n| {
-        var path_buf: [64]u8 = undefined;
-        var name_buf: [64]u8 = undefined;
-        const name_path = std.fmt.bufPrintSentinel(&path_buf, "/sys/class/input/event{d}/device/name", .{n}, 0) catch unreachable;
-        const name = switch (os.sys.readFile(name_path, &name_buf)) {
-            .whole => |text| text,
-            .too_long, .err => continue,
-        };
-        if (!std.mem.eql(u8, std.mem.trimEnd(u8, name, "\n"), config.touch.name)) continue;
-        const node = std.fmt.bufPrintSentinel(&path_buf, "/dev/input/event{d}", .{n}, 0) catch unreachable;
-        self.fd = os.sys.open(node, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) orelse return false;
-        self.decoder = .{};
-        return true;
-    }
-    return false;
+    self.fd = os.input.findByName(config.touch.name) orelse return false;
+    self.decoder = .{};
+    return true;
 }
 
 pub fn close(self: *TouchDevice) void {
