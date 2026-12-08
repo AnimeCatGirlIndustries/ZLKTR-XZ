@@ -187,7 +187,7 @@ the container's code, the deck's reader) until the owner has read them.
 | Waveforms are peak only; one stem | not built further | Filesystem and cache abstraction layer |
 | A picture in an AIFF-C `sowt` file is never found (chunk sizes read in the samples' byte order) | built: core's `audio.picture` walks chunks in the container's order (its vector `aifc_sowt_tag`); not seen on the unit | Filesystem and cache abstraction layer |
 | MPEG-2, MPEG-2.5 and 32 kHz MP3 are refused by the rate check | built: MPEG's lower rates are in `config.arena.file_rates`, converted as any other (the drive area loads an MPEG-2 file at 22,050 Hz); not seen on the unit | Filesystem and cache abstraction layer |
-| A stop during a peer connect runs the full stop time and logs that the drives were not let go | not reproduced on today's code: a stop with the desktop silent after accepting, and with its connect unanswered, each lets everything go at once (`peer_test`'s two stop cases); not seen on the unit | Filesystem and cache abstraction layer |
+| A stop during a peer connect runs the full stop time and logs that the drives were not let go | not reproduced on today's code: a stop with the desktop silent after accepting, and with its connect unanswered, each lets everything go at once (`peer_test`'s two stop cases); at the unit: the power switched off while the desktop's application is starting (its connect not yet answered) stops in about a second, and the log says no drive was left held | Filesystem and cache abstraction layer |
 
 ## Network and the peer
 

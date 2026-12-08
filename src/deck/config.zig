@@ -528,8 +528,10 @@ pub const disk = struct {
     /// is busy. The kernel lets go of a file closed through a ring a moment after the
     /// close's completion: on the emulator's machine an unmount straight after was refused
     /// once in about 25, and twelve measured after it were each made at the first try, in
-    /// 7 to 52 ms a call (docs/components/deck/notes/files-plan.md, V9). How long the
-    /// kernel can take is not known: a first value, well over anything seen.
+    /// 7 to 52 ms a call (docs/components/deck/notes/files-plan.md, V9); thirteen more, in
+    /// the drive area's runs on a loaded host, were each made at the first try. Rare, and not
+    /// gone: the retry stays, and says when it was needed. How long the kernel can take is
+    /// not known: a first value, well over anything seen.
     pub const unmount_within_ms = 1000;
 
     /// A choice: how often it is asked again in that time.
