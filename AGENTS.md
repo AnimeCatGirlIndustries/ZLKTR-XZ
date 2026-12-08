@@ -86,7 +86,7 @@ panel, or a real peer.
 | A change to | Needs, beyond `fmt`, `build`, `test` |
 |---|---|
 | Documents | nothing |
-| Pure code: `engine`, `jog`, `control`, `scene`, `codec`, `arena`, `waveform`, `src/draw/`, numbers in `config.zig` | nothing |
+| Pure code: `engine`, `jog`, `control`, `scene`, `arena`, `waveform`, `src/draw/`, numbers in `config.zig` | nothing |
 | `src/deck/audio/`, `src/deck/threads/deck.zig`, `src/deck/app/` | `-Dtest-area=deck` |
 | `src/deck/links/`, `src/deck/threads/Controls.zig` | `-Dtest-area=links -Dtest-area=far` |
 | `src/deck/display/`, `src/deck/threads/Draw.zig` | `-Dtest-area=display` |

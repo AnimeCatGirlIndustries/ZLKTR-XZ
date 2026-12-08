@@ -23,9 +23,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | `src/deck/disk/convert.zig` | which of a file's frames a page needs, and the page made from them |
 | `src/deck/disk/browser.zig` | the file navigator |
 | `src/deck/disk/whole.zig`, `preferences.zig` | a file written whole and read back; the settings kept in `deck.conf` |
-| `src/deck/codec/` | the decoders: a WAV's or an AIFF's frames out of its bytes (`pcm`), a FLAC frame (`flac`), an MP3's frames (`mp3`). A file's header and its embedded picture are zlktr-core's `audio` (its `docs/spec/audio.md`) |
 | `src/deck/waveform/` | a track's overview and its detail rows as they are published, with the load each is of; made by zlktr-core's `audio.waveform` |
-| `vendor/minimp3/` | the MP3 frame decoder, compiled freestanding into the deck's library (`zbuild/program.zig`); `codec/mp3.zig` alone calls it |
 | `src/deck/config.zig` | every number named `config.…` below |
 
 ## The file interface
@@ -318,8 +316,8 @@ zlktr-core's `audio.parse` reads the header, through the load window as a source
 |---|---|---|
 | WAV | `RIFF`, `WAVE` | integer PCM, plain or extensible, stereo, 16 or 24 bits, little endian; `fmt ` and `data` among the first 64 chunks (`core.constants.audio.max_chunks`) |
 | AIFF, AIFF-C | `FORM`, `AIFF` or `AIFC` | stereo, 16 or 24 bits, big endian; AIFF-C `NONE`, `twos` and `sowt` (little endian); `COMM` and `SSND` among the first 64 chunks, in any order; a rate that is a whole number; the frames no more than `SSND` holds |
-| FLAC | `fLaC` | stereo, 16 or 24 bits, frames of at most 16,384 samples (`core.constants.audio.flac_max_block`), a length said in its header; its frames decoded here (`codec/flac.zig`) |
-| MP3 | `ID3`, or a frame's sync | MPEG Layer III, one or two channels (one is both). Its first frame after an ID3v2 tag must carry a Xing or Info tag with the frame count (else `incomplete`); the LAME tag's delay and padding and the decoder's 529 samples are taken off, so the length is exact; its frames decoded here by minimp3 (`codec/mp3.zig`), given whole frames by core's `audio.mp3.frameHeader` |
+| FLAC | `fLaC` | stereo, 16 or 24 bits, frames of at most 16,384 samples (`core.constants.audio.flac_max_block`), a length said in its header; its frames decoded by core's `audio.flac.decode` |
+| MP3 | `ID3`, or a frame's sync | MPEG Layer III, one or two channels (one is both). Its first frame after an ID3v2 tag must carry a Xing or Info tag with the frame count (else `incomplete`); the LAME tag's delay and padding and the decoder's 529 samples are taken off, so the length is exact; its frames decoded by minimp3 (core's `zlktr_mp3`), given whole frames by core's `audio.mp3.frameHeader` |
 
 | | |
 |---|---|
@@ -457,12 +455,12 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | The load: a chosen file by name through the navigator (the bench's `loadNamed`), a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads, a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |
 | A track loaded and heard through a deck's thread | `tests/machine/drive/play_test.zig` |
 | A track longer than the share streamed: the first pass keeps the share and makes the whole overview; the playhead moved near the end and back, the window refilled from the resume points, the pages outside it given up; the cue marked at page 700 and its pages kept with the playhead near the end, resident at CUE; each page its own | `tests/machine/drive/stream_test.zig` |
-| Each page resumed from its point gives the first pass's frames exactly (FLAC, MP3); an MP3 frame whose reservoir is not whole is silence of its length | `tests/encoded/main.zig`; `codec/mp3.zig` |
+| Each page resumed from its point gives the first pass's frames exactly (FLAC, MP3); an MP3 frame whose reservoir is not whole is silence of its length | `tests/encoded/main.zig`; zlktr-core's `src/mp3.zig` |
 | The peer: reached, a chosen file loaded, stale and unloadable choices, a load let go giving up its read so the next begins at once, a wrong server, retries | `tests/machine/drive/peer_test.zig` |
 | The navigator's first page of sources, a drive's root and the peer's `lib`, `up` to the first page, a source leaving, hidden names, pages, staleness, borrowed paths and volumes | `disk/browser.zig` |
 | What a page needs and how it is made | `disk/convert.zig` |
 | Each container's header and what it refuses; a picture found | zlktr-core's `src/audio/`, its vectors |
-| A WAV's or an AIFF's frames unpacked; a FLAC frame's header checking itself; MP3 frames decoded | `codec/*.zig` |
+| A WAV's or an AIFF's frames unpacked; a FLAC frame's header checking itself; MP3 frames decoded | zlktr-core's `src/audio/pcm.zig`, `src/audio/flac.zig`, `src/mp3.zig` |
 | The loader's decoding against the reference encoders' files, each page's frames had as the loader has them (FLAC 1.4.3 exact at 24-bit scale; LAME 3.100 within 0.02 of full scale), every frame of the file some page's | `tests/encoded/main.zig` |
 | The overview and the detail rows | zlktr-core's `src/audio/waveform.zig`; the program's row, `waveform/detail.zig`; the drive area's loads (the overview finished, the rows following the playhead) |
 
@@ -480,8 +478,8 @@ the library's database itself; the deck's side of it is [library.md](library.md)
 | 2 | The files' vocabulary, beside core's `listing` | `files/op.zig` (`Op`, `Done`, `Fault`, `Volume`, `File`, a path's rule), `files/Flights.zig`, `disk/whole.zig` (a file written whole and read back, the rule every writer of a drive follows) | `Op` and `Done` as values, generic in nothing; `Flights(Who, shape)`; `whole.Write` and `whole.Read` as machines naming the next op and told its result | `files/Files.zig` (the ring), `files/dir.zig` and the helper, `disk/io.zig`, every thread | the pure tests of `op`, `Flights` and `whole` |
 | 3 | The navigator's paging, beside `listing` | the page logic of `disk/browser.zig`: a sorted page of entries after or before a name, out of listing entries in any order | fed `listing.Entry` values one at a time, gives a page of `entries` rows and its `before` and `after` names; the count is a compile-time parameter | the navigator's machine (its ops, generation, epoch, the choice handed to the loader) | the page tests |
 | 4 | Waveforms, to `src/audio/`: **moved** (core `6c70934`, its `docs/spec/waveform.md`), the deck's builders deleted | `waveform/overview.zig`, `waveform/detail.zig` | builders fed a chunk's frames at a time, giving an overview's columns and a window of detail rows; the columns, the window's rows and a chunk's frames compile-time, a row's frames given at its start. The load a view belongs to (`arena.Loaded`) leaves the type: the deck publishes the load beside core's value | the detail window that follows a deck's playhead; publishing; the numbers in `config` | the builders' pure tests, with the load taken out |
-| 5 | The decoders | the frame decoding of `flac.zig` (pure Zig), `mp3.zig` with `vendor/minimp3/` (C), `pcm.zig`'s unpacking | a decoder fed a frame's bytes, giving its samples into the caller's buffer. The MP3 decoder links C, so it is a module of its own, not reached from core's root | the loader's decoding (`disk/decode.zig`) | the decoders' pure tests, and vectors as data; `tests/encoded/` stays here |
-| 6 | Conversion, after the resampler | `disk/convert.zig` | which source frames a page needs, and the page made at the target rate, through core's resampler (the `sinc` line's move); the page's frames and the target rate compile-time parameters | the arena's page and sample format | `convert`'s pure tests |
+| 5 | The decoders: **moved** (core `a21a6a9`, its `docs/spec/decoders.md`; `audio.pcm.unpack`, `audio.flac.decode`, the module `zlktr_mp3`), the deck's `codec/` and `vendor/minimp3/` deleted | the frame decoding of `flac.zig` (pure Zig), `mp3.zig` with `vendor/minimp3/` (C), `pcm.zig`'s unpacking | a decoder fed a frame's bytes, giving its samples into the caller's buffer. The MP3 decoder links C, so it is a module of its own, not reached from core's root | the loader's decoding (`disk/decode.zig`) | the decoders' pure tests, and vectors as data; `tests/encoded/` stays here |
+| 6 | Conversion, after the resampler: for the desktop's playback, which converts a file once at load to the engine's 44,100 Hz as the deck does (its session's answer); the plan next | `disk/convert.zig` | which source frames a chunk needs, and the chunk made at the target rate as `[2]f32`, through core's resampler, exact at its edges in any order; the chunk's frames and both rates parameters | the arena's 24-bit page written from the chunk's frames | `convert`'s pure tests |
 
 What never moves: the disk thread and its helper, `files/Files.zig`, a drive's life
 (`volume.zig`, `drive.zig`, `Mounter.zig`), the loader (`disk/Loader.zig`), and the settings'

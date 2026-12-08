@@ -44,7 +44,8 @@ these parts of it today:
 |---|---|---|
 | `rt` | `Published`, `PublishedList`, `Ring`, `Generation`: what threads share without a lock | `threads/`, `arena/arena.zig`, `engine/command.zig` |
 | `sinc` | the windowed-sinc resampler, positions and steps | `engine/block.zig`, `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`, `disk/convert.zig` |
-| `audio` | the reading side of the formats: a file's header, where its audio lies, its embedded picture | `disk/Loader.zig`, `disk/decode.zig`, `codec/` |
+| `audio` | the formats: a file's header, where its audio lies, its embedded picture; a WAV's or an AIFF's frames unpacked, a FLAC frame decoded; the waveforms | `disk/Loader.zig`, `disk/decode.zig` |
+| `zlktr_mp3` (a module of its own: it links minimp3) | an MP3's frames decoded | `disk/decode.zig` |
 | `ninep` | the 9P server machine and protocol, the client, the link, the opening, pairing and the table of pairs | `net/tree.zig`, `net/pairing.zig`, `files/Files.zig` |
 | `discovery`, `mdns` | finding devices on the local network | `threads/Net.zig`, `net/multicast.zig` |
 | `listing` | the form of a directory's entries, the same from a drive and a peer | `files/dir.zig`, `disk/browser.zig`, `disk/Loader.zig` |
@@ -52,8 +53,8 @@ these parts of it today:
 | `ids` | a device's uid | `net/identity.zig`, `net/tree.zig`, `files/Files.zig` |
 | `model`, `units`, `constants`, `Refusal` | a waveform's column, the `Device` record, colours, a length converted between rates, shared limits, the names of a load's refusals | `waveform/`, `src/draw/wave.zig`, `net/tree.zig`, `display/`, `disk/Loader.zig` |
 
-The decoders (`src/deck/codec/`), the conversion to the arena's rate and the waveforms are
-still here; [board.md](board.md) says what is to move to the core next.
+The conversion to the arena's rate is still here; [board.md](board.md) says what is to move
+to the core next.
 
 ## 2. The deck program's life and its threads
 
@@ -141,7 +142,7 @@ not fit is refused.
 
 Pages are then made in the file's order. `disk/convert.zig` names the frames of the file a
 page needs. A WAV's or an AIFF's are unpacked; a FLAC's or an MP3's are decoded a frame at a
-time (`src/deck/codec/`; the MP3 decoder is the vendored minimp3). A file at 44,100 Hz is
+time (zlktr-core's `audio` and its `zlktr_mp3`, the vendored minimp3). A file at 44,100 Hz is
 stored as it is. A file at another rate is converted once, through the same resampler the
 decks play with. Each page is published in the arena and taken into the overview and the
 detail rows. The work has a budget of 5,000 us a turn of the thread. After 22 pages the

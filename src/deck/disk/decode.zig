@@ -8,7 +8,7 @@ const std = @import("std");
 const os = @import("os");
 const core = @import("zlktr_core");
 const config = @import("../config.zig");
-const codec = @import("../codec/root.zig");
+const mp3 = @import("zlktr_mp3");
 const sample = @import("../arena/sample.zig");
 const convert = @import("convert.zig");
 
@@ -113,8 +113,8 @@ pub const Decoding = struct {
     /// they are until the next page's are asked for.
     staging: [source_most][2]i32 = undefined,
     decoded: [decoded_most][2]i32 = undefined,
-    block: codec.flac.Block = undefined,
-    mp3: codec.mp3.Decoder = .{},
+    block: core.audio.flac.Samples = undefined,
+    mp3: mp3.Decoder = .{},
 
     /// A file whose header is `header` is to be decoded from its start.
     pub fn begin(self: *Decoding, header: core.audio.Header) void {
@@ -182,7 +182,7 @@ pub const Decoding = struct {
                 const have: usize = @intCast(@min(end, window.arrived()) -| bytes.offset);
                 const held: []const u8 = if (have == 0) &.{} else window.bytes[@intCast(bytes.offset - window.base)..][0..@intCast(@min(have, bytes.len))];
                 const out = self.staging[0..needs.count];
-                codec.pcm.unpack(info, held, out);
+                core.audio.pcm.unpack(info, held, out);
                 return .{ .ready = out };
             },
             .flac, .mp3 => {
@@ -282,7 +282,7 @@ pub const Decoding = struct {
         switch (header) {
             .pcm => unreachable,
             .flac => |info| {
-                const frame = codec.flac.decode(&info, bytes, &self.block) catch |e| switch (e) {
+                const frame = core.audio.flac.decode(&info, bytes, &self.block) catch |e| switch (e) {
                     error.Truncated => return short(window),
                     error.BadFrame => return self.fail(.bad_frame),
                     error.BadChecksum => return self.fail(.bad_checksum),

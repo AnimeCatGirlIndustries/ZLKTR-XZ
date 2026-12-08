@@ -15,7 +15,6 @@
 //!   machine     the owner of the machine's state: its start and stop, the outputs, in order
 //!   files       files on a drive or a peer: what is asked of one, and the ring that asks, never waiting
 //!   engine      a deck's state, the platter's state machine, and the block made from them
-//!   codec       the decoders: a WAV's, an AIFF's, a FLAC's and an MP3's frames (their headers are core's)
 //!   waveform    a track's overview and detail, made as it loads
 //!   scene       the screen as data: a list of draw commands made from what the threads publish
 //!   display     what draws on the panel: the card, the GPU's command stream, the painter
@@ -37,7 +36,6 @@ pub const control = @import("control/root.zig");
 pub const machine = @import("machine/root.zig");
 pub const files = @import("files/root.zig");
 pub const engine = @import("engine/root.zig");
-pub const codec = @import("codec/root.zig");
 pub const waveform = @import("waveform/root.zig");
 pub const disk = @import("disk/root.zig");
 pub const net = @import("net/root.zig");
@@ -60,7 +58,6 @@ test {
     _ = machine;
     _ = files;
     _ = engine;
-    _ = codec;
     _ = waveform;
     _ = disk;
     _ = net;
