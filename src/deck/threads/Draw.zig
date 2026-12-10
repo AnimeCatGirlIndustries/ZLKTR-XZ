@@ -31,6 +31,7 @@ const detail = @import("../waveform/detail.zig");
 const Display = @import("../display/root.zig").xdj_xz.Display;
 const Backlight = @import("../display/root.zig").xdj_xz.Backlight;
 const Controls = @import("Controls.zig");
+const screen_model = @import("screen_model.zig");
 const info = @import("../app/info.zig");
 const links = @import("../links/root.zig");
 const Connection = @import("../net/connection.zig").Connection;
@@ -133,6 +134,8 @@ connection: Connection = .{},
 jog_display: links.jog_display.Mode = .simple,
 /// The mixer's settings, as the controls thread last said them: MIXER's rows.
 mixer: links.mixer_frame.Settings = .{},
+/// The shown tab's rows, made each frame while the menu is open.
+menu_rows: screen_model.Rows = .{},
 /// The panel's light: put out while the machine is in standby, as the controls thread
 /// publishes the machine's state.
 backlight: Backlight = .{},
@@ -309,7 +312,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         } else if (published.generation() != 0) self.missed +%= 1;
     }
     const pairing = if (self.code) |*code| code else null;
-    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .versions = self.of_info.versions, .status = &self.status, .pairing = pairing, .jog_display = self.jog_display, .mixer = self.mixer, .connection = &self.connection } else null;
+    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .rows = screen_model.menuRows(m.tab, .{ .versions = self.of_info.versions, .status = &self.status, .pairing = pairing, .jog_display = self.jog_display, .mixer = self.mixer, .connection = &self.connection }, &self.menu_rows) } else null;
     const browsing: ?scene.browser.Shown = if (self.browser) |b| .{ .selection = b, .page = &self.browser_page } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
     scene.screen.build(list, &decks, open, browsing, pairing, &self.overlays, at);

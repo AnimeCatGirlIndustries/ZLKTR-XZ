@@ -25,7 +25,8 @@ is in [net.md](net.md).
 | `src/deck/scene/screen.zig` | the frame's list type, its order, the blink |
 | `src/deck/scene/decks.zig` | the ground, side columns, bands, strips, lanes |
 | `src/deck/scene/overlay.zig` | each deck's flank block and brake/start/lift panel |
-| `src/deck/scene/menu.zig` | the settings menu and what each row says |
+| `src/deck/scene/menu.zig` | the settings menu: its tabs and a tab's rows, each a label and what it says |
+| `src/deck/threads/screen_model.zig` | the screen's model made from the program: what each menu row says |
 | `src/deck/scene/browser.zig` | the file browser |
 | `src/deck/scene/pairing.zig` | the pairing code's box |
 | `src/deck/scene/targets.zig` | every touch target's place; read by the scene and by the controller |
@@ -444,7 +445,7 @@ A key found already down at a link's first reply is not a press.
 | NETWORK | 3 | `PORT` | its port, or `--` | |
 | NETWORK | 4 | `FILES` (a cell) | `BROWSE SERVER`; `NO SERVER` dim | opens the file browser |
 
-INFO's nineteen rows (`targets.InfoRow`, `menu.value`). A heading is its label in `chosen`.
+INFO's nineteen rows (`targets.InfoRow`, `screen_model.value`). A heading is its label in `chosen`.
 A value that could not be had is dim.
 
 | Row | Label | Value | From |
@@ -564,7 +565,8 @@ against these in turn; the first that takes it ends it.
 | The decks' view, the tempo's text, where a deck is heard | `src/deck/scene/decks.zig` | pure |
 | The overlay's cells, marks, blink, dark, pop | `src/deck/scene/overlay.zig` | pure |
 | Every target's place, hit-testing, the overlay's times | `src/deck/scene/targets.zig` | pure |
-| The menu's tabs, rows and values | `src/deck/scene/menu.zig` | pure |
+| The menu's tabs and rows: a heading, a dim row, a row to touch, the scroll, the largest | `src/deck/scene/menu.zig` | pure |
+| What each menu row says of the program | `src/deck/threads/screen_model.zig` | pure |
 | The browser's largest frame, a stale page, the chosen row's mark, a long name short of the row's end | `src/deck/scene/browser.zig` | pure |
 | The pairing box | `src/deck/scene/pairing.zig` | pure |
 | The face: every printable character to U+00FF its own glyph, the box past it, the page as the file draws it | `src/deck/scene/face.zig` | pure |
@@ -592,7 +594,7 @@ The areas are `deck` (the pure suites and `src/draw/`), `display`, and `far`.
 | Move or size a part | its entry in `config.screen`, or its place in `targets.zig` when a touch reads it |
 | Add a touch target | its box and hit-test in `targets.zig`, its drawing in the scene, its action in `step.zig` |
 | Add a view | a file in `src/deck/scene/` with `build` and `worst`; its place in `screen.build` and in `screen.List`'s sums |
-| Add a row to a tab | the tab's enum in `targets.zig`, its label and value in `menu.zig` |
+| Add a row to a tab | the tab's enum in `targets.zig`, its label and value in `threads/screen_model.zig` |
 | Add an INFO value | a field of `info.Status`, its read in `lifecycle.gather`, its row |
 | Add an ink | `palette.zig`: the number and its colour, in step |
 | Add a character | its drawing in `face.zig` `drawn`, its case in `drawing` |
@@ -643,7 +645,7 @@ proposed until the engine's spec says what a deck holds.
 ### The mixer's settings
 
 The MIXER tab holds the mixer's seven validated settings, as built: the menu's rows table
-above (`targets.MixerRow`, `scene/menu.zig`). Their meaning is core's settings table (rows
+above (`targets.MixerRow`, `threads/screen_model.zig`). Their meaning is core's settings table (rows
 `mixer.*`); the bytes are the links line's ([links.md](links.md), "The mixer's settings").
 The shape, for any setting added:
 
@@ -694,7 +696,7 @@ desktop and checked on the emulator and the unit. What that asks of this compone
   |---|---|
   | `engine.Report`, `lane.Said`, `arena.Loaded` (`decks.of`) | the mapping moves to `screen_model`, with its tests; `DeckView` is the model's deck, its loop a `Loop` of the scene's own (a state, an in and an out) |
   | `net.pairing.Pairing` (the pairing box, INFO's PEER) | built: the type is the scene's own (`scene/pairing.zig` `Pairing`: the code's figures, its deadline, the tries left, why it ended and when, the desktop's name, all of them core's types or plain), made by the deck-net thread from core's view (`Pairing.of`) |
-  | `info.Versions`, `info.Status`, `net.Connection`, `jog_display.Mode`, `mixer_frame.Settings`, `volume` (the menu's rows) | rows of text: each a label, its value and its ink, and whether a touch acts on it. What each row says of the program (`menu.value`, `networkValue`, the MIXER and DECK values) moves to `screen_model` with its tests; the scene draws tabs and rows |
+  | `info.Versions`, `info.Status`, `net.Connection`, `jog_display.Mode`, `mixer_frame.Settings`, `volume` (the menu's rows) | built: rows of text (`menu.Row`: a label, its value or none for a heading, whether it is dim, whether a touch acts on it). What each row says of the program (`screen_model.menuRows`, `value`, `networkValue`, the MIXER and DECK words) is the program's side, with its tests; the scene draws tabs and rows and imports nothing of the program |
   | `control/settings.zig` (`Settings`, `Knob`, `Preset`: the overlay) | stays as it is: it is pure and is to move to core as the controls' meaning ("What moves to core", the controls' row); the scene then imports it from core. No copy is made meanwhile |
   | `disk/browser.zig` (`View`, `Source`: the browser) | stays until the files' vocabulary and the navigator's paging move to core (the files' row there); then from core |
   | `config.zig`'s `panel` and `screen` | the scene's numbers, carried with it to core, or given it as compile-time parameters there |
