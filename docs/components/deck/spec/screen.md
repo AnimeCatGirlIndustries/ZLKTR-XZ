@@ -206,7 +206,8 @@ The thread publishes `Draw.Said`: `frames`, `repeated`, `late`, `dropped`,
 It keeps the panel's rate: a frame given at each frame's end, so the display takes a flip
 at nearly every one. The display area's case holds it to that on the emulator, by the
 display's own counts over two seconds of a playing deck (at least 800 flips a thousand
-frames).
+frames), on a run with the links unheld; `origin`'s runners, the links held, cannot paint a
+frame inside a period, and there the rate is said and not judged.
 
 ## The frame
 

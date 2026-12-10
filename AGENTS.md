@@ -89,7 +89,7 @@ panel, or a real peer.
 | Pure code: `engine`, `jog`, `control`, `scene`, `arena`, `waveform`, `src/draw/`, numbers in `config.zig` | nothing |
 | `src/deck/audio/`, `src/deck/threads/deck.zig`, `src/deck/app/` | `-Dtest-area=deck` |
 | `src/deck/links/`, `src/deck/threads/Controls.zig` | `-Dtest-area=links -Dtest-area=far` |
-| `src/deck/display/`, `src/deck/threads/Draw.zig` | `-Dtest-area=display` |
+| `src/deck/display/`, `src/deck/threads/Draw.zig` | `-Dtest-area=display`, here with `-Dlink-hold-us=0` |
 | `src/deck/files/`, `src/deck/disk/`, `src/deck/threads/Disk.zig` | `-Dtest-area=drive` |
 | `src/deck/net/`, `src/deck/threads/Net.zig` | `-Dtest-area=deck` |
 | `src/supervisor/` | `-Dtest-area=supervisor -Dtest-area=boot`; its stop also `restart`; its recovery plan also `recovery` |
@@ -121,6 +121,11 @@ The emulator holds the mixer's and the jogs' ready lines 20 ms a frame, which `o
 runners need: no start there is about those links at the unit's rate. This machine carries
 them unheld, so a change to `src/deck/links/`, `threads/Controls.zig` or the jog's code is
 also run here with `-Dlink-hold-us=0` on its areas.
+
+The same holds the panel's rate: `origin`'s runners cannot paint a frame inside a period
+(up to 17.6 ms against the panel's 16.24), so a held run says the display's rate and does
+not judge it. A change to the display or the draw thread is run here with
+`-Dlink-hold-us=0` on the display area, where the rate is judged.
 
 When this host's one-minute load is above 50, no emulator run here says anything: binaries
 meet their budgets on the host's load, not the code. Then nothing waits on a run here; the

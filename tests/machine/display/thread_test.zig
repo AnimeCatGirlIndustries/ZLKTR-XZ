@@ -155,7 +155,11 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
 
     // the deck playing, its lane scrolling: the display takes a flip at nearly every frame's
     // end over two seconds, the panel's rate. A thread held to half the rate (the kernel's
-    // flip event a frame late, as one kernel had it) would be near five hundred thousandths
+    // flip event a frame late, as one kernel had it) would be near five hundred thousandths.
+    // Judged with the links unheld (-Dlink-hold-us=0), on the development machine: 1000
+    // thousandths in each of three runs. On origin's runners, the links held, a frame's
+    // painting takes up to 17.6 ms against the 16.24 ms period, and they gave 528: there the
+    // runner says the rate and does not judge it
     far.displayCount();
     far.sleepMs(2000);
     far.displayRate(800, 1000);
