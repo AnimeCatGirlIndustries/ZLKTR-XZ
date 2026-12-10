@@ -14,10 +14,11 @@
 //!                            replaced by something else
 //!
 //! Neither is part of `zig build` or `zig build test`: the userland comes from Alpine's
-//! packages, which are fetched (the network, and Docker), each pinned to a version and to
-//! its file's SHA-256. An image is put together in one container (`alpine`, below, on the
-//! build machine's own processor: nothing of the deck's is run there), which writes the
-//! archive to its standard output; Zig keeps it while nothing it was made from has changed.
+//! packages, each pinned to a version and to its file's SHA-256, and given from the store of
+//! pinned files or fetched from Alpine's mirror the first time (zbuild/apk.zig). An image is
+//! put together in one container (Docker; `alpine`, below, on the build machine's own
+//! processor: nothing of the deck's is run there), which writes the archive to its standard
+//! output; Zig keeps it while nothing it was made from has changed.
 //!
 //! What the supervisor's utility plan (src/supervisor/plan.zig) expects at which path, and
 //! what the packaging project's tools run over SSH, is why each entry of the utility root
@@ -32,24 +33,15 @@
 //! keys, since nothing could log in to one.
 const std = @import("std");
 const sibling = @import("sibling.zig");
+const apk = @import("apk.zig");
 
-/// Where the userland comes from: Alpine's packages for 32-bit ARM with hardware floating
-/// point (musl), which is what the deck is.
+/// Where the userland comes from: Alpine's packages (zbuild/apk.zig) for 32-bit ARM with
+/// hardware floating point (musl), which is what the deck is.
 pub const alpine = struct {
     /// The container the image is put together in, by its digest: its `apk`, shell and cpio
     /// are the tools; nothing of it goes into the image.
     pub const container = "alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab";
-    pub const release = "v3.21";
     pub const arch = "armv7";
-    pub const mirror = "https://dl-cdn.alpinelinux.org/alpine";
-};
-
-pub const Package = struct {
-    name: []const u8,
-    version: []const u8,
-    repository: enum { main, community },
-    /// Of the package's file, `<name>-<version>.apk`.
-    sha256: []const u8,
 };
 
 /// What of ours goes into an image, from this build: a program it compiled or a file of
@@ -80,9 +72,10 @@ pub const Root = struct {
     step: []const u8,
     /// Every package unpacked, the ones the others need among them: the list is whole, and
     /// the build stops when what was unpacked is anything else. Alpine keeps one version of
-    /// a package in a release: when it moves on, the file is gone, the build says so, and
-    /// the pin moves in the description, by hand.
-    packages: []const Package,
+    /// a package in a release: when it moves on, the file is gone from the mirror, and an
+    /// image is made from the store of pinned files (zbuild/apk.zig) until the pin moves in
+    /// the description, by hand.
+    packages: []const apk.Package,
     /// What is kept of the packages, as shell patterns from their root: the programs and
     /// the libraries they load. Nothing else of a package is in the image: no package
     /// database, no configuration, no script.
@@ -108,7 +101,7 @@ pub const Root = struct {
 
 /// The packages every root here has: the shell and the small tools, the SSH server, the
 /// next kernel's loader, and what they are linked to.
-pub const packages = [_]Package{
+pub const packages = [_]apk.Package{
     // the shell and every small tool, the DHCP client, zcip and getty
     .{ .name = "busybox", .version = "1.37.0-r15", .repository = .main, .sha256 = "f88c3608ac88fb9b799c55452bad37bfdaacd216fb4f8824f7257083b7448f0d" },
     // the SSH server
@@ -258,6 +251,7 @@ pub fn image(b: *std.Build, d: Root, keys: std.Build.LazyPath) std.Build.LazyPat
         .file => |file| container.addFileArg(file),
     };
     container.addFileArg(keys);
+    for (d.packages) |p| container.addFileArg(apk.fetch(b, p, alpine.arch));
     return container.captureStdOut(.{ .basename = image_name });
 }
 
@@ -311,7 +305,7 @@ pub fn steps(b: *std.Build, with: Owner, d: Root) Made {
     manifest.addFileArg(made);
     manifest.addFileArg(with.keys);
     const out = manifest.addOutputDirectoryArg(d.kind);
-    manifest.addArgs(&.{ d.installed(b), b.root.root_dir.path orelse ".", b.fmt("{d}", .{limit_bytes}), alpine.container, alpine.release, alpine.arch });
+    manifest.addArgs(&.{ d.installed(b), b.root.root_dir.path orelse ".", b.fmt("{d}", .{limit_bytes}), alpine.container, apk.release, alpine.arch });
     for (d.packages) |p| manifest.addArgs(&.{ "--package", b.fmt("{s}={s}={s}", .{ p.name, p.version, p.sha256 }) });
     for (d.ours) |entry| switch (entry.from) {
         .program => |program| manifest.addPrefixedArtifactArg(b.fmt("--ours={s}=", .{entry.path}), program),
@@ -320,7 +314,7 @@ pub fn steps(b: *std.Build, with: Owner, d: Root) Made {
     for (d.tools) |t| manifest.addArg(b.fmt("--tool={s}={s}={s}", .{ t.command, t.path, t.package orelse "" }));
     if (d.kernel_variant) |variant| manifest.addArg(b.fmt("--kernel-variant={s}", .{variant}));
     const install = b.addInstallDirectory(.{ .source_dir = out, .install_dir = .prefix, .install_subdir = d.installed(b) });
-    b.step(d.step, b.fmt("Make the {s} root image (needs Docker, the network and the SSH keys' file)", .{d.kind})).dependOn(&install.step);
+    b.step(d.step, b.fmt("Make the {s} root image (needs Docker and the SSH keys' file; the network for a pinned package not in the store)", .{d.kind})).dependOn(&install.step);
 
     const publish = b.addRunArtifact(with.tool);
     publish.has_side_effects = true;
@@ -351,8 +345,9 @@ pub fn toolTests(b: *std.Build) *std.Build.Step.Compile {
 }
 
 /// What the container runs: the description as a shell script. Its arguments are the files
-/// of the description's `ours`, in order, and then the keys; the archive is its standard
-/// output and everything it says is on its standard error.
+/// of the description's `ours`, in order, then the keys, then the packages' files, each
+/// already held to its pin (zbuild/apk.zig); the archive is its standard output and
+/// everything it says is on its standard error.
 fn script(b: *std.Build, d: Root) []const u8 {
     var text: std.ArrayList(u8) = .empty;
     const add = struct {
@@ -366,14 +361,10 @@ fn script(b: *std.Build, d: Root) []const u8 {
     add(&text, b, "for f; do case \"$f\" in /*) ;; *) f=\"$PWD/$f\" ;; esac; set -- \"$@\" \"$f\"; shift; done", .{});
     add(&text, b, "mkdir /apks /packages /image", .{});
 
-    // the packages: each fetched by its name and version, and held to its SHA-256
-    add(&text, b, "cd /apks", .{});
+    // the packages' files, by their names
     var pinned: std.ArrayList(u8) = .empty;
-    for (d.packages) |p| {
-        const file = b.fmt("{s}-{s}.apk", .{ p.name, p.version });
-        const url = b.fmt("{s}/{s}/{t}/{s}/{s}", .{ alpine.mirror, alpine.release, p.repository, alpine.arch, file });
-        add(&text, b, "wget -q -O {s} {s} || fail \"{s} is not at {s}: when Alpine has moved on from that version, the pin in the image's description (zbuild/) moves with it\"", .{ file, url, file, url });
-        add(&text, b, "echo \"{s}  {s}\" | sha256sum -c - >/dev/null 2>&1 || fail \"{s} is not the file that is pinned: its SHA-256 is $(sha256sum < {s} | cut -d' ' -f1)\"", .{ p.sha256, file, file, file });
+    for (d.packages, d.ours.len + 2..) |p, n| {
+        add(&text, b, "cp \"${{{d}}}\" /apks/{s}", .{ n, p.file(b) });
         pinned.appendSlice(b.allocator, b.fmt("{s}-{s} ", .{ p.name, p.version })) catch @panic("OOM");
     }
     // unpacked for the deck's processor without running anything of theirs, and the set
