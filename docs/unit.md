@@ -98,10 +98,14 @@ it on a unit is the controller's.
 4. Restart. Keep the last image proven on the unit selected as the way back, and
    `xs image remove` what is superseded.
 
-To load an image without selecting it: `touch /run/deck.hold; kill -TERM $(pidof deck)` on
-the unit, `echo 0 >` each `/sys/bus/usb/devices/1-1.*/authorized` for a stick still plugged
-(`xs load` refuses while a block device exists), then `xs load NAME --stop-deck`. `xs load`
-takes a name, a boot file or a package's directory; it does not package.
+To load an image without selecting it: `echo 0 >` each `/sys/bus/usb/devices/1-1.*/authorized`
+on the unit for a stick still plugged (`xs load` refuses while a block device exists), then
+`xs load NAME`. On an image whose supervisor has the kexec restart (zlktr-xz `22ee467` and
+after) it loads the kernel and asks PID 1 for a restart: the supervisor's stop ends the
+program and the services and lets the sticks and the volumes go, then starts the loaded
+kernel. On an older image that restart goes through the loader instead, and the load times
+out and says so: select the new image and restart. `xs load` takes a name, a boot file or a
+package's directory; it does not package.
 
 A restart sometimes boots recovery from NAND B instead (`zlktr.source=nand-b` in
 `/proc/cmdline`; `xzii.source=` from a loader not yet reinstalled): the boot loader asks for this machine's address once and can miss.
