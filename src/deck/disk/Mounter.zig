@@ -33,8 +33,10 @@ pub const Request = union(enum) {
     sweep,
     /// Mount this block device, which holds exFAT, as the socket's drive.
     mount: struct { socket: Socket, name: volume.Name },
-    /// Unmount the socket's drive: every file on it is closed, and so is its root.
-    unmount: Socket,
+    /// Unmount the socket's drive: every file on it is closed, and so is its root. `gone`:
+    /// the stick has been pulled, so a drive the kernel still says is busy at the end of
+    /// the tries is detached, not left mounted.
+    unmount: struct { socket: Socket, gone: bool },
     /// The next entries of a drive's directory, for the list `id` names (`files.Files`,
     /// `listOwed`): into the op's own buffer, which is its asker's until the answer.
     list: struct { id: files.flights.Id, fd: i32, into: [*]u8, len: u32 },
@@ -129,7 +131,7 @@ fn body(self: *Mounter, thread: *Thread) Thread.Ended {
         const given: Answer = switch (request) {
             .sweep => sweep(),
             .mount => |m| .{ .mounted = .{ .socket = m.socket, .root = mount(m.socket, &m.name) } },
-            .unmount => |socket| .{ .unmounted = .{ .socket = socket, .made = unmount(dirOf(socket)) } },
+            .unmount => |asked| .{ .unmounted = .{ .socket = asked.socket, .made = unmount(dirOf(asked.socket), asked.gone) } },
             .list => |l| .{ .listed = .{ .id = l.id, .result = switch (files.dir.list(l.fd, l.into[0..l.len])) {
                 .listed => |n| @intCast(n),
                 .failed => |e| -@as(i32, @backingInt(e)),
@@ -163,7 +165,7 @@ fn mount(socket: Socket, device_name: *const volume.Name) ?i32 {
     }
     const root = os.sys.open(dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse {
         log.warn("{s} is mounted at {s} and its root cannot be opened: unmounted again", .{ device, dir });
-        _ = unmount(dir);
+        _ = unmount(dir, false);
         return null;
     };
     log.info("{s} is mounted at {s}", .{ device, dir });
@@ -171,9 +173,11 @@ fn mount(socket: Socket, device_name: *const volume.Name) ?i32 {
 }
 
 /// Unmount what is mounted at `dir`, asked again while the kernel answers that it is busy:
-/// it lets go of a file closed through a ring a moment after the close's completion.
-/// True when nothing is mounted there at the end.
-fn unmount(dir: [*:0]const u8) bool {
+/// it lets go of a file closed through a ring a moment after the close's completion. A drive
+/// whose stick is `gone` and is still busy at the end is detached: its mount point is free
+/// at once, and the kernel lets the device go when a read still held on it fails. True when
+/// nothing is mounted there at the end.
+fn unmount(dir: [*:0]const u8, gone: bool) bool {
     const until = os.sys.monotonicNs() + config.disk.unmount_within_ms * std.time.ns_per_ms;
     var tries: u32 = 1;
     while (true) : (tries += 1) {
@@ -185,6 +189,11 @@ fn unmount(dir: [*:0]const u8) bool {
                 return true;
             },
             .BUSY => if (os.sys.monotonicNs() >= until) {
+                if (gone) {
+                    const detached = os.mount.detach(dir);
+                    log.warn("{s} is still busy after {d} ms and its stick is gone: detached ({t})", .{ dir, config.disk.unmount_within_ms, detached });
+                    return detached == .SUCCESS;
+                }
                 log.warn("{s} is still busy after {d} ms: not unmounted", .{ dir, config.disk.unmount_within_ms });
                 return false;
             },
@@ -212,7 +221,7 @@ fn sweep() Answer {
     while (left.next()) |target| {
         var buf: [256]u8 = undefined;
         const dir = std.fmt.bufPrintSentinel(&buf, "{s}", .{target}, 0) catch continue;
-        if (unmount(dir)) {
+        if (unmount(dir, false)) {
             log.warn("{s} was left mounted by a program that did not stop: unmounted", .{target});
             unmounted +|= 1;
         } else refused +|= 1;

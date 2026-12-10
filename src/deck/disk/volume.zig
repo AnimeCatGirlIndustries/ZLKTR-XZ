@@ -118,8 +118,9 @@ pub const Effect = union(enum) {
     /// It is leaving: nothing more is asked of it, and what was loaded from it is gone.
     /// `quiet` follows when what was in flight has come back and its files are closed.
     detach,
-    /// Unmount it (`unmounted`).
-    unmount,
+    /// Unmount it (`unmounted`). `gone`: its stick has been pulled, so it may be detached if
+    /// it will not unmount.
+    unmount: struct { gone: bool },
 };
 
 /// What one event leaves to be done: at most two things, in order.
@@ -177,7 +178,7 @@ pub const Drive = struct {
             .stuck => |held| {
                 self.wait(name);
                 self.state = .{ .leaving = .{ .name = held, .why = .pulled, .unmounting = true } };
-                effects.add(.unmount);
+                effects.add(.{ .unmount = .{ .gone = true } });
             },
             // the first that holds exFAT is the drive: what appears beside it is not looked at
             .mounting, .present, .ejected => {},
@@ -247,7 +248,7 @@ pub const Drive = struct {
         if (held.then_leave) |why| {
             // never attached, so nothing of it is in flight: unmounted at once
             self.state = .{ .leaving = .{ .name = held.name, .why = why, .unmounting = true } };
-            effects.add(.unmount);
+            effects.add(.{ .unmount = .{ .gone = why == .pulled } });
             return;
         }
         self.state = .{ .present = held.name };
@@ -272,7 +273,7 @@ pub const Drive = struct {
         switch (self.state) {
             .leaving => |*held| if (!held.unmounting) {
                 held.unmounting = true;
-                effects.add(.unmount);
+                effects.add(.{ .unmount = .{ .gone = held.why == .pulled } });
             },
             else => {},
         }
@@ -427,7 +428,7 @@ test "an answer for a device since gone is not another's" {
     try testing.expect(d.state == .refused);
 }
 
-test "a stick pulled: nothing more is asked of it, and it is unmounted once nothing of it is in flight" {
+test "a stick pulled: nothing more is asked of it, and it is unmounted once nothing of it is in flight, gone, so that it may be detached" {
     var d = try presentDrive();
     try expectEffects(&.{.detach}, d.on(.{ .removed = sda1 }));
     try testing.expectEqual(Why.pulled, d.state.leaving.why);
@@ -435,7 +436,7 @@ test "a stick pulled: nothing more is asked of it, and it is unmounted once noth
     try expectEffects(&.{}, d.on(.{ .removed = sda }));
     // not unmounted until what was in flight has come back and its files are closed
     try testing.expect(!d.state.leaving.unmounting);
-    try expectEffects(&.{.unmount}, d.on(.quiet));
+    try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, d.on(.quiet));
     // said once
     try expectEffects(&.{}, d.on(.quiet));
     try expectEffects(&.{}, d.on(.{ .unmounted = true }));
@@ -447,7 +448,7 @@ test "a stick ejected is let go and stays in its socket until it is pulled" {
     try expectEffects(&.{.detach}, d.on(.eject));
     // asked twice: once
     try expectEffects(&.{}, d.on(.eject));
-    try expectEffects(&.{.unmount}, d.on(.quiet));
+    try expectEffects(&.{.{ .unmount = .{ .gone = false } }}, d.on(.quiet));
     try expectEffects(&.{}, d.on(.{ .unmounted = true }));
     try testing.expectEqualStrings("sda1", d.state.ejected.slice());
     // it is not mounted again where it sits
@@ -457,11 +458,11 @@ test "a stick ejected is let go and stays in its socket until it is pulled" {
     try testing.expect(d.state == .absent);
 }
 
-test "a stick ejected and pulled before it was unmounted is simply gone" {
+test "a stick ejected and pulled before it was unmounted is simply gone, and its unmount may detach it" {
     var d = try presentDrive();
     _ = d.on(.eject);
     _ = d.on(.{ .removed = sda1 });
-    try expectEffects(&.{.unmount}, d.on(.quiet));
+    try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, d.on(.quiet));
     _ = d.on(.{ .unmounted = true });
     try testing.expect(d.state == .absent);
 }
@@ -469,7 +470,7 @@ test "a stick ejected and pulled before it was unmounted is simply gone" {
 test "the program stopping lets a drive go as an eject does" {
     var d = try presentDrive();
     try expectEffects(&.{.detach}, d.on(.stop));
-    try expectEffects(&.{.unmount}, d.on(.quiet));
+    try expectEffects(&.{.{ .unmount = .{ .gone = false } }}, d.on(.quiet));
     _ = d.on(.{ .unmounted = true });
     try testing.expect(d.state == .ejected);
     // and with nothing mounted there is nothing to do
@@ -484,7 +485,7 @@ test "a stick pulled, or the program stopping, while it is being mounted: unmoun
     _ = d.on(.{ .checked = .{ .name = sda1, .holds = .exfat } });
     try expectEffects(&.{}, d.on(.{ .removed = sda1 }));
     // the mount was made all the same: never attached, so unmounted at once
-    try expectEffects(&.{.unmount}, d.on(.{ .mounted = true }));
+    try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, d.on(.{ .mounted = true }));
     _ = d.on(.{ .unmounted = true });
     try testing.expect(d.state == .absent);
 
@@ -500,7 +501,7 @@ test "a stick pulled, or the program stopping, while it is being mounted: unmoun
     _ = f.on(.{ .added = sda1 });
     _ = f.on(.{ .checked = .{ .name = sda1, .holds = .exfat } });
     _ = f.on(.stop);
-    try expectEffects(&.{.unmount}, f.on(.{ .mounted = true }));
+    try expectEffects(&.{.{ .unmount = .{ .gone = false } }}, f.on(.{ .mounted = true }));
     _ = f.on(.{ .unmounted = true });
     try testing.expect(f.state == .ejected);
 }
@@ -510,7 +511,7 @@ test "a stick plugged before the last is let go waits its turn" {
     _ = d.on(.{ .removed = sda1 });
     // the next stick is in already, while the first's files are still being closed
     try expectEffects(&.{}, d.on(.{ .added = sdb1 }));
-    try expectEffects(&.{.unmount}, d.on(.quiet));
+    try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, d.on(.quiet));
     // the socket is free: the one that waited is asked what it holds
     try expectEffects(&.{.{ .check = sdb1 }}, d.on(.{ .unmounted = true }));
     try expectEffects(&.{.{ .mount = sdb1 }}, d.on(.{ .checked = .{ .name = sdb1, .holds = .exfat } }));
@@ -535,7 +536,7 @@ test "a drive that will not unmount keeps its mount point; the next stick has it
     try expectEffects(&.{}, d.on(.{ .unmounted = false }));
     try testing.expectEqualStrings("sda1", d.state.stuck.slice());
     // another stick: the unmount again, before anything of the new one
-    try expectEffects(&.{.unmount}, d.on(.{ .added = sdb1 }));
+    try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, d.on(.{ .added = sdb1 }));
     try expectEffects(&.{.{ .check = sdb1 }}, d.on(.{ .unmounted = true }));
     try testing.expectEqualStrings("sdb1", d.state.checking.slice());
 }

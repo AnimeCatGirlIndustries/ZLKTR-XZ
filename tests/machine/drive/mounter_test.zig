@@ -39,7 +39,7 @@ fn mountedAt(dir: []const u8) bool {
     return false;
 }
 
-test "the helper mounts a stick for its socket and hands over its root; an unmount with a file held is refused to the end of its tries, and made once it is closed" {
+test "the helper mounts a stick for its socket and hands over its root; an unmount with a file held is refused to the end of its tries, and made once it is closed; a gone stick's still held is detached" {
     const socket: Socket = .usb_1;
     const events = try os.uevent.open();
     defer os.sys.close(events);
@@ -63,7 +63,7 @@ test "the helper mounts a stick for its socket and hands over its root; an unmou
 
     // asked to unmount while a file is held open: refused to the end of its tries, said so,
     // and the drive is still mounted
-    try testing.expect(mounter.ask(.{ .unmount = socket }));
+    try testing.expect(mounter.ask(.{ .unmount = .{ .socket = socket, .gone = false } }));
     const asked = os.sys.monotonicNs();
     const refused = (try awaitAnswer(&mounter)).unmounted;
     const took_ms = (os.sys.monotonicNs() - asked) / std.time.ns_per_ms;
@@ -74,14 +74,31 @@ test "the helper mounts a stick for its socket and hands over its root; an unmou
     // with the file and the root closed it is unmounted
     os.sys.close(held);
     os.sys.close(root);
-    try testing.expect(mounter.ask(.{ .unmount = socket }));
+    try testing.expect(mounter.ask(.{ .unmount = .{ .socket = socket, .gone = false } }));
     const unmounted = (try awaitAnswer(&mounter)).unmounted;
     try testing.expectEqual(socket, unmounted.socket);
     try testing.expect(unmounted.made);
     try testing.expect(!mountedAt("/run/stick/1"));
     // asked again with nothing mounted there: the same end, said as made
-    try testing.expect(mounter.ask(.{ .unmount = socket }));
+    try testing.expect(mounter.ask(.{ .unmount = .{ .socket = socket, .gone = false } }));
     try testing.expect((try awaitAnswer(&mounter)).unmounted.made);
+
+    // mounted again, a file held open, and its stick said to be gone: busy to the end of the
+    // tries, then detached. Its mount point is free at once, the file held still works, and
+    // the kernel lets the drive go when it is closed
+    try testing.expect(mounter.ask(.{ .mount = .{ .socket = socket, .name = name } }));
+    const again = (try awaitAnswer(&mounter)).mounted;
+    const again_root = again.root.?;
+    const still = linux.openat(again_root, "by-the-helper", .{ .ACCMODE = .WRONLY }, 0);
+    try testing.expect(!os.sys.failed(still));
+    const still_held: i32 = @intCast(still);
+    try testing.expect(mounter.ask(.{ .unmount = .{ .socket = socket, .gone = true } }));
+    const detached = (try awaitAnswer(&mounter)).unmounted;
+    try testing.expect(detached.made);
+    try testing.expect(!mountedAt("/run/stick/1"));
+    try testing.expect(!os.sys.failed(linux.write(still_held, "held", 4)));
+    os.sys.close(still_held);
+    os.sys.close(again_root);
 
     try bench.pulled(events, socket, &name);
     far.stickClean(socket);

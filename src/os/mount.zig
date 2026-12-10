@@ -57,6 +57,14 @@ pub fn unmount(target: [*:0]const u8) linux.E {
     return linux.errno(linux.umount2(target, 0));
 }
 
+/// Take the file system mounted on `target` out of the tree at once, though something on it
+/// is held open: lazily, so the kernel lets it go, and its device, when the last file on it
+/// is closed. Only for a file system whose device is gone, where nothing written can reach
+/// it anyway. The kernel's error: SUCCESS when it is out of the tree.
+pub fn detach(target: [*:0]const u8) linux.E {
+    return linux.errno(linux.umount2(target, linux.MNT.DETACH));
+}
+
 /// Make the file system mounted on `target` read-only where it stands, though something on
 /// it is held open: what was written to it is on its device when this returns. The kernel's
 /// error: SUCCESS when it is read-only.

@@ -663,10 +663,10 @@ fn apply(self: *Disk, all: *Files, socket: Socket, effects: volume.Effects) !voi
             _ = try all.detach(volumeOf(socket));
             self.closing[s] = true;
         },
-        .unmount => {
+        .unmount => |asked| {
             // a drive that was mounted and never attached still has its root open
             self.closeRoot(socket);
-            self.owed[s] = .{ .unmount = socket };
+            self.owed[s] = .{ .unmount = .{ .socket = socket, .gone = asked.gone } };
         },
     };
     const state = &self.drives[s].state;
