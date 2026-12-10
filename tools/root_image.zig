@@ -7,6 +7,14 @@
 //!       FILE holds SSH public keys, one a line, at least one, and nothing that is not one:
 //!       it is copied to OUT. Otherwise the build stops here, saying what FILE is.
 //!
+//!   root_image archive STEP CPIO OUT
+//!       CPIO is a root's archive in the kernel's newc form, as BusyBox's cpio wrote it in the
+//!       container: its entries' inode and device numbers, times, owners and checksums are set
+//!       (newc.zig), so that one tree is one archive at every making, and it is compressed
+//!       to OUT as gzip, with no time and no name in its header, by the standard library's
+//!       deflate at its best level. What is written is read back and held to the archive
+//!       before the step ends. What it says begins with STEP.
+//!
 //!   root_image manifest KIND STEP IMAGE KEYS OUT_DIR INSTALLED CHECKOUT LIMIT CONTAINER
 //!                       RELEASE ARCH [--package NAME=VERSION=SHA256]... [--ours=PATH=FILE]...
 //!                       [--tool=COMMAND=PATH=PACKAGE]... [--kernel-variant=NAME]
@@ -28,15 +36,15 @@
 //!                     TOOLS_PACKAGE TOOLS_VERSION [--package NAME=VERSION=SHA256]...
 //!                     [--without=PATH]... [--directory=PATH]... [--node=LINE]...
 //!       IMAGE is a UBIFS file system made from the root image in ROOT_DIR (which holds that
-//!       image's manifest too). Its superblock is read (ubifs.zig) and held to what the
-//!       flash layout (zbuild/flash.zig, the module `flash`) gives the `system` volume and
-//!       to COMPRESSOR, and its length to the blocks it says it takes. It is copied to
-//!       OUT_DIR, which the build installs as INSTALLED under its prefix, with a manifest:
-//!       its SHA-256 and size, its UUID, every parameter it was made with, the layout it
-//!       was made for, the commit of CHECKOUT, how the root's tree was changed for it (the
-//!       --without and --directory arguments, and the device table's lines, --node), and the
-//!       manifest of the root it was made from. It says that the image is not the same bytes
-//!       at every making, and why.
+//!       image's manifest too). Every node of it is checked, and every inode's times and the
+//!       UUID are set (ubifs.zig), so that one tree is one image at every making. Its
+//!       superblock is held to what the flash layout (zbuild/flash.zig, the module `flash`)
+//!       gives the `system` volume and to COMPRESSOR, and its length to the blocks it says
+//!       it takes. It is copied to OUT_DIR, which the build installs as INSTALLED under its
+//!       prefix, with a manifest: its SHA-256 and size, its UUID, every parameter it was
+//!       made with, the layout it was made for, the commit of CHECKOUT, how the root's tree
+//!       was changed for it (the --without and --directory arguments, and the device table's
+//!       lines, --node), and the manifest of the root it was made from.
 //!
 //!   root_image publish FROM_DIR IMAGE_NAME STORE
 //!       The image named IMAGE_NAME and the manifest in FROM_DIR, copied to STORE/<key>/,
@@ -49,6 +57,7 @@
 const std = @import("std");
 const flash = @import("flash");
 const ubifs = @import("ubifs.zig");
+const newc = @import("newc.zig");
 const Io = std.Io;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
@@ -70,6 +79,7 @@ pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(arena);
     if (args.len < 2) return usage();
     if (std.mem.eql(u8, args[1], "keys") and args.len == 4) return keys(arena, io, args[2], args[3]);
+    if (std.mem.eql(u8, args[1], "archive") and args.len == 5) return archive(arena, io, args[2], args[3], args[4]);
     if (std.mem.eql(u8, args[1], "manifest") and args.len >= 13) return manifest(arena, io, args[2..]);
     if (std.mem.eql(u8, args[1], "volume") and args.len >= 11) return volume(arena, io, args[2..]);
     if (std.mem.eql(u8, args[1], "publish") and args.len == 5) return publish(arena, io, args[2], args[3], args[4]);
@@ -77,7 +87,7 @@ pub fn main(init: std.process.Init) !u8 {
 }
 
 fn usage() u8 {
-    std.debug.print("root_image: keys FILE OUT | manifest KIND STEP IMAGE KEYS OUT_DIR INSTALLED CHECKOUT LIMIT CONTAINER RELEASE ARCH ... | volume IMAGE ROOT_DIR OUT_DIR INSTALLED CHECKOUT CONTAINER COMPRESSOR TOOLS_PACKAGE TOOLS_VERSION ... | publish FROM_DIR IMAGE_NAME STORE\n", .{});
+    std.debug.print("root_image: keys FILE OUT | archive STEP CPIO OUT | manifest KIND STEP IMAGE KEYS OUT_DIR INSTALLED CHECKOUT LIMIT CONTAINER RELEASE ARCH ... | volume IMAGE ROOT_DIR OUT_DIR INSTALLED CHECKOUT CONTAINER COMPRESSOR TOOLS_PACKAGE TOOLS_VERSION ... | publish FROM_DIR IMAGE_NAME STORE\n", .{});
     return 2;
 }
 
@@ -142,6 +152,47 @@ fn git(arena: std.mem.Allocator, io: Io, checkout: []const u8, what: []const []c
     const got = std.process.run(arena, io, .{ .argv = argv }) catch return null;
     if (got.term != .exited or got.term.exited != 0) return null;
     return std.mem.trim(u8, got.stdout, " \n");
+}
+
+fn archive(arena: std.mem.Allocator, io: Io, step: []const u8, from: []const u8, to: []const u8) !u8 {
+    const cwd = Io.Dir.cwd();
+    const cpio = try cwd.readFileAlloc(io, from, arena, .unlimited);
+    const entries = newc.normalize(arena, cpio) catch |e| {
+        std.debug.print("{s}: the container's archive is not a whole newc archive ({t}): {d} bytes\n", .{ step, e, cpio.len });
+        return 1;
+    };
+    const gzip = try compress(arena, cpio);
+    // read back: what the kernel unpacks is the archive, byte for byte
+    if (!std.mem.eql(u8, try decompress(arena, gzip), cpio)) {
+        std.debug.print("{s}: the compressed archive does not read back as the archive\n", .{step});
+        return 1;
+    }
+    if (entries == 0) {
+        std.debug.print("{s}: the container's archive holds nothing\n", .{step});
+        return 1;
+    }
+    // nothing is said when all is well: the build takes a word on standard error for a failure
+    try cwd.writeFile(io, .{ .sub_path = to, .data = gzip });
+    return 0;
+}
+
+/// `data` as a gzip stream: the header the standard library writes holds no time, no name
+/// and no flag, so the same data is the same stream.
+fn compress(arena: std.mem.Allocator, data: []const u8) ![]u8 {
+    // the compressor writes into what the writer holds, so it holds something from the start
+    var out: Io.Writer.Allocating = try .initCapacity(arena, 64 * 1024);
+    const window = try arena.alloc(u8, std.compress.flate.max_window_len);
+    var deflate: std.compress.flate.Compress = try .init(&out.writer, window, .gzip, .best);
+    try deflate.writer.writeAll(data);
+    try deflate.finish();
+    return out.written();
+}
+
+fn decompress(arena: std.mem.Allocator, gzip: []const u8) ![]u8 {
+    var input: Io.Reader = .fixed(gzip);
+    const window = try arena.alloc(u8, std.compress.flate.max_window_len);
+    var inflate: std.compress.flate.Decompress = .init(&input, .gzip, window);
+    return inflate.reader.allocRemaining(arena, .unlimited);
 }
 
 /// What a root image was made of, as the build's description says it in the arguments
@@ -290,8 +341,8 @@ fn manifest(arena: std.mem.Allocator, io: Io, args: []const []const u8) !u8 {
     return 0;
 }
 
-/// Why two makings of one root are not the same volume, as the manifest and the step say it.
-const volume_varies = "mkfs.ubifs draws the file system's UUID at random and writes each file's change time as the container's file system has it, which is the moment it was unpacked: another making of the same root differs in the UUID, in those times and in the checksums over them, and so in its SHA-256";
+/// How the UUID is made, as the manifest says it.
+const uuid_from = "the first 16 bytes of the SHA-256 of the image with every inode's times and the UUID 0, as a UUID of version 8";
 
 /// The arguments that begin with `prefix`, as a JSON list of strings, each with `before`
 /// put in front of it.
@@ -319,6 +370,19 @@ fn volume(arena: std.mem.Allocator, io: Io, args: []const []const u8) !u8 {
     const asked = flash.system_ubifs;
 
     const image = try cwd.readFileAlloc(io, image_path, arena, .unlimited);
+    // what mkfs.ubifs took from the moment it ran set, every node checked before and after
+    const walked = ubifs.normalize(image) catch |e| {
+        std.debug.print("system-volume: the image is not a UBIFS file system whose times and UUID can be set: the container wrote {d} bytes, and they are refused ({t})\n", .{ image.len, e });
+        return 1;
+    };
+    const again = ubifs.check(image) catch |e| {
+        std.debug.print("system-volume: the image's times and UUID were set, and its nodes are not sound after it ({t})\n", .{e});
+        return 1;
+    };
+    if (!std.meta.eql(again, walked)) {
+        std.debug.print("system-volume: the image's times and UUID were set, and its nodes are not what they were: {d} nodes and {d} inodes, from {d} and {d}\n", .{ again.nodes, again.inodes, walked.nodes, walked.inodes });
+        return 1;
+    }
     const says = ubifs.Superblock.read(image) catch |e| {
         std.debug.print("system-volume: the image is not a UBIFS file system: the container wrote {d} bytes, and their superblock is refused ({t})\n", .{ image.len, e });
         return 1;
@@ -360,7 +424,7 @@ fn volume(arena: std.mem.Allocator, io: Io, args: []const []const u8) !u8 {
     try w.print("{{\n  \"image\": \"{s}\",\n  \"sha256\": \"{s}\",\n  \"bytes\": {d},\n  \"limit_bytes\": {d},\n", .{ name, sha, image.len, asked.maxImageBytes() });
     try w.print("  \"kind\": \"system-volume\",\n  \"format\": \"UBIFS, {s}\",\n", .{compressor});
     try w.print("  \"commit\": \"{s}\",\n  \"uncommitted_changes\": {},\n", .{ commit, changes.len != 0 });
-    try w.print("  \"reproducible\": false,\n  \"varies\": \"{s}\",\n  \"uuid\": \"{s}\",\n", .{ volume_varies, &uuid });
+    try w.print("  \"reproducible\": true,\n  \"uuid\": \"{s}\",\n  \"uuid_from\": \"{s}\",\n  \"nodes\": {d},\n  \"inodes\": {d},\n", .{ &uuid, uuid_from, walked.nodes, walked.inodes });
     try w.print("  \"layout\": {{\n    \"source\": \"xz-linux, xz/docs/kernel/notes/flash-root.md\",\n    \"page_bytes\": {d},\n    \"erase_block_bytes\": {d},\n", .{ flash.nand.page_bytes, flash.nand.erase_block_bytes });
     try w.print("    \"partition\": {{ \"name\": \"{s}\", \"start_bytes\": {d}, \"end_bytes\": {d} }},\n    \"volumes\": [", .{ flash.ubi.name, flash.ubi.start_bytes, flash.ubi.end_bytes });
     for (flash.volumes, 0..) |v, n| {
@@ -397,9 +461,9 @@ fn volume(arena: std.mem.Allocator, io: Io, args: []const []const u8) !u8 {
     try cwd.createDirPath(io, out_dir);
     try put(arena, io, try std.fs.path.join(arena, &.{ out_dir, name }), image);
     try put(arena, io, try std.fs.path.join(arena, &.{ out_dir, manifest_name }), text.written());
-    std.debug.print("system-volume: {s}/{s} under the prefix (zig-out/ unless --prefix says otherwise)\nsystem-volume: {d} bytes ({d} logical erase blocks of the {d} the {s} volume gives it), sha256 {s}\nsystem-volume: commit {s}{s}; made from the root image with sha256 {s}; its manifest is {s} beside it\nsystem-volume: not the same bytes at every making (UUID {s}): {s}\n", .{
+    std.debug.print("system-volume: {s}/{s} under the prefix (zig-out/ unless --prefix says otherwise)\nsystem-volume: {d} bytes ({d} logical erase blocks of the {d} the {s} volume gives it), sha256 {s}\nsystem-volume: commit {s}{s}; made from the root image with sha256 {s}; its manifest is {s} beside it\nsystem-volume: {d} nodes checked; {d} inodes' times set to 0 and the UUID made from the image ({s}), so one root is one volume\n", .{
         installed,                                                            name,     image.len,     says.logical_erase_blocks, asked.max_logical_erase_blocks, flash.system.name, sha, commit,
-        if (changes.len != 0) " with changes that are not committed" else "", root_sha, manifest_name, &uuid,                     volume_varies,
+        if (changes.len != 0) " with changes that are not committed" else "", root_sha, manifest_name, walked.nodes,              walked.inodes,                  &uuid,
     });
     return 0;
 }
@@ -445,6 +509,23 @@ const testing = std.testing;
 
 test {
     _ = ubifs;
+    _ = newc;
+    _ = @import("sorted_dirs.zig");
+}
+
+test "a gzip stream made here holds no time or name, is the same at every making, and reads back as what was given" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // made here: bytes that repeat at more than one distance, as an archive of programs does
+    var data: [200_000]u8 = undefined;
+    for (&data, 0..) |*byte, n| byte.* = @truncate((n % 251) ^ (n / 977));
+    const one = try compress(arena, &data);
+    // the magic, deflate, no flags, a time of 0, no extra flags, Unix
+    try testing.expectEqualSlices(u8, &.{ 0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 3 }, one[0..10]);
+    try testing.expectEqualSlices(u8, one, try compress(arena, &data));
+    try testing.expect(one.len < data.len / 4);
+    try testing.expectEqualSlices(u8, &data, try decompress(arena, one));
 }
 
 test "a file of public keys is counted by its keys; a comment and an empty line are none" {
