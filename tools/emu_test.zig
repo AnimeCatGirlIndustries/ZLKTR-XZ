@@ -626,7 +626,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         sound = &sound_end;
     }
     // the machine's picture, as a test asked for it
-    var picture: Picture = .{};
+    var picture: Picture = .{ .judge_rate = std.mem.eql(u8, args.link_hold_us, "0") };
     var on_again = false;
     // what the machine was asked over SSH and did not answer as it was to
     var asked_over_ssh = false;
@@ -1104,7 +1104,9 @@ fn powerReply(level: enum { on, off }) [links.of(.power).read]u8 {
 ///   zlktr-far: display rate LOW HIGH the run fails unless the flips since the last count,
 ///                                    over its frames, are from LOW to HIGH thousandths:
 ///                                    a program that flips at the panel's rate is near a
-///                                    thousand, one at half the rate near five hundred
+///                                    thousand, one at half the rate near five hundred.
+///                                    Judged only with the links unheld (--link-hold-us 0);
+///                                    held, the rate is said and not judged
 ///
 /// A line that begins with the mark and is anything else fails the run: a test that asked
 /// for something this program did not do has shown nothing.
@@ -1582,6 +1584,11 @@ const Picture = struct {
     /// Each rate a test asked of the display, as it was, said at the run's end whether it
     /// held or not.
     rates: std.ArrayList([]const u8) = .empty,
+    /// Whether a rate is judged: only on a machine whose links are not held. Held, as on
+    /// `origin`'s runners, the machine cannot paint a frame inside a period whatever the
+    /// program does, as it cannot run the links at the unit's rate, and the rate is said
+    /// and not judged.
+    judge_rate: bool = true,
 
     const Act = union(enum) {
         take,
@@ -1659,9 +1666,9 @@ const Picture = struct {
                 const flips = now.flips -| from.flips;
                 if (frames == 0) return "the display ended no frame since the count";
                 const thousandths = flips * 1000 / frames;
-                const said = try std.fmt.allocPrint(arena, "the display took {d} flips in {d} frames, {d} thousandths, where {d} to {d} were to be", .{ flips, frames, thousandths, rate.low, rate.high });
+                const said = try std.fmt.allocPrint(arena, "the display took {d} flips in {d} frames, {d} thousandths, where {d} to {d} were to be{s}", .{ flips, frames, thousandths, rate.low, rate.high, if (self.judge_rate) "" else " (said, not judged: the links are held)" });
                 try self.rates.append(arena, said);
-                if (thousandths < rate.low or thousandths > rate.high) try self.wrong.append(arena, said);
+                if (self.judge_rate and (thousandths < rate.low or thousandths > rate.high)) try self.wrong.append(arena, said);
                 return null;
             },
             .pixel => |pixel| {
