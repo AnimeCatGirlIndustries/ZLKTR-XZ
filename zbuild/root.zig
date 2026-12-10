@@ -17,7 +17,10 @@
 //! packages, which are fetched (the network, and Docker), each pinned to a version and to
 //! its file's SHA-256. An image is put together in one container (`alpine`, below, on the
 //! build machine's own processor: nothing of the deck's is run there), which writes the
-//! archive to its standard output; Zig keeps it while nothing it was made from has changed.
+//! archive to its standard output. A tool of ours (tools/root_image.zig, `archive`) then
+//! sets in it what the archiver took from the container's file system rather than from the
+//! tree (each entry's inode and device numbers, its time, its owner) and compresses it, so
+//! that one tree is the same bytes at every making, and one key in the root store.
 //!
 //! What the supervisor's utility plan (src/supervisor/plan.zig) expects at which path, and
 //! what the packaging project's tools run over SSH, is why each entry of the utility root
@@ -240,8 +243,9 @@ pub const manifest_name = "manifest.json";
 pub const limit_bytes = 32 * 1024 * 1024;
 
 /// The image of the description `d`, letting in `keys` (the public keys that may log in as
-/// root): the archive, as the container wrote it. Zig makes it again only when a part, the
-/// keys or the description has changed.
+/// root): the archive the container wrote, made the same bytes at every making of the same
+/// tree and compressed by the tool (tools/root_image.zig, `archive`). Zig makes it again
+/// only when a part, the keys or the description has changed.
 pub fn image(b: *std.Build, d: Root, keys: std.Build.LazyPath) std.Build.LazyPath {
     const checkout = std.mem.trimEnd(u8, b.run(&.{ "git", "-C", b.root.root_dir.path orelse ".", "rev-parse", "--path-format=absolute", "--show-toplevel" }), "\n");
     // the checkout is mounted at its own path, read-only: what this build made lies in its
@@ -258,7 +262,13 @@ pub fn image(b: *std.Build, d: Root, keys: std.Build.LazyPath) std.Build.LazyPat
         .file => |file| container.addFileArg(file),
     };
     container.addFileArg(keys);
-    return container.captureStdOut(.{ .basename = image_name });
+    const archive = container.captureStdOut(.{ .basename = "initramfs.cpio" });
+
+    const set = b.addRunArtifact(b.addExecutable(.{ .name = "root_image", .root_module = toolModule(b) }));
+    set.setName(b.fmt("set and compress the {s} root image's archive", .{d.kind}));
+    set.addArgs(&.{ "archive", d.step });
+    set.addFileArg(archive);
+    return set.addOutputFileArg(image_name);
 }
 
 /// What the steps of every root with the owner's keys share: the tool that checks an
@@ -351,8 +361,8 @@ pub fn toolTests(b: *std.Build) *std.Build.Step.Compile {
 }
 
 /// What the container runs: the description as a shell script. Its arguments are the files
-/// of the description's `ours`, in order, and then the keys; the archive is its standard
-/// output and everything it says is on its standard error.
+/// of the description's `ours`, in order, and then the keys; the archive, uncompressed, is
+/// its standard output and everything it says is on its standard error.
 fn script(b: *std.Build, d: Root) []const u8 {
     var text: std.ArrayList(u8) = .empty;
     const add = struct {
@@ -407,13 +417,10 @@ fn script(b: *std.Build, d: Root) []const u8 {
     for (texts) |t| add(&text, b, "echo '{s}' > {s}; chmod {s} {s}", .{ t.line, t.path, t.mode, t.path });
     add(&text, b, "mkdir -m 0700 \"$(dirname {s})\"; install -m 0600 \"${{{d}}}\" {s}", .{ keys_path, d.ours.len + 1, keys_path });
 
-    // the archive: every time stamp the same, the names in order, and the directory itself
-    // left out (the kernel's root is there already). It is not the same archive, byte for
-    // byte, at every making: cpio writes each entry's inode number and its file system's
-    // device number, which are the container's and move from one container to the next, so
-    // the same contents can have more than one key in the store (docs/board.md, "Process
-    // and build"). Zig keeps one making while nothing it was made from has changed
-    add(&text, b, "find . -exec touch -h -d @0 {{}} +", .{});
-    add(&text, b, "find . -mindepth 1 | sort | cpio -o -H newc 2>/dev/null | gzip -9n", .{});
+    // the archive: the names in order, and the directory itself left out (the kernel's root
+    // is there already). What cpio takes from the container's file system and not from the
+    // tree (each entry's inode and device numbers, its time) the tool sets after it, which
+    // compresses it too
+    add(&text, b, "find . -mindepth 1 | sort | cpio -o -H newc 2>/dev/null", .{});
     return text.items;
 }

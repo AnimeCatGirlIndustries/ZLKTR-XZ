@@ -285,7 +285,10 @@ volumes `system` (the read-only root), `config` and `data`. This is the supervis
 
 The `system` volume's image is built: `zig build system-volume` (`zbuild/system.zig`) makes
 it from the utility root image's tree, as UBIFS with zstd, for the numbers of that layout
-(`zbuild/flash.zig`, which holds them once and works out what the file system is told). No
+(`zbuild/flash.zig`, which holds them once and works out what the file system is told). One
+root image is one volume, the same bytes at every making on any machine: mkfs.ubifs is
+given each directory in the order of its names (`tools/sorted_dirs.zig`), and the build
+sets every inode's times to 0 and makes the UUID from the image (`tools/ubifs.zig`). No
 release userland exists yet, so the volume holds what the utility image holds. Nothing
 boots it here: the emulator's runner has no release start.
 
@@ -414,7 +417,7 @@ Nothing beyond what runs: the kernel project finds all of it in the release kern
 | The emulator, `restart` | `tests/emulator/standin_deck.zig`, `standin_restart.zig` | two starts with a stand-in for the program: the switch off, the program told to stop, and the switch on again, at which the power controller itself starts the machine again with the stop unfinished; and SIGTERM to PID 1, the stand-in's mount under `/run/stick/` unmounted, the restart, the switch never moved |
 | The emulator, `root` | `zbuild/root.zig`, `zbuild/emulator.zig` | the utility root image: everything the plan starts running, each in its group, an address by DHCP, the watchdog held open, the beat fresh; and the program started again by the supervisor after a stop it was told (TERM) and after a kill (KILL), each time another process in its group within the delay, still there four seconds on and beating |
 | The emulator, `recovery` | `zbuild/recovery.zig`, `zbuild/emulator.zig` | the recovery root image on the kernel's recovery variant: the recovery plan carried out (its three services and the console's shell running, no deck program, the watchdog held open, an address by DHCP, exactly its mounts and nothing of the flash); and, after a restart the image's own tool asks the kernel for, the plan carried out again, the switch off, and with no program to stop the power-off asked at once. What else that start asks is the recovery image's ([recovery](../../recovery/spec/README.md), "Tests") |
-| The build's own (run by `zig build test`) | `zbuild/flash.zig`, `tools/ubifs.zig` | the flash layout's numbers and what the `system` volume's file system is told from them; a UBIFS superblock's sizes, compressor and UUID read, and what is not a whole one refused |
+| The build's own (run by `zig build test`) | `zbuild/flash.zig`, `tools/ubifs.zig`, `tools/sorted_dirs.zig` | the flash layout's numbers and what the `system` volume's file system is told from them; a UBIFS superblock's sizes, compressor, areas and UUID read, and what is not a whole one refused; two makings of one tree at two moments with two UUIDs made one image, every node sound after, another tree another UUID, and a damaged node, stray bytes, a node longer than its block, a signed image and a short one refused, the image left as it was; a directory's records handed out in their names' order |
 
 Every emulator start boots the utility plan with `emu`, but the recovery's, which boots the
 recovery plan with `emu`. What a change here needs before it is merged is in `AGENTS.md`.
@@ -429,5 +432,5 @@ recovery plan with `emu`. What a change here needs before it is merged is in `AG
 | `/proc/mounts` is read into 4,096 bytes | A longer list is not read: nothing under the sticks' directory and none of the volumes is let go of, and that is said |
 | More than 16 exits at once | The rest are reaped at the next turn, up to `kick_period_ms` later: their signal was read before the first 16 were taken. The comment on `turn.max_reaped` says the turn comes at once |
 | The release plan is data alone | For the release plan only its root's volume is built, from the utility image's tree (`zig build system-volume`); no start boots that plan; only its pure tests read it |
-| The system volume is checked by its superblock alone | The build holds the image to the layout's sizes and the compressor; that it holds the root's files, the mount points and `/dev/console` is not checked by the build or by a test, and no start boots it |
+| The system volume is checked by its superblock and its nodes' checksums alone | The build holds the image to the layout's sizes and the compressor, and every node outside the LEB properties' tree to its checksum; that it holds the root's files, the mount points and `/dev/console` is not checked by the build or by a test, and no start boots it |
 | Not run on the emulator | SIGKILL at the deadline, the power-off by SIGUSR2, the refusal of SIGUSR1, the give-up, and kicks withheld on a stalled beat. `wakes.zig` has one test, the machine case of the loop's sleep: which signal asks which end is checked only by the `restart` start's SIGTERM |

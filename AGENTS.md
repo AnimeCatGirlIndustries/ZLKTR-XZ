@@ -93,9 +93,9 @@ panel, or a real peer.
 | `src/deck/files/`, `src/deck/disk/`, `src/deck/threads/Disk.zig` | `-Dtest-area=drive` |
 | `src/deck/net/`, `src/deck/threads/Net.zig` | `-Dtest-area=deck` |
 | `src/supervisor/` | `-Dtest-area=supervisor -Dtest-area=boot`; its stop also `restart`; its recovery plan also `recovery` |
-| `image/`, `zbuild/root.zig`, `tools/root_image.zig` | `-Dtest-area=root -Dtest-area=recovery`: both root images are made by them |
+| `image/`, `zbuild/root.zig`, `tools/root_image.zig`, `tools/newc.zig` | `-Dtest-area=root -Dtest-area=recovery`: both root images are made by them |
 | `src/recovery/`, `zbuild/recovery.zig` | `-Dtest-area=recovery`: the tools' pure tests built for the deck, and the recovery root image booted on the kernel's recovery variant |
-| `zbuild/system.zig`, `zbuild/flash.zig`, `tools/ubifs.zig`, the `volume` part of `tools/root_image.zig` | `zig build system-volume` once (Docker, the network, the SSH keys' file): no start on the emulator boots the volume |
+| `zbuild/system.zig`, `zbuild/flash.zig`, `tools/ubifs.zig`, `tools/sorted_dirs.zig`, the `volume` part of `tools/root_image.zig` | `zig build system-volume` once (Docker, the network, the SSH keys' file): no start on the emulator boots the volume |
 | `src/os/`, `src/board/`, `tools/emu_test.zig`, `tests/emulator/`, `zbuild/emulator.zig`, `kernel.lock` | the whole `test-deck` |
 | `tests/machine/<area>/` | that area |
 | `emulator.lock`, `.github/workflows/` | the branch's run on `origin`: nothing here reads them |

@@ -38,19 +38,25 @@
 //! The file system is made by mtd-utils' `mkfs.ubifs`, in the container the root image is
 //! put together in, from the flash layout's numbers (zbuild/flash.zig), with zstd, and the
 //! node by its device table. The tool of ours that follows (tools/root_image.zig, `volume`)
-//! reads the image's superblock and holds it to the same numbers, and writes the manifest.
+//! checks every node of the image, reads its superblock and holds it to the same numbers,
+//! and writes the manifest.
 //!
-//! The image is not the same bytes at every making, and the step and the manifest both say
-//! so. Two makings of one root image differ, byte by byte, in three things and nothing
-//! else: the superblock's UUID, which mkfs.ubifs draws at random and has no option to be
-//! given; each inode's change time, which it reads from the tree it is handed and which is
-//! the moment the container unpacked the file (a change time cannot be set as a
-//! modification time can); and the checksums of the nodes those are in. Every node is where
-//! it was, as long as it was, with the same data. So the key a volume is published under is
-//! of one making, not of its contents. Zig keeps a making while nothing it was made from has
-//! changed, so the step asked again gives the same image and the publishing step publishes
-//! the image the step before it showed; a build with an empty cache makes another. Which
-//! root a volume was made from is in its manifest, whole (`root`).
+//! One root image is one volume, the same bytes at every making, on any machine. Three
+//! things mkfs.ubifs takes from where and when it runs, and not from the tree, are made
+//! ours:
+//!
+//!   - the order of a directory's entries, which numbers the inodes and lays out the nodes:
+//!     mkfs.ubifs takes it from the container's file system, where it follows a seed that
+//!     file system drew. It is given a directory's entries in the order of their names, by
+//!     a library of ours loaded before the C library (tools/sorted_dirs.zig), and the
+//!     build stops when mkfs.ubifs would not load it.
+//!   - each inode's times, the change time being the moment the container unpacked the
+//!     file, which nothing can set: the tool sets them to 0, as the root image's are.
+//!   - the superblock's UUID, which mkfs.ubifs draws at random and has no option to be
+//!     given: the tool makes it from the image (tools/ubifs.zig).
+//!
+//! The tool makes each changed node's checksum again; no node moves. Which root a volume
+//! was made from is in its manifest, whole (`root`).
 const std = @import("std");
 const flash = @import("flash.zig");
 const root = @import("root.zig");
@@ -65,7 +71,7 @@ const packages = [_]stick.Apk{
     // its compressors: LZO, which it loads whether or not it is asked for, and zstd
     .{ .name = "lzo", .version = "2.10-r5", .repository = "main", .sha256 = "f3dacbc675ec269fc05ea32093a1f9da00feb621057ce1e5c0be508e295f6907", .pinned_in = pinned_in },
     .{ .name = "zstd-libs", .version = "1.6.0-r1", .repository = "main", .sha256 = "139aa97b7eb459a70f97f59ad7072b1cddd2ca607e4950d4f9b4b9c2f581a226", .pinned_in = pinned_in },
-    // what draws the UUID
+    // what draws the UUID, which the tool replaces
     .{ .name = "libuuid", .version = "2.40.4-r1", .repository = "main", .sha256 = "d392ac96027cbe5ca9bc270d2aa4e99747b0eae3cf65a0087f2c6f13a7382702", .pinned_in = pinned_in },
 };
 const pinned_in = "zbuild/system.zig";
@@ -134,8 +140,24 @@ pub fn image(b: *std.Build, made: root.Made) std.Build.LazyPath {
     });
     container.setName("make the system volume's file system (Docker)");
     container.addFileArg(made.described.path(b, root.image_name));
+    container.addArtifactArg(sortedDirs(b));
     for (packages) |package| container.addFileArg(stick.fetch(b, package));
     return container.captureStdOut(.{ .basename = image_name });
+}
+
+/// The library that gives mkfs.ubifs each directory in the order of its names
+/// (tools/sorted_dirs.zig), for the processor the UBI tools run as in the container.
+fn sortedDirs(b: *std.Build) *std.Build.Step.Compile {
+    return b.addLibrary(.{
+        .name = "sorted_dirs",
+        .linkage = .dynamic,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/sorted_dirs.zig"),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = std.meta.stringToEnum(std.Target.Cpu.Arch, stick.tools.arch).?, .os_tag = .linux, .abi = .musl }),
+            .optimize = .ReleaseSafe,
+            .strip = true,
+        }),
+    });
 }
 
 /// The steps `system-volume` and `system-volume-publish`, for the volume made from the root
@@ -179,8 +201,8 @@ pub fn layoutTests(b: *std.Build) *std.Build.Step.Compile {
 }
 
 /// What the container runs: the description above as a shell script. Its arguments are the
-/// root image and then the packages' files; the file system is its standard output and
-/// everything it says is on its standard error.
+/// root image, the library that sorts a directory's entries, and then the packages' files;
+/// the file system is its standard output and everything it says is on its standard error.
 fn script(b: *std.Build) []const u8 {
     const ubifs = flash.system_ubifs;
     var table: std.ArrayList(u8) = .empty;
@@ -189,16 +211,16 @@ fn script(b: *std.Build) []const u8 {
         \\set -o pipefail
         \\fail() {{ echo "system-volume: $*" >&2; exit 1; }}
         \\for f; do case "$f" in /*) ;; *) f="$PWD/$f" ;; esac; set -- "$@" "$f"; shift; done
-        \\archive="$1"; shift
+        \\archive="$1"; sorted="$2"; shift 2
         \\apk add --quiet --no-network --allow-untrusted "$@" >&2 || fail "the UBI tools' packages do not install together: one needs another that is not pinned in {s}"
+        \\case "$(LD_PRELOAD="$sorted" ldd /usr/sbin/mkfs.ubifs)" in *"$sorted => "*) ;; *) fail "mkfs.ubifs does not load the library that sorts a directory's entries ($sorted)" ;; esac
         \\mkdir /tree && cd /tree
         \\gunzip -c "$archive" | cpio -idm 2>/dev/null || fail "the root image does not unpack"
         \\for f in {s}; do [ -e "$f" ] || [ -L "$f" ] || fail "the root image has no /$f to leave out"; rm "$f"; done
         \\mkdir -p {s}
         \\rm -r etc/dropbear && ln -s {s} etc/dropbear || fail "the root image's /etc/dropbear cannot be made a link to {s}"
-        \\find . -exec touch -h -d @0 {{}} +
         \\printf '%s\n'{s} > /table
-        \\mkfs.ubifs -r /tree -m {d} -e {d} -c {d} -x {s} -D /table -o /{s} >&2 || fail "mkfs.ubifs refused"
+        \\LD_PRELOAD="$sorted" mkfs.ubifs -r /tree -m {d} -e {d} -c {d} -x {s} -D /table -o /{s} >&2 || fail "mkfs.ubifs refused"
         \\cat /{s}
     , .{
         pinned_in,
