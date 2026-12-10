@@ -93,9 +93,10 @@ pub const Shared = struct {
 /// The ring's words.
 const card_tag = 0;
 const watch_tag = 1;
-/// In standby, the time to look at the controls thread's word again.
+/// In standby, the time to look at the controls thread's word again. The ring holds a power of
+/// two entries, as io_uring asks.
 const look_tag = 2;
-const ring_entries = 3;
+const ring_entries = 4;
 
 shared: *Shared,
 decks: [board.decks]FromDeck,
