@@ -94,7 +94,9 @@ pub const Shared = struct {
 /// The ring's words.
 const card_tag = 0;
 const watch_tag = 1;
-const ring_entries = 2;
+/// In standby, the time to look at the controls thread's word again.
+const look_tag = 2;
+const ring_entries = 3;
 
 shared: *Shared,
 decks: [board.decks]FromDeck,
@@ -202,15 +204,24 @@ fn run(self: *Draw, thread: *Thread) !void {
     // a frame is given this long to be shown before the wait is counted as late
     const watch_ns = display.periodNs() * config.display.watch_frames;
     const watch: linux.kernel_timespec = .{ .sec = @intCast(watch_ns / std.time.ns_per_s), .nsec = @intCast(watch_ns % std.time.ns_per_s) };
-    var armed: struct { card: bool = false, watch: bool = false } = .{};
+    // in standby, the controls thread's word is looked at again a refresh on
+    const look_ns = display.periodNs();
+    const look: linux.kernel_timespec = .{ .sec = @intCast(look_ns / std.time.ns_per_s), .nsec = @intCast(look_ns % std.time.ns_per_s) };
+    var armed: struct { card: bool = false, watch: bool = false, look: bool = false } = .{};
     // whether a frame was shown since the watch was last set: a watch that ends with none is late
     var shown_since = false;
+    // standby: the frame given last was the ground alone, made while the panel was dark
+    var drawn_dark = false;
+    // standby, the ground shown: no frame is drawn, and none is waited for, until the
+    // controls thread says the panel is lit again
+    var asleep = false;
     // the first frame is on the panel: the next is drawn at once
     var next: draw.pace.Action = .draw;
     while (!thread.stopAsked()) {
         switch (next) {
             .draw => {
                 self.frame(&list, &waves);
+                drawn_dark = self.dark;
                 try display.draw(&list, &waves);
             },
             .wait => {},
@@ -218,14 +229,21 @@ fn run(self: *Draw, thread: *Thread) !void {
         }
         next = .wait;
 
-        if (!armed.card) {
-            _ = try io.poll_add(card_tag, display.fd(), linux.POLL.IN);
-            armed.card = true;
-        }
-        if (!armed.watch) {
-            _ = try io.timeout(watch_tag, &watch, 0, 0);
-            armed.watch = true;
-            shown_since = false;
+        if (asleep) {
+            if (!armed.look) {
+                _ = try io.timeout(look_tag, &look, 0, 0);
+                armed.look = true;
+            }
+        } else {
+            if (!armed.card) {
+                _ = try io.poll_add(card_tag, display.fd(), linux.POLL.IN);
+                armed.card = true;
+            }
+            if (!armed.watch) {
+                _ = try io.timeout(watch_tag, &watch, 0, 0);
+                armed.watch = true;
+                shown_since = false;
+            }
         }
 
         var cqes: [ring_entries]linux.io_uring_cqe = undefined;
@@ -237,11 +255,25 @@ fn run(self: *Draw, thread: *Thread) !void {
                     self.last_shown = s;
                     shown_since = true;
                     next = draw.pace.turn(&self.pace, .shown, config.display.late_limit);
+                    // the ground is on the dark panel: nothing more until it is lit
+                    if (next == .draw and drawn_dark and self.dark) {
+                        asleep = true;
+                        next = .wait;
+                    }
                 }
             },
             watch_tag => {
                 armed.watch = false;
-                if (!shown_since and draw.pace.turn(&self.pace, .period, config.display.late_limit) == .lost) next = .lost;
+                // asleep, no frame is given, so none is late
+                if (!asleep and !shown_since and draw.pace.turn(&self.pace, .period, config.display.late_limit) == .lost) next = .lost;
+            },
+            look_tag => {
+                armed.look = false;
+                self.readControls();
+                if (!self.dark) {
+                    asleep = false;
+                    next = .draw;
+                }
             },
             else => unreachable,
         };
@@ -276,18 +308,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         shown.* = if (report.*) |*r| scene.decks.of(r, said, overview.of, rows.of, lit_ns) else .{};
     }
     // each deck's overlay and the settings menu, as the controls thread last said them
-    var controls: Controls.Said = undefined;
-    if (self.controls.read(&controls) != null) {
-        for (&self.overlays, controls.settings, controls.knob) |*o, s, knob| o.* = .{ .settings = s, .knob = knob };
-        self.menu = controls.menu;
-        self.browser = controls.browser;
-        self.jog_display = controls.jog_display;
-        self.mixer = controls.mixer;
-        if (controls.dark != self.dark) {
-            self.dark = controls.dark;
-            if (self.dark) self.backlight.off() else self.backlight.on();
-        }
-    } else if (self.controls.generation() != 0) self.missed +%= 1;
+    self.readControls();
     // INFO's status, while the menu is open
     if (self.menu != null) {
         var read_status: info.Status = undefined;
@@ -315,8 +336,26 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .rows = screen_model.menuRows(m.tab, .{ .versions = self.of_info.versions, .status = &self.status, .pairing = pairing, .jog_display = self.jog_display, .mixer = self.mixer, .connection = &self.connection }, &self.menu_rows) } else null;
     const browsing: ?scene.browser.Shown = if (self.browser) |b| .{ .selection = b, .page = &self.browser_page } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
-    scene.screen.build(list, &decks, open, browsing, pairing, &self.overlays, at);
+    // in standby nothing is drawn behind the dark panel: the ground alone
+    if (self.dark) scene.screen.ground(list) else scene.screen.build(list, &decks, open, browsing, pairing, &self.overlays, at);
     self.dropped +%= list.dropped;
+}
+
+/// Each deck's overlay, the menu, the browser and the panel's light, as the controls thread
+/// last said them; the light put out or lit again when its word changes.
+fn readControls(self: *Draw) void {
+    var controls: Controls.Said = undefined;
+    if (self.controls.read(&controls) != null) {
+        for (&self.overlays, controls.settings, controls.knob) |*o, s, knob| o.* = .{ .settings = s, .knob = knob };
+        self.menu = controls.menu;
+        self.browser = controls.browser;
+        self.jog_display = controls.jog_display;
+        self.mixer = controls.mixer;
+        if (controls.dark != self.dark) {
+            self.dark = controls.dark;
+            if (self.dark) self.backlight.off() else self.backlight.on();
+        }
+    } else if (self.controls.generation() != 0) self.missed +%= 1;
 }
 
 /// Why the thread is not drawing, in words, for whoever says so, once it has ended.

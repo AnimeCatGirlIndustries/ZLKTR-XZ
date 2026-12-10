@@ -310,6 +310,25 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(162, 158, 0x101010);
     try step.caughtUp();
 
+    // standby: the ground alone, where the band was, and once it is shown no frame more;
+    // woken, the decks' view again
+    said.dark = true;
+    controls.publish(&said);
+    try awaitFrames(frames(), 2);
+    far.sleepMs(100);
+    const asleep_at = frames();
+    far.picture();
+    far.pixel(300, 50, 0x101010);
+    try step.caughtUp();
+    far.sleepMs(500);
+    try testing.expectEqual(asleep_at, frames());
+    said.dark = false;
+    controls.publish(&said);
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(300, 50, 0x202020);
+    try step.caughtUp();
+
     thread.stop();
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
     var drawn: Draw.Said = undefined;
