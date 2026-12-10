@@ -52,6 +52,23 @@ pub fn put(page: []u8, first: usize, frames: []const [2]i32) void {
     }
 }
 
+/// Put `frames` given as `f32` (zlktr-core's conversion's, a chunk's) in a page from its
+/// frame `first`, each sample the nearest 24-bit word; one beyond full scale, or not a
+/// number, is held and counted. How many were held.
+pub fn putFloats(page: []u8, first: usize, frames: []const [2]f32) u32 {
+    std.debug.assert(first + frames.len <= framesIn(page.len));
+    var held: u32 = 0;
+    for (frames, first..) |frame, i| {
+        const at = page[i * frame_bytes ..][0..frame_bytes];
+        const left, const left_held = wordOf(frame[0] * full_scale);
+        const right, const right_held = wordOf(frame[1] * full_scale);
+        std.mem.writeInt(i24, at[0..sample_bytes], @intCast(left), .little);
+        std.mem.writeInt(i24, at[sample_bytes..frame_bytes], @intCast(right), .little);
+        held += @intFromBool(left_held) + @intFromBool(right_held);
+    }
+    return held;
+}
+
 /// Fill a page with `frames` from its start and silence after them: a page past its
 /// file's end is the frames the file has and then nothing.
 pub fn store(page: []u8, frames: []const [2]i32) void {
@@ -165,4 +182,25 @@ test "frames are read from any place in a page: the ones asked for and no others
     }
     // a run of no frames reads nothing, at the page's very end too
     load(out[0..0], &page, 8);
+}
+
+test "frames as f32 put in a page are the nearest 24-bit words, exact for any 24-bit sample; beyond full scale or not a number, held and counted" {
+    var page: [4 * frame_bytes]u8 = @splat(0xAA);
+    // a 24-bit sample as a float is exactly itself again
+    const exact: [2][2]f32 = .{ .{ 1000.0 * scale, -1000.0 * scale }, .{ @as(f32, @floatFromInt(highest)) * scale, -1.0 } };
+    try std.testing.expectEqual(@as(u32, 0), putFloats(&page, 0, &exact));
+    var out: [2][2]f32 = undefined;
+    load(&out, &page, 0);
+    try std.testing.expectEqualSlices([2]f32, &exact, &out);
+    // between two words, the nearest; past full scale either way, and not a number, held
+    const odd: [2][2]f32 = .{ .{ 1000.4 * scale, 1.5 }, .{ -1.5, std.math.nan(f32) } };
+    try std.testing.expectEqual(@as(u32, 3), putFloats(&page, 2, &odd));
+    load(&out, &page, 2);
+    try std.testing.expectEqual(1000.0 * scale, out[0][0]);
+    try std.testing.expectEqual(@as(f32, @floatFromInt(highest)) * scale, out[0][1]);
+    try std.testing.expectEqual(-1.0, out[1][0]);
+    try std.testing.expectEqual(@as(f32, 0), out[1][1]);
+    // the frames before the place are as they were
+    load(&out, &page, 0);
+    try std.testing.expectEqualSlices([2]f32, &exact, &out);
 }

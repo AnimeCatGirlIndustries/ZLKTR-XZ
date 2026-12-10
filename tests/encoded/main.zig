@@ -1,6 +1,6 @@
 //! The decoders against the reference encoders' own output: each named tone (tools/tones.zig)
 //! as the pinned encoders made it (zbuild/encoded.zig), its frames had as the loader has
-//! them (`disk.decode`, each page's in turn as `disk.convert` names them, the whole file
+//! them (`disk.decode`, each page's in turn as `disk.Convert` names them, the whole file
 //! held), and every sample of both channels compared with the tone's own. A FLAC is
 //! lossless: every sample is the same, at 24-bit scale. An MP3 is not: its length is the
 //! tone's exactly (the encoder's delay and padding taken off, as the loader takes them),
@@ -21,7 +21,7 @@ const core = @import("zlktr_core");
 const tones = @import("tones");
 
 const Arena = deck.arena.Deck;
-const convert = deck.disk.convert;
+const Convert = deck.disk.Convert;
 const decode = deck.disk.decode;
 
 /// The loader's decoding, too large for a stack.
@@ -70,7 +70,7 @@ pub fn main(init: std.process.Init) !u8 {
 }
 
 /// Every frame of a file at its own rate, had as the loader has them: each page of the track
-/// in order, its frames as `convert.needs` names them, from a window holding the whole file.
+/// in order, its frames as the arena's `Convert.needs` names them, from a window holding the whole file.
 /// Then each page had again as a streamed lane's refill has it, from the resume point noted
 /// as it was first made and a window from there on: the same frames, exactly. Null, with the
 /// line that says where, when a page's frames are not had, a frame of the file is no page's,
@@ -79,13 +79,13 @@ fn throughLoader(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, 
     const frames: u32 = @intCast(header.frames());
     const out = try arena.alloc([2]i32, frames);
     var given = try std.DynamicBitSetUnmanaged.initEmpty(arena, frames);
-    const length: u32 = @intCast(core.units.framesAt(header.frames(), header.rate(), convert.rate));
+    const length: u32 = @intCast(core.units.framesAt(header.frames(), header.rate(), deck.config.arena.rate));
     const pages = std.math.divCeil(u32, length, deck.arena.read.pageFrames(Arena)) catch unreachable;
     const window: decode.Window = .{ .bytes = bytes, .file_bytes = bytes.len, .read_end = true };
     const points = try arena.alloc(?decode.Point, pages);
     decoding.begin(header);
     for (0..pages) |p| {
-        const needs = convert.needs(Arena, @intCast(p), header.rate(), frames);
+        const needs = Convert.needs(@intCast(p), header.rate(), frames);
         const supplied = decoding.frames(header, window, needs, std.math.maxInt(u64));
         points[p] = decoding.noted;
         switch (supplied) {
@@ -110,7 +110,7 @@ fn throughLoader(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, 
         return null;
     };
     for (0..pages) |p| {
-        const needs = convert.needs(Arena, @intCast(p), header.rate(), frames);
+        const needs = Convert.needs(@intCast(p), header.rate(), frames);
         // a compressed file's page well into it resumes from a frame of its own, not the start
         if (header != .pcm and needs.first >= 32_768 and points[p] == null) {
             std.debug.print("codec-encoded: {s}: page {d}, from frame {d}, noted no point to resume from\n", .{ name, p, needs.first });

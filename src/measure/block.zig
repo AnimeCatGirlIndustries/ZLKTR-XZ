@@ -227,6 +227,13 @@ fn stack() bool {
 /// The file's frames a page converted from 48,000 Hz needs, and the page.
 var file: [page_frames * 2][2]i32 = undefined;
 var made_page: [Cache.page_bytes]u8 = undefined;
+var made_frames: [page_frames][2]f32 = undefined;
+
+/// The deck's conversion, at the measured arena's page.
+const Convert = deck.disk.Convert;
+comptime {
+    std.debug.assert(page_frames == arena.read.pageFrames(arena.Deck));
+}
 
 /// A page of the arena made from a file at 48,000 Hz: the disk thread's work, read here on
 /// the audio core at its class, so it is the kernel's cost and not that thread's place.
@@ -243,9 +250,12 @@ fn conversion(pages: u32) void {
         const track_page: u32 = @intCast(10 + index % 1000);
         // the page as the loader makes it: its plan, then each of its blocks
         const before = os.sys.monotonicNs();
-        const named = deck.disk.convert.needs(Cache, track_page, file_rate, file_frames);
-        for (0..deck.disk.convert.blocksOf(Cache, file_rate)) |b| {
-            clipped += deck.disk.convert.make(Cache, &made_page, file[0..named.count], named, track_page, @intCast(b), file_rate, file_frames).clipped;
+        const named = Convert.needs(track_page, file_rate, file_frames);
+        const blocks = Convert.blocksOf(file_rate);
+        for (0..blocks) |b| {
+            Convert.make(track_page, @intCast(b), file[0..named.count], named, file_rate, file_frames, &made_frames);
+            const from = b * deck.core.audio.convert.block;
+            clipped += arena.sample.putFloats(&made_page, from, made_frames[from..][0..deck.core.audio.convert.block]);
         }
         const taken = os.sys.monotonicNs() - before;
         sum += taken;

@@ -29,7 +29,7 @@ const arena_module = @import("../arena/root.zig");
 const waveform = @import("../waveform/overview.zig");
 const detail = @import("../waveform/detail.zig");
 const engine = @import("../engine/root.zig");
-const convert = @import("convert.zig");
+const Convert = @import("root.zig").Convert;
 const decode = @import("decode.zig");
 const io = @import("io.zig");
 const lane_module = @import("lane.zig");
@@ -127,6 +127,20 @@ comptime {
 /// Pages of a streamed track a refill makes: from `first`, up to and not including `end`.
 const Run = struct { first: u32, end: u32 };
 
+/// Whether a file at `file_rate` is one the arena takes (`config.arena.file_rates`). Any
+/// other is refused at its load.
+fn takes(file_rate: u32) bool {
+    for (config.arena.file_rates) |r| {
+        if (r == file_rate) return true;
+    }
+    return false;
+}
+
+comptime {
+    // every rate taken is one the conversion makes without folding
+    for (config.arena.file_rates) |r| std.debug.assert(Convert.fits(r, 0));
+}
+
 /// A resume point of none: the page's frames are had from the file's start.
 const from_start: decode.Point = .{ .byte = std.math.maxInt(u32), .frame = 0 };
 
@@ -177,12 +191,12 @@ const Load = struct {
     spent: Spent = .{},
 };
 
-/// A page of the load being made: what `convert.needs` gave for it, the frames it named (held
+/// A page of the load being made: what `Convert.needs` gave for it, the frames it named (held
 /// by the decoding, untouched until the page is made), its page of the arena, and its next
 /// block to make.
 const Making = struct {
     page: u32,
-    named: convert.Frames,
+    named: core.audio.convert.Frames,
     source: []const [2]i32,
     /// Null for a page a streamed track's first pass makes past the share: made in the
     /// loader's own page, for the overview and the rows, and not kept.
@@ -237,6 +251,9 @@ closes: [2 * lanes]?files.File = @splat(null),
 decoding: decode.Decoding = .{},
 /// A page's own frames, for its overview and rows. Used within one call.
 pcm: [page_frames][2]f32 = undefined,
+/// The page being made, as the conversion makes it a block at a time across turns, before
+/// its frames go to the arena's 24 bits.
+made: [page_frames][2]f32 = undefined,
 /// A lane's overview and its window as they are published, with the load they are of: made
 /// here from the lane's builders when they change. Used within one call.
 overview_out: waveform.Overview = .{},
@@ -582,13 +599,15 @@ fn parse(self: *Loader, l: u8) void {
         }
         return self.refuse(l, core.audio.refusal(e));
     };
-    if (!convert.takes(info.rate())) return self.refuse(l, .unsupported_rate);
+    if (!takes(info.rate())) return self.refuse(l, .unsupported_rate);
+    // a file longer than the conversion counts is refused by name
+    if (!Convert.fits(info.rate(), info.frames())) return self.refuse(l, .too_long);
     // where its audio begins, which need not have arrived: a parser passes over the last
     // block before the audio by its length, unread
     const audio_offset = info.audioOffset();
     if (audio_offset > load.file_bytes) return self.refuse(l, .incomplete);
     // its length in the arena's frames, by the one conversion every program shares
-    const converted = core.units.framesAt(info.frames(), info.rate(), convert.rate);
+    const converted = core.units.framesAt(info.frames(), info.rate(), config.arena.rate);
     if (converted == 0) return self.refuse(l, .empty);
     if (converted > config.arena.max_track_frames) return self.refuse(l, .too_long);
     const frames: u32 = @intCast(converted);
@@ -658,7 +677,7 @@ fn makePages(self: *Loader, until: u64) void {
     const info = load.info orelse return;
     const l = load.lane;
     const lane = &self.lane[l];
-    const blocks = convert.blocksOf(Arena, info.rate());
+    const blocks = Convert.blocksOf(info.rate());
     while (true) {
         if (load.making == null) {
             // every page made: a refill's turn ends; a load ends once the picture is found, or
@@ -670,7 +689,7 @@ fn makePages(self: *Loader, until: u64) void {
             }
             const p = load.next_page;
             // the page's plan, worked once
-            const named = convert.needs(Arena, p, info.rate(), @intCast(info.frames()));
+            const named = Convert.needs(p, info.rate(), info.frames());
             const began = os.sys.monotonicNs();
             const supplied = self.decoding.frames(info, self.window(load), named, until);
             load.spent.decode_ns += os.sys.monotonicNs() - began;
@@ -718,7 +737,11 @@ fn makePages(self: *Loader, until: u64) void {
         };
         var began = os.sys.monotonicNs();
         while (making.block < blocks) {
-            load.clipped +|= convert.make(Arena, page, making.source, making.named, making.page, making.block, info.rate(), @intCast(info.frames())).clipped;
+            Convert.make(making.page, making.block, making.source, making.named, info.rate(), info.frames(), &self.made);
+            // the block's frames to the page's 24 bits; what is beyond full scale held, counted
+            const from = if (blocks == 1) 0 else making.block * core.audio.convert.block;
+            const to = if (blocks == 1) page_frames else from + core.audio.convert.block;
+            load.clipped +|= arena_module.sample.putFloats(page, from, self.made[from..to]);
             making.block += 1;
             if (making.block == blocks) break;
             const now = os.sys.monotonicNs();
@@ -910,7 +933,7 @@ fn refillOpened(self: *Loader, l: u8, file_bytes: u64) void {
     const info = lane.held_info;
     const point = self.points[l][load.next_page];
     self.decoding.resumeAt(info, if (point.byte == from_start.byte) null else point);
-    const needs = convert.needs(Arena, load.next_page, info.rate(), @intCast(info.frames()));
+    const needs = Convert.needs(load.next_page, info.rate(), info.frames());
     const from = @min(self.decoding.keepFrom(info, needs), file_bytes);
     load.file_bytes = file_bytes;
     load.base = from;
@@ -1024,7 +1047,7 @@ fn room(self: *Loader, load: *Load) usize {
     const keep_from = if (load.next_page >= load.end_page) switch (load.info.?) {
         .pcm => |info| @min(load.arrived, info.audio_offset + info.audio_bytes),
         .flac, .mp3 => load.arrived,
-    } else @min(load.arrived, self.decoding.keepFrom(load.info.?, convert.needs(Arena, load.next_page, load.info.?.rate(), @intCast(load.info.?.frames()))));
+    } else @min(load.arrived, self.decoding.keepFrom(load.info.?, Convert.needs(load.next_page, load.info.?.rate(), load.info.?.frames())));
     // moved once what is still to be used is little: until then the reads fill the room
     // there is and the pages use what is held, so a byte is moved once at most
     if (keep_from > load.base and load.arrived - keep_from <= config.load.window_move_most) {

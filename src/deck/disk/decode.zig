@@ -1,6 +1,7 @@
 //! A file's frames for a page, from the bytes of it that have arrived: unpacked where its
 //! samples lie as they are (WAV, AIFF), decoded in order where they do not (FLAC, MP3). The
-//! loader's one path from a file's bytes to the frames `convert.make` makes a page of, and
+//! loader's one path from a file's bytes to the frames zlktr-core's `audio.convert` makes a
+//! page of, and
 //! the path the decoders are checked on against the reference encoders' files
 //! (tests/encoded/). It reads no file: it is handed a window of the file's bytes, and says
 //! when it wants more of them.
@@ -10,7 +11,7 @@ const core = @import("zlktr_core");
 const config = @import("../config.zig");
 const mp3 = @import("zlktr_mp3");
 const sample = @import("../arena/sample.zig");
-const convert = @import("convert.zig");
+const Frames = core.audio.convert.Frames;
 
 /// The most of a file's frames one page needs (`config.load.source_frames`).
 pub const source_most = config.load.source_frames;
@@ -156,7 +157,7 @@ pub const Decoding = struct {
 
     /// The first byte of the file any page from `needs` on wants: the first frame's samples,
     /// or a compressed file's next frame to decode. What is before it may be let go.
-    pub fn keepFrom(self: *const Decoding, header: core.audio.Header, needs: convert.Frames) u64 {
+    pub fn keepFrom(self: *const Decoding, header: core.audio.Header, needs: Frames) u64 {
         return switch (header) {
             .pcm => |info| info.bytesOf(needs.first, 0).offset,
             .flac, .mp3 => self.cursor,
@@ -166,7 +167,7 @@ pub const Decoding = struct {
     /// A page's source frames, `needs`: unpacked from the window into `staging` for samples
     /// that lie as they are, decoded in order into `decoded` for a compressed file, a frame
     /// at a time until `until` on the monotonic clock.
-    pub fn frames(self: *Decoding, header: core.audio.Header, window: Window, needs: convert.Frames, until: u64) Supply {
+    pub fn frames(self: *Decoding, header: core.audio.Header, window: Window, needs: Frames, until: u64) Supply {
         switch (header) {
             .pcm => |info| {
                 const bytes = info.bytesOf(needs.first, needs.count);
@@ -237,7 +238,7 @@ pub const Decoding = struct {
     /// A compressed file's frames for a page: what is held of frames before them let go,
     /// its frames decoded from the window in order until they reach the page's last, and
     /// the page's frames where they are held. A frame not wholly arrived waits for more.
-    fn decode(self: *Decoding, header: core.audio.Header, window: Window, needs: convert.Frames, until: u64) Supply {
+    fn decode(self: *Decoding, header: core.audio.Header, window: Window, needs: Frames, until: u64) Supply {
         if (needs.count == 0) return .{ .ready = &.{} };
         self.dropBefore(needs.first);
         const end = @as(u64, needs.first) + needs.count;
@@ -356,9 +357,9 @@ fn short(window: Window) Decoding.One {
 const testing = std.testing;
 
 test "a page of the deepest file at the highest rate that loads needs no more of its frames than the staging holds" {
-    const Arena = @import("../arena/root.zig").Deck;
+    const Convert = @import("root.zig").Convert;
     for (config.arena.file_rates) |r| {
-        const needs = convert.needs(Arena, 1, r, std.math.maxInt(u32));
+        const needs = Convert.needs(1, r, std.math.maxInt(u32));
         try testing.expect(needs.count <= source_most);
     }
 }
