@@ -23,6 +23,9 @@
 //!               its plan has it: what each says as the supervisor carries out its plan and
 //!               supervises, and then, the power switch moved off, as it stops the program
 //!               and turns the machine off
+//!               (and a second start, a hung program: a stand-in, tests/emulator/standin_hung.zig,
+//!               that stops beating, is ended by the supervisor and started again, then is deaf
+//!               to TERM and is ended at the stop's deadline before the power-off)
 //!   the restart the same, with the power switch moved back on while the program is being
 //!               stopped: the stop completes, the supervisor finds the switch on again and
 //!               asks the kernel to restart, and the machine restarts. Its
@@ -117,6 +120,28 @@ const asked_restart_says = [_][]const u8{
     "supervisor: deck exited with status 0",
     "supervisor: stopped: the kernel is asked to restart",
     "supervisor: unmounted /run/stick/standin",
+};
+
+/// What the hung start says while the switch is on (tests/emulator/standin_hung.zig): its
+/// stand-in beats and hangs, the supervisor ends it when its beat stalls and starts it again,
+/// and the second run, which beats, says it is deaf to TERM.
+const hung_says = [_][]const u8{
+    "supervisor: the loop wakes on child exits and the power switch's key",
+    "standin: started",
+    "standin: hangs",
+    "supervisor: program heartbeat stalled: the program is ended",
+    "supervisor: deck killed by signal 9 (KILL)",
+    "supervisor: deck failed; restart in 500 ms",
+    "standin: started, beating and deaf to TERM",
+};
+
+/// And once the switch has gone off: the program told, deaf to it, ended at the stop's
+/// deadline, and the power-off.
+const hung_off_says = [_][]const u8{
+    "supervisor: the power switch is off: the program is told to stop",
+    "supervisor: what still ran at the deadline is ended: the program and every service",
+    "supervisor: deck killed by signal 9 (KILL)",
+    "supervisor: stopped: the kernel is asked to power off",
 };
 
 /// When the restart's far end moves the switch back on: as soon as the supervisor has told
@@ -377,6 +402,9 @@ const boot_s = 30;
 /// say: the boot, the supervisor's two restarts of a service (1.5 s) and, for the restart, the
 /// stand-in's second to stop and the driver's three for the supply.
 const first_program_s = 60;
+/// The hung start's limit: its first program's, with the beat's 10 s stall and the stop's 13 s
+/// deadline on top.
+const hung_s = 90;
 
 /// What a run on the emulator is made of.
 pub const Suite = struct {
@@ -407,6 +435,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     const init = program(b, "init", "tests/emulator/init.zig", s.os);
     const standin = program(b, "deck", "tests/emulator/standin_deck.zig", s.os);
     const standin_restart = program(b, "deck", "tests/emulator/standin_restart.zig", s.os);
+    const standin_hung = program(b, "deck", "tests/emulator/standin_hung.zig", s.os);
     compile_step.dependOn(&s.deck.step);
     compile_step.dependOn(&s.measure.step);
     const runner = runnerProgram(b);
@@ -488,6 +517,20 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (boot_also) |text| run.addArgs(&.{ "--also", text });
     }
 
+    // the hung: as the boot with a stand-in that hangs, ended by the supervisor when its beat
+    // stalls and started again, then deaf to TERM, ended at the stop's deadline
+    const pack_hung = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
+    const hung_initramfs = pack_hung.addOutputFileArg("hung.cpio");
+    pack_hung.addPrefixedArtifactArg("init=", s.supervisor);
+    pack_hung.addPrefixedArtifactArg("usr/bin/deck=", standin_hung);
+    if (s.areas.contains(.boot)) {
+        start(b, run, &groups, utility, hung_initramfs, s.wait, hung_s, "the area boot, a hung program");
+        run.addArgs(&.{ "--area", "boot" });
+        for (hung_says) |text| run.addArgs(&.{ "--says", text });
+        for (hung_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        for (switch_says) |text| run.addArgs(&.{ "--also", text });
+    }
+
     // the restart: as the boot with the stand-in, slow to stop, the switch back on meanwhile
     const pack_restart = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
     const restart_initramfs = pack_restart.addOutputFileArg("restart.cpio");
@@ -553,6 +596,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     compile_step.dependOn(&pack_boot.step);
     compile_step.dependOn(&pack_restart.step);
     compile_step.dependOn(&pack_asked.step);
+    compile_step.dependOn(&pack_hung.step);
     compile_step.dependOn(&runner.step);
 }
 
