@@ -39,9 +39,10 @@ pub const Kind = enum {
 };
 
 /// What part of the tree a test binary is of, and so which a run on the emulator can be
-/// narrowed to. `boot`, `restart` and `root` have no binary: each is a start of the machine
-/// with the supervisor as its first program (zbuild/emulator.zig), `root` from the utility
-/// root image. `recovery` is a binary, the pure tests of the recovery image's tools, and a
+/// narrowed to. `boot`, `restart`, `root` and `release` have no binary: each is a start of the
+/// machine with the supervisor as its first program (zbuild/emulator.zig), `root` from the
+/// utility root image, `release` from the system volume on the emulator's NAND as the release
+/// kernel's root. `recovery` is a binary, the pure tests of the recovery image's tools, and a
 /// start of its own as well: the recovery root image on the kernel's recovery variant
 /// (zbuild/recovery.zig). `drive` is the one area whose binary needs a stick: the tests'
 /// start is given the stick's image when it is among the areas run (zbuild/stick.zig).
@@ -58,6 +59,7 @@ pub const Area = enum {
     boot,
     restart,
     root,
+    release,
 
     /// The areas named `-Dtest-area`: every one when none is named. Null when a name is no area.
     pub fn chosen(names: []const []const u8) ?std.EnumSet(Area) {
@@ -196,7 +198,7 @@ comptime {
     // an area with no binary is a start of its own; every other has one, so that naming it
     // runs something
     for (std.enums.values(Area)) |area| {
-        if (area == .boot or area == .restart or area == .root) continue;
+        if (area == .boot or area == .restart or area == .root or area == .release) continue;
         const has = for (specs) |spec| {
             if (spec.area == area) break true;
         } else false;

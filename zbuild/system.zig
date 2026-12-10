@@ -125,10 +125,10 @@ const installed = "root/system";
 /// The image's name in a store and under the prefix; its manifest's is the root image's.
 pub const image_name = "system.ubifs";
 
-/// The file system made from the root image in `made`: the image, as the container wrote
-/// it. Zig makes it again only when the root image, a package or this description has
-/// changed.
-pub fn image(b: *std.Build, made: root.Made) std.Build.LazyPath {
+/// The file system made from a root image (`root_image`, as `root.image` makes it): the image,
+/// as the container wrote it. Zig makes it again only when the root image, a package or this
+/// description has changed.
+pub fn image(b: *std.Build, root_image: std.Build.LazyPath) std.Build.LazyPath {
     const checkout = std.mem.trimEnd(u8, b.run(&.{ "git", "-C", b.root.root_dir.path orelse ".", "rev-parse", "--path-format=absolute", "--show-toplevel" }), "\n");
     // the checkout is mounted at its own path, read-only, as for the root image: the image
     // and the packages lie in this build's cache, inside it
@@ -140,7 +140,7 @@ pub fn image(b: *std.Build, made: root.Made) std.Build.LazyPath {
         script(b),                                    "sh",
     });
     container.setName("make the system volume's file system (Docker)");
-    container.addFileArg(made.described.path(b, root.image_name));
+    container.addFileArg(root_image);
     container.addArtifactArg(sortedDirs(b));
     for (packages) |package| container.addFileArg(apk.fetch(b, package, stick.tools.arch));
     return container.captureStdOut(.{ .basename = image_name });
@@ -164,7 +164,7 @@ fn sortedDirs(b: *std.Build) *std.Build.Step.Compile {
 /// The steps `system-volume` and `system-volume-publish`, for the volume made from the root
 /// image with the owner's keys.
 pub fn steps(b: *std.Build, made: root.Made) void {
-    const file_system = image(b, made);
+    const file_system = image(b, made.described.path(b, root.image_name));
 
     // the manifest, written every time: it names the commit, which is not an input of the image
     const manifest = b.addRunArtifact(made.tool);

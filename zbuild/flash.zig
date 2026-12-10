@@ -48,6 +48,17 @@ const ubi_header_pages = 2;
 /// The unit's NAND: 2 KiB pages, 128 KiB erase blocks (the note, "Why UBIFS, not F2FS").
 pub const nand: Geometry = .{ .page_bytes = 2048, .erase_block_bytes = 128 * 1024 };
 
+/// The chip's whole size, its pages' data alone: 256 MiB.
+pub const chip_bytes = 256 * mib;
+
+/// The spare bytes beside each page (its ECC and bad-block mark), as the kernel says of the
+/// chip at its start (`nand: 256 MiB, SLC, erase size: 128 KiB, page size: 2048, OOB size:
+/// 64`); the emulator's chip file holds them after each page's data.
+pub const spare_bytes_a_page = 64;
+
+/// The emulator's chip file: every page of the chip with its spare bytes (276,824,064).
+pub const chip_file_bytes: u64 = chip_bytes / nand.page_bytes * (nand.page_bytes + spare_bytes_a_page);
+
 /// The one UBI partition: everything from 25 MiB up to 255 MiB (the note's map, row `ubi`).
 pub const ubi = struct {
     pub const name = "ubi";

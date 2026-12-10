@@ -60,9 +60,17 @@
 //!               second copy as the controller asks it; the machine comes back in recovery,
 //!               and is then turned off at its switch. Made with the same key as the root's
 //!               start, and needing what that needs
+//!   the release two starts on one NAND chip file, kept between them: the recovery image lays
+//!               the `ubi` partition out on a blank chip and writes the system volume made
+//!               from the utility root (zbuild/system.zig); then the kernel's `release`
+//!               variant, with no RAM root, mounts that volume as its root and runs the
+//!               supervisor from it, which mounts `config` and `data`, runs the deck program,
+//!               and lets the two volumes go at the switch. The release kernel's command line
+//!               has `dev` (the owner's, while the deck is developed), so the supervisor
+//!               runs the utility plan: the release plan itself is not booted
 //!
-//! Every start but the last boots the kernel's `utility` variant; the `release` kernel of
-//! the same build is not exercised by this suite.
+//! The recovery's starts boot the kernel's `recovery` variant, the release's second its
+//! `release` variant, and every other start its `utility` variant.
 //!
 //! It runs every time it is asked for, and says what it did in a line a start: a pass is
 //! always of this checkout on the emulator and the kernel as they are now, never one kept
@@ -74,6 +82,7 @@ const program_parts = @import("program.zig");
 const root = @import("root.zig");
 const recovery = @import("recovery.zig");
 const flash = @import("flash.zig");
+const system = @import("system.zig");
 const stick = @import("stick.zig");
 
 /// What the supervisor says on the console, in this order, when it is the first program of
@@ -260,10 +269,6 @@ const recovery_off_says = [_][]const u8{
     "supervisor: the kernel is asked for the power_off now",
 };
 
-/// The spare bytes a page of the unit's chip has: 64, as the kernel says of it at its start
-/// (`nand: 256 MiB, SLC, erase size: 128 KiB, page size: 2048, OOB size: 64`).
-const nand_spare_bytes = 64;
-
 /// The flash's partitions by name, in the kernel's order: its tree's table (the kernel's
 /// flash-root note, "The proposed map").
 const nand_table = "boot bb1 env kernel_a kernel_b ubi bbt";
@@ -324,6 +329,50 @@ const volumes_laid_out = std.fmt.comptimePrint(
     .{ flash.ubi.name, flash.system.name, flash.system.bytes.?, flash.config.name, flash.config.bytes.?, flash.data.name },
 );
 
+/// The release's layout start (on the recovery variant, the recovery root image) asked over
+/// SSH: the system volume's bytes taken in from the runner (`--ssh-input`); then the `ubi`
+/// partition laid out on the blank chip as the controller's install does (formatted,
+/// attached, the layout's volumes made, zbuild/flash.zig), the system volume written to the
+/// first and read back whole from the volume's device, and the partition detached again.
+const system_taken = "cat > /tmp/system && echo taken";
+const system_laid_out = std.fmt.comptimePrint(
+    "n=; for m in /sys/class/mtd/mtd?; do [ \"$(cat $m/name)\" = {s} ] && n=${{m##*mtd}}; done; " ++
+        "ubiformat -y -q /dev/mtd$n >/dev/null && ubiattach -p /dev/mtd$n >/dev/null && " ++
+        "ubimkvol /dev/ubi0 -N {s} -s {d} >/dev/null && ubimkvol /dev/ubi0 -N {s} -s {d} >/dev/null && ubimkvol /dev/ubi0 -N {s} -m >/dev/null && " ++
+        "ubiupdatevol /dev/ubi0_0 /tmp/system && s=$(ls -ln /tmp/system | awk '{{ print $5 }}') && " ++
+        "[ \"$(head -c $s /dev/ubi0_0 | sha256sum)\" = \"$(sha256sum < /tmp/system)\" ] && " ++
+        "echo \"$(ubinfo -a | awk '/^Volume ID/ {{ n++ }} END {{ print n + 0 }}') volumes, the system volume written and read back\"; " ++
+        "ubidetach -p /dev/mtd$n >/dev/null && test ! -e /sys/class/ubi/ubi0 && echo detached",
+    .{ flash.ubi.name, flash.system.name, flash.system.bytes.?, flash.config.name, flash.config.bytes.?, flash.data.name },
+);
+
+/// The release start's root: the release kernel, with no RAM root, mounts the system volume
+/// and runs the supervisor from it (its command line's `init=`).
+const release_first_program = "Run /sbin/supervisor as init process";
+
+/// What the release start is asked over SSH: the UBI volumes the kernel and the supervisor
+/// mounted, in /proc/mounts' order: the system volume as the root, then the plan's two.
+const release_mounts: Asked = .{
+    .command = "awk '$1 ~ /^ubi0:/ { print $1, $2, $3 }' /proc/mounts",
+    .says = "ubi0:system / ubifs\nubi0:config /var/lib/config ubifs\nubi0:data /var/lib/data ubifs",
+};
+
+/// What it says once the switch has gone off: the boot's stop, then the two writable
+/// volumes let go before the power-off, data first.
+const release_off_says = boot_off_says ++ [_][]const u8{
+    "supervisor: unmounted /var/lib/data",
+    "supervisor: unmounted /var/lib/config",
+};
+
+/// What its console may not hold beside the root's: a root that cannot be mounted.
+const release_never = root_never ++ [_][]const u8{"VFS: Unable to mount root"};
+
+/// The release's two starts share one chip file, kept between them: the layout start makes
+/// it blank and writes the volumes, the release start boots from it.
+fn releaseChip(b: *std.Build) []const u8 {
+    return b.pathJoin(&.{ sibling.directory(b), ".run", "zlktr-xz", "release.nand" });
+}
+
 /// What the recovery's machine is asked over SSH once it has its address, as root with the
 /// start's own key, and what each command is to write: what the controller's software
 /// reads of a unit in recovery before it writes, every tool the image's description names
@@ -361,7 +410,7 @@ fn recoveryAsks(b: *std.Build) []const Asked {
         // every partition's attributes the controller reads, readable; and the chip's
         // geometry, on a chip with no bad block, that can be written
         .{ .command = "for m in /sys/class/mtd/mtd?; do for f in name type size erasesize writesize oobsize bad_blocks flags ecc_failures corrected_bits; do cat $m/$f >/dev/null || echo \"no $m/$f\"; done; done; echo all", .says = "all" },
-        .{ .command = "for m in /sys/class/mtd/mtd?; do echo $(cat $m/type $m/erasesize $m/writesize $m/oobsize $m/bad_blocks $m/flags); done | awk '{ seen[$0]++ } END { for (s in seen) print seen[s], s }'", .says = b.fmt("7 nand {d} {d} {d} 0 0x400", .{ flash.nand.erase_block_bytes, flash.nand.page_bytes, nand_spare_bytes }) },
+        .{ .command = "for m in /sys/class/mtd/mtd?; do echo $(cat $m/type $m/erasesize $m/writesize $m/oobsize $m/bad_blocks $m/flags); done | awk '{ seen[$0]++ } END { for (s in seen) print seen[s], s }'", .says = b.fmt("7 nand {d} {d} {d} 0 0x400", .{ flash.nand.erase_block_bytes, flash.nand.page_bytes, flash.spare_bytes_a_page }) },
         // the names a command is found by, and each of BusyBox's tools the image names: a
         // link to BusyBox where the description has it, and a tool BusyBox has
         .{ .command = "echo $PATH", .says = "/usr/sbin:/usr/bin:/sbin:/bin" },
@@ -592,6 +641,37 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (recoveryAsks(b)) |asked| run.addArgs(&.{ "--ssh", asked.command, "--ssh-says", asked.says });
     }
 
+    // the release: two starts on one chip. The layout start, the recovery image on its
+    // kernel, lays the `ubi` partition out on a blank chip and writes the system volume made
+    // from the utility root with this run's key; then the release kernel, with no RAM root,
+    // boots from that chip with the supervisor as its first program
+    if (s.areas.contains(.release)) {
+        const volume = system.image(b, root.image(b, root.utility(b, s.supervisor, s.deck), public));
+        const layout = root.image(b, recovery.description(b, s.recovery), public);
+        start(b, run, &groups, recovery.kernel_variant, layout, s.wait, recovery_s, "the area release, its volumes laid out");
+        run.addArgs(&.{ "--area", "release", "--nand", releaseChip(b), "--nand-blank", b.fmt("{d}", .{flash.chip_file_bytes}) });
+        for (root_says) |text| run.addArgs(&.{ "--says", text });
+        for (recovery_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        for (switch_says) |text| run.addArgs(&.{ "--also", text });
+        for (root_never) |text| run.addArgs(&.{ "--never", text });
+        run.addArg("--ssh-key");
+        run.addFileArg(private);
+        run.addArgs(&.{ "--ssh", system_taken, "--ssh-input" });
+        run.addFileArg(volume);
+        run.addArgs(&.{ "--ssh-says", "taken" });
+        run.addArgs(&.{ "--ssh", system_laid_out, "--ssh-says", "3 volumes, the system volume written and read back\ndetached" });
+
+        start(b, run, &groups, "release", null, s.wait, root_s, "the area release");
+        run.addArgs(&.{ "--area", "release", "--nand", releaseChip(b), "--first-program", release_first_program });
+        for (root_says) |text| run.addArgs(&.{ "--says", text });
+        for (release_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        for (boot_also) |text| run.addArgs(&.{ "--also", text });
+        for (release_never) |text| run.addArgs(&.{ "--never", text });
+        run.addArg("--ssh-key");
+        run.addFileArg(private);
+        run.addArgs(&.{ "--ssh", release_mounts.command, "--ssh-says", release_mounts.says });
+    }
+
     run_step.dependOn(&run.step);
     compile_step.dependOn(&pack_boot.step);
     compile_step.dependOn(&pack_restart.step);
@@ -634,7 +714,7 @@ const utility = "utility";
 
 /// One start of the machine on a variant of the kernel and an initramfs: the arguments every
 /// start has. What the start is to do follows them.
-fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []const u8, initramfs: std.Build.LazyPath, wait: u32, limit_s: u32, covers: []const u8) void {
+fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []const u8, initramfs: ?std.Build.LazyPath, wait: u32, limit_s: u32, covers: []const u8) void {
     separate(run, groups);
     run.addArg("--lock");
     run.addFileArg(b.path("kernel.lock"));
@@ -653,8 +733,11 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
     run.setEnvironmentVariable("ZLKTR_SERVICES_DIR", sibling.project(b, "xzii-services"));
     run.addArgs(&.{ "--link-hold-us", b.fmt("{d}", .{linkHoldUs(b)}) });
     run.addArgs(&.{ "--runs", b.pathJoin(&.{ sibling.directory(b), ".run", "zlktr-xz" }) });
-    run.addArg("--initramfs");
-    run.addFileArg(initramfs);
+    // a start with none boots its root from the emulator's NAND
+    if (initramfs) |ram_root| {
+        run.addArg("--initramfs");
+        run.addFileArg(ram_root);
+    }
     run.addArgs(&.{ "--wait", b.fmt("{d}", .{wait}) });
     run.addArgs(&.{ "--limit", b.fmt("{d}", .{limit_s}) });
     run.addArgs(&.{ "--covers", covers });
