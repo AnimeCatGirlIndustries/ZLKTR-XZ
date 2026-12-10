@@ -81,12 +81,17 @@ jobs:
       - name: Build
         run: zig build
       # the pure tests built for the deck's processor run in an ARMv7 container: QEMU in user
-      # mode, registered for it, where the runner's processor has no 32-bit mode of its own
+      # mode, its handler registered in the kernel for ARM binaries where the runner's
+      # processor has no 32-bit mode of its own. Registered by the image Docker's own QEMU
+      # set-up uses (pinned), then shown to take: an ARMv7 `true` runs, or it is registered
+      # again. A package installed is not proof of a handler registered
       - name: The deck's processor in a container
         run: |
+          binfmt=tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           for attempt in 1 2 3 4 5; do
             docker run --rm --platform linux/arm/v7 alpine:3.21 true > /dev/null 2>&1 && exit 0
-            sudo apt-get update -q && sudo apt-get install -y -q qemu-user-static binfmt-support || sleep $((attempt * 15))
+            docker run --privileged --rm "$binfmt" --install arm || true
+            sleep $((attempt * 5))
           done
           docker run --rm --platform linux/arm/v7 alpine:3.21 true
       - name: Test
