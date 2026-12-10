@@ -153,6 +153,14 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(398, 200, 0x101010);
     try step.caughtUp();
 
+    // the deck playing, its lane scrolling: the display takes a flip at nearly every frame's
+    // end over two seconds, the panel's rate. A thread held to half the rate (the kernel's
+    // flip event a frame late, as one kernel had it) would be near five hundred thousandths
+    far.displayCount();
+    far.sleepMs(2000);
+    far.displayRate(800, 1000);
+    try step.caughtUp();
+
     // the lane has committed another track and the next is not yet ready: the first is let
     // go, its pages the next's, and reads as silence though the report still names it. The
     // band is a deck's loading the next: the next's name, dim, on the first line, its N's
