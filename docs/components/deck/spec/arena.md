@@ -2,7 +2,7 @@
 
 The deck's cache of audio: one pool of pages shared by every lane of both decks. The disk
 thread is its one writer; each deck thread reads it without waiting or locking. It does no
-I/O and allocates nothing. How a file becomes a page (the loader, `disk/convert.zig`) is
+I/O and allocates nothing. How a file becomes a page (the loader, through core's `audio.convert`) is
 in [files.md](files.md).
 
 ## Map
@@ -52,6 +52,7 @@ in [files.md](files.md).
 | A frame | two samples, left then right; a sample is three bytes, low byte first, a signed whole number with full scale at 2^23. 6 bytes |
 | `store(page, frames)` | fills a page with frames handed over as `[2]i32`, each sample within 24 bits (a 16-bit file's sample times 256), and silence after them |
 | `put(page, first, frames)` | the same frames at a place in a page, the rest left as it is |
+| `putFloats(page, first, frames)` | frames as `f32` (core's conversion's) at a place in a page, each sample the nearest 24-bit word; one beyond full scale, or not a number, held and counted: the count returned |
 | `load(out, page, first)` | frames of a page as `f32`: a sample over 2^23, exact. The page is read as volatile bytes, each loaded once |
 
 ## The writer's calls

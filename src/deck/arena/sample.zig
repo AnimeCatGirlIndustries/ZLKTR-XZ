@@ -64,7 +64,7 @@ pub fn putFloats(page: []u8, first: usize, frames: []const [2]f32) u32 {
         const right, const right_held = wordOf(frame[1] * full_scale);
         std.mem.writeInt(i24, at[0..sample_bytes], @intCast(left), .little);
         std.mem.writeInt(i24, at[sample_bytes..frame_bytes], @intCast(right), .little);
-        held += @intFromBool(left_held) + @intFromBool(right_held);
+        held += @as(u32, @intFromBool(left_held)) + @intFromBool(right_held);
     }
     return held;
 }

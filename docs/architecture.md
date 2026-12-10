@@ -43,7 +43,7 @@ these parts of it today:
 | Core module | Used for | Where |
 |---|---|---|
 | `rt` | `Published`, `PublishedList`, `Ring`, `Generation`: what threads share without a lock | `threads/`, `arena/arena.zig`, `engine/command.zig` |
-| `sinc` | the windowed-sinc resampler, positions and steps | `engine/block.zig`, `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`, `disk/convert.zig` |
+| `sinc` | the windowed-sinc resampler, positions and steps | `engine/block.zig`, `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`; through core's `audio.convert`, `disk/Loader.zig` |
 | `audio` | the formats: a file's header, where its audio lies, its embedded picture; a WAV's or an AIFF's frames unpacked, a FLAC frame decoded; the waveforms | `disk/Loader.zig`, `disk/decode.zig` |
 | `zlktr_mp3` (a module of its own: it links minimp3) | an MP3's frames decoded | `disk/decode.zig` |
 | `ninep` | the 9P server machine and protocol, the client, the link, the opening, pairing and the table of pairs | `net/tree.zig`, `net/pairing.zig`, `files/Files.zig` |
@@ -140,7 +140,7 @@ the header from what has arrived. The loader then commits the lane: the rate mus
 taken, and the whole track must fit the lane's share, which it reserves. A track that does
 not fit is refused.
 
-Pages are then made in the file's order. `disk/convert.zig` names the frames of the file a
+Pages are then made in the file's order. Core's `audio.convert` names the frames of the file a
 page needs. A WAV's or an AIFF's are unpacked; a FLAC's or an MP3's are decoded a frame at a
 time (zlktr-core's `audio` and its `zlktr_mp3`, the vendored minimp3). A file at 44,100 Hz is
 stored as it is. A file at another rate is converted once, through the same resampler the
@@ -191,7 +191,7 @@ block. A deck slower than one frame in 1,024 output frames makes silence. At a s
 exactly one from a whole frame the block is the track's own frames. The resampler is the
 core's: `zlktr_core.sinc.Resampler(sinc.shape.shared)`, the shape both the deck and the
 desktop program play with. The deck calls it in `engine/block.zig` (`held`, `walk`, `fill`),
-in `engine/deck.zig` (`held`), and in `disk/convert.zig` for a file at another rate. A
+in `engine/deck.zig` (`held`), and through core's `audio.convert` for a file at another rate. A
 position is a whole number in 2^-32 of a frame, and a step is how far it moves in one output
 frame. The spec gives the greatest step as 8 and a run as 1,144 frames at most.
 
