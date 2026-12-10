@@ -8,6 +8,8 @@
 //!
 //! The menu's rows: each tab's, by `targets`' order, a label and what it says, in the
 //! face's characters, a space between a value's parts.
+//!
+//! The browser's page: what the disk thread lists, each row named and said what it is.
 const std = @import("std");
 const board = @import("board");
 const config = @import("../config.zig");
@@ -15,6 +17,7 @@ const core = @import("zlktr_core");
 const engine = @import("../engine/root.zig");
 const lane = @import("../disk/lane.zig");
 const Loaded = @import("../arena/root.zig").Loaded;
+const listing = @import("../disk/browser.zig");
 const volume = @import("../disk/volume.zig");
 const info = @import("../app/info.zig");
 const Connection = @import("../net/connection.zig").Connection;
@@ -63,6 +66,39 @@ pub fn deckView(report: *const engine.Report, said: *const lane.Said, overview_o
             inline else => |state| @field(scene.decks.Loop.State, @tagName(state)),
         }, .in = report.loop.in, .out = report.loop.out },
         .frames = report.frames,
+    };
+}
+
+/// The browser's rows, kept by the draw thread from frame to frame.
+pub const BrowserRows = [config.browser.entries]scene.browser.Row;
+
+/// The browser's page, from the navigator's view, its rows written into `into`. The names
+/// are `view`'s, which must stay as it is until the frame is built.
+pub fn browserPage(view: *const listing.View, into: *BrowserRows) scene.browser.Page {
+    for (view.rows[0..view.count], into[0..view.count], 0..) |*row, *shown, i| {
+        shown.* = .{ .name = row.name.slice(), .kind = kind(view, i), .opens = row.directory };
+    }
+    return .{
+        .generation = view.generation,
+        .state = switch (view.state) {
+            inline else => |state| @field(scene.browser.Page.State, @tagName(state)),
+        },
+        .path = if (view.place == null) null else view.path.slice(),
+        .up = view.up,
+        .before = view.before,
+        .after = view.after,
+        .rows = into[0..view.count],
+    };
+}
+
+/// What a row is, at its right: on the first page a present stick's `EJECT`, an ejected
+/// one's `EJECTED` (it may be pulled), or whether the source is there; else a folder or a
+/// file.
+fn kind(view: *const listing.View, index: usize) scene.browser.Kind {
+    if (view.place != null) return if (view.rows[index].directory) .folder else .file;
+    return switch (listing.Source.all[index]) {
+        .drive => |socket| if (view.present.drives[@backingInt(socket)]) .eject else if (view.present.ejected[@backingInt(socket)]) .ejected else .empty,
+        .peer => if (view.rows[index].directory) .present else .no_server,
     };
 }
 
@@ -549,4 +585,32 @@ test "SYSTEM's PAIR and DECK's JOG DISPLAY: rows to touch, saying what they do o
     try testing.expectEqualStrings("JOG DISPLAY", jog.label);
     try testing.expectEqualStrings("ARTWORK", jog.value.?);
     try testing.expect(jog.touch);
+}
+
+test "the browser's first page names each source and what it is; a folder's rows a folder or a file; OPEN enters a directory" {
+    var view: listing.View = .{ .generation = 3, .state = .ready, .count = listing.Source.all.len };
+    for (listing.Source.all, view.rows[0..listing.Source.all.len]) |source, *row| row.* = .{ .name = .of(listing.label(source)), .directory = source == .peer, .bytes = 0 };
+    view.present.peer = true;
+    var rows: BrowserRows = undefined;
+    var page = browserPage(&view, &rows);
+    try testing.expectEqual(@as(?[]const u8, null), page.path);
+    try testing.expectEqualStrings("USB 1", page.rows[0].name);
+    try testing.expectEqual(scene.browser.Kind.empty, page.rows[0].kind);
+    try testing.expectEqual(scene.browser.Kind.present, page.rows[listing.Source.all.len - 1].kind);
+    try testing.expect(page.rows[listing.Source.all.len - 1].opens and !page.rows[0].opens);
+    view.present.ejected[1] = true;
+    view.present.drives[0] = true;
+    page = browserPage(&view, &rows);
+    try testing.expectEqual(scene.browser.Kind.eject, page.rows[0].kind);
+    try testing.expectEqual(scene.browser.Kind.ejected, page.rows[1].kind);
+    // a folder: the path, and its rows by what they are
+    var folder: listing.View = .{ .generation = 4, .state = .reading, .place = .peer, .path = .of("DESKTOP/lib"), .up = true, .after = true, .count = 2 };
+    folder.rows[0] = .{ .name = .of("a folder"), .directory = true, .bytes = 0 };
+    folder.rows[1] = .{ .name = .of("a.wav"), .directory = false, .bytes = 10 };
+    page = browserPage(&folder, &rows);
+    try testing.expectEqualStrings("DESKTOP/lib", page.path.?);
+    try testing.expectEqual(scene.browser.Page.State.reading, page.state);
+    try testing.expect(page.up and page.after and !page.before);
+    try testing.expectEqual(scene.browser.Kind.folder, page.rows[0].kind);
+    try testing.expectEqual(scene.browser.Kind.file, page.rows[1].kind);
 }

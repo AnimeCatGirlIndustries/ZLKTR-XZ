@@ -26,7 +26,7 @@ is in [net.md](net.md).
 | `src/deck/scene/decks.zig` | the ground, side columns, bands, strips, lanes |
 | `src/deck/scene/overlay.zig` | each deck's flank block and brake/start/lift panel |
 | `src/deck/scene/menu.zig` | the settings menu: its tabs and a tab's rows, each a label and what it says |
-| `src/deck/threads/screen_model.zig` | the screen's model made from the program: what each menu row says |
+| `src/deck/threads/screen_model.zig` | the screen's model made from the program: a deck's view, what each menu row says, the browser's page |
 | `src/deck/scene/browser.zig` | the file browser |
 | `src/deck/scene/pairing.zig` | the pairing code's box |
 | `src/deck/scene/targets.zig` | every touch target's place; read by the scene and by the controller |
@@ -705,7 +705,7 @@ desktop and checked on the emulator and the unit. What that asks of this compone
   | `net.pairing.Pairing` (the pairing box, INFO's PEER) | built: the type is the scene's own (`scene/pairing.zig` `Pairing`: the code's figures, its deadline, the tries left, why it ended and when, the desktop's name, all of them core's types or plain), made by the deck-net thread from core's view (`Pairing.of`) |
   | `info.Versions`, `info.Status`, `net.Connection`, `jog_display.Mode`, `mixer_frame.Settings`, `volume` (the menu's rows) | built: rows of text (`menu.Row`: a label, its value or none for a heading, whether it is dim, whether a touch acts on it). What each row says of the program (`screen_model.menuRows`, `value`, `networkValue`, the MIXER and DECK words) is the program's side, with its tests; the scene draws tabs and rows and imports nothing of the program |
   | `control/settings.zig` (`Settings`, `Knob`, `Preset`: the overlay) | stays as it is: it is pure and is to move to core as the controls' meaning ("What moves to core", the controls' row); the scene then imports it from core. No copy is made meanwhile |
-  | `disk/browser.zig` (`View`, `Source`: the browser) | stays until the files' vocabulary and the navigator's paging move to core (the files' row there); then from core |
+  | `disk/browser.zig` (`View`, `Source`: the browser) | built: a `browser.Page` of the scene's own (the generation, the state, the path or none for the first page, UP, PREV and NEXT, and rows each a name, what it is and whether OPEN enters it), made by `screen_model.browserPage`; what a first page's row is (`EJECT`, `EMPTY`, `PRESENT`) is the program's side. The rows become core's `listing.Page` once core has it |
   | `config.zig`'s `panel` and `screen` | the scene's numbers, carried with it to core, or given it as compile-time parameters there |
 
   Built in that order, each its own change: the pairing box, the deck view, the menu's rows.

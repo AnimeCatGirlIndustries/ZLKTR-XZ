@@ -140,6 +140,8 @@ jog_display: links.jog_display.Mode = .simple,
 mixer: links.mixer_frame.Settings = .{},
 /// The shown tab's rows, made each frame while the menu is open.
 menu_rows: screen_model.Rows = .{},
+/// The browser's rows, made each frame while it is open.
+browser_rows: screen_model.BrowserRows = undefined,
 /// The panel's light: put out while the machine is in standby, as the controls thread
 /// publishes the machine's state.
 backlight: Backlight = .{},
@@ -336,7 +338,11 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     }
     const pairing = if (self.code) |*code| code else null;
     const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .rows = screen_model.menuRows(m.tab, .{ .versions = self.of_info.versions, .status = &self.status, .pairing = pairing, .jog_display = self.jog_display, .mixer = self.mixer, .connection = &self.connection }, &self.menu_rows) } else null;
-    const browsing: ?scene.browser.Shown = if (self.browser) |b| .{ .selection = b, .page = &self.browser_page } else null;
+    var page: scene.browser.Page = undefined;
+    const browsing: ?scene.browser.Shown = if (self.browser) |b| shown: {
+        page = screen_model.browserPage(&self.browser_page, &self.browser_rows);
+        break :shown .{ .selection = b, .page = &page };
+    } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
     // in standby nothing is drawn behind the dark panel: the ground alone
     if (self.dark) scene.screen.ground(list) else scene.screen.build(list, &decks, open, browsing, pairing, &self.overlays, at);
