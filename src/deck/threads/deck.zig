@@ -80,8 +80,12 @@ pub const Shared = struct {
     surface: rt.Published(engine.command.Surface) = .{},
 };
 
-/// What is queued on the thread's ring at once: its one wait.
+/// What is queued on the thread's ring at once: its one wait, and its jog's node's open
+/// while the node is not open.
 const ring_entries = 2;
+
+/// The jog's open's completion, told from the wait's by this.
+const jog_opened: u64 = 1;
 
 /// A deck's thread over an arena of type `A`.
 pub fn Of(comptime A: type) type {
@@ -157,6 +161,8 @@ pub fn Of(comptime A: type) type {
             var counts = opened;
             var published = counts;
             var clock: timing.Report = .{};
+            // the last turn's wake: when the jog's node is next asked for
+            var woke_before: u64 = 0;
             const silence: [words.block_frames]words.Frame = @splat(.{ 0, 0 });
             const retry: linux.kernel_timespec = .{ .sec = 0, .nsec = config.audio.retry_ms * std.time.ns_per_ms };
             const opened_wait: linux.kernel_timespec = .{ .sec = 0, .nsec = config.deck.opened_wait_ms * std.time.ns_per_ms };
@@ -171,13 +177,25 @@ pub fn Of(comptime A: type) type {
                     .opened => sqe.prep_timeout(&opened_wait, 0, 0),
                     .nothing => unreachable,
                 }
-                // a wait a signal ended after its request was taken has no completion: the
-                // request stands, and is waited for again, never queued twice
+                sqe.user_data = 0;
+                // the jog's node asked for beside it, when it is not open and its next try is
+                // due: opened by the kernel, never inside a turn
+                jog.ask(io, woke_before);
+                // the wait's own completion begins the turn: a wait a signal ended after its
+                // request was taken has none, and the request stands; the open's alone gives
+                // the jog its node and the wait goes on. Neither is queued twice
                 var cqes: [ring_entries]linux.io_uring_cqe = undefined;
-                while ((os.uring.wait(io, &cqes) catch return .failed) == 0) {}
+                var waited = false;
+                while (!waited) {
+                    const came = os.uring.wait(io, &cqes) catch return .failed;
+                    for (cqes[0..came]) |cqe| {
+                        if (cqe.user_data == jog_opened) jog.opened(cqe.res, &counts) else waited = true;
+                    }
+                }
 
                 // 2: the turn the phase names
                 const woke = os.sys.monotonicNs();
+                woke_before = woke;
                 const now, const does = phase.turn(state, fade_told or thread.stopAsked(), start_told);
                 state = now;
 
@@ -325,11 +343,12 @@ const Jog = struct {
     keys: jog_reply.Keys = .{},
     /// When the node is next tried, while it is not open.
     retry_ns: u64 = 0,
+    /// Its open is on the ring.
+    opening: bool = false,
 
     /// Up to `records_a_turn` records read, never waiting: each reply into the tracker and
     /// its edges applied to the deck at `woke`.
     fn read(self: *Jog, shared: *Shared, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
-        if (self.fd == null) self.open(woke, counts);
         const fd = self.fd orelse return;
         var read_n: u32 = 0;
         while (read_n < config.deck.jog.records_a_turn) : (read_n += 1) {
@@ -362,15 +381,38 @@ const Jog = struct {
         }
     }
 
-    /// The node opened for reading, when it is not open and its next try is due: counted.
+    /// The node opened for reading at once, before the thread's first turn: counted.
     fn open(self: *Jog, now: u64, counts: *engine.report.Counts) void {
-        if (self.fd != null or now < self.retry_ns) return;
         self.retry_ns = now + config.deck.jog.reopen_ms * std.time.ns_per_ms;
-        const node = board.links.of(self.reader.link).node;
-        self.fd = os.sys.open(node, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) orelse return;
+        self.fd = os.sys.open(self.node(), flags, 0) orelse return;
         self.reader.begin();
         counts.jog_opens +%= 1;
     }
+
+    /// The node's open queued on the ring, when it is not open, none is on the ring and its
+    /// next try is due at `now`. A ring with no room tries at the next turn.
+    fn ask(self: *Jog, io: *linux.IoUring, now: u64) void {
+        if (self.fd != null or self.opening or now < self.retry_ns) return;
+        os.uring.open(io, jog_opened, self.node(), flags) catch return;
+        self.retry_ns = now + config.deck.jog.reopen_ms * std.time.ns_per_ms;
+        self.opening = true;
+    }
+
+    /// The open's completion: the node read from here, counted; or not there, tried again at
+    /// `retry_ns`.
+    fn opened(self: *Jog, res: i32, counts: *engine.report.Counts) void {
+        self.opening = false;
+        if (res < 0) return;
+        self.fd = res;
+        self.reader.begin();
+        counts.jog_opens +%= 1;
+    }
+
+    fn node(self: *const Jog) [*:0]const u8 {
+        return board.links.of(self.reader.link).node;
+    }
+
+    const flags: linux.O = .{ .ACCMODE = .RDONLY, .NONBLOCK = true };
 
     /// The link not answering: the speed 0 and the touch let go, applied to the deck.
     fn lost(self: *Jog, shared: *Shared, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {

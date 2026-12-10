@@ -46,6 +46,17 @@ pub fn beneath(flags: linux.O, mode: linux.mode_t) How {
     return .{ .flags = @as(u32, @bitCast(with)), .mode = mode, .resolve = resolve_beneath };
 }
 
+/// Queue an open of the absolute `path` with these flags (the ring's OPENAT), the descriptor
+/// closed on exec. `path` is read by the kernel when the request is handed over, so it stays
+/// as it is until then. Its completion is the new descriptor, or the kernel's error.
+pub fn open(io: *linux.IoUring, user_data: u64, path: [*:0]const u8, flags: linux.O) !void {
+    var with = flags;
+    with.CLOEXEC = true;
+    const sqe = try io.get_sqe();
+    sqe.prep_openat(linux.AT.FDCWD, path, with, 0);
+    sqe.user_data = user_data;
+}
+
 /// Queue an open of `path` under the directory `dir` as `how` says (the ring's OPENAT2).
 /// `path` and `how` are read by the kernel when the request is handed over, so both stay
 /// as they are until then. Its completion is the new descriptor, or the kernel's error.

@@ -207,8 +207,8 @@ its edges into `next`; the surface, read once, into `next` when it has changed; 
 turn's wake. What `next` applied stands; the deck `make` returns is kept only when the
 device took the block.
 
-The jog's node is opened before the thread is in place. When it is not there, or goes, it is
-tried again every `deck.jog.reopen_ms` (1,000); meanwhile, and when the driver says a transfer
+The jog's node is opened before the thread is in place. When it is not there, or goes, its
+open is asked of the thread's ring every `deck.jog.reopen_ms` (1,000), never made in a turn; meanwhile, and when the driver says a transfer
 failed (it says nothing of a ready line that does not come), the tracker is told (`lost`): the platter's speed is 0, the touch is off,
 and the deck plays on under its motor.
 

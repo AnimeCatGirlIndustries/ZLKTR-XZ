@@ -230,7 +230,6 @@ the container's code, the deck's reader) until the owner has read them.
 | Item | State | Who |
 |---|---|---|
 | The ring wait's count is discarded: a wait that returns nothing is taken for a wake | fixed (branch `deck-wait-count`): a wait with no completion is waited again | Deck thread architecture and performance |
-| An `open()` can happen in a turn while the jog's node is not there (once every `reopen_ms`) | open; the log line in the turn and `links/Reader.zig`'s loop on malformed records are fixed (branch `deck-reader-skipped`) | Deck thread architecture and performance |
 | Nothing shows the tempo's lock (the report's `tempo_locked` and `slider_caught` are gone until a reader asks) | open; the report's `platter` is gone, the jog's machine tests reading the platter's state from the deck's trace, and its `touch` is read by the controls' standby wake (branch `report-platter-trace`) | Deck thread architecture and performance |
 | The turn's cost on the unit was read before the turn read its jog, ran the platter and pushed a trace | measure again | Deck thread architecture and performance |
 | The measuring program wrote no jog its display, so on the jog's firmware (and the emulator's model of it) no press of PLAY reached a deck and a reading never began | fixed: `src/measure/turn.zig` writes each jog its display's first frame before asking for PLAY; not yet run on the unit | Deck thread architecture and performance |
