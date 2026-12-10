@@ -82,13 +82,12 @@ test "the frame at its largest, both decks, the menu open on INFO, a code standi
     // locked, whole, at the IMMEDIATE preset (both values "INSTANT"), the knob not caught
     const t: u64 = 100 * std.time.ns_per_s;
     const up: overlay.PanelView = .{ .settings = .{ .locked = true, .overlay = (@import("overlay_times.zig").Times{}).adjust(t), .knob_ms = 0, .caught = false } };
-    // INFO with every value at its longest: versions and names filling their texts
-    const info = @import("../app/info.zig");
-    const long: [info.Text.max]u8 = @splat('W');
-    const versions: info.Versions = .{ .build = .of(&long), .changed = true, .kernel = .of(&long), .loader = .of(&long) };
-    const status: info.Status = .{ .network = .{ .name = .of(&long), .state = .up, .speed_mbps = 4_000_000_000, .address = .{ 255, 255, 255, 255 } } };
+    // INFO with every row at its longest, a cell to touch
+    const long: [80]u8 = @splat('W');
+    var rows: [@import("targets.zig").rows(.info)]menu.Row = undefined;
+    for (&rows) |*row| row.* = .{ .label = &long, .value = &long, .touch = true };
     const code: pairing.Pairing = .{ .code = .{ 8, 8, 8, 8, 8, 8 }, .until_ns = t + 30 * std.time.ns_per_s, .tries = 3 };
-    build(&list, &.{ full, full }, .{ .menu = .{ .tab = .info }, .versions = &versions, .status = &status }, null, &code, &.{ up, up }, .{ .lit_ns = t + std.time.ns_per_s, .refresh = 0 });
+    build(&list, &.{ full, full }, .{ .menu = .{ .tab = .info }, .rows = &rows }, null, &code, &.{ up, up }, .{ .lit_ns = t + std.time.ns_per_s, .refresh = 0 });
     try testing.expectEqual(@as(u32, 0), list.dropped);
     // the decks and overlays at their largest exactly; the menu within its own
     try testing.expect(list.items().len <= decks.worst.commands + menu.worst.commands + pairing.worst.commands + overlay.worst.commands);
