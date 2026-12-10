@@ -597,16 +597,16 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
     run.addArgs(&.{ "--variant", variant });
     run.addArgs(&.{ "--xzk", b.pathJoin(&.{ sibling.project(b, "xz-linux"), "xz" }) });
     // the emulator: the build emulator.lock names, out of the emulators' store; or the
-    // checkout `-Dxz-emu` names. Started outside its project's checkout it cannot find the
+    // checkout `-Dzlktr-emu` names. Started outside its project's checkout it cannot find the
     // lease's command beside itself, so it is told where the controller's project is
     if (emulatorCheckout(b)) |checkout| {
-        run.addArgs(&.{ "--xz-emu", b.pathJoin(&.{ checkout, ".venv", "bin", "xz-emu" }) });
+        run.addArgs(&.{ "--zlktr-emu", b.pathJoin(&.{ checkout, ".venv", "bin", "zlktr-emu" }) });
     } else {
         run.addArg("--emulator-lock");
         run.addFileArg(b.path("emulator.lock"));
         run.addArgs(&.{ "--emulators", b.pathJoin(&.{ std.fs.path.dirname(sibling.directory(b)) orelse ".", "build", "emulator" }) });
     }
-    run.setEnvironmentVariable("ZLKTR_SERVICES", sibling.project(b, "xzii-services"));
+    run.setEnvironmentVariable("ZLKTR_SERVICES_DIR", sibling.project(b, "xzii-services"));
     run.addArgs(&.{ "--link-hold-us", b.fmt("{d}", .{linkHoldUs(b)}) });
     run.addArgs(&.{ "--runs", b.pathJoin(&.{ sibling.directory(b), ".run", "zlktr-xz" }) });
     run.addArg("--initramfs");
@@ -638,14 +638,14 @@ fn linkHoldUs(b: *std.Build) u32 {
 }
 
 /// Another build of the emulator than the one `emulator.lock` names, when one is asked for:
-/// the option `-Dxz-emu=PATH`, a checkout of the emulator's project (one it has not tagged,
+/// the option `-Dzlktr-emu=PATH`, a checkout of the emulator's project (one it has not tagged,
 /// say). Asked of the build once.
 var emulator_asked = false;
 var emulator_checkout: ?[]const u8 = null;
 
 fn emulatorCheckout(b: *std.Build) ?[]const u8 {
     if (!emulator_asked) {
-        emulator_checkout = b.option([]const u8, "xz-emu", "A checkout of the emulator to start in place of the build emulator.lock names");
+        emulator_checkout = b.option([]const u8, "zlktr-emu", "A checkout of the emulator to start in place of the build emulator.lock names");
         emulator_asked = true;
     }
     return emulator_checkout;

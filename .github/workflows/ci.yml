@@ -110,7 +110,7 @@ jobs:
     timeout-minutes: 90
     env:
       XZK_STORE: ${{ github.workspace }}/kernel-store
-      ZLKTR_SERVICES: ${{ github.workspace }}/xzii-services
+      ZLKTR_SERVICES_DIR: ${{ github.workspace }}/xzii-services
       ZLKTR_HOLDER: origin's checks, run ${{ github.run_id }}
     defaults:
       run:
@@ -169,7 +169,7 @@ jobs:
           sha256=$(sed -n 's/^sha256 = "\(.*\)"$/\1/p' emulator.lock)
           commit=$(sed -n 's/^commit = "\(.*\)"$/\1/p' emulator.lock)
           test -n "$tag" && test -n "$sha256" && test -n "$commit"
-          asset="xz-emu-$tag-linux-arm64.tar.gz"
+          asset="zlktr-emu-$tag-linux-arm64.tar.gz"
           curl --fail --silent --show-error --location --retry 5 --output "$RUNNER_TEMP/$asset" \
             "https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation/releases/download/$tag/$asset"
           echo "$sha256  $RUNNER_TEMP/$asset" | sha256sum --check --quiet
@@ -178,7 +178,7 @@ jobs:
           tar -x -z -f "$RUNNER_TEMP/$asset" -C "$store"
           grep -q "\"commit\": \"$commit\"" "$store/build/qemu/build.json"
           (cd "$store" && uv sync --quiet)
-          "$store/.venv/bin/xz-emu" --help > /dev/null
+          "$store/.venv/bin/zlktr-emu" --help > /dev/null
       - name: The lease
         run: (cd "$GITHUB_WORKSPACE/xzii-services" && uv sync --quiet) && "$GITHUB_WORKSPACE/xzii-services/.venv/bin/xs" lease status emulator
       - name: The containers' image

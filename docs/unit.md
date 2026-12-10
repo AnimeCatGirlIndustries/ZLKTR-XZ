@@ -13,7 +13,7 @@ A session drives the unit itself: it builds, loads, restarts and reads without a
 
 ## The emulator
 
-`zig build test-deck` starts the kernel named by `kernel.lock` on xz-emu's 32-bit machine,
+`zig build test-deck` starts the kernel named by `kernel.lock` on the emulator's 32-bit machine,
 the build of the emulator `emulator.lock` names (out of `/Volumes/PMD/build/emulator/TAG`,
 where the emulator's project keeps each tagged build),
 taking one of the `emulator` lease's two places for the run. The whole set is six starts:
@@ -32,7 +32,7 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
 | `-Dlink-hold-us=MICROSECONDS` | how long the emulator holds the mixer's and the jogs' ready lines after each frame: 20,000 by default, which `origin`'s 4-core runners need; `0` runs those links at the unit's rate, which an 8-core machine carries |
-| `-Dxz-emu=PATH` | a checkout of the emulator to start in place of the build `emulator.lock` names: for a build its project has not tagged |
+| `-Dzlktr-emu=PATH` | a checkout of the emulator to start in place of the build `emulator.lock` names: for a build its project has not tagged |
 
 A failure names its kind. A finding (a status, a signal, a timeout, a line never said, a
 panic) is ours and is not retried. A machine that was not there to test (the emulator did

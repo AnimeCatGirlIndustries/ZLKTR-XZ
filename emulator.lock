@@ -4,7 +4,7 @@
 # projects' directory; the emulator's project puts each tagged build there, and the checks on
 # origin unpack the release's asset into the same place), and fails unless that build was
 # made from `commit`. `sha256` is the release's asset for a Linux arm64 runner,
-# xz-emu-TAG-linux-arm64.tar.gz, which the checks on origin download and check.
-tag = "v20261207-1"
-sha256 = "56e2db6937edffd451fa795836b14c7e21835a68171fe5e4ba70968a4456aec1"
-commit = "22e4d3a0e8878bc36f101f41d15e12d5c4a3c6d0"
+# zlktr-emu-TAG-linux-arm64.tar.gz, which the checks on origin download and check.
+tag = "v20261210-1"
+sha256 = "7b87502d5250ede602b08771ffef6f36185daacb8d3001bfa98c744adfffe4ba"
+commit = "5f32fc3fc69b83797692e293e052fa86d09ed00d"
