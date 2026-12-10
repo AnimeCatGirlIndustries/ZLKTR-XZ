@@ -306,7 +306,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         // the window's key is its load: a made row of one load and one number does not change
         const key: u64 = if (rows.of) |o| @as(u32, @bitCast(o)) + @as(u64, 1) else 0;
         waves[scene.decks.scrollSource(which)] = .{ .window = .{ .key = key, .first = rows.first, .columns = &rows.columns, .made = &rows.made.masks } };
-        shown.* = if (report.*) |*r| scene.decks.of(r, said, overview.of, rows.of, lit_ns) else .{};
+        shown.* = if (report.*) |*r| screen_model.deckView(r, said, overview.of, rows.of, lit_ns) else .{};
     }
     // each deck's overlay and the settings menu, as the controls thread last said them
     self.readControls();

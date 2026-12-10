@@ -282,7 +282,7 @@ loads, its name dim on line 1 and `LOADING` dim on line 3, on the blink; refused
 LOADED` dim on line 1 and why on line 3 in `chosen`. No strip, lane or line. Why is
 core's word for the refusal (`core.Refusal`), its parts spaced: `UNSUPPORTED RATE`, `NO
 STICK`, `TOO LONG`. It stands until the next load is asked of the lane, which is state: it
-has no time of its own (`decks.of`, `decks.build`).
+has no time of its own (`screen_model.deckView`, `decks.build`).
 
 Once the lane commits the next file, the track it held is let go: its pages are the next's,
 and the deck's load reads as silence though its report still names it ([files.md](files.md),
@@ -326,6 +326,21 @@ tick is `min(cue, frames) * (424 - 2) / frames` rows down the strip, as the mark
 is as many rows above the playhead's line as the cue is ahead of where the deck is heard,
 below as it is behind, to the nearest row (`decks.rowOf`); the loop's in and out lines the
 same.
+
+### Cues and loops
+
+The deck's cue point and loop are the engine's ([deck.md](deck.md), "Cues and loops"),
+said in its report (`engine.Report`: `cue`; `loop`, its state and its in and out). Drawn
+as "The overview strip and the scrolling lane" and the band's third line say:
+
+| Where | Cue | Loop |
+|---|---|---|
+| The overview strip | a tick 2 tall across the strip at the cue's place, ink `cue` | set or looping: the strip between in and out under ink `loop` at cover 64 |
+| The scrolling lane | a line 1 tall across the lane at the cue's row, ink `cue` | started: its in line alone; set or looping: the lane between in and out under `loop` at cover 48, its in and out lines 1 tall in `loop`; while the deck loops, the out line 2 tall |
+| The band's third line, while no next track is loading or refused | `CUE 1:23.45` | while looping, `LOOP 2.00 S`, the loop's length, in place of the cue's line |
+
+`LOOP 4 BEATS` waits on a deck's beat grid. Hot cues, saved loops and their list are not
+proposed until the engine's spec says what a deck holds.
 
 ### The flank block
 
@@ -642,21 +657,6 @@ the owner:
 | The menu's tabs, rows and their sizes; INFO's wording | "The settings menu" |
 | The pairing box: seven-segment figures, its lines, CANCEL | "The pairing box" |
 
-### Cues and loops
-
-The deck's cue point and loop are the engine's ([deck.md](deck.md), "Cues and loops"),
-said in its report (`engine.Report`: `cue`; `loop`, its state and its in and out). Drawn
-as "The overview strip and the scrolling lane" and the band's third line say:
-
-| Where | Cue | Loop |
-|---|---|---|
-| The overview strip | a tick 2 tall across the strip at the cue's place, ink `cue` | set or looping: the strip between in and out under ink `loop` at cover 64 |
-| The scrolling lane | a line 1 tall across the lane at the cue's row, ink `cue` | started: its in line alone; set or looping: the lane between in and out under `loop` at cover 48, its in and out lines 1 tall in `loop`; while the deck loops, the out line 2 tall |
-| The band's third line, while no next track is loading or refused | `CUE 1:23.45` | while looping, `LOOP 2.00 S`, the loop's length, in place of the cue's line |
-
-`LOOP 4 BEATS` waits on a deck's beat grid. Hot cues, saved loops and their list are not
-proposed until the engine's spec says what a deck holds.
-
 ### The mixer's settings
 
 The MIXER tab holds the mixer's seven validated settings, as built: the menu's rows table
@@ -695,7 +695,7 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 
   | The scene reads now | Becomes |
   |---|---|
-  | `engine.Report`, `lane.Said`, `arena.Loaded` (`decks.of`) | the mapping moves to `screen_model`, with its tests; `DeckView` is the model's deck, its loop a `Loop` of the scene's own (a state, an in and an out) |
+  | `engine.Report`, `lane.Said`, `arena.Loaded` (`decks.of`) | built: the mapping is `screen_model.deckView`, with its tests; `DeckView` is the model's deck, its loop a `decks.Loop` of the scene's own (a state, an in and an out) |
   | `net.pairing.Pairing` (the pairing box, INFO's PEER) | built: the type is the scene's own (`scene/pairing.zig` `Pairing`: the code's figures, its deadline, the tries left, why it ended and when, the desktop's name, all of them core's types or plain), made by the deck-net thread from core's view (`Pairing.of`) |
   | `info.Versions`, `info.Status`, `net.Connection`, `jog_display.Mode`, `mixer_frame.Settings`, `volume` (the menu's rows) | built: rows of text (`menu.Row`: a label, its value or none for a heading, whether it is dim, whether a touch acts on it). What each row says of the program (`screen_model.menuRows`, `value`, `networkValue`, the MIXER and DECK words) is the program's side, with its tests; the scene draws tabs and rows and imports nothing of the program |
   | `control/settings.zig` (`Settings`, `Knob`, `Preset`: the overlay) | stays as it is: it is pure and is to move to core as the controls' meaning ("What moves to core", the controls' row); the scene then imports it from core. No copy is made meanwhile |
