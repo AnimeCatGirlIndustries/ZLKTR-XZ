@@ -59,7 +59,7 @@ fn awaitFrames(from: u32, more: u32) !void {
 }
 
 /// The draw thread's word that the panel is dark, waited for: given once the frame of the
-/// ground alone has been given the display, and no frame is given after it.
+/// ground alone is on the panel, and no frame is given after it.
 fn awaitDark() !void {
     const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
     while (os.sys.monotonicNs() < until) {
@@ -338,12 +338,10 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // woken, the decks' view again
     said.dark = true;
     controls.publish(&said);
-    // the thread says it is dark once it has given the ground, its last frame: one frame
-    // after the word is read, however long a frame takes to paint. A quarter second more for
-    // the ground to be shown
+    // the thread says the panel is dark once the ground, its last frame, is shown, however
+    // long a frame takes to paint
     try awaitDark();
     const asleep_at = frames();
-    far.sleepMs(250);
     far.picture();
     far.pixel(300, 50, 0x101010);
     try step.caughtUp();

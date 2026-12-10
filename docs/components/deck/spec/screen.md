@@ -573,8 +573,8 @@ out and lights it again (`display/xdj_xz/Backlight.zig`).
 | When | Shows |
 |---|---|
 | The word is dark | the ground alone, the whole panel in `background` (`screen.ground`), drawn once behind the dark panel |
-| The ground shown, the word still dark | no frame: the draw thread gives the display nothing and waits for nothing, so no period is late; it reads the controls thread's word again a refresh on (`threads/Draw.zig`, `look_tag`) |
-| The word is lit again | the decks' view at once, from its next frame, as it was: the decks, the menu and the overlays as the controls thread says them |
+| The ground shown, the word still dark | no frame: the draw thread gives the display nothing and waits for nothing, so no period is late; it reads the controls thread's word again a refresh on (`threads/Draw.zig`, `look_tag`). From the ground's flip it says the panel is dark (`Draw.Said.dark`), which the machine's owner waits for at a stop and on the way to standby |
+| The word is lit again | the decks' view at once, from its next frame, as it was: the decks, the menu and the overlays as the controls thread says them; `Draw.Said.dark` cleared |
 
 Standby has no delay, so no box counts down to it. The jog displays' standby is the links
 line's.

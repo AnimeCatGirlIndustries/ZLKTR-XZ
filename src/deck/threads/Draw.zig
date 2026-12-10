@@ -75,7 +75,8 @@ pub const Said = struct {
     times: Display.Times = .{},
     /// The panel's refresh, in microseconds: 0 until the display is open.
     refresh_us: u32 = 0,
-    /// The backlight put out, as the controls thread's `dark` asks.
+    /// The panel dark, as the controls thread's `dark` asks: the backlight out and the ground
+    /// alone on the panel, no frame given after it. Cleared when the panel is lit again.
     dark: bool = false,
 };
 
@@ -143,6 +144,9 @@ menu_rows: screen_model.Rows = .{},
 /// publishes the machine's state.
 backlight: Backlight = .{},
 dark: bool = false,
+/// Standby, the ground shown: no frame is drawn, and none is waited for, until the controls
+/// thread says the panel is lit again.
+asleep: bool = false,
 status: info.Status = .{},
 /// The pairing as the deck-net thread last published it, read whole. A publication
 /// pointer alone is not readiness: startup may still be pending or have failed.
@@ -213,9 +217,6 @@ fn run(self: *Draw, thread: *Thread) !void {
     var shown_since = false;
     // standby: the frame given last was the ground alone, made while the panel was dark
     var drawn_dark = false;
-    // standby, the ground shown: no frame is drawn, and none is waited for, until the
-    // controls thread says the panel is lit again
-    var asleep = false;
     // the first frame is on the panel: the next is drawn at once
     var next: draw.pace.Action = .draw;
     while (!thread.stopAsked()) {
@@ -230,7 +231,7 @@ fn run(self: *Draw, thread: *Thread) !void {
         }
         next = .wait;
 
-        if (asleep) {
+        if (self.asleep) {
             if (!armed.look) {
                 _ = try io.timeout(look_tag, &look, 0, 0);
                 armed.look = true;
@@ -258,7 +259,7 @@ fn run(self: *Draw, thread: *Thread) !void {
                     next = draw.pace.turn(&self.pace, .shown, config.display.late_limit);
                     // the ground is on the dark panel: nothing more until it is lit
                     if (next == .draw and drawn_dark and self.dark) {
-                        asleep = true;
+                        self.asleep = true;
                         next = .wait;
                     }
                 }
@@ -266,13 +267,13 @@ fn run(self: *Draw, thread: *Thread) !void {
             watch_tag => {
                 armed.watch = false;
                 // asleep, no frame is given, so none is late
-                if (!asleep and !shown_since and draw.pace.turn(&self.pace, .period, config.display.late_limit) == .lost) next = .lost;
+                if (!self.asleep and !shown_since and draw.pace.turn(&self.pace, .period, config.display.late_limit) == .lost) next = .lost;
             },
             look_tag => {
                 armed.look = false;
                 self.readControls();
                 if (!self.dark) {
-                    asleep = false;
+                    self.asleep = false;
                     next = .draw;
                 }
             },
@@ -413,6 +414,6 @@ fn publish(self: *Draw, display: *const Display) void {
         .missed = self.missed,
         .times = display.times,
         .refresh_us = @intCast(display.periodNs() / std.time.ns_per_us),
-        .dark = self.dark,
+        .dark = self.asleep,
     });
 }
