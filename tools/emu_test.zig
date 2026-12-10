@@ -211,8 +211,6 @@ const fell_over_log = "fell-over.log";
 /// start has its directory.
 var monitor_log: ?[]const u8 = null;
 
-/// How long the machine's SSH server is waited for, from the first command's first try.
-const ssh_ready_seconds = 30;
 /// What `ssh` ends with when it could not reach or log in to the server: its own failure,
 /// never a command's status.
 const ssh_failed_status = 255;
@@ -751,7 +749,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             // then, with the switch still on, what it is asked over SSH
             if (args.ssh.len != 0 and !asked_over_ssh) {
                 asked_over_ssh = true;
-                try askOverSsh(arena, io, args, run_dir, &ssh_wrong.writer);
+                try askOverSsh(arena, io, args, run_dir, started, &ssh_wrong.writer);
             }
             // where the last question asked for a restart, the switch stays on until the
             // machine is back and has said what it is to say then
@@ -907,14 +905,17 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
 
 /// Ask the machine each of the start's questions over SSH, and write what was wrong with
 /// an answer to `wrong`: nothing when every command wrote what it was to.
-fn askOverSsh(arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8, wrong: *std.Io.Writer) !void {
+fn askOverSsh(arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8, started: Io.Timestamp, wrong: *std.Io.Writer) !void {
     const port = sshPort(arena, io, run_dir) catch |e| {
         try wrong.print("test-deck: the machine's SSH port is not in its machine.json ({t})\n", .{e});
         return;
     };
-    const began = Io.Timestamp.now(io, .awake);
     for (args.ssh, 0..) |asked, i| {
         const answer = while (true) {
+            // the server is waited for as long as the start has left, its greeting too: a
+            // machine slow to answer is waited for, and only the start's own limit ends it
+            const left_s = @max(1, @as(i96, args.limit) - @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_s));
+            const connect = try std.fmt.allocPrint(arena, "ConnectTimeout={d}", .{left_s});
             const got = try ranWithInput(arena, io, &.{
                 "ssh",                          "-F",
                 "/dev/null",                    "-i",
@@ -926,14 +927,14 @@ fn askOverSsh(arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8,
                 "StrictHostKeyChecking=no",     "-o",
                 "UserKnownHostsFile=/dev/null", "-o",
                 "LogLevel=ERROR",               "-o",
-                "ConnectTimeout=5",             "-o",
+                connect,                        "-o",
                 "ServerAliveInterval=2",        "-o",
                 "ServerAliveCountMax=3",        if (asked.terminal) "-tt" else "-T",
                 "root@localhost",               asked.command,
             }, if (asked.input) |path| try Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited) else null);
-            // only the first is waited for: once the server has answered, it is there
+            // only the first is asked again: once the server has answered, it is there
             const unreachable_yet = got.term == .exited and got.term.exited == ssh_failed_status;
-            if (i == 0 and unreachable_yet and began.untilNow(io, .awake).nanoseconds < ssh_ready_seconds * std.time.ns_per_s) {
+            if (i == 0 and unreachable_yet and started.untilNow(io, .awake).nanoseconds < @as(i96, args.limit) * std.time.ns_per_s) {
                 try io.sleep(.fromMilliseconds(250), .awake);
                 continue;
             }
