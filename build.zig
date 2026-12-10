@@ -32,8 +32,8 @@
 //!                             (120; 0 to be refused at once) and saying so when it does,
 //!                             and says what it did in one line
 //!
-//! The utility root image, only when asked for (zbuild/root.zig; Docker, the network, and
-//! the SSH keys' file):
+//! The utility root image, only when asked for (zbuild/root.zig; Docker, the SSH keys' file,
+//! and the pinned Alpine packages, from their store or the network: zbuild/apk.zig):
 //!
 //!   zig build root            the image and its manifest, installed
 //!   zig build root-publish    the same, copied to the root store under its SHA-256
@@ -75,6 +75,7 @@ const recovery = @import("zbuild/recovery.zig");
 const system = @import("zbuild/system.zig");
 const stick = @import("zbuild/stick.zig");
 const encoded = @import("zbuild/encoded.zig");
+const apk = @import("zbuild/apk.zig");
 
 pub fn build(b: *std.Build) void {
     const host = target.host(b);
@@ -182,12 +183,12 @@ pub fn build(b: *std.Build) void {
         for (of_kind) |t| suite_compile.dependOn(&t.step);
         if (kind == .pure) {
             // and the build's own tools', which run where they do: on this machine
-            for ([_]*std.Build.Step.Compile{ emulator.runnerTests(b), root.toolTests(b), system.layoutTests(b), stick.toolTests(b), encoded.toolTests(b) }) |tool_tests| {
+            for ([_]*std.Build.Step.Compile{ emulator.runnerTests(b), root.toolTests(b), system.layoutTests(b), stick.toolTests(b), encoded.toolTests(b), apk.toolTests(b) }) |tool_tests| {
                 suite.dependOn(&b.addRunArtifact(tool_tests).step);
                 suite_compile.dependOn(&tool_tests.step);
             }
             // and the decoders against the reference encoders' files, which only running
-            // makes (zbuild/encoded.zig: Docker, and the network the first time)
+            // makes (zbuild/encoded.zig: Docker, and the network for a pinned package not in the store)
             const checker = encoded.check(b, host, host_core, host_library);
             suite_compile.dependOn(&checker.step);
             suite.dependOn(&encoded.run(b, host, checker).step);

@@ -60,6 +60,18 @@ jobs:
       # above puts the build's cache beside the checkout
       - name: The build's cache, inside the checkout
         run: echo "ZIG_LOCAL_CACHE_DIR=$GITHUB_WORKSPACE/zlktr-xz/.zig-cache" >> "$GITHUB_ENV"
+      # the pinned Alpine packages' files, kept from run to run in the store the build looks
+      # in before Alpine's mirror, which drops a pinned file once Alpine publishes its
+      # successor (zbuild/apk.zig): build/apk beside the projects' directory. Keyed by the
+      # files that hold the pins, a job's own; a pin moved starts from the store before it
+      - name: Where the pinned packages are kept
+        run: echo "APK_STORE=$(dirname "$GITHUB_WORKSPACE")/build/apk" >> "$GITHUB_ENV"
+      - name: The pinned packages kept
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.APK_STORE }}
+          key: apk-${{ github.job }}-${{ hashFiles('zlktr-xz/zbuild/apk.zig', 'zlktr-xz/zbuild/root.zig', 'zlktr-xz/zbuild/recovery.zig', 'zlktr-xz/zbuild/system.zig', 'zlktr-xz/zbuild/stick.zig', 'zlktr-xz/zbuild/encoded.zig') }}
+          restore-keys: apk-${{ github.job }}-
       # the tests' steps each start a container, several at once; the image is fetched once
       # here, tried again when the registry does not answer, so that none of them fetches it
       - name: The containers' image
@@ -147,6 +159,18 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: The build's cache, inside the checkout
         run: echo "ZIG_LOCAL_CACHE_DIR=$GITHUB_WORKSPACE/zlktr-xz/.zig-cache" >> "$GITHUB_ENV"
+      # the pinned Alpine packages' files, kept from run to run in the store the build looks
+      # in before Alpine's mirror, which drops a pinned file once Alpine publishes its
+      # successor (zbuild/apk.zig): build/apk beside the projects' directory. Keyed by the
+      # files that hold the pins, a job's own; a pin moved starts from the store before it
+      - name: Where the pinned packages are kept
+        run: echo "APK_STORE=$(dirname "$GITHUB_WORKSPACE")/build/apk" >> "$GITHUB_ENV"
+      - name: The pinned packages kept
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.APK_STORE }}
+          key: apk-${{ github.job }}-${{ hashFiles('zlktr-xz/zbuild/apk.zig', 'zlktr-xz/zbuild/root.zig', 'zlktr-xz/zbuild/recovery.zig', 'zlktr-xz/zbuild/system.zig', 'zlktr-xz/zbuild/stick.zig', 'zlktr-xz/zbuild/encoded.zig') }}
+          restore-keys: apk-${{ github.job }}-
       # what the emulator's QEMU links of the system's: installed only when the runner lacks
       # one, and tried again when the packages' mirror does not answer whole
       - name: The emulator's libraries

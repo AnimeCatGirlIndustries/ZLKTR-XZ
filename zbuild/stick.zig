@@ -5,8 +5,9 @@
 //!   zig build stick   the image, under the prefix: stick/stick.img
 //!
 //! It is not part of `zig build` or `zig build test`: the volume is made by the exFAT
-//! tools' own formatter, `mkfs.exfat`, from Alpine's package, which is fetched (the
-//! network, and Docker) and pinned to a version and to its file's SHA-256. The tests'
+//! tools' own formatter, `mkfs.exfat`, run in a container (Docker) from Alpine's package,
+//! which is pinned to a version and to its file's SHA-256 and given from the store of
+//! pinned files or fetched the first time (zbuild/apk.zig). The tests'
 //! start on the emulator makes it when the area `drive` is among those run
 //! (zbuild/emulator.zig).
 //!
@@ -22,19 +23,16 @@
 //! system is written by hand here: every byte of the volume is the formatter's.
 const std = @import("std");
 const root = @import("root.zig");
+const apk = @import("apk.zig");
 
 /// The exFAT tools: the formatter that makes the volume, and the checker the runner runs
 /// on a stick's volume at a run's end. Run in the container the root image is put
 /// together in (zbuild/root.zig, `alpine.container`), as this processor, whatever the
 /// build machine's is: the package's file is one processor's.
 pub const tools = struct {
-    pub const name = "exfatprogs";
-    pub const version = "1.2.6-r0";
-    pub const repository = "community";
+    pub const package: apk.Package = .{ .name = "exfatprogs", .version = "1.2.6-r0", .repository = .community, .sha256 = "87a1b0dc134562a1a0bbb552fc812e0e88fb3f38066e0c8ef9bd67f03cddca24" };
     pub const arch = "aarch64";
     pub const platform = "linux/arm64";
-    /// Of the package's file, `<name>-<version>.apk`.
-    pub const sha256 = "87a1b0dc134562a1a0bbb552fc812e0e88fb3f38066e0c8ef9bd67f03cddca24";
 };
 
 /// The volume: its size, and what the formatter is told so that nothing of the moment is
@@ -55,29 +53,10 @@ pub const volume = struct {
 const installed = "stick";
 pub const image_name = "stick.img";
 
-/// The exFAT tools' package, fetched and held to its pin: the file itself, for the
-/// formatter's step here and for the runner's checker.
+/// The exFAT tools' package held to its pin: the file itself, for the formatter's step here
+/// and for the runner's checker.
 pub fn package(b: *std.Build) std.Build.LazyPath {
-    return fetch(b, .{ .name = tools.name, .version = tools.version, .repository = tools.repository, .sha256 = tools.sha256, .pinned_in = "zbuild/stick.zig" });
-}
-
-/// An Alpine package for this processor (`tools.arch`), fetched in the container and held
-/// to its SHA-256: the file itself. `pinned_in` is the file whose pin moves when Alpine has
-/// moved on from that version.
-pub const Apk = struct { name: []const u8, version: []const u8, repository: []const u8, sha256: []const u8, pinned_in: []const u8 };
-
-pub fn fetch(b: *std.Build, apk: Apk) std.Build.LazyPath {
-    const file = b.fmt("{s}-{s}.apk", .{ apk.name, apk.version });
-    const url = b.fmt("{s}/{s}/{s}/{s}/{s}", .{ root.alpine.mirror, root.alpine.release, apk.repository, tools.arch, file });
-    const script = b.fmt(
-        \\fail() {{ echo "fetch: $*" >&2; exit 1; }}
-        \\wget -q -O /package.apk {s} || fail "{s} is not at {s}: when Alpine has moved on from that version, the pin in {s} moves with it"
-        \\echo "{s}  /package.apk" | sha256sum -c - >/dev/null 2>&1 || fail "{s} is not the file that is pinned: its SHA-256 is $(sha256sum < /package.apk | cut -d' ' -f1)"
-        \\cat /package.apk
-    , .{ url, file, url, apk.pinned_in, apk.sha256, file });
-    const step = b.addSystemCommand(&.{ "docker", "run", "--rm", "--platform", tools.platform, root.alpine.container, "sh", "-euc", script });
-    step.setName(b.fmt("fetch {s} (Docker, the network)", .{file}));
-    return step.captureStdOut(.{ .basename = file });
+    return apk.fetch(b, tools.package, tools.arch);
 }
 
 /// The image: the formatter's volume behind a partition table. Zig makes it again only
@@ -123,7 +102,7 @@ pub fn steps(b: *std.Build) void {
     describe.addArg("describe");
     describe.addFileArg(made);
     describe.step.dependOn(&install.step);
-    b.step("stick", "Make the emulator's stick image (needs Docker and the network)").dependOn(&describe.step);
+    b.step("stick", "Make the emulator's stick image (needs Docker; the network for a pinned package not in the store)").dependOn(&describe.step);
 }
 
 fn tool(b: *std.Build) *std.Build.Step.Compile {

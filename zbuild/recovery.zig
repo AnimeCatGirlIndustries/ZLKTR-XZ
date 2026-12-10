@@ -11,7 +11,8 @@
 //!                                     manifest, `recovery`, says what the key holds
 //!
 //! Neither is part of `zig build` or `zig build test`: they need what the utility root
-//! needs (Docker, the network, the SSH keys' file, which is the same file).
+//! needs (Docker, the SSH keys' file, which is the same file, and the pinned packages from
+//! the store or the mirror: zbuild/apk.zig).
 //!
 //! What it holds, and why each is there:
 //!
@@ -41,6 +42,7 @@
 //! description: every tool of `tools` is asked for there.
 const std = @import("std");
 const root = @import("root.zig");
+const apk = @import("apk.zig");
 
 /// The kernel store's variant this root is the root of.
 pub const kernel_variant = "recovery";
@@ -49,7 +51,7 @@ pub const kernel_variant = "recovery";
 /// names as needed: its `mkfs.ubifs` loads those four libraries. They are pinned because
 /// the part does not unpack without them; none of the programs kept loads one, and none is
 /// kept.
-const flash_packages = [_]root.Package{
+const flash_packages = [_]apk.Package{
     // ubiformat, ubiattach, ubidetach, ubimkvol, ubirmvol, ubiupdatevol, ubinfo, mtdinfo
     .{ .name = "mtd-utils-ubi", .version = "2.2.1-r0", .repository = .main, .sha256 = "819cdd8b12d7bae90097689bef07287e81406ed665fed9d63350fb0ed78d9256" },
     // nandwrite, nanddump

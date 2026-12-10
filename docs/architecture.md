@@ -381,7 +381,11 @@ UBI partition from 25 MiB to 255 MiB, and its volumes `system` (64 MiB), `config
 and `data` (the rest). The numbers are ZLKTR-Linux's. Images are packaged, and written to a
 unit, by ZLKTR-Services. Two locks pin what is outside this repository: `core.lock` is the
 commit of ZLKTR-Core the build takes, and `kernel.lock` is the key and commit of the
-ZLKTR-Linux build the emulator's test machine boots.
+ZLKTR-Linux build the emulator's test machine boots. Every Alpine package an image, the stick
+or the reference encoders take is pinned by version and SHA-256 (`zbuild/apk.zig`), and its
+file, once fetched, is kept by SHA-256 in a store on the build machine (`build/apk` beside the
+projects' directory, or `-Dapk-store=PATH`; on `origin`, the workflow's cache), where the
+build looks before Alpine's mirror: a pin goes on working after the mirror drops its file.
 
 | Step | Does |
 |---|---|

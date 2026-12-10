@@ -13,8 +13,8 @@
 //!                                     says which of the two it holds
 //!
 //! Neither is part of `zig build` or `zig build test`: they need what the root image needs
-//! (Docker, the network, the SSH keys' file) and the UBI tools' packages, fetched and pinned
-//! as the stick's formatter is (zbuild/stick.zig).
+//! (Docker, the SSH keys' file) and the UBI tools' packages, pinned and given as every
+//! package is (zbuild/apk.zig).
 //!
 //! What it holds is the utility root image's tree (zbuild/root.zig), unpacked from the image
 //! itself, with four changes a root on the flash needs:
@@ -55,18 +55,19 @@ const std = @import("std");
 const flash = @import("flash.zig");
 const root = @import("root.zig");
 const stick = @import("stick.zig");
+const apk = @import("apk.zig");
 
 /// The UBI tools: mtd-utils' `mkfs.ubifs`, and the libraries it loads that the container
 /// does not have. Alpine's packages for the processor the stick's tools run as
-/// (zbuild/stick.zig, `tools.arch`), each fetched and held to its file's SHA-256. The first
+/// (zbuild/stick.zig, `tools.arch`), each held to its file's SHA-256 (zbuild/apk.zig). The first
 /// is the tools' own: its version is the one the manifest gives for `mkfs.ubifs`.
-const packages = [_]stick.Apk{
-    .{ .name = "mtd-utils-ubi", .version = "2.2.1-r0", .repository = "main", .sha256 = "693a4f87d178f0f4dd1a6c0d63bd8aa804670955ab8bb7d3bad84d8f5f685d20", .pinned_in = pinned_in },
+const packages = [_]apk.Package{
+    .{ .name = "mtd-utils-ubi", .version = "2.2.1-r0", .repository = .main, .sha256 = "693a4f87d178f0f4dd1a6c0d63bd8aa804670955ab8bb7d3bad84d8f5f685d20" },
     // its compressors: LZO, which it loads whether or not it is asked for, and zstd
-    .{ .name = "lzo", .version = "2.10-r5", .repository = "main", .sha256 = "f3dacbc675ec269fc05ea32093a1f9da00feb621057ce1e5c0be508e295f6907", .pinned_in = pinned_in },
-    .{ .name = "zstd-libs", .version = "1.6.0-r1", .repository = "main", .sha256 = "139aa97b7eb459a70f97f59ad7072b1cddd2ca607e4950d4f9b4b9c2f581a226", .pinned_in = pinned_in },
+    .{ .name = "lzo", .version = "2.10-r5", .repository = .main, .sha256 = "f3dacbc675ec269fc05ea32093a1f9da00feb621057ce1e5c0be508e295f6907" },
+    .{ .name = "zstd-libs", .version = "1.6.0-r1", .repository = .main, .sha256 = "139aa97b7eb459a70f97f59ad7072b1cddd2ca607e4950d4f9b4b9c2f581a226" },
     // what draws the UUID
-    .{ .name = "libuuid", .version = "2.40.4-r1", .repository = "main", .sha256 = "d392ac96027cbe5ca9bc270d2aa4e99747b0eae3cf65a0087f2c6f13a7382702", .pinned_in = pinned_in },
+    .{ .name = "libuuid", .version = "2.40.4-r1", .repository = .main, .sha256 = "d392ac96027cbe5ca9bc270d2aa4e99747b0eae3cf65a0087f2c6f13a7382702" },
 };
 const pinned_in = "zbuild/system.zig";
 const tools = packages[0];
@@ -134,7 +135,7 @@ pub fn image(b: *std.Build, made: root.Made) std.Build.LazyPath {
     });
     container.setName("make the system volume's file system (Docker)");
     container.addFileArg(made.described.path(b, root.image_name));
-    for (packages) |package| container.addFileArg(stick.fetch(b, package));
+    for (packages) |package| container.addFileArg(apk.fetch(b, package, stick.tools.arch));
     return container.captureStdOut(.{ .basename = image_name });
 }
 
@@ -157,7 +158,7 @@ pub fn steps(b: *std.Build, made: root.Made) void {
     for (mount_points) |path| manifest.addArg(b.fmt("--directory={s}", .{path}));
     for (nodes) |node| manifest.addArg(b.fmt("--node={s}", .{node.line(b)}));
     const install = b.addInstallDirectory(.{ .source_dir = out, .install_dir = .prefix, .install_subdir = installed });
-    b.step("system-volume", "Make the system volume, the root on the unit's flash (needs Docker, the network and the SSH keys' file)").dependOn(&install.step);
+    b.step("system-volume", "Make the system volume, the root on the unit's flash (needs Docker and the SSH keys' file; the network for a pinned package not in the store)").dependOn(&install.step);
 
     const publish = b.addRunArtifact(made.tool);
     publish.has_side_effects = true;
