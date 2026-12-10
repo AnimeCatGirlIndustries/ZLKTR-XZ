@@ -135,8 +135,8 @@ and why.
    The checks run on it there, and it can be read by the owner or by a session asked to
    review it. A review is asked for with a pull request (`gh pr create`).
 4. Land it yourself: `tools/land` (add `--area AREA` for each area the table names). It
-   rebases the branch onto `main`, runs the checks, fast-forwards `main` when they pass, and
-   pushes `main` to `origin`. One landing at a time; the script holds the lock.
+   rebases the branch onto `main`, runs the checks, fast-forwards `main` when they pass,
+   pushes `main` to `origin`, and prunes the build caches. One landing at a time; the script holds the lock.
 5. Delete the branch, its worktree and its branch on `origin`
    (`git push origin --delete BRANCH`) once it has landed.
 

@@ -1,6 +1,9 @@
 #!/bin/bash
 # Land this worktree's branch on main: rebase it onto main, run the checks the change needs,
-# fast-forward main when they pass, and push main to origin. One landing at a time.
+# fast-forward main when they pass, and push main to origin. One landing at a time. Then the
+# build caches are pruned, so the disk does not fill: this worktree's, which its branch has
+# landed from, and any other checkout's or the global one over `cache_cap_gb` that no running
+# `zig` is using (each is made again by its next build).
 #
 #   tools/land [--area AREA]...
 #
@@ -62,3 +65,24 @@ git -C "$main_checkout" push origin main || {
     echo "land: main has landed here and is not on origin; push it: git push origin main" >&2
     exit 67
 }
+
+# the caches: a checkout's grows by every build and is never pruned by Zig
+cache_cap_gb=10
+in_use=$(lsof -a -c zig -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' || true)
+prune() {
+    local cache=$1 owner=$2
+    [ -d "$cache" ] || return 0
+    if [ -n "$owner" ] && /usr/bin/grep -qxF "$owner" <<< "$in_use"; then return 0; fi
+    echo "land: pruned $cache ($(du -sh "$cache" | cut -f1))"
+    rm -rf "$cache"
+}
+prune "$PWD/.zig-cache" ""
+for checkout in "$main_checkout" "$main_checkout"/.claude/worktrees/*; do
+    cache="$checkout/.zig-cache"
+    [ "$checkout" != "$PWD" ] && [ -d "$cache" ] || continue
+    [ "$(du -sk "$cache" | cut -f1)" -gt $((cache_cap_gb * 1024 * 1024)) ] && prune "$cache" "$checkout"
+done
+global=${ZIG_GLOBAL_CACHE_DIR:-$HOME/.cache/zig}
+if [ -d "$global" ] && [ -z "$in_use" ] && [ "$(du -sk "$global" | cut -f1)" -gt $((cache_cap_gb * 1024 * 1024)) ]; then
+    prune "$global" ""
+fi
