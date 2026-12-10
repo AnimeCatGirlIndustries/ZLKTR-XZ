@@ -455,7 +455,7 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | A track loaded and heard through a deck's thread | `tests/machine/drive/play_test.zig` |
 | A track longer than the share streamed: the first pass keeps the share and makes the whole overview; the playhead moved near the end and back, the window refilled from the resume points, the pages outside it given up; the cue marked at page 700 and its pages kept with the playhead near the end, resident at CUE; each page its own | `tests/machine/drive/stream_test.zig` |
 | Each page resumed from its point gives the first pass's frames exactly (FLAC, MP3); an MP3 frame whose reservoir is not whole is silence of its length | `tests/encoded/main.zig`; zlktr-core's `src/mp3.zig` |
-| The peer: reached, a chosen file loaded, stale and unloadable choices, a load let go giving up its read so the next begins at once, a wrong server, retries | `tests/machine/drive/peer_test.zig` |
+| The peer: reached, a chosen file loaded, stale and unloadable choices, a load let go giving up its read so the next begins at once, a wrong server, retries; and the network thread and the disk thread running together, a desktop found on the mDNS group and its file loaded | `tests/machine/drive/peer_test.zig` |
 | The navigator's first page of sources, a drive's root and the peer's `lib`, `up` to the first page, a source leaving, hidden names, pages, staleness, borrowed paths and volumes | `disk/browser.zig` |
 | What a page needs and how it is made | zlktr-core's `src/audio/convert.zig`; a page's frames to 24 bits, `arena/sample.zig` |
 | Each container's header and what it refuses; a picture found | zlktr-core's `src/audio/`, its vectors |

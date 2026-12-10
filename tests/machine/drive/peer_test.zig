@@ -700,3 +700,154 @@ test "a stop while the desktop's connect is not answered gives the connect up at
     std.debug.print("the stop took {d} ms\n", .{took_ms});
     try testing.expect(took_ms < deck.config.disk.stop_within_ms / 4);
 }
+
+// The network thread and the disk thread run together, as the program starts them.
+var joined_net: deck.threads.Net = undefined;
+var joined_shared: deck.threads.Net.Shared = undefined;
+
+/// What `ip route add 224.0.0.0/4 dev lo src 127.0.0.1` asks, or its `del`: one netlink
+/// request, and the kernel's answer to it (0, or its error negated). The network thread
+/// finds its interface by the route to the mDNS group; the emulator's test machine has none.
+fn groupRoute(how: enum { add, delete }) i32 {
+    const Attribute = extern struct { len: u16, type: u16, value: [4]u8 };
+    const Request = extern struct {
+        len: u32,
+        type: u16,
+        flags: u16,
+        seq: u32 = 1,
+        pid: u32 = 0,
+        family: u8 = linux.AF.INET,
+        dst_len: u8 = 4,
+        src_len: u8 = 0,
+        tos: u8 = 0,
+        table: u8 = 254, // RT_TABLE_MAIN
+        protocol: u8 = 3, // RTPROT_BOOT
+        scope: u8 = 253, // RT_SCOPE_LINK
+        kind: u8 = 1, // RTN_UNICAST
+        rt_flags: u32 = 0,
+        dst: Attribute,
+        oif: Attribute,
+        prefsrc: Attribute,
+    };
+    var index_text: [16]u8 = undefined;
+    const index = std.fmt.parseInt(u32, std.mem.trimEnd(u8, os.sys.readFile("/sys/class/net/lo/ifindex", &index_text).whole, "\n"), 10) catch return -1;
+    const request: Request = .{
+        .len = @sizeOf(Request),
+        .type = if (how == .add) 24 else 25, // RTM_NEWROUTE, RTM_DELROUTE
+        .flags = if (how == .add) 0x1 | 0x4 | 0x400 | 0x200 else 0x1 | 0x4,
+        .dst = .{ .len = 8, .type = 1, .value = .{ 224, 0, 0, 0 } }, // RTA_DST
+        .oif = .{ .len = 8, .type = 4, .value = @bitCast(index) }, // RTA_OIF
+        .prefsrc = .{ .len = 8, .type = 7, .value = .{ 127, 0, 0, 1 } }, // RTA_PREFSRC
+    };
+    const rc = linux.socket(linux.AF.NETLINK, linux.SOCK.RAW | linux.SOCK.CLOEXEC, 0);
+    if (linux.errno(rc) != .SUCCESS) return -1;
+    const fd: i32 = @intCast(rc);
+    defer os.sys.close(fd);
+    const kernel: linux.sockaddr.nl = .{ .pid = 0, .groups = 0 };
+    if (linux.errno(linux.sendto(fd, std.mem.asBytes(&request), @sizeOf(Request), 0, @ptrCast(&kernel), @sizeOf(linux.sockaddr.nl))) != .SUCCESS) return -1;
+    var answer: [64]u8 align(4) = undefined;
+    const got = linux.recvfrom(fd, &answer, answer.len, 0, null, null);
+    if (linux.errno(got) != .SUCCESS or got < 20) return -1;
+    return std.mem.readInt(i32, answer[16..20], .native);
+}
+
+/// Whether the kernel has a route to the mDNS group: the address it would send from.
+fn groupRouted() bool {
+    const rc = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
+    if (linux.errno(rc) != .SUCCESS) return false;
+    const fd: i32 = @intCast(rc);
+    defer os.sys.close(fd);
+    const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = @bitCast(mdns.group) };
+    return linux.errno(linux.connect(fd, @ptrCast(&to), @sizeOf(linux.sockaddr.in))) == .SUCCESS;
+}
+
+/// The desktop's socket on the mDNS group, over the loopback, to announce itself from.
+fn desktopOnGroup() !i32 {
+    const rc = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
+    const fd: i32 = @intCast(rc);
+    errdefer os.sys.close(fd);
+    const one: c_int = 1;
+    _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, std.mem.asBytes(&one), @sizeOf(c_int));
+    _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEPORT, std.mem.asBytes(&one), @sizeOf(c_int));
+    const loopback: [4]u8 = .{ 127, 0, 0, 1 };
+    _ = linux.setsockopt(fd, linux.IPPROTO.IP, linux.IP.MULTICAST_IF, &loopback, 4);
+    return fd;
+}
+
+test "the network thread and the disk thread together: a desktop announcing itself on the mDNS group is found by the running network thread, and the running disk thread reaches it with the key the deck holds, browses it and loads its chosen file" {
+    makeTone(&tone, 0);
+    makeTone(&chosen_tone, 2_000);
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    const routed = !groupRouted();
+    if (routed) try testing.expectEqual(@as(i32, 0), groupRoute(.add));
+    defer if (routed) {
+        _ = groupRoute(.delete);
+    };
+
+    // the desktop's server, listening on the loopback
+    const listener = try bindPeer();
+    defer os.sys.close(listener);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
+    far_end = .{ .listener = listener };
+    const thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
+    defer {
+        _ = linux.shutdown(listener, linux.SHUT.RDWR);
+        thread.join();
+    }
+
+    // the disk thread, reading the peers the network thread publishes, woken when it does
+    try joined_shared.init();
+    defer joined_shared.deinit();
+    joined_net.init(&joined_shared, ours, "net-disk-test");
+    var running: bench.Running = undefined;
+    try running.beginWith(.{ .peers = &joined_shared.peers, .ours = ours });
+    defer running.end();
+    joined_shared.peer_wake = running.shared.wake;
+    // the key a pairing by the code gave (that pairing is tests/system/deck/net_test.zig's)
+    joined_net.host.pairs.keep(theirs, &key);
+    // the network thread started as the program starts it: its ring, its listener, the group
+    try joined_net.start();
+    defer joined_net.stop();
+    try testing.expectEqual(deck.Thread.Placed.in_place, joined_net.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try testing.expectEqual(@as(i32, -1), far_end.connection.load(.acquire));
+
+    // the desktop announces itself on the group until the deck has reached it: the network
+    // thread may not have joined the group when the first announcement goes
+    const desktop = try desktopOnGroup();
+    defer os.sys.close(desktop);
+    var announced: [512]u8 = undefined;
+    const announcement = try desktopAnnounces(&announced);
+    const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = @bitCast(mdns.group) };
+    const shared = &running.shared;
+    const until = os.sys.monotonicNs() + 20 * std.time.ns_per_s;
+    var is: Disk.Peer = undefined;
+    const reached = while (os.sys.monotonicNs() < until) {
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.sendto(desktop, announcement.ptr, announcement.len, 0, @ptrCast(&to), @sizeOf(linux.sockaddr.in))));
+        far.sleepMs(500);
+        if (shared.peer.read(&is) != null and is.state == .present) break is;
+    } else return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("Studio", reached.nameText());
+    try testing.expectEqual(@as(u16, port), reached.port);
+    try testing.expect(far_end.far.attached.load(.acquire));
+
+    // browsed to the library's audio, and the chosen file loaded from the desktop
+    var page = try enterDesktop(shared);
+    page = try browse(shared, .{ .enter = .{ .generation = page.generation, .row = 0 } }, page.generation);
+    page = try browse(shared, .{ .enter = .{ .generation = page.generation, .row = 0 } }, page.generation);
+    try testing.expectEqualStrings("b chosen.wav", page.rows[2].name.slice());
+    const left = lane.of(.left);
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 7, .choice = .{ .generation = page.generation, .row = 2 } } }));
+    os.sys.signal(shared.wake);
+    const ready = (try awaitLane(shared, left, .ready)).held.ready;
+    try testing.expectEqual(@as(u32, 7), ready.request);
+    try testing.expectEqualStrings("b chosen.wav", ready.name.slice());
+    try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, 0, &heard));
+    for (heard[0..4096], 0..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(2_000 + i)) * 256)) * deck.arena.sample.scale, frame[0]);
+
+    // the far end's connection ends: the peer goes and its track is gone
+    _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);
+    _ = try awaitPeer(shared, .none, 15 * std.time.ns_per_s);
+    _ = try awaitLane(shared, left, .gone);
+}
