@@ -960,9 +960,14 @@ fn ranWithInput(arena: std.mem.Allocator, io: Io, argv: []const []const u8, inpu
     var child = try std.process.spawn(io, .{ .argv = argv, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
     defer child.kill(io);
     // a file put into the machine: written whole and its end given, before anything is read,
-    // as the command that takes it writes a line or two at most
+    // as the command that takes it writes a line or two at most. An ssh that ended before it
+    // read it (the machine not reachable yet) leaves a broken pipe: its own status then says
+    // why, and the first question is asked again as any is
     if (input) |bytes| {
-        try child.stdin.?.writeStreamingAll(io, bytes);
+        child.stdin.?.writeStreamingAll(io, bytes) catch |e| switch (e) {
+            error.BrokenPipe => {},
+            else => return e,
+        };
         child.stdin.?.close(io);
         child.stdin = null;
     }
