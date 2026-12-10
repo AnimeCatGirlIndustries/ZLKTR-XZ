@@ -341,9 +341,11 @@ pub fn main(init: std.process.Init) !u8 {
             // said every time it happens, so that how often the console breaks a line is seen
             const after = if (facts.mended == 0) fell else try std.fmt.allocPrint(arena, "{s}; {d} of the console's lines had a kernel line inside and were put back together", .{ fell, facts.mended });
             std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], args.variant, facts.emulator, after });
+            for (facts.measured) |m| std.debug.print("test-deck: {s}\n", .{m});
             continue;
         }
         std.debug.print("{s}", .{report.written()});
+        for (facts.measured) |m| std.debug.print("test-deck: {s}\n", .{m});
         switch (status) {
             refused_status => refused = true,
             fell_over_status => {
@@ -433,6 +435,9 @@ const Facts = struct {
     mended: u32 = 0,
     /// Why the machine was not there to test, when it was not.
     fell_over: []const u8 = "",
+    /// What a test asked to be measured, said whether the start passed or not: the
+    /// display's rates.
+    measured: []const []const u8 = &.{},
 };
 
 fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io.Writer) !u8 {
@@ -832,6 +837,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // what a test said a pixel of a picture was to be, and what the 3D core's stand-in
     // refused while pictures were being taken. Only when the machine got as far as running ours
     if (ours_ran) {
+        facts.measured = picture.rates.items;
         for (picture.wrong.items) |why| {
             passed = false;
             try say.print("test-deck: {s}\n", .{why});
@@ -1573,6 +1579,9 @@ const Picture = struct {
     refusals: ?u64 = null,
     /// The display's frames and flips at a test's last count.
     counted: ?Counts = null,
+    /// Each rate a test asked of the display, as it was, said at the run's end whether it
+    /// held or not.
+    rates: std.ArrayList([]const u8) = .empty,
 
     const Act = union(enum) {
         take,
@@ -1650,9 +1659,9 @@ const Picture = struct {
                 const flips = now.flips -| from.flips;
                 if (frames == 0) return "the display ended no frame since the count";
                 const thousandths = flips * 1000 / frames;
-                if (thousandths < rate.low or thousandths > rate.high) {
-                    try self.wrong.append(arena, try std.fmt.allocPrint(arena, "the display took {d} flips in {d} frames, {d} thousandths, where {d} to {d} were to be", .{ flips, frames, thousandths, rate.low, rate.high }));
-                }
+                const said = try std.fmt.allocPrint(arena, "the display took {d} flips in {d} frames, {d} thousandths, where {d} to {d} were to be", .{ flips, frames, thousandths, rate.low, rate.high });
+                try self.rates.append(arena, said);
+                if (thousandths < rate.low or thousandths > rate.high) try self.wrong.append(arena, said);
                 return null;
             },
             .pixel => |pixel| {
