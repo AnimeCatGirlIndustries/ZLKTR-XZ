@@ -14,7 +14,7 @@ const board = @import("board");
 const engine = @import("../engine/root.zig");
 const volume = @import("../disk/volume.zig");
 const info = @import("../app/info.zig");
-const net_pairing = @import("../net/pairing.zig");
+const Pairing = @import("pairing.zig").Pairing;
 const Connection = @import("../net/connection.zig").Connection;
 const jog_display = @import("../links/jog_display.zig");
 const mixer_frame = @import("../links/mixer_frame.zig");
@@ -35,7 +35,7 @@ pub const Shown = struct {
     status: *const info.Status,
     /// What the deck-net thread says of pairing: null when the deck does not serve, when its
     /// PAIR row can ask for nothing and INFO has no peer to name.
-    pairing: ?*const net_pairing.Pairing = null,
+    pairing: ?*const Pairing = null,
     /// The jogs' display's mode, as the controller publishes it: DECK's JOG DISPLAY row.
     jog_display: jog_display.Mode = .simple,
     /// The mixer's settings, as the controller publishes them: MIXER's rows.
@@ -271,7 +271,7 @@ pub const Said = struct { text: ?[]const u8, ink: draw.Ink = palette.label };
 const core_shown = 7;
 
 /// What a row says, written into `buf` where it is made.
-pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairing: ?*const net_pairing.Pairing, buf: []u8) Said {
+pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairing: ?*const Pairing, buf: []u8) Said {
     return switch (row) {
         .versions, .hardware, .network => .{ .text = null },
         .build => .{ .text = print(buf, "{s} CORE {s}{s}", .{ v.build.slice(), v.core.slice()[0..@min(v.core.len, core_shown)], if (v.changed) " CHANGED" else "" }) },
@@ -549,7 +549,7 @@ test "INFO's PEER: the last desktop paired by its name, none, unnamed, or not se
     var buf: [value_w / face.advance]u8 = undefined;
     const s: info.Status = .{};
     try testing.expectEqual(Said{ .text = "NOT SERVING", .ink = palette.dim }, value(.peer, &versions, &s, null, &buf));
-    var p: net_pairing.Pairing = .{};
+    var p: Pairing = .{};
     try testing.expectEqual(Said{ .text = "NONE", .ink = palette.dim }, value(.peer, &versions, &s, &p, &buf));
     p.paired = .from(0xA);
     try testing.expectEqualStrings("UNNAMED", value(.peer, &versions, &s, &p, &buf).text.?);

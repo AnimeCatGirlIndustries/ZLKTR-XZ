@@ -1,15 +1,15 @@
 //! The pairing code's box: centred across both decks under the bands while a code stands,
 //! the code large, the seconds it still stands and the tries left, and CANCEL; and for a few
 //! seconds after it ends, why (docs/components/deck/spec/screen.md, "The pairing box").
-//! What it shows is what the deck-net thread publishes (`net.pairing.Pairing`); where it is,
-//! and when it is up, are `targets`'.
+//! What it shows is a `Pairing`, the screen's own, which the deck-net thread makes from
+//! zlktr-core's table and publishes; where it is, and when it is up, are `targets`'.
 //!
 //! The digits are fills, seven to a figure in the way of a seven-segment display: the face's
-//! 12 by 16 cannot be read across a booth, and fills need no page of their own.
+//! 8 by 16 cannot be read across a booth, and fills need no page of their own.
 const std = @import("std");
 const draw = @import("draw");
+const core = @import("zlktr_core");
 const config = @import("../config.zig");
-const net_pairing = @import("../net/pairing.zig");
 const palette = @import("palette.zig");
 const face = @import("face.zig");
 const targets = @import("targets.zig");
@@ -20,7 +20,43 @@ const Rect = draw.Rect;
 const List = screen.List;
 const whole = draw.cmd.whole;
 
-pub const Pairing = net_pairing.Pairing;
+const pairs = core.ninep.pairs;
+
+/// What the screen draws of pairing: zlktr-core's view of its table, its times on the
+/// monotonic clock a frame's time is on, and the last desktop paired by its name.
+pub const Pairing = struct {
+    /// The code's six digits, as values 0 to 9, while it is shown.
+    code: ?[6]u8 = null,
+    /// When the code stops standing.
+    until_ns: u64 = 0,
+    /// Wrong responses still allowed.
+    tries: u8 = 0,
+    /// Why the last code went away, and when.
+    ended: ?Ended = null,
+    ended_ns: u64 = 0,
+    /// The last peer that paired.
+    paired: ?core.ids.Uid = null,
+    /// Its name, as its announcement gives it, once the deck has heard one: the network
+    /// thread fills it where it publishes this.
+    paired_name: [name_most]u8 = undefined,
+    paired_name_len: u8 = 0,
+
+    /// The longest name kept: discovery's.
+    pub const name_most = core.discovery.name_most;
+
+    pub fn pairedName(self: *const Pairing) []const u8 {
+        return self.paired_name[0..self.paired_name_len];
+    }
+
+    /// Paired by it; its minute out; its tries spent; ended by a person at the deck
+    /// (CANCEL).
+    pub const Ended = pairs.Ended;
+
+    /// What core's table says is to be drawn, with no name yet.
+    pub fn of(view: pairs.View) Pairing {
+        return .{ .code = view.code, .until_ns = view.until.value(), .tries = view.tries, .ended = view.ended, .ended_ns = view.ended_at.value(), .paired = view.paired };
+    }
+};
 
 const prompt = "TYPE THIS CODE ON THE DESKTOP";
 const cancel = "CANCEL";

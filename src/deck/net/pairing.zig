@@ -1,6 +1,6 @@
 //! Pairing on the deck: zlktr-core's table of the code shown and the session keys kept
-//! (`ninep.pairs`), at the deck's capacity, and what the screen draws of it
-//! (docs/components/deck/spec/net.md, "Pairing"; screen.md, "The pairing box").
+//! (`ninep.pairs`), at the deck's capacity; what the screen draws of it is the screen's
+//! `Pairing` (docs/components/deck/spec/net.md, "Pairing"; screen.md, "The pairing box").
 //!
 //! The key an accepted pairing gives is kept by the client's uid, in memory only (the
 //! owner's), for the client to come back with and for the deck to connect out with.
@@ -16,40 +16,9 @@ pub const Key = core.ninep.pairing.Key;
 /// The code shown and the keys kept: core's, with `net.keys` keys.
 pub const Pairs = pairs.Pairs(config.net.keys);
 
-/// The longest name of a peer kept: discovery's.
-const name_most = core.discovery.name_most;
-
-/// What the screen draws, published when it changes.
-pub const Pairing = struct {
-    /// The code's six digits, as values 0 to 9, while it is shown.
-    code: ?[6]u8 = null,
-    /// When the code stops standing, on the monotonic clock a frame's time is on.
-    until_ns: u64 = 0,
-    /// Wrong responses still allowed.
-    tries: u8 = 0,
-    /// Why the last code went away, and when.
-    ended: ?Ended = null,
-    ended_ns: u64 = 0,
-    /// The last peer that paired.
-    paired: ?Uid = null,
-    /// Its name, as its announcement gives it, once the deck has heard one: the network
-    /// thread fills it where it publishes this. The screen folds it to its face.
-    paired_name: [name_most]u8 = undefined,
-    paired_name_len: u8 = 0,
-
-    pub fn pairedName(self: *const Pairing) []const u8 {
-        return self.paired_name[0..self.paired_name_len];
-    }
-
-    /// Paired by it; its minute out; its tries spent; ended by a person at the deck
-    /// (CANCEL).
-    pub const Ended = pairs.Ended;
-
-    /// What core's table says is to be drawn, with no name yet.
-    pub fn of(view: pairs.View) Pairing {
-        return .{ .code = view.code, .until_ns = view.until.value(), .tries = view.tries, .ended = view.ended, .ended_ns = view.ended_at.value(), .paired = view.paired };
-    }
-};
+/// What the screen draws, published when it changes: the screen's own, made from core's
+/// view (`scene/pairing.zig`).
+pub const Pairing = @import("../scene/pairing.zig").Pairing;
 
 const testing = std.testing;
 
