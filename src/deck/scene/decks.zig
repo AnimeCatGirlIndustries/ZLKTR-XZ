@@ -39,6 +39,8 @@ pub const DeckView = struct {
     frames: u32 = 0,
     /// The deck's cue point, in the arena's frames: where CUE takes it.
     cue: u32 = 0,
+    /// The deck's loop: its state and ends, in the arena's frames.
+    loop: engine.report.Loop = .{},
     /// What the deck's lane says of the load asked of it, beside the track it holds.
     next: Next = .none,
 };
@@ -84,6 +86,7 @@ pub fn of(report: *const engine.Report, said: *const lane.Said, overview_of: ?Lo
         .detail = if (detail_of) |o| std.meta.eql(o, loaded) else false,
         .at = report.heardFrame(lit_ns),
         .cue = report.cue,
+        .loop = report.loop,
         .frames = report.frames,
     };
 }
@@ -169,10 +172,10 @@ const tempo_chars = 7;
 
 /// The frame at its largest, which the list is made to hold: the screen, the two columns,
 /// and for each deck its band, its track's name, whether it plays, its tempo, its third line
-/// (a word and a name), its strip, the strip's cue tick and mark, its lane's waveform, the
-/// cue's line and the playhead's line.
+/// (a word and a name), its strip, the strip's loop span, cue tick and mark, its lane's
+/// waveform, the lane's loop span, in and out lines, the cue's line and the playhead's line.
 pub const worst = struct {
-    pub const commands = 3 + board.decks * (1 + 3 + 2 + 3 + 3);
+    pub const commands = 3 + board.decks * (1 + 3 + 2 + 4 + 6);
     pub const glyphs = board.decks * (text_w / face.advance + @max(playing.len, paused.len) + tempo_chars + text_w / face.advance - 1);
 };
 
@@ -181,6 +184,9 @@ const not_loaded = "NOT LOADED";
 /// Characters of the cue's line at most: CUE, a space, and a time of an hour at most to the
 /// hundredth (`60:00.00`).
 const cue_chars = "CUE 60:00.00".len;
+/// Characters of the loop's line at most: LOOP and its length to the hundredth of a second,
+/// an hour at most (`3600.00`).
+const loop_chars = "LOOP 3600.00 S".len;
 
 comptime {
     // the third line at its widest is LOADING, a space and the rest of the line a name
@@ -239,8 +245,10 @@ pub fn build(list: *List, decks: *const [board.decks]DeckView, blink_on: bool) v
         // with none, where the cue point is
         switch (deck.next) {
             .none => if (deck.frames != 0) {
-                var cue_buf: [cue_chars]u8 = undefined;
-                list.text(&face.face, x, third, cueText(deck.cue, &cue_buf), text_w, palette.label, whole);
+                // while looping, the loop's length in place of the cue point
+                var buf3: [@max(cue_chars, loop_chars)]u8 = undefined;
+                const said = if (deck.loop.state == .looping) loopText(deck.loop, buf3[0..loop_chars]) else cueText(deck.cue, buf3[0..cue_chars]);
+                list.text(&face.face, x, third, said, text_w, palette.label, whole);
             },
             .loading => |name| if (blink_on) {
                 list.text(&face.face, x, third, loading, text_w, palette.dim, whole);
@@ -254,6 +262,16 @@ pub fn build(list: *List, decks: *const [board.decks]DeckView, blink_on: bool) v
         const s = strip(which);
         if (deck.overview) list.wave(s, overviewSource(which), palette.overview, whole);
         if (deck.frames != 0) {
+            // a set loop's span over the waveform, from its in to its out
+            switch (deck.loop.state) {
+                .set, .looping => {
+                    const in_down = @as(u64, @min(deck.loop.in, deck.frames)) * s.h / deck.frames;
+                    const out_down = @as(u64, @min(deck.loop.out, deck.frames)) * s.h / deck.frames;
+                    const h: u16 = @intCast(@max(1, out_down -| in_down));
+                    list.fill(.{ .x = s.x, .y = s.y + @as(i16, @intCast(@min(in_down, s.h - h))), .w = s.w, .h = h }, palette.loop, config.screen.loop_strip_cover);
+                },
+                .none, .started => {},
+            }
             // the cue's tick, as far down as the cue point is into the track, under the
             // playhead's mark where they meet
             const tick = config.screen.cue_tick_height;
@@ -268,18 +286,48 @@ pub fn build(list: *List, decks: *const [board.decks]DeckView, blink_on: bool) v
         const l = lanes(which);
         if (deck.detail) list.scroll(l, scrollSource(which), draw.wave.top(placeOf(deck.at), l.y, playhead_y), palette.lane, whole);
         if (deck.frames != 0) {
-            const y = cueRow(deck.at, deck.cue);
-            if (y >= l.y and y < l.y + @as(i32, l.h)) list.fill(.{ .x = l.x, .y = @intCast(y), .w = l.w, .h = 1 }, palette.cue, whole);
+            // the loop: a set one's span under its ink, from its out row above to its in row,
+            // and its in and out lines; a started one's in line alone; the out line thicker
+            // while the deck loops, out from the span
+            const in_y = rowOf(deck.at, deck.loop.in);
+            const out_y = rowOf(deck.at, deck.loop.out);
+            switch (deck.loop.state) {
+                .none => {},
+                .started => across(list, l, in_y, 1, palette.loop, whole),
+                .set, .looping => {
+                    across(list, l, out_y, in_y - out_y + 1, palette.loop, config.screen.loop_lane_cover);
+                    across(list, l, in_y, 1, palette.loop, whole);
+                    const out_h: i32 = if (deck.loop.state == .looping) config.screen.loop_out_looping else 1;
+                    across(list, l, out_y - (out_h - 1), out_h, palette.loop, whole);
+                },
+            }
+            across(list, l, rowOf(deck.at, deck.cue), 1, palette.cue, whole);
         }
         list.fill(.{ .x = l.x, .y = playhead_y, .w = l.w, .h = 1 }, palette.playhead, whole);
     }
 }
 
-/// The picture's row a cue point at `cue` is on across a lane whose playhead is at `at`: the
-/// row of the track it is in, as many rows above the playhead's line as it is ahead of the
-/// playhead, below it as it is behind, time running up.
-pub fn cueRow(at: u32, cue: u32) i32 {
-    return playhead_y + @divFloor(placeOf(at) - placeOf(cue) + draw.wave.one / 2, draw.wave.one);
+/// The picture's row the track's frame `frame` is on across a lane whose playhead is at
+/// `at`: as many rows above the playhead's line as it is ahead of the playhead, below it as
+/// it is behind, time running up, to the nearest row.
+pub fn rowOf(at: u32, frame: u32) i32 {
+    return playhead_y + @divFloor(placeOf(at) - placeOf(frame) + draw.wave.one / 2, draw.wave.one);
+}
+
+/// Rows `y` down for `h` across the lane `l`, as much of them as the lane shows; nothing when
+/// it shows none.
+fn across(list: *List, l: Rect, y: i32, h: i32, ink: draw.Ink, cover: u8) void {
+    const top = @max(y, l.y);
+    const foot = @min(y + h, @as(i32, l.y) + l.h);
+    if (foot <= top) return;
+    list.fill(.{ .x = l.x, .y = @intCast(top), .w = l.w, .h = @intCast(foot - top) }, ink, cover);
+}
+
+/// A loop as LOOP and its length in seconds, to the hundredth: "LOOP 2.00 S". A track is an
+/// hour at most.
+pub fn loopText(loop: engine.report.Loop, out: *[loop_chars]u8) []const u8 {
+    const hundredths: u64 = @min(@as(u64, loop.out -| loop.in) * 100 / config.arena.rate, 60 * 60 * 100);
+    return std.fmt.bufPrint(out, "LOOP {d}.{d:0>2} S", .{ hundredths / 100, hundredths % 100 }) catch unreachable;
 }
 
 /// A cue point as CUE and its time into the track: minutes, and seconds to the hundredth,
@@ -359,9 +407,10 @@ test "a name longer than the band is cut to it" {
 
 test "the frame at its largest fits the list: nothing is dropped" {
     var list: List = .empty;
-    // names with no space in them, longer than a band; a tempo of the most characters
+    // names with no space in them, longer than a band; a tempo of the most characters; a
+    // loop looping about the playhead, the cue in the lane's sight
     const name: [64]u8 = @splat('W');
-    const full: DeckView = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .detail = true, .at = 1, .frames = 2, .next = .{ .loading = &name } };
+    const full: DeckView = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .detail = true, .at = 30 * 44_100, .frames = 60 * 44_100, .cue = 30 * 44_100, .loop = .{ .state = .looping, .in = 29 * 44_100, .out = 31 * 44_100 }, .next = .{ .loading = &name } };
     build(&list, &.{ full, full }, true);
     try testing.expectEqual(@as(u32, 0), list.dropped);
     try testing.expectEqual(@as(usize, worst.commands), list.items().len);
@@ -588,11 +637,11 @@ test "a cue point's time: CUE, minutes, and seconds to the hundredth" {
 }
 
 test "a cue point's row: on the playhead's line at the playhead, a row above for a row ahead, below for behind" {
-    try testing.expectEqual(@as(i32, playhead_y), cueRow(44_100, 44_100));
-    try testing.expectEqual(@as(i32, playhead_y - 1), cueRow(44_100, 44_100 + 441));
-    try testing.expectEqual(@as(i32, playhead_y + 100), cueRow(44_100, 0));
+    try testing.expectEqual(@as(i32, playhead_y), rowOf(44_100, 44_100));
+    try testing.expectEqual(@as(i32, playhead_y - 1), rowOf(44_100, 44_100 + 441));
+    try testing.expectEqual(@as(i32, playhead_y + 100), rowOf(44_100, 0));
     // under half a row from the playhead's is its row
-    try testing.expectEqual(@as(i32, playhead_y), cueRow(44_100, 44_100 + 220));
+    try testing.expectEqual(@as(i32, playhead_y), rowOf(44_100, 44_100 + 220));
 }
 
 test "a deck with a track: the cue's tick on the strip under the playhead's mark, its line across the lane, and CUE on the third line" {
@@ -632,4 +681,77 @@ test "a deck with a track: the cue's tick on the strip under the playhead's mark
     next.next = .{ .loading = "B" };
     build(&list, &.{ next, .{} }, true);
     try testing.expectEqualStrings("LOADINGB", bandLine(&list, .left, third, &buf));
+}
+
+test "a loop's length: LOOP and its seconds to the hundredth" {
+    var buf: [loop_chars]u8 = undefined;
+    try testing.expectEqualStrings("LOOP 2.00 S", loopText(.{ .state = .looping, .in = 44_100, .out = 3 * 44_100 }, &buf));
+    try testing.expectEqualStrings("LOOP 0.50 S", loopText(.{ .state = .looping, .in = 0, .out = 22_050 }, &buf));
+    try testing.expectEqualStrings("LOOP 3600.00 S", loopText(.{ .state = .looping, .in = 0, .out = 60 * 60 * 44_100 }, &buf));
+}
+
+/// The fills across the left deck's lane in `ink`, in order.
+fn lanesFills(list: *const List, ink: draw.Ink, out: []Cmd) []Cmd {
+    const l = lanes(.left);
+    var n: usize = 0;
+    for (list.items()) |c| {
+        if (c.op == .fill and c.ink == ink and c.rect.x == l.x and c.rect.w == l.w) {
+            out[n] = c;
+            n += 1;
+        }
+    }
+    return out[0..n];
+}
+
+test "a loop on the lane: a started one's in line; a set one's span, in and out lines; looping, the out line two tall and LOOP on the band" {
+    var list: List = .empty;
+    var fills: [8]Cmd = undefined;
+    var buf: [128]u8 = undefined;
+    const third: i16 = 3 * pad + 2 * face.line;
+    const l = lanes(.left);
+    // a minute's track heard at 30 s; the loop from a second behind to a second ahead
+    var deck: DeckView = .{ .name = "A", .at = 30 * 44_100, .frames = 60 * 44_100, .cue = 30 * 44_100 };
+    deck.loop = .{ .state = .started, .in = 29 * 44_100 };
+    build(&list, &.{ deck, .{} }, true);
+    try testing.expectEqualSlices(Cmd, &.{fill(.{ .x = l.x, .y = playhead_y + 100, .w = l.w, .h = 1 }, palette.loop)}, lanesFills(&list, palette.loop, &fills));
+    list.reset();
+    deck.loop = .{ .state = .set, .in = 29 * 44_100, .out = 31 * 44_100 };
+    build(&list, &.{ deck, .{} }, true);
+    const set = lanesFills(&list, palette.loop, &fills);
+    try testing.expectEqual(@as(usize, 3), set.len);
+    // the span from the out row, 100 above the line, to the in row, 100 under it, at its cover
+    try testing.expectEqual(Rect{ .x = l.x, .y = playhead_y - 100, .w = l.w, .h = 201 }, set[0].rect);
+    try testing.expectEqual(@as(u8, config.screen.loop_lane_cover), set[0].cover);
+    try testing.expectEqual(@as(i16, playhead_y + 100), set[1].rect.y);
+    try testing.expectEqual(Rect{ .x = l.x, .y = playhead_y - 100, .w = l.w, .h = 1 }, set[2].rect);
+    try testing.expectEqualStrings("CUE0:30.00", bandLine(&list, .left, third, &buf));
+    list.reset();
+    deck.loop.state = .looping;
+    build(&list, &.{ deck, .{} }, true);
+    try testing.expectEqual(Rect{ .x = l.x, .y = playhead_y - 101, .w = l.w, .h = 2 }, lanesFills(&list, palette.loop, &fills)[2].rect);
+    try testing.expectEqualStrings("LOOP2.00S", bandLine(&list, .left, third, &buf));
+    // a loop far ahead, out of the lane's sight above, is clipped to its top
+    list.reset();
+    deck.loop = .{ .state = .set, .in = 31 * 44_100, .out = 59 * 44_100 };
+    build(&list, &.{ deck, .{} }, true);
+    const far_ahead = lanesFills(&list, palette.loop, &fills);
+    try testing.expectEqual(@as(usize, 2), far_ahead.len);
+    try testing.expectEqual(l.y, far_ahead[0].rect.y);
+}
+
+test "a set loop's span on the strip, at its cover, under the cue's tick and the mark" {
+    var list: List = .empty;
+    const deck: DeckView = .{ .name = "A", .at = 0, .frames = 60 * 44_100, .loop = .{ .state = .set, .in = 15 * 44_100, .out = 30 * 44_100 } };
+    build(&list, &.{ deck, .{} }, true);
+    const s = strip(.left);
+    var span: ?usize = null;
+    var mark: ?usize = null;
+    for (list.items(), 0..) |c, i| {
+        if (c.ink == palette.loop and c.rect.x == s.x) span = i;
+        if (c.ink == palette.position) mark = i;
+    }
+    // a quarter to a half of 424 rows: 106 to 212
+    try testing.expectEqual(fill(.{ .x = s.x, .y = s.y + 106, .w = s.w, .h = 106 }, palette.loop).rect, list.items()[span.?].rect);
+    try testing.expectEqual(@as(u8, config.screen.loop_strip_cover), list.items()[span.?].cover);
+    try testing.expect(span.? < mark.?);
 }

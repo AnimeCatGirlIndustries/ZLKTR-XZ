@@ -231,6 +231,7 @@ the larger of the menu and the browser, the pairing box, both overlays).
 | `dim` | 9 | `#686868` | text of what cannot be chosen or could not be had |
 | `chosen` | 10 | `#FFB300` | the mark on what is chosen; INFO's headings |
 | `cue` | 11 | `#E53935` | a deck's cue point: its tick on the strip, its line across the lane (a choice) |
+| `loop` | 12 | `#00ACC1` | a deck's loop: its span on the strip and the lane, its in and out lines (a choice) |
 
 ## The face
 
@@ -273,7 +274,7 @@ the same load) has, in its band:
 | 1 | 2 | the track's name, from x + 2, cut to 276 pixels (34 characters) | the lane's `Track.name` |
 | 2 | 20 | `PLAY` or `PAUSE`, at the left | the report's `transport` |
 | 2 | 20 | the tempo, ending 2 pixels from the band's right edge: signed percent to two places, `+0.00%` at none, held to 99.99 | the report's `tempo`, parts a million |
-| 3 | 38 | the next track: while it loads, `LOADING` and its name, dim, on the blink; refused, why, in `chosen`. With neither, where the cue point is: `CUE 1:23.45`, minutes and seconds to the hundredth into the track (`decks.cueText`) | the lane's `Said.asked`; the report's `cue` |
+| 3 | 38 | the next track: while it loads, `LOADING` and its name, dim, on the blink; refused, why, in `chosen`. With neither, where the cue point is: `CUE 1:23.45`, minutes and seconds to the hundredth into the track (`decks.cueText`); while the deck loops, the loop's length in its place: `LOOP 2.00 S` (`decks.loopText`) | the lane's `Said.asked`; the report's `cue` and `loop` |
 
 A deck that holds no track shows in its band only what is asked of its lane: while a file
 loads, its name dim on line 1 and `LOADING` dim on line 3, on the blink; refused, `NOT
@@ -295,9 +296,13 @@ Drawn for a deck that holds a track.
 | Part | Left deck | Right deck | Command | Drawn when |
 |---|---|---|---|---|
 | The strip | x 120, y 56, 20 by 424 | x 660, y 56, 20 by 424 | `wave_whole`, source the deck's number, ink `overview` | the overview read is of the deck's load |
+| The loop's span | the strip's width, from the loop's in to its out, 1 tall at the least | the same | `fill`, ink `loop` at cover 64 | the loop is set or looping |
 | The cue's tick | the strip's width, 2 tall, under the mark where they meet | the same | `fill`, ink `cue` | the track has a length |
 | The playhead's mark | the strip's width, 2 tall | the same | `fill`, ink `position` | the track has a length |
 | The lane | x 142, y 56, 256 by 424 | x 402, y 56, 256 by 424 | `wave_up`, source 2 + the deck's number, ink `lane` | the detail rows read are of the deck's load |
+| The loop's span | the lane's width from the out's row to the in's, as much as the lane shows | the same | `fill`, ink `loop` at cover 48 | the loop is set or looping |
+| The loop's in line | the lane's width at the in's row, 1 tall | the same | `fill`, ink `loop` | the loop is started, set or looping, and the lane shows the row |
+| The loop's out line | the lane's width at the out's row, 1 tall; while the deck loops, 2, the second the row above | the same | `fill`, ink `loop` | the loop is set or looping, and the lane shows the row |
 | The cue's line | the lane's width at the cue point's row, 1 tall, under the playhead's line | the same | `fill`, ink `cue` | the track has a length and the lane shows the cue's row |
 | The playhead's line | the lane's width at y 360, 1 tall | the same | `fill`, ink `playhead` | always |
 
@@ -306,6 +311,8 @@ Drawn for a deck that holds a track.
 | The strip's width | `config.screen.overview_width` | 20 |
 | The mark's height | `config.screen.marker_height` | 2 |
 | The cue's tick's height | `config.screen.cue_tick_height` | 2 |
+| The loop's cover on the strip, on the lane | `config.screen.loop_strip_cover`, `loop_lane_cover` | 64, 48 |
+| The out line's height while looping | `config.screen.loop_out_looping` | 2 |
 | The space each side of the lane | `config.screen.lane_margin` | 2 |
 | The line's row under the band | `config.screen.playhead_row` | 304 |
 | The detail window's rows | `config.waveform.detail_rows` | 1024 |
@@ -316,7 +323,8 @@ playhead's row on the line, time running up: 304 rows (3.04 s) to come above it,
 below. The place is `frame * 256 / 441` in 256ths of a row (`decks.placeOf`). The cue's
 tick is `min(cue, frames) * (424 - 2) / frames` rows down the strip, as the mark is; its line
 is as many rows above the playhead's line as the cue is ahead of where the deck is heard,
-below as it is behind, to the nearest row (`decks.cueRow`).
+below as it is behind, to the nearest row (`decks.rowOf`); the loop's in and out lines the
+same.
 
 ### The flank block
 
@@ -620,17 +628,17 @@ the owner:
 ### Cues and loops
 
 The deck's cue point and loop are the engine's ([deck.md](deck.md), "Cues and loops"),
-said in its report (`engine.Report`: `cue`, and `loop` once it is there).
+said in its report (`engine.Report`: `cue`; `loop`, its state and its in and out). Drawn
+as "The overview strip and the scrolling lane" and the band's third line say:
 
 | Where | Cue | Loop |
 |---|---|---|
-| The overview strip | built: a tick 2 tall across the strip at the cue's place, ink `cue` ("The overview strip and the scrolling lane") | proposed: the strip between in and out under ink `loop` at cover 64 (a choice) |
-| The scrolling lane | built: a line 1 tall across the lane at the cue's row, ink `cue` | proposed: the lane between in and out under `loop` at cover 48, its in and out lines 1 tall in `loop`; while the deck loops, the out line 2 tall. A started loop (an in and no out) draws its in line alone |
-| The band's third line, while no next track is loading or refused | built: `CUE 1:23.45` | proposed: while looping, `LOOP 2.00 S`, the loop's length; `LOOP 4 BEATS` once a deck has a beat grid; it replaces the cue's line |
+| The overview strip | a tick 2 tall across the strip at the cue's place, ink `cue` | set or looping: the strip between in and out under ink `loop` at cover 64 |
+| The scrolling lane | a line 1 tall across the lane at the cue's row, ink `cue` | started: its in line alone; set or looping: the lane between in and out under `loop` at cover 48, its in and out lines 1 tall in `loop`; while the deck loops, the out line 2 tall |
+| The band's third line, while no next track is loading or refused | `CUE 1:23.45` | while looping, `LOOP 2.00 S`, the loop's length, in place of the cue's line |
 
-The loop's part waits on the report's `loop` on `main`. Its ink, a choice: `loop` `#00ACC1`
-(cyan). Hot cues, saved loops and their list are not proposed until the engine's spec says
-what a deck holds.
+`LOOP 4 BEATS` waits on a deck's beat grid. Hot cues, saved loops and their list are not
+proposed until the engine's spec says what a deck holds.
 
 ### The mixer's settings
 

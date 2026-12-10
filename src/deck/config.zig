@@ -32,6 +32,12 @@ pub const screen = struct {
     pub const marker_height = 2;
     /// A choice: the height of the tick at the cue point's place on that strip.
     pub const cue_tick_height = 2;
+    /// A choice: how much of the loop's ink lies over its span on that strip, and on the
+    /// lane, of 255; and its out line's height across the lane while the deck loops (1
+    /// otherwise, as its in line).
+    pub const loop_strip_cover = 64;
+    pub const loop_lane_cover = 48;
+    pub const loop_out_looping = 2;
     /// A choice: pixels between a deck's lanes' area and what is beside it.
     pub const lane_margin = 2;
     /// A choice: the playhead's row, in pixels from the top of the lanes' area: three
