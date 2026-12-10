@@ -176,6 +176,8 @@ pub const Counts = struct {
     ended: u32 = 0,
     /// A block put the position on a whole frame before it began.
     moved: u32 = 0,
+    /// Blocks that read the track on both sides of a loop's seam.
+    seams: u32 = 0,
     /// Blocks whose step asked was past the greatest, 8, and was made at it.
     at_greatest: u32 = 0,
     /// Blocks that asked the arena for frames that were not resident, and those frames.
@@ -250,6 +252,7 @@ pub const Counts = struct {
         if (r.noted) |what| self.noted(what);
         self.ended +%= @intFromBool(r.ended);
         self.moved +%= @intFromBool(r.made.moved);
+        self.seams +%= @intFromBool(r.made.seam);
         self.at_greatest +%= @intFromBool(r.made.held);
         self.starved +%= @intFromBool(r.made.missing != 0);
         self.missing +%= r.made.missing;

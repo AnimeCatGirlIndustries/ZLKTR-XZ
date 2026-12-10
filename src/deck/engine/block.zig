@@ -49,6 +49,10 @@ pub const Made = struct {
     /// The block moved the position onto a whole frame before it began (`begins`): for the
     /// caller to count.
     moved: bool = false,
+    /// The block read the track on both sides of its loop's seam: it went round it, or its
+    /// kernel reached across it. Where a loop whose ends are not at zero crossings can click:
+    /// for the caller to count.
+    seam: bool = false,
     /// Frames the block asked of the arena that were not resident: they were read as
     /// silence.
     missing: u32,
@@ -100,6 +104,7 @@ pub fn make(comptime A: type, arena: *A, out: *[block_frames][2]f32, of: ?Loaded
     made.at = walked.at;
     made.made = walked.made;
     made.ended = walked.ended;
+    made.seam = walked.spans.after.count != 0;
     const load = of orelse {
         @memset(out, .{ 0, 0 });
         return made;
@@ -185,6 +190,20 @@ fn stepOf(x: f64) Step {
     return @intFromFloat(@round(x * @as(f64, @floatFromInt(unit))));
 }
 
+test "a block says when it read the track on both sides of its loop's seam: round it, at its own speed or another; not before the loop, nor with no loop" {
+    var a: Small = undefined;
+    a.init(&memory);
+    var out: [block_frames][2]f32 = undefined;
+    const loop: Loop = .{ .in = 1000, .out = 1100 };
+    // from 1050 at its own speed: 50 frames to the end, then on from the start
+    try testing.expect(steady(&a, &out, null, .{ .frame = 1050 }, unit, loop, track_frames).seam);
+    // and between frames at another speed
+    try testing.expect(steady(&a, &out, null, .{ .frame = 1050, .part = 1 << 31 }, unit + 1, loop, track_frames).seam);
+    // well before the loop, and with no loop
+    try testing.expect(!steady(&a, &out, null, .{ .frame = 100 }, unit, loop, track_frames).seam);
+    try testing.expect(!steady(&a, &out, null, .{ .frame = 1050 }, unit, null, track_frames).seam);
+}
+
 test "a block's working memory is two spans; a deck is still below a thousandth of its speed" {
     try testing.expectEqual(128, block_frames);
     try testing.expectEqual(1144, span_frames);
@@ -210,7 +229,7 @@ test "one stem at a level of 1 is the sinc engine's block of the track: any step
                 const result = straight(&want, &track, begins(at, stepOf(speed), stepOf(speed)), stepOf(speed), l);
                 try testing.expectEqualSlices([2]f32, &want, &out);
                 const moved = !std.meta.eql(begins(at, stepOf(speed), stepOf(speed)), at);
-                try testing.expectEqual(Made{ .at = result.at, .made = result.made, .ended = result.ended, .held = false, .still = false, .moved = moved, .missing = 0 }, made);
+                try testing.expectEqual(Made{ .at = result.at, .made = result.made, .ended = result.ended, .held = false, .still = false, .moved = moved, .seam = made.seam, .missing = 0 }, made);
             }
         }
     }
@@ -373,7 +392,7 @@ test "a step that moves inside the block: the sinc engine's block at the same tw
             const made = make(Small, &a, &out, of, at, stepOf(move[0]), stepOf(move[1]), loop, track_frames);
             const result = moving(&want, &track, at, stepOf(move[0]), stepOf(move[1]), loop);
             try testing.expectEqualSlices([2]f32, &want, &out);
-            try testing.expectEqual(Made{ .at = result.at, .made = result.made, .ended = result.ended, .held = move[1] > 8, .still = false, .missing = 0 }, made);
+            try testing.expectEqual(Made{ .at = result.at, .made = result.made, .ended = result.ended, .held = move[1] > 8, .still = false, .seam = made.seam, .missing = 0 }, made);
         }
     }
     // a deck coming to rest is heard to the end of its line: only a block whose two steps are both below the still step is silent

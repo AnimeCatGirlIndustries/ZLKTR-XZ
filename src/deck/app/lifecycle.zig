@@ -540,7 +540,7 @@ fn sayCounts(which: board.Deck, of_deck: *deck_thread.Shared, said: *engine.repo
     var c: engine.report.Counts = undefined;
     _ = of_deck.counts.read(&c) orelse return;
     const cut = c.starts != said.starts or c.stops != said.stops or c.replaced != said.replaced or c.jumps != said.jumps or c.ended != said.ended or c.moved != said.moved or
-        c.cues != said.cues or c.reloops != said.reloops or c.refused != said.refused;
+        c.cues != said.cues or c.reloops != said.reloops or c.refused != said.refused or c.seams != said.seams;
     const trouble = c.underruns != said.underruns or c.suspensions != said.suspensions or c.no_room != said.no_room or
         c.over_budget != said.over_budget or c.turn_us_most != said.turn_us_most or c.clipped != said.clipped or c.starved != said.starved or c.missing != said.missing or c.at_greatest != said.at_greatest or c.jog_lost != said.jog_lost or c.trace_dropped != said.trace_dropped;
     const platter = c.holds_by_motion != said.holds_by_motion or c.holds_unconfirmed != said.holds_unconfirmed or
@@ -548,7 +548,7 @@ fn sayCounts(which: board.Deck, of_deck: *deck_thread.Shared, said: *engine.repo
     if (!cut and !trouble and !platter) return;
     said.* = c;
     const mean = if (c.turns == 0) 0 else c.turn_us_total / c.turns;
-    log.info("{s}: cuts: starts {d}, stops {d}, tracks replaced {d}, jumps {d}, cues {d}, reloops {d}, loop keys refused {d}, ends {d}, moved onto a frame {d}; underruns {d}, suspensions {d}, blocks with no room {d}, turns over budget {d} (the mean {d} us, the longest {d} us), clipped {d}, blocks starved {d} (frames missing {d}), blocks at the greatest step {d}; jog: link lost {d}, holds by motion {d}, unconfirmed {d}, let-gos taken back {d}, frames given up {d}, past the newest reply {d}, episodes not said {d}, trace lines lost {d}", .{ deck_thread.name(which), c.starts, c.stops, c.replaced, c.jumps, c.cues, c.reloops, c.refused, c.ended, c.moved, c.underruns, c.suspensions, c.no_room, c.over_budget, mean, c.turn_us_most, c.clipped, c.starved, c.missing, c.at_greatest, c.jog_lost, c.holds_by_motion, c.holds_unconfirmed, c.letgos_taken_back, c.given_up, c.jog_past_newest, c.episodes_dropped, c.trace_dropped });
+    log.info("{s}: cuts: starts {d}, stops {d}, tracks replaced {d}, jumps {d}, cues {d}, reloops {d}, loop keys refused {d}, blocks across a loop's seam {d}, ends {d}, moved onto a frame {d}; underruns {d}, suspensions {d}, blocks with no room {d}, turns over budget {d} (the mean {d} us, the longest {d} us), clipped {d}, blocks starved {d} (frames missing {d}), blocks at the greatest step {d}; jog: link lost {d}, holds by motion {d}, unconfirmed {d}, let-gos taken back {d}, frames given up {d}, past the newest reply {d}, episodes not said {d}, trace lines lost {d}", .{ deck_thread.name(which), c.starts, c.stops, c.replaced, c.jumps, c.cues, c.reloops, c.refused, c.seams, c.ended, c.moved, c.underruns, c.suspensions, c.no_room, c.over_budget, mean, c.turn_us_most, c.clipped, c.starved, c.missing, c.at_greatest, c.jog_lost, c.holds_by_motion, c.holds_unconfirmed, c.letgos_taken_back, c.given_up, c.jog_past_newest, c.episodes_dropped, c.trace_dropped });
 }
 
 /// Say each of a deck's platter episodes that ended since the last beat: a hold or a spin,

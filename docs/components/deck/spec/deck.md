@@ -238,6 +238,7 @@ main thread at its beat (`app/lifecycle.zig`):
 |---|---|
 | `starts`, `stops`, `replaced`, `jumps`, `ended` | cuts by kind, and tracks run off an end |
 | `moved`, `at_greatest`, `starved`, `missing` | blocks that put the position on a whole frame, blocks whose step was held to the greatest, blocks and frames not resident |
+| `seams` | blocks that read the track on both sides of a loop's seam |
 | `clipped`, `underruns`, `suspensions`, `no_room` | the device |
 | `over_budget`, `turn_us_most`, `turns`, `turn_us_total` | the turn's cost |
 | `jog_replies`, `jog_gaps`, `jog_lost`, `jog_opens`, `jog_past_newest` | the jog's link and the look-back |
