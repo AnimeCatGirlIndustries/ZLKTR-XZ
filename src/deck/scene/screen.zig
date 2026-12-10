@@ -11,6 +11,7 @@ const overlay = @import("overlay.zig");
 const menu = @import("menu.zig");
 const browser = @import("browser.zig");
 const pairing = @import("pairing.zig");
+const palette = @import("palette.zig");
 
 pub const List = draw.List(.{
     .commands = decks.worst.commands + @max(menu.worst.commands, browser.worst.commands) + pairing.worst.commands + overlay.worst.commands,
@@ -51,7 +52,24 @@ pub fn build(list: *List, deck_views: *const [board.decks]decks.DeckView, open: 
     overlay.build(list, overlays, frame);
 }
 
+/// The frame in standby: the ground alone, behind the dark panel.
+pub fn ground(list: *List) void {
+    list.reset();
+    list.fill(.{ .x = 0, .y = 0, .w = config.panel.width, .h = config.panel.height }, palette.background, draw.cmd.whole);
+}
+
 const testing = std.testing;
+
+test "in standby the frame is the ground alone" {
+    var list: List = .empty;
+    const name: [8]u8 = @splat('W');
+    build(&list, &.{ .{ .name = &name }, .{} }, null, null, null, &.{ .{}, .{} }, .{ .lit_ns = 0, .refresh = 0 });
+    ground(&list);
+    try testing.expectEqual(@as(usize, 1), list.items().len);
+    try testing.expectEqual(draw.Rect{ .x = 0, .y = 0, .w = 800, .h = 480 }, list.items()[0].rect);
+    try testing.expectEqual(palette.background, list.items()[0].ink);
+    try testing.expectEqual(@as(usize, 0), list.placed().len);
+}
 
 test "the blink is on for its count of refreshes and off for as many, from the first" {
     const n = config.screen.blink_frames;

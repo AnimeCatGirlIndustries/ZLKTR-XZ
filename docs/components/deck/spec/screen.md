@@ -534,6 +534,21 @@ refresh a frame falls on is the display's last count plus the periods from then 
 frame's lit time, to the nearest (`screen.refreshOf`). The knob's place on the overlay is
 the one thing that blinks.
 
+### Standby
+
+Standby is the machine's ([controls.md](controls.md), "Standby and wake"): the controls
+thread says the panel is dark (`Controls.Said.dark`), and the draw thread puts the backlight
+out and lights it again (`display/xdj_xz/Backlight.zig`).
+
+| When | Shows |
+|---|---|
+| The word is dark | the ground alone, the whole panel in `background` (`screen.ground`), drawn once behind the dark panel |
+| The ground shown, the word still dark | no frame: the draw thread gives the display nothing and waits for nothing, so no period is late; it reads the controls thread's word again a refresh on (`threads/Draw.zig`, `look_tag`) |
+| The word is lit again | the decks' view at once, from its next frame, as it was: the decks, the menu and the overlays as the controls thread says them |
+
+Standby has no delay, so no box counts down to it. The jog displays' standby is the links
+line's.
+
 ## A touch, in order
 
 The controls thread reads the touch screen's device, turns each report into a pixel of the
@@ -569,7 +584,7 @@ against these in turn; the first that takes it ends it.
 | A stream submitted, flipped, shown | `tests/machine/display/frame_test.zig` | machine |
 | The display whole with the scene's frame | `tests/machine/display/display_test.zig` | machine |
 | The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
-| The draw thread: the picture follows what is published (decks, overlay, menu, browser, pairing box) | `tests/machine/display/thread_test.zig` | machine |
+| The draw thread: the picture follows what is published (decks, overlay, menu, browser, pairing box); in standby the ground, then no frame until woken | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |
 | A finger on a flank block through the controls thread and the draw thread to the panel on the picture | `tests/machine/display/touch_picture_test.zig` | machine |
@@ -646,20 +661,6 @@ The shape, for any setting added:
 
 A change is kept on a drive as the deck's other settings are. The tab scrolls as INFO does
 when its rows outnumber fifteen.
-
-### Standby
-
-Waits on the controls and power line's spec of standby and wake, and on the kernel (whether
-the panel's backlight can be turned off). What the screen would do:
-
-| When | Shows |
-|---|---|
-| Standby is asked for and a delay is in force | a box as the pairing box's, `STANDBY IN N S` and `CANCEL`, N counted down from the deadline at the frame's lit time |
-| In standby | nothing: a frame of the ground alone, and the backlight off if the kernel offers it; the draw thread draws no frame while nothing changes |
-| Woken | the decks' view again, from its first frame |
-
-The jog displays' standby flag (`header_0` bit 7, [jog-display.md](jog-display.md)) is
-the links line's, set at the same moment.
 
 ### A file browser for a stick
 
