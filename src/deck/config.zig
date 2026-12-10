@@ -454,6 +454,10 @@ pub const control = struct {
         pub const loop_in_ms = 300;
         /// How long LOOP IN blinks after a cue is set or returned to: about 1.5 s.
         pub const marked_for_ms = 1500;
+        /// LOOP IN and LOOP OUT together while a deck plays round its loop: a choice, no
+        /// capture having a loop played (spec/links.md, "Proposed: the loop's lights"); the
+        /// owner sets it at the unit. A started loop's LOOP IN blinks at `loop_in_ms`.
+        pub const looping_ms = 500;
     };
 
     /// The controls thread's stack: its ring's completions and a link's reply at a time.

@@ -34,7 +34,7 @@ fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
 
 /// A deck's report as its thread publishes it once a block, at `phase`.
 /// A playing deck's lights, which stand still: PLAY, CUE, LOOP IN and LOOP OUT lit.
-const playing_lights = deck.control.jog_view.lightsOf(.playing, 0, null);
+const playing_lights = deck.control.jog_view.lightsOf(.playing, 0, null, .none, 0);
 
 fn reportAt(phase: engine.report.Phase) engine.Report {
     return .{ .clock = .{ .stream = 1, .edge_frames = 4096, .edge_ns = 1 }, .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = null, .frames = 0, .tempo = 0, .transport = .stopped, .starved = 0, .phase = phase };
@@ -407,7 +407,7 @@ test "each jog is written its deck's display: the left, holding a track, the rec
         far.sent(.jog_l, &buf);
     }
     shown = .{};
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, deck.control.jog_view.lightsOf(.empty, 0, null), &buf);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, deck.control.jog_view.lightsOf(.empty, 0, null, .none, 0), &buf);
     far.sent(.jog_r, &buf);
 }
 

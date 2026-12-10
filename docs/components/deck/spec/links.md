@@ -333,6 +333,21 @@ decks' blinks fall in phase only by chance, as the stock program's do not. The b
 are `config.control.lights`. "A cue just set or returned to" is the deck stopped at its cue
 from playing or from elsewhere, or the same track's cue moved.
 
+### Proposed: the loop's lights
+
+Built, for the owner to read at the unit: no capture has a loop played, so these are a
+choice, not the stock program's. On a deck that holds a track, from its report's loop
+(`report.loop.state`), each blink begun lit when the loop's state begins:
+
+| The loop | LOOP IN (bit 2) | LOOP OUT (bit 3) |
+|---|---|---|
+| none, or set and not played round | as the patterns above | on |
+| started: IN set, OUT not yet | blinking, 0.3 s (`loop_in_ms`) | on |
+| played round | blinking, 0.5 s (`looping_ms`) | blinking with LOOP IN |
+
+An empty or loading deck's lights are as above, whatever its loop. PLAY and CUE are as
+above in every case.
+
 Proposed, not built: the key lights by the same thread on the GPIO lines. The patterns are
 data (below, "Where the line falls"); the bits are this file's.
 

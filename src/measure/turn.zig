@@ -152,7 +152,7 @@ fn reading(blocks: u32, frames: u32, ppm: i32, what: []const u8) bool {
     defer for (&displays) |*d| d.close();
     for (std.enums.values(board.Deck), &displays) |which, *d| {
         var shown: [deck.links.jog_display.frame_len]u8 = undefined;
-        deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, which, .simple, deck.control.jog_view.lightsOf(.empty, 0, null), &shown);
+        deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, which, .simple, deck.control.jog_view.lightsOf(.empty, 0, null, .none, 0), &shown);
         const wrote = d.open() and switch (d.write(&shown)) {
             .wrote, .busy => true,
             .failed => false,

@@ -9,8 +9,10 @@
 //! nothing. The track's tempo reads as none: it arrives with a grid.
 //!
 //! The jog's PLAY, CUE, LOOP IN and LOOP OUT lights show the deck's state in the stock
-//! program's patterns (spec/links.md, "The patterns"): `litOf` says the state, `lightsOf`
-//! the lights a time into it, as the controls thread asks at each frame it writes.
+//! program's patterns (spec/links.md, "The patterns"), and its loop's in the patterns
+//! proposed for it ("Proposed: the loop's lights"): `litOf` says the state, `lightsOf` the
+//! lights a time into it and into the loop's state, as the controls thread asks at each
+//! frame it writes.
 const std = @import("std");
 const config = @import("../config.zig");
 const engine = @import("../engine/root.zig");
@@ -62,6 +64,9 @@ pub fn of(report: engine.Report, t_ns: u64) View {
 /// What a deck's lights show: its track, whether it plays, and where it stands.
 pub const Lit = enum { empty, loading, cued, playing, stopped };
 
+/// A deck's loop's state, as its report says it.
+pub const LoopState = std.meta.Tag(engine.deck.Loop);
+
 /// The deck's state for its lights: a lane loading is `loading` whatever the deck holds.
 pub fn litOf(view: View, loading: bool) Lit {
     if (loading) return .loading;
@@ -76,8 +81,10 @@ pub fn litOf(view: View, loading: bool) Lit {
 }
 
 /// The lights `lit` shows `in_ms` after it began, `marked_ms` after a cue was last set or
-/// returned to (null when none was): each blink lit first. LOOP OUT is lit in every state.
-pub fn lightsOf(lit: Lit, in_ms: u64, marked_ms: ?u64) Lights {
+/// returned to (null when none was), with the deck's loop `loop_ms` into `loop`: each blink
+/// lit first. On a deck that holds a track, a loop started blinks LOOP IN, and a loop played
+/// round blinks LOOP IN and LOOP OUT together; else LOOP OUT is lit in every state.
+pub fn lightsOf(lit: Lit, in_ms: u64, marked_ms: ?u64, loop: LoopState, loop_ms: u64) Lights {
     const c = config.control.lights;
     var lights: Lights = switch (lit) {
         .empty => .{ .loop_in = true, .loop_out = true },
@@ -88,8 +95,18 @@ pub fn lightsOf(lit: Lit, in_ms: u64, marked_ms: ?u64) Lights {
     };
     switch (lit) {
         .empty, .loading => {},
-        .cued, .playing, .stopped => if (marked_ms) |since| if (since < c.marked_for_ms) {
-            lights.loop_in = blink(since, c.loop_in_ms);
+        .cued, .playing, .stopped => {
+            if (marked_ms) |since| if (since < c.marked_for_ms) {
+                lights.loop_in = blink(since, c.loop_in_ms);
+            };
+            switch (loop) {
+                .none, .set => {},
+                .started => lights.loop_in = blink(loop_ms, c.loop_in_ms),
+                .looping => {
+                    lights.loop_in = blink(loop_ms, c.looping_ms);
+                    lights.loop_out = lights.loop_in;
+                },
+            }
         },
     }
     return lights;
@@ -209,30 +226,48 @@ fn fourOf(lights: Lights) [4]bool {
 test "the patterns: steady with no track and playing; PLAY lit through a load, LOOP IN blinking; at the cue PLAY blinking; stopped elsewhere PLAY at 1 Hz and CUE at 2 Hz; LOOP OUT always lit" {
     const c = config.control.lights;
     for ([_]u64{ 0, 333, 10_000 }) |t| {
-        try testing.expectEqual([4]bool{ false, false, true, true }, fourOf(lightsOf(.empty, t, null)));
-        try testing.expectEqual([4]bool{ true, true, true, true }, fourOf(lightsOf(.playing, t, null)));
+        try testing.expectEqual([4]bool{ false, false, true, true }, fourOf(lightsOf(.empty, t, null, .none, 0)));
+        try testing.expectEqual([4]bool{ true, true, true, true }, fourOf(lightsOf(.playing, t, null, .none, 0)));
     }
     // a load: PLAY lit, LOOP IN on then off every 0.3 s
-    try testing.expectEqual([4]bool{ true, false, true, true }, fourOf(lightsOf(.loading, 0, null)));
-    try testing.expectEqual([4]bool{ true, false, false, true }, fourOf(lightsOf(.loading, c.loop_in_ms, null)));
-    try testing.expectEqual([4]bool{ true, false, true, true }, fourOf(lightsOf(.loading, 2 * c.loop_in_ms, null)));
+    try testing.expectEqual([4]bool{ true, false, true, true }, fourOf(lightsOf(.loading, 0, null, .none, 0)));
+    try testing.expectEqual([4]bool{ true, false, false, true }, fourOf(lightsOf(.loading, c.loop_in_ms, null, .none, 0)));
+    try testing.expectEqual([4]bool{ true, false, true, true }, fourOf(lightsOf(.loading, 2 * c.loop_in_ms, null, .none, 0)));
     // at the cue: PLAY 0.5 s on, 0.5 s off; CUE lit
-    try testing.expectEqual([4]bool{ true, true, true, true }, fourOf(lightsOf(.cued, c.play_at_cue_ms - 1, null)));
-    try testing.expectEqual([4]bool{ false, true, true, true }, fourOf(lightsOf(.cued, c.play_at_cue_ms, null)));
+    try testing.expectEqual([4]bool{ true, true, true, true }, fourOf(lightsOf(.cued, c.play_at_cue_ms - 1, null, .none, 0)));
+    try testing.expectEqual([4]bool{ false, true, true, true }, fourOf(lightsOf(.cued, c.play_at_cue_ms, null, .none, 0)));
     // stopped elsewhere: CUE turns twice as often as PLAY
-    try testing.expectEqual([4]bool{ true, true, true, true }, fourOf(lightsOf(.stopped, 0, null)));
-    try testing.expectEqual([4]bool{ true, false, true, true }, fourOf(lightsOf(.stopped, c.cue_stopped_ms, null)));
-    try testing.expectEqual([4]bool{ false, true, true, true }, fourOf(lightsOf(.stopped, c.play_stopped_ms, null)));
-    try testing.expectEqual([4]bool{ false, false, true, true }, fourOf(lightsOf(.stopped, c.play_stopped_ms + c.cue_stopped_ms, null)));
+    try testing.expectEqual([4]bool{ true, true, true, true }, fourOf(lightsOf(.stopped, 0, null, .none, 0)));
+    try testing.expectEqual([4]bool{ true, false, true, true }, fourOf(lightsOf(.stopped, c.cue_stopped_ms, null, .none, 0)));
+    try testing.expectEqual([4]bool{ false, true, true, true }, fourOf(lightsOf(.stopped, c.play_stopped_ms, null, .none, 0)));
+    try testing.expectEqual([4]bool{ false, false, true, true }, fourOf(lightsOf(.stopped, c.play_stopped_ms + c.cue_stopped_ms, null, .none, 0)));
 }
 
 test "a cue set or returned to blinks LOOP IN for 1.5 s, then it is steady again; not while loading or empty" {
     const c = config.control.lights;
-    try testing.expect(!lightsOf(.cued, 0, c.loop_in_ms).loop_in);
-    try testing.expect(lightsOf(.cued, 0, 2 * c.loop_in_ms).loop_in);
-    try testing.expect(!lightsOf(.playing, 0, c.loop_in_ms).loop_in);
-    try testing.expect(lightsOf(.cued, 0, c.marked_for_ms + c.loop_in_ms).loop_in);
-    try testing.expect(lightsOf(.empty, 0, c.loop_in_ms).loop_in);
+    try testing.expect(!lightsOf(.cued, 0, c.loop_in_ms, .none, 0).loop_in);
+    try testing.expect(lightsOf(.cued, 0, 2 * c.loop_in_ms, .none, 0).loop_in);
+    try testing.expect(!lightsOf(.playing, 0, c.loop_in_ms, .none, 0).loop_in);
+    try testing.expect(lightsOf(.cued, 0, c.marked_for_ms + c.loop_in_ms, .none, 0).loop_in);
+    try testing.expect(lightsOf(.empty, 0, c.loop_in_ms, .none, 0).loop_in);
+}
+
+test "the loop's lights: a loop started blinks LOOP IN; one played round blinks LOOP IN and LOOP OUT together; one set and not played, as with none; none of it on an empty or loading deck" {
+    const c = config.control.lights;
+    // started: LOOP IN at 0.3 s, LOOP OUT lit
+    try testing.expectEqual([4]bool{ true, true, true, true }, fourOf(lightsOf(.playing, 0, null, .started, 0)));
+    try testing.expectEqual([4]bool{ true, true, false, true }, fourOf(lightsOf(.playing, 0, null, .started, c.loop_in_ms)));
+    // looping: both together
+    try testing.expectEqual([4]bool{ true, true, true, true }, fourOf(lightsOf(.playing, 0, null, .looping, 0)));
+    try testing.expectEqual([4]bool{ true, true, false, false }, fourOf(lightsOf(.playing, 0, null, .looping, c.looping_ms)));
+    try testing.expectEqual([4]bool{ true, true, true, true }, fourOf(lightsOf(.playing, 0, null, .looping, 2 * c.looping_ms)));
+    // stopped on a loop: the loop's blink beside PLAY's and CUE's own
+    try testing.expectEqual([4]bool{ false, true, false, false }, fourOf(lightsOf(.stopped, c.play_stopped_ms, null, .looping, c.looping_ms)));
+    // set and not played: as with none
+    try testing.expectEqual(lightsOf(.playing, 0, null, .none, 0), lightsOf(.playing, 0, null, .set, c.looping_ms));
+    // an empty or loading deck has no loop to show
+    try testing.expectEqual(lightsOf(.empty, 0, null, .none, 0), lightsOf(.empty, 0, null, .looping, c.looping_ms));
+    try testing.expectEqual(lightsOf(.loading, 0, null, .none, 0), lightsOf(.loading, 0, null, .looping, c.looping_ms));
 }
 
 test "a cue marked: stopped at the cue from playing or from elsewhere, or the same track's cue moved; not a new track, not a load's arrival" {

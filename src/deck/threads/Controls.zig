@@ -193,6 +193,9 @@ const JogDisplay = struct {
     lit: jog_view.Lit = .empty,
     lit_since_ms: u64 = 0,
     marked_ms: ?u64 = null,
+    /// The deck's loop's state, as its report last said, and since when.
+    loop: jog_view.LoopState = .none,
+    loop_since_ms: u64 = 0,
 };
 
 /// The events a deck's ring had no room for, oldest first. Each happened once, so each is
@@ -637,7 +640,13 @@ fn viewJogs(self: *Controls) void {
     for (self.decks, &self.jogs, std.enums.values(board.Deck)) |deck, *jog_of, which| {
         var report: engine.Report = undefined;
         const was = jog_of.view;
-        if (deck.report.read(&report) != null) jog_of.view = jog_view.of(report, now_ns);
+        if (deck.report.read(&report) != null) {
+            jog_of.view = jog_view.of(report, now_ns);
+            if (report.loop.state != jog_of.loop) {
+                jog_of.loop = report.loop.state;
+                jog_of.loop_since_ms = now_ms;
+            }
+        }
         // the lights' state, when it began, and a cue marked
         const lit = jog_view.litOf(jog_of.view, jog_of.loading);
         if (jog_view.cueMarked(was, jog_of.lit, jog_of.view, lit)) jog_of.marked_ms = now_ms;
@@ -719,7 +728,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     }
     const mode = self.state.jog_display;
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
-    const lights = jog_view.lightsOf(jog_of.lit, now_ms -| jog_of.lit_since_ms, if (jog_of.marked_ms) |m| now_ms -| m else null);
+    const lights = jog_view.lightsOf(jog_of.lit, now_ms -| jog_of.lit_since_ms, if (jog_of.marked_ms) |m| now_ms -| m else null, jog_of.loop, now_ms -| jog_of.loop_since_ms);
     var frame: [jog_display.frame_len]u8 = undefined;
     jog_display.frame(record, deck, mode, lights, &frame);
     if (self.dark) jog_display.darken(&frame);

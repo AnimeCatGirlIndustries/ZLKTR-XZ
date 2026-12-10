@@ -100,7 +100,7 @@ fn show(deck_of: board.Deck) !deck.links.Link {
     try testing.expect(display.open());
     errdefer display.close();
     var shown: [board.links.of(.jog_l).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, deck_of, .simple, deck.control.jog_view.lightsOf(.empty, 0, null), &shown);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, deck_of, .simple, deck.control.jog_view.lightsOf(.empty, 0, null, .none, 0), &shown);
     // refused as busy where a display's frame written before still waits: the emulator's
     // locked model clocks a jog only when its far end has a reply for it. That frame is
     // a display's too, and goes first
