@@ -683,11 +683,23 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 
 - `src/draw/` already imports nothing of the program (only `zlktr_core`, for the waveform's
   column and a colour). It moves to core as it is.
-- The scene takes the program's own types (`engine.Report`, `lane.Said`,
-  `Controls.Said`, `settings.Settings`, `net.pairing.Pairing`, `info.Status`). It would
-  take one value of its own instead, a screen model of plain fields, filled by the draw
-  thread from what it reads. Then the scene imports `draw`, its numbers and nothing else,
-  and moves to core beside `draw`: the desktop builds the same list from a model it makes.
+- The scene takes the program's own types. It is to take a screen model instead: plain
+  fields, or types that are core's, filled by the draw thread from what it reads
+  (`threads/screen_model.zig`, the program's side). Then the scene imports `draw`, core,
+  its numbers and nothing else, and moves to core beside `draw`: the desktop builds the
+  same list from a model it makes. Type by type, nothing of the program's kept in two
+  places:
+
+  | The scene reads now | Becomes |
+  |---|---|
+  | `engine.Report`, `lane.Said`, `arena.Loaded` (`decks.of`) | the mapping moves to `screen_model`, with its tests; `DeckView` is the model's deck, its loop a `Loop` of the scene's own (a state, an in and an out) |
+  | `net.pairing.Pairing` (the pairing box, INFO's PEER) | a `PairingView` of the scene's: the code's figures, its deadline, the tries left, why it ended and when, the desktop's name |
+  | `info.Versions`, `info.Status`, `net.Connection`, `jog_display.Mode`, `mixer_frame.Settings`, `volume` (the menu's rows) | rows of text: each a label, its value and its ink, and whether a touch acts on it. What each row says of the program (`menu.value`, `networkValue`, the MIXER and DECK values) moves to `screen_model` with its tests; the scene draws tabs and rows |
+  | `control/settings.zig` (`Settings`, `Knob`, `Preset`: the overlay) | stays as it is: it is pure and is to move to core as the controls' meaning ("What moves to core", the controls' row); the scene then imports it from core. No copy is made meanwhile |
+  | `disk/browser.zig` (`View`, `Source`: the browser) | stays until the files' vocabulary and the navigator's paging move to core (the files' row there); then from core |
+  | `config.zig`'s `panel` and `screen` | the scene's numbers, carried with it to core, or given it as compile-time parameters there |
+
+  Built in that order, each its own change: the deck view, the pairing box, the menu's rows.
 - A display on the desktop would meet `draw.display`'s contract with the desktop's own
   graphics, as `xdj_xz` meets it with the unit's. The unit's display stays here: it is the
   machine's.
