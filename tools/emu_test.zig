@@ -183,6 +183,8 @@ const kernel_starts = "Booting Linux on physical CPU";
 
 /// The kernel's line as it hands the machine to its first program: before it nothing of ours
 /// has run, and a machine that ends before it was not there to test.
+/// The kernel's line as it starts the machine's first program from a RAM root: a start's
+/// first program unless it names another (`--first-program`, as a root on the NAND's does).
 const first_program = "Run /init as init process";
 /// How long the emulator's command may take to start the machine once it has its place.
 const start_seconds = 60;
@@ -234,7 +236,18 @@ const Args = struct {
     emulators: []const u8 = "",
     /// The directory the run directories are made in.
     runs: []const u8 = "",
+    /// The RAM root the kernel is given; none, and the kernel takes its root where its tree
+    /// says, as a release kernel takes the NAND's.
     initramfs: []const u8 = "",
+    /// The NAND chip's file, raw with its spare bytes, written as the machine runs: kept across
+    /// the starts joined by `--then`, so one lays the flash out and the next boots from it.
+    nand: []const u8 = "",
+    /// The chip made blank (every byte 0xFF) at this start, this many bytes, before the machine
+    /// is started: the first start of those that share it.
+    nand_blank: u64 = 0,
+    /// The kernel's line as it starts the first program, by which the runner knows its own
+    /// part has begun.
+    first_program: []const u8 = first_program,
     wait: u32 = 0,
     /// Seconds the machine may take from its start to the last thing it is to say.
     limit: u32 = 0,
@@ -286,6 +299,8 @@ const Args = struct {
         /// Whether a terminal is asked for, as a person's login does.
         terminal: bool,
         says: ?[]const u8 = null,
+        /// A file given to the command as its standard input: a file put into the machine.
+        input: ?[]const u8 = null,
     };
 };
 
@@ -503,21 +518,24 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     defer log.close(io);
     const wait_text = try std.fmt.allocPrint(arena, "{d}", .{args.wait});
     const asked = Io.Timestamp.now(io, .awake);
-    const direct = [_][]const u8{
+    if (args.nand_blank != 0) try blankChip(io, args.nand, args.nand_blank);
+    var direct: std.ArrayList([]const u8) = .empty;
+    try direct.appendSlice(arena, &.{
         zlktr_emu,        "direct",
         "--run",          run_dir,
         "--kernel",       try std.fs.path.join(arena, &.{ kernel_dir, kernel_file }),
         "--dtb",          try std.fs.path.join(arena, &.{ kernel_dir, tree_file }),
-        "--initrd",       args.initramfs,
         "--wait",         wait_text,
         // the mixer's and the jogs' ready lines held after each frame
         "--link-hold-us", args.link_hold_us,
-    };
+    });
+    if (args.initramfs.len != 0) try direct.appendSlice(arena, &.{ "--initrd", args.initramfs });
+    if (args.nand.len != 0) try direct.appendSlice(arena, &.{ "--nand", args.nand });
     // a start a test may ask a picture of keeps the graphics cores' logs, so that what the
     // 3D core's stand-in refused is there to be read by whoever reads the failure
-    const with_logs = direct ++ [_][]const u8{"--gpu-logs"};
+    if (args.picture) try direct.append(arena, "--gpu-logs");
     var machine = try std.process.spawn(io, .{
-        .argv = if (args.picture) &with_logs else &direct,
+        .argv = direct.items,
         .stdin = .ignore,
         .stdout = .{ .file = log },
         .stderr = .{ .file = log },
@@ -790,7 +808,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     }
     // a machine that was not there to test: its monitor did not answer, or it ended, or stood
     // still, before the kernel had started its first program
-    const ours_ran = std.mem.indexOf(u8, console, first_program) != null;
+    const ours_ran = std.mem.indexOf(u8, console, args.first_program) != null;
     switch (outcome) {
         .no_monitor => {
             facts.fell_over = "its monitor could not be asked";
@@ -871,13 +889,13 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     }
     for (args.never) |text| if (std.mem.indexOf(u8, console, text) != null) {
         passed = false;
-        const from = std.mem.indexOf(u8, console, first_program) orelse 0;
+        const from = std.mem.indexOf(u8, console, args.first_program) orelse 0;
         try say.print("test-deck: the console said what it may not: {s}\n{s}\n", .{ text, console[from..] });
     };
     if (missingOf(console, in_order, args.also)) |text| {
         passed = false;
         // from the first program's first line on: what it did say
-        const from = std.mem.indexOf(u8, console, "Run /init as init process") orelse 0;
+        const from = std.mem.indexOf(u8, console, args.first_program) orelse 0;
         try say.print("test-deck: the console never said, after what came before it: {s}\n{s}\n", .{ text, console[from..] });
     }
     if (passed) return 0;
@@ -912,7 +930,7 @@ fn askOverSsh(arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8,
                 "ServerAliveInterval=2",        "-o",
                 "ServerAliveCountMax=3",        if (asked.terminal) "-tt" else "-T",
                 "root@localhost",               asked.command,
-            });
+            }, if (asked.input) |path| try Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited) else null);
             // only the first is waited for: once the server has answered, it is there
             const unreachable_yet = got.term == .exited and got.term.exited == ssh_failed_status;
             if (i == 0 and unreachable_yet and began.untilNow(io, .awake).nanoseconds < ssh_ready_seconds * std.time.ns_per_s) {
@@ -938,9 +956,16 @@ fn askOverSsh(arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8,
 /// `ssh` with a terminal asked for passes the end of its own input on, and the far side
 /// then ends the command before it has written anything: so its input is a pipe nothing is
 /// written to, closed when the command has ended.
-fn ranWithInput(arena: std.mem.Allocator, io: Io, argv: []const []const u8) !std.process.RunResult {
+fn ranWithInput(arena: std.mem.Allocator, io: Io, argv: []const []const u8, input: ?[]const u8) !std.process.RunResult {
     var child = try std.process.spawn(io, .{ .argv = argv, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
     defer child.kill(io);
+    // a file put into the machine: written whole and its end given, before anything is read,
+    // as the command that takes it writes a line or two at most
+    if (input) |bytes| {
+        try child.stdin.?.writeStreamingAll(io, bytes);
+        child.stdin.?.close(io);
+        child.stdin = null;
+    }
     // one after the other: what ssh says of itself is a line or two, far less than a pipe holds
     var buffer: [4096]u8 = undefined;
     var out = child.stdout.?.readerStreaming(io, &buffer);
@@ -948,6 +973,20 @@ fn ranWithInput(arena: std.mem.Allocator, io: Io, argv: []const []const u8) !std
     var err = child.stderr.?.readerStreaming(io, &buffer);
     const stderr = try err.interface.allocRemaining(arena, .unlimited);
     return .{ .term = try child.wait(io), .stdout = stdout, .stderr = stderr };
+}
+
+/// The NAND chip's file made blank, as a chip comes from its maker: every byte 0xFF, `bytes`
+/// of them, the cells and their spare bytes.
+fn blankChip(io: Io, path: []const u8, bytes: u64) !void {
+    const file = try Io.Dir.cwd().createFile(io, path, .{});
+    defer file.close(io);
+    var ones: [64 * 1024]u8 = @splat(0xff);
+    var at: u64 = 0;
+    while (at < bytes) {
+        const n: usize = @intCast(@min(ones.len, bytes - at));
+        try file.writePositionalAll(io, ones[0..n], at);
+        at += n;
+    }
 }
 
 /// The port on this host's loopback that the emulator forwards to the machine's SSH server,
@@ -2250,6 +2289,12 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.runs = value;
         } else if (std.mem.eql(u8, arg, "--initramfs")) {
             args.initramfs = value;
+        } else if (std.mem.eql(u8, arg, "--nand")) {
+            args.nand = value;
+        } else if (std.mem.eql(u8, arg, "--nand-blank")) {
+            args.nand_blank = try std.fmt.parseInt(u64, value, 10);
+        } else if (std.mem.eql(u8, arg, "--first-program")) {
+            args.first_program = value;
         } else if (std.mem.eql(u8, arg, "--covers")) {
             args.covers = value;
         } else if (std.mem.eql(u8, arg, "--area")) {
@@ -2287,6 +2332,10 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.ssh_key = value;
         } else if (std.mem.eql(u8, arg, "--ssh") or std.mem.eql(u8, arg, "--ssh-tty")) {
             try ssh.append(arena, .{ .command = value, .terminal = std.mem.eql(u8, arg, "--ssh-tty") });
+        } else if (std.mem.eql(u8, arg, "--ssh-input")) {
+            // the file the command named just before it is given as its input
+            if (ssh.items.len == 0 or ssh.items[ssh.items.len - 1].input != null or ssh.items[ssh.items.len - 1].terminal) return error.Usage;
+            ssh.items[ssh.items.len - 1].input = value;
         } else if (std.mem.eql(u8, arg, "--ssh-says")) {
             // what the command named just before it is to write
             if (ssh.items.len == 0 or ssh.items[ssh.items.len - 1].says != null) return error.Usage;
@@ -2307,7 +2356,10 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     args.ssh = ssh.items;
     // a group that only says something has nothing else in it
     if (args.say.len != 0) return if (argv.len == 2) args else error.Usage;
-    if (args.lock.len == 0 or args.variant.len == 0 or args.xzk.len == 0 or args.runs.len == 0 or args.initramfs.len == 0) return error.Usage;
+    if (args.lock.len == 0 or args.variant.len == 0 or args.xzk.len == 0 or args.runs.len == 0) return error.Usage;
+    // a root from somewhere: a RAM root, or the NAND's; a chip made blank is a chip named
+    if (args.initramfs.len == 0 and args.nand.len == 0) return error.Usage;
+    if (args.nand_blank != 0 and args.nand.len == 0) return error.Usage;
     // the emulator: a command named outright, or the lock and the store its build is taken from
     if ((args.zlktr_emu.len != 0) == (args.emulator_lock.len != 0) or (args.emulator_lock.len != 0) != (args.emulators.len != 0)) return error.Usage;
     if (args.covers.len == 0 or args.area.len == 0 or args.limit == 0) return error.Usage;
@@ -2464,6 +2516,31 @@ test "a start names the kernel's variant it boots; a restart on the way is asked
     try testing.expectError(error.Usage, parse(arena, &(before ++ rest)));
     try testing.expectError(error.Usage, parse(arena, &(before ++ [_][]const u8{ "--emulator-lock", "e.lock" } ++ rest)));
     try testing.expectError(error.Usage, parse(arena, &(before ++ [_][]const u8{ "--zlktr-emu", "e", "--emulator-lock", "e.lock", "--emulators", "store" } ++ rest)));
+}
+
+test "a start on the NAND: a chip made blank and kept across starts, no RAM root, the first program named, a file put into the machine over SSH" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const base = [_][]const u8{ "--lock", "l", "--xzk", "x", "--zlktr-emu", "e", "--runs", "r", "--wait", "5", "--limit", "60", "--covers", "c" };
+    const layout = [_][]const u8{ "emu_test", "--variant", "recovery", "--initramfs", "i", "--nand", "chip", "--nand-blank", "276824064" } ++ base ++ [_][]const u8{
+        "--area", "release", "--says", "a", "--ssh-key", "k", "--ssh", "ubiupdatevol /dev/ubi0_0 -", "--ssh-input", "system.ubifs", "--ssh-says", "",
+    };
+    const release = [_][]const u8{ "--then", "--variant", "release", "--nand", "chip", "--first-program", "Run /sbin/supervisor as init process" } ++ base ++ [_][]const u8{ "--area", "release", "--says", "b" };
+    const starts = try parse(arena, &(layout ++ release));
+    try testing.expectEqual(@as(usize, 2), starts.len);
+    try testing.expectEqualStrings("chip", starts[0].nand);
+    try testing.expectEqual(@as(u64, 276_824_064), starts[0].nand_blank);
+    try testing.expectEqualStrings("system.ubifs", starts[0].ssh[0].input.?);
+    try testing.expectEqualStrings(first_program, starts[0].first_program);
+    // the second takes the chip as the first left it, with no RAM root
+    try testing.expectEqual(@as(u64, 0), starts[1].nand_blank);
+    try testing.expectEqualStrings("", starts[1].initramfs);
+    try testing.expectEqualStrings("Run /sbin/supervisor as init process", starts[1].first_program);
+    // no root at all, a blank chip with none named, and a file given to a terminal's command
+    try testing.expectError(error.Usage, parse(arena, &([_][]const u8{ "emu_test", "--variant", "release" } ++ base ++ [_][]const u8{ "--area", "release", "--says", "b" })));
+    try testing.expectError(error.Usage, parse(arena, &([_][]const u8{ "emu_test", "--variant", "release", "--initramfs", "i", "--nand-blank", "8" } ++ base ++ [_][]const u8{ "--area", "release", "--says", "b" })));
+    try testing.expectError(error.Usage, parse(arena, &([_][]const u8{ "emu_test", "--variant", "release", "--initramfs", "i" } ++ base ++ [_][]const u8{ "--area", "release", "--says", "b", "--ssh-key", "k", "--ssh-tty", "cat", "--ssh-input", "f", "--ssh-says", "" })));
 }
 
 test "a start that fell over is one line: when, why, who held it, what it was of, where it is" {
