@@ -134,6 +134,17 @@ pub fn pixel(x: u16, y: u16, colour: u24) void {
     say("pixel {d} {d} {x:0>6}", .{ x, y, colour });
 }
 
+/// The display's frames and the flips it took, counted now, for a rate said later.
+pub fn displayCount() void {
+    say("display count", .{});
+}
+
+/// The run fails unless the display's flips since the last count, over its frames, are
+/// from `low` to `high` thousandths: the panel's rate is near a thousand.
+pub fn displayRate(low: u16, high: u16) void {
+    say("display rate {d} {d}", .{ low, high });
+}
+
 pub fn sleepMs(ms: u64) void {
     const t: linux.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * std.time.ns_per_ms) };
     _ = linux.nanosleep(&t, null);

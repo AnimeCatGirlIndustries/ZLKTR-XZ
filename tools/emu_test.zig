@@ -89,7 +89,9 @@
 //! the run fails unless the 3D core's stand-in refused nothing of what it was asked: a
 //! refused operation is not done, and each is a line of the run directory's `gpu3d.log`. A
 //! start without `--picture` is made without `--gpu-logs`; a test that asks for a picture in one
-//! fails the run.
+//! fails the run. Such a start's test may also count the display's frames and flips and say
+//! what share of the frames had a flip (`display count`, `display rate`): the rate its
+//! program keeps the panel at.
 //!
 //! With NAMEs, the initramfs is the tests' (tools/initramfs.zig), whose init
 //! (tests/emulator/init.zig) runs each binary and writes how it ended to the console. It
@@ -1090,6 +1092,13 @@ fn powerReply(level: enum { on, off }) [links.of(.power).read]u8 {
 ///                                    wants was shown; before the first there is none
 ///   zlktr-far: pixel X Y RRGGBB      the run fails unless the pixel at X, Y of the last
 ///                                    picture taken is that colour
+///   zlktr-far: display count         the display's frames and the flips it took are read
+///                                    now (the emulator's `count-frames` and `count-flips`
+///                                    of `/machine/ipu1`)
+///   zlktr-far: display rate LOW HIGH the run fails unless the flips since the last count,
+///                                    over its frames, are from LOW to HIGH thousandths:
+///                                    a program that flips at the panel's rate is near a
+///                                    thousand, one at half the rate near five hundred
 ///
 /// A line that begins with the mark and is anything else fails the run: a test that asked
 /// for something this program did not do has shown nothing.
@@ -1137,6 +1146,18 @@ const Mark = union(enum) {
         if (std.mem.eql(u8, verb, "picture")) {
             if (words.next() != null) return error.Malformed;
             return .{ .picture = .take };
+        }
+        if (std.mem.eql(u8, verb, "display")) {
+            const what = words.next() orelse return error.Malformed;
+            if (std.mem.eql(u8, what, "count")) {
+                if (words.next() != null) return error.Malformed;
+                return .{ .picture = .count };
+            }
+            if (!std.mem.eql(u8, what, "rate")) return error.Malformed;
+            const low = try number(u16, words.next() orelse return error.Malformed, 1000);
+            const high = try number(u16, words.next() orelse return error.Malformed, 1000);
+            if (low > high or words.next() != null) return error.Malformed;
+            return .{ .picture = .{ .rate = .{ .low = low, .high = high } } };
         }
         if (std.mem.eql(u8, verb, "pixel")) {
             const x = try number(u16, words.next() orelse return error.Malformed, std.math.maxInt(u16));
@@ -1550,11 +1571,24 @@ const Picture = struct {
     wrong: std.ArrayList([]const u8) = .empty,
     /// What the 3D core's stand-in refused, read once while the machine was up.
     refusals: ?u64 = null,
+    /// The display's frames and flips at a test's last count.
+    counted: ?Counts = null,
 
     const Act = union(enum) {
         take,
         pixel: Pixel,
+        count,
+        rate: struct { low: u16, high: u16 },
     };
+
+    const Counts = struct { frames: u64, flips: u64 };
+
+    fn counts(arena: std.mem.Allocator, io: Io, monitor: []const u8) !Counts {
+        return .{
+            .frames = try Qmp.ask(arena, io, monitor, u64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/ipu1\",\"property\":\"count-frames\"}}"),
+            .flips = try Qmp.ask(arena, io, monitor, u64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/ipu1\",\"property\":\"count-flips\"}}"),
+        };
+    }
 
     const Pixel = struct { x: u16, y: u16, colour: u24 };
 
@@ -1603,6 +1637,22 @@ const Picture = struct {
                 };
                 self.last = Ppm.parse(bytes) catch return try std.fmt.allocPrint(arena, "the picture's file {s} is not a PPM as the emulator writes one", .{path});
                 self.taken += 1;
+                return null;
+            },
+            .count => {
+                self.counted = try counts(arena, io, monitor);
+                return null;
+            },
+            .rate => |rate| {
+                const from = self.counted orelse return "the display's frames were not counted first";
+                const now = try counts(arena, io, monitor);
+                const frames = now.frames -| from.frames;
+                const flips = now.flips -| from.flips;
+                if (frames == 0) return "the display ended no frame since the count";
+                const thousandths = flips * 1000 / frames;
+                if (thousandths < rate.low or thousandths > rate.high) {
+                    try self.wrong.append(arena, try std.fmt.allocPrint(arena, "the display took {d} flips in {d} frames, {d} thousandths, where {d} to {d} were to be", .{ flips, frames, thousandths, rate.low, rate.high }));
+                }
                 return null;
             },
             .pixel => |pixel| {

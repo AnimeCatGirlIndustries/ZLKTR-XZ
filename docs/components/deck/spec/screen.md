@@ -202,6 +202,11 @@ time (`engine.Report.heardFrame`, which the jog's display shows too), not at its
 The thread publishes `Draw.Said`: `frames`, `repeated`, `late`, `dropped`,
 `missed`, the longest `times` of a frame's parts, and `refresh_us`.
 
+It keeps the panel's rate: a frame given at each frame's end, so the display takes a flip
+at nearly every one. The display area's case holds it to that on the emulator, by the
+display's own counts over two seconds of a playing deck (at least 800 flips a thousand
+frames).
+
 ## The frame
 
 `scene.screen.build` writes the list from nothing, each part over the last:
@@ -569,7 +574,7 @@ against these in turn; the first that takes it ends it.
 | A stream submitted, flipped, shown | `tests/machine/display/frame_test.zig` | machine |
 | The display whole with the scene's frame | `tests/machine/display/display_test.zig` | machine |
 | The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
-| The draw thread: the picture follows what is published (decks, overlay, menu, browser, pairing box) | `tests/machine/display/thread_test.zig` | machine |
+| The draw thread: the picture follows what is published (decks, overlay, menu, browser, pairing box); the panel's rate, by the display's flips over its frames | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |
 | A finger on a flank block through the controls thread and the draw thread to the panel on the picture | `tests/machine/display/touch_picture_test.zig` | machine |
