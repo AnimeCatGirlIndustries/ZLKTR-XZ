@@ -122,7 +122,16 @@ pub fn finish(then: Ending, sticks_dir: []const u8, volumes: []const plan.Mount)
     log.info("the kernel is asked for the {t} now", .{then});
     switch (then) {
         .power_off => log.info("power off: {t}", .{os.power.powerOff()}),
-        .restart => log.info("restart: {t}", .{os.power.restart()}),
+        // a kernel loaded for a kexec (a controller's `kexec -l` before it asked for the restart)
+        // is started in place of the loader; a kexec that comes back is a restart through the
+        // loader after all
+        .restart => {
+            if (os.power.kexecLoaded()) {
+                log.info("restart: into the loaded kernel by kexec", .{});
+                log.warn("restart: the kexec came back ({t}): restarting through the loader", .{os.power.kexec()});
+            }
+            log.info("restart: {t}", .{os.power.restart()});
+        },
     }
 }
 

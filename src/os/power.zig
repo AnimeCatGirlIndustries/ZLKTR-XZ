@@ -23,3 +23,21 @@ pub fn restart() linux.E {
 pub fn restartNamed(word: [*:0]const u8) linux.E {
     return linux.errno(linux.reboot(.MAGIC1, .MAGIC2, .RESTART2, word));
 }
+
+/// Whether a kernel is loaded for a kexec (`/sys/kernel/kexec_loaded` reads 1): what a
+/// controller's `kexec -l` leaves before it asks for a restart.
+pub fn kexecLoaded() bool {
+    const fd = linux.open("/sys/kernel/kexec_loaded", .{ .ACCMODE = .RDONLY }, 0);
+    if (linux.errno(fd) != .SUCCESS) return false;
+    defer _ = linux.close(@intCast(fd));
+    var one: [1]u8 = undefined;
+    const n = linux.read(@intCast(fd), &one, 1);
+    return linux.errno(n) == .SUCCESS and n == 1 and one[0] == '1';
+}
+
+/// Ask the kernel to start the kernel loaded for a kexec, in place of a restart: the loader
+/// is not run. It does not come back when the new kernel starts; when it does come back, the
+/// error is why it did not.
+pub fn kexec() linux.E {
+    return linux.errno(linux.reboot(.MAGIC1, .MAGIC2, .KEXEC, null));
+}
