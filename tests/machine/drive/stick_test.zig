@@ -105,9 +105,9 @@ const Mounted = struct {
 
     /// A file written whole, as the program writes a drive's files (`deck.disk.whole`).
     fn put(self: *Mounted, comptime path: []const u8, bytes: []const u8) !void {
-        var w: deck.disk.whole.Write = .init(volume, path, bytes);
+        var w: deck.files.whole.Write = .init(volume, path, bytes);
         while (w.next()) |op| w.done(try self.do(op));
-        try testing.expectEqual(deck.disk.whole.Outcome.done, w.outcome);
+        try testing.expectEqual(deck.files.whole.Outcome.done, w.outcome);
     }
 };
 

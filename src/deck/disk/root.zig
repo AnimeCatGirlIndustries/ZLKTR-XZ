@@ -1,5 +1,5 @@
 //! Drives and what is loaded from them: a drive's life in a socket, the browser over the
-//! drives and the peer, a lane's load, a file written whole. This file is the map: one line
+//! drives and the peer, a lane's load. This file is the map: one line
 //! a file.
 //!
 //!   drive   what a block device in a socket holds, by its first sector
@@ -11,7 +11,6 @@
 //!   browser the file navigator: the sources, then a source's folders, a page at a time
 //!   Loader  a lane's load: the file chosen, read through the load region, its pages made in the arena, its overview and rows, what it says
 //!   decode  a file's frames for a page, from the bytes of it that have arrived: unpacked, or decoded in order
-//!   whole   a file written whole on a drive by core's rule
 //!   preferences a DJ's settings kept on a drive's deck.conf: written 5 s after the last change a hand made, at once at an eject
 pub const drive = @import("drive.zig");
 pub const volume = @import("volume.zig");
@@ -23,7 +22,6 @@ pub const Loader = @import("Loader.zig");
 pub const decode = @import("decode.zig");
 /// The arena's conversion: a file's frames at its rate, a page at a time (zlktr-core's).
 pub const Convert = @import("zlktr_core").audio.convert.Convert(@import("../config.zig").arena.rate, @import("../arena/root.zig").read.pageFrames(@import("../arena/root.zig").Deck));
-pub const whole = @import("whole.zig");
 pub const preferences = @import("preferences.zig");
 pub const browser = @import("browser.zig");
 
@@ -38,7 +36,6 @@ test {
     _ = io;
     _ = Loader;
     _ = decode;
-    _ = whole;
     _ = preferences;
     _ = browser;
 }

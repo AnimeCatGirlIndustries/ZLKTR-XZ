@@ -15,8 +15,8 @@
 const std = @import("std");
 const os = @import("os");
 const core = @import("zlktr_core");
-const op = @import("op.zig");
-const flights = @import("Flights.zig");
+const op = @import("zlktr_core").files.op;
+const flights = @import("zlktr_core").files.flights;
 const dir = @import("dir.zig");
 
 const ninep_link = core.ninep.link;

@@ -1,14 +1,17 @@
-//! Files, whatever holds them: a drive in one of the unit's sockets, or another device.
-//! One vocabulary of what is asked and what comes back, a table of what is in flight, and
-//! the thread's ring under them; nothing here waits. This file is the map: one line a file.
-//! Another device's session is zlktr-core's link (its docs/spec/ninep.md, The link).
+//! Files, whatever holds them: a drive in one of the unit's sockets, or another device. The
+//! vocabulary of what is asked and what comes back, the table of what is in flight and a
+//! file written whole are zlktr-core's (`core.files`, its docs/spec/files.md); the thread's
+//! ring under them, and a drive's directory listed, are the deck's; nothing here waits. This
+//! file is the map: one line a file. Another device's session is zlktr-core's link (its
+//! docs/spec/ninep.md, The link).
 //!
-//!   op       what is asked of a file and what comes back: `Op`, `Done`, `Fault`, a path
-//!   Flights  the ops in flight: who asked, of which volume, by when
 //!   Files    the files in hand and the ring: an op queued, a completion as its result
 //!   dir      a drive's directory listed, by the thread that may wait on the drive
-pub const op = @import("op.zig");
-pub const flights = @import("Flights.zig");
+const core = @import("zlktr_core");
+
+pub const op = core.files.op;
+pub const flights = core.files.flights;
+pub const whole = core.files.whole;
 pub const files = @import("Files.zig");
 pub const dir = @import("dir.zig");
 
@@ -21,8 +24,6 @@ pub const Path = op.Path;
 pub const Files = files.Files;
 
 test {
-    _ = op;
-    _ = flights;
     _ = files;
     _ = dir;
 }

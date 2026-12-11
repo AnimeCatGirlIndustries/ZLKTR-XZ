@@ -4,7 +4,7 @@
 //! directory reads a drive's as it reads another device's (`op.zig`, `list`).
 const std = @import("std");
 const core = @import("zlktr_core");
-const op = @import("op.zig");
+const op = @import("zlktr_core").files.op;
 
 const linux = std.os.linux;
 const native_endian = @import("builtin").cpu.arch.endian();

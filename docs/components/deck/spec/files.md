@@ -9,8 +9,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 
 | Path | Holds |
 |---|---|
-| `src/deck/files/op.zig` | the vocabulary: `Op`, `Done`, `Fault`, `Volume`, `File`, a path's rule |
-| `src/deck/files/Flights.zig` | the table of ops in flight: who asked, which volume, its deadline |
+| `src/deck/files/root.zig` | the map; the vocabulary (`Op`, `Done`, `Fault`, `Volume`, `File`, a path's rule), the table of ops in flight and a file written whole are zlktr-core's `files` (its docs/spec/files.md), named here |
 | `src/deck/files/Files.zig` | the ring side: an op as the kernel's requests or a peer's, a completion as a `Done` |
 | `src/deck/files/dir.zig` | a drive's directory listed: the call the helper makes |
 | `src/deck/threads/Disk.zig` | the disk thread: its ring, the drives, the peer's connection, `Shared` |
@@ -21,7 +20,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | `src/deck/disk/Loader.zig` | a lane's load, from the request to a track a deck can play |
 | `src/deck/disk/decode.zig` | a file's frames for a page, from the bytes of it that have arrived: unpacked, or decoded in order |
 | `src/deck/disk/browser.zig` | the file navigator |
-| `src/deck/disk/whole.zig`, `preferences.zig` | a file written whole and read back; the settings kept in `deck.conf` |
+| `src/deck/disk/preferences.zig` | the settings kept in `deck.conf`, written whole and read back by core's `files.whole` |
 | `src/deck/waveform/` | a track's overview and its detail rows as they are published, with the load each is of; made by zlktr-core's `audio.waveform` |
 | `src/deck/config.zig` | every number named `config.…` below |
 
@@ -405,7 +404,7 @@ A value both decks share is one line; one they do not is a line a deck
 | The drive kept on leaves | what is owed goes to the next present drive |
 | The program stops | what is owed is written at once, no wait and no load waited for; nothing more is read |
 
-**Made whole** (`disk/whole.zig`, zlktr-core's rule), an op at a time through `Files`,
+**Made whole** (zlktr-core's `files.whole`, its drive.md's rule), an op at a time through `Files`,
 each within `config.preferences.op_within_ms` (10,000):
 
 | | Steps |
@@ -442,14 +441,16 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 
 | Part | Tests |
 |---|---|
-| Paths, ops, flights, the kernel's errors | `files/op.zig`, `files/Flights.zig`, `files/Files.zig` |
+| Paths, ops, flights | zlktr-core's `src/files/` |
+| The kernel's errors, the ring | `files/Files.zig` |
 | The ring against real files: open, read, write whole, refusals, counts, a deadline, a volume leaving; a directory listed a buffer at a time to its end, a list ended by its drive leaving, a directory not closed under a list | `tests/system/deck/files_test.zig` |
 | A peer's session through the ring: opened, read, refused, ended, late and flushed, an op abandoned, a session's flushes gone with it | `tests/system/deck/peer_test.zig`; the session itself is zlktr-core's, tested there |
 | A first sector; a drive's life | `disk/drive.zig`, `disk/volume.zig` |
 | The helper: mount, unmount held and made, sweep | `tests/machine/drive/mounter_test.zig` |
 | The thread: a stick plugged, pulled, already in, two sticks, ejected as asked; `deck.conf` written after the wait and at the stop, and a pull's leavings repaired | `tests/machine/drive/disk_test.zig` |
 | exFAT under the ring, a file written whole and read back after a pull, a pull under an open file | `tests/machine/drive/stick_test.zig` |
-| A file written whole; the keeper | `disk/whole.zig`, `disk/preferences.zig` |
+| A file written whole, cut at every step and read back after each | zlktr-core's `src/files/whole.zig` |
+| The keeper | `disk/preferences.zig` |
 | A lane's name, `lane.of`, the request ring, the volumes | `disk/lane.zig`, `disk/request.zig`, `disk/io.zig` |
 | The load: a chosen file by name through the navigator (the bench's `loadNamed`), a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads, a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |
 | A track loaded and heard through a deck's thread | `tests/machine/drive/play_test.zig` |
@@ -474,8 +475,8 @@ the library's database itself; the deck's side of it is [library.md](library.md)
 | Order | Piece | Here | Its interface in core, with no deck in it | Stays here | Tests that move |
 |---|---|---|---|---|---|
 | 1 | The formats' reading side, to `src/audio/`: **moved** (core `3222182`, `b41ce04`), the deck's copy deleted; core's spec `docs/spec/audio.md` | `codec/root.zig` (`parse`, `Header`, `refusal`), `wav.zig`, `aiff.zig`, the header of `flac.zig` and `mp3.zig` (Xing/LAME, the encoder's delay), `pcm.zig`'s `Info` and `Depth`, `picture.zig` | `parse(source) Error!Header`, where a source is anything with `readAt(offset, buffer) error{ReadFailed}!usize`, short only at the file's end; `Header` and each `Info` (where the audio lies, frames, rate, depth, order); `refusal(e)` to core's `Refusal`; `picture.Find`, stepped over the same source. They import only `std` and core already | the window the loader reads through (`disk/decode.zig`'s `Window`) and every call to them | the pure tests beside each file |
-| 2 | The files' vocabulary, beside core's `listing` | `files/op.zig` (`Op`, `Done`, `Fault`, `Volume`, `File`, a path's rule), `files/Flights.zig`, `disk/whole.zig` (a file written whole and read back, the rule every writer of a drive follows) | `Op` and `Done` as values, generic in nothing; `Flights(Who, shape)`; `whole.Write` and `whole.Read` as machines naming the next op and told its result | `files/Files.zig` (the ring), `files/dir.zig` and the helper, `disk/io.zig`, every thread | the pure tests of `op`, `Flights` and `whole` |
-| 3 | The navigator's paging, beside `listing` | the page logic of `disk/browser.zig`: a sorted page of entries after or before a name, out of listing entries in any order | fed `listing.Entry` values one at a time, gives a page of `entries` rows and its `before` and `after` names; the count is a compile-time parameter | the navigator's machine (its ops, generation, epoch, the choice handed to the loader) | the page tests |
+| 2 | The files' vocabulary, beside core's `listing`: **moved** (core `4fcb775`, its `docs/spec/files.md`: `files.op`, `files.flights`, `files.whole`), the deck's copies deleted | `files/op.zig` (`Op`, `Done`, `Fault`, `Volume`, `File`, a path's rule), `files/Flights.zig`, `disk/whole.zig` (a file written whole and read back, the rule every writer of a drive follows) | `Op` and `Done` as values, generic in nothing; `Flights(Who, shape)`; `whole.Write` and `whole.Read` as machines naming the next op and told its result | `files/Files.zig` (the ring), `files/dir.zig` and the helper, `disk/io.zig`, every thread | the pure tests of `op`, `Flights` and `whole` |
+| 3 | The navigator's paging, beside `listing`: **moved** (core `4fcb775`: `listing.Page`), the navigator's page taken from it | the page logic of `disk/browser.zig`: a sorted page of entries after or before a name, out of listing entries in any order | fed `listing.Entry` values one at a time, gives a page of `entries` rows and its `before` and `after` names; the count is a compile-time parameter | the navigator's machine (its ops, generation, epoch, the choice handed to the loader) | the page tests |
 | 4 | Waveforms, to `src/audio/`: **moved** (core `6c70934`, its `docs/spec/waveform.md`), the deck's builders deleted | `waveform/overview.zig`, `waveform/detail.zig` | builders fed a chunk's frames at a time, giving an overview's columns and a window of detail rows; the columns, the window's rows and a chunk's frames compile-time, a row's frames given at its start. The load a view belongs to (`arena.Loaded`) leaves the type: the deck publishes the load beside core's value | the detail window that follows a deck's playhead; publishing; the numbers in `config` | the builders' pure tests, with the load taken out |
 | 5 | The decoders: **moved** (core `a21a6a9`, its `docs/spec/decoders.md`; `audio.pcm.unpack`, `audio.flac.decode`, the module `zlktr_mp3`), the deck's `codec/` and `vendor/minimp3/` deleted | the frame decoding of `flac.zig` (pure Zig), `mp3.zig` with `vendor/minimp3/` (C), `pcm.zig`'s unpacking | a decoder fed a frame's bytes, giving its samples into the caller's buffer. The MP3 decoder links C, so it is a module of its own, not reached from core's root | the loader's decoding (`disk/decode.zig`) | the decoders' pure tests, and vectors as data; `tests/encoded/` stays here |
 | 6 | Conversion: **moved** (core `74ac963`, its `docs/spec/convert.md`), the deck's `disk/convert.zig` deleted; for the desktop's playback, which converts a file once at load to the engine's 44,100 Hz as the deck does | `disk/convert.zig` | which source frames a chunk needs, and the chunk made at the target rate as `[2]f32`, through core's resampler, exact at its edges in any order; the chunk's frames and the target rate compile-time, a file's rate and length each call; `fits` asked first | the arena's 24-bit page written from the chunk's frames (`sample.putFloats`), the rates taken (`config.arena.file_rates`) | `convert`'s pure tests |

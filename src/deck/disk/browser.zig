@@ -103,21 +103,9 @@ pub const Path = struct {
 /// A file chosen, as the loader is handed it: its source and its path there.
 pub const Chosen = struct { source: Source, path: Path };
 
-const Name = struct {
-    bytes: [files.op.name_bytes]u8 = undefined,
-    len: u16 = 0,
-
-    fn of(text: []const u8) Name {
-        var out: Name = .{ .len = @intCast(text.len) };
-        @memcpy(out.bytes[0..text.len], text);
-        return out;
-    }
-
-    fn slice(self: *const Name) []const u8 {
-        return self.bytes[0..self.len];
-    }
-};
-const Entry = struct { name: Name, directory: bool, bytes: u64 };
+/// The page of a folder being listed: zlktr-core's, sorted and bounded, after or before a
+/// name, from the folder's entries in whatever order they come.
+const Page = core.listing.Page(config.browser.entries, files.op.name_bytes);
 
 pub const Browser = struct {
     view: View = .{},
@@ -127,11 +115,7 @@ pub const Browser = struct {
     /// The source entered, none on the first page; and the folder of it listed.
     place: ?Source = null,
     path: Path = .{},
-    boundary: Name = .{},
-    backwards: bool = false,
-    entries: [config.browser.entries]Entry = undefined,
-    count: u8 = 0,
-    overflow: bool = false,
+    page: Page = .{},
     // The job owns the path and buffer lent to Files until the completion, and the volume
     // it asked. Navigating changes the desired path, never the one an outstanding open borrowed.
     job: ?struct {
@@ -189,17 +173,16 @@ pub const Browser = struct {
                 }
             },
             .previous, .next => {
-                if (self.view.state != .ready or self.count == 0) return;
+                if (self.view.state != .ready or self.page.count == 0) return;
                 const back = action == .previous;
                 if (if (back) !self.view.before else !self.view.after) return;
-                self.boundary = self.entries[if (back) 0 else self.count - 1].name;
-                self.backwards = back;
+                const edge = self.page.row[if (back) 0 else self.page.count - 1].name;
+                self.page = Page.begin(edge.slice(), back).?;
                 self.restart();
                 return;
             },
         }
-        self.boundary = .{};
-        self.backwards = false;
+        self.page = Page.begin("", false).?;
         self.restart();
     }
 
@@ -212,9 +195,9 @@ pub const Browser = struct {
         return .{ .source = place, .path = self.path.child(entry.name.slice()) orelse return null };
     }
 
-    fn selected(self: *const Browser, selection: Selection) ?*const Entry {
-        if (self.place == null or self.view.state != .ready or selection.generation != self.view.generation or selection.row >= self.count) return null;
-        return &self.entries[selection.row];
+    fn selected(self: *const Browser, selection: Selection) ?*const Page.Row {
+        if (self.place == null or self.view.state != .ready or selection.generation != self.view.generation or selection.row >= self.page.count) return null;
+        return &self.page.row[selection.row];
     }
 
     fn restart(self: *Browser) void {
@@ -224,8 +207,10 @@ pub const Browser = struct {
             .present = self.present,
             .up = self.place != null,
         };
-        self.count = 0;
-        self.overflow = false;
+        // the page begun again from its boundary, its rows to be listed anew
+        const boundary = self.page.boundary;
+        const backwards = self.page.backwards;
+        self.page = Page.begin(boundary.slice(), backwards).?;
         const place = self.place orelse {
             // the first page: the sources, each a folder when it may be entered
             for (Source.all, 0..) |source, i| self.view.rows[i] = .{ .name = .of(label(source)), .directory = self.present.of(source), .bytes = 0 };
@@ -289,10 +274,10 @@ pub const Browser = struct {
                 const n = result.listed;
                 if (n == 0) {
                     self.view.state = .ready;
-                    self.view.count = self.count;
-                    self.view.before = if (self.backwards) self.overflow else self.boundary.len != 0;
-                    self.view.after = if (self.backwards) self.boundary.len != 0 else self.overflow;
-                    for (self.entries[0..self.count], self.view.rows[0..self.count]) |entry, *row| row.* = .{
+                    self.view.count = self.page.count;
+                    self.view.before = self.page.before();
+                    self.view.after = self.page.after();
+                    for (self.page.rowsSlice(), self.view.rows[0..self.page.count]) |*entry, *row| row.* = .{
                         .name = .of(entry.name.slice()),
                         .directory = entry.directory,
                         .bytes = entry.bytes,
@@ -316,23 +301,7 @@ pub const Browser = struct {
             if (!validName(stat.name)) return error.InvalidName;
             // hidden: a Mac's `._name` files, `.Trashes`, `.zlktr` and the like
             if (stat.name[0] == '.') continue;
-            const order = std.mem.order(u8, stat.name, self.boundary.slice());
-            if (if (self.backwards) order != .lt else order != .gt) continue;
-            var place: usize = 0;
-            while (place < self.count and std.mem.order(u8, self.entries[place].name.slice(), stat.name) == .lt) : (place += 1) {}
-            if (place < self.count and std.mem.eql(u8, self.entries[place].name.slice(), stat.name)) continue;
-            if (self.count == config.browser.entries) {
-                self.overflow = true;
-                if (self.backwards) {
-                    if (place == 0) continue;
-                    std.mem.copyForwards(Entry, self.entries[0 .. self.count - 1], self.entries[1..self.count]);
-                    place -= 1;
-                } else if (place == self.count) continue;
-                self.count -= 1;
-            }
-            std.mem.copyBackwards(Entry, self.entries[place + 1 .. self.count + 1], self.entries[place..self.count]);
-            self.entries[place] = .{ .name = .of(stat.name), .directory = stat.directory, .bytes = stat.bytes };
-            self.count += 1;
+            if (!self.page.take(stat)) return error.InvalidName;
         }
     }
 };

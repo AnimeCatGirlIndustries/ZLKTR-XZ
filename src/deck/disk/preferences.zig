@@ -28,7 +28,7 @@ const core = @import("zlktr_core");
 const config = @import("../config.zig");
 const files = @import("../files/root.zig");
 const io = @import("io.zig");
-const whole = @import("whole.zig");
+const whole = files.whole;
 const jog_display = @import("../links/jog_display.zig");
 const mixer_frame = @import("../links/mixer_frame.zig");
 
