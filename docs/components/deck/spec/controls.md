@@ -25,7 +25,7 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | `src/deck/threads/Controls.zig` | the controls thread: feeds `step`, carries out its effects, writes the jogs' displays |
 | `src/deck/links/Link.zig`, `Reader.zig`, `record.zig` | a link's node opened by its use; its records |
 | `src/deck/links/control_map.zig` | the power controller's and the mixer's bytes as controls; no row for a jog |
-| `src/deck/scene/targets.zig`, `scene/overlay.zig` | the overlay's boxes and its `Times`; how it is drawn |
+| core's `src/scene/targets.zig`, core's `src/scene/overlay.zig` | the overlay's boxes and its `Times`; how it is drawn |
 | `src/deck/disk/preferences.zig` | `deck.conf`: read, and written by the disk thread |
 | `src/deck/config.zig` | every number: `deck.jog`, `control` |
 
@@ -45,7 +45,7 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | the controls | the deck | levels: SHIFT held, `brake_ms`, `start_ms`, `lift_ms`, the slider's asked tempo | one `rt.Published(Surface)` a deck (`threads/deck.zig`, `Shared.surface`), read once a turn, one attempt. The latest is the truth: nothing is sent again |
 | the controls | the deck | events: `load`, `unload`, `tempo_reset` (with whether SHIFT was down) | the deck's ring (`Shared.commands`, `deck.command_ring`, 64). The controls thread is its one producer. One that finds the ring full is kept (`config.control.owed_events`, 16 a deck) and sent again before any after it, at the next event or tick, in order; one past those is dropped and counted (`events_dropped`, said at the beat) |
 | the deck | every thread | its report | `Shared.report`, published once a turn |
-| the controls | the screen | each deck's `scene/overlay.zig` `PanelView` (its `Vinyl`, the overlay's times, which value the knob sets), the menu, the browser, the jog display's mode, counts | `Controls.Shared.said`, published after each wake |
+| the controls | the screen | each deck's core's `src/scene/overlay.zig` `PanelView` (its `Vinyl`, the overlay's times, which value the knob sets), the menu, the browser, the jog display's mode, counts | `Controls.Shared.said`, published after each wake |
 | the controls | the disk thread | what is kept in `deck.conf` | `Controls.Shared.preferences`, published at the start and after each change a hand makes, with the disk thread's wake |
 | the disk thread | the controls | each lane's state, a drive's settings, the file list | published values, read on the controls' tick (`control.tick_ms`, 10) |
 | the controls | the jog's link | the display's frames | a write-only open of the node; up to `control.jog_frames_a_tick` (4) a tick, each when the node is writable |
@@ -362,14 +362,14 @@ one. Each is its row's default until it is set: the lift 100, the brake and the 
 | The dead band | a change within `control.knob_dead_band` of the last change's reading is nothing: no value moves and the overlay is not kept up. A level (a link's first reply, or the first after lost replies) within the band is nothing as well; past it, it is taken and shows nothing. The first reading of all is taken whatever it is |
 | Catch-up | the knob is absolute. It sets nothing until its reading reaches or passes the value it sets, then follows it. Never read before, it catches only on the value |
 | What uncatches it | the program's start; what it sets changing (SHIFT or JOG MODE held, or a cool-down's end); a preset; an unlock; a drive's settings. After each it is caught only if it stands on the value |
-| Not caught | the screen shows the knob's own place, blinking (`scene/overlay.zig`; `screen.blink_frames`, 15 refreshes on and 15 off) |
+| Not caught | the screen shows the knob's own place, blinking (core's `src/scene/overlay.zig`; `screen.blink_frames`, 15 refreshes on and 15 off) |
 | A preset | sets brake and start together, not the lift; refused while locked. Core's `vinyl.presets`: IMMEDIATE 0 and 0, TURNTABLE 700 and 700, POWER OFF / SLOW ON 4,000 and 2,000 |
 | Locked | the knob sets nothing and publishes nothing; a turn still shows the overlay. Of the overlay only the lock takes a touch |
 | A hand's change | a turn that set a value (core's `Turned.moved`), a preset, the lock toggled, the jog display's mode touched: `State.changed` is counted, and the deck's surface is published when a time moved |
 
 ### The overlay
 
-One a deck, `surface.Deck.overlay` (`scene/overlay_times.zig`, `Times`: when it began to show,
+One a deck, `surface.Deck.overlay` (core's `src/scene/overlay_times.zig`, `Times`: when it began to show,
 when it was last adjusted), moved by `Deck.shown`.
 
 | Event | Does |
@@ -606,7 +606,7 @@ to core", "Controls: what a control means"):
 
 | File | Refactor | To core |
 |---|---|---|
-| `control/step.zig` (992 lines) | one function over five concerns: a deck's controls (SHIFT, JOG MODE, the knob, the slider, TEMPO RESET), loads (LOAD and the lanes), the menu, browser and pairing (the touch screen's routing and the browse encoder), the outputs, a drive's settings. Split into a sub-step for each, each with its own part of `State` and its own tests, under the one `step` that stays the only writer. `Input.control` is `control_map.Change`, whose `Control` is the XDJ-XZ's map: the step should take a controller's vocabulary (a deck's slider, its SHIFT, its knob, its loop keys) that the map produces, so the map is the only file that knows bytes | the deck's controls' rules, once they take that vocabulary: what a slider, a SHIFT, a knob mean to a deck is another controller's too. The touch routing stays: it is this panel's geometry (`scene/targets.zig`) |
+| `control/step.zig` (992 lines) | one function over five concerns: a deck's controls (SHIFT, JOG MODE, the knob, the slider, TEMPO RESET), loads (LOAD and the lanes), the menu, browser and pairing (the touch screen's routing and the browse encoder), the outputs, a drive's settings. Split into a sub-step for each, each with its own part of `State` and its own tests, under the one `step` that stays the only writer. `Input.control` is `control_map.Change`, whose `Control` is the XDJ-XZ's map: the step should take a controller's vocabulary (a deck's slider, its SHIFT, its knob, its loop keys) that the map produces, so the map is the only file that knows bytes | the deck's controls' rules, once they take that vocabulary: what a slider, a SHIFT, a knob mean to a deck is another controller's too. The touch routing stays: it is this panel's geometry (core's `src/scene/targets.zig`) |
 | `control/settings.zig` | done: deleted. `deck.conf`'s value takes core's `vinyl.Kept`, read and written through the settings table (`Kept.of`, `into`) | done: core's `catchup` and `vinyl` (core `c2e8783`), the knob's range, top and band given as `surface.knob_line`. The overlay's times stay with the screen, beside the deck's `Vinyl` in `surface.Deck` |
 | `control/surface.zig` | done: `Hold` gone from it; `Deck` is what this thread publishes, tied to `engine.command.Surface` | done for `Hold`: core's `hold`, its cool-down a parameter. `Deck` and the `Surface` it makes go with the board's "A deck's model" decision |
 | `control/tempo.zig` | done: deleted; the step calls core's `tempo.ppm` with the deck's calibration | done: core's `tempo`; the calibration stays in `config.zig` as the XDJ-XZ's |

@@ -235,7 +235,7 @@ One setting for both jogs.
 | The frame's bytes for each record, the two time forms, the captured status rebuilt, the sender's order, the strip, the fragments, `pictureFits` | `src/deck/links/jog_display.zig` | pure |
 | A view from a report; a strip from an overview | `src/deck/control/jog_view.zig` | pure |
 | The mode applied from a drive's settings; its line in `deck.conf` | `src/deck/control/step.zig`, `src/deck/disk/preferences.zig` | pure |
-| Where the JOG DISPLAY row is and that a touch falls on it; what the row says | `src/deck/scene/targets.zig`, `src/deck/scene/menu.zig` | pure |
+| Where the JOG DISPLAY row is and that a touch falls on it; what the row says | core's `src/scene/targets.zig`, core's `src/scene/menu.zig` | pure |
 | Each jog written its deck's display; the strip; the artwork; a jog's device removed and added while its frame waits; a jog read by its deck while written | `tests/machine/far/controls_test.zig` | machine, area `far` |
 | A jog's node read by one opener and written by another | `tests/machine/links/link_test.zig`, `tests/machine/far/links_test.zig` | machine, areas `links`, `far` |
 

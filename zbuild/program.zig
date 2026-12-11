@@ -18,8 +18,7 @@ pub fn os(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
 }
 
 /// The deck program's numbers (src/deck/config.zig), for one target and mode: a module of
-/// its own, which the deck's library and the screen both import, since a file belongs to one
-/// module. It imports zlktr-core alone.
+/// its own. It imports zlktr-core alone.
 pub fn config(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("src/deck/config.zig"),
@@ -27,24 +26,6 @@ pub fn config(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
         .optimize = core_module.optimize,
         .imports = &.{.{ .name = "zlktr_core", .module = core_module }},
     });
-}
-
-/// The screen as data (src/deck/scene/), for one target and mode: a module of its own, so
-/// that it imports nothing of the program (docs/components/deck/spec/screen.md,
-/// "Portability"): zlktr-core (its drawing library among it), and its face (vendor/spleen/),
-/// read at compile time by its face.zig. A machine's numbers reach it as a compile-time value,
-/// `Scene(layout)`, which the deck makes once (src/deck/screen.zig).
-pub fn scene(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
-    const module = b.createModule(.{
-        .root_source_file = b.path("src/deck/scene/root.zig"),
-        .target = core_module.resolved_target,
-        .optimize = core_module.optimize,
-        .imports = &.{
-            .{ .name = "zlktr_core", .module = core_module },
-        },
-    });
-    module.addAnonymousImport("spleen", .{ .root_source_file = b.path("vendor/spleen/spleen-8x16-latin1.bdf") });
-    return module;
 }
 
 /// The build's version as a Zig file: the commit the tree was built from, to twelve places,
@@ -76,7 +57,7 @@ pub fn version(b: *std.Build) std.Build.LazyPath {
 /// so that one library serves both. Zig compiles a program's Zig source once per executable
 /// whatever is shared; what sharing saves is the C the library links. When SQLite and the
 /// Link SDK arrive, each is compiled once per target and not once per build.
-pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module, config_module: *std.Build.Module, scene_module: *std.Build.Module, build_version: std.Build.LazyPath) *std.Build.Module {
+pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module, config_module: *std.Build.Module, build_version: std.Build.LazyPath) *std.Build.Module {
     const version_module = b.createModule(.{ .root_source_file = build_version, .target = core_module.resolved_target, .optimize = core_module.optimize });
     const library = b.createModule(.{
         .root_source_file = b.path("src/deck/root.zig"),
@@ -88,7 +69,6 @@ pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *st
             .{ .name = "os", .module = os_module },
             .{ .name = "board", .module = board_module },
             .{ .name = "config", .module = config_module },
-            .{ .name = "scene", .module = scene_module },
             .{ .name = "build_version", .module = version_module },
         },
     });

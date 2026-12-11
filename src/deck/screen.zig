@@ -1,10 +1,10 @@
-//! The deck's screen: the scene at the XDJ-XZ's layout, every number `config`'s, with its
-//! source there. The one instance the program builds its frames with and hit-tests against.
+//! The deck's screen: zlktr-core's scene at the XDJ-XZ's layout, every number `config`'s,
+//! with its source there. The one instance the program builds its frames with and hit-tests against.
 const std = @import("std");
 const config = @import("config");
 const board = @import("board");
 
-pub const scene = @import("scene").Scene(.{
+pub const scene = @import("zlktr_core").scene.Scene(.{
     .Deck = board.Deck,
     .panel_width = config.panel.width,
     .panel_height = config.panel.height,

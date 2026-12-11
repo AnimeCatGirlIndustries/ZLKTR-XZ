@@ -1,7 +1,8 @@
 # The screen
 
 What the deck program draws on the unit's panel, and how a touch or a key reaches it. The
-screen is a list of draw commands built from published values (`src/deck/scene/`), drawn by
+screen is a list of draw commands built from published values by zlktr-core's `scene` (core's
+`docs/spec/scene.md`, plan step 36), at the deck's layout (`src/deck/screen.zig`), drawn by
 the target's display (`src/deck/display/xdj_xz/`) on the draw thread
 (`src/deck/threads/Draw.zig`). The drawing library is zlktr-core's `draw` (core's
 `docs/spec/draw.md`) and knows neither.
@@ -14,21 +15,21 @@ is in [net.md](net.md).
 
 | Path | Holds |
 |---|---|
-| `src/deck/scene/palette.zig` | the inks and their colours |
-| `src/deck/scene/face.zig` | the face and its page, read at compile time from `vendor/spleen/` |
-| `src/deck/scene/screen.zig` | the frame's list type, its order, the blink |
-| `src/deck/scene/decks.zig` | the ground, side columns, bands, strips, lanes |
-| `src/deck/scene/overlay.zig` | each deck's flank block and brake/start/lift panel |
-| `src/deck/scene/menu.zig` | the settings menu: its tabs and a tab's rows, each a label and what it says |
+| core's `src/scene/palette.zig` | the inks and their colours |
+| core's `src/scene/face.zig` | the face and its page, read at compile time from core's `src/scene/face/` |
+| core's `src/scene/screen.zig` | the frame's list type, its order, the blink |
+| core's `src/scene/decks.zig` | the ground, side columns, bands, strips, lanes |
+| core's `src/scene/overlay.zig` | each deck's flank block and brake/start/lift panel |
+| core's `src/scene/menu.zig` | the settings menu: its tabs and a tab's rows, each a label and what it says |
 | `src/deck/threads/screen_model.zig` | the screen's model made from the program: a deck's view, what each menu row says, the browser's page |
-| `src/deck/scene/browser.zig` | the file browser |
-| `src/deck/scene/pairing.zig` | the pairing code's box |
-| `src/deck/scene/root.zig`, `src/deck/scene/layout.zig` | `Scene(layout)`, the namespace every part is reached through, and `Layout`, a machine's numbers for its screen as one compile-time value |
+| core's `src/scene/browser.zig` | the file browser |
+| core's `src/scene/pairing.zig` | the pairing code's box |
+| core's `src/scene.zig`, core's `src/scene/layout.zig` | `Scene(layout)`, the namespace every part is reached through, and `Layout`, a machine's numbers for its screen as one compile-time value |
 | `src/deck/screen.zig` | the deck's one instance: the scene at the XDJ-XZ's layout, every number `config`'s |
-| `src/deck/scene/targets.zig` | every touch target's place; read by the scene and by the controller |
+| core's `src/scene/targets.zig` | every touch target's place; read by the scene and by the controller |
 | `src/deck/control/menu.zig` | the settings menu's content, the program's: its tabs and their names, each tab's rows, what a touch on a row acts on |
-| `src/deck/scene/overlay_times.zig` | when a deck's panel is out, from the controller's two times; read by both |
-| `src/deck/scene/cell.zig` | a cell's text and mark: a line across its middle, two lines, the bar along its foot; the overlay, the menu, the pairing box and the browser draw with it |
+| core's `src/scene/overlay_times.zig` | when a deck's panel is out, from the controller's two times; read by both |
+| core's `src/scene/cell.zig` | a cell's text and mark: a line across its middle, two lines, the bar along its foot; the overlay, the menu, the pairing box and the browser draw with it |
 | `src/deck/display/xdj_xz/` | the unit's display: `Display.zig`, `Painter.zig`, `kms/Card.zig`, `etnaviv/Gpu.zig`, `vivante/Stream.zig`, `drm.zig` |
 | `src/deck/threads/Draw.zig` | the draw thread |
 | `src/deck/app/info.zig` | INFO's versions and status, and the reads behind them |
@@ -162,8 +163,8 @@ the larger of the menu and the browser, the pairing box, both overlays).
 
 ## The face
 
-`scene/face.zig`: Spleen 8x16, a monospaced bitmap face under the BSD 2-Clause licence,
-vendored as `vendor/spleen/` (its README says the release and the cut). Every glyph is 8
+core's `src/scene/face.zig`: Spleen 8x16, a monospaced bitmap face under the BSD 2-Clause licence,
+vendored as core's `src/scene/face/` (its README says the release and the cut). Every glyph is 8
 pixels across and moves the pen 8; a line is 16 tall, 12 above the baseline and 4 below
 it, where a `g`'s or a `y`'s tail hangs. Its glyphs sit at the pen with no margin of their
 own. The page is the face's glyphs in cells of 10 by 18, 25 across, eight rows (250 by 144),
@@ -415,7 +416,7 @@ since the source was last read, as a second's worth (`info.perSecond`).
 
 ### The file browser
 
-In the menu's place (`scene/browser.zig`). Its first page is the sources: `USB 1`, `USB 2`
+In the menu's place (core's `src/scene/browser.zig`). Its first page is the sources: `USB 1`, `USB 2`
 and `DESKTOP`. Entered, a source's folders are listed from its root (a stick's own root, the
 desktop's `lib`), a page of `config.browser.entries` (32) names sorted by their bytes, a name
 beginning `.` never shown (`disk/browser.zig`).
@@ -518,16 +519,16 @@ against these in turn; the first that takes it ends it.
 | What | Where | Kind |
 |---|---|---|
 | Commands, the list, text, waveform arithmetic, the contract, pacing | zlktr-core's `draw`, its own tests | pure, in core |
-| The decks' view, the tempo's text, where a deck is heard | `src/deck/scene/decks.zig` | pure |
-| The overlay's cells, marks, blink, dark, pop | `src/deck/scene/overlay.zig` | pure |
-| Every target's place, hit-testing, the overlay's times | `src/deck/scene/targets.zig` | pure |
+| The decks' view, the tempo's text, where a deck is heard | core's `src/scene/decks.zig` | pure |
+| The overlay's cells, marks, blink, dark, pop | core's `src/scene/overlay.zig` | pure |
+| Every target's place, hit-testing, the overlay's times | core's `src/scene/targets.zig` | pure |
 | The menu's tabs and rows: where a tab is by name, the scroll, what a touch on a row acts on | `src/deck/control/menu.zig` | pure |
-| The menu's tabs and rows: a heading, a dim row, a row to touch, the scroll, the largest | `src/deck/scene/menu.zig` | pure |
+| The menu's tabs and rows: a heading, a dim row, a row to touch, the scroll, the largest | core's `src/scene/menu.zig` | pure |
 | What each menu row says of the program | `src/deck/threads/screen_model.zig` | pure |
-| The browser's largest frame, a stale page, the chosen row's mark, a long name short of the row's end | `src/deck/scene/browser.zig` | pure |
-| The pairing box | `src/deck/scene/pairing.zig` | pure |
-| The face: every printable character to U+00FF its own glyph, the box past it, the page as the file draws it | `src/deck/scene/face.zig` | pure |
-| The blink, the refresh count, the largest frame fits | `src/deck/scene/screen.zig` | pure |
+| The browser's largest frame, a stale page, the chosen row's mark, a long name short of the row's end | core's `src/scene/browser.zig` | pure |
+| The pairing box | core's `src/scene/pairing.zig` | pure |
+| The face: every printable character to U+00FF its own glyph, the box past it, the page as the file draws it | core's `src/scene/face.zig` | pure |
+| The blink, the refresh count, the largest frame fits | core's `src/scene/screen.zig` | pure |
 | INFO's values from their bytes | `src/deck/app/info.zig` | pure |
 | Touches and keys to the menu, browser, overlay | `src/deck/control/step.zig`, `surface.zig` | pure |
 | The listing: paging, sorting, stale choices | `src/deck/disk/browser.zig` | pure |
@@ -550,7 +551,7 @@ The areas are `deck` (the pure suites), `display`, and `far`.
 |---|---|
 | Move or size a part | its entry in `config.screen`, or its place in `targets.zig` when a touch reads it |
 | Add a touch target | its box and hit-test in `targets.zig`, its drawing in the scene, its action in `step.zig` |
-| Add a view | a file in `src/deck/scene/` with `build` and `worst`; its place in `screen.build` and in `screen.List`'s sums |
+| Add a view | asked of core's session: a part of core's `scene` with `build` and `worst`, its place in `screen.build` and in `screen.List`'s sums; then `core.lock` moved to it here |
 | Add a row to a tab | the tab's enum in `control/menu.zig`, its label and value in `threads/screen_model.zig`, what a touch on it does in `menu.menuHit` |
 | Add an INFO value | a field of `info.Status`, its read in `lifecycle.gather`, its row |
 | Add an ink | `palette.zig`: the number and its colour, in step |
@@ -614,20 +615,17 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - The drawing library is core's `draw`, moved as it was (core's plan step 35).
 - The scene takes a screen model: plain fields, or types that are core's, filled by the
   draw thread from what it reads (`threads/screen_model.zig`, the program's side). The
-  scene is a module of its own (`zbuild/program.zig`, `scene`): it imports core (its `draw`
-  among it) and nothing else; a machine's numbers reach it as one compile-time value,
-  `Scene(layout)` (`scene/layout.zig`'s `Layout`: integers, the deck enum type, times in
-  nanoseconds), which the deck makes once from `config` (`src/deck/screen.zig`). Each part
-  is `Of(N)` over that namespace, its tests in it, run at the tests' layout
-  (`layout.for_tests`, the XDJ-XZ's), and the scene's tests are a binary of their own
-  (`scene`), so it is built apart from the deck. It is ready to move to core beside `draw`: the desktop builds the
-  same list from a model it makes. Type by type, nothing of the program's kept in two
-  places:
+  scene is core's (`zlktr_core.scene`, core's plan step 36, moved from here): a machine's
+  numbers reach it as one compile-time value, `Scene(layout)` (core's `Layout`: integers,
+  the deck enum type, times in nanoseconds), which the deck makes once from `config`
+  (`src/deck/screen.zig`). Its parts' tests are core's, at the XDJ-XZ's layout. The desktop
+  builds the same list from a model it makes. Type by type, nothing of the program's kept in
+  two places:
 
   | The scene reads now | Becomes |
   |---|---|
   | `engine.Report`, `lane.Said`, `arena.Loaded` (`decks.of`) | built: the mapping is `screen_model.deckView`, with its tests; `DeckView` is the model's deck, its loop a `decks.Loop` of the scene's own (a state, an in and an out) |
-  | `net.pairing.Pairing` (the pairing box, INFO's PEER) | built: the type is the scene's own (`scene/pairing.zig` `Pairing`: the code's figures, its deadline, the tries left, why it ended and when, the desktop's name, all of them core's types or plain), made by the deck-net thread from core's view (`Pairing.of`) |
+  | `net.pairing.Pairing` (the pairing box, INFO's PEER) | built: the type is the scene's own (core's `src/scene/pairing.zig` `Pairing`: the code's figures, its deadline, the tries left, why it ended and when, the desktop's name, all of them core's types or plain), made by the deck-net thread from core's view (`Pairing.of`) |
   | `info.Versions`, `info.Status`, `net.Connection`, `jog_display.Mode`, `mixer_frame.Settings`, `volume` (the menu's rows) | built: rows of text (`menu.Row`: a label, its value or none for a heading, whether it is dim, whether a touch acts on it). What each row says of the program (`screen_model.menuRows`, `value`, `networkValue`, the MIXER and DECK words) is the program's side, with its tests; the scene draws tabs and rows and imports nothing of the program |
   | `control/settings.zig` (`Settings`, `Knob`, `Preset`: the overlay) | built: the scene imports core's `control.vinyl` (`Vinyl`, `Knob`, `Preset`); the overlay's times are the scene's own (`overlay_times.Times`) |
   | `disk/browser.zig` (`View`, `Source`: the browser) | built: a `browser.Page` of the scene's own (the generation, the state, the path or none for the first page, UP, PREV and NEXT, and rows each a name, what it is and whether OPEN enters it), made by `screen_model.browserPage`; what a first page's row is (`EJECT`, `EMPTY`, `PRESENT`) is the program's side. The rows become core's `listing.Page` once core has it |

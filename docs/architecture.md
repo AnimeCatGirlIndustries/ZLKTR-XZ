@@ -36,11 +36,10 @@ calls, with no C library. A program does not call the kernel itself where `os` h
 real-time priorities, the links' table, the USB sockets. The drawing library, a list of draw
 commands with no I/O, is zlktr-core's `draw`.
 
-Two of the deck program's own parts are modules too, so that the screen is built apart from
-the rest of it: `src/deck/config.zig` (`config`, the deck's numbers) and `src/deck/scene/` (`scene`, the screen as data: it imports
-core, its `draw` among it, and nothing else; the machine's numbers reach it as one
-compile-time value, `Scene(layout)`, made once in `src/deck/screen.zig` from `config`). The program's side of
-the screen, what it says of the program's state, is `threads/screen_model.zig`.
+`src/deck/config.zig`, the deck's numbers, is a module of its own (`config`). The screen
+as data is zlktr-core's `scene`, made once at the deck's layout in `src/deck/screen.zig` from
+`config`; the program's side of the screen, what it says of the program's state, is
+`threads/screen_model.zig`.
 
 The shared library, ZLKTR-Core, is imported as `zlktr_core`. The build takes its sources at
 the commit `core.lock` names (`zbuild/core.zig`). The deck program imports these parts of
@@ -59,6 +58,7 @@ it today:
 | `ids` | a device's uid | `net/identity.zig`, `net/tree.zig`, `files/Files.zig` |
 | `model`, `units`, `constants`, `Refusal` | a waveform's column, the `Device` record, colours, a length converted between rates, shared limits, the names of a load's refusals | `waveform/`, `net/tree.zig`, `display/`, `disk/Loader.zig` |
 | `draw` | a frame as a list of draw commands, text placed against a face, the waveform's arithmetic, a frame's pacing, what a display is | `scene/`, `display/xdj_xz/`, `threads/Draw.zig` |
+| `scene` | the screen as data: a frame's draw list from a model of plain fields, at the deck's layout | `screen.zig`, `threads/Draw.zig`, `threads/screen_model.zig`, `control/` |
 
 The conversion to the arena's rate is still here; [board.md](board.md) says what is to move
 to the core next.
@@ -269,7 +269,7 @@ controls thread, which sends the jog's display its frames. The frames written to
 and the mixer at each open are copied from what was recorded on the wire. They are labelled
 as copied and are not understood. The program drives no light.
 
-**The screen** ([screen.md](components/deck/spec/screen.md)). The scene (`src/deck/scene/`)
+**The screen** ([screen.md](components/deck/spec/screen.md)). The scene (core's `scene`, at the deck's layout: `src/deck/screen.zig`)
 builds a list of draw commands from what the threads publish and from nothing else. The
 unit's display (`src/deck/display/xdj_xz/`) draws the list on the 800 by 480 panel: the
 painter turns it into the 3D core's command stream, the stream is submitted to the graphics

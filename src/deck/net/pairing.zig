@@ -17,7 +17,7 @@ pub const Key = core.ninep.pairing.Key;
 pub const Pairs = pairs.Pairs(config.net.keys);
 
 /// What the screen draws, published when it changes: the screen's own, made from core's
-/// view (`scene/pairing.zig`).
+/// view (core's `src/scene/pairing.zig`).
 pub const Pairing = @import("../screen.zig").scene.pairing.Pairing;
 
 const testing = std.testing;
