@@ -223,7 +223,7 @@ pub fn Of(comptime A: type) type {
                 stateTraced(self.shared, &counts, &said_state, woke, &deck);
                 // the platter's episode, when what was learnt ended one
                 const t = woke -| config.deck.jog.look_back_ms * std.time.ns_per_ms;
-                episodeEnded(self.shared, &counts, watch.saw(deck.platter, woke, jog.tracker.at(t).speed));
+                episodeEnded(self.shared, &counts, watch.saw(deck.platter, woke, jog.tracker.at(.from(t)).speed));
 
                 // 4 and 5: the block made and written, or what else the turn is
                 var last: engine.report.Last = .{};
@@ -241,10 +241,10 @@ pub fn Of(comptime A: type) type {
                             deck = rendered.deck;
                             counts.rendered(&rendered);
                             last = .of(&rendered);
-                            watch.block(&rendered, jog.tracker.at(t).speed);
+                            watch.block(&rendered, jog.tracker.at(.from(t)).speed);
                             trace(self.shared, &counts, engine.report.traced(woke, &rendered));
                             stateTraced(self.shared, &counts, &said_state, woke, &deck);
-                            episodeEnded(self.shared, &counts, watch.saw(deck.platter, woke, jog.tracker.at(t).speed));
+                            episodeEnded(self.shared, &counts, watch.saw(deck.platter, woke, jog.tracker.at(.from(t)).speed));
                         }
                         break :block wrote;
                     },
@@ -358,7 +358,7 @@ const Jog = struct {
                         if (frame.bytes.len != jog_reply.len) continue;
                         const reply = jog_reply.read(frame.bytes[0..jog_reply.len]);
                         trace(shared, counts, .{ .reply = .{ .ns = frame.t_ns, .count = reply.count, .period = reply.period orelse 0, .down = reply.down, .touch = reply.touch, .play = reply.play, .cue = reply.cue, .wake = woke } });
-                        const edges = self.tracker.feed(reply.sample(), frame.t_ns, frame.seq);
+                        const edges = self.tracker.feed(reply.sample(), .from(frame.t_ns), frame.seq);
                         const pressed = self.keys.feed(reply);
                         counts.jog_replies +%= 1;
                         counts.jog_gaps +%= @intFromBool(edges.gap);
@@ -418,7 +418,7 @@ const Jog = struct {
     fn lost(self: *Jog, shared: *Shared, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
         counts.jog_lost +%= 1;
         trace(shared, counts, .{ .lost = woke });
-        const edges = self.tracker.lost(woke);
+        const edges = self.tracker.lost(.from(woke));
         applied(deck, counts, engine.deck.next(deck.*, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = self.keys.lost(), .ns = woke } }, woke));
     }
 

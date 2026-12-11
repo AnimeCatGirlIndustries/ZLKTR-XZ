@@ -14,10 +14,10 @@ the gating table are in [controls.md](controls.md).
 |---|---|
 | `src/deck/engine/command.zig` | `Command` and its `Ring`; `Surface` and its `Slider` |
 | `src/deck/engine/deck.zig` | `Deck`, `Tempo`, `Settings`, `Track`; `next`, `stepOf`; a block's `step` and its `make` |
-| `src/deck/engine/platter.zig` | the platter's state machine, the hold's follow point and correction, the nudge's bend |
+| core's `jog.platter` | the platter's state machine, the hold's follow point and correction, the nudge's bend ([controls.md](controls.md)) |
 | `src/deck/engine/report.zig` | `Report` and `of`; `Counts`; the diagnostics `Watch`, `Episode`, `Trace` |
 | `src/deck/engine/block.zig` | `make`: a block from the arena at a step ([engine.md](engine.md)) |
-| `src/deck/jog/tracker.zig` | the jog tracker, held beside the deck |
+| core's `jog.tracker`; `src/deck/jog/root.zig` | the jog tracker, held beside the deck; the deck's `Tracker`, `Platter` and `limits`, at `config.deck.jog` |
 | `src/deck/threads/deck.zig` | the deck's thread: `Shared` (the ring, the surface, the report, the counts), the turn |
 | `src/deck/config.zig` | `deck`, `deck.jog`, `audio.block_frames` (128), `arena.rate` (44,100), `sinc.greatest_step` (8) |
 
@@ -365,8 +365,8 @@ this arena:
 | File | Ties | Decided |
 |---|---|---|
 | `jog/reply.zig` | the 24 bytes of this jog's microcontroller and where each field sits (`board.links`) | stays: the bytes on the wire are this controller's, as `links/` is |
-| `jog/tracker.zig` | nothing of this machine: it takes a neutral `Sample` (the count, the period in ticks, the direction, the touch), the keys' edges being `reply.zig`'s, and the jog's numbers are its parameter (`Jog`), the deck's given from `config.zig` in `jog/root.zig`; it imports only std and core's `sinc` | to core, with the platter, by the same plan, now. `Step` is core's already |
-| `engine/platter.zig` | its thresholds are one value given at run time (`Limits`: the hand's speed, the grab, the release, the band, the correction, the nudge), carried in `Seen`, the deck's from `config.deck.jog` in `jog/root.zig`, so the replay tries them against one recording without rebuilding; it still reads a turn's frames and counts from `config.deck.jog` at the arena's rate, and takes the deck's `Tracker`; `Step` | to core with the tracker, by core's plan `docs/spec/jog.md` (reviewed: every time a `units.MonoNs`, `Seen` holding the `Limits` by value). Moved now, the thresholds set later from the recording's round (the owner, 2026-12-10, asked whether it moves now, after the sitting, or stays held for the engine's move: "Move it now") (controls.md, "Proposed: refining the jog from a recording"), which may change the machine's shape: a move through core's session costs a round of its own |
+| `jog/tracker.zig` | moved: core's `jog.tracker` (`docs/spec/jog.md`), the owner's word of 2026-12-10, "Move it now" | done |
+| `engine/platter.zig` | moved with the tracker: core's `jog.platter`, its transitions `Of(jog, rate)`'s and its thresholds (`Limits`) a value given at run time, carried in `Seen`; the thresholds still set from the recording's round | done |
 | `engine/deck.zig` | `make` makes the block: it is generic over the arena type, reads the track by `arena.Loaded` and its `Position`s are this arena's frames, and it calls `block.make` with the track's stems. The rest is a turntable deck, `step` among it: the tempo, its lock and catch-up, the motor's ramps, the transport, the platter's gating, the step | the model to core: the step, `next` and the state go to core with the platter; the making stays beside `engine/block.zig` and the arena, whose move is the engine's and the disk's lines' to decide |
 | `engine/command.zig` | `load` carries `arena.Loaded`; the surface's fields are no machine's | to core with the model, the loaded track a type parameter of the deck |
 | `engine/report.zig` | the deck thread's counters and the trace's text, which the unit's tools read | stays: it is this program's telemetry |

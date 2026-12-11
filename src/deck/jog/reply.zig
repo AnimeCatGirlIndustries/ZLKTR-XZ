@@ -4,7 +4,7 @@
 //! evidence is the spec's). Pure.
 const std = @import("std");
 const board = @import("board");
-const Sample = @import("tracker.zig").Sample;
+const Sample = @import("zlktr_core").jog.tracker.Sample;
 const Pressed = @import("../engine/command.zig").Pressed;
 
 /// The bytes of a reply.
