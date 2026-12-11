@@ -71,7 +71,7 @@ fn awaitTrue(comptime ok: fn () bool) !void {
 }
 
 fn panelWhole() bool {
-    return controlsSaid().settings[@backingInt(board.Deck.left)].overlay.whole(os.sys.monotonicNs());
+    return controlsSaid().overlays[@backingInt(board.Deck.left)].overlay.whole(os.sys.monotonicNs());
 }
 
 test "a finger on the left deck's flank block opens its panel on the picture, through the controls and draw threads" {

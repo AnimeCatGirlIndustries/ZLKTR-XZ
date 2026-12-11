@@ -40,7 +40,7 @@ read by the deck once a turn, one attempt. Levels: the latest is the truth.
 |---|---|
 | `shift` | SHIFT held: the jog scrubs only while it is, with no cool-down |
 | `adjust` | `none`, `in` or `out`: LOOP IN held, else LOOP OUT held. On a looping deck the jog moves that end of the loop while it is ("IN and OUT ADJUST") |
-| `brake_ms`, `start_ms`, `lift_ms` | the brake's and the start's times and the lift ramp, each the time to change the speed by one. `lift_ms` is `control.lift_default_ms` (100) until set |
+| `brake_ms`, `start_ms`, `lift_ms` | the brake's and the start's times and the lift ramp, each the time to change the speed by one. `lift_ms` is its row's default in core's settings table (100) until set |
 | `slider` | the tempo the TEMPO slider asks, in parts a million, and a count of its readings; null before it is read |
 
 **The jog's link.** The deck's thread opens its jog's node read-only and reads up to

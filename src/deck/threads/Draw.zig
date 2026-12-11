@@ -354,7 +354,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
 fn readControls(self: *Draw) void {
     var controls: Controls.Said = undefined;
     if (self.controls.read(&controls) != null) {
-        for (&self.overlays, controls.settings, controls.knob) |*o, s, knob| o.* = .{ .settings = s, .knob = knob };
+        self.overlays = controls.overlays;
         self.menu = controls.menu;
         self.browser = controls.browser;
         self.jog_display = controls.jog_display;

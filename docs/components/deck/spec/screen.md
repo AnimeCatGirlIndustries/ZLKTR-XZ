@@ -37,7 +37,7 @@ is in [net.md](net.md).
 | `src/deck/app/info.zig` | INFO's versions and status, and the reads behind them |
 | `src/deck/app/lifecycle.zig` | `gather`: INFO's status made at each beat |
 | `src/deck/control/step.zig` | what a touch or a key does to the menu, the browser, the overlay |
-| `src/deck/control/settings.zig` | a deck's brake, start and lift, the knob's catch, the lock |
+| zlktr-core's `control.vinyl` | a deck's brake, start and lift, the knob's catch, the lock, the presets |
 | `src/deck/disk/browser.zig` | the listing the browser shows, read by the disk thread |
 | `src/deck/config.zig` | `panel`, `screen`, `display`, `control`, `browser`: the numbers below |
 
@@ -188,7 +188,7 @@ What a frame is made from, each read once a frame with one attempt:
 | each deck's lane, `lane.Said` (stem 0) | the disk thread | every frame | the same |
 | each lane's `waveform.Overview` | the disk thread | when its generation has moved, into the other of two copies | the copy in use stands; `missed` counted |
 | each lane's `waveform.Detail` | the disk thread | the same | the same |
-| `Controls.Said`: each deck's `Settings` and `knob`, `menu`, `browser`, `jog_display` | the controls thread | every frame | last stands; `missed` counted |
+| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `jog_display` | the controls thread | every frame | last stands; `missed` counted |
 | `info.Status` | the main thread, each beat (`config.heartbeat.period_ms` 1000) | every frame while the menu is open | last stands; `missed` counted |
 | the peer's `Connection` | the disk thread | every frame while the menu is open | last stands |
 | the listing, `disk.browser.View` | the disk thread | while the browser is open and its generation has moved | last stands |
@@ -405,9 +405,9 @@ cells, each 120 by 40:
 
 | Preset | Entry | Brake, start (ms) |
 |---|---|---|
-| `IMMEDIATE` | `config.control.brake_presets.immediate` | 0, 0 |
-| `TURNTABLE` | `config.control.brake_presets.turntable` | 700, 700 |
-| `POWER OFF` / `SLOW ON` | `config.control.brake_presets.power` | 4000, 2000 |
+| `IMMEDIATE` | core's `vinyl.presets`, `.immediate` | 0, 0 |
+| `TURNTABLE` | core's `vinyl.presets`, `.turntable` | 700, 700 |
+| `POWER OFF` / `SLOW ON` | core's `vinyl.presets`, `.power` | 4000, 2000 |
 
 Touch targets (`targets.hit`), live while the panel is whole, acted on when the finger goes
 down:
@@ -608,7 +608,7 @@ against these in turn; the first that takes it ends it.
 | The face: every printable character to U+00FF its own glyph, the box past it, the page as the file draws it | `src/deck/scene/face.zig` | pure |
 | The blink, the refresh count, the largest frame fits | `src/deck/scene/screen.zig` | pure |
 | INFO's values from their bytes | `src/deck/app/info.zig` | pure |
-| Touches and keys to the menu, browser, overlay | `src/deck/control/step.zig`, `settings.zig` | pure |
+| Touches and keys to the menu, browser, overlay | `src/deck/control/step.zig`, `surface.zig` | pure |
 | The listing: paging, sorting, stale choices | `src/deck/disk/browser.zig` | pure |
 | The painter's quads, runs and ring; the stream; the card's commit and turn of buffers | beside each file of `src/deck/display/xdj_xz/` | pure |
 | The card found, its mode set | `tests/machine/display/card_test.zig` | machine |
@@ -658,7 +658,7 @@ the owner:
 | The overlay's greys (`panel` `#2C2C2C`, `cell` `#3C3C3C`, `dim` `#686868`), the amber mark | "The frame" |
 | The pop, 150 ms, and its ease | `config.control.overlay_pop_ms` |
 | The blink, 15 refreshes on and 15 off | `config.screen.blink_frames` |
-| The presets' values: 0/0, 0.70/0.70, 4.00/2.00 s | `config.control.brake_presets` |
+| The presets' values: 0/0, 0.70/0.70, 4.00/2.00 s | core's `vinyl.presets` |
 | The flank block's six lines | "The flank block" |
 | The menu's tabs, rows and their sizes; INFO's wording | "The settings menu" |
 | The pairing box: seven-segment figures, its lines, CANCEL | "The pairing box" |
@@ -704,7 +704,7 @@ desktop and checked on the emulator and the unit. What that asks of this compone
   | `engine.Report`, `lane.Said`, `arena.Loaded` (`decks.of`) | built: the mapping is `screen_model.deckView`, with its tests; `DeckView` is the model's deck, its loop a `decks.Loop` of the scene's own (a state, an in and an out) |
   | `net.pairing.Pairing` (the pairing box, INFO's PEER) | built: the type is the scene's own (`scene/pairing.zig` `Pairing`: the code's figures, its deadline, the tries left, why it ended and when, the desktop's name, all of them core's types or plain), made by the deck-net thread from core's view (`Pairing.of`) |
   | `info.Versions`, `info.Status`, `net.Connection`, `jog_display.Mode`, `mixer_frame.Settings`, `volume` (the menu's rows) | built: rows of text (`menu.Row`: a label, its value or none for a heading, whether it is dim, whether a touch acts on it). What each row says of the program (`screen_model.menuRows`, `value`, `networkValue`, the MIXER and DECK words) is the program's side, with its tests; the scene draws tabs and rows and imports nothing of the program |
-  | `control/settings.zig` (`Settings`, `Knob`, `Preset`: the overlay) | stays as it is: it is pure and is to move to core as the controls' meaning ("What moves to core", the controls' row); the scene then imports it from core. No copy is made meanwhile |
+  | `control/settings.zig` (`Settings`, `Knob`, `Preset`: the overlay) | built: the scene imports core's `control.vinyl` (`Vinyl`, `Knob`, `Preset`); the overlay's times are the scene's own (`overlay_times.Times`) |
   | `disk/browser.zig` (`View`, `Source`: the browser) | built: a `browser.Page` of the scene's own (the generation, the state, the path or none for the first page, UP, PREV and NEXT, and rows each a name, what it is and whether OPEN enters it), made by `screen_model.browserPage`; what a first page's row is (`EJECT`, `EMPTY`, `PRESENT`) is the program's side. The rows become core's `listing.Page` once core has it |
   | `config.zig`'s `panel` and `screen` | the scene's numbers, carried with it to core, or given it as compile-time parameters there |
 
@@ -725,8 +725,8 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - An INFO value over 56 characters is cut: none of the values is longer (the longest, the loader's version with a build marked `-dirty`, is 33).
 - The browser's path line draws the path's first 64 characters: a deep folder's own name is cut off.
 - The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values were chosen in the implementation; the owner has not seen or set them.
-- After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (`control/settings.zig`). Whether the knob should instead take the time over at its first turn is open with the owner (board, "Waiting on the owner").
+- After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (core's `vinyl.Vinyl.choose`). Whether the knob should instead take the time over at its first turn is open with the owner (board, "Waiting on the owner").
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
 - MENU, BROWSE, the browse knob's push and its rotation are candidate fields of the control map (`links/control_map.zig`), each from a few presses or clicks in one capture.
-- The scene takes the program's types (`engine.Report`, `lane.Said`, `Controls.Said`, `settings.Settings`, `net.pairing.Pairing`, `info.Status`), so it is built only inside the deck program ("Portability" above).
+- The scene takes the program's types (`engine.Report`, `lane.Said`, `Controls.Said`, `net.pairing.Pairing`, `info.Status`), so it is built only inside the deck program ("Portability" above).

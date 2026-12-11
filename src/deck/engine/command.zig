@@ -7,6 +7,7 @@
 //! track. A case is here when something sends it.
 const std = @import("std");
 const rt = @import("zlktr_core").rt;
+const vinyl = @import("zlktr_core").control.vinyl;
 const config = @import("../config.zig");
 const Loaded = @import("../arena/arena.zig").Loaded;
 
@@ -30,10 +31,11 @@ pub const Surface = struct {
     /// SHIFT held: the jog scrubs only while it is, with no cool-down.
     shift: bool = false,
     /// The brake's and the start's times, and the lift ramp, the let-go's own ramp back to
-    /// the tempo on a playing deck: each a speed of one in that time.
-    brake_ms: u16 = 0,
-    start_ms: u16 = 0,
-    lift_ms: u16 = config.control.lift_default_ms,
+    /// the tempo on a playing deck: each a speed of one in that time. Each defaults to its
+    /// row's in zlktr-core's settings table, as a deck's vinyl does.
+    brake_ms: u16 = (vinyl.Times{}).brake_ms,
+    start_ms: u16 = (vinyl.Times{}).start_ms,
+    lift_ms: u16 = (vinyl.Times{}).lift_ms,
     /// LOOP IN or LOOP OUT held: the end of a looping deck's loop that the jog moves.
     adjust: Adjust = .none,
     /// The tempo the TEMPO slider asks where it stands; null before it is read.

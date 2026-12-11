@@ -99,7 +99,7 @@ test "the frame at its largest, both decks, the menu open on INFO, a code standi
     const full: decks.DeckView = .{ .name = &name, .playing = false, .tempo_ppm = -150_000, .overview = true, .detail = true, .at = 1, .frames = 2 };
     // locked, whole, at the IMMEDIATE preset (both values "INSTANT"), the knob not caught
     const t: u64 = 100 * std.time.ns_per_s;
-    const up: overlay.PanelView = .{ .settings = .{ .locked = true, .overlay = (@import("overlay_times.zig").Times{}).adjust(t), .knob_ms = 0, .caught = false } };
+    const up: overlay.PanelView = .{ .vinyl = .{ .locked = true, .knob = .{ .place = 0, .caught = false } }, .overlay = (@import("overlay_times.zig").Times{}).adjust(t) };
     // INFO with every row at its longest, a cell to touch
     const long: [80]u8 = @splat('W');
     var rows: [@import("targets.zig").rows(.info)]menu.Row = undefined;

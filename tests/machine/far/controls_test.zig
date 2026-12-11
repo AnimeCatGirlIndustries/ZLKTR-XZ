@@ -687,11 +687,11 @@ test "the left deck's knob turned at the power controller's far end shows its ov
     try powerRead(&running, &knobReply(1));
     try powerRead(&running, &knobReply(512));
     const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while ((try running.said()).settings[0].overlay.adjusted_ns == 0) {
+    while ((try running.said()).overlays[0].overlay.adjusted_ns == 0) {
         if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
         far.sleepMs(2);
     }
-    try testing.expectEqual(deck.control.settings.Knob.brake, (try running.said()).knob[0]);
+    try testing.expectEqual(deck.core.control.vinyl.Knob.brake, (try running.said()).overlays[0].knob);
     // the emulator's machine has the touch controller: the thread says its device is open
     try testing.expect((try running.said()).touch);
 
@@ -702,23 +702,23 @@ test "the left deck's knob turned at the power controller's far end shows its ov
     try testing.expectEqual(deck.links.touch.Point{ .x = cx, .y = cy }, deck.links.touch.calibrate(raw[0], raw[1]));
     // The panel whole when the finger goes down: a pop's time after the last turn, well
     // before it hides. A machine slowed past that by its host is turned once more first
-    var times = (try running.said()).settings[0].overlay;
+    var times = (try running.said()).overlays[0].overlay;
     if (os.sys.monotonicNs() + 500 * std.time.ns_per_ms > times.adjusted_ns + deck.scene.overlay_times.hide_ns) {
         // past the knob's dead band: a change
         try powerRead(&running, &knobReply(512 + deck.config.control.knob_dead_band + 1));
-        while ((try running.said()).settings[0].overlay.adjusted_ns == times.adjusted_ns) far.sleepMs(2);
-        times = (try running.said()).settings[0].overlay;
+        while ((try running.said()).overlays[0].overlay.adjusted_ns == times.adjusted_ns) far.sleepMs(2);
+        times = (try running.said()).overlays[0].overlay;
     }
     while (os.sys.monotonicNs() < times.adjusted_ns + deck.scene.overlay_times.pop_ns) far.sleepMs(2);
     far.touch(raw[0], raw[1], 300);
     const press_until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < press_until and !(try running.said()).settings[0].locked) far.sleepMs(5);
+    while (os.sys.monotonicNs() < press_until and !(try running.said()).overlays[0].vinyl.locked) far.sleepMs(5);
     far.touchUp();
-    if (!(try running.said()).settings[0].locked) {
+    if (!(try running.said()).overlays[0].vinyl.locked) {
         std.debug.print("a touch at the left deck's lock did not lock it\n", .{});
         return error.TestUnexpectedResult;
     }
-    try testing.expect(!(try running.said()).settings[1].locked);
+    try testing.expect(!(try running.said()).overlays[1].vinyl.locked);
 }
 
 /// The power controller's reply with the left deck's SHIFT, JOG MODE and TEMPO RESET as
@@ -752,12 +752,12 @@ test "at the power controller's far end: JOG MODE held, the left knob turned pas
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
-    const lift = deck.config.control.lift_default_ms;
+    const lift = (deck.core.control.vinyl.Times{}).lift_ms;
     // JOG MODE held, the knob well above the lift's value on the lift's line, then below it:
     // caught on the way down, and the lift is where the knob stands
     try powerRead(&running, &leftKeys(false, true, false, 600));
     try powerRead(&running, &leftKeys(false, true, false, 100));
-    const want = deck.control.settings.knobMs(100, .lift);
+    const want = deck.core.control.catchup.value(deck.control.surface.knob_line, deck.core.control.Vinyl.curve(.lift), 100);
     try testing.expect(want < lift);
     const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     var last: ?engine.command.Surface = null;

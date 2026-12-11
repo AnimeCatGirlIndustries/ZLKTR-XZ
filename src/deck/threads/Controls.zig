@@ -27,6 +27,7 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const rt = @import("zlktr_core").rt;
+const MonoNs = @import("zlktr_core").units.MonoNs;
 const config = @import("../config.zig");
 /// The arena's lanes: a stem of a deck each.
 const lanes = @import("../arena/root.zig").Deck.lanes;
@@ -36,8 +37,8 @@ const loader = @import("../disk/root.zig");
 const network = @import("../net/root.zig");
 const control_links = @import("../links/root.zig");
 const step = @import("../control/step.zig");
-const settings = @import("../control/settings.zig");
 const targets = @import("../scene/targets.zig");
+const overlay = @import("../scene/overlay.zig");
 const jog_view = @import("../control/jog_view.zig");
 const waveform = @import("../waveform/overview.zig");
 const machine = @import("../machine/root.zig");
@@ -91,12 +92,10 @@ pub const Net = struct {
 pub const Outputs = enum { down, up };
 
 pub const Said = struct {
-    /// Each deck's brake, start and lift, BEAT, the lock, the knob's place and the overlay's
-    /// times: what the screen's overlay is drawn from. The tempo and its lock are the deck's,
+    /// Each deck's brake, start and lift, the lock, the knob's place, what it sets and the
+    /// overlay's times: what the screen's overlay is drawn from. The tempo and its lock are the deck's,
     /// in its report.
-    settings: [board.decks]settings.Settings = @splat(.{}),
-    /// Which each deck's VINYL SPEED ADJUST sets as this was published.
-    knob: [board.decks]settings.Knob = @splat(.brake),
+    overlays: [board.decks]overlay.PanelView = @splat(.{}),
     /// The settings menu and file navigator, null while closed.
     menu: ?targets.Menu = null,
     browser: ?targets.Browser = null,
@@ -890,8 +889,7 @@ fn outputs(self: *Controls, open: bool) void {
 
 fn publish(self: *Controls) void {
     var said: Said = .{
-        .settings = undefined,
-        .knob = undefined,
+        .overlays = undefined,
         .touch = self.touch.fd != null,
         .menu = self.state.menu,
         .browser = self.state.browser,
@@ -908,10 +906,7 @@ fn publish(self: *Controls) void {
         n.* = link.reader.frames;
         w.* = link.written;
     }
-    const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
-    for (&said.settings, &said.knob, self.state.surface) |*s, *knob, d| {
-        s.* = d.settings;
-        knob.* = d.knob(now_ms);
-    }
+    const now: MonoNs = .from(os.sys.monotonicNs());
+    for (&said.overlays, self.state.surface) |*o, d| o.* = .{ .vinyl = d.vinyl, .overlay = d.overlay, .knob = d.knob(now) };
     self.shared.said.publish(&said);
 }

@@ -183,7 +183,7 @@ test "a full navigator and both deck overlays fit; a stale page has no highlight
     for (&rows) |*row| row.* = .{ .name = &long, .kind = .file };
     const page: Page = .{ .generation = 8, .path = "DESKTOP/a library/audio", .rows = &rows };
     const t = 100 * std.time.ns_per_s;
-    const up: overlays.PanelView = .{ .settings = .{ .locked = true, .overlay = (@import("overlay_times.zig").Times{}).adjust(t) } };
+    const up: overlays.PanelView = .{ .vinyl = .{ .locked = true }, .overlay = (@import("overlay_times.zig").Times{}).adjust(t) };
     var list: List = .empty;
     frame.build(&list, &.{ .{}, .{} }, null, .{ .selection = .{ .generation = 8, .selected = 10, .scroll = 7 }, .page = &page }, null, &.{ up, up }, .{ .lit_ns = t + std.time.ns_per_s, .refresh = 0 });
     try std.testing.expectEqual(@as(u32, 0), list.dropped);

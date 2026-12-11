@@ -270,14 +270,15 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     // a drive's file read: applied, the left brake and start in its surface, the right deck
     // locked
     var file: deck.disk.preferences.Preferences = .{};
-    file.deck[0] = .{ .brake_ms = 700, .start_ms = 700 };
+    file.deck[0].brake_ms = 700;
+    file.deck[0].start_ms = 700;
     file.deck[1].locked = true;
     made.read.publish(&file);
     controls.look();
     const applied, const generation = made.surface(.left).?;
     try testing.expectEqual(@as(u16, 700), applied.brake_ms);
     try testing.expectEqual(@as(u16, 700), applied.start_ms);
-    try testing.expect(controls.state.surface[1].settings.locked);
+    try testing.expect(controls.state.surface[1].vinyl.locked);
     // applying it is no hand's change: nothing published for the drive
     try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
     // read again at the next tick, the same generation: nothing more
@@ -288,7 +289,7 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     // change: published, and the disk thread woken
     controls.feed(.{ .control = .{ .control = knob, .value = top, .t_ns = 2, .level = false } });
     try testing.expect(made.shared.preferences.read(&held) != null);
-    try testing.expectEqual(@as(u16, deck.config.control.vinyl_most_ms), held.deck[0].brake_ms);
+    try testing.expectEqual(@as(u32, deck.config.control.vinyl_most_ms), held.deck[0].brake_ms);
     try testing.expect(held.deck[1].locked);
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
     try testing.expectEqual(@as(u16, deck.config.control.vinyl_most_ms), made.surface(.left).?[0].brake_ms);
@@ -297,5 +298,5 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     file.deck[0].brake_ms = 0;
     made.read.publish(&file);
     controls.look();
-    try testing.expectEqual(@as(u16, deck.config.control.vinyl_most_ms), controls.state.surface[0].settings.brake_ms);
+    try testing.expectEqual(@as(u32, deck.config.control.vinyl_most_ms), controls.state.surface[0].vinyl.times.brake_ms);
 }

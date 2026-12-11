@@ -382,7 +382,7 @@ codec, which writes only what is not the table's default (a file of the defaults
 | Key | Value | Default |
 |---|---|---|
 | `vinyl.brake_ms`, `vinyl.start_ms` | a deck's, 0 to 5,000 | 0 |
-| `vinyl.lift_ms` | a deck's, 0 to 5,000 | 100 (`config.control.lift_default_ms`) |
+| `vinyl.lift_ms` | a deck's, 0 to 5,000 | 100 |
 | `vinyl.locked` | a deck's | off |
 | `jog.display` | one for the machine: `info`, `simple`, `artwork` | `simple` |
 | `mixer.channel_fader_curve`, `mixer.crossfader_curve` | one for the machine: `curve1`, `curve2`, `curve3` | `curve2` |

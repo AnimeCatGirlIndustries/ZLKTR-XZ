@@ -137,11 +137,11 @@ pub const Tempo = struct {
 };
 
 /// The brake's and start's times and the lift ramp, from the surface: each a speed of one
-/// in that time.
+/// in that time. The surface's own until it is read.
 pub const Settings = struct {
-    brake_ms: u16 = 0,
-    start_ms: u16 = 0,
-    lift_ms: u16 = config.control.lift_default_ms,
+    brake_ms: u16 = (command.Surface{}).brake_ms,
+    start_ms: u16 = (command.Surface{}).start_ms,
+    lift_ms: u16 = (command.Surface{}).lift_ms,
 };
 
 pub const Deck = struct {

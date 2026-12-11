@@ -32,6 +32,7 @@ const whole = files.whole;
 const jog_display = @import("../links/jog_display.zig");
 const mixer_frame = @import("../links/mixer_frame.zig");
 
+const Kept = core.control.vinyl.Kept;
 const Socket = board.usb.Socket;
 const sockets = board.usb.sockets;
 
@@ -42,33 +43,20 @@ const Codec = core.config_file.Codec(Table);
 /// The file's name in a drive's root.
 pub const file_name = core.config_file.name;
 
-/// What the controller holds of the settings: each deck's four, and the jogs' display and
-/// the mixer's settings, one for the machine. Plain, no rules: the controller's step makes
-/// them.
+/// What the controller holds of the settings: each deck's four (core's `control.vinyl.Kept`),
+/// and the jogs' display and the mixer's settings, one for the machine. Plain, no rules: the
+/// controller's step makes them.
 pub const Preferences = struct {
-    deck: [board.decks]Deck = @splat(.{}),
+    deck: [board.decks]Kept = @splat((core.control.Vinyl{}).kept()),
     /// What both jogs' displays show; simple by default.
     jog_display: jog_display.Mode = .simple,
     /// The mixer's settings, written in its frame.
     mixer: mixer_frame.Settings = .{},
 
-    pub const Deck = struct {
-        brake_ms: u16 = 0,
-        start_ms: u16 = 0,
-        /// The lift ramp.
-        lift_ms: u16 = config.control.lift_default_ms,
-        locked: bool = false,
-    };
-
     /// As the table's values.
     pub fn values(self: *const Preferences) Table.Values {
         var out: Table.Values = .defaults();
-        for (self.deck, 0..) |d, i| {
-            out.set(row.brake_ms, i, d.brake_ms);
-            out.set(row.start_ms, i, d.start_ms);
-            out.set(row.lift_ms, i, d.lift_ms);
-            out.set(row.locked, i, @intFromBool(d.locked));
-        }
+        for (self.deck, 0..) |d, i| d.into(Table, &out, i);
         out.set(row.jog_display, null, switch (self.jog_display) {
             .info => 0,
             .simple => 1,
@@ -89,12 +77,7 @@ pub const Preferences = struct {
     /// From the table's values.
     pub fn of(from: *const Table.Values) Preferences {
         var out: Preferences = .{};
-        for (&out.deck, 0..) |*d, i| d.* = .{
-            .brake_ms = @intCast(from.v[row.brake_ms][i]),
-            .start_ms = @intCast(from.v[row.start_ms][i]),
-            .lift_ms = @intCast(from.v[row.lift_ms][i]),
-            .locked = from.v[row.locked][i] != 0,
-        };
+        for (&out.deck, 0..) |*d, i| d.* = .of(Table, from, i);
         // the table's option by its index, as core stores it; the table takes no other value
         out.jog_display = switch (from.v[row.jog_display][0]) {
             0 => .info,
@@ -117,10 +100,6 @@ pub const Preferences = struct {
 
 /// Each field's row in the table.
 const row = struct {
-    const brake_ms = Table.find("vinyl.brake_ms").?;
-    const start_ms = Table.find("vinyl.start_ms").?;
-    const lift_ms = Table.find("vinyl.lift_ms").?;
-    const locked = Table.find("vinyl.locked").?;
     const jog_display = Table.find("jog.display").?;
     const channel_fader_curve = Table.find("mixer.channel_fader_curve").?;
     const crossfader_curve = Table.find("mixer.crossfader_curve").?;
@@ -146,14 +125,6 @@ fn mixerChoice(comptime r: usize, comptime E: type, comptime default: E, comptim
 }
 
 comptime {
-    // a field's defaults are the table's, and a value of the table fits the field
-    const d: Preferences.Deck = .{};
-    for ([_]struct { usize, u32 }{ .{ row.brake_ms, d.brake_ms }, .{ row.start_ms, d.start_ms }, .{ row.lift_ms, d.lift_ms }, .{ row.locked, @intFromBool(d.locked) } }) |pair| {
-        std.debug.assert(Table.rows[pair[0]].default == pair[1]);
-        std.debug.assert(Table.rows[pair[0]].scope == .deck);
-    }
-    for ([_]usize{ row.brake_ms, row.start_ms, row.lift_ms }) |r| std.debug.assert(Table.rows[r].kind.integer.max <= std.math.maxInt(u16));
-    std.debug.assert(Table.rows[row.locked].kind == .boolean);
     // the jogs' display: one for the machine, its options the mode's, in its order, its default
     // the field's
     const options = Table.rows[row.jog_display].kind.choice;
@@ -494,7 +465,8 @@ test "a deck's lift ramp is a line of its own, its default writing nothing; and 
     var back: Table.Values = undefined;
     try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse(text, .drive, &defaults, &back));
     try testing.expectEqual(p, Preferences.of(&back));
-    try testing.expectEqual(@as(u16, config.control.lift_default_ms), Preferences.of(&back).deck[1].lift_ms);
+    // the other deck's at the table's default, a tenth of a second
+    try testing.expectEqual(@as(u32, 100), Preferences.of(&back).deck[1].lift_ms);
 }
 
 test "the start's value writes nothing; a change is written whole to USB 1 the wait after it, and nothing more until the next" {
@@ -636,7 +608,7 @@ test "the first drive with a file is the one kept on: USB 1 without one, USB 2 w
     const second = k.next(10 * sec, both, none).?;
     try testing.expectEqual(io.volumeOf(.usb_2), second.remove.volume);
     const ended = try through(&k, second, 10 * sec, both, &hasFile);
-    try testing.expectEqual(@as(u16, 50), ended.read.preferences.deck[0].start_ms);
+    try testing.expectEqual(@as(u32, 50), ended.read.preferences.deck[0].start_ms);
     // the change stands: the held value written to USB 2 at once, the wait long out
     const write = k.next(10 * sec, both, none).?;
     try testing.expectEqual(io.volumeOf(.usb_2), write.open.volume);

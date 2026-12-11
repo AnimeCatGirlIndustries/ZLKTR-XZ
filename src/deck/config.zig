@@ -325,23 +325,15 @@ pub const deck = struct {
     };
 };
 
-/// The control surface as the controller reads it (src/deck/control/).
+/// The control surface as the controller reads it (src/deck/control/), each number given to
+/// zlktr-core's `control` as a parameter.
 pub const control = struct {
-    /// The lift ramp until a hand sets one: a speed of one regained in a tenth of a second,
-    /// lifting the hand off a playing deck. A choice, set by ear at the sitting, until the
-    /// owner sets his own (his words: "set once to preference"; spec/controls.md, "The brake,
-    /// start and lift settings, and the knob").
-    pub const lift_default_ms = 100;
-
-    /// One TEMPO slider's readings: at its bottom stop, at rest in its centre, at its top
-    /// stop. A slider's reading is larger towards the top (src/deck/links/control_map.zig).
-    pub const Slider = struct { bottom: u16, centre: u16, top: u16 };
-
-    /// Each deck's slider, the left then the right, measured on one unit: the extremes seen
-    /// in two sweeps of each that the owner confirmed, and the middle of the readings taken
-    /// at rest in the centre (left 8,062 to 8,199; right 7,644 and 7,711). Another unit's
-    /// will differ.
-    pub const sliders = [_]Slider{
+    /// Each deck's TEMPO slider, the left then the right, measured on one unit: its readings
+    /// at its bottom stop, at rest in its centre, at its top stop, a reading larger towards
+    /// the top (src/deck/links/control_map.zig). The extremes seen in two sweeps of each that
+    /// the owner confirmed, and the middle of the readings taken at rest in the centre (left
+    /// 8,062 to 8,199; right 7,644 and 7,711). Another unit's will differ.
+    pub const sliders = [_]@import("zlktr_core").control.tempo.Calibration{
         .{ .bottom = 17, .centre = 8130, .top = 16354 },
         .{ .bottom = 15, .centre = 7678, .top = 16337 },
     };
@@ -388,17 +380,6 @@ pub const control = struct {
     /// `deck.commands_a_turn`); a hand makes at most a few presses in that time. One past
     /// these is dropped and counted.
     pub const owed_events = 16;
-
-    /// The overlay's time presets, each a brake and a start in milliseconds. The owner's:
-    /// "time should have some defaults like immediate, turnable, power of/slow on". Each sets
-    /// both; the values are a choice, TURNTABLE a direct-drive deck's start to 33 1/3, to
-    /// tune by ear.
-    pub const BrakePreset = struct { brake_ms: u16, start_ms: u16 };
-    pub const brake_presets = struct {
-        pub const immediate: BrakePreset = .{ .brake_ms = 0, .start_ms = 0 };
-        pub const turntable: BrakePreset = .{ .brake_ms = 700, .start_ms = 700 };
-        pub const power: BrakePreset = .{ .brake_ms = 4_000, .start_ms = 2_000 };
-    };
 
     /// A choice: how often the controls thread looks for the touch screen's input device
     /// while it is not open, in milliseconds: finding it reads the names of the kernel's

@@ -21,9 +21,10 @@ const board = @import("board");
 const engine = @import("../engine/root.zig");
 const control_map = @import("../links/control_map.zig");
 const disk = @import("../disk/root.zig");
-const tempo = @import("tempo.zig");
+const core = @import("zlktr_core");
+const MonoNs = core.units.MonoNs;
+const config = @import("../config.zig");
 const surface = @import("surface.zig");
-const settings = @import("settings.zig");
 const touch = @import("../links/touch.zig");
 const targets = @import("../scene/targets.zig");
 const overlay_times = @import("../scene/overlay_times.zig");
@@ -175,13 +176,14 @@ pub fn step(state: *State, input: Input) Effects {
     var effects: Effects = .{};
     switch (input) {
         .control => |change| {
-            const now_ms = change.t_ns / std.time.ns_per_ms;
+            const now: MonoNs = .from(change.t_ns);
             switch (change.control) {
                 // A slider is where it stands: the tempo it asks goes to the deck, which
                 // decides whether it moves the tempo (locked, or not yet caught).
                 .tempo => |deck| {
                     const d = &state.surface[@backingInt(deck)];
-                    if (d.slide(tempo.of(deck, change.value), change.level)) effects.add(.{ .surface = deck });
+                    const ppm = core.control.tempo.ppm(config.control.sliders[@backingInt(deck)], surface.tempo_line, change.value);
+                    if (d.slide(ppm, change.level)) effects.add(.{ .surface = deck });
                 },
                 // LOAD pressed with the browser open asks the disk thread to load the file
                 // chosen on the page shown into the deck's lane, under the next number; on a
@@ -238,16 +240,16 @@ pub fn step(state: *State, input: Input) Effects {
                 .shift => |deck| {
                     const d = &state.surface[@backingInt(deck)];
                     const was = d.down();
-                    d.shift = d.shift.next(change.value != 0, now_ms);
-                    d.settings.follow(d.knob(now_ms));
+                    d.shift = d.shift.next(change.value != 0, now, surface.cool_down_ns);
+                    d.follow(now);
                     if (d.down() != was) effects.add(.{ .surface = deck });
                 },
                 // JOG MODE, the button printed "VINYL": held, the brake knob sets the lift;
                 // let go, it cools down as SHIFT does. The deck is given nothing of it.
                 .jog_mode => |deck| {
                     const d = &state.surface[@backingInt(deck)];
-                    d.jog_mode = d.jog_mode.next(change.value != 0, now_ms);
-                    d.settings.follow(d.knob(now_ms));
+                    d.jog_mode = d.jog_mode.next(change.value != 0, now, surface.cool_down_ns);
+                    d.follow(now);
                 },
                 // TEMPO RESET pressed: the deck's rule, sent with whether SHIFT is down, not
                 // cooling.
@@ -282,8 +284,7 @@ pub fn step(state: *State, input: Input) Effects {
                 // once it has caught the value; a turn past its dead band shows the overlay.
                 .vinyl_speed => |deck| {
                     const d = &state.surface[@backingInt(deck)];
-                    d.settings.follow(d.knob(now_ms));
-                    if (d.settings.turned(change.value, change.level, change.t_ns)) {
+                    if (d.turned(change.value, change.level, change.t_ns)) {
                         state.changed +%= 1;
                         effects.add(.{ .surface = deck });
                     }
@@ -318,9 +319,9 @@ pub fn step(state: *State, input: Input) Effects {
         .decks => |decks| {
             // What each knob sets, again: a cool-down of SHIFT or JOG MODE ended. It moves
             // no level the deck is given.
-            for (&state.surface) |*d| d.settings.follow(d.knob(decks.since_start_ms));
-            // a finger held still past the settling time: its press made where it rests
             const now_ns = decks.since_start_ms * std.time.ns_per_ms;
+            for (&state.surface) |*d| d.follow(.from(now_ns));
+            // a finger held still past the settling time: its press made where it rests
             if (state.press.due(now_ns)) |at| touched(state, at, true, now_ns, &effects);
         },
         // A finger on a deck's block on its flank opens its overlay or keeps it up, at any
@@ -359,7 +360,7 @@ pub fn step(state: *State, input: Input) Effects {
             state.mixer = read.mixer;
             for (&state.surface, read.deck, std.enums.values(board.Deck)) |*d, kept, deck| {
                 const was = d.published();
-                d.settings.apply(kept);
+                d.vinyl.apply(kept);
                 if (!std.meta.eql(was, d.published())) effects.add(.{ .surface = deck });
             }
         },
@@ -373,19 +374,19 @@ pub fn step(state: *State, input: Input) Effects {
 fn touched(state: *State, at: touch.Point, down: bool, t_ns: u64, effects: *Effects) void {
     var covered = false;
     for (&state.surface, std.enums.values(board.Deck)) |*d, deck| {
-        const s = &d.settings;
+        const s = &d.vinyl;
         if (targets.opener(deck).holds(at.x, at.y)) {
-            s.shown(t_ns);
+            d.shown(t_ns);
             covered = true;
             continue;
         }
-        if (!s.overlay.whole(t_ns) or !targets.panel(deck).holds(at.x, at.y)) continue;
-        s.shown(t_ns);
+        if (!d.overlay.whole(t_ns) or !targets.panel(deck).holds(at.x, at.y)) continue;
+        d.shown(t_ns);
         covered = true;
         if (!down) continue;
         const part = targets.hit(deck, at.x, at.y) orelse continue;
         if (s.locked and part != .lock) continue;
-        const preset: settings.Preset = switch (part) {
+        const preset: core.control.vinyl.Preset = switch (part) {
             .lock => {
                 s.toggleLock();
                 state.changed +%= 1;
@@ -525,12 +526,12 @@ pub fn surfaceOf(state: *const State, deck: board.Deck) engine.command.Surface {
 /// What the controls hold of the settings kept on a drive, as the disk thread is given it.
 pub fn preferences(state: *const State) disk.preferences.Preferences {
     var out: disk.preferences.Preferences = .{ .jog_display = state.jog_display, .mixer = state.mixer };
-    for (&out.deck, state.surface) |*kept, d| kept.* = d.settings.kept();
+    for (&out.deck, state.surface) |*kept, d| kept.* = d.vinyl.kept();
     return out;
 }
 
 const testing = std.testing;
-const config = @import("../config.zig");
+const Knob = core.control.vinyl.Knob;
 
 /// A control's change as the decoder tells it.
 fn changed(control: control_map.Control, value: u16) Input {
@@ -591,13 +592,13 @@ test "a slider at rest in its centre asks the track's own speed, once: its wande
     try expectSurface(.left, step(&state, level(.{ .tempo = .left }, 8130)));
     // out of the hold it is another tempo
     try expectSurface(.left, step(&state, changed(.{ .tempo = .left }, 8130 + 97)));
-    try testing.expectEqual(engine.command.Slider{ .ppm = tempo.of(.left, 8130 + 97), .readings = 3 }, surfaceOf(&state, .left).slider.?);
+    try testing.expectEqual(engine.command.Slider{ .ppm = core.control.tempo.ppm(config.control.sliders[0], surface.tempo_line, 8130 + 97), .readings = 3 }, surfaceOf(&state, .left).slider.?);
 }
 
 test "JOG MODE pressed gives the deck nothing: held it only turns the brake knob to the lift" {
     var state: State = .{};
     try expectNothing(step(&state, changed(.{ .jog_mode = .left }, 1)));
-    try testing.expectEqual(settings.Knob.lift, state.surface[0].settings.sets);
+    try testing.expectEqual(Knob.lift, state.surface[0].vinyl.sets);
     try expectNothing(step(&state, changed(.{ .jog_mode = .left }, 0)));
 }
 
@@ -739,7 +740,7 @@ test "SYSTEM asks for pairing, CANCEL ends it, and an overlay takes touches befo
     _ = step(&state, lifted(4));
     _ = step(&state, .{ .pairing = .{} });
     const t = 100 * std.time.ns_per_s;
-    state.surface[0].settings.shown(t);
+    state.surface[0].shown(t);
     // The overlay covers the left of NETWORK's pair row. It must not start pairing.
     const taken = tap(&state, touchAt(pair.x + 5, pair.y + 5, t + overlay_times.pop_ns));
     for (taken.slice()) |effect| try testing.expect(effect != .net);
@@ -909,10 +910,15 @@ fn tap(state: *State, input: Input) Effects {
     return step(state, input);
 }
 
+/// The time VINYL SPEED ADJUST sets as `knob` at `reading`.
+fn knobMs(reading: u16, knob: Knob) u16 {
+    return @intCast(core.control.catchup.value(surface.knob_line, core.control.Vinyl.curve(knob), reading));
+}
+
 /// The knob's reading that sets `ms` or more as the lift, the least.
-fn liftReadingOf(ms: u16) u16 {
+fn liftReadingOf(ms: u32) u16 {
     var r: u16 = 0;
-    while (settings.knobMs(r, .lift) < ms) r += 1;
+    while (knobMs(r, .lift) < ms) r += 1;
     return r;
 }
 
@@ -920,64 +926,64 @@ test "VINYL SPEED ADJUST sets the brake, given the deck; with SHIFT held or in i
     var state: State = .{};
     // power-on: the knob on the brake's 0, a level: caught, nothing given
     try expectNothing(step(&state, level(.{ .vinyl_speed = .left }, 0)));
-    try testing.expect(state.surface[0].settings.caught);
+    try testing.expect(state.surface[0].vinyl.knob.caught);
     try expectSurface(.left, step(&state, knobAt(.left, 200, 1_000)));
-    const brake = settings.knobMs(200, .brake);
+    const brake = knobMs(200, .brake);
     try testing.expectEqual(brake, surfaceOf(&state, .left).brake_ms);
     // SHIFT held: the start, at 0, which the knob at 200 must come back to
     _ = step(&state, changedAt(.{ .shift = .left }, 1, 1_100));
     try expectNothing(step(&state, knobAt(.left, 300, 1_200)));
     // on the start's 0: caught, and nothing moved
     try expectNothing(step(&state, knobAt(.left, 0, 1_300)));
-    try testing.expect(state.surface[0].settings.caught);
+    try testing.expect(state.surface[0].vinyl.knob.caught);
     try expectSurface(.left, step(&state, knobAt(.left, 100, 1_400)));
-    try testing.expectEqual(settings.knobMs(100, .start), surfaceOf(&state, .left).start_ms);
+    try testing.expectEqual(knobMs(100, .start), surfaceOf(&state, .left).start_ms);
     try testing.expectEqual(brake, surfaceOf(&state, .left).brake_ms);
     // SHIFT let go: still the start through its cool-down
     _ = step(&state, changedAt(.{ .shift = .left }, 0, 1_500));
     try expectSurface(.left, step(&state, knobAt(.left, 120, 1_600)));
-    try testing.expectEqual(settings.knobMs(120, .start), surfaceOf(&state, .left).start_ms);
+    try testing.expectEqual(knobMs(120, .start), surfaceOf(&state, .left).start_ms);
     // the cool-down over at the tick: the brake again, which the knob must reach
     _ = step(&state, tickAt(1_500 + config.control.shift_cool_down_ms));
     try expectNothing(step(&state, knobAt(.left, 150, 2_100)));
     try expectSurface(.left, step(&state, knobAt(.left, 220, 2_200)));
-    try testing.expectEqual(settings.knobMs(220, .brake), surfaceOf(&state, .left).brake_ms);
+    try testing.expectEqual(knobMs(220, .brake), surfaceOf(&state, .left).brake_ms);
     // JOG MODE held: the lift, caught when the knob reaches it
     _ = step(&state, changedAt(.{ .jog_mode = .left }, 1, 2_300));
-    const lift = liftReadingOf(config.control.lift_default_ms);
+    const lift = liftReadingOf((core.control.vinyl.Times{}).lift_ms);
     try expectNothing(step(&state, knobAt(.left, lift + 20, 2_400)));
     try expectSurface(.left, step(&state, knobAt(.left, lift - 10, 2_500)));
-    try testing.expectEqual(settings.knobMs(lift - 10, .lift), surfaceOf(&state, .left).lift_ms);
-    try testing.expectEqual(settings.knobMs(220, .brake), surfaceOf(&state, .left).brake_ms);
+    try testing.expectEqual(knobMs(lift - 10, .lift), surfaceOf(&state, .left).lift_ms);
+    try testing.expectEqual(knobMs(220, .brake), surfaceOf(&state, .left).brake_ms);
     // let go, and its cool-down over: the brake again, not caught
     _ = step(&state, changedAt(.{ .jog_mode = .left }, 0, 2_600));
     _ = step(&state, tickAt(2_600 + config.control.shift_cool_down_ms));
-    try testing.expectEqual(settings.Knob.brake, state.surface[0].settings.sets);
-    try testing.expect(!state.surface[0].settings.caught);
+    try testing.expectEqual(Knob.brake, state.surface[0].vinyl.sets);
+    try testing.expect(!state.surface[0].vinyl.knob.caught);
 }
 
 test "a knob's wobble within its dead band is nothing: no value moves and the overlay is not kept up" {
     var state: State = .{};
     _ = step(&state, level(.{ .vinyl_speed = .right }, 0));
     try expectSurface(.right, step(&state, knobAt(.right, 400, 5_000)));
-    const overlay = state.surface[1].settings.overlay;
+    const overlay = state.surface[1].overlay;
     for ([_]u16{ 401, 399, 400 + config.control.knob_dead_band, 400 - config.control.knob_dead_band }) |r| {
         try expectNothing(step(&state, knobAt(.right, r, 6_000)));
     }
-    try testing.expectEqual(overlay, state.surface[1].settings.overlay);
+    try testing.expectEqual(overlay, state.surface[1].overlay);
     try testing.expectEqual(@as(u32, 1), state.changed);
 }
 
 test "a turn of VINYL SPEED ADJUST shows its deck's overlay; the knob's first reading, a level, does not" {
     var state: State = .{};
     _ = step(&state, level(.{ .vinyl_speed = .left }, 300));
-    try testing.expectEqual(overlay_times.Times{}, state.surface[0].settings.overlay);
+    try testing.expectEqual(overlay_times.Times{}, state.surface[0].overlay);
     const t: u64 = 5 * std.time.ns_per_s;
     _ = step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 310, .t_ns = t, .level = false } });
-    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t }, state.surface[0].settings.overlay);
+    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t }, state.surface[0].overlay);
     _ = step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 320, .t_ns = t + 1_000, .level = false } });
-    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t + 1_000 }, state.surface[0].settings.overlay);
-    try testing.expectEqual(overlay_times.Times{}, state.surface[1].settings.overlay);
+    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t + 1_000 }, state.surface[0].overlay);
+    try testing.expectEqual(overlay_times.Times{}, state.surface[1].overlay);
 }
 
 test "the overlay's lock: touched on the whole panel it locks; the knob then sets and gives nothing but still shows the panel; unlocked, the knob catches up" {
@@ -988,24 +994,24 @@ test "the overlay's lock: touched on the whole panel it locks; the knob then set
     const whole = t + overlay_times.pop_ns;
     try expectNothing(tap(&state, touchOn(.left, .lock, whole - 1)));
     _ = step(&state, lifted(whole - 1));
-    try testing.expect(!state.surface[0].settings.locked);
+    try testing.expect(!state.surface[0].vinyl.locked);
     try expectNothing(tap(&state, touchOn(.left, .lock, whole)));
-    try testing.expect(state.surface[0].settings.locked);
+    try testing.expect(state.surface[0].vinyl.locked);
     try expectNothing(tap(&state, touchOn(.left, .lock, whole + 10)));
-    try testing.expect(state.surface[0].settings.locked);
-    try testing.expectEqual(whole + 10, state.surface[0].settings.overlay.adjusted_ns);
+    try testing.expect(state.surface[0].vinyl.locked);
+    try testing.expectEqual(whole + 10, state.surface[0].overlay.adjusted_ns);
     _ = step(&state, lifted(whole + 20));
     const held = surfaceOf(&state, .left);
     try expectNothing(tap(&state, touchOn(.left, .power, whole + 25)));
     _ = step(&state, lifted(whole + 25));
     try expectNothing(step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = config.control.vinyl_top, .t_ns = whole + 30, .level = false } }));
     try testing.expectEqual(held, surfaceOf(&state, .left));
-    try testing.expectEqual(whole + 30, state.surface[0].settings.overlay.adjusted_ns);
+    try testing.expectEqual(whole + 30, state.surface[0].overlay.adjusted_ns);
     // unlocked: the knob stands at the top and the brake low, so it catches up first
     _ = tap(&state, touchOn(.left, .lock, whole + 40));
     _ = step(&state, lifted(whole + 50));
-    try testing.expect(!state.surface[0].settings.locked);
-    try testing.expect(!state.surface[0].settings.caught);
+    try testing.expect(!state.surface[0].vinyl.locked);
+    try testing.expect(!state.surface[0].vinyl.knob.caught);
     try expectNothing(step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 900, .t_ns = whole + 60, .level = false } }));
     try expectSurface(.left, step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 0, .t_ns = whole + 70, .level = false } }));
     try testing.expectEqual(@as(u16, 0), surfaceOf(&state, .left).brake_ms);
@@ -1021,13 +1027,13 @@ test "a time preset touched sets brake and start and is given the deck; the knob
     _ = step(&state, lifted(whole));
     try testing.expectEqual(@as(u16, 700), surfaceOf(&state, .right).brake_ms);
     try testing.expectEqual(@as(u16, 700), surfaceOf(&state, .right).start_ms);
-    try testing.expect(!state.surface[1].settings.caught);
+    try testing.expect(!state.surface[1].vinyl.knob.caught);
     try expectNothing(step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .right }, .value = 140, .t_ns = whole + 1, .level = false } }));
     try expectSurface(.right, step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .right }, .value = 150, .t_ns = whole + 2, .level = false } }));
-    try testing.expectEqual(settings.knobMs(150, .brake), surfaceOf(&state, .right).brake_ms);
+    try testing.expectEqual(knobMs(150, .brake), surfaceOf(&state, .right).brake_ms);
     try expectSurface(.right, tap(&state, touchOn(.right, .power, whole + 3)));
     _ = step(&state, lifted(whole + 3));
-    try testing.expect(settings.Preset.power.holds(state.surface[1].settings));
+    try testing.expect(core.control.vinyl.Preset.power.holds(state.surface[1].vinyl));
 }
 
 test "BEAT and the fractions are refused with no beat grid; a touch off the panel, on the other deck's, or after the panel has begun to go is nothing to it" {
@@ -1040,16 +1046,16 @@ test "BEAT and the fractions are refused with no beat grid; a touch off the pane
         try expectNothing(tap(&state, touchOn(.right, part, whole)));
         _ = step(&state, lifted(whole));
     }
-    try testing.expectEqual(whole, state.surface[1].settings.overlay.adjusted_ns);
+    try testing.expectEqual(whole, state.surface[1].overlay.adjusted_ns);
     _ = tap(&state, touchAt(400, 470, whole + 5));
     _ = step(&state, lifted(whole + 5));
-    try testing.expectEqual(whole, state.surface[1].settings.overlay.adjusted_ns);
+    try testing.expectEqual(whole, state.surface[1].overlay.adjusted_ns);
     _ = tap(&state, touchOn(.left, .lock, whole + 6));
     _ = step(&state, lifted(whole + 6));
-    try testing.expect(!state.surface[0].settings.locked);
-    try testing.expectEqual(overlay_times.Times{}, state.surface[0].settings.overlay);
+    try testing.expect(!state.surface[0].vinyl.locked);
+    try testing.expectEqual(overlay_times.Times{}, state.surface[0].overlay);
     _ = tap(&state, touchOn(.right, .lock, whole + overlay_times.hide_ns + 1));
-    try testing.expect(!state.surface[1].settings.locked);
+    try testing.expect(!state.surface[1].vinyl.locked);
 }
 
 test "a touch on a deck's block on its flank opens its overlay at any time, locked or not, and does nothing else" {
@@ -1058,26 +1064,26 @@ test "a touch on a deck's block on its flank opens its overlay at any time, lock
     const t: u64 = 5 * std.time.ns_per_s;
     try expectNothing(tap(&state, touchAt(opener.x + 1, opener.y + 1, t)));
     _ = step(&state, lifted(t));
-    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t }, state.surface[0].settings.overlay);
-    try testing.expectEqual(overlay_times.Times{}, state.surface[1].settings.overlay);
+    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t }, state.surface[0].overlay);
+    try testing.expectEqual(overlay_times.Times{}, state.surface[1].overlay);
     _ = tap(&state, touchOn(.left, .lock, t + overlay_times.pop_ns));
     _ = step(&state, lifted(t + overlay_times.pop_ns));
-    try testing.expect(state.surface[0].settings.locked);
+    try testing.expect(state.surface[0].vinyl.locked);
     const later = t + 60 * std.time.ns_per_s;
     _ = tap(&state, touchAt(opener.x + 1, opener.y + 1, later));
-    try testing.expectEqual(overlay_times.Times{ .shown_ns = later, .adjusted_ns = later }, state.surface[0].settings.overlay);
-    try testing.expect(state.surface[0].settings.locked);
+    try testing.expectEqual(overlay_times.Times{ .shown_ns = later, .adjusted_ns = later }, state.surface[0].overlay);
+    try testing.expect(state.surface[0].vinyl.locked);
 }
 
 test "the knob's place at power-on sets nothing: the held value stands, and the knob catches up to it" {
     var state: State = .{};
     try expectNothing(step(&state, level(.{ .vinyl_speed = .left }, 511)));
     try testing.expectEqual(@as(u16, 0), surfaceOf(&state, .left).brake_ms);
-    try testing.expect(!state.surface[0].settings.caught);
+    try testing.expect(!state.surface[0].vinyl.knob.caught);
     // turned down through 0: caught at once, and the brake set where it stands
     try expectNothing(step(&state, knobAt(.left, 0, 5_000)));
     try expectSurface(.left, step(&state, knobAt(.left, 100, 6_000)));
-    try testing.expectEqual(settings.knobMs(100, .brake), surfaceOf(&state, .left).brake_ms);
+    try testing.expectEqual(knobMs(100, .brake), surfaceOf(&state, .left).brake_ms);
 }
 
 test "a hand's change is counted: a knob's turn that sets a value, a preset, the lock; not a turn that sets nothing" {
@@ -1098,7 +1104,7 @@ test "a hand's change is counted: a knob's turn that sets a value, a preset, the
     _ = tap(&state, touchOn(.right, .power, whole + 3));
     _ = step(&state, lifted(whole + 3));
     try testing.expectEqual(@as(u32, 4), state.changed);
-    try testing.expectEqual(disk.preferences.Preferences.Deck{ .brake_ms = 4_000, .start_ms = 2_000, .locked = false }, preferences(&state).deck[1]);
+    try testing.expectEqual(core.control.vinyl.Kept{ .brake_ms = 4_000, .start_ms = 2_000, .lift_ms = (core.control.vinyl.Times{}).lift_ms, .locked = false }, preferences(&state).deck[1]);
 }
 
 test "a touch on MIXER's row steps that setting to its next value, round to its first, and is a hand's change kept on a drive; a drive's mixer settings are applied as the rest" {
@@ -1137,13 +1143,13 @@ test "a drive's settings are applied while no hand has changed anything: each de
     _ = step(&state, level(.{ .vinyl_speed = .left }, 0));
     var read: disk.preferences.Preferences = .{};
     read.deck[0] = .{ .brake_ms = 1_000, .start_ms = 500, .lift_ms = 300, .locked = true };
-    read.deck[1] = .{};
+    read.deck[1] = (core.control.Vinyl{}).kept();
     read.jog_display = .artwork;
     // the right deck's are its own already: only the left is given
     try expectSurface(.left, step(&state, .{ .preferences = read }));
     try testing.expectEqual(engine.command.Surface{ .brake_ms = 1_000, .start_ms = 500, .lift_ms = 300 }, surfaceOf(&state, .left));
-    try testing.expect(state.surface[0].settings.locked);
-    try testing.expect(!state.surface[0].settings.caught);
+    try testing.expect(state.surface[0].vinyl.locked);
+    try testing.expect(!state.surface[0].vinyl.knob.caught);
     try testing.expectEqual(@as(u32, 0), state.changed);
     try testing.expectEqual(jog_display.Mode.artwork, state.jog_display);
     try testing.expectEqual(read, preferences(&state));

@@ -19,9 +19,8 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | `src/deck/engine/command.zig` | `Command`, its `Ring`, and `Surface` |
 | `src/deck/threads/deck.zig` | the deck's thread: its jog's node read (`Jog`), the surface and the ring taken each turn |
 | `src/deck/control/step.zig` | `step`, the one writer of the controls' state: `State`, `Input`, `Effect` |
-| `src/deck/control/surface.zig` | one deck's controls: `Hold` (SHIFT, JOG MODE), `Deck`, what is published |
-| `src/deck/control/settings.zig` | `Settings`: brake, start, lift, the lock, the knob's catch-up, the presets, `knobMs` |
-| `src/deck/control/tempo.zig` | a TEMPO slider's reading as the tempo it asks |
+| `src/deck/control/surface.zig` | one deck's controls, `Deck`: SHIFT and JOG MODE, its vinyl, the overlay's times, the slider; what is published; the XDJ-XZ's numbers as core's `control` takes them (`knob_line`, `cool_down_ns`, `tempo_line`) |
+| zlktr-core's `control` (its `docs/spec/control.md`) | what the controls mean, with no XDJ-XZ number in it: `catchup` (an absolute control's reading as a value, its dead band and stop zones, its catch-up), `hold` (`Hold`, up, down or cooling), `tempo` (`ppm`: a slider's reading as a tempo, given its calibration and line), `vinyl` (`Vinyl`: the brake, start and lift, the lock, the presets, the knob; `Kept`, what the settings table keeps of them) |
 | `src/deck/control/jog_view.zig` | what a jog's display shows of a deck, from its report |
 | `src/deck/threads/Controls.zig` | the controls thread: feeds `step`, carries out its effects, writes the jogs' displays |
 | `src/deck/links/Link.zig`, `Reader.zig`, `record.zig` | a link's node opened by its use; its records |
@@ -46,7 +45,7 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | the controls | the deck | levels: SHIFT held, `brake_ms`, `start_ms`, `lift_ms`, the slider's asked tempo | one `rt.Published(Surface)` a deck (`threads/deck.zig`, `Shared.surface`), read once a turn, one attempt. The latest is the truth: nothing is sent again |
 | the controls | the deck | events: `load`, `unload`, `tempo_reset` (with whether SHIFT was down) | the deck's ring (`Shared.commands`, `deck.command_ring`, 64). The controls thread is its one producer. One that finds the ring full is kept (`config.control.owed_events`, 16 a deck) and sent again before any after it, at the next event or tick, in order; one past those is dropped and counted (`events_dropped`, said at the beat) |
 | the deck | every thread | its report | `Shared.report`, published once a turn |
-| the controls | the screen | each deck's `Settings`, which value the knob sets, the menu, the browser, the jog display's mode, counts | `Controls.Shared.said`, published after each wake |
+| the controls | the screen | each deck's `scene/overlay.zig` `PanelView` (its `Vinyl`, the overlay's times, which value the knob sets), the menu, the browser, the jog display's mode, counts | `Controls.Shared.said`, published after each wake |
 | the controls | the disk thread | what is kept in `deck.conf` | `Controls.Shared.preferences`, published at the start and after each change a hand makes, with the disk thread's wake |
 | the disk thread | the controls | each lane's state, a drive's settings, the file list | published values, read on the controls' tick (`control.tick_ms`, 10) |
 | the controls | the jog's link | the display's frames | a write-only open of the node; up to `control.jog_frames_a_tick` (4) a tick, each when the node is writable |
@@ -337,17 +336,19 @@ waits `control.stop_within_ms` (500) for the decks before the outputs go down wi
 
 ### SHIFT and JOG MODE
 
-Each is a `Hold`: `up`, `down`, or `cooling` until a time. Let go after being down, it cools
-for `control.shift_cool_down_ms` (500), then is up. The cool-down is the knob's alone: the
+Each is core's `control.Hold`: `up`, `down`, or `cooling` until a time. Let go after being
+down, it cools for `control.shift_cool_down_ms` (500, given core in nanoseconds as
+`surface.cool_down_ns`), then is up. The cool-down is the knob's alone: the
 deck is published only whether SHIFT is down, and `tempo_reset` carries only whether SHIFT is
 down. The deck is given nothing of JOG MODE.
 
 ### The brake, start and lift settings, and the knob
 
-`Settings`, a deck each: `brake_ms`, `start_ms`, `lift_ms` (each 0 to `control.vinyl_most_ms`,
-5,000), `locked`, the overlay's times, and the knob's `reading`,
-`knob_ms`, `caught` and `sets`. Each time is a rate: the time to change the speed by one.
-The lift is `control.lift_default_ms` (100) until it is set.
+Core's `control.Vinyl`, a deck each (`surface.Deck.vinyl`): its `times`, `brake_ms`,
+`start_ms`, `lift_ms` (each 0 to its row's top in core's settings table, 5,000), `locked`,
+the knob's catch (`reading`, `place`, `caught`) and what the knob `sets`. The overlay's times
+are beside it, `surface.Deck.overlay`. Each time is a rate: the time to change the speed by
+one. Each is its row's default until it is set: the lift 100, the brake and the start 0.
 
 | Held | VINYL SPEED ADJUST sets |
 |---|---|
@@ -357,23 +358,23 @@ The lift is `control.lift_default_ms` (100) until it is set.
 
 | Rule | |
 |---|---|
-| A reading as a time | `knobMs`, by what the knob sets: within `control.knob_dead_band` (8) of 0 it is 0; within it of `control.vinyl_top` (1,023), or above, it is 5,000. Between, a line for the brake and the start, and its square for the lift: a lift is set in tens to hundreds of milliseconds, where the line moves about 45 ms a step past the dead band and the square about 13 at the default 100 ms; a second of lift is under half the knob's travel (Proposed: for the owner's hand at the unit). The square keeps the whole 0 to 5,000, so every lift a drive holds is reached. A value held at either end is caught at its stop. When what the knob sets changes, its place is read again on the new value's line |
+| A reading as a time | core's `catchup.value` on `surface.knob_line`, its curve by what the knob sets (`Vinyl.curve`): within `control.knob_dead_band` (8) of 0 it is 0; within it of `control.vinyl_top` (1,023), or above, it is 5,000. Between, a line for the brake and the start, and its square for the lift: a lift is set in tens to hundreds of milliseconds, where the line moves about 45 ms a step past the dead band and the square about 13 at the default 100 ms; a second of lift is under half the knob's travel (Proposed: for the owner's hand at the unit). The square keeps the whole 0 to 5,000, so every lift a drive holds is reached. A value held at either end is caught at its stop. When what the knob sets changes, its place is read again on the new value's line |
 | The dead band | a change within `control.knob_dead_band` of the last change's reading is nothing: no value moves and the overlay is not kept up. A level (a link's first reply, or the first after lost replies) within the band is nothing as well; past it, it is taken and shows nothing. The first reading of all is taken whatever it is |
 | Catch-up | the knob is absolute. It sets nothing until its reading reaches or passes the value it sets, then follows it. Never read before, it catches only on the value |
 | What uncatches it | the program's start; what it sets changing (SHIFT or JOG MODE held, or a cool-down's end); a preset; an unlock; a drive's settings. After each it is caught only if it stands on the value |
 | Not caught | the screen shows the knob's own place, blinking (`scene/overlay.zig`; `screen.blink_frames`, 15 refreshes on and 15 off) |
-| A preset | sets brake and start together, not the lift; refused while locked. `control.brake_presets`: IMMEDIATE 0 and 0, TURNTABLE 700 and 700, POWER OFF / SLOW ON 4,000 and 2,000 |
+| A preset | sets brake and start together, not the lift; refused while locked. Core's `vinyl.presets`: IMMEDIATE 0 and 0, TURNTABLE 700 and 700, POWER OFF / SLOW ON 4,000 and 2,000 |
 | Locked | the knob sets nothing and publishes nothing; a turn still shows the overlay. Of the overlay only the lock takes a touch |
-| A hand's change | a turn that set a value, a preset, the lock toggled, the jog display's mode touched: `State.changed` is counted, and the deck's surface is published when a time moved |
+| A hand's change | a turn that set a value (core's `Turned.moved`), a preset, the lock toggled, the jog display's mode touched: `State.changed` is counted, and the deck's surface is published when a time moved |
 
 ### The overlay
 
-One a deck, `Settings.overlay` (`scene/targets.zig`, `Times`: when it began to show, when it
-was last adjusted).
+One a deck, `surface.Deck.overlay` (`scene/overlay_times.zig`, `Times`: when it began to show,
+when it was last adjusted), moved by `Deck.shown`.
 
 | Event | Does |
 |---|---|
-| The knob turned past its dead band, locked or not | shows the overlay, or keeps it up |
+| The knob turned past its dead band, locked or not (core's `Turned.seen`) | shows the overlay, or keeps it up |
 | A touch on the deck's block on its flank (`targets.opener`), at any time | the same |
 | A touch on the panel while it is whole | keeps it up; put down on a target, that target's action: a preset, or the lock |
 | `control.overlay_hide_ms` (1,500) after the last adjustment | it hides |
@@ -404,7 +405,8 @@ and BEAT with its fractions, which take no touch.
 
 ### The TEMPO slider and TEMPO RESET
 
-`tempo.of(deck, reading)`: within `control.tempo_hold` (96) readings of the slider's centre
+Core's `tempo.ppm`, given the deck's slider's calibration (`control.sliders`) and
+`surface.tempo_line`: within `control.tempo_hold` (96) readings of the slider's centre
 the tempo is exactly 0; either side a line to `control.tempo_range_ppm` (100,000) at the
 stop, held there past it. Towards the top is slower. Each slider has its own bottom, centre
 and top (`control.sliders`). The surface's `slider` is published when the reading asks
@@ -510,7 +512,7 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 | `src/deck/jog/tracker.zig` | `deck` | the speed of a period both ways; no period; ten turns through the wrap; the first reply (in a jog described by the test); the touch's edges; due and the fall; sparse steady replies; the wait held to 10 ms; replies with the count standing; a gap in which the platter came to rest; a gap in the numbers; the link not answering; a turn-round; a time between two replies; past the newest |
 | `src/deck/engine/platter.zig` | `deck` | the follow point and the band; the correction; a count's frames; the nudge's bend |
 | `src/deck/engine/deck.zig` | `deck` | every transition through `next` and a block's step and making: a steady drag, ten held turns, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the provisional let-go, a flick past 8, a nudge, a scrub, a load in a spin, the coast, a press and a braking hand in a spin, a drift under the hand's speed not caught, a slow move, a creep, a hand found down when the link answers again |
-| `src/deck/control/step.zig`, `settings.zig`, `surface.zig`, `tempo.zig` | `deck` | the slider; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up, dead band and stops; the presets; the lock; the overlay; LOAD; the outputs; a drive's settings |
+| `src/deck/control/step.zig`, `surface.zig` | `deck` | the slider; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up and dead band through the step; the presets; the lock; the overlay; LOAD; the outputs; a drive's settings. The catch-up, the stops, `Hold`, the slider's line, the presets and the lock on their own are core's tests, beside `src/control/` there |
 | `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: a surface published whatever the ring holds, the events a full ring refused sent at the next look in order, one past those kept dropped and counted, the settings published at a hand's change, a drive's file applied once |
 | `tests/machine/far/jog_test.zig` | `far-jog-machine`, area `far` | a deck's thread reading its jog at the far end: a held platter through the wrap, let-gos on a stopped deck, a platter stopped dead, the link dropped and back, PLAY, the display written to the same node meanwhile |
 | `tests/machine/far/controls_test.zig` | `far-machine`, area `far` | the controls thread on its links: the slider, the outputs, LOAD, each jog's display, a jog's device removed and added, the knob and the overlay's lock, JOG MODE held while the knob sets the lift, TEMPO RESET pressed with SHIFT |
@@ -605,9 +607,9 @@ to core", "Controls: what a control means"):
 | File | Refactor | To core |
 |---|---|---|
 | `control/step.zig` (992 lines) | one function over five concerns: a deck's controls (SHIFT, JOG MODE, the knob, the slider, TEMPO RESET), loads (LOAD and the lanes), the menu, browser and pairing (the touch screen's routing and the browse encoder), the outputs, a drive's settings. Split into a sub-step for each, each with its own part of `State` and its own tests, under the one `step` that stays the only writer. `Input.control` is `control_map.Change`, whose `Control` is the XDJ-XZ's map: the step should take a controller's vocabulary (a deck's slider, its SHIFT, its knob, its loop keys) that the map produces, so the map is the only file that knows bytes | the deck's controls' rules, once they take that vocabulary: what a slider, a SHIFT, a knob mean to a deck is another controller's too. The touch routing stays: it is this panel's geometry (`scene/targets.zig`) |
-| `control/settings.zig` | three things in one: an absolute control with catch-up, a dead band and stop zones; the brake, start and lift settings and presets; the overlay's `Times`, which is the screen's. It imports `disk/preferences.zig` for `Kept`, the wrong way round: the settings are what is kept, so `deck.conf`'s value should take the settings' type, or both core's settings table's | the catch-up control, given its range, its top and its band as parameters in place of `config.control`; the vinyl times and presets as a model. The overlay's times stay with the screen |
-| `control/surface.zig` | `Hold` (up, down, cooling) is generic; `Deck` is what this thread publishes, tied to `engine.command.Surface` | `Hold`, with its cool-down a parameter. `Deck` and the `Surface` it makes go with the board's "A deck's model" decision |
-| `control/tempo.zig` | the line (a detent around a centre, a range at each stop, held past it) and one unit's calibration (`config.control.sliders`) are in one function keyed by `board.Deck` | the line, taking a calibration; the calibration stays in `config.zig` as the XDJ-XZ's |
+| `control/settings.zig` | done: deleted. `deck.conf`'s value takes core's `vinyl.Kept`, read and written through the settings table (`Kept.of`, `into`) | done: core's `catchup` and `vinyl` (core `c2e8783`), the knob's range, top and band given as `surface.knob_line`. The overlay's times stay with the screen, beside the deck's `Vinyl` in `surface.Deck` |
+| `control/surface.zig` | done: `Hold` gone from it; `Deck` is what this thread publishes, tied to `engine.command.Surface` | done for `Hold`: core's `hold`, its cool-down a parameter. `Deck` and the `Surface` it makes go with the board's "A deck's model" decision |
+| `control/tempo.zig` | done: deleted; the step calls core's `tempo.ppm` with the deck's calibration | done: core's `tempo`; the calibration stays in `config.zig` as the XDJ-XZ's |
 | `threads/Controls.zig` (662 lines) | two jobs: the controls (links, the touch screen, the step, its effects) and the jogs' displays (`JogDisplay`, `viewJogs`, `takeArt`, `writeJog`, about 200 lines). The displays could be a module of their own the thread calls, as the links line's. | none: it is the thread, the links' nodes, `io_uring` and `os` |
 
 Never measured on the unit:
@@ -616,8 +618,8 @@ Never measured on the unit:
 - `deck.jog.counts_a_turn` (6,480) is the stock application's constant, never checked over whole turns; the two quarter turns read 1,720 to 1,753 counts each.
 - First guesses, all under `deck.jog`: `look_back_ms` (2), `release_ms` (25), `hand_speed_ppm` (250,000), `grab_drop_ppm` and `grab_window_ms` (25% in 20 ms), `rest_after_ms` (10), `cadence_most_ms` (10).
 - `deck.jog.hold_band` (24) is untuned. Under a resting touch the first 24 counts of a slow move are silent, then caught up at the correction's floor: on real data about 330 ms of hand movement.
-- `control.knob_dead_band` (8) and `control.lift_default_ms` (100) are unmeasured. Which stop of the knob reads 0 is not recorded.
+- `control.knob_dead_band` (8) and the lift's default (100, core's settings table) are unmeasured. Which stop of the knob reads 0 is not recorded.
 - Which way a TEMPO slider is faster on the stock unit is unconfirmed; the top is taken as slower. The sliders' readings (`control.sliders`) are one unit's.
-- The brake presets' values are untuned.
+- The presets' values (core's `vinyl.presets`) are untuned.
 
 Defects: none known.
