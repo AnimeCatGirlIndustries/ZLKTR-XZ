@@ -37,9 +37,9 @@ real-time priorities, the links' table, the USB sockets. The drawing library, a 
 commands with no I/O, is zlktr-core's `draw`.
 
 Two of the deck program's own parts are modules too, so that the screen is built apart from
-the rest of it: `src/deck/config.zig` (`config`, the deck's numbers, imported by the deck's
-library and the screen alike) and `src/deck/scene/` (`scene`, the screen as data: it imports
-core, its `draw` among it, `board` and `config`, and nothing else of the program). The program's side of
+the rest of it: `src/deck/config.zig` (`config`, the deck's numbers) and `src/deck/scene/` (`scene`, the screen as data: it imports
+core, its `draw` among it, and nothing else; the machine's numbers reach it as one
+compile-time value, `Scene(layout)`, made once in `src/deck/screen.zig` from `config`). The program's side of
 the screen, what it says of the program's state, is `threads/screen_model.zig`.
 
 The shared library, ZLKTR-Core, is imported as `zlktr_core`. The build takes its sources at

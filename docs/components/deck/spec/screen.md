@@ -23,6 +23,8 @@ is in [net.md](net.md).
 | `src/deck/threads/screen_model.zig` | the screen's model made from the program: a deck's view, what each menu row says, the browser's page |
 | `src/deck/scene/browser.zig` | the file browser |
 | `src/deck/scene/pairing.zig` | the pairing code's box |
+| `src/deck/scene/root.zig`, `src/deck/scene/layout.zig` | `Scene(layout)`, the namespace every part is reached through, and `Layout`, a machine's numbers for its screen as one compile-time value |
+| `src/deck/screen.zig` | the deck's one instance: the scene at the XDJ-XZ's layout, every number `config`'s |
 | `src/deck/scene/targets.zig` | every touch target's place; read by the scene and by the controller |
 | `src/deck/control/menu.zig` | the settings menu's content, the program's: its tabs and their names, each tab's rows, what a touch on a row acts on |
 | `src/deck/scene/overlay_times.zig` | when a deck's panel is out, from the controller's two times; read by both |
@@ -612,10 +614,13 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - The drawing library is core's `draw`, moved as it was (core's plan step 35).
 - The scene takes a screen model: plain fields, or types that are core's, filled by the
   draw thread from what it reads (`threads/screen_model.zig`, the program's side). The
-  scene is a module of its own (`zbuild/program.zig`, `scene`): it imports `draw`, core, the
-  board's facts and the deck's numbers (`config`, itself a module the deck's library shares)
-  and nothing else, and its pure tests are a binary of their own (`scene`), so it is built
-  apart from the deck. It is ready to move to core beside `draw`: the desktop builds the
+  scene is a module of its own (`zbuild/program.zig`, `scene`): it imports core (its `draw`
+  among it) and nothing else; a machine's numbers reach it as one compile-time value,
+  `Scene(layout)` (`scene/layout.zig`'s `Layout`: integers, the deck enum type, times in
+  nanoseconds), which the deck makes once from `config` (`src/deck/screen.zig`). Each part
+  is `Of(N)` over that namespace, its tests in it, run at the tests' layout
+  (`layout.for_tests`, the XDJ-XZ's), and the scene's tests are a binary of their own
+  (`scene`), so it is built apart from the deck. It is ready to move to core beside `draw`: the desktop builds the
   same list from a model it makes. Type by type, nothing of the program's kept in two
   places:
 
@@ -648,4 +653,4 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
 - MENU, BROWSE, the browse knob's push and its rotation are candidate fields of the control map (`links/control_map.zig`), each from a few presses or clicks in one capture.
-- The scene's numbers are the deck's `config` (`panel`, `screen`, the arena's rate, the overlay's two times): carried with it when it moves to core, or given it there as compile-time parameters ("Portability" above).
+- The scene's own tests carry the XDJ-XZ's layout as their data (`layout.for_tests`), beside the program's `config`, which gives the running scene its values: a change to a layout number is made in both, and the tests then say what moved.

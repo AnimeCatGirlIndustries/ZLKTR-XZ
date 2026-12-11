@@ -4,7 +4,7 @@
 //! (`scene.targets`); what each row says is `threads/screen_model.zig`'s.
 const std = @import("std");
 const config = @import("config");
-const targets = @import("scene").targets;
+const targets = @import("../screen.zig").scene.targets;
 
 /// The menu's tabs, left to right.
 pub const Tab = enum(u8) { deck, mixer, system, info, network };

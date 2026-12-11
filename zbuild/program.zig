@@ -30,18 +30,17 @@ pub fn config(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
 }
 
 /// The screen as data (src/deck/scene/), for one target and mode: a module of its own, so
-/// that it imports nothing of the program but its numbers (docs/components/deck/spec/
-/// screen.md, "Portability"): zlktr-core (its drawing library among it), the board's facts, the deck's
-/// numbers, and its face (vendor/spleen/), read at compile time by its face.zig.
-pub fn scene(b: *std.Build, core_module: *std.Build.Module, board_module: *std.Build.Module, config_module: *std.Build.Module) *std.Build.Module {
+/// that it imports nothing of the program (docs/components/deck/spec/screen.md,
+/// "Portability"): zlktr-core (its drawing library among it), and its face (vendor/spleen/),
+/// read at compile time by its face.zig. A machine's numbers reach it as a compile-time value,
+/// `Scene(layout)`, which the deck makes once (src/deck/screen.zig).
+pub fn scene(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
     const module = b.createModule(.{
         .root_source_file = b.path("src/deck/scene/root.zig"),
         .target = core_module.resolved_target,
         .optimize = core_module.optimize,
         .imports = &.{
             .{ .name = "zlktr_core", .module = core_module },
-            .{ .name = "board", .module = board_module },
-            .{ .name = "config", .module = config_module },
         },
     });
     module.addAnonymousImport("spleen", .{ .root_source_file = b.path("vendor/spleen/spleen-8x16-latin1.bdf") });

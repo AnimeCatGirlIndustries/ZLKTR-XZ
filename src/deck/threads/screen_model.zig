@@ -23,7 +23,7 @@ const info = @import("../app/info.zig");
 const Connection = @import("../net/connection.zig").Connection;
 const jog_display = @import("../links/jog_display.zig");
 const mixer_frame = @import("../links/mixer_frame.zig");
-const scene = @import("scene");
+const scene = @import("../screen.zig").scene;
 
 const targets = scene.targets;
 const menus = @import("../control/menu.zig");

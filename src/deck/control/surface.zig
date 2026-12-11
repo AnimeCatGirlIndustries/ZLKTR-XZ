@@ -15,7 +15,7 @@ const core = @import("zlktr_core");
 const board = @import("board");
 const config = @import("config");
 const command = @import("../engine/command.zig");
-const overlay_times = @import("scene").overlay_times;
+const overlay_times = @import("../screen.zig").scene.overlay_times;
 
 const control = core.control;
 const MonoNs = core.units.MonoNs;

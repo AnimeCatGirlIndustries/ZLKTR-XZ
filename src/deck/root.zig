@@ -41,7 +41,7 @@ pub const disk = @import("disk/root.zig");
 pub const net = @import("net/root.zig");
 pub const threads = @import("threads/root.zig");
 pub const audio = @import("audio/root.zig");
-pub const scene = @import("scene");
+pub const scene = @import("screen.zig").scene;
 pub const display = @import("display/root.zig");
 
 test {

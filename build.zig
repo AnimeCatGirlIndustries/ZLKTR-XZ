@@ -99,8 +99,8 @@ pub fn build(b: *std.Build) void {
     // the deck's numbers, and the screen as data apart from the program, which imports them
     const host_config = program.config(b, host_core);
     const deck_config = program.config(b, deck_core);
-    const host_scene = program.scene(b, host_core, host_board, host_config);
-    const deck_scene = program.scene(b, deck_core, deck_board, deck_config);
+    const host_scene = program.scene(b, host_core);
+    const deck_scene = program.scene(b, deck_core);
     const host_library = program.deckLibrary(b, host_core, host_os, host_board, host_config, host_scene, build_version);
     const deck_library = program.deckLibrary(b, deck_core, deck_os, deck_board, deck_config, deck_scene, build_version);
 
