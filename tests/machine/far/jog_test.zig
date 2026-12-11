@@ -293,8 +293,8 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     sent +%= 1;
     try running.taken(sent);
     try running.until(atRest, "the platter at rest after its let-go");
-    const followed = anchor_place + engine.platter.framesOfPlace(counted * deck.jog.tracker.one);
-    if (@abs(placeOf(&running.report) - followed) > engine.platter.count_frames) {
+    const followed = anchor_place + deck.jog.Platter.framesOfPlace(counted * deck.jog.tracker.one);
+    if (@abs(placeOf(&running.report) - followed) > deck.jog.Platter.count_frames) {
         std.debug.print("at rest after the let-go, the deck at {d}, the counts at {d}: its report {any}\n", .{ running.report.at.frame, followed >> 32, running.report });
         return error.TestUnexpectedResult;
     }
@@ -392,9 +392,9 @@ test "let go on a stopped deck, at several speeds either way and however its rep
         // where the coast ended
         try running.taken(sent);
         try running.until(atRest, "the platter at rest after its let-go");
-        const want = anchor + engine.platter.framesOfPlace(counted * deck.jog.tracker.one);
+        const want = anchor + deck.jog.Platter.framesOfPlace(counted * deck.jog.tracker.one);
         const at = placeOf(&running.report);
-        if (@abs(at - want) > engine.platter.count_frames) {
+        if (@abs(at - want) > deck.jog.Platter.count_frames) {
             std.debug.print("{s}: at rest at frame {d}, the counts at {d}: its report {any}\n", .{ coast.what, at >> 32, want >> 32, running.report });
             failed = true;
         }
@@ -423,14 +423,14 @@ test "a platter under the hand stopped dead from 5.6 times the record's speed: t
     }
     platter.rest();
     platter.send(.jog_l);
-    const want = anchor + engine.platter.framesOfPlace(1200 * deck.jog.tracker.one);
+    const want = anchor + deck.jog.Platter.framesOfPlace(1200 * deck.jog.tracker.one);
     // on its place within a block of the deck's taking the stop in: 500 ms holds the far end's
     // and the machine's own delays, where the correction's floor took over a second to crawl
     // back from the far end's cadence of run-on
     const limit = os.sys.monotonicNs() + 500 * std.time.ns_per_ms;
     while (true) {
         running.look();
-        if (held(&running) and running.report.step == 0 and @abs(placeOf(&running.report) - want) <= engine.platter.count_frames) break;
+        if (held(&running) and running.report.step == 0 and @abs(placeOf(&running.report) - want) <= deck.jog.Platter.count_frames) break;
         if (os.sys.monotonicNs() > limit) {
             std.debug.print("stopped dead, not on its place within 500 ms: the deck at {d}, the counts at {d}: its report {any}\n", .{ running.report.at.frame, want >> 32, running.report });
             return error.TestUnexpectedResult;

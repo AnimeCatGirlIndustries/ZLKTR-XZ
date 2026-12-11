@@ -10,7 +10,7 @@ is pure and runs on a deck's thread ([deck-thread.md](deck-thread.md)).
 |---|---|---|
 | `block.zig` | `Made`, `make`: a deck's block | here |
 | `deck.zig` | `Deck`, `next`, `stepOf`, `step`, `make`: a deck's state, an event applied, a block's step, a block made of the deck | [deck.md](deck.md); `make`'s call of the block [below](#how-a-deck-calls-it) |
-| `platter.zig` | the platter's state machine | [controls.md](controls.md) |
+| `platter` | the platter's state machine: core's `jog.platter`, the deck's `Platter` in `jog/root.zig` | [controls.md](controls.md) |
 | `command.zig` | `Command`, `Ring`, `Surface`: what a deck is sent | [deck.md](deck.md) |
 | `report.zig` | `Report`, `Counts`, `Episode`, `Watch`, `Trace`: what a deck says and counts | [deck.md](deck.md), [deck-thread.md](deck-thread.md#what-it-says) |
 

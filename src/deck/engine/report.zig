@@ -12,7 +12,7 @@ const Loaded = @import("../arena/arena.zig").Loaded;
 const block = @import("block.zig");
 const command = @import("command.zig");
 const deck = @import("deck.zig");
-const platter = @import("platter.zig");
+const platter = @import("zlktr_core").jog.platter;
 
 const Position = sinc.position.Position;
 const Step = sinc.position.Step;
@@ -620,7 +620,7 @@ test "a watched hold, then its spin: each said when it ends, with its length, it
     r.given_up = 0;
     r.past_newest = false;
     w.block(&r, 2 * unit);
-    const spin: platter.State = .{ .spin = .{ .ref = .{ .speed = 0, .ns = 0, .count = 0, .frame = 0 } } };
+    const spin: platter.State = .{ .spin = .{ .ref = .{ .speed = 0, .time = .from(0), .count = 0, .frame = 0 } } };
     const hold = w.saw(spin, 1_250_000_000, -3 * @divTrunc(unit, 2)).?;
     try testing.expectEqual(platter.Tag.held, hold.left);
     try testing.expectEqual(platter.Tag.spin, hold.to);

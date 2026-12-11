@@ -115,7 +115,7 @@ const Replay = struct {
                 self.wake = try num(u64, &w);
                 const reply: deck_lib.jog.reply.Reply = .{ .play = play, .cue = cue, .down = down, .touch = touch, .count = count, .period = if (period == 0) null else period };
                 try self.write(.{ .reply = .{ .ns = ns, .count = count, .period = period, .down = down, .touch = touch, .play = play, .cue = cue, .wake = self.wake } });
-                const edges = self.jog.feed(reply.sample(), ns, self.seq);
+                const edges = self.jog.feed(reply.sample(), .from(ns), self.seq);
                 self.seq +%= 1;
                 self.replies += 1;
                 self.apply(.{ .reply = .{ .edges = edges, .pressed = self.keys.feed(reply), .ns = ns } });
@@ -123,7 +123,7 @@ const Replay = struct {
             'l' => {
                 self.wake = try num(u64, &w);
                 try self.write(.{ .lost = self.wake });
-                self.apply(.{ .reply = .{ .edges = self.jog.lost(self.wake), .pressed = self.keys.lost(), .ns = self.wake } });
+                self.apply(.{ .reply = .{ .edges = self.jog.lost(.from(self.wake)), .pressed = self.keys.lost(), .ns = self.wake } });
             },
             'u' => {
                 self.wake = try num(u64, &w);

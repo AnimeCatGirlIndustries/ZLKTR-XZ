@@ -12,7 +12,7 @@
 //! The deck learns of the world three ways: events on its ring (a load, an unload, TEMPO
 //! RESET), the controls' levels on a published surface (SHIFT, the brake, start and lift
 //! times, the slider), and its own jog's replies, which its tracker takes in and whose
-//! edges come here. The platter's state machine (`platter.zig`) gates them.
+//! edges come here. The platter's state machine (`zlktr_core.jog.platter`) gates them.
 //!
 //! What the deck's own motor wants is the tempo's step while it plays and nothing while it
 //! is stopped, and it goes there over the start or brake time, or at once when that is 0:
@@ -26,9 +26,11 @@ const sinc = @import("zlktr_core").sinc;
 const resample = sinc.Resampler(sinc.shape.shared);
 const block = @import("block.zig");
 const command = @import("command.zig");
-const platter = @import("platter.zig");
-const tracker = @import("../jog/tracker.zig");
+const platter = @import("zlktr_core").jog.platter;
+const tracker = @import("zlktr_core").jog.tracker;
 const Tracker = @import("../jog/root.zig").Tracker;
+const Platter = @import("../jog/root.zig").Platter;
+const MonoNs = @import("zlktr_core").units.MonoNs;
 const Loaded = @import("../arena/arena.zig").Loaded;
 
 const Position = sinc.position.Position;
@@ -232,8 +234,8 @@ fn within(at: i64, frames: u32) u64 {
 /// What the platter's state machine needs of the deck at `wake_ns`, with its thresholds.
 fn seenOf(deck: Deck, limits: *const platter.Limits, wake_ns: u64) platter.Seen {
     return switch (deck.track) {
-        .empty => .{ .limits = limits, .at = 0, .step = 0, .motor = 0, .wake_ns = wake_ns, .shift = deck.shift },
-        .loaded => |playing| .{ .limits = limits, .at = @intCast(playing.at.fixed()), .step = playing.step, .motor = playing.motor, .wake_ns = wake_ns, .shift = deck.shift, .frames = playing.frames },
+        .empty => .{ .limits = limits.*, .at = 0, .step = 0, .motor = 0, .wake = .from(wake_ns), .shift = deck.shift },
+        .loaded => |playing| .{ .limits = limits.*, .at = @intCast(playing.at.fixed()), .step = playing.step, .motor = playing.motor, .wake = .from(wake_ns), .shift = deck.shift, .frames = playing.frames },
     };
 }
 
@@ -275,12 +277,12 @@ fn taken(deck: Deck, jog_: *const Tracker, limits: *const platter.Limits, event:
                     .at = .{ .frame = 0 },
                     .transport = .stopped,
                 } };
-                to.platter = platter.loaded(deck.platter, jog_, wake_ns);
+                to.platter = Platter.loaded(deck.platter, jog_, .from(wake_ns));
                 return .{ .deck = to, .cut = if (sounding) .replaced else null };
             },
             .unload => {
                 to.track = .empty;
-                to.platter = platter.loaded(deck.platter, jog_, wake_ns);
+                to.platter = Platter.loaded(deck.platter, jog_, .from(wake_ns));
                 return .{ .deck = to, .cut = if (sounding) .replaced else null };
             },
             // locked, it unlocks and the slider catches up to the tempo; else with SHIFT
@@ -324,7 +326,7 @@ fn taken(deck: Deck, jog_: *const Tracker, limits: *const platter.Limits, event:
             to.shift = surface.shift;
             to.adjust = surface.adjust;
             // SHIFT let go: a scrub ends (no cool-down for the jog)
-            if (deck.shift and !surface.shift) to.platter = platter.unshifted(deck.platter, jog_, seenOf(to, limits, wake_ns));
+            if (deck.shift and !surface.shift) to.platter = Platter.unshifted(deck.platter, jog_, seenOf(to, limits, wake_ns));
             if (surface.slider) |slider| slid(&to, slider);
             return .{ .deck = to };
         },
@@ -341,7 +343,7 @@ fn taken(deck: Deck, jog_: *const Tracker, limits: *const platter.Limits, event:
             }
             const seen = seenOf(to, limits, wake_ns);
             if (reply.edges.touch) |on| {
-                const moved = platter.touched(to.platter, jog_, seen, on);
+                const moved = Platter.touched(to.platter, jog_, seen, on);
                 out.deck.platter = moved.state;
                 out.noted = moved.noted;
             }
@@ -349,7 +351,7 @@ fn taken(deck: Deck, jog_: *const Tracker, limits: *const platter.Limits, event:
             if (reply.pressed.cue) out.cut = pressCue(&out.deck, jog_) orelse out.cut;
             if (reply.pressed.cue_up) out.cut = letGoCue(&out.deck, jog_) orelse out.cut;
             if (reply.edges.moved != 0) {
-                const moved = platter.turned(out.deck.platter, jog_, seenOf(out.deck, limits, wake_ns), reply.edges.moved, reply.ns);
+                const moved = Platter.turned(out.deck.platter, jog_, seenOf(out.deck, limits, wake_ns), reply.edges.moved, .from(reply.ns));
                 out.deck.platter = moved.state;
                 out.noted = moved.noted orelse out.noted;
             }
@@ -410,7 +412,7 @@ fn pressCue(deck: *Deck, jog_: *const Tracker) ?Cut {
     if (deck.platter == .scrub) return null;
     if (playing.transport == .playing) {
         stopAt(playing, playing.cue);
-        deck.platter = platter.cued(deck.platter, jog_, playing.cue);
+        deck.platter = Platter.cued(deck.platter, jog_, playing.cue);
         return .cue;
     }
     const on_cue = playing.at.part == 0 and playing.at.frame == playing.cue;
@@ -432,7 +434,7 @@ fn pressCue(deck: *Deck, jog_: *const Tracker) ?Cut {
     playing.cue = frame;
     playing.at = .{ .frame = frame };
     // a hold keeps the record on the mark, so the next press finds the deck on its cue
-    deck.platter = platter.cued(deck.platter, jog_, frame);
+    deck.platter = Platter.cued(deck.platter, jog_, frame);
     return null;
 }
 
@@ -451,7 +453,7 @@ fn letGoCue(deck: *Deck, jog_: *const Tracker) ?Cut {
         },
         .held => {
             stopAt(playing, playing.cue);
-            deck.platter = platter.cued(deck.platter, jog_, playing.cue);
+            deck.platter = Platter.cued(deck.platter, jog_, playing.cue);
             return .cue;
         },
     }
@@ -527,7 +529,7 @@ fn settle(deck: *Deck, jog_: *const Tracker, limits: *const platter.Limits, wake
         playing.adjusting = w;
     } else if (playing.adjusting != null) {
         playing.adjusting = null;
-        deck.platter = platter.resumed(jog_, seenOf(deck.*, limits, wake_ns));
+        deck.platter = Platter.resumed(jog_, seenOf(deck.*, limits, wake_ns));
     }
 }
 
@@ -544,7 +546,7 @@ fn moveEnd(deck: *Deck, adjusting: Adjusting, moved: i32) ?Cut {
     };
     // where the counts put the end, and the whole frame nearest it, held to where the end
     // can go: a held end keeps nothing past it, so that a turn back moves it at once
-    const put = (end << 32) + adjusting.rest + @as(i64, moved) * platter.count_frames;
+    const put = (end << 32) + adjusting.rest + @as(i64, moved) * Platter.count_frames;
     const lowest: i64, const highest: i64 = switch (adjusting.end) {
         .in => .{ 0, @as(i64, l.out) - 1 },
         .out => .{ @as(i64, l.in) + 1, playing.frames },
@@ -649,8 +651,8 @@ pub const Stepped = struct {
 /// is read `look_back_ms` before `wake_ns`, or at a reply that showed it stopped.
 pub fn step(deck: Deck, jog_: *const Tracker, limits: *const platter.Limits, wake_ns: u64) Stepped {
     var after = deck;
-    const t = jog_.readAt(wake_ns);
-    const ticked = platter.tick(deck.platter, jog_, seenOf(deck, limits, wake_ns), t);
+    const t = jog_.readAt(.from(wake_ns));
+    const ticked = Platter.tick(deck.platter, jog_, seenOf(deck, limits, wake_ns), t);
     after.platter = ticked.state;
     const a = jog_.at(t);
     const past_newest = a.speed != 0 and jog_.pastNewest(t);
@@ -675,18 +677,18 @@ pub fn step(deck: Deck, jog_: *const Tracker, limits: *const platter.Limits, wak
             var at_rest = false;
             // a spin whose deck has stopped is the platter followed until it is still, not a
             // wind-down of the deck's own
-            if (after.platter == .spin and playing.transport == .stopped) after.platter = .{ .held = platter.released(jog_, seenOf(deck, limits, wake_ns)) };
+            if (after.platter == .spin and playing.transport == .stopped) after.platter = .{ .held = Platter.released(jog_, seenOf(deck, limits, wake_ns)) };
             const asked: Step = switch (after.platter) {
                 .free => motor,
-                .nudge => bend(motor, limits.nudgePpm(a.speed)),
+                .nudge => bend(motor, Platter.nudgePpm(limits.*, a.speed)),
                 // the platter's speed and the correction that keeps the deck on its place;
                 // the correction alone while the platter rests in its band
                 .held => |*held| held: {
                     const resting = jog_.rested(t);
-                    held.* = limits.follow(held.*, a.place, resting);
+                    held.* = Platter.follow(limits.*, held.*, a.place, resting);
                     const moving = held.rest == null;
                     const f = held.follow;
-                    const p: i64 = @intCast(within(held.anchor_frame + platter.framesOfPlace(f - held.anchor_count), playing.frames));
+                    const p: i64 = @intCast(within(held.anchor_frame + Platter.framesOfPlace(f - held.anchor_count), playing.frames));
                     held_place = p;
                     // at rest, under the hand or let go: the record stops where the platter
                     // stopped, so the deck is put on its place at once and silently, a still
@@ -698,7 +700,7 @@ pub fn step(deck: Deck, jog_: *const Tracker, limits: *const platter.Limits, wak
                         now.at = .of(@intCast(p));
                         break :held 0;
                     }
-                    const c = limits.correction(p - @as(i64, @intCast(playing.at.fixed())), a.speed);
+                    const c = Platter.correction(limits.*, p - @as(i64, @intCast(playing.at.fixed())), a.speed);
                     correction = c;
                     break :held if (moving) a.speed + c else c;
                 },
@@ -1137,7 +1139,7 @@ const Hand = struct {
         h.raw = @bitCast(@as(i16, @bitCast(h.raw)) +% @as(i16, @intCast(moved)));
         h.period = period;
         const r: Sample = .{ .down = moved < 0, .touch = h.touch, .count = h.raw, .period = period };
-        const edges = h.jog.feed(r, ns, h.seq);
+        const edges = h.jog.feed(r, .from(ns), h.seq);
         h.seq +%= 1;
         const n = next(deck.*, &h.jog, deck_limits, .{ .reply = .{ .edges = edges, .ns = ns } }, ns);
         deck.* = n.deck;
@@ -1245,7 +1247,7 @@ test "ten held turns forwards through the 16-bit wrap: the held place is ten tur
         wake += block_ns;
     }
     const ten_turns: i64 = 10 * (@as(i64, config.deck.jog.turn_frames) << 32);
-    try testing.expect(@abs(heldPlace(deck) - (start + ten_turns)) <= platter.count_frames);
+    try testing.expect(@abs(heldPlace(deck) - (start + ten_turns)) <= Platter.count_frames);
     // and back the ten turns
     for (0..16_200) |_| {
         t += 1 * ms;
@@ -1256,13 +1258,13 @@ test "ten held turns forwards through the 16-bit wrap: the held place is ten tur
         _ = h.block_(&a, &deck, wake);
         wake += block_ns;
     }
-    try testing.expect(@abs(heldPlace(deck) - start) <= platter.count_frames);
+    try testing.expect(@abs(heldPlace(deck) - start) <= Platter.count_frames);
 }
 
 /// A held deck's place: its anchor's frame and the follow point's movement since.
 fn heldPlace(deck: Deck) i64 {
     const held = deck.platter.held;
-    return held.anchor_frame + platter.framesOfPlace(held.follow - held.anchor_count);
+    return held.anchor_frame + Platter.framesOfPlace(held.follow - held.anchor_count);
 }
 
 test "a hand pushing a held record on against its track's end counts one end: the block that ran onto it" {
@@ -1304,11 +1306,11 @@ test "a held deck moved a tenth of a turn and left at rest comes to its place, t
     }
     const at: i64 = @intCast(deck.track.loaded.at.fixed());
     // at rest within the correction's dead band of a count, give or take its last block's line
-    try testing.expect(@abs(heldPlace(deck) - at) <= 2 * platter.count_frames);
+    try testing.expect(@abs(heldPlace(deck) - at) <= 2 * Platter.count_frames);
     // and that place is the tenth of a turn exactly, but for the count past the newest reply
     // a platter between counts may be (spec/controls.md, "What it answers")
-    const tenth: i64 = platter.framesOfPlace(648 * tracker.one);
-    try testing.expect(@abs(heldPlace(deck) - ((2000 << 32) + tenth)) <= platter.count_frames);
+    const tenth: i64 = Platter.framesOfPlace(648 * tracker.one);
+    try testing.expect(@abs(heldPlace(deck) - ((2000 << 32) + tenth)) <= Platter.count_frames);
 }
 
 test "a resting hand rocking the count within the band: the deck still and silent, its place kept" {
@@ -1407,8 +1409,8 @@ test "a let-go on a stopped deck goes on following the platter exactly as it coa
     }
     try testing.expectEqual(@as(Step, 0), deck.track.loaded.step);
     // and the deck is where every count, the coast's included, put the track
-    const want = anchor + platter.framesOfPlace(counted * tracker.one);
-    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - want) <= platter.count_frames);
+    const want = anchor + Platter.framesOfPlace(counted * tracker.one);
+    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - want) <= Platter.count_frames);
 }
 
 /// A reply of a coasting platter: `gap_ms` after the last, the count moved by `counts`, its
@@ -1512,9 +1514,9 @@ test "a let-go on a stopped deck ends where every count put the track, within on
                 continue :each;
             }
         }
-        const want = anchor + platter.framesOfPlace(counted * tracker.one);
+        const want = anchor + Platter.framesOfPlace(counted * tracker.one);
         const at: i64 = @intCast(deck.track.loaded.at.fixed());
-        if (deck.track.loaded.step != 0 or @abs(at - want) > platter.count_frames) {
+        if (deck.track.loaded.step != 0 or @abs(at - want) > Platter.count_frames) {
             std.debug.print("{s}: Free at {d} frames, the counts at {d}, its step {d}\n", .{ coast.what, at >> 32, want >> 32, deck.track.loaded.step });
             failed = true;
         }
@@ -1578,19 +1580,19 @@ test "a platter stopped dead runs the deck on no further than its cadence and st
             counted += each;
         }
         // stopped dead: nothing more comes; blocks for 600 ms
-        const want = anchor + platter.framesOfPlace(counted * tracker.one);
+        const want = anchor + Platter.framesOfPlace(counted * tracker.one);
         for (0..@divTrunc(600 * ms, block_ns)) |_| {
             _ = h.block_(&a, &deck, wake);
             wake += block_ns;
             past = @max(past, @as(i64, @intCast(deck.track.loaded.at.fixed())) - want);
         }
-        const allowed: i64 = @intFromFloat(runOn(actual, stop.cadence_ms) * @as(f64, @floatFromInt(platter.count_frames)));
+        const allowed: i64 = @intFromFloat(runOn(actual, stop.cadence_ms) * @as(f64, @floatFromInt(Platter.count_frames)));
         const at: i64 = @intCast(deck.track.loaded.at.fixed());
         if (past > allowed) {
             std.debug.print("{s}: ran {d} frames past the platter, {d} allowed\n", .{ stop.what, past >> 32, allowed >> 32 });
             failed = true;
         }
-        if (@abs(at - want) > platter.count_frames or (!stop.touched and deck.platter != .free)) {
+        if (@abs(at - want) > Platter.count_frames or (!stop.touched and deck.platter != .free)) {
             std.debug.print("{s}: at {d} frames, the counts at {d}, {t}\n", .{ stop.what, at >> 32, want >> 32, deck.platter });
             failed = true;
         }
@@ -1646,14 +1648,14 @@ test "a platter under the hand stopped dead from 5.6 times the record's speed: t
         t += @as(u64, cadence_ms) * ms;
         while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
         h.reply(&deck, t, 0, null);
-        const want = anchor + platter.framesOfPlace(counted * tracker.one);
+        const want = anchor + Platter.framesOfPlace(counted * tracker.one);
         // the first block that knows of it: silent, at step 0, the deck on the place
         const first = h.block_(&a, &deck, wake);
         wake += block_ns;
         try testing.expect(first.made.still);
         try testing.expectEqual(@as(Step, 0), first.step);
         const at: i64 = @intCast(deck.track.loaded.at.fixed());
-        try testing.expect(@abs(at - want) <= platter.count_frames);
+        try testing.expect(@abs(at - want) <= Platter.count_frames);
         // and there it stays, the hand still on it: no crawl back, nothing heard
         for (0..30) |_| {
             const r = h.block_(&a, &deck, wake);
@@ -1686,7 +1688,7 @@ test "a hold begun on an empty deck is anchored at a load where the platter is t
         _ = h.block_(&a, &deck, wake);
         wake += block_ns;
     }
-    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed()))) <= platter.count_frames);
+    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed()))) <= Platter.count_frames);
 }
 
 test "a hold that outlasts the jog's link going and coming back moves by the counts the platter moved meanwhile, through the wrap: the track's place does not jump" {
@@ -1704,7 +1706,7 @@ test "a hold that outlasts the jog's link going and coming back moves by the cou
     }
     // the link goes for less than the release time: the touch taken as off, the platter
     // followed as a let-go on a deck at rest, the hold not yet over
-    deck = next(deck, &h.jog, deck_limits, .{ .reply = .{ .edges = h.jog.lost(wake), .ns = wake } }, wake).deck;
+    deck = next(deck, &h.jog, deck_limits, .{ .reply = .{ .edges = h.jog.lost(.from(wake)), .ns = wake } }, wake).deck;
     for (0..5) |_| {
         _ = h.block_(&a, &deck, wake);
         wake += block_ns;
@@ -1714,13 +1716,13 @@ test "a hold that outlasts the jog's link going and coming back moves by the cou
     // the 16-bit wrap
     h.raw = 4;
     const r: Sample = .{ .down = false, .touch = true, .count = h.raw, .period = null };
-    deck = next(deck, &h.jog, deck_limits, .{ .reply = .{ .edges = h.jog.feed(r, wake, 0), .ns = wake } }, wake).deck;
+    deck = next(deck, &h.jog, deck_limits, .{ .reply = .{ .edges = h.jog.feed(r, .from(wake), 0), .ns = wake } }, wake).deck;
     for (0..200) |_| {
         _ = h.block_(&a, &deck, wake);
         wake += block_ns;
     }
     const at: i64 = @intCast(deck.track.loaded.at.fixed());
-    try testing.expect(@abs(at - (anchor + platter.framesOfPlace(10 * tracker.one))) <= platter.count_frames);
+    try testing.expect(@abs(at - (anchor + Platter.framesOfPlace(10 * tracker.one))) <= Platter.count_frames);
 }
 
 test "on a running motor an untouched movement past the hand's speed is held from the reply where it left rest; a slow one-way turn is a nudge" {
@@ -1961,7 +1963,7 @@ test "a press during a spin takes the platter's speed at once: across one block,
         try testing.expect(at >= was);
         was = at;
     }
-    try testing.expect(@abs(was - anchor) <= 2 * platter.count_frames);
+    try testing.expect(@abs(was - anchor) <= 2 * Platter.count_frames);
 }
 
 test "a hand lifted off a playing deck leaves the platter drifting under a hand's speed and slowing: no catch, the deck returns to the tempo and never stops again" {
@@ -2049,7 +2051,7 @@ test "a hand braking a coasting spin at 3 is a hold by motion from where the bra
     for (0..60) |_| {
         t += 1 * ms;
         while (wake < t) : (wake += block_ns) {
-            const v = h.jog.at(wake - look).speed;
+            const v = h.jog.at(.from(wake - look)).speed;
             const r = h.block_(&a, &deck, wake);
             if (!r.made.held) try testing.expect(@abs(r.step - v) * 1_000_000 <= @abs(v) * config.deck.jog.correction_share_ppm + unit);
         }
@@ -2059,7 +2061,7 @@ test "a hand braking a coasting spin at 3 is a hold by motion from where the bra
     // of the record's speed (a hold by motion no touch confirms would end as a let-go)
     h.press(&deck, t, true);
     for (0..200) |_| {
-        const still = h.jog.at(wake - look).speed == 0;
+        const still = h.jog.at(.from(wake - look)).speed == 0;
         const r = h.block_(&a, &deck, wake);
         wake += block_ns;
         try testing.expect(deck.platter == .held);
@@ -2089,10 +2091,10 @@ test "a slow move past the band, under the still speed, is followed exactly: at 
         _ = h.block_(&a, &deck, wake);
         wake += block_ns;
     }
-    const want: i64 = platter.framesOfPlace(200 * tracker.one);
-    try testing.expect(@abs(heldPlace(deck) - (start + want)) <= platter.count_frames);
+    const want: i64 = Platter.framesOfPlace(200 * tracker.one);
+    try testing.expect(@abs(heldPlace(deck) - (start + want)) <= Platter.count_frames);
     // and the deck on it, within the correction's dead band
-    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - heldPlace(deck)) <= 2 * platter.count_frames);
+    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - heldPlace(deck)) <= 2 * Platter.count_frames);
 }
 
 test "a creep slow one way and quick back, a hundred times, leaves the place where it began, within a count" {
@@ -2126,8 +2128,8 @@ test "a creep slow one way and quick back, a hundred times, leaves the place whe
     }
     // the place where it began, within a count; the deck on its place, within the
     // correction's dead band and its last block's line
-    try testing.expect(@abs(heldPlace(deck) - start) <= platter.count_frames);
-    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - heldPlace(deck)) <= 2 * platter.count_frames);
+    try testing.expect(@abs(heldPlace(deck) - start) <= Platter.count_frames);
+    try testing.expect(@abs(@as(i64, @intCast(deck.track.loaded.at.fixed())) - heldPlace(deck)) <= 2 * Platter.count_frames);
 }
 
 test "a deck braking after PLAY is a running motor: a slow untouched turn on it is a nudge, not a hold" {
@@ -2220,7 +2222,7 @@ test "a hand already on the record when the jog's link answers again holds it at
     h.press(&deck, wake, true);
     try testing.expect(deck.platter == .held);
     // the link stops answering mid-hold: the touch taken as off, a let-go on the running motor
-    const edges = h.jog.lost(wake);
+    const edges = h.jog.lost(.from(wake));
     deck = next(deck, &h.jog, deck_limits, .{ .reply = .{ .edges = edges, .ns = wake } }, wake).deck;
     try testing.expect(deck.platter == .spin);
     // back to the motor at the lift ramp, within the test's short track
@@ -2233,7 +2235,7 @@ test "a hand already on the record when the jog's link answers again holds it at
     // keys' rule, jog/reply.zig): held at once where the deck is, and the transport as it was
     const at: i64 = @intCast(deck.track.loaded.at.fixed());
     const r: Sample = .{ .down = false, .touch = true, .count = h.raw, .period = null };
-    const first = h.jog.feed(r, wake, h.seq);
+    const first = h.jog.feed(r, .from(wake), h.seq);
     try testing.expectEqual(@as(?bool, true), first.touch);
     deck = next(deck, &h.jog, deck_limits, .{ .reply = .{ .edges = first, .ns = wake } }, wake).deck;
     try testing.expect(deck.platter == .held);

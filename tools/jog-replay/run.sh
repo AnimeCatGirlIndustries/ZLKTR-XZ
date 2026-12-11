@@ -23,7 +23,15 @@ here=tools/jog-replay
 out=.tmp/jog-replay
 name=$(basename "$trace" .trace)
 mkdir -p "$out"
-core=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/../.." && pwd)/zlktr-core
+# core at the commit core.lock names, out of core's repository beside the main checkout, as
+# the build takes it, never what a checkout of core holds
+repo=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/../.." && pwd)/zlktr-core
+core=$out/core-$(cat core.lock)
+if [ ! -d "$core" ]; then
+    mkdir -p "$core.part"
+    git -C "$repo" archive "$(cat core.lock)" src | tar -x -C "$core.part"
+    mv "$core.part" "$core"
+fi
 zig build-exe --dep deck -Mroot="$here/replay.zig" \
     --dep zlktr_core --dep board --dep os -Mdeck=src/deck/root.zig \
     -Mzlktr_core="$core/src/root.zig" -Mboard=src/board/root.zig -Mos=src/os/root.zig \

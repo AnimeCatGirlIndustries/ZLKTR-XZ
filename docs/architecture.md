@@ -43,7 +43,7 @@ these parts of it today:
 | Core module | Used for | Where |
 |---|---|---|
 | `rt` | `Published`, `PublishedList`, `Ring`, `Generation`: what threads share without a lock | `threads/`, `arena/arena.zig`, `engine/command.zig` |
-| `sinc` | the windowed-sinc resampler, positions and steps | `engine/block.zig`, `engine/deck.zig`, `engine/platter.zig`, `jog/tracker.zig`; through core's `audio.convert`, `disk/Loader.zig` |
+| `sinc` | the windowed-sinc resampler, positions and steps | `engine/block.zig`, `engine/deck.zig`, core's `jog`; through core's `audio.convert`, `disk/Loader.zig` |
 | `audio` | the formats: a file's header, where its audio lies, its embedded picture; a WAV's or an AIFF's frames unpacked, a FLAC frame decoded; the waveforms | `disk/Loader.zig`, `disk/decode.zig` |
 | `zlktr_mp3` (a module of its own: it links minimp3) | an MP3's frames decoded | `disk/decode.zig` |
 | `ninep` | the 9P server machine and protocol, the client, the link, the opening, pairing and the table of pairs | `net/tree.zig`, `net/pairing.zig`, `files/Files.zig` |
@@ -208,14 +208,14 @@ PLAY and CUE as levels, the direction of the last step, the touch (a pressure sw
 the jog's top), the platter's absolute count in 16 bits, and a period: the time its last two
 counts took, in the jog's own timer's ticks.
 
-The tracker (`jog/tracker.zig`) is a model of the platter. It unwraps the count, taking each
+The tracker (core's `jog.tracker`, at the deck's numbers in `jog/root.zig`) is a model of the platter. It unwraps the count, taking each
 movement the nearer way. It takes the speed from the period, signed by the direction, and
 believes it only when the last two counts went the same way. It keeps the last 8 replies and
 answers, for any time, where the platter is and how fast it turns. Past the newest reply the
 speed falls once the next count is overdue. It also gives the edges a reply made: the touch
-on or off, PLAY down, CUE down, a gap in the replies' numbers, the counts moved.
+on or off, a gap in the replies' numbers, the counts moved; PLAY's and CUE's are `jog/reply.zig`'s.
 
-The platter's state machine (`engine/platter.zig`,
+The platter's state machine (core's `jog.platter`,
 [controls.md](components/deck/spec/controls.md)) turns that into one of five states:
 
 | State | The platter is | What is heard |
