@@ -3,7 +3,7 @@
 //! takes a touch on the panel only while it is whole; the scene draws the box as far as it has
 //! grown (docs/components/deck/spec/screen.md, "The brake, start and lift panel").
 const std = @import("std");
-const config = @import("../config.zig");
+const config = @import("config");
 
 /// How long the panel stays after its last adjustment, and how long a pop takes.
 pub const hide_ns: u64 = config.control.overlay_hide_ms * std.time.ns_per_ms;

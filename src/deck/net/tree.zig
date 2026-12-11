@@ -9,7 +9,7 @@
 //! answer is given at once: nothing waits on another thread yet.
 const std = @import("std");
 const core = @import("zlktr_core");
-const config = @import("../config.zig");
+const config = @import("config");
 const paired = @import("pairing.zig");
 
 const ninep = core.ninep;

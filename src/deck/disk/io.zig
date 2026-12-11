@@ -2,7 +2,7 @@
 //! thread has. In a file of its own because the thread and the loader both ask ops.
 const std = @import("std");
 const board = @import("board");
-const config = @import("../config.zig");
+const config = @import("config");
 const files = @import("../files/root.zig");
 
 const Socket = board.usb.Socket;

@@ -4,7 +4,7 @@
 const std = @import("std");
 const board = @import("board");
 const rt = @import("zlktr_core").rt;
-const config = @import("../config.zig");
+const config = @import("config");
 const browser = @import("browser.zig");
 
 pub const Request = union(enum) {

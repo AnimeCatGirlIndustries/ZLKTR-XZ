@@ -10,7 +10,7 @@
 //! stack: two spans of `f32` frames and the block's 128 places, 19 KiB at the deck's
 //! numbers, whatever the step.
 const std = @import("std");
-const config = @import("../config.zig");
+const config = @import("config");
 const sinc = @import("zlktr_core").sinc;
 const read = @import("../arena/read.zig");
 const Loaded = @import("../arena/arena.zig").Loaded;

@@ -24,7 +24,7 @@
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
-const config = @import("../config.zig");
+const config = @import("config");
 const engine = @import("../engine/root.zig");
 const deck_thread = @import("../threads/deck.zig");
 

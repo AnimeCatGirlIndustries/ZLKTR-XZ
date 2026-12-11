@@ -10,7 +10,7 @@
 //!   life    a track's whole life in the arena, as one test
 const std = @import("std");
 const board = @import("board");
-const config = @import("../config.zig");
+const config = @import("config");
 
 pub const arena = @import("arena.zig");
 pub const sample = @import("sample.zig");

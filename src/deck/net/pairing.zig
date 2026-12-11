@@ -6,7 +6,7 @@
 //! owner's), for the client to come back with and for the deck to connect out with.
 const std = @import("std");
 const core = @import("zlktr_core");
-const config = @import("../config.zig");
+const config = @import("config");
 
 const pairs = core.ninep.pairs;
 
@@ -18,7 +18,7 @@ pub const Pairs = pairs.Pairs(config.net.keys);
 
 /// What the screen draws, published when it changes: the screen's own, made from core's
 /// view (`scene/pairing.zig`).
-pub const Pairing = @import("../scene/pairing.zig").Pairing;
+pub const Pairing = @import("scene").pairing.Pairing;
 
 const testing = std.testing;
 

@@ -23,7 +23,7 @@
 //!   threads     the threads' bodies: deck, controls, draw, disk, net
 //!   audio       the deck's audio out: the kernel's PCM interface, and a block as the device's words
 pub const core = @import("zlktr_core");
-pub const config = @import("config.zig");
+pub const config = @import("config");
 pub const Thread = @import("app/Thread.zig");
 pub const lifecycle = @import("app/lifecycle.zig");
 pub const info = @import("app/info.zig");
@@ -41,7 +41,7 @@ pub const disk = @import("disk/root.zig");
 pub const net = @import("net/root.zig");
 pub const threads = @import("threads/root.zig");
 pub const audio = @import("audio/root.zig");
-pub const scene = @import("scene/root.zig");
+pub const scene = @import("scene");
 pub const display = @import("display/root.zig");
 
 test {

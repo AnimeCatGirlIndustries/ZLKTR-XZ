@@ -5,7 +5,7 @@
 //! directly; no libdrm and no Mesa. `prepare` is pure.
 const std = @import("std");
 const os = @import("os");
-const config = @import("../../../config.zig");
+const config = @import("config");
 const drm = @import("../drm.zig");
 const uapi = @import("uapi.zig");
 const Stream = @import("../vivante/Stream.zig");

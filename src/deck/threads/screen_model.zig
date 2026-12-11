@@ -12,7 +12,7 @@
 //! The browser's page: what the disk thread lists, each row named and said what it is.
 const std = @import("std");
 const board = @import("board");
-const config = @import("../config.zig");
+const config = @import("config");
 const core = @import("zlktr_core");
 const engine = @import("../engine/root.zig");
 const lane = @import("../disk/lane.zig");
@@ -23,7 +23,7 @@ const info = @import("../app/info.zig");
 const Connection = @import("../net/connection.zig").Connection;
 const jog_display = @import("../links/jog_display.zig");
 const mixer_frame = @import("../links/mixer_frame.zig");
-const scene = @import("../scene/root.zig");
+const scene = @import("scene");
 
 const targets = scene.targets;
 const DeckView = scene.decks.DeckView;

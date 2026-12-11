@@ -19,13 +19,13 @@ const os = @import("os");
 const board = @import("board");
 const draw = @import("draw");
 const rt = @import("zlktr_core").rt;
-const config = @import("../config.zig");
+const config = @import("config");
 /// The arena's lanes: a stem of a deck each.
 const lane_count = @import("../arena/root.zig").Deck.lanes;
 const Thread = @import("../app/Thread.zig");
 const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
-const scene = @import("../scene/root.zig");
+const scene = @import("scene");
 const waveform = @import("../waveform/overview.zig");
 const detail = @import("../waveform/detail.zig");
 const Display = @import("../display/root.zig").xdj_xz.Display;

@@ -14,7 +14,7 @@
 //! lights a time into it and into the loop's state, as the controls thread asks at each
 //! frame it writes.
 const std = @import("std");
-const config = @import("../config.zig");
+const config = @import("config");
 const engine = @import("../engine/root.zig");
 const jog_display = @import("../links/jog_display.zig");
 const Position = @import("zlktr_core").sinc.position.Position;

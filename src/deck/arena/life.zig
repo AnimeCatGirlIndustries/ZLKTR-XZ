@@ -13,7 +13,7 @@ const Arena = @import("arena.zig").Arena;
 const Loaded = @import("arena.zig").Loaded;
 const sample = @import("sample.zig");
 const read = @import("read.zig");
-const rate = @import("../config.zig").arena.rate;
+const rate = @import("config").arena.rate;
 
 const testing = std.testing;
 const Position = sinc.position.Position;

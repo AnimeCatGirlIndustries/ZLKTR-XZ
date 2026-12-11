@@ -6,7 +6,7 @@
 //! the words are about.
 const std = @import("std");
 const draw = @import("draw");
-const config = @import("../config.zig");
+const config = @import("config");
 const palette = @import("palette.zig");
 const face = @import("face.zig");
 const targets = @import("targets.zig");

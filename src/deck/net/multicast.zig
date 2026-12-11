@@ -2,7 +2,7 @@
 //! socket and polls the route; no membership is remembered until the kernel accepts it.
 const std = @import("std");
 const os = @import("os");
-const config = @import("../config.zig");
+const config = @import("config");
 const mdns = @import("zlktr_core").mdns;
 const linux = std.os.linux;
 

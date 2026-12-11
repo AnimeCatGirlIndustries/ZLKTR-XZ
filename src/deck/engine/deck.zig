@@ -20,7 +20,7 @@
 //! heard is the platter state's: the motor, bent by a nudge; the platter's own speed and
 //! place, held; a spin's return to the motor; a scrub's jumps.
 const std = @import("std");
-const config = @import("../config.zig");
+const config = @import("config");
 const sinc = @import("zlktr_core").sinc;
 /// The resampler at the shape both programs play with (`zlktr_core.constants.sinc`).
 const resample = sinc.Resampler(sinc.shape.shared);

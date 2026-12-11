@@ -6,7 +6,7 @@
 const std = @import("std");
 const board = @import("board");
 const core = @import("zlktr_core");
-const config = @import("../config.zig");
+const config = @import("config");
 const arena = @import("../arena/root.zig");
 
 /// A track's name for the screen: its file's name, cut to what is kept.

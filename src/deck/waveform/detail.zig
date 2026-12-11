@@ -5,7 +5,7 @@
 //! below both, as the overview is.
 const std = @import("std");
 const core = @import("zlktr_core");
-const config = @import("../config.zig");
+const config = @import("config");
 const arena = @import("../arena/root.zig");
 const overview = @import("overview.zig");
 

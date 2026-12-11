@@ -36,6 +36,12 @@ calls, with no C library. A program does not call the kernel itself where `os` h
 real-time priorities, the links' table, the USB sockets. `src/draw/` is the drawing library:
 a list of draw commands, with no I/O.
 
+Two of the deck program's own parts are modules too, so that the screen is built apart from
+the rest of it: `src/deck/config.zig` (`config`, the deck's numbers, imported by the deck's
+library and the screen alike) and `src/deck/scene/` (`scene`, the screen as data: it imports
+`draw`, core, `board` and `config`, and nothing else of the program). The program's side of
+the screen, what it says of the program's state, is `threads/screen_model.zig`.
+
 The shared library, ZLKTR-Core, is imported as `zlktr_core`. The build takes its sources at
 the commit `core.lock` names (`zbuild/core.zig`). The deck program and `src/draw/` import
 these parts of it today:

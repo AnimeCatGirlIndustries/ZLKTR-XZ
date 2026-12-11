@@ -97,8 +97,13 @@ pub fn build(b: *std.Build) void {
     const deck_draw = program.draw(b, deck_core);
     // the build's version, read from git once a build and compiled into both
     const build_version = program.version(b);
-    const host_library = program.deckLibrary(b, host_core, host_os, host_board, host_draw, build_version);
-    const deck_library = program.deckLibrary(b, deck_core, deck_os, deck_board, deck_draw, build_version);
+    // the deck's numbers, and the screen as data apart from the program, which imports them
+    const host_config = program.config(b, host_core);
+    const deck_config = program.config(b, deck_core);
+    const host_scene = program.scene(b, host_core, host_board, host_draw, host_config);
+    const deck_scene = program.scene(b, deck_core, deck_board, deck_draw, deck_config);
+    const host_library = program.deckLibrary(b, host_core, host_os, host_board, host_draw, host_config, host_scene, build_version);
+    const deck_library = program.deckLibrary(b, deck_core, deck_os, deck_board, deck_draw, deck_config, deck_scene, build_version);
 
     // ---- the drawing library with no operating system under it (zbuild/target.zig, `bare`).
     // Compiled only; nothing is run and nothing installed. What it shows is narrow: the
@@ -171,7 +176,7 @@ pub fn build(b: *std.Build) void {
     const recovery_parts: recovery.Parts = .{ .supervisor = deck_supervisor_installed, .block_write = deck_recovery_tools.block_write, .reboot = deck_recovery_tools.reboot };
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
-    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .draw = host_draw, .deck = host_library, .supervisor = host_supervisor, .recovery = host_recovery, .far = program.far(b, host_os, host_board), .links_chart = host_chart }, filters, .host);
+    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .draw = host_draw, .scene = host_scene, .deck = host_library, .supervisor = host_supervisor, .recovery = host_recovery, .far = program.far(b, host_os, host_board), .links_chart = host_chart }, filters, .host);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
     const all_compile = b.step("test-compile", "Compile the pure and the system tests for the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
@@ -201,7 +206,7 @@ pub fn build(b: *std.Build) void {
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (default 120; 0: refused at once when none is free)") orelse 120;
     const area_names = b.option([]const []const u8, "test-area", "Run on the emulator only the binaries of this area (" ++ tests.Area.all_names ++ "); as many as wanted") orelse &.{};
-    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .draw = deck_draw, .deck = deck_library, .supervisor = deck_supervisor, .recovery = deck_recovery, .far = program.far(b, deck_os, deck_board), .links_chart = deck_chart }, filters, .deck);
+    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .draw = deck_draw, .scene = deck_scene, .deck = deck_library, .supervisor = deck_supervisor, .recovery = deck_recovery, .far = program.far(b, deck_os, deck_board), .links_chart = deck_chart }, filters, .deck);
     // the pure tests built for the deck's processor, in an ARMv7 container: what a 32-bit
     // build changes of a pure test is seen without the emulator
     const pure_on_deck = b.step("test-pure-deck", "Run the pure tests built for the deck's processor (32-bit), in an ARMv7 container");

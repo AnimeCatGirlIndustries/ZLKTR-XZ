@@ -7,7 +7,7 @@
 //!
 //! A hot path: one pass over a block, no allocation, no call.
 const std = @import("std");
-const config = @import("../config.zig");
+const config = @import("config");
 const sample = @import("../arena/sample.zig");
 
 /// The frames of a block.

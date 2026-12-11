@@ -12,7 +12,7 @@
 //! docs/components/deck/spec/screen.md, "The unit's display".
 const std = @import("std");
 const os = @import("os");
-const config = @import("../../../config.zig");
+const config = @import("config");
 const drm = @import("../drm.zig");
 const uapi = @import("uapi.zig");
 

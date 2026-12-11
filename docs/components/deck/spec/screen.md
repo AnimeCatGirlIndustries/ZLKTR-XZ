@@ -692,10 +692,12 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 
 - `src/draw/` already imports nothing of the program (only `zlktr_core`, for the waveform's
   column and a colour). It moves to core as it is.
-- The scene takes the program's own types. It is to take a screen model instead: plain
-  fields, or types that are core's, filled by the draw thread from what it reads
-  (`threads/screen_model.zig`, the program's side). Then the scene imports `draw`, core,
-  its numbers and nothing else, and moves to core beside `draw`: the desktop builds the
+- The scene takes a screen model: plain fields, or types that are core's, filled by the
+  draw thread from what it reads (`threads/screen_model.zig`, the program's side). The
+  scene is a module of its own (`zbuild/program.zig`, `scene`): it imports `draw`, core, the
+  board's facts and the deck's numbers (`config`, itself a module the deck's library shares)
+  and nothing else, and its pure tests are a binary of their own (`scene`), so it is built
+  apart from the deck. It is ready to move to core beside `draw`: the desktop builds the
   same list from a model it makes. Type by type, nothing of the program's kept in two
   places:
 
@@ -708,7 +710,6 @@ desktop and checked on the emulator and the unit. What that asks of this compone
   | `disk/browser.zig` (`View`, `Source`: the browser) | built: a `browser.Page` of the scene's own (the generation, the state, the path or none for the first page, UP, PREV and NEXT, and rows each a name, what it is and whether OPEN enters it), made by `screen_model.browserPage`; what a first page's row is (`EJECT`, `EMPTY`, `PRESENT`) is the program's side. The rows become core's `listing.Page` once core has it |
   | `config.zig`'s `panel` and `screen` | the scene's numbers, carried with it to core, or given it as compile-time parameters there |
 
-  Built in that order, each its own change: the pairing box, the deck view, the menu's rows.
 - A display on the desktop would meet `draw.display`'s contract with the desktop's own
   graphics, as `xdj_xz` meets it with the unit's. The unit's display stays here: it is the
   machine's.
@@ -729,4 +730,4 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
 - MENU, BROWSE, the browse knob's push and its rotation are candidate fields of the control map (`links/control_map.zig`), each from a few presses or clicks in one capture.
-- The scene takes the program's types (`engine.Report`, `lane.Said`, `Controls.Said`, `net.pairing.Pairing`, `info.Status`), so it is built only inside the deck program ("Portability" above).
+- The scene's numbers are the deck's `config` (`panel`, `screen`, the arena's rate, the overlay's two times): carried with it when it moves to core, or given it there as compile-time parameters ("Portability" above).

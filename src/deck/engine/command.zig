@@ -8,7 +8,7 @@
 const std = @import("std");
 const rt = @import("zlktr_core").rt;
 const vinyl = @import("zlktr_core").control.vinyl;
-const config = @import("../config.zig");
+const config = @import("config");
 const Loaded = @import("../arena/arena.zig").Loaded;
 
 /// A track the disk thread has made ready: the load of its lane, which the deck reads the

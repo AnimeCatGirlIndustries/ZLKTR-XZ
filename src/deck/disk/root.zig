@@ -21,7 +21,7 @@ pub const io = @import("io.zig");
 pub const Loader = @import("Loader.zig");
 pub const decode = @import("decode.zig");
 /// The arena's conversion: a file's frames at its rate, a page at a time (zlktr-core's).
-pub const Convert = @import("zlktr_core").audio.convert.Convert(@import("../config.zig").arena.rate, @import("../arena/root.zig").read.pageFrames(@import("../arena/root.zig").Deck));
+pub const Convert = @import("zlktr_core").audio.convert.Convert(@import("config").arena.rate, @import("../arena/root.zig").read.pageFrames(@import("../arena/root.zig").Deck));
 pub const preferences = @import("preferences.zig");
 pub const browser = @import("browser.zig");
 

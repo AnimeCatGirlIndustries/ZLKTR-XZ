@@ -22,7 +22,7 @@
 //! streams silent from their first block, and the mixer written the frame it holds.
 const std = @import("std");
 const board = @import("board");
-const config = @import("../config.zig");
+const config = @import("config");
 const Phase = @import("../engine/report.zig").Phase;
 
 /// The machine's state.

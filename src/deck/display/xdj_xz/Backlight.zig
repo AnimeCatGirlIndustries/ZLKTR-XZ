@@ -4,7 +4,7 @@
 //! greatest, rising with the light) is the kernel's tree's.
 const std = @import("std");
 const os = @import("os");
-const config = @import("../../config.zig");
+const config = @import("config");
 
 const Backlight = @This();
 const log = std.log.scoped(.display);

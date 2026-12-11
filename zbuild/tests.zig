@@ -78,7 +78,7 @@ pub const Area = enum {
 };
 
 /// The modules a test can be made of or import, by the name a test imports them by.
-pub const Import = enum { os, board, draw, deck, supervisor, recovery, far, links_chart };
+pub const Import = enum { os, board, draw, scene, deck, supervisor, recovery, far, links_chart };
 
 pub const Root = union(enum) {
     /// A module's own tests: the module is the test's root.
@@ -121,6 +121,9 @@ pub const specs = [_]Spec{
     .{ .name = "board", .kind = .pure, .area = .board, .budget_s = 2, .root = .{ .module = .board } },
     // the drawing library: of the deck's area, since the deck's screen is what it is for here
     .{ .name = "draw", .kind = .pure, .area = .deck, .budget_s = 2, .root = .{ .module = .draw } },
+    // the screen as data, built apart from the deck's library (src/deck/scene/): of the deck's
+    // area, as the drawing library is
+    .{ .name = "scene", .kind = .pure, .area = .deck, .budget_s = 5, .root = .{ .module = .scene } },
     // every pure test of the deck's library: about 4 s on a quiet host, and it met 15 s three
     // times with the host's load at 15 to 27 (the sinc walks, the arena, the scene). 30 until
     // it is split by directory, which is the cure when it grows again: a larger budget is not
@@ -211,6 +214,8 @@ pub const Modules = struct {
     os: *std.Build.Module,
     board: *std.Build.Module,
     draw: *std.Build.Module,
+    /// The screen as data (src/deck/scene/).
+    scene: *std.Build.Module,
     deck: *std.Build.Module,
     supervisor: *std.Build.Module,
     /// What the recovery image's tools decide (src/recovery/).
@@ -225,6 +230,7 @@ pub const Modules = struct {
             .os => self.os,
             .board => self.board,
             .draw => self.draw,
+            .scene => self.scene,
             .deck => self.deck,
             .supervisor => self.supervisor,
             .recovery => self.recovery,

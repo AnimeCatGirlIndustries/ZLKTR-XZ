@@ -3,7 +3,7 @@
 //! handed to the other as a descriptor (drm/drm.h). No libdrm.
 const std = @import("std");
 const os = @import("os");
-const config = @import("../../config.zig");
+const config = @import("config");
 
 const linux = std.os.linux;
 

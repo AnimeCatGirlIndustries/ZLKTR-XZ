@@ -11,7 +11,7 @@
 //! what a touch's point is (`links.touch.Point`).
 const std = @import("std");
 const board = @import("board");
-const config = @import("../config.zig");
+const config = @import("config");
 
 const screen = config.screen;
 

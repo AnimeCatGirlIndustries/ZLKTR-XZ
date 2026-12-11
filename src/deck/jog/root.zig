@@ -4,7 +4,7 @@
 //!
 //!   reply     a jog's reply: the one table of what its bytes say, its sample and its keys
 const core = @import("zlktr_core");
-const config = @import("../config.zig");
+const config = @import("config");
 pub const reply = @import("reply.zig");
 pub const tracker = core.jog.tracker;
 

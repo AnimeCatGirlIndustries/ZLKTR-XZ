@@ -6,7 +6,7 @@
 //! beside the thread that has it.
 const std = @import("std");
 const os = @import("os");
-const config = @import("../config.zig");
+const config = @import("config");
 const touch = @import("touch.zig");
 
 const TouchDevice = @This();

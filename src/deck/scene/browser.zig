@@ -10,7 +10,7 @@ const face = @import("face.zig");
 const cell = @import("cell.zig");
 const List = @import("screen.zig").List;
 const whole = draw.cmd.whole;
-const screen = @import("../config.zig").screen;
+const screen = @import("config").screen;
 
 /// A page of the browser, as it is drawn.
 pub const Page = struct {

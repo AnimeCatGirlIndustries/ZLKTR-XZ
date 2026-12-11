@@ -5,7 +5,7 @@
 //!
 //! Pure: no I/O, no allocation. The numbers are the deck's (../config.zig).
 const std = @import("std");
-const config = @import("../config.zig");
+const config = @import("config");
 
 /// One input event as the kernel writes it on this machine: the time as two native words,
 /// then the type, the code and the value (linux/input.h, `struct input_event`).

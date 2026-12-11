@@ -19,7 +19,7 @@
 //!   done       the thread returns: its fade is written
 //!   failed     the thread returns: the device said what it cannot go on from
 const std = @import("std");
-const config = @import("../config.zig");
+const config = @import("config");
 const report = @import("../engine/report.zig");
 const Output = @import("../audio/Output.zig");
 
