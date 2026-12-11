@@ -7,7 +7,7 @@
 //! The digits are fills, seven to a figure in the way of a seven-segment display: the face's
 //! 8 by 16 cannot be read across a booth, and fills need no page of their own.
 const std = @import("std");
-const draw = @import("draw");
+const draw = @import("zlktr_core").draw;
 const core = @import("zlktr_core");
 const config = @import("config");
 const palette = @import("palette.zig");

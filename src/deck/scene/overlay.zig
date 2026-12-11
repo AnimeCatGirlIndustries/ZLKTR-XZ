@@ -10,7 +10,7 @@
 //! the lock's toggle is drawn dark: the background's ink over it at a cover. BEAT and the
 //! fractions are drawn dim, since no deck has the beat grid they need yet.
 const std = @import("std");
-const draw = @import("draw");
+const draw = @import("zlktr_core").draw;
 const board = @import("board");
 const config = @import("config");
 const vinyl = @import("zlktr_core").control.vinyl;

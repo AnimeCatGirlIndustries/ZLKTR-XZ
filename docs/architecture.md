@@ -30,21 +30,21 @@ leases and the flash writers).
 | measure | `src/measure/` | times the deck's hot paths (`measure BLOCKS`, `measure load`). Run by hand on the unit with the deck program stopped; in no image |
 | links-chart | `src/probes/links-chart/` | says which bytes of which link's reply a control moves. Run by hand on the unit; in no image |
 
-Three modules are shared. `src/os/` is the kernel as the programs call it: the kernel's own
+Two modules are shared. `src/os/` is the kernel as the programs call it: the kernel's own
 calls, with no C library. A program does not call the kernel itself where `os` has the call.
 `src/board/` holds the facts more than one program must agree on: which core is whose, the
-real-time priorities, the links' table, the USB sockets. `src/draw/` is the drawing library:
-a list of draw commands, with no I/O.
+real-time priorities, the links' table, the USB sockets. The drawing library, a list of draw
+commands with no I/O, is zlktr-core's `draw`.
 
 Two of the deck program's own parts are modules too, so that the screen is built apart from
 the rest of it: `src/deck/config.zig` (`config`, the deck's numbers, imported by the deck's
 library and the screen alike) and `src/deck/scene/` (`scene`, the screen as data: it imports
-`draw`, core, `board` and `config`, and nothing else of the program). The program's side of
+core, its `draw` among it, `board` and `config`, and nothing else of the program). The program's side of
 the screen, what it says of the program's state, is `threads/screen_model.zig`.
 
 The shared library, ZLKTR-Core, is imported as `zlktr_core`. The build takes its sources at
-the commit `core.lock` names (`zbuild/core.zig`). The deck program and `src/draw/` import
-these parts of it today:
+the commit `core.lock` names (`zbuild/core.zig`). The deck program imports these parts of
+it today:
 
 | Core module | Used for | Where |
 |---|---|---|
@@ -57,7 +57,8 @@ these parts of it today:
 | `listing` | the form of a directory's entries, the same from a drive and a peer | `files/dir.zig`, `disk/browser.zig`, `disk/Loader.zig` |
 | `settings`, `config_file` | the settings table and the codec of `deck.conf` | `disk/preferences.zig` |
 | `ids` | a device's uid | `net/identity.zig`, `net/tree.zig`, `files/Files.zig` |
-| `model`, `units`, `constants`, `Refusal` | a waveform's column, the `Device` record, colours, a length converted between rates, shared limits, the names of a load's refusals | `waveform/`, `src/draw/wave.zig`, `net/tree.zig`, `display/`, `disk/Loader.zig` |
+| `model`, `units`, `constants`, `Refusal` | a waveform's column, the `Device` record, colours, a length converted between rates, shared limits, the names of a load's refusals | `waveform/`, `net/tree.zig`, `display/`, `disk/Loader.zig` |
+| `draw` | a frame as a list of draw commands, text placed against a face, the waveform's arithmetic, a frame's pacing, what a display is | `scene/`, `display/xdj_xz/`, `threads/Draw.zig` |
 
 The conversion to the arena's rate is still here; [board.md](board.md) says what is to move
 to the core next.

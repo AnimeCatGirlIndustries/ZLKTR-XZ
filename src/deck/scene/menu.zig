@@ -5,7 +5,7 @@
 //! program's side makes them (`threads/screen_model.zig`); the menu knows nothing of what
 //! the words are about.
 const std = @import("std");
-const draw = @import("draw");
+const draw = @import("zlktr_core").draw;
 const config = @import("config");
 const palette = @import("palette.zig");
 const face = @import("face.zig");

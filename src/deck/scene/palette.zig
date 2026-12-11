@@ -2,7 +2,7 @@
 //! for. A display is given a colour for each, once; the scene's commands never name a
 //! colour.
 const std = @import("std");
-const draw = @import("draw");
+const draw = @import("zlktr_core").draw;
 const Colour = @import("zlktr_core").units.Colour;
 
 pub const background: draw.Ink = 0;

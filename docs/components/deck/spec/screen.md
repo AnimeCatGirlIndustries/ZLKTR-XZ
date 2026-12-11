@@ -3,8 +3,8 @@
 What the deck program draws on the unit's panel, and how a touch or a key reaches it. The
 screen is a list of draw commands built from published values (`src/deck/scene/`), drawn by
 the target's display (`src/deck/display/xdj_xz/`) on the draw thread
-(`src/deck/threads/Draw.zig`). The drawing library (`src/draw/`) is a module of its own and
-knows neither.
+(`src/deck/threads/Draw.zig`). The drawing library is zlktr-core's `draw` (core's
+`docs/spec/draw.md`) and knows neither.
 
 What the controls mean beyond the screen (the knob, SHIFT, JOG MODE, LOAD) is in
 [controls.md](controls.md); the file listing's reads are in [files.md](files.md); pairing
@@ -14,12 +14,6 @@ is in [net.md](net.md).
 
 | Path | Holds |
 |---|---|
-| `src/draw/cmd.zig` | a draw command: its operation, ink, cover, rectangle, argument |
-| `src/draw/list.zig` | a frame's commands and placed glyphs, in a store of fixed size |
-| `src/draw/text.zig` | a run of UTF-8 as placed glyphs; a face and its page |
-| `src/draw/wave.zig` | which track rows a pixel row shows, and a row's look |
-| `src/draw/display.zig` | what a display type must state and offer |
-| `src/draw/pace.zig` | when the next frame is drawn |
 | `src/deck/scene/palette.zig` | the inks and their colours |
 | `src/deck/scene/face.zig` | the face and its page, read at compile time from `vendor/spleen/` |
 | `src/deck/scene/screen.zig` | the frame's list type, its order, the blink |
@@ -44,88 +38,11 @@ is in [net.md](net.md).
 
 ## The drawing library
 
-It imports nothing of the program, makes no system call, and takes no memory after its
-values exist.
-
-### Commands
-
-A command (`Cmd`) is 16 bytes: `op`, `ink`, `cover`, `source`, `rect` (x, y signed 16 bit;
-w, h unsigned 16 bit), `arg` (32 bit). An ink is an index into the palette the display was
-given. A cover is how much of the ink is laid over what is there, of 255.
-
-| `Op` | Number | Draws | `source`, `arg` |
-|---|---:|---|---|
-| `fill` | 0 | every pixel of the rectangle in the ink at the cover | 0, 0 |
-| `glyphs` | 1 | a run of placed glyphs; a glyph's own coverage under the command's cover | 0; first glyph in the low half, count in the high |
-| `wave_whole` | 2 | a whole track's waveform down the rectangle, its start at the top | which waveform; 0 |
-| `wave_up` | 3 | detail rows scrolling, one a pixel row, later rows above | which waveform; the place at the top edge, signed, in 256ths of a row |
-| (4) | | retired: once a scrolling waveform with later rows below, which nothing drew | |
-
-An operation's number is retired, never reused.
-
-### The list
-
-`List(.{ .commands, .glyphs })` holds a frame in its own fixed store.
-
-| Call | Adds | Not kept when |
-|---|---|---|
-| `fill(rect, ink, cover)` | one `fill` | no width, no height or no cover |
-| `text(face, x, y, bytes, most, ink, cover)` | one `glyphs` and its placed glyphs | nothing to draw, or no cover |
-| `wave(rect, source, ink, cover)` | one `wave_whole` | no width, no height or no cover |
-| `scroll(rect, source, place, ink, cover)` | one `wave_up` | the same |
-| `reset()` | starts a new frame | |
-
-A command that does not fit, or a run whose glyphs do not all fit, is dropped whole and
-counted in `dropped`. Adding never fails or waits.
-
-### Text
-
-| Rule | Value |
-|---|---|
-| A face | 256 glyphs by code point (U+0000 to U+00FF), `ascent`, `descent`, and `box`, the glyph for what it lacks |
-| A glyph | its rectangle in the face's page, `left`, `top`, `advance`; `advance` 0 means the face has none |
-| Bytes that are not UTF-8 | one box each; reading goes on at the next byte |
-| A code point the face lacks, or above U+00FF | the box |
-| A control (below U+0020, U+007F to U+009F) | nothing, no width |
-| A line break | ends the run |
-| A run too wide for `most` | cut at a glyph's edge |
-| The most glyphs in a run | 64 (`text.run_most`); at most 256 bytes are read |
-
-### Waveforms
-
-| Thing | Rule |
-|---|---|
-| A whole track (`Whole`) | columns from the track's start and how many are made; pixel row `k` of `h` shows columns `k*n/h` up to `(k+1)*n/h`, at least one |
-| A window (`Window`) | detail rows from row `first`, a made bit a row, and `key`, which names the load |
-| A detail row | a hundredth of a second |
-| A scrolling pixel row | shows the track row its middle lies in |
-| A read row | a bar about the strip's middle, `peak * (w/2) / 255` pixels each way rounded up; cover 160 (`read_cover`) plus up to 95 (`high_adds`) by the high band |
-| A row not read yet | the whole width at cover 48 (`unread_cover`) |
-| Before the track's start, or no waveform | nothing |
-| A whole-track row with any column unmade | not read |
-
-The low and mid bands of a column are not drawn.
-
-### The display's contract
-
-A display is a type, checked when the program is built (`display.check`): it states
-`limits` (`Limits`) and has `open`, `close`, `show`, `draw` and `shown`.
-
-| Call | Does |
-|---|---|
-| `open(face, page, palette)` | takes everything it will ever hold; shows nothing |
-| `show(list, waves)` | draws the first frame, waits for it, sets the panel's mode on it |
-| `draw(list, waves)` | draws a frame and asks for it to be shown; never waits; called only once the frame before has been shown (`pace`) |
-| `shown()` | when the card is readable: the time a frame reached the panel and the panel's refresh count then |
-
-### Pacing
-
-`pace.turn(state, event, limit)` decides the draw thread's next step.
-
-| Event | Result |
-|---|---|
-| `shown` | `draw`: the next frame is drawn now |
-| `period` (a watch ended with nothing shown) | `wait`; counted in `late`; `lost` once `limit` in a row have passed |
+zlktr-core's `draw` (`zlktr_core.draw`; core's `docs/spec/draw.md`, plan step 35), taken at
+the commit `core.lock` names: a frame as a list of commands (`fill`, `glyphs`, `wave_whole`,
+`wave_up`; operation 4 retired) in an ink, a palette's index, at a cover of 255; text placed
+from UTF-8 against a face; the waveform's arithmetic; a frame's pacing; and what a display
+is (its limits, what it says of a frame shown). What it is and does is said there, once.
 
 ## The unit's display
 
@@ -598,7 +515,7 @@ against these in turn; the first that takes it ends it.
 
 | What | Where | Kind |
 |---|---|---|
-| Commands, the list, text, waveform arithmetic, the contract, pacing | beside each file of `src/draw/` | pure |
+| Commands, the list, text, waveform arithmetic, the contract, pacing | zlktr-core's `draw`, its own tests | pure, in core |
 | The decks' view, the tempo's text, where a deck is heard | `src/deck/scene/decks.zig` | pure |
 | The overlay's cells, marks, blink, dark, pop | `src/deck/scene/overlay.zig` | pure |
 | Every target's place, hit-testing, the overlay's times | `src/deck/scene/targets.zig` | pure |
@@ -623,7 +540,7 @@ against these in turn; the first that takes it ends it.
 | A finger on a flank block through the controls thread and the draw thread to the panel on the picture | `tests/machine/display/touch_picture_test.zig` | machine |
 | The browser's and pairing's requests reach their rings | `tests/system/deck/controls_test.zig` | system |
 
-The areas are `deck` (the pure suites and `src/draw/`), `display`, and `far`.
+The areas are `deck` (the pure suites), `display`, and `far`.
 
 ## To change it
 
@@ -692,8 +609,7 @@ The owner asked for "everything to be as portable as possible to allow more deve
 there with final verification in the emulator". Read as: the screen is developed on the
 desktop and checked on the emulator and the unit. What that asks of this component:
 
-- `src/draw/` already imports nothing of the program (only `zlktr_core`, for the waveform's
-  column and a colour). It moves to core as it is.
+- The drawing library is core's `draw`, moved as it was (core's plan step 35).
 - The scene takes a screen model: plain fields, or types that are core's, filled by the
   draw thread from what it reads (`threads/screen_model.zig`, the program's side). The
   scene is a module of its own (`zbuild/program.zig`, `scene`): it imports `draw`, core, the

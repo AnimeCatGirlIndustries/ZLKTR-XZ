@@ -17,19 +17,6 @@ pub fn os(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     });
 }
 
-/// Drawing apart from any display (src/draw/), for one target and mode: a module of its
-/// own, so that it can import nothing of a program. It imports zlktr-core alone, for the
-/// waveform's column: the one core module of its target (`core_module`), which the deck's
-/// library imports too, since a file belongs to one module.
-pub fn draw(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
-    return b.createModule(.{
-        .root_source_file = b.path("src/draw/root.zig"),
-        .target = core_module.resolved_target,
-        .optimize = core_module.optimize,
-        .imports = &.{.{ .name = "zlktr_core", .module = core_module }},
-    });
-}
-
 /// The deck program's numbers (src/deck/config.zig), for one target and mode: a module of
 /// its own, which the deck's library and the screen both import, since a file belongs to one
 /// module. It imports zlktr-core alone.
@@ -44,9 +31,9 @@ pub fn config(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
 
 /// The screen as data (src/deck/scene/), for one target and mode: a module of its own, so
 /// that it imports nothing of the program but its numbers (docs/components/deck/spec/
-/// screen.md, "Portability"): the drawing library, zlktr-core, the board's facts, the deck's
+/// screen.md, "Portability"): zlktr-core (its drawing library among it), the board's facts, the deck's
 /// numbers, and its face (vendor/spleen/), read at compile time by its face.zig.
-pub fn scene(b: *std.Build, core_module: *std.Build.Module, board_module: *std.Build.Module, draw_module: *std.Build.Module, config_module: *std.Build.Module) *std.Build.Module {
+pub fn scene(b: *std.Build, core_module: *std.Build.Module, board_module: *std.Build.Module, config_module: *std.Build.Module) *std.Build.Module {
     const module = b.createModule(.{
         .root_source_file = b.path("src/deck/scene/root.zig"),
         .target = core_module.resolved_target,
@@ -54,7 +41,6 @@ pub fn scene(b: *std.Build, core_module: *std.Build.Module, board_module: *std.B
         .imports = &.{
             .{ .name = "zlktr_core", .module = core_module },
             .{ .name = "board", .module = board_module },
-            .{ .name = "draw", .module = draw_module },
             .{ .name = "config", .module = config_module },
         },
     });
@@ -91,7 +77,7 @@ pub fn version(b: *std.Build) std.Build.LazyPath {
 /// so that one library serves both. Zig compiles a program's Zig source once per executable
 /// whatever is shared; what sharing saves is the C the library links. When SQLite and the
 /// Link SDK arrive, each is compiled once per target and not once per build.
-pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module, draw_module: *std.Build.Module, config_module: *std.Build.Module, scene_module: *std.Build.Module, build_version: std.Build.LazyPath) *std.Build.Module {
+pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module, config_module: *std.Build.Module, scene_module: *std.Build.Module, build_version: std.Build.LazyPath) *std.Build.Module {
     const version_module = b.createModule(.{ .root_source_file = build_version, .target = core_module.resolved_target, .optimize = core_module.optimize });
     const library = b.createModule(.{
         .root_source_file = b.path("src/deck/root.zig"),
@@ -102,7 +88,6 @@ pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *st
             .{ .name = "zlktr_mp3", .module = core.mp3(b, core_module) },
             .{ .name = "os", .module = os_module },
             .{ .name = "board", .module = board_module },
-            .{ .name = "draw", .module = draw_module },
             .{ .name = "config", .module = config_module },
             .{ .name = "scene", .module = scene_module },
             .{ .name = "build_version", .module = version_module },

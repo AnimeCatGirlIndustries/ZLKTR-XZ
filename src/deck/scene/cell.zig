@@ -1,7 +1,7 @@
 //! A cell's text and mark, as every panel of the screen draws them: a line across a cell's
 //! middle, two lines in a cell, the bar along a cell's foot that marks what is chosen, and a
 //! target's box as the rectangle a command draws in.
-const draw = @import("draw");
+const draw = @import("zlktr_core").draw;
 const palette = @import("palette.zig");
 const face = @import("face.zig");
 const targets = @import("targets.zig");

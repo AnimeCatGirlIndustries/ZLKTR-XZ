@@ -9,7 +9,7 @@
 //! moves) and the page itself, which a display is given once, both made at compile time
 //! from the vendored file.
 const std = @import("std");
-const draw = @import("draw");
+const draw = @import("zlktr_core").draw;
 const Glyph = draw.text.Glyph;
 
 /// The face's file, as vendored: Glyph Bitmap Distribution Format, a glyph its code point,

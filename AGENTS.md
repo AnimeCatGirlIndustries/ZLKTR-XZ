@@ -48,7 +48,6 @@ owner asks, ship it, and fix forward.
 | `src/deck/` | the deck program; `root.zig` is its map, one line a directory |
 | `src/os/` | the only place system calls are made |
 | `src/board/` | the hardware's facts: cores, priorities, links, USB sockets |
-| `src/draw/` | the drawing library, pure |
 | `src/measure/`, `src/probes/` | programs run by hand on the unit, made of the deck's library |
 | `src/recovery/` | the recovery image's two tools: `mtd-block-write` and `recovery-reboot` |
 | `tests/system/` | tests that need a real kernel; run in a container |
@@ -86,7 +85,7 @@ panel, or a real peer.
 | A change to | Needs, beyond `fmt`, `build`, `test` |
 |---|---|
 | Documents | nothing |
-| Pure code: `engine`, `jog`, `control`, `scene`, `arena`, `waveform`, `src/draw/`, numbers in `config.zig` | nothing |
+| Pure code: `engine`, `jog`, `control`, `scene`, `arena`, `waveform`, numbers in `config.zig` | nothing |
 | `src/deck/audio/`, `src/deck/threads/deck.zig`, `src/deck/app/` | `-Dtest-area=deck` |
 | `src/deck/links/`, `src/deck/threads/Controls.zig` | `-Dtest-area=links -Dtest-area=far` |
 | `src/deck/display/`, `src/deck/threads/Draw.zig` | `-Dtest-area=display`, here with `-Dlink-hold-us=0` |

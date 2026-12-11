@@ -3,7 +3,7 @@
 //! controller; the page is a `Page` of plain fields, which the program's side makes from
 //! what the disk thread lists (`threads/screen_model.zig`). No file is opened here.
 const std = @import("std");
-const draw = @import("draw");
+const draw = @import("zlktr_core").draw;
 const targets = @import("targets.zig");
 const palette = @import("palette.zig");
 const face = @import("face.zig");

@@ -78,7 +78,7 @@ pub const Area = enum {
 };
 
 /// The modules a test can be made of or import, by the name a test imports them by.
-pub const Import = enum { os, board, draw, scene, deck, supervisor, recovery, far, links_chart };
+pub const Import = enum { os, board, zlktr_core, scene, deck, supervisor, recovery, far, links_chart };
 
 pub const Root = union(enum) {
     /// A module's own tests: the module is the test's root.
@@ -119,8 +119,6 @@ pub const Spec = struct {
 pub const specs = [_]Spec{
     .{ .name = "os", .kind = .pure, .area = .os, .budget_s = 2, .root = .{ .module = .os } },
     .{ .name = "board", .kind = .pure, .area = .board, .budget_s = 2, .root = .{ .module = .board } },
-    // the drawing library: of the deck's area, since the deck's screen is what it is for here
-    .{ .name = "draw", .kind = .pure, .area = .deck, .budget_s = 2, .root = .{ .module = .draw } },
     // the screen as data, built apart from the deck's library (src/deck/scene/): of the deck's
     // area, as the drawing library is
     .{ .name = "scene", .kind = .pure, .area = .deck, .budget_s = 5, .root = .{ .module = .scene } },
@@ -190,7 +188,7 @@ pub const specs = [_]Spec{
     // the display's card on the machine's display unit: found, its mode set
     // its budget: about 1.7 s of its own on a quiet host; it met 5 s twice with the host's
     // load at 25 and another machine running beside it
-    .{ .name = "display-machine", .kind = .machine, .area = .display, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/display/root.zig", .imports = &.{ .os, .board, .draw, .deck, .far } } } },
+    .{ .name = "display-machine", .kind = .machine, .area = .display, .budget_s = 15, .root = .{ .file = .{ .path = "tests/machine/display/root.zig", .imports = &.{ .os, .board, .zlktr_core, .deck, .far } } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take
     .{ .name = "os-watchdog", .kind = .machine, .area = .os, .budget_s = 10, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },
@@ -213,7 +211,8 @@ comptime {
 pub const Modules = struct {
     os: *std.Build.Module,
     board: *std.Build.Module,
-    draw: *std.Build.Module,
+    /// zlktr-core, as a test imports it: its drawing library among it.
+    zlktr_core: *std.Build.Module,
     /// The screen as data (src/deck/scene/).
     scene: *std.Build.Module,
     deck: *std.Build.Module,
@@ -229,7 +228,7 @@ pub const Modules = struct {
         return switch (import) {
             .os => self.os,
             .board => self.board,
-            .draw => self.draw,
+            .zlktr_core => self.zlktr_core,
             .scene => self.scene,
             .deck => self.deck,
             .supervisor => self.supervisor,

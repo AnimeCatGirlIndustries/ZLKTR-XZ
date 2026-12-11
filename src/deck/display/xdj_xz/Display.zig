@@ -13,7 +13,7 @@
 //! frame is drawn that cannot be shown and nothing the core still reads is written.
 const std = @import("std");
 const os = @import("os");
-const draw_ = @import("draw");
+const draw_ = @import("zlktr_core").draw;
 const core = @import("zlktr_core");
 const config = @import("config");
 const drm = @import("drm.zig");

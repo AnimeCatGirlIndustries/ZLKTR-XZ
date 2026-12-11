@@ -17,7 +17,7 @@
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
-const draw = @import("draw");
+const draw = @import("zlktr_core").draw;
 const rt = @import("zlktr_core").rt;
 const config = @import("config");
 /// The arena's lanes: a stem of a deck each.

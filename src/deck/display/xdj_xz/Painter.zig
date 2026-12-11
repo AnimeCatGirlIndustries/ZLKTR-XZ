@@ -25,7 +25,7 @@
 //! called only once the frame before has been shown, which was after the core had drawn
 //! it, so nothing it writes is being read.
 const std = @import("std");
-const draw = @import("draw");
+const draw = @import("zlktr_core").draw;
 const core = @import("zlktr_core");
 const Stream = @import("vivante/Stream.zig");
 

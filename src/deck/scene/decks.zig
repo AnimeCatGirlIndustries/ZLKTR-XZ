@@ -6,7 +6,7 @@
 //!
 //! `build` is the whole of it: a list made from what it is given and nothing else.
 const std = @import("std");
-const draw = @import("draw");
+const draw = @import("zlktr_core").draw;
 const board = @import("board");
 const config = @import("config");
 const palette = @import("palette.zig");

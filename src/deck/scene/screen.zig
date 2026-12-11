@@ -3,7 +3,7 @@
 //! The frame's list is made to hold all of them at their largest. And the frame's place in time: when
 //! it is lit, and which of the panel's refreshes it is, which the screen's one blink counts.
 const std = @import("std");
-const draw = @import("draw");
+const draw = @import("zlktr_core").draw;
 const board = @import("board");
 const config = @import("config");
 const decks = @import("decks.zig");
