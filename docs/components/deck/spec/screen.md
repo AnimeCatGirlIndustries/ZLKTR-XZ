@@ -474,7 +474,7 @@ A value that could not be had is dim.
 | 0 | `VERSIONS` | heading | |
 | 1 | `BUILD` | the commit, then `CORE` and the first seven places of zlktr-core's commit it was built with (`core.lock`), then ` CHANGED` for a build from changed files | the build (`build_version`) |
 | 2 | `KERNEL` | the release, or `--` | `uname` |
-| 3 | `BOOT LOADER` | the version, then our build of it when the tree names one; `--` | `/proc/device-tree/chosen/u-boot,version`, `.../xzii,u-boot-build` |
+| 3 | `BOOT LOADER` | the version, then our build of it when the tree names one; `--` | `/proc/device-tree/chosen/u-boot,version`, `.../zlktr,u-boot-build` (a loader from its build 36ecbea7) |
 | 4 | `HARDWARE` | heading | |
 | 5 | `LINK POWER` | `N/S OUTPUTS OPEN` or `N/S OUTPUTS NOT OPEN`, or `SILENT` | the controls thread's count of replies, over a beat, and the outputs as it last confirmed them (`Controls.Said.outputs`) |
 | 6 | `LINK MIXER` | `N/S`, or `SILENT` | the controls thread's count of replies, over a beat |

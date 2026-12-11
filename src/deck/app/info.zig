@@ -57,8 +57,9 @@ pub const Versions = struct {
 const loader_path = "/proc/device-tree/chosen/u-boot,version";
 
 /// Where our board's fix-up puts the loader's build: xz-uboot's property, by the name the
-/// loader writes.
-const loader_build_path = "/proc/device-tree/chosen/xzii,u-boot-build";
+/// loader writes from its build 36ecbea7. An older loader names it otherwise, and INFO then
+/// shows no build of it.
+const loader_build_path = "/proc/device-tree/chosen/zlktr,u-boot-build";
 
 /// The versions, read: the build's from what it was compiled with, the kernel's from
 /// `uname`, the loader's from the tree.

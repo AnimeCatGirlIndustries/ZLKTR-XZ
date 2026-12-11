@@ -388,7 +388,7 @@ what the supervisor and the program open:
 | `SCHED_FIFO`, `isolcpus`, `nohz_full`, `irqaffinity`, `/proc/irq/*/smp_affinity_list` | the audio core and its interrupt |
 | `mlockall` with an unlimited `RLIMIT_MEMLOCK` | the program's memory |
 | the `performance` governor (`cpufreq/policy0`) | written at the start |
-| `/proc/device-tree` (`chosen/u-boot`, `chosen/xzii`) | what the loader and the image say of themselves |
+| `/proc/device-tree` (`chosen/u-boot,version`, `chosen/zlktr,u-boot-build`) | what the loader and the image say of themselves |
 | DRM/KMS (`/dev/dri/card*`) and the GPU's 2D | the screen |
 | ALSA's PCM (`/dev/snd/pcmC*D*p`, `/sys/class/sound`) | the decks' outputs |
 | evdev (`/dev/input/event*`, their names in sysfs) | the touch screen and the power switch |

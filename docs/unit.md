@@ -108,7 +108,7 @@ out and says so: select the new image and restart. `xs load` takes a name, a boo
 package's directory; it does not package.
 
 A restart sometimes boots recovery from NAND B instead (`zlktr.source=nand-b` in
-`/proc/cmdline`; `xzii.source=` from a loader not yet reinstalled): the boot loader asks for this machine's address once and can miss.
+`/proc/cmdline`; `xzii.source=` from a loader before its build 36ecbea7): the boot loader asks for this machine's address once and can miss.
 Restart again or `xs load` the image.
 
 At each boot read `realigned` in each link's `/sys/class/misc/mcu-<label>/stats` (`power`,
