@@ -162,10 +162,10 @@ test "startup pairing publication lets fresh controls request and cancel the fir
     try testing.expect(controls.state.pairing == null);
     controls.feed(.{ .control = .{ .control = .menu, .value = 1, .t_ns = 0, .level = false } });
     const targets = deck.scene.targets;
-    const tab = targets.tabBox(.system);
+    const tab = deck.control.menu.tabBox(.system);
     for (0..deck.config.control.touch_settle) |_| controls.feed(.{ .touch = .{ .at = .{ .x = tab.x + 5, .y = tab.y + 5 }, .t_ns = 1 } });
     controls.feed(.{ .touch = .{ .at = null, .t_ns = 2 } });
-    const pair = targets.rowBox(@backingInt(targets.SystemRow.pair));
+    const pair = targets.rowBox(@backingInt(deck.control.menu.SystemRow.pair));
     for (0..deck.config.control.touch_settle) |_| controls.feed(.{ .touch = .{ .at = .{ .x = pair.x + 5, .y = pair.y + 5 }, .t_ns = 3 } });
     var requested: deck.net.Request = undefined;
     try testing.expect(!shared.requests.pop(&requested));
@@ -229,7 +229,7 @@ fn failedStartup() !void {
     controls.look();
     try testing.expect(controls.state.pairing == null);
     controls.state.menu = .{ .tab = .system };
-    const pair = deck.scene.targets.rowBox(@backingInt(deck.scene.targets.SystemRow.pair));
+    const pair = deck.scene.targets.rowBox(@backingInt(deck.control.menu.SystemRow.pair));
     for (0..deck.config.control.touch_settle) |_| controls.feed(.{ .touch = .{ .at = .{ .x = pair.x + 5, .y = pair.y + 5 }, .t_ns = os.sys.monotonicNs() } });
     var requested: deck.net.Request = undefined;
     try testing.expect(!shared.requests.pop(&requested));

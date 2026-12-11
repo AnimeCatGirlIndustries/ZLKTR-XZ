@@ -27,10 +27,13 @@ pub const Row = struct {
     touch: bool = false,
 };
 
-/// What the menu is drawn from: its state, and the shown tab's rows, top to bottom, as many
-/// as `targets.rows` says it has.
+/// What the menu is drawn from: its tabs' names, left to right, as many as
+/// `config.screen.menu_tabs`; the tab shown and how far it is scrolled; and that tab's rows,
+/// top to bottom.
 pub const Shown = struct {
-    menu: targets.Menu,
+    tabs: []const []const u8,
+    tab: u16,
+    scroll: u16 = 0,
     rows: []const Row,
 };
 
@@ -44,22 +47,22 @@ pub const value_chars = value_w / face.advance;
 /// name and the mark on the one shown; every row shown a cell, a label and a value, as much
 /// text as its row holds.
 pub const worst = struct {
-    const tabs = std.enums.values(targets.Tab).len;
-    pub const commands = 1 + 2 * tabs + 1 + 3 * targets.rows_fit;
-    pub const glyphs = "DECKMIXERSYSTEMINFONETWORK".len + targets.rows_fit * (targets.rowBox(0).w / face.advance);
+    pub const commands = 1 + 2 * config.screen.menu_tabs + 1 + 3 * targets.rows_fit;
+    pub const glyphs = config.screen.menu_tabs * (targets.tabBox(0).w / face.advance) + targets.rows_fit * (targets.rowBox(0).w / face.advance);
 };
 
 /// The open menu, written into `list` over the decks' view.
 pub fn build(list: *List, shown: Shown) void {
-    std.debug.assert(shown.rows.len == targets.rows(shown.menu.tab));
+    std.debug.assert(shown.tabs.len == config.screen.menu_tabs and shown.tab < shown.tabs.len);
     list.fill(cell.rect(targets.menu), palette.panel, whole);
-    for (std.enums.values(targets.Tab)) |t| {
+    for (shown.tabs, 0..) |name, i| {
+        const t: u16 = @intCast(i);
         const r = cell.rect(targets.tabBox(t));
         list.fill(r, palette.cell, whole);
-        cell.centred(list, r, tabName(t), palette.label);
-        if (t == shown.menu.tab) cell.mark(list, r);
+        cell.centred(list, r, name, palette.label);
+        if (t == shown.tab) cell.mark(list, r);
     }
-    const first = @min(shown.menu.scroll, targets.scrollMost(shown.menu.tab));
+    const first = @min(shown.scroll, targets.scrollMost(@intCast(shown.rows.len)));
     var n: u16 = 0;
     while (n < targets.rows_fit and first + n < shown.rows.len) : (n += 1) {
         const row = shown.rows[first + n];
@@ -79,17 +82,12 @@ fn line(list: *List, n: u16, row: Row) void {
     if (row.value) |t| list.text(&face.face, r.x + label_w, y, t, value_w, ink, whole);
 }
 
-fn tabName(t: targets.Tab) []const u8 {
-    return switch (t) {
-        .deck => "DECK",
-        .mixer => "MIXER",
-        .system => "SYSTEM",
-        .info => "INFO",
-        .network => "NETWORK",
-    };
-}
-
 const testing = std.testing;
+
+/// Five tabs as a menu names them, the fourth with nineteen rows, as INFO has.
+const tab_names = [_][]const u8{ "ONE", "TWO", "THREE", "FOUR", "FIVE" };
+const info_tab = 3;
+const info_rows = 19;
 const Cmd = draw.Cmd;
 const Rect = draw.Rect;
 
@@ -117,7 +115,7 @@ fn rowTexts(list: *const List, n: u16, out: *[2][draw.text.run_most]u8) [2]?Text
 }
 
 /// INFO's count of rows, each named by its number: the first a heading, the second dim.
-fn infoRows(store: *[targets.rows(.info)]Row, names: *[targets.rows(.info)][3]u8) []const Row {
+fn infoRows(store: *[info_rows]Row, names: *[info_rows][3]u8) []const Row {
     for (store, names, 0..) |*row, *name, i| {
         name.* = .{ 'R', '0' + @as(u8, @intCast(i / 10)), '0' + @as(u8, @intCast(i % 10)) };
         row.* = .{ .label = name, .value = if (i == 0) null else "VALUE", .dim = i == 1 };
@@ -127,9 +125,9 @@ fn infoRows(store: *[targets.rows(.info)]Row, names: *[targets.rows(.info)][3]u8
 
 test "open: its ground, the tabs with the shown one's marked, and its rows from the top; a heading in the mark's ink, a dim row dim" {
     var list: List = .empty;
-    var store: [targets.rows(.info)]Row = undefined;
-    var names: [targets.rows(.info)][3]u8 = undefined;
-    build(&list, .{ .menu = .{ .tab = .info }, .rows = infoRows(&store, &names) });
+    var store: [info_rows]Row = undefined;
+    var names: [info_rows][3]u8 = undefined;
+    build(&list, .{ .tabs = &tab_names, .tab = info_tab, .rows = infoRows(&store, &names) });
     const got = list.items();
     try testing.expectEqual(Rect{ .x = 120, .y = 56, .w = 560, .h = 424 }, got[0].rect);
     // the mark along the INFO tab's foot, and no other
@@ -159,13 +157,13 @@ test "open: its ground, the tabs with the shown one's marked, and its rows from 
 test "scrolled, a tab's rows move up; a scroll past the furthest is held to it" {
     var list: List = .empty;
     var buf: [2][draw.text.run_most]u8 = undefined;
-    var store: [targets.rows(.info)]Row = undefined;
-    var names: [targets.rows(.info)][3]u8 = undefined;
+    var store: [info_rows]Row = undefined;
+    var names: [info_rows][3]u8 = undefined;
     const rows = infoRows(&store, &names);
-    build(&list, .{ .menu = .{ .tab = .info, .scroll = 3 }, .rows = rows });
+    build(&list, .{ .tabs = &tab_names, .tab = info_tab, .scroll = 3, .rows = rows });
     try testing.expectEqualStrings("R03", rowTexts(&list, 0, &buf)[0].?.said);
     list.reset();
-    build(&list, .{ .menu = .{ .tab = .info, .scroll = 400 }, .rows = rows });
+    build(&list, .{ .tabs = &tab_names, .tab = info_tab, .scroll = 400, .rows = rows });
     try testing.expectEqualStrings("R04", rowTexts(&list, 0, &buf)[0].?.said);
     try testing.expectEqualStrings("R18", rowTexts(&list, 14, &buf)[0].?.said);
 }
@@ -174,7 +172,7 @@ test "a row a touch acts on is a cell; a value longer than its row is cut to it"
     var list: List = .empty;
     var buf: [2][draw.text.run_most]u8 = undefined;
     const long: [80]u8 = @splat('W');
-    build(&list, .{ .menu = .{ .tab = .system }, .rows = &.{.{ .label = "PAIR", .value = &long, .touch = true }} });
+    build(&list, .{ .tabs = &tab_names, .tab = 2, .rows = &.{.{ .label = "PAIR", .value = &long, .touch = true }} });
     var touchable = false;
     for (list.items()) |c| {
         if (c.op == .fill and c.ink == palette.cell and std.meta.eql(c.rect, cell.rect(targets.rowBox(0)))) touchable = true;
@@ -186,11 +184,11 @@ test "a row a touch acts on is a cell; a value longer than its row is cut to it"
 test "the menu at its largest fits the list: every row shown at its longest" {
     var list: List = .empty;
     const long: [80]u8 = @splat('W');
-    var store: [targets.rows(.info)]Row = undefined;
+    var store: [info_rows]Row = undefined;
     for (&store) |*row| row.* = .{ .label = &long, .value = &long, .touch = true };
     // a heading's label across the whole row
     store[0].value = null;
-    build(&list, .{ .menu = .{ .tab = .info }, .rows = &store });
+    build(&list, .{ .tabs = &tab_names, .tab = info_tab, .rows = &store });
     try testing.expectEqual(@as(u32, 0), list.dropped);
     try testing.expect(list.items().len <= worst.commands);
     try testing.expect(list.placed().len <= worst.glyphs);

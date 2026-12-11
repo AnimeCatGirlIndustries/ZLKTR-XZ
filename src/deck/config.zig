@@ -70,6 +70,9 @@ pub const screen = struct {
     /// label (TEMPERATURE, BOOT LOADER) and a space, which leaves a value 56 characters, more
     /// than the longest (the loader's version with its build, 33).
     pub const menu_label_chars = 12;
+    /// A choice: the menu's tabs, side by side along its top, each a touch target's width at
+    /// the least; the program's menu has as many.
+    pub const menu_tabs = 5;
     /// A choice: the width of a browser's row's right end, where what the row is is drawn
     /// and a present stick's EJECT is touched: a fingertip's width and more; the longest it
     /// says, NO SERVER, is 72 of it in the face's 8 pixels a character.

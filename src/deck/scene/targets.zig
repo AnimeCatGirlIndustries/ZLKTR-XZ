@@ -118,38 +118,6 @@ pub fn opener(deck: board.Deck) Box {
     };
 }
 
-/// The settings menu's tabs, left to right.
-pub const Tab = enum(u8) { deck, mixer, system, info, network };
-
-/// The settings menu while it is open: the tab shown, and how many rows it is scrolled
-/// from the top. The controller holds it and the scene draws it (spec/screen.md, "The
-/// settings menu").
-pub const Menu = struct { tab: Tab, scroll: u16 = 0 };
-
-/// INFO's rows, top to bottom: a heading before each group. A fixed list, so its count is
-/// known here, where the controller holds the scroll to it.
-pub const InfoRow = enum(u8) {
-    versions,
-    build,
-    kernel,
-    loader,
-    hardware,
-    link_power,
-    link_mixer,
-    link_jog_l,
-    link_jog_r,
-    sound,
-    display,
-    touch,
-    usb_1,
-    usb_2,
-    temperature,
-    network,
-    ethernet,
-    address,
-    peer,
-};
-
 /// The menu when open: between the side columns, under the decks' bands.
 pub const menu: Box = .{
     .x = screen.flank_width,
@@ -172,7 +140,7 @@ fn topCell(i: u16, comptime n: u16) Box {
 
 /// The `n`th row `h` high down the menu from `top`, across it inside its space: a tab's
 /// rows, and the browser's.
-fn rowAt(top: i16, n: u16, h: u16) Box {
+fn rowIn(top: i16, n: u16, h: u16) Box {
     return .{
         .x = menu.x + screen.menu_pad,
         .y = top + @as(i16, @intCast(n * h)),
@@ -188,15 +156,17 @@ const rows_h = menu.y + menu.h - screen.menu_pad - rows_top;
 /// The rows a tab shows at once.
 pub const rows_fit: u16 = rows_h / screen.menu_row;
 
-/// A tab's place along the menu's top.
-pub fn tabBox(t: Tab) Box {
-    return topCell(@backingInt(t), std.enums.values(Tab).len);
+/// The `i`th tab's place along the menu's top, of `config.screen.menu_tabs`: the program
+/// names the tabs and says what each holds.
+pub fn tabBox(i: u16) Box {
+    std.debug.assert(i < screen.menu_tabs);
+    return topCell(i, screen.menu_tabs);
 }
 
-/// The tab a touch at x, y on the open menu is on: none off them.
-pub fn tab(x: i32, y: i32) ?Tab {
-    for (std.enums.values(Tab)) |t| {
-        if (tabBox(t).holds(x, y)) return t;
+/// The tab a touch at x, y on the open menu is on, by its place: none off them.
+pub fn tabAt(x: i32, y: i32) ?u16 {
+    for (0..screen.menu_tabs) |i| {
+        if (tabBox(@intCast(i)).holds(x, y)) return @intCast(i);
     }
     return null;
 }
@@ -204,55 +174,22 @@ pub fn tab(x: i32, y: i32) ?Tab {
 /// The place of the row shown `n` rows from the top, of `rows_fit`.
 pub fn rowBox(n: u16) Box {
     std.debug.assert(n < rows_fit);
-    return rowAt(rows_top, n, screen.menu_row);
+    return rowIn(rows_top, n, screen.menu_row);
 }
 
-/// A tab's rows.
-pub fn rows(t: Tab) u16 {
-    return switch (t) {
-        .mixer => std.enums.values(MixerRow).len,
-        .deck => std.enums.values(DeckRow).len,
-        .system => std.enums.values(SystemRow).len,
-        .info => std.enums.values(InfoRow).len,
-        .network => std.enums.values(NetworkRow).len,
-    };
+/// The row shown a touch at x, y on the open menu is on, counted from the top: none off
+/// them.
+pub fn rowAt(x: i32, y: i32) ?u16 {
+    for (0..rows_fit) |n| {
+        if (rowBox(@intCast(n)).holds(x, y)) return @intCast(n);
+    }
+    return null;
 }
 
-/// The furthest a tab scrolls: its rows less those that fit, and none for a tab that fits.
-pub fn scrollMost(t: Tab) u16 {
-    return rows(t) -| rows_fit;
-}
-
-/// What a touch on the open menu's rows acts on: DECK's JOG DISPLAY row, SYSTEM's PAIR row,
-/// NETWORK's FILES row, and each of MIXER's rows.
-pub const MenuPart = union(enum) { pair, jog_display, files, mixer: MixerRow };
-
-/// MIXER's rows, top to bottom: the mixer's seven settings, one for the machine, each a row
-/// a touch steps to its next value (core's settings table, rows `mixer.*`).
-pub const MixerRow = enum(u8) { channel_fader_curve, crossfader_curve, master_attenuator, booth_attenuator, eq_curve, master_eq, peak_limiter };
-
-/// DECK's rows, top to bottom: the jogs' display's mode, one for the machine: a setting of
-/// the menu's, SIMPLE by default.
-pub const DeckRow = enum(u8) { jog_display };
-
-/// SYSTEM's rows, top to bottom.
-pub const SystemRow = enum(u8) { pair };
-
-pub const NetworkRow = enum(u8) { client, server, endpoint, port, files };
-
-/// The menu's row a touch at x, y on the open menu on `t` is on, of those a touch acts on:
-/// none off them. The rows a touch acts on are not scrolled: DECK's, MIXER's and SYSTEM's
-/// fit.
-pub fn menuHit(t: Tab, x: i32, y: i32) ?MenuPart {
-    return switch (t) {
-        .deck => if (rowBox(@backingInt(DeckRow.jog_display)).holds(x, y)) .jog_display else null,
-        .system => if (rowBox(@backingInt(SystemRow.pair)).holds(x, y)) .pair else null,
-        .network => if (rowBox(@backingInt(NetworkRow.files)).holds(x, y)) .files else null,
-        .mixer => for (std.enums.values(MixerRow)) |row| {
-            if (rowBox(@backingInt(row)).holds(x, y)) break .{ .mixer = row };
-        } else null,
-        .info => null,
-    };
+/// The furthest a tab of `rows` rows scrolls: its rows less those that fit, and none for a
+/// tab that fits.
+pub fn scrollMost(rows: u16) u16 {
+    return rows -| rows_fit;
 }
 
 /// A navigator's selection belongs to a published directory generation. The controller
@@ -273,7 +210,7 @@ pub fn browserButton(part: BrowserPart) Box {
 /// The place of the row shown `n` rows from the top, of `browser_rows_fit`.
 pub fn browserRow(n: u8) Box {
     std.debug.assert(n < browser_rows_fit);
-    return rowAt(browser_rows_top, n, screen.overlay_row);
+    return rowIn(browser_rows_top, n, screen.overlay_row);
 }
 
 /// A row's right end, where what it is is drawn: on the browser's first page a present
@@ -411,52 +348,27 @@ test "each deck's flank block is in its column, level with its panel, beside the
     try testing.expect(opener(.right).x > @as(i32, panel(.right).x) + panel(.right).w);
 }
 
-test "the menu is between the side columns under the bands; its five tabs along its top, none overlapping" {
+test "the menu is between the side columns under the bands; its tabs along its top, none overlapping" {
     try testing.expectEqual(Box{ .x = 120, .y = 56, .w = 560, .h = 424 }, menu);
-    try testing.expectEqual(Box{ .x = 128, .y = 64, .w = 102, .h = 40 }, tabBox(.deck));
-    try testing.expectEqual(Box{ .x = 238, .y = 64, .w = 102, .h = 40 }, tabBox(.mixer));
-    try testing.expectEqual(Box{ .x = 348, .y = 64, .w = 102, .h = 40 }, tabBox(.system));
-    try testing.expectEqual(Box{ .x = 458, .y = 64, .w = 102, .h = 40 }, tabBox(.info));
-    try testing.expectEqual(Box{ .x = 568, .y = 64, .w = 102, .h = 40 }, tabBox(.network));
-    try testing.expect(@as(i32, tabBox(.network).x) + tabBox(.network).w <= @as(i32, menu.x) + menu.w);
+    try testing.expectEqual(Box{ .x = 128, .y = 64, .w = 102, .h = 40 }, tabBox(0));
+    try testing.expectEqual(Box{ .x = 568, .y = 64, .w = 102, .h = 40 }, tabBox(screen.menu_tabs - 1));
+    try testing.expect(@as(i32, tabBox(screen.menu_tabs - 1).x) + tabBox(screen.menu_tabs - 1).w <= @as(i32, menu.x) + menu.w);
+    try testing.expectEqual(@as(?u16, 1), tabAt(300, 80));
+    try testing.expectEqual(@as(?u16, null), tabAt(234, 80));
+    try testing.expectEqual(@as(?u16, null), tabAt(60, 80));
 }
 
-test "a touch on the open menu is on the tab it falls in; between tabs, under them, or off the menu, on none" {
-    try testing.expectEqual(@as(?Tab, .deck), tab(128, 64));
-    try testing.expectEqual(@as(?Tab, .info), tab(458 + 101, 64 + 39));
-    try testing.expectEqual(@as(?Tab, .mixer), tab(300, 80));
-    try testing.expectEqual(@as(?Tab, null), tab(234, 80));
-    try testing.expectEqual(@as(?Tab, null), tab(300, 120));
-    try testing.expectEqual(@as(?Tab, null), tab(60, 80));
-}
-
-test "the rows under the tabs, fifteen at once; INFO's nineteen scroll four, the empty tabs none" {
+test "the rows under the tabs, fifteen at once; a touch on the row it falls in; a tab scrolls by its rows beyond them" {
     try testing.expectEqual(@as(u16, 15), rows_fit);
     try testing.expectEqual(Box{ .x = 128, .y = 112, .w = 544, .h = 24 }, rowBox(0));
     try testing.expectEqual(Box{ .x = 128, .y = 112 + 14 * 24, .w = 544, .h = 24 }, rowBox(14));
     // the last row ends inside the menu, the space at its foot
     try testing.expect(@as(i32, rowBox(rows_fit - 1).y) + screen.menu_row <= @as(i32, menu.y) + menu.h - screen.menu_pad);
-    try testing.expectEqual(@as(u16, 19), rows(.info));
-    try testing.expectEqual(@as(u16, 4), scrollMost(.info));
-    for ([_]Tab{ .deck, .mixer, .system }) |t| try testing.expectEqual(@as(u16, 0), scrollMost(t));
-    try testing.expectEqual(@as(u16, 1), rows(.system));
-    try testing.expectEqual(@as(u16, 1), rows(.deck));
-}
-
-test "SYSTEM's PAIR row and DECK's JOG DISPLAY row are each its tab's first, touched; MIXER's and INFO's rows act on none" {
-    const pair = rowBox(0);
-    try testing.expectEqual(@as(?MenuPart, .pair), menuHit(.system, pair.x, pair.y));
-    try testing.expectEqual(@as(?MenuPart, .pair), menuHit(.system, @as(i32, pair.x) + pair.w - 1, @as(i32, pair.y) + pair.h - 1));
-    try testing.expectEqual(@as(?MenuPart, null), menuHit(.system, pair.x, @as(i32, pair.y) + pair.h));
-    try testing.expectEqual(@as(?MenuPart, null), menuHit(.info, pair.x, pair.y));
-    // MIXER's first row is where PAIR is on SYSTEM; its last, six rows down
-    try testing.expectEqual(@as(?MenuPart, .{ .mixer = .channel_fader_curve }), menuHit(.mixer, pair.x, pair.y));
-    const last = rowBox(@backingInt(MixerRow.peak_limiter));
-    try testing.expectEqual(@as(?MenuPart, .{ .mixer = .peak_limiter }), menuHit(.mixer, last.x, last.y));
-    try testing.expectEqual(@as(?MenuPart, null), menuHit(.mixer, last.x, @as(i32, last.y) + last.h));
-    // DECK's first row is the jogs' display's mode, in the same place
-    try testing.expectEqual(@as(?MenuPart, .jog_display), menuHit(.deck, pair.x, pair.y));
-    try testing.expectEqual(@as(?MenuPart, null), menuHit(.deck, pair.x, @as(i32, pair.y) + pair.h));
+    try testing.expectEqual(@as(?u16, 0), rowAt(128, 112));
+    try testing.expectEqual(@as(?u16, 14), rowAt(671, 112 + 15 * 24 - 1));
+    try testing.expectEqual(@as(?u16, null), rowAt(128, 111));
+    try testing.expectEqual(@as(u16, 4), scrollMost(19));
+    try testing.expectEqual(@as(u16, 0), scrollMost(7));
 }
 
 test "the code's box is centred across both decks under the bands, its CANCEL at its foot" {

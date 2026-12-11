@@ -32,6 +32,7 @@ const Display = @import("../display/root.zig").xdj_xz.Display;
 const Backlight = @import("../display/root.zig").xdj_xz.Backlight;
 const Controls = @import("Controls.zig");
 const screen_model = @import("screen_model.zig");
+const menus = @import("../control/menu.zig");
 const info = @import("../app/info.zig");
 const links = @import("../links/root.zig");
 const Connection = @import("../net/connection.zig").Connection;
@@ -129,7 +130,7 @@ detail_generation: [board.decks]u32 = @splat(0),
 overlays: [board.decks]scene.overlay.PanelView = @splat(.{}),
 /// The settings menu as the controls thread last published it: null while it is closed. And
 /// INFO's status as last read whole, read while the menu is open.
-menu: ?scene.targets.Menu = null,
+menu: ?menus.Menu = null,
 browser: ?scene.targets.Browser = null,
 browser_page: loader.browser.View = .{},
 browser_seen: ?u32 = null,
@@ -337,7 +338,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         } else if (published.generation() != 0) self.missed +%= 1;
     }
     const pairing = if (self.code) |*code| code else null;
-    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .menu = m, .rows = screen_model.menuRows(m.tab, .{ .versions = self.of_info.versions, .status = &self.status, .pairing = pairing, .jog_display = self.jog_display, .mixer = self.mixer, .connection = &self.connection }, &self.menu_rows) } else null;
+    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .tabs = &menus.tab_names, .tab = @backingInt(m.tab), .scroll = m.scroll, .rows = screen_model.menuRows(m.tab, .{ .versions = self.of_info.versions, .status = &self.status, .pairing = pairing, .jog_display = self.jog_display, .mixer = self.mixer, .connection = &self.connection }, &self.menu_rows) } else null;
     var page: scene.browser.Page = undefined;
     const browsing: ?scene.browser.Shown = if (self.browser) |b| shown: {
         page = screen_model.browserPage(&self.browser_page, &self.browser_rows);

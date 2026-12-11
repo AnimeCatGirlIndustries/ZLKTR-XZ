@@ -27,6 +27,7 @@ const config = @import("config");
 const surface = @import("surface.zig");
 const touch = @import("../links/touch.zig");
 const targets = @import("scene").targets;
+const menus = @import("menu.zig");
 const overlay_times = @import("scene").overlay_times;
 const jog_display = @import("../links/jog_display.zig");
 const mixer_frame = @import("../links/mixer_frame.zig");
@@ -58,8 +59,8 @@ pub const State = struct {
     jog_display: jog_display.Mode = .simple,
     /// The mixer's settings, one for the machine: MIXER's rows, written in the mixer's frame.
     mixer: mixer_frame.Settings = .{},
-    menu: ?targets.Menu = null,
-    last_tab: targets.Tab = .info,
+    menu: ?menus.Menu = null,
+    last_tab: menus.Tab = .info,
     browser: ?targets.Browser = null,
     listing: disk.browser.View = .{},
     browse_count: ?u16 = null,
@@ -232,7 +233,7 @@ pub fn step(state: *State, input: Input) Effects {
                         if (b.selected < b.scroll) b.scroll = b.selected;
                         if (b.selected >= b.scroll + targets.browser_rows_fit) b.scroll = b.selected - targets.browser_rows_fit + 1;
                     } else if (state.menu) |*m| {
-                        m.scroll = @intCast(std.math.clamp(@as(i32, m.scroll) + delta, 0, targets.scrollMost(m.tab)));
+                        m.scroll = @intCast(std.math.clamp(@as(i32, m.scroll) + delta, 0, menus.scrollMost(m.tab)));
                     }
                 },
                 // SHIFT: held, or let go into its cool-down, which is the knob's alone.
@@ -439,10 +440,10 @@ fn touched(state: *State, at: touch.Point, down: bool, t_ns: u64, effects: *Effe
         return;
     }
     if (state.menu) |*m| {
-        if (targets.tab(at.x, at.y)) |tab| {
+        if (menus.tabAt(at.x, at.y)) |tab| {
             m.* = .{ .tab = tab };
             state.last_tab = tab;
-        } else if (targets.menuHit(m.tab, at.x, at.y)) |part| switch (part) {
+        } else if (menus.menuHit(m.tab, at.x, at.y)) |part| switch (part) {
             .pair => if (state.pairing != null) {
                 effects.add(.{ .net = .pair });
             },
@@ -464,7 +465,7 @@ fn touched(state: *State, at: touch.Point, down: bool, t_ns: u64, effects: *Effe
 }
 
 /// A touch on MIXER's row: its setting to its next value, round to its first.
-fn stepMixer(m: *mixer_frame.Settings, row: targets.MixerRow) void {
+fn stepMixer(m: *mixer_frame.Settings, row: menus.MixerRow) void {
     switch (row) {
         .channel_fader_curve => m.channel_fader_curve = nextOf(m.channel_fader_curve),
         .crossfader_curve => m.crossfader_curve = nextOf(m.crossfader_curve),
@@ -706,29 +707,29 @@ test "MENU opens settings, tabs and encoder scroll them, NETWORK opens files, an
     try expectNothing(step(&state, level(.menu, 1)));
     try testing.expect(state.menu == null);
     _ = step(&state, changed(.menu, 1));
-    try testing.expectEqual(targets.Tab.info, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.info, state.menu.?.tab);
     _ = step(&state, level(.browse, 500));
     _ = step(&state, changed(.browse, 520));
-    try testing.expectEqual(targets.scrollMost(.info), state.menu.?.scroll);
-    const tab = targets.tabBox(.network);
+    try testing.expectEqual(menus.scrollMost(.info), state.menu.?.scroll);
+    const tab = menus.tabBox(.network);
     _ = tap(&state, touchAt(tab.x + 5, tab.y + 5, 1));
-    try testing.expectEqual(targets.Menu{ .tab = .network }, state.menu.?);
+    try testing.expectEqual(menus.Menu{ .tab = .network }, state.menu.?);
     _ = step(&state, lifted(2));
-    const files = targets.rowBox(@backingInt(targets.NetworkRow.files));
+    const files = targets.rowBox(@backingInt(menus.NetworkRow.files));
     _ = tap(&state, touchAt(files.x + 5, files.y + 5, 3));
     try testing.expect(state.browser != null);
     _ = step(&state, changed(.menu, 1));
     try testing.expect(state.browser == null);
-    try testing.expectEqual(targets.Tab.network, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.network, state.menu.?.tab);
     _ = step(&state, changed(.menu, 1));
     try testing.expect(state.menu == null);
     _ = step(&state, changed(.menu, 1));
-    try testing.expectEqual(targets.Tab.network, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.network, state.menu.?.tab);
 }
 
 test "SYSTEM asks for pairing, CANCEL ends it, and an overlay takes touches before the menu" {
     var state: State = .{ .menu = .{ .tab = .system }, .pairing = .{} };
-    const pair = targets.rowBox(@backingInt(targets.SystemRow.pair));
+    const pair = targets.rowBox(@backingInt(menus.SystemRow.pair));
     const asked_pair = tap(&state, touchAt(pair.x + 5, pair.y + 5, 1));
     try testing.expectEqual(@as(usize, 1), asked_pair.slice().len);
     try testing.expectEqual(net.Request.pair, asked_pair.list[0].net);
@@ -1110,7 +1111,7 @@ test "a hand's change is counted: a knob's turn that sets a value, a preset, the
 test "a touch on MIXER's row steps that setting to its next value, round to its first, and is a hand's change kept on a drive; a drive's mixer settings are applied as the rest" {
     var state: State = .{ .menu = .{ .tab = .mixer } };
     const row = struct {
-        fn at(r: targets.MixerRow) targets.Box {
+        fn at(r: menus.MixerRow) targets.Box {
             return targets.rowBox(@backingInt(r));
         }
     }.at;
@@ -1123,7 +1124,7 @@ test "a touch on MIXER's row steps that setting to its next value, round to its 
     }
     try testing.expectEqual(@as(u32, 3), state.changed);
     // the limiter off, the booth's attenuation to -6 dB; nothing else moved
-    for ([_]targets.MixerRow{ .peak_limiter, .booth_attenuator }) |r| {
+    for ([_]menus.MixerRow{ .peak_limiter, .booth_attenuator }) |r| {
         const box = row(r);
         _ = tap(&state, touchAt(box.x + 2, box.y + 2, 6 * std.time.ns_per_s));
         _ = step(&state, lifted(6 * std.time.ns_per_s));
@@ -1260,31 +1261,31 @@ test "a touch lifted before its press is settled presses at its last report; a l
 test "a menu row is chosen by where the finger settles, not its first report on the row above" {
     var state: State = .{};
     _ = step(&state, changed(.menu, 1));
-    const deck_tab = targets.tabBox(.deck);
-    try testing.expectEqual(targets.Tab.info, state.menu.?.tab);
+    const deck_tab = menus.tabBox(.deck);
+    try testing.expectEqual(menus.Tab.info, state.menu.?.tab);
     // the first report lands on the INFO tab it opened on, the next two on DECK
-    const info_tab = targets.tabBox(.info);
+    const info_tab = menus.tabBox(.info);
     _ = step(&state, touchAt(info_tab.x + 5, info_tab.y + 5, 1));
-    try testing.expectEqual(targets.Tab.info, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.info, state.menu.?.tab);
     _ = step(&state, touchAt(deck_tab.x + 5, deck_tab.y + 5, 2));
     _ = step(&state, touchAt(deck_tab.x + 6, deck_tab.y + 5, 3));
-    try testing.expectEqual(targets.Tab.deck, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.deck, state.menu.?.tab);
 }
 
 test "a finger held still gives one report: its press is made on the tick once the settling time has passed since it, at that report" {
     var state: State = .{};
     _ = step(&state, changed(.menu, 1));
-    const deck_tab = targets.tabBox(.deck);
+    const deck_tab = menus.tabBox(.deck);
     const t0: u64 = 1_000 * std.time.ns_per_ms;
     try expectNothing(step(&state, touchAt(deck_tab.x + 5, deck_tab.y + 5, t0)));
     // a tick before the time: nothing yet
     _ = step(&state, tickAt(1_000 + config.control.touch_settle_ms - 1));
-    try testing.expectEqual(targets.Tab.info, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.info, state.menu.?.tab);
     // the tick at it: pressed where the finger rests, once
     _ = step(&state, tickAt(1_000 + config.control.touch_settle_ms));
-    try testing.expectEqual(targets.Tab.deck, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.deck, state.menu.?.tab);
     state.menu.?.tab = .info;
     _ = step(&state, tickAt(1_000 + 10 * config.control.touch_settle_ms));
     _ = step(&state, lifted(t0 + 20 * config.control.touch_settle_ms * std.time.ns_per_ms));
-    try testing.expectEqual(targets.Tab.info, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.info, state.menu.?.tab);
 }

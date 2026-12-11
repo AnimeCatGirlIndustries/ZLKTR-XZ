@@ -102,10 +102,10 @@ test "the frame at its largest, both decks, the menu open on INFO, a code standi
     const up: overlay.PanelView = .{ .vinyl = .{ .locked = true, .knob = .{ .place = 0, .caught = false } }, .overlay = (@import("overlay_times.zig").Times{}).adjust(t) };
     // INFO with every row at its longest, a cell to touch
     const long: [80]u8 = @splat('W');
-    var rows: [@import("targets.zig").rows(.info)]menu.Row = undefined;
+    var rows: [19]menu.Row = undefined;
     for (&rows) |*row| row.* = .{ .label = &long, .value = &long, .touch = true };
     const code: pairing.Pairing = .{ .code = .{ 8, 8, 8, 8, 8, 8 }, .until_ns = t + 30 * std.time.ns_per_s, .tries = 3 };
-    build(&list, &.{ full, full }, .{ .menu = .{ .tab = .info }, .rows = &rows }, null, &code, &.{ up, up }, .{ .lit_ns = t + std.time.ns_per_s, .refresh = 0 });
+    build(&list, &.{ full, full }, .{ .tabs = &.{ "DECK", "MIXER", "SYSTEM", "INFO", "NETWORK" }, .tab = 3, .rows = &rows }, null, &code, &.{ up, up }, .{ .lit_ns = t + std.time.ns_per_s, .refresh = 0 });
     try testing.expectEqual(@as(u32, 0), list.dropped);
     // the decks and overlays at their largest exactly; the menu within its own
     try testing.expect(list.items().len <= decks.worst.commands + menu.worst.commands + pairing.worst.commands + overlay.worst.commands);

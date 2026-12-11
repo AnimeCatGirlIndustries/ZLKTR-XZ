@@ -103,10 +103,10 @@ test "NETWORK PAIR and the dialog CANCEL reach the network ring and wake it" {
     made.controls.look();
     made.controls.feed(changed(.menu, 1));
     const targets = deck.scene.targets;
-    const tab = targets.tabBox(.system);
+    const tab = deck.control.menu.tabBox(.system);
     for (0..deck.config.control.touch_settle) |_| made.controls.feed(.{ .touch = .{ .at = .{ .x = tab.x + 5, .y = tab.y + 5 }, .t_ns = 1 } });
     made.controls.feed(.{ .touch = .{ .at = null, .t_ns = 2 } });
-    const pair = targets.rowBox(@backingInt(targets.SystemRow.pair));
+    const pair = targets.rowBox(@backingInt(deck.control.menu.SystemRow.pair));
     for (0..deck.config.control.touch_settle) |_| made.controls.feed(.{ .touch = .{ .at = .{ .x = pair.x + 5, .y = pair.y + 5 }, .t_ns = 3 } });
     var request: deck.net.Request = undefined;
     try testing.expect(requests.pop(&request));

@@ -97,7 +97,7 @@ pub const Said = struct {
     /// in its report.
     overlays: [board.decks]overlay.PanelView = @splat(.{}),
     /// The settings menu and file navigator, null while closed.
-    menu: ?targets.Menu = null,
+    menu: ?@import("../control/menu.zig").Menu = null,
     browser: ?targets.Browser = null,
     /// What the jogs' displays show.
     jog_display: control_links.jog_display.Mode = .simple,

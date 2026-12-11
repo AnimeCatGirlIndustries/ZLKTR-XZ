@@ -26,9 +26,10 @@ const mixer_frame = @import("../links/mixer_frame.zig");
 const scene = @import("scene");
 
 const targets = scene.targets;
+const menus = @import("../control/menu.zig");
 const DeckView = scene.decks.DeckView;
 const Row = scene.menu.Row;
-const InfoRow = targets.InfoRow;
+const InfoRow = menus.InfoRow;
 
 /// What the view shows of a deck, from what the deck's thread reports and what the disk
 /// thread says of the deck's lane. A deck that holds nothing shows nothing. The track's
@@ -117,7 +118,7 @@ pub const Sources = struct {
 };
 
 /// The most rows a tab has, and the most characters a value is: the rest of its row.
-const rows_most = @max(targets.rows(.info), targets.rows(.mixer), targets.rows(.network), targets.rows(.deck), targets.rows(.system));
+const rows_most = @max(menus.rows(.info), menus.rows(.mixer), menus.rows(.network), menus.rows(.deck), menus.rows(.system));
 pub const value_chars = scene.menu.value_chars;
 
 /// A tab's rows and the text they say, kept by the draw thread from frame to frame.
@@ -127,15 +128,15 @@ pub const Rows = struct {
 };
 
 /// The rows of the tab `tab`, top to bottom, written into `into`.
-pub fn menuRows(tab: targets.Tab, from: Sources, into: *Rows) []const Row {
-    const n = targets.rows(tab);
+pub fn menuRows(tab: menus.Tab, from: Sources, into: *Rows) []const Row {
+    const n = menus.rows(tab);
     for (0..n) |i| into.rows[i] = rowOf(tab, i, from, &into.text[i]);
     return into.rows[0..n];
 }
 
-fn rowOf(tab: targets.Tab, i: usize, from: Sources, buf: []u8) Row {
+fn rowOf(tab: menus.Tab, i: usize, from: Sources, buf: []u8) Row {
     return switch (tab) {
-        .deck => switch (@as(targets.DeckRow, @fromBackingInt(@intCast(i)))) {
+        .deck => switch (@as(menus.DeckRow, @fromBackingInt(@intCast(i)))) {
             // JOG DISPLAY, a row to touch: the jogs' display's mode as the controller holds it
             .jog_display => .{ .label = "JOG DISPLAY", .value = switch (from.jog_display) {
                 .info => "INFO",
@@ -145,15 +146,15 @@ fn rowOf(tab: targets.Tab, i: usize, from: Sources, buf: []u8) Row {
         },
         // the mixer's settings, each a row to touch: its value as the controller holds it
         .mixer => mixer: {
-            const row: targets.MixerRow = @fromBackingInt(@intCast(i));
+            const row: menus.MixerRow = @fromBackingInt(@intCast(i));
             break :mixer .{ .label = mixerLabel(row), .value = mixerValue(row, from.mixer), .touch = true };
         },
-        .system => switch (@as(targets.SystemRow, @fromBackingInt(@intCast(i)))) {
+        .system => switch (@as(menus.SystemRow, @fromBackingInt(@intCast(i)))) {
             // PAIR, a row to touch: what it does, or that the deck does not serve
             .pair => if (from.pairing != null) .{ .label = "PAIR", .value = "WITH THE DESKTOP", .touch = true } else .{ .label = "PAIR", .value = "NOT SERVING", .dim = true, .touch = true },
         },
         .network => network: {
-            const row: targets.NetworkRow = @fromBackingInt(@intCast(i));
+            const row: menus.NetworkRow = @fromBackingInt(@intCast(i));
             const said = networkValue(row, from.connection, buf);
             break :network .{ .label = switch (row) {
                 .client => "9P CLIENT",
@@ -172,7 +173,7 @@ fn rowOf(tab: targets.Tab, i: usize, from: Sources, buf: []u8) Row {
 }
 
 /// MIXER's row's label: within the label column less its space.
-fn mixerLabel(row: targets.MixerRow) []const u8 {
+fn mixerLabel(row: menus.MixerRow) []const u8 {
     return switch (row) {
         .channel_fader_curve => "CH FADER",
         .crossfader_curve => "CROSSFADER",
@@ -185,11 +186,11 @@ fn mixerLabel(row: targets.MixerRow) []const u8 {
 }
 
 comptime {
-    for (std.enums.values(targets.MixerRow)) |row| std.debug.assert(mixerLabel(row).len < config.screen.menu_label_chars);
+    for (std.enums.values(menus.MixerRow)) |row| std.debug.assert(mixerLabel(row).len < config.screen.menu_label_chars);
 }
 
 /// MIXER's row's value, as `m` holds it.
-fn mixerValue(row: targets.MixerRow, m: mixer_frame.Settings) []const u8 {
+fn mixerValue(row: menus.MixerRow, m: mixer_frame.Settings) []const u8 {
     const curve = struct {
         fn of(c: mixer_frame.Curve) []const u8 {
             return switch (c) {
@@ -229,7 +230,7 @@ fn mixerValue(row: targets.MixerRow, m: mixer_frame.Settings) []const u8 {
 /// that could not be had.
 pub const Said = struct { text: ?[]const u8, dim: bool = false };
 
-pub fn networkValue(row: targets.NetworkRow, peer: ?*const Connection, buf: []u8) Said {
+pub fn networkValue(row: menus.NetworkRow, peer: ?*const Connection, buf: []u8) Said {
     const connected = if (peer) |p| p.state == .present else false;
     return switch (row) {
         .client => .{ .text = if (peer) |p| switch (p.state) {
@@ -442,7 +443,7 @@ const versions: info.Versions = .{ .build = .of("0123456789ab"), .changed = true
 test "INFO's rows from the top: a heading, then each version, the loader's build beside its version" {
     var rows: Rows = .{};
     const got = menuRows(.info, .{ .versions = &versions, .status = &.{} }, &rows);
-    try testing.expectEqual(@as(usize, targets.rows(.info)), got.len);
+    try testing.expectEqual(@as(usize, menus.rows(.info)), got.len);
     try testing.expectEqualStrings("VERSIONS", got[0].label);
     try testing.expectEqual(@as(?[]const u8, null), got[0].value);
     try testing.expectEqualStrings("BUILD", got[1].label);

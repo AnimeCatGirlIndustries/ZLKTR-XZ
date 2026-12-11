@@ -30,6 +30,7 @@ is in [net.md](net.md).
 | `src/deck/scene/browser.zig` | the file browser |
 | `src/deck/scene/pairing.zig` | the pairing code's box |
 | `src/deck/scene/targets.zig` | every touch target's place; read by the scene and by the controller |
+| `src/deck/control/menu.zig` | the settings menu's content, the program's: its tabs and their names, each tab's rows, what a touch on a row acts on |
 | `src/deck/scene/overlay_times.zig` | when a deck's panel is out, from the controller's two times; read by both |
 | `src/deck/scene/cell.zig` | a cell's text and mark: a line across its middle, two lines, the bar along its foot; the overlay, the menu, the pairing box and the browser draw with it |
 | `src/deck/display/xdj_xz/` | the unit's display: `Display.zig`, `Painter.zig`, `kms/Card.zig`, `etnaviv/Gpu.zig`, `vivante/Stream.zig`, `drm.zig` |
@@ -435,7 +436,7 @@ Between the side columns under the bands: x 120, y 56, 560 by 424 (`targets.menu
 
 | Part | Place |
 |---|---|
-| The tabs | five cells 102 by 40 at y 64: `DECK` x 128, `MIXER` x 238, `SYSTEM` x 348, `INFO` x 458, `NETWORK` x 568; a bar 2 tall in `chosen` along the foot of the one shown |
+| The tabs | five cells (`config.screen.menu_tabs`) 102 by 40 at y 64, named by the program (`control/menu.zig` `tab_names`): `DECK` x 128, `MIXER` x 238, `SYSTEM` x 348, `INFO` x 458, `NETWORK` x 568; a bar 2 tall in `chosen` along the foot of the one shown |
 | The rows | fifteen at once (`targets.rows_fit`), from y 112, x 128, 544 wide; a label 96 wide (12 characters, `config.screen.menu_label_chars`), a value 448 wide (56 characters) |
 
 | Control | Does |
@@ -444,7 +445,7 @@ Between the side columns under the bands: x 120, y 56, 560 by 424 (`targets.menu
 | MENU pressed, menu open | closes it |
 | MENU pressed, browser open | closes the browser and opens the menu on the tab last shown |
 | A touch on a tab | shows that tab from its top |
-| The browse knob turned | scrolls the tab by the knob's steps, held to `targets.scrollMost`: only INFO scrolls, by 5 rows |
+| The browse knob turned | scrolls the tab by the knob's steps, held to `menu.scrollMost` (`control/menu.zig`): only INFO scrolls, by 5 rows |
 | A touch on a row | see each tab |
 
 A key found already down at a link's first reply is not a press.
@@ -466,7 +467,7 @@ A key found already down at a link's first reply is not a press.
 | NETWORK | 3 | `PORT` | its port, or `--` | |
 | NETWORK | 4 | `FILES` (a cell) | `BROWSE SERVER`; `NO SERVER` dim | opens the file browser |
 
-INFO's nineteen rows (`targets.InfoRow`, `screen_model.value`). A heading is its label in `chosen`.
+INFO's nineteen rows (`control/menu.zig` `InfoRow`, `screen_model.value`). A heading is its label in `chosen`.
 A value that could not be had is dim.
 
 | Row | Label | Value | From |
@@ -601,6 +602,7 @@ against these in turn; the first that takes it ends it.
 | The decks' view, the tempo's text, where a deck is heard | `src/deck/scene/decks.zig` | pure |
 | The overlay's cells, marks, blink, dark, pop | `src/deck/scene/overlay.zig` | pure |
 | Every target's place, hit-testing, the overlay's times | `src/deck/scene/targets.zig` | pure |
+| The menu's tabs and rows: where a tab is by name, the scroll, what a touch on a row acts on | `src/deck/control/menu.zig` | pure |
 | The menu's tabs and rows: a heading, a dim row, a row to touch, the scroll, the largest | `src/deck/scene/menu.zig` | pure |
 | What each menu row says of the program | `src/deck/threads/screen_model.zig` | pure |
 | The browser's largest frame, a stale page, the chosen row's mark, a long name short of the row's end | `src/deck/scene/browser.zig` | pure |
@@ -630,7 +632,7 @@ The areas are `deck` (the pure suites and `src/draw/`), `display`, and `far`.
 | Move or size a part | its entry in `config.screen`, or its place in `targets.zig` when a touch reads it |
 | Add a touch target | its box and hit-test in `targets.zig`, its drawing in the scene, its action in `step.zig` |
 | Add a view | a file in `src/deck/scene/` with `build` and `worst`; its place in `screen.build` and in `screen.List`'s sums |
-| Add a row to a tab | the tab's enum in `targets.zig`, its label and value in `threads/screen_model.zig` |
+| Add a row to a tab | the tab's enum in `control/menu.zig`, its label and value in `threads/screen_model.zig`, what a touch on it does in `menu.menuHit` |
 | Add an INFO value | a field of `info.Status`, its read in `lifecycle.gather`, its row |
 | Add an ink | `palette.zig`: the number and its colour, in step |
 | Add a character | its drawing in `face.zig` `drawn`, its case in `drawing` |
@@ -666,7 +668,7 @@ the owner:
 ### The mixer's settings
 
 The MIXER tab holds the mixer's seven validated settings, as built: the menu's rows table
-above (`targets.MixerRow`, `threads/screen_model.zig`). Their meaning is core's settings table (rows
+above (`control/menu.zig` `MixerRow`, `threads/screen_model.zig`). Their meaning is core's settings table (rows
 `mixer.*`); the bytes are the links line's ([links.md](links.md), "The mixer's settings").
 The shape, for any setting added:
 

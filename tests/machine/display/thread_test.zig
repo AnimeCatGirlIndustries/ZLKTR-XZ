@@ -279,7 +279,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     controls.publish(&said);
     try awaitFrames(frames(), 3);
     far.picture();
-    const eq = deck.scene.targets.rowBox(@backingInt(deck.scene.targets.MixerRow.eq_curve));
+    const eq = deck.scene.targets.rowBox(@backingInt(deck.control.menu.MixerRow.eq_curve));
     const value_x: u16 = @intCast(@as(i32, eq.x) + deck.config.screen.menu_label_chars * deck.scene.face.advance + 1);
     const value_y: u16 = @intCast(@as(i32, eq.y) + 6);
     far.pixel(value_x, value_y, label);
