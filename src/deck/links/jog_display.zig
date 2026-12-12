@@ -11,7 +11,9 @@
 //! is a named constant labelled `copied`: sent as the stock program sent it, its meaning
 //! not understood, until a capture explains it (the owner's: "Yes, labelled as copied"). A
 //! candidate is matched against tracks of known length and tempo in one or two captures of
-//! a load at the unit, with no held-out repeat. Every test's frame is made in the test.
+//! a load at the unit, by the old project's bench on 2026-11-17 and 2026-11-18, with no
+//! held-out repeat; how the stock program's own status frame compares with this file's is
+//! in jog-display.md. Every test's frame is made in the test.
 //!
 //! A frame carries two records. The first is one record of the stock program's kinds, a
 //! status or one fragment of something longer; the second is the same in every frame

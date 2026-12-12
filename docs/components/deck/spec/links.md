@@ -47,7 +47,10 @@ Every byte below has one of these.
 
 Offsets are in the link driver's byte order: the stock program's buffer with each group of
 four bytes reversed. The evidence for the stock side is
-`../xzii/docs/boards/xdj-xz/panel-protocol.md` and the captures made at the unit's sittings.
+`../xzii/docs/boards/xdj-xz/panel-protocol.md` and bus captures taken at the unit under the
+stock software: by the old project's bench from 2026-11-13 to 2026-11-24, and at this
+project's charting sittings from 2026-11-23. Each is named below, with its date and what it
+showed, where a row rests on it.
 
 ## The driver, as the program meets it
 
@@ -109,6 +112,11 @@ no stream of bad records holds a turn.
 
 ### Read (36 bytes)
 
+A reply recorded at the unit under the stock software on 2026-11-13, by the old project's
+panel capture with the left slider being moved, passes this program's check and reads the
+left slider as 8,156 at bytes 2 and 3 and the right as 0 at 14 and 15, each high byte first
+once the reply is in the driver's order.
+
 | Bytes | Field | Is | Standing |
 |---:|---|---|---|
 | 0–1 | `vinyl_speed` left | VINYL SPEED ADJUST, 10 bits, high byte first, 0 at one stop, about 1,023 at the other; which stop is 0 is not recorded. One of the controller's two 16-bit values (0–1, 12–13), whose measure it does not say | candidate |
@@ -150,8 +158,8 @@ fail its check and are ignored. The driver that composes the frame from its fiel
 the program's fields in place of that call is the kernel's next key.
 
 The stock program's frame moves at its start only in byte 51 bit 0, a light of the left
-deck's block, on and off every quarter second for some 5 s, then on (a trace of the stock
-software's cold start).
+deck's block, on and off every quarter second for some 5 s, then on: a bus trace of the
+stock software's cold start with nothing touched, taken at the unit on 2026-11-24.
 
 ## The mixer
 
@@ -221,8 +229,8 @@ Nothing is written at an open.
 
 ## What a stock cold start sends
 
-From a bus trace of the stock software's cold start with nothing touched. Against it, what
-this program writes:
+From a bus trace of the stock software's cold start with nothing touched, taken at the unit
+on 2026-11-24. Against it, what this program writes:
 
 | Link | The stock start | This program |
 |---|---|---|
@@ -265,7 +273,10 @@ pressure, or lifted. A report at the greatest pressure (`config.touch.pressure_m
 the device tree's `ti,max-rt`) is no report: the driver gives it with the plates apart. A
 touch made only of such reports is no touch, and its lift is not told. `calibrate` puts a
 raw reading on the panel's pixels by the measured line in `config.touch`, held to the
-panel's edges.
+panel's edges. The line was fitted to five places pressed on the unit's screen by the old
+project's touch calibration on 2026-11-14; it puts each within 8 pixels of where it was
+pressed. The worst, raw 449 and 2,375 pressed at pixel 717, 278, it puts at 709, 275: 7.8
+pixels off across and 3.2 down, on places some tens of pixels wide.
 
 ## Counted
 
@@ -308,7 +319,9 @@ stock program's at rest; no GPIO line is written.
 ### The patterns
 
 What the stock program does with PLAY and CUE, read from a jog's byte 6 against its display's
-transport byte, in two captures at the unit: one of the CUE buttons, one of a load on the left deck.
+transport byte, in two captures taken at the unit by the old project's bench: the CUE
+buttons pressed on a loaded deck (2026-11-18), and a track loaded on the left deck and left
+to play (2026-11-17).
 Candidate: each state seen once or twice, with no look at the lights themselves.
 
 | The deck | PLAY (bit 0) | CUE (bit 1) | LOOP IN (bit 2) |
@@ -377,8 +390,9 @@ What the mixer's frame carries, besides its counter and check.
 | 60–91 | four beat records, 8 bytes each: BPM and a time whose unit is not known; zero but at a new beat | | read |
 
 Each validated setting moved in its bits within 2 ms of the utility menu's encoder being
-turned, and nothing else moved; the mixer echoes nothing (one capture a setting, at the
-unit under the stock software). Byte 33, `0x10` early in a stock start,
+turned, and nothing else moved; the mixer echoes nothing. Seven captures, one a setting,
+taken at the unit under the stock software by the old project's bench on 2026-11-16, each
+with the utility menu's encoder turned through every value of its setting. Byte 33, `0x10` early in a stock start,
 is the second player's tempo word: its own speed.
 
 Built: the seven validated settings are the owner's to change (his words: "adjusting the

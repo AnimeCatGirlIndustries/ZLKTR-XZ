@@ -97,8 +97,9 @@ pub const map = [_]Row{
     .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x08 }, .reads = .charted },
     // DECK QUANTIZE button, 1 while pressed: validated
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x80 }, .reads = .charted },
-    // Browse rotation: candidate, with sign confirmed in the charting sitting's marked
-    // capture: five clockwise clicks increase the counter by five, anticlockwise returns it.
+    // Browse rotation: candidate, with sign confirmed in the marked capture of this project's
+    // charting sitting at the unit on 2026-11-23: five clockwise clicks increase the counter
+    // by five, anticlockwise returns it.
     // spec/links.md, "The mixer", gives its standing.
     .{ .link = .mixer, .offset = 20, .field = .word, .reads = .{ .control = .browse } },
     // Channel 1's, channel 2's on-air flag: 1 when the mixer's own rule says the channel is on
@@ -135,8 +136,8 @@ pub const map = [_]Row{
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .left } } },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .right } } },
     // LOOP IN, LOOP OUT, RELOOP/EXIT: candidates, each 1 while it is down, the right deck's the left's
-    // byte plus 12. Read from the stock host's reading of this reply, which gives SHIFT, JOG
-    // MODE and TEMPO RESET where
+    // byte plus 12. Read from the stock host program's (v1.26) reading of this reply, in a
+    // review of 2026-12-07, which gives SHIFT, JOG MODE and TEMPO RESET where
     // the charting sitting found them; not yet seen on the unit
     .{ .link = .power, .offset = 8, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .left } } },
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .right } } },

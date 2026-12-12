@@ -60,6 +60,14 @@ Offsets are of the frame in the link driver's byte order.
 
 Every other byte is zero. The jog draws the second record only in its PC-control view.
 
+A status the stock program sent the left jog, in that 2026-11-17 capture, is this file's
+frame for the same view byte for byte, but for three things. The view: SIMPLE, record
+0x6db7, a track 5:19.713 long paused at its cue, the cue and the playhead at 140 ms, its
+tempo 83.00 BPM, the slider at its centre. The three: byte 6, whose PLAY the stock program
+blinks and which was caught lit; byte 51, a byte not known that moves with the track, `02`
+there and `00` here; and the frame counter (`3991` there) and the check, which are the
+driver's.
+
 ### The kinds
 
 | Kind | `Body` | Carries |
@@ -255,7 +263,7 @@ sample.
 
 | | The program | jog.md |
 |---|---|---|
-| Kinds `2d`, `30`, `3f` | rounds of four after a load, from a capture of a load on the left jog, where the stock program cycles them with new record numbers | the stock host sends them on a change only, and two captures of 45 s and 112 s hold none in rounds. Not changed until the two are reconciled |
+| Kinds `2d`, `30`, `3f` | rounds of four after a load, from a capture of a track loaded on the left deck and left to play, taken at the unit by the old project's bench on 2026-11-17, where the stock program cycles them with new record numbers | the stock host sends them on a change only, and two captures of 45 s and 112 s hold none in rounds. Not changed until the two are reconciled |
 | Status 46 to 49 | the playhead, as captured | the slip time, read only with slip on |
 
 ## Open
