@@ -14,6 +14,8 @@
 //!   zig build probes          the probes, built for the deck, installed: run by hand on the
 //!                             unit, never put in a root image
 //!   zig build measure         the measuring program, for the deck, installed: run by hand
+//!   zig build jog-replay      a deck's trace replayed on this machine, the deck's own code:
+//!                             pass -- TRACE and any THRESHOLD=VALUE (tools/jog-replay/)
 //!                             on the unit, never part of a root image
 //!
 //! The test suites. Each has a `-compile` twin that builds it and runs nothing, and
@@ -131,6 +133,19 @@ pub fn build(b: *std.Build) void {
     install_probes.dependOn(&b.addInstallArtifact(deck_chart_program, .{
         .dest_dir = .{ .override = .{ .custom = "probes" } },
     }).step);
+
+    // ---- the jog's replay (tools/jog-replay/): a deck's trace through the deck's own code on
+    // the machine the build runs on, whatever its system. Compiled with everything so that it
+    // cannot rot; `zig build jog-replay -- TRACE [THRESHOLD=VALUE ...]` runs it, its trace on
+    // standard output
+    const native = b.graph.host;
+    const native_core = core.module(b, native, .ReleaseSafe);
+    const native_library = program.deckLibrary(b, native_core, program.os(b, native, .ReleaseSafe), program.board(b, native, .ReleaseSafe), program.config(b, native_core), build_version);
+    const jog_replay = program.jogReplay(b, native_library);
+    check.dependOn(&jog_replay.step);
+    const run_replay = b.addRunArtifact(jog_replay);
+    run_replay.addPassthruArgs();
+    b.step("jog-replay", "Replay a deck's trace on this machine (pass -- the trace and any thresholds)").dependOn(&run_replay.step);
 
     // ---- the measuring program (src/measure/): compiled with everything so that it cannot
     // rot, installed only when asked for, and in no root image

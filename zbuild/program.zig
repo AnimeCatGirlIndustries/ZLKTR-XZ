@@ -129,6 +129,22 @@ pub fn measure(b: *std.Build, library: *std.Build.Module, os_module: *std.Build.
     });
 }
 
+/// The jog's replay (tools/jog-replay/replay.zig): a deck's trace through the deck's own
+/// tracker, platter and deck, made of the deck's library as the deck program is, for the
+/// machine the build runs on, whatever its system, so that a change is tried against a
+/// recorded hand where it is made.
+pub fn jogReplay(b: *std.Build, library: *std.Build.Module) *std.Build.Step.Compile {
+    return b.addExecutable(.{
+        .name = "jog-replay",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/jog-replay/replay.zig"),
+            .target = library.resolved_target,
+            .optimize = library.optimize,
+            .imports = &.{.{ .name = "deck", .module = library }},
+        }),
+    });
+}
+
 /// What a machine test asks of the emulator's runner (tests/emulator/far.zig), over the
 /// kernel's calls and the board's numbers, for the target the tests are built for.
 pub fn far(b: *std.Build, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Module {

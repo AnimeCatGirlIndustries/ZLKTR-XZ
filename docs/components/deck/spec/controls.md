@@ -62,9 +62,8 @@ every `deck.jog.reopen_ms` (1,000), the others by the controls on its tick.
 ## The jog's reply
 
 24 bytes, in the order the kernel's link driver hands them over (`jog/reply.zig`). The
-evidence for each byte is in
-`../xz-vault/vendor/pioneer-dj/xdj-xz/extracted/v1.26-review-20261124/jog-rx-analysis-20261125.md`:
-how the stock application reads the reply.
+evidence for each byte is how the stock application reads the reply, kept outside this
+repository.
 
 | Bytes | Meaning |
 |---|---|
@@ -432,7 +431,7 @@ What the deck and the engine do with each is [engine.md](engine.md) and
 | Key | Read by | What the controls do |
 |---|---|---|
 | CUE | the deck: byte 5 of the jog's reply, an edge given by `jog/reply.zig`'s `Keys` | nothing. Its gating is the platter's machine; the only control state the deck needs with it is SHIFT, which the surface carries |
-| LOOP IN, LOOP OUT, RELOOP/EXIT | the controls: the power controller's reply, LOOP IN byte 8 bit 0, LOOP OUT byte 8 bit 1, RELOOP byte 9 bit 0, the right deck's each the left's byte plus 12 (`links/control_map.zig`; candidates, read from the stock host's reading of the reply in `../xz-vault`, not yet seen on the unit) | each press its event on that deck's ring: `loop_in`, `loop_out`, `reloop`, with nothing carried. The deck takes the press at the turn it reads it. LOOP IN and LOOP OUT held are also a level on the surface, `adjust` (IN's while LOOP IN is down, else OUT's), as a found-down key is: on a looping deck the jog moves that end |
+| LOOP IN, LOOP OUT, RELOOP/EXIT | the controls: the power controller's reply, LOOP IN byte 8 bit 0, LOOP OUT byte 8 bit 1, RELOOP byte 9 bit 0, the right deck's each the left's byte plus 12 (`links/control_map.zig`; candidates, read from the stock host's reading of the reply, not yet seen on the unit) | each press its event on that deck's ring: `loop_in`, `loop_out`, `reloop`, with nothing carried. The deck takes the press at the turn it reads it. LOOP IN and LOOP OUT held are also a level on the surface, `adjust` (IN's while LOOP IN is down, else OUT's), as a found-down key is: on a looping deck the jog moves that end |
 | 4 BEAT/8 BEAT; later CALL, MEMORY, DELETE | not bound: a beat loop needs a beat grid, which no deck has. Their bits are read too (the same reading: 4 BEAT byte 8 bit 2, CALL NEXT and PREV bits 4 and 5, MEMORY bit 6, DELETE bit 7) | nothing yet |
 
 Rules:

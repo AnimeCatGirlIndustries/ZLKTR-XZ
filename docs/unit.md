@@ -147,29 +147,32 @@ turning jog, and writes them to `/run/deck-1.trace` and `/run/deck-2.trace` when
 `/run/deck-trace.ask` appears (the text is described in `src/deck/app/trace.zig`).
 
 ```sh
-uv run --no-project python tools/jog-replay/capture.py 300 .tmp/jog-capture/NAME     # record both decks for 300 s, joined into one record each
-uv run --no-project python tools/jog-replay/trace_summary.py .tmp/jog-capture/NAME/deck-1.trace --episodes
+uv run --no-project python tools/jog-replay/capture.py 300 DIR     # record both decks for 300 s, joined into one record each, into DIR
+uv run --no-project python tools/jog-replay/trace_summary.py DIR/deck-1.trace --episodes
 ```
 
 The summary says what the deck did with each movement of the platter: its states in order,
 how far the deck strayed from the platter, the blocks made silent while it moved, a catch
-straight after a let-go, where it ended. A recording worth keeping goes to
-`../xz-vault/sittings/`.
+straight after a let-go, where it ended. A recording worth keeping is kept with the unit's
+evidence, outside this repository. `capture.py` runs the controller's `xs` from the PATH, or
+the one `XS` names.
 
 `tools/jog-replay/run.sh` replays a trace through the program's own tracker, platter and
 deck code on this machine, so a change can be tried against the same hand: it follows the
 trace until a block with the platter free, then compares every block and says the first that
-differs, and summarizes its own trace as `trace_summary.py` does.
+differs, and summarizes its own trace as `trace_summary.py` does. The replay is the build's,
+`zig build jog-replay -- TRACE [THRESHOLD=VALUE ...]`, made with core at `core.lock` and
+compiled with every build; `run.sh` runs it from anywhere in a checkout and writes its trace
+to the system's temporary directory.
 
 ```sh
-tools/jog-replay/run.sh .tmp/jog-capture/NAME/deck-1.trace --episodes
-tools/jog-replay/run.sh .tmp/jog-capture/NAME/deck-1.trace hold_band=16 release_ms=40   # with other thresholds of the platter's, no rebuild
-uv run --no-project python tools/jog-replay/chart_trace.py LOG jog-l 44 48 playing > .tmp/jog-replay/l.trace   # a links-chart log's replies as a trace
+tools/jog-replay/run.sh DIR/deck-1.trace --episodes
+tools/jog-replay/run.sh DIR/deck-1.trace hold_band=16 release_ms=40   # with other thresholds of the platter's, no rebuild
+uv run --no-project python tools/jog-replay/chart_trace.py LOG jog-l 44 48 playing > l.trace   # a links-chart log's replies as a trace
 ```
 
-The first sitting's log is
-`../xz-vault/sittings/20261123-first-trip-zlktr/links-chart-20261123-2120.log`: its turns are
-the left jog's at 44 to 48 s and the right's at 107 to 111 s.
+The first sitting's links-chart log, kept with the unit's evidence, has its turns at 44 to
+48 s (the left jog) and 107 to 111 s (the right).
 
 A claim about the jog is checked against a recording or a replay. The emulator's far cases
 are not evidence about the wheel.

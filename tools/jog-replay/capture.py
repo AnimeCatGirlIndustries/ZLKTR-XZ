@@ -15,7 +15,8 @@ import sys
 import time
 
 seconds, out = float(sys.argv[1]), sys.argv[2]
-xs = "/Volumes/PMD/Projects/xzii-services/.venv/bin/xs"
+# the controller's command, xzii-services' `xs`, from the PATH or as XS names it
+xs = os.environ.get("XS", "xs")
 remote = (
     "while :; do touch /run/deck-trace.ask; "
     "while [ -e /run/deck-trace.ask ]; do :; done; "
