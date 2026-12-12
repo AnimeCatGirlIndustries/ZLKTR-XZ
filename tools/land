@@ -21,7 +21,12 @@ done
 
 branch=$(git rev-parse --abbrev-ref HEAD)
 common=$(git rev-parse --path-format=absolute --git-common-dir)
-main_checkout=$(dirname "$common")
+# the main checkout, by the layout (zbuild/sibling.zig): inside the umbrella the common
+# directory is <umbrella>/.git/modules/<name>, standalone it is the main checkout's .git
+case "$common" in
+    */.git/modules/*) main_checkout="${common%%/.git/modules/*}/${common##*/.git/modules/}" ;;
+    *) main_checkout=$(dirname "$common") ;;
+esac
 [ "$branch" != main ] || { echo "land: this is main; land a branch from its own worktree" >&2; exit 64; }
 [ -z "$(git status --porcelain)" ] || { echo "land: uncommitted changes here; commit them first" >&2; exit 65; }
 [ -z "$(git -C "$main_checkout" status --porcelain)" ] || { echo "land: the main checkout ($main_checkout) has uncommitted changes" >&2; exit 65; }

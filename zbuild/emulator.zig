@@ -370,7 +370,7 @@ const release_never = root_never ++ [_][]const u8{"VFS: Unable to mount root"};
 /// The release's two starts share one chip file, kept between them: the layout start makes
 /// it blank and writes the volumes, the release start boots from it.
 fn releaseChip(b: *std.Build) []const u8 {
-    return b.pathJoin(&.{ sibling.directory(b), ".run", "zlktr-xz", "release.nand" });
+    return b.pathJoin(&.{ sibling.runs(b), "release.nand" });
 }
 
 /// What the recovery's machine is asked over SSH once it has its address, as root with the
@@ -728,11 +728,11 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
     } else {
         run.addArg("--emulator-lock");
         run.addFileArg(b.path("emulator.lock"));
-        run.addArgs(&.{ "--emulators", b.pathJoin(&.{ std.fs.path.dirname(sibling.directory(b)) orelse ".", "build", "emulator" }) });
+        run.addArgs(&.{ "--emulators", sibling.store(b, "emulator") });
     }
     run.setEnvironmentVariable("ZLKTR_SERVICES_DIR", sibling.project(b, "xzii-services"));
     run.addArgs(&.{ "--link-hold-us", b.fmt("{d}", .{linkHoldUs(b)}) });
-    run.addArgs(&.{ "--runs", b.pathJoin(&.{ sibling.directory(b), ".run", "zlktr-xz" }) });
+    run.addArgs(&.{ "--runs", sibling.runs(b) });
     // a start with none boots its root from the emulator's NAND
     if (initramfs) |ram_root| {
         run.addArg("--initramfs");

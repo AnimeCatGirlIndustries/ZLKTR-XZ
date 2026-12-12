@@ -281,8 +281,8 @@ pub fn owner(b: *std.Build) Owner {
     const tool = b.addExecutable(.{ .name = "root_image", .root_module = toolModule(b) });
     const keys_file = b.option([]const u8, "root-keys", "The SSH public keys a root image lets in as root (default: .env/authorized_keys in the main checkout)") orelse
         b.pathJoin(&.{ sibling.mainCheckout(b), ".env", "authorized_keys" });
-    const store = b.option([]const u8, "root-store", "Where a root's publishing step puts an image (default: build/root beside the projects' directory)") orelse
-        b.pathJoin(&.{ std.fs.path.dirname(sibling.directory(b)) orelse ".", "build", "root" });
+    const store = b.option([]const u8, "root-store", "Where a root's publishing step puts an image (default: the store `root`, zbuild/sibling.zig)") orelse
+        sibling.store(b, "root");
 
     // the keys, looked at every time: the file is outside what Zig watches, and may be gone
     const keys = b.addRunArtifact(tool);

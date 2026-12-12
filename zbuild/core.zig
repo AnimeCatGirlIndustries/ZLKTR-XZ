@@ -7,7 +7,7 @@
 //! and two builds of one commit of this project are of one core.
 //!
 //! The repository is found through a checkout of it: the option `-Dzlktr-core=PATH`, by
-//! default `zlktr-core` beside the main checkout (zbuild/sibling.zig). Any checkout or
+//! default the projects' `zlktr-core`, in the umbrella or beside the main checkout (zbuild/sibling.zig). Any checkout or
 //! worktree of core serves, since they share their commits.
 //!
 //! Not a dependency in build.zig.zon: a `.path` there is relative to the checkout, and a
@@ -27,7 +27,7 @@ var found: ?[]const u8 = null;
 
 pub fn path(b: *std.Build) []const u8 {
     if (found) |known| return known;
-    const chosen = b.option([]const u8, "zlktr-core", "zlktr-core's checkout (default: zlktr-core beside the main checkout)") orelse
+    const chosen = b.option([]const u8, "zlktr-core", "zlktr-core's checkout (default: the projects' zlktr-core, zbuild/sibling.zig)") orelse
         sibling.project(b, "zlktr-core");
     found = chosen;
     return chosen;

@@ -9,7 +9,7 @@
 //! pin and then kept in the store under it. Alpine's mirror keeps one version of a package in a release, and
 //! the file is gone from it the moment Alpine publishes the next; what the store holds stays,
 //! so the mirror's churn stops no image whose pins were once fetched here. The store is
-//! `build/apk` beside the projects' directory, as the root store is `build/root`, or
+//! `build/apk` where zbuild/sibling.zig puts the stores, as the root store is `build/root`, or
 //! `-Dapk-store=PATH`; each file in it is `<sha256>.apk`. On `origin` the store is kept from
 //! run to run by the workflow's cache (.github/workflows/ci.yml). Nothing of it is published.
 //!
@@ -42,8 +42,8 @@ var tool: ?*std.Build.Step.Compile = null;
 /// The store of pinned files, from the build's options.
 fn store(b: *std.Build) []const u8 {
     return store_path orelse asked: {
-        const path = b.option([]const u8, "apk-store", "Where the pinned Alpine packages' files are kept, by SHA-256 (default: build/apk beside the projects' directory)") orelse
-            b.pathJoin(&.{ std.fs.path.dirname(sibling.directory(b)) orelse ".", "build", "apk" });
+        const path = b.option([]const u8, "apk-store", "Where the pinned Alpine packages' files are kept, by SHA-256 (default: the store `apk`, zbuild/sibling.zig)") orelse
+            sibling.store(b, "apk");
         store_path = path;
         break :asked path;
     };
