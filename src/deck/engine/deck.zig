@@ -1984,7 +1984,9 @@ test "a hand lifted off a playing deck leaves the platter drifting under a hand'
         h.reply(&deck, t, -1, periodFor(70));
     }
     // the hand lifts; the platter drifts on, a count every 5 ms, losing a third of its speed
-    // within 20 ms, as the unit's left jog did at a sitting
+    // within 20 ms: the unit's left jog after a let-go, read by the links-chart probe at the
+    // unit on 2026-11-23, 1388.4 s into its run. The five speeds below are that drift's, in
+    // thousandths of the record's speed
     h.press(&deck, t, false);
     try testing.expect(deck.platter == .spin);
     const drift = [_]u32{ 73, 60, 44, 42, 36 };
