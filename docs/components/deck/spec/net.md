@@ -270,7 +270,7 @@ Not built. The meter that says a load was heard is the controls thread's:
 load. Two things of this side bear on it: a `played` for a load the lane no longer holds
 is dropped, and the disk thread does not look for a second `played` of one load: each it
 takes for a held load is another play with another uid. What counts as heard on this unit
-is the owner's to read (the board, "Waiting on the owner").
+is controls.md's.
 
 ## Proposed: IPv6
 
