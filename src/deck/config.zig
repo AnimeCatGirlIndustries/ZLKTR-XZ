@@ -237,8 +237,8 @@ pub const deck = struct {
         /// marked platter at the sitting.
         pub const counts_a_turn = 6_480;
 
-        /// The counts the jog's period spans: stock's, and a sitting's log at the unit (2.006
-        /// and 1.999 counts a period).
+        /// The counts the jog's period spans: stock's, and the first sitting's log at the unit,
+        /// 2026-11-23 (2.006 and 1.999 counts a period; spec/controls.md, "The readings").
         pub const counts_a_period = 2;
 
         /// The jog's period's tick, in picoseconds: 1.92 us, stock's.

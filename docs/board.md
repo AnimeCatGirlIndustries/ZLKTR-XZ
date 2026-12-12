@@ -115,7 +115,7 @@ the container's code, the deck's reader) until the owner has read them.
 
 | Item | State | Who |
 |---|---|---|
-| The record follows the platter exactly and keeps its place | built; never tried on the unit since the rebuild. On the unit's real replies a slow turn tracks within 3 to 7 counts and ends on its count | Deck thread architecture and performance |
+| The record follows the platter exactly and keeps its place | built; never tried on the unit since the rebuild. The first sitting's two slow turns (2026-11-23), replayed on `main` at `2d65c83` (2026-12-12): with no band they stray at most 6.7 and 5.8 counts, with the band of 24 at most 23.5 and 24.5, and each ends on its count ([controls.md](components/deck/spec/controls.md), "The readings") | Deck thread architecture and performance |
 | Real replies for a scratch, a fast move, a spin, a coast | none exist; needs the sitting above | Deck thread architecture and performance |
 | Lifting the hand off a playing deck returned to the tempo, stopped again for 65 to 75 ms, then returned | fixed in `engine/platter.zig`: only a platter above a hand's speed is caught by its braking. Shown on the unit's three real let-gos by replay; not yet at the unit | remediation |
 | Under a resting touch the first 24 counts of a slow move are silent, then caught up at 3% (`hold_band`) | open; with no band the worst lag is 7 counts but a resting hand is heard. Tune against a trace | Deck thread architecture and performance |

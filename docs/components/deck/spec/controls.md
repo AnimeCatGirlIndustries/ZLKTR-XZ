@@ -61,9 +61,11 @@ every `deck.jog.reopen_ms` (1,000), the others by the controls on its tick.
 
 ## The jog's reply
 
-24 bytes, in the order the kernel's link driver hands them over (`jog/reply.zig`). The
-evidence for each byte is how the stock application reads the reply, kept outside this
-repository.
+24 bytes, in the order the kernel's link driver hands them over (`jog/reply.zig`). What each
+byte means was read on 2026-11-25 by this line's session from the stock application's own
+reading of the reply in its version 1.26, from the unit's service schematics, and from the
+first sitting's log ([The readings](#the-readings)): no other field, no wider counter and no
+timestamp is in the reply.
 
 | Bytes | Meaning |
 |---|---|
@@ -83,8 +85,37 @@ What the hardware gives, and what the code takes from it:
 | A record's time is the monotonic clock's, known to about 1 ms: 3.6 counts at the record's speed | The speed is never counts divided by time |
 | The driver delivers a reply only when it differs from the last, at most one a millisecond; the count is absolute | A merged or lost reply loses no movement. At rest no reply comes |
 | The jog takes the platter's inputs only while it is written frames that pass its check, and its link sends zeros until a frame is written; a reply then comes two transfers after the frame it answers (xz-linux, `jog.md`, "The transfer", "No frames at all") | A jog's replies move only once the controls thread has written its display, which it does at its start, after the decks are in place: before that a deck reads only the reply the jog held, taken as a link's first reply (its keys levels, a touch found down a hold). The two transfers' delay is the link's: the platter's count and period are the jog's own readings, not answers to frames |
-| The touch is a pressure switch: at every touch recorded it closed 15 to 135 ms after the hand began to move the platter, and the count went on moving 5 to 272 ms after it opened | Motion a hand alone can make is a hold before the touch ([Motion before the touch](#motion-before-the-touch)); a let-go's coast is not a turn ([A let-go's coast](#a-let-gos-coast)) |
-| Under a hand resting on the top the count crept 20 to 45 counts back and forth in a second | The hold's band ([Still, and the band](#still-and-the-band)) |
+| The touch is a pressure switch: at every touch of the first sitting it closed 15 to 135 ms after the hand began to move the platter, and the count went on moving 5 to 272 ms after it opened | Motion a hand alone can make is a hold before the touch ([Motion before the touch](#motion-before-the-touch)); a let-go's coast is not a turn ([A let-go's coast](#a-let-gos-coast)) |
+| Under a hand resting on the top the count crept 20 to 45 counts back and forth in a second (the first sitting) | The hold's band ([Still, and the band](#still-and-the-band)) |
+
+### The readings
+
+**The first sitting**, 2026-11-23, at the owner's unit: taken by the controller's session for
+this project with the charting probe built from `main` of that day (up to `7c95267`), every
+link's replies logged while each control was worked. Of the jogs: a slow turn by hand on a
+stopped deck on each, the left jog's at 44 to 48 s of the log (950 replies) and the right's
+at 107 to 111 s (1,046 replies), three touches, and the left jog's let-go at 1,388.4 s. Read
+from it on 2026-11-25 by this line's session:
+
+| Reading | Value |
+|---|---|
+| The counts a period spans | 2.006 and 1.999 (`deck.jog.counts_a_period`, 2) |
+| The touch closing after the hand began to move the platter | 15 to 135 ms, at every touch |
+| The count moving on after the touch opened | 5 to 272 ms |
+| A resting hand's creep | 20 to 45 counts back and forth in a second |
+| The left jog's drift after its let-go at 1,388.4 s | a count every 5 ms, at 0.073, 0.060, 0.044, 0.042 and 0.036 of the record's speed: a third of its speed lost in 20 ms (a case of `engine/deck.zig` makes the same drift) |
+
+**The two slow turns replayed** through the program's own tracker, platter and deck
+(`tools/jog-replay/`, the log's replies made a trace by `chart_trace.py`), on a stopped deck,
+on `main` at `2d65c83`, 2026-12-12, by this line's session:
+
+| Turn | Held | Fastest | Strayed at most, band 24 / no band | Silent blocks while moving, band 24 / no band | Ended |
+|---|---|---|---|---|---|
+| Left, 44 to 48 s | 2.3 s | 0.63 of the record's speed | 23.5 / 6.7 counts | 31 / 0 | on its count (0.0 counts off) |
+| Right, 107 to 111 s | 2.0 s | 0.55 | 24.5 / 5.8 counts | 14 / 0 | on its count (0.0 counts off) |
+
+On a playing deck the same turns are held and then let go to the tempo (`held` then `spin`),
+with the same strays.
 
 ## The jog tracker
 
@@ -521,7 +552,8 @@ Which areas a change runs on the emulator is `AGENTS.md`'s table, by path.
 ## Proposed: refining the jog from a recording
 
 Not built. Every threshold of the tracker and the platter's state machine is a first guess
-(below, "Open"), and the only real replies are two slow quarter turns and three touches. This
+(below, "Open"), and the only real replies are the first sitting's two slow turns, three
+touches and a let-go ([The readings](#the-readings)). This
 is how they are to be set: from one recording of the wheel under a hand, replayed through
 the program's own code, each change tried against the same hand before it reaches the unit.
 
@@ -565,7 +597,8 @@ The band is the least that keeps B's resting hand silent, and its cost is read f
    follows a rest point that creeps). That is felt at the unit, so it is written here and
    read by the owner before it is built.
 
-With no band the worst lag on the real slow turns is 7 counts, but a resting hand is heard.
+With no band the worst lag on the first sitting's slow turns is 6.7 counts
+([The readings](#the-readings)), but a resting hand is heard.
 
 ### The replay reading a recorded trace
 

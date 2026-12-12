@@ -153,9 +153,9 @@ uv run --no-project python tools/jog-replay/trace_summary.py DIR/deck-1.trace --
 
 The summary says what the deck did with each movement of the platter: its states in order,
 how far the deck strayed from the platter, the blocks made silent while it moved, a catch
-straight after a let-go, where it ended. A recording worth keeping is kept with the unit's
-evidence, outside this repository. `capture.py` runs the controller's `xs` from the PATH, or
-the one `XS` names.
+straight after a let-go, where it ended. What a recording shows is written into controls.md's
+readings ("The readings"): its numbers and results, the build, the date and who took it.
+`capture.py` runs the controller's `xs` from the PATH, or the one `XS` names.
 
 `tools/jog-replay/run.sh` replays a trace through the program's own tracker, platter and
 deck code on this machine, so a change can be tried against the same hand: it follows the
@@ -171,8 +171,8 @@ tools/jog-replay/run.sh DIR/deck-1.trace hold_band=16 release_ms=40   # with oth
 uv run --no-project python tools/jog-replay/chart_trace.py LOG jog-l 44 48 playing > l.trace   # a links-chart log's replies as a trace
 ```
 
-The first sitting's links-chart log, kept with the unit's evidence, has its turns at 44 to
-48 s (the left jog) and 107 to 111 s (the right).
+The first sitting's links log has its turns at 44 to 48 s (the left jog) and 107 to 111 s
+(the right); controls.md's readings give what they showed.
 
 A claim about the jog is checked against a recording or a replay. The emulator's far cases
 are not evidence about the wheel.
