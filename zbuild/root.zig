@@ -8,7 +8,7 @@
 //!   zig build root           the utility image and its manifest, under the prefix:
 //!                            root/utility/initramfs.cpio.gz and root/utility/manifest.json;
 //!                            its path, size and SHA-256 are printed, and whose keys it has
-//!   zig build root-publish   the same, copied to the root store beside the kernel store,
+//!   zig build root-publish   the same, copied to the root store, `root` in the shared build directory,
 //!                            <store>/<key>/, where the packaging project reads it; the key
 //!                            is the image's own SHA-256, and what a key holds is never
 //!                            replaced by something else

@@ -60,12 +60,16 @@ jobs:
       # above puts the build's cache beside the checkout
       - name: The build's cache, inside the checkout
         run: echo "ZIG_LOCAL_CACHE_DIR=$GITHUB_WORKSPACE/zlktr-xz/.zig-cache" >> "$GITHUB_ENV"
+      # the machine's shared build directory, which every project reads by this one name
+      # (zbuild/sibling.zig): build/ beside the projects' directory
+      - name: The shared build directory
+        run: echo "ZLKTR_BUILD_DIR=$(dirname "$GITHUB_WORKSPACE")/build" >> "$GITHUB_ENV"
       # the pinned Alpine packages' files, kept from run to run in the store the build looks
       # in before Alpine's mirror, which drops a pinned file once Alpine publishes its
-      # successor (zbuild/apk.zig): build/apk beside the projects' directory. Keyed by the
+      # successor (zbuild/apk.zig): apk in the shared build directory. Keyed by the
       # files that hold the pins, a job's own; a pin moved starts from the store before it
       - name: Where the pinned packages are kept
-        run: echo "APK_STORE=$(dirname "$GITHUB_WORKSPACE")/build/apk" >> "$GITHUB_ENV"
+        run: echo "APK_STORE=$ZLKTR_BUILD_DIR/apk" >> "$GITHUB_ENV"
       - name: The pinned packages kept
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -159,12 +163,16 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: The build's cache, inside the checkout
         run: echo "ZIG_LOCAL_CACHE_DIR=$GITHUB_WORKSPACE/zlktr-xz/.zig-cache" >> "$GITHUB_ENV"
+      # the machine's shared build directory, which every project reads by this one name
+      # (zbuild/sibling.zig): build/ beside the projects' directory
+      - name: The shared build directory
+        run: echo "ZLKTR_BUILD_DIR=$(dirname "$GITHUB_WORKSPACE")/build" >> "$GITHUB_ENV"
       # the pinned Alpine packages' files, kept from run to run in the store the build looks
       # in before Alpine's mirror, which drops a pinned file once Alpine publishes its
-      # successor (zbuild/apk.zig): build/apk beside the projects' directory. Keyed by the
+      # successor (zbuild/apk.zig): apk in the shared build directory. Keyed by the
       # files that hold the pins, a job's own; a pin moved starts from the store before it
       - name: Where the pinned packages are kept
-        run: echo "APK_STORE=$(dirname "$GITHUB_WORKSPACE")/build/apk" >> "$GITHUB_ENV"
+        run: echo "APK_STORE=$ZLKTR_BUILD_DIR/apk" >> "$GITHUB_ENV"
       - name: The pinned packages kept
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -197,7 +205,7 @@ jobs:
           curl --fail --silent --show-error --location --retry 5 --output "$RUNNER_TEMP/$asset" \
             "https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation/releases/download/$tag/$asset"
           echo "$sha256  $RUNNER_TEMP/$asset" | sha256sum --check --quiet
-          store="$GITHUB_WORKSPACE/../build/emulator/$tag"
+          store="$ZLKTR_BUILD_DIR/emulator/$tag"
           mkdir -p "$store"
           tar -x -z -f "$RUNNER_TEMP/$asset" -C "$store"
           grep -q "\"commit\": \"$commit\"" "$store/build/qemu/build.json"

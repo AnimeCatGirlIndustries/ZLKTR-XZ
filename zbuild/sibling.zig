@@ -9,10 +9,11 @@
 //!   standalone     the projects side by side: the common directory is the main checkout's
 //!                  `.git`, and the projects lie in the main checkout's parent
 //!
-//! The rule is core's (zlktr-core's docs/design.md, "Builds"). What is kept outside every
-//! repository lies around the folder at the top, the umbrella or the standalone projects'
-//! directory, so both layouts reach the same: the runs in `.run/` in the directory that
-//! holds that folder, the stores in `build/` beside it.
+//! The rule is core's (zlktr-core's docs/design.md, "Builds"). The runs lie in `.run/` in
+//! the directory that holds the folder at the top, the umbrella or the standalone projects'
+//! directory, so both layouts reach the same. The stores lie in the machine's one shared
+//! build directory, which every project reads from `ZLKTR_BUILD_DIR` (the owner's), or
+//! from `-Dbuild-dir=PATH`.
 const std = @import("std");
 
 /// Where the layout puts this project, found once a build.
@@ -46,10 +47,25 @@ pub fn runs(b: *std.Build) []const u8 {
     return b.pathJoin(&.{ layout(b).holder, ".run", "zlktr-xz" });
 }
 
-/// The store named `name` (`root`, `apk`, `emulator`): `build/<name>` beside the directory
-/// that holds the folder at the top.
+/// The store named `name` (`root`, `apk`, `emulator`) in the shared build directory.
 pub fn store(b: *std.Build, name: []const u8) []const u8 {
-    return b.pathJoin(&.{ std.fs.path.dirname(layout(b).holder) orelse "/", "build", name });
+    return b.pathJoin(&.{ buildDir(b), name });
+}
+
+var build_dir: ?[]const u8 = null;
+
+/// The machine's shared build directory: `-Dbuild-dir`, by default the environment's
+/// `ZLKTR_BUILD_DIR`. Zig keeps a build's configuration while its options are unchanged, so
+/// the variable is read when the configuration is made; another directory is given by the
+/// option.
+fn buildDir(b: *std.Build) []const u8 {
+    return build_dir orelse asked: {
+        const path = b.option([]const u8, "build-dir", "The machine's shared build directory, where the stores lie (default: the environment's ZLKTR_BUILD_DIR)") orelse
+            b.graph.environ_map.get("ZLKTR_BUILD_DIR") orelse
+            @panic("no shared build directory: set ZLKTR_BUILD_DIR, or give -Dbuild-dir=PATH");
+        build_dir = path;
+        break :asked path;
+    };
 }
 
 /// Zig reuses a build's configuration while build.zig and the options are unchanged, so git

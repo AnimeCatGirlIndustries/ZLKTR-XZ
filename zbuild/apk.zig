@@ -9,7 +9,7 @@
 //! pin and then kept in the store under it. Alpine's mirror keeps one version of a package in a release, and
 //! the file is gone from it the moment Alpine publishes the next; what the store holds stays,
 //! so the mirror's churn stops no image whose pins were once fetched here. The store is
-//! `build/apk` where zbuild/sibling.zig puts the stores, as the root store is `build/root`, or
+//! `apk` in the shared build directory (zbuild/sibling.zig), as the root store is `root`, or
 //! `-Dapk-store=PATH`; each file in it is `<sha256>.apk`. On `origin` the store is kept from
 //! run to run by the workflow's cache (.github/workflows/ci.yml). Nothing of it is published.
 //!

@@ -59,7 +59,7 @@ zig build test       # the tests that need no machine, in Linux containers, the 
 The machine tests run on the emulated XDJ-XZ and need more than this repository: the
 emulator's release `emulator.lock` names
 ([ZLKTR-Emulation](https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation)), unpacked as
-`build/emulator/TAG` beside the directory this one is in; the kernel build `kernel.lock`
+`emulator/TAG` in the shared build directory `ZLKTR_BUILD_DIR` names (or `-Dbuild-dir`); the kernel build `kernel.lock`
 names ([ZLKTR-Linux](https://github.com/AnimeCatGirlIndustries/ZLKTR-Linux)), fetched by
 that project's command in `xz-linux` beside this one; and the lease's command
 ([ZLKTR-Services](https://github.com/AnimeCatGirlIndustries/ZLKTR-Services)) in
