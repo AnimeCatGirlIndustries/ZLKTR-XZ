@@ -368,7 +368,7 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 
 | | |
 |---|---|
-| The seal is shown on the emulator, not the unit | The deck's side has opened sealed sessions with core's link at the far end on the emulated machine. Its cost a message on the unit's processor is not read, and no sealed session has crossed between a unit and a desktop |
+| The seal's cost on the unit | A sealed session has crossed between the unit and the desktop's application: it paired and sent files (the owner's report; nothing captured). Its cost a message on the unit's processor is not read |
 | A deck and a desktop of different cores cannot talk | The seal has no unsealed mode and pairing's records changed with it: a far end built with a core before the seal is refused by name (`unsupported_version`, or the opening's `version`). Both ends are built with the core `core.lock` names, or a later one |
 | The opening's deadline is not run by a test | No test gives a far end that takes the connection and says nothing; `net.open_within_ms` is a first value, read on no link |
 | Server places are taken before any proof and have no deadline | Two connections that send nothing hold both places: no desktop can pair or resume until they close |
