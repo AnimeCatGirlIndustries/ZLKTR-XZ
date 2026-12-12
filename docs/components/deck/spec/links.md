@@ -40,14 +40,14 @@ Every byte below has one of these.
 | validated | seen and confirmed on the unit in repeated, isolated runs |
 | candidate | seen in one run, or matched in one or two captures, with no held-out repeat |
 | published | from the vendor's published source only |
-| read | the stock host's own name and meaning for it, or the microcontroller's, read from their code; not seen moving on the unit. The kernel's mculink spec states it (xz-linux, `xz/docs/mculink/spec/`), and the reading is in `../xz-vault` |
+| read | the stock host's own name and meaning for it, or the microcontroller's, read from their code; not seen moving on the unit. The kernel's mculink spec states it (xz-linux, `xz/docs/mculink/spec/`) |
 | copied | written as the stock program writes it; its meaning is not understood; a named constant or a recorded frame labelled so |
 | ours | a number this program counts |
 | the driver's | a number the link driver writes over what the program sends: the frame counter and the check |
 
 Offsets are in the link driver's byte order: the stock program's buffer with each group of
 four bytes reversed. The evidence for the stock side is
-`../xzii/docs/boards/xdj-xz/panel-protocol.md` and the sittings in `../xz-vault/sittings/`.
+`../xzii/docs/boards/xdj-xz/panel-protocol.md` and the captures made at the unit's sittings.
 
 ## The driver, as the program meets it
 
@@ -150,8 +150,8 @@ fail its check and are ignored. The driver that composes the frame from its fiel
 the program's fields in place of that call is the kernel's next key.
 
 The stock program's frame moves at its start only in byte 51 bit 0, a light of the left
-deck's block, on and off every quarter second for some 5 s, then on
-(`../xz-vault/sittings/20261124-stock-cold-start/`).
+deck's block, on and off every quarter second for some 5 s, then on (a trace of the stock
+software's cold start).
 
 ## The mixer
 
@@ -221,8 +221,8 @@ Nothing is written at an open.
 
 ## What a stock cold start sends
 
-From a bus trace of the stock software's cold start with nothing touched
-(`../xz-vault/sittings/20261124-stock-cold-start/`). Against it, what this program writes:
+From a bus trace of the stock software's cold start with nothing touched. Against it, what
+this program writes:
 
 | Link | The stock start | This program |
 |---|---|---|
@@ -282,7 +282,7 @@ The evidence for the stock side is `../xzii/docs/boards/xdj-xz/panel-protocol.md
 ("Transmit commands"), `../xzii/docs/boards/xdj-xz/panel-inventory.csv`, the firmware
 analysis on branch `review/firmware-inventory-20261124` (`notes/controller-protocol-fields.md`,
 `notes/controller-protocol-investigation.md`, `notes/power-controller-review.md`; meanings
-only), and the captures named below in `../xz-vault/sittings/`. A light's standing is as
+only), and the captures described below. A light's standing is as
 above.
 
 ### Who drives which light
@@ -308,7 +308,7 @@ stock program's at rest; no GPIO line is written.
 ### The patterns
 
 What the stock program does with PLAY and CUE, read from a jog's byte 6 against its display's
-transport byte (`20261118-jog-display-capture/jog-cue-buttons-04`, `20261117-jog-display-capture/jog-left-heat-01`).
+transport byte, in two captures at the unit: one of the CUE buttons, one of a load on the left deck.
 Candidate: each state seen once or twice, with no look at the lights themselves.
 
 | The deck | PLAY (bit 0) | CUE (bit 1) | LOOP IN (bit 2) |
@@ -377,8 +377,8 @@ What the mixer's frame carries, besides its counter and check.
 | 60–91 | four beat records, 8 bytes each: BPM and a time whose unit is not known; zero but at a new beat | | read |
 
 Each validated setting moved in its bits within 2 ms of the utility menu's encoder being
-turned, and nothing else moved; the mixer echoes nothing
-(`../xz-vault/sittings/2026-11-xzii-bench/stock-capture-20261116/mixer-*`). Byte 33, `0x10` early in a stock start,
+turned, and nothing else moved; the mixer echoes nothing (one capture a setting, at the
+unit under the stock software). Byte 33, `0x10` early in a stock start,
 is the second player's tempo word: its own speed.
 
 Built: the seven validated settings are the owner's to change (his words: "adjusting the

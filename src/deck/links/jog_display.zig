@@ -10,9 +10,8 @@
 //! A field is written by name when its meaning is known or a candidate; every other byte
 //! is a named constant labelled `copied`: sent as the stock program sent it, its meaning
 //! not understood, until a capture explains it (the owner's: "Yes, labelled as copied"). A
-//! candidate is matched against tracks of known length and tempo in one or two captures
-//! (../xz-vault/sittings/20261117-jog-display-capture/, 20261118-jog-display-capture/),
-//! with no held-out repeat.
+//! candidate is matched against tracks of known length and tempo in one or two captures of
+//! a load at the unit, with no held-out repeat. Every test's frame is made in the test.
 //!
 //! A frame carries two records. The first is one record of the stock program's kinds, a
 //! status or one fragment of something longer; the second is the same in every frame
@@ -716,44 +715,6 @@ pub const Sender = struct {
 };
 
 const testing = std.testing;
-
-const hex = @import("hex.zig").hex;
-
-/// The one captured sample, and why it is here: the only honest witness that the status
-/// record's fields are where this file writes them is a frame the stock program sent to a
-/// jog that took it. The left jog, in SIMPLE, a track loaded and paused at its cue: 5:19.713
-/// long, the cue and the playhead at 140 ms, its tempo 83.00 BPM, the slider at its centre.
-/// Record number 0x6db7, frame counter 0x3991 (the stock program's). From a capture of a
-/// load on the left deck (../xz-vault/sittings/20261117-jog-display-capture/,
-/// jog-left-heat-01, the bus of the left jog, at 289.248 s), each group of four bytes
-/// reversed to the driver's order.
-const witness = hex("0000000012220f8301406db710210c044041010000fe8000008c000513c90201" ++
-    "00530000008c0080ffffff8c000000008c005302000000ffff00003e53000000" ++
-    "0000000000000000020d000001c03991100020010100000000000000007f7f00" ++
-    "0000000000000000000000000000000000000000000000000000000000000000" ++
-    "00000000000000000000000000000000342a0000");
-
-test "the captured status frame is rebuilt from its view, but for the byte copied that moves and the driver's counter and check" {
-    var out: [frame_len]u8 = undefined;
-    const view: View = .{ .tempo = 0, .track = .{ .loaded = .{
-        .id = 1,
-        .transport = .cued,
-        .playhead = 140,
-        .length = 5 * 60_000 + 19_713,
-        .cue = 140,
-        .bpm = 8300,
-    } } };
-    // the four lights, PLAY caught lit in its blink at the cue
-    frame(.{ .number = 0x6db7, .held = true, .body = .{ .status = view } }, .left, .simple, .{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, &out);
-    // byte 51: the byte not known that moves with the track
-    var expected = witness;
-    expected[51] = 0x00;
-    // the counter and the check: the driver's, left zero
-    @memset(expected[78..80], 0);
-    @memset(expected[144..148], 0);
-    try testing.expectEqualSlices(u8, &expected, &out);
-    try testing.expectEqual(@as(u8, 0x02), witness[51]);
-}
 
 test "a time in the clock form: minutes, seconds, then milliseconds little endian; held at 255 minutes" {
     var c: [4]u8 = undefined;

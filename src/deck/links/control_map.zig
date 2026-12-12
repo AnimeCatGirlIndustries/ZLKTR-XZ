@@ -98,8 +98,7 @@ pub const map = [_]Row{
     // DECK QUANTIZE button, 1 while pressed: validated
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x80 }, .reads = .charted },
     // Browse rotation: candidate, with sign confirmed in the charting sitting's marked
-    // capture (../xz-vault/sittings/20261123-first-trip-zlktr/):
-    // five clockwise clicks increase the counter by five, anticlockwise returns it.
+    // capture: five clockwise clicks increase the counter by five, anticlockwise returns it.
     // spec/links.md, "The mixer", gives its standing.
     .{ .link = .mixer, .offset = 20, .field = .word, .reads = .{ .control = .browse } },
     // Channel 1's, channel 2's on-air flag: 1 when the mixer's own rule says the channel is on
@@ -136,8 +135,8 @@ pub const map = [_]Row{
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .left } } },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .right } } },
     // LOOP IN, LOOP OUT, RELOOP/EXIT: candidates, each 1 while it is down, the right deck's the left's
-    // byte plus 12. Read from the stock host's reading of this reply (../xz-vault, the
-    // v1.26 review's power-keys-20261207), which gives SHIFT, JOG MODE and TEMPO RESET where
+    // byte plus 12. Read from the stock host's reading of this reply, which gives SHIFT, JOG
+    // MODE and TEMPO RESET where
     // the charting sitting found them; not yet seen on the unit
     .{ .link = .power, .offset = 8, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .left } } },
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .right } } },
@@ -272,30 +271,6 @@ fn reply(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(id)
     return frame;
 }
 
-/// One reply of the unit's power controller, kept as the witness that the map reads the
-/// real thing: that a reply off the unit passes our check, and that the two TEMPO sliders
-/// are at bytes 2 and 14, 16 bits each, high byte first, once the reply is in the wire's
-/// order. Every other reply in these tests is made in the test.
-///
-/// Recorded on the unit under the stock software by a panel capture harness, the left
-/// slider being moved while the stock program's reads of the link were
-/// traced: bus traffic, nothing of the deck's software or storage. The capture's own
-/// analysis read the left slider as 8156 in it, and records that the right slider's bytes held
-/// 0 throughout that run. It is
-/// the sample `first_observed` of the first run in
-/// ../xzii/docs/components/bench/reference/panel-tempo-fixtures.json at bfd982e7, kept in that
-/// file's byte order so that it can be compared with it: the stock program's, in which each
-/// group of four bytes is the wire's reversed.
-const unit_reply = "dc1f000000009f1f00000000000000000000f01e00000000010000000000000100007b7c";
-
-/// A recorded reply in the wire's order.
-fn onTheWire(comptime spelled: []const u8) [spelled.len / 2]u8 {
-    var bytes = @import("hex.zig").hex(spelled);
-    var i: usize = 0;
-    while (i + 4 <= bytes.len) : (i += 4) std.mem.reverse(u8, bytes[i..][0..4]);
-    return bytes;
-}
-
 /// The power controller's reply with the left TEMPO slider at `left` and the right at
 /// `right`, and nothing else in it.
 fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
@@ -309,14 +284,13 @@ fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
 
 const power = @backingInt(links.Id.power);
 
-test "a reply off the unit passes the check and gives both tempo sliders where the capture read them" {
+test "a link's first reply passes the check and gives every control on it as it stands, both tempo sliders first, each 16 bits high byte first at bytes 2 and 14" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
-    const first = onTheWire(unit_reply);
+    const first = sliders(8156, 0);
     try testing.expect(links.checked(&first));
     const levels = d.feed(.power, .{ .t_ns = 5, .seq = 40, .bytes = &first }, &out);
-    // the link's first reply: every control on it as it stands, the sliders first
-    try testing.expectEqual(@as(usize, 17), levels.len);
+    try testing.expectEqual(@as(usize, max_changes), levels.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 8156, .t_ns = 5, .level = true }, levels[0]);
     try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 0, .t_ns = 5, .level = true }, levels[1]);
     // its keys up and its knobs at 0

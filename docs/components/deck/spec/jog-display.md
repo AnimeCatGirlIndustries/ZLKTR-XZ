@@ -255,7 +255,7 @@ sample.
 
 | | The program | jog.md |
 |---|---|---|
-| Kinds `2d`, `30`, `3f` | rounds of four after a load, from the left jog's load capture (`../xz-vault/sittings/20261117-jog-display-capture/`, `jog-left-heat-01`), where the stock program cycles them with new record numbers | the stock host sends them on a change only, and two captures of 45 s and 112 s hold none in rounds. Not changed until the two are reconciled |
+| Kinds `2d`, `30`, `3f` | rounds of four after a load, from a capture of a load on the left jog, where the stock program cycles them with new record numbers | the stock host sends them on a change only, and two captures of 45 s and 112 s hold none in rounds. Not changed until the two are reconciled |
 | Status 46 to 49 | the playhead, as captured | the slip time, read only with slip on |
 
 ## Open
