@@ -59,7 +59,6 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | `no_space` | the volume is full | `ENOSPC`, `EDQUOT`; a write that takes nothing |
 | `read_only` | the volume takes no writes | `EROFS`; on a peer, a file made, synced, renamed or removed, and a write the far end refuses `read_only` |
 | `refused` | a path or an act the volume does not allow | `EXDEV`, `ELOOP`, `ENAMETOOLONG`, `EACCES`, `EPERM`, `EINVAL`; a path not well formed |
-| `busy` | the volume cannot now, and may later | a peer that said `busy` |
 | `failing` | the volume is there and the act failed | any other; a peer that took fewer bytes than a write gave |
 
 ### `Files(Who, shape)`
@@ -118,7 +117,7 @@ opening, then its client machine; the bytes to send (`pending`, `sent`), the byt
 | `write` | the client's write, of a file opened `write`: every byte taken, or it fails. A far end that takes fewer fails it `failing`. A file opened `read` is refused before anything is sent |
 | `list` | the directory's read, from where the last ended: a read of a directory is its entries, whole |
 | Any sync, rename, removal, `write_new`, `device` | refused `read_only`: nothing is made, renamed or removed on another device |
-| The far end refuses | `no_such_file` is `not_found`, `not_a_directory` is `not_a_file`, `read_only` is `read_only`, `busy` is `busy`, any other `refused` |
+| The far end refuses | `no_such_file` is `not_found`, `not_a_directory` is `not_a_file`, `read_only` is `read_only`, `busy` is `failing` (tried again by whoever asked), any other `refused` |
 | An op past its deadline, or abandoned | fails `late` at once; its request is flushed and the session goes on. A flush not answered within `config.load.read_within_ms` ends the session |
 | The session ends | every op of the volume fails `gone`, the volume is absent, the flushes it awaited are forgotten, `ended` is told; the socket is the caller's to close once `quiet` |
 
