@@ -590,6 +590,8 @@ the owner:
 The MIXER tab holds the mixer's seven validated settings, as built: the menu's rows table
 above (`control/menu.zig` `MixerRow`, `threads/screen_model.zig`). Their meaning is core's settings table (rows
 `mixer.*`); the bytes are the links line's ([links.md](links.md), "The mixer's settings").
+Five more are proposed, and the control tones after them ([links.md](links.md), "Proposed: the
+rest of the mixer's settings"): rows after the seven, each a cell stepped by a touch.
 The shape, for any setting added:
 
 | Kind of setting | Row | A touch | The browse knob |

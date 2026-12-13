@@ -389,9 +389,59 @@ and stepped in the menu's MIXER tab ([screen.md](screen.md)), held in the contro
 thread writes again whenever one changes: one write, which the driver then repeats. The rest
 of the frame stays copied. Not seen at the unit under this program.
 
-Proposed, not built: the settings read from the stock software, not validated, set the same
-way once each is seen moving alone; the players' and the beat records written with what each
-deck reports once BEAT FX or the mixer's sync needs them. Until then they stay as at rest.
+Proposed, not built: the players' and the beat records written with what each deck reports
+once BEAT FX or the mixer's sync needs them. Until then they stay as at rest.
+
+### Proposed: the rest of the mixer's settings
+
+The stock utility menu's MIXER group has fifteen settings: the seven above and eight more.
+None of the eight has been seen moving on the unit, and nothing has run the mixer's firmware:
+their bits are read from the stock host's code and the mixer's (static, 2026-12-05, by the
+kernel's project and the controls line), their values are the service manual's utility list,
+and the values at rest are the recorded frame's, which agree with the stock menu as it stood
+at the captures of 2026-11-16. They are built with the standing "read", for the owner to try
+at the unit; no setting waits to be seen moving first.
+
+| Setting | Bytes | Values, the first sent as 0 | At rest | Standing |
+|---|---:|---|---|---|
+| microphone out to booth | 4, bit 3 | off, on | on | read |
+| talkover mode | 4, bit 4 | ADVANCED, NORMAL | ADVANCED | read; which value is which from the menu at rest |
+| headphones | 4, bit 5 | MONO SPLIT, STEREO | STEREO | read |
+| talkover level | 7, bits 0–1 | −24, −18, −12, −6 dB | −18 dB | read |
+| USB output level | 7, bits 2–3 | −19, −15, −10, −5 dB | −19 dB | read as the host's setting 140; paired with the menu's row by its four values, in order, and its value at rest |
+| CH3 control tone, CH4 control tone | 4, bits 6, 7 | PHONO, LINE | PHONO | inferred: the host's settings 141 and 142, two one-bit fields in the menu's order; the mixer's firmware stores them and no reader of them was found |
+| mixer MIDI message | not known | ON, OFF | | not paired: the field left, byte 5 bits 0–1 (the host's setting 143, 1 at rest), takes three values against the menu's two |
+
+Also in the frame and not in the menu's MIXER group: the pads' and buttons' brightness (byte
+7 bits 4–5, 1 to 4 sent less one; the menu's GENERAL group) and FX quantize (byte 7 bits
+6–7). Neither is a row of the MIXER tab until the owner asks.
+
+The build, in two parts.
+
+1. The first five rows of the table. Core's settings table gains a row each, asked of core's
+   session (`mixer.mic_to_booth`, a boolean, on; `mixer.talkover_mode`, `advanced` or
+   `normal`; `mixer.talkover_level`, four choices, the second by default; `mixer.headphones`,
+   `mono_split` or `stereo`, the second by default; `mixer.usb_output_level`, four choices,
+   the first by default), and `core.lock` moves in the commit that adopts them. The controls
+   line is told the rows, since it moves `control/settings.zig`'s meaning into core.
+   `mixer_frame.Settings` gains the five fields, their enums in core's options' order, and
+   `of` writes byte 4 bits 3 to 5 and byte 7 bits 0 to 3; its tests hold that the defaults
+   still make the frame as recorded and that each setting moves its own bits alone.
+   `disk/preferences.zig` maps the five keys to `deck.conf` with the same compile-time check
+   as the seven ([files.md](files.md)'s table of keys follows). The step's `stepMixer` and
+   the menu's `MixerRow` gain the rows, after the seven, twelve in all, which fit the tab
+   unscrolled (fifteen do); [screen.md](screen.md)'s rows table gains `MIC TO BOOTH`,
+   `TALKOVER MODE`, `TALKOVER LEVEL`, `HEADPHONES` and `USB OUT LEVEL`. Beyond `fmt`,
+   `build` and `test`: the areas `links` and `far` and the display area, unheld.
+2. The control tones, built as inferred if the owner wants rows that may do nothing; the
+   mixer MIDI message once a capture of the stock utility menu, each setting stepped through
+   its values (below, step 6 of the sitting), shows which bits it moves. What that capture
+   shows of the host's settings 140 to 143 is also told to the kernel's session, whose spec
+   lists them as unpaired.
+
+At the unit, under this program: each new row stepped and heard. The talkover, the
+microphone to the booth and the headphones are heard directly; the USB output level needs a
+computer on the USB-B port.
 
 ### Where the line falls with zlktr-core
 
