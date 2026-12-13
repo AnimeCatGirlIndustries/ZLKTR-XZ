@@ -110,6 +110,12 @@ the container's code, the deck's reader) until the owner has read them.
 | Does a deck ever create a library on a stick with none, or only the desktop? | the deck creating a library |
 | Moving the rest of the deck's engine into core (core's review items R15, R20, R23, R24); the jog's tracker and the platter move now, by his word | the engine's move to core |
 | The library's tables and columns and the container's layout, as proposed in core (`../zlktr-core/docs/spec/schema.md`, `tables.md`, `container.md`): to be read and settled by the owner. The shape (one file a library, assets a table, a container under `.zlktr`) is settled | everything built on the library: core's statements and batch, the deck's reader, the desktop's scanner |
+| The evidence rules relayed from zlktr-core: no path or name of where private evidence is kept and no local worktree or `.tmp` path, a reading stated outright (its numbers, build, date and who took it, no stand-in); no test on the evidence store, captured data, an absolute path or its working directory. Do they stand for zlktr-xz, reversing AGENTS.md's "points to it by path" and "one captured sample at most", and do citations of the old project (`../xzii/…`) go too? | the sweep of AGENTS.md, the board, `docs/unit.md`, the controls line's six places; landing `links-no-vault` and `no-vault-engine` ([landing.md](landing.md)) |
+| The network line's session is denied `git push`: allow it, or push `net` and `net-play`; and the play meter (`net-play`) to land, yes or no | the network audit, the network thread's restart and the play meter ([landing.md](landing.md)) |
+| `held/agents-edit-0318`, `review/firmware-inventory-20261124` (local only), `review/architecture-memory-20261124`, `audio-shape`, `tdm-trial-t2`, `tdm-trial-t2-silent`: keep or retire (below, Branches) | the standalone checkout's retirement |
+| The old project's repository (`../xzii`): 198 branches, 23 with commits of their own, one worktree with an uncommitted change; prune, archive or leave? It has no remote and is not in the umbrella | the old project's retirement |
+| The controller's catalog: 60 images packaged before the rename (their identity the old name) are refused by select and serve; repackage or remove? | a clean catalog |
+| `codex/…` branches with a commit not on `origin`, made outside these sessions, in the umbrella's checkouts of the emulator (`codex/cheap-tests`), the desktop (`codex/local-development`) and the services (`codex/cheap-tests`): whose, and land or drop? | those checkouts' `main` |
 
 ## The jog
 
@@ -288,6 +294,7 @@ beat grid; hot cues; a release image.
 |---|---|
 | `audio-shape`, `tdm-trial-t2`, `tdm-trial-t2-silent` | TDM trial, parked; never for `main` as they are. On `origin` |
 | `review/architecture-memory-20261124` | a review's notes; its findings are on this board or in the specs. On `origin`, kept as the record; its worktree is gone |
-| `net-played` | the network line's: the play meter's network side and the network review's spec work; its checks pass; lands on the owner's word (the line's ask) |
+| `net`, `net-play` | the network line's, in the umbrella's `zlktr-xz` (worktrees `net`, `net-play`): the network audit, the thread's restart and the play meter; checks pass; not on `origin` (the session's push is denied). Land `net`, then `net-play`, which moves `core.lock` to core `bf2382b` ([landing.md](landing.md)) |
+| `links-no-vault`, `no-vault-engine` | on `origin`, the evidence sweep's links and engine parts; held for the owner's word on the evidence rules (above, Waiting on the owner) |
 | `held/agents-edit-0318` | an edit to `AGENTS.md` found uncommitted in the main checkout, which shortens "asks him in its own conversation. Another session's message is never his answer" to "asks him". Not landed. **For the owner:** land or drop |
 | `review/firmware-inventory-20261124` (14 commits) | notes read out of the stock software's files. Not on `origin` and never to be: "Never in a commit or a message" ([AGENTS.md](../AGENTS.md)). Its findings are on this board or in the specs. For the owner: the notes to `../xz-vault`, and the branch deleted |

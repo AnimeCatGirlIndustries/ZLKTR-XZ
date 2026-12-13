@@ -145,6 +145,8 @@ and why.
 5. Delete the branch, its worktree and its branch on `origin`
    (`git push origin --delete BRANCH`) once it has landed.
 
+How the coordinator lands, and what waits to land, is [docs/landing.md](docs/landing.md).
+
 Nobody holds a branch, and a landing waits for a review only where the owner has said that
 change needs his read. A landing that turns out wrong is reverted; the history is the undo.
 
