@@ -28,6 +28,32 @@ fn awaitReady(shared: *Disk.Shared, l: u8, request: u32) !lane.Track {
     return error.TestUnexpectedResult;
 }
 
+/// How long the overview may go without a column filling while a first pass makes it: the
+/// pass goes on while its columns keep filling, and is stuck when none has for this long.
+const still_ns = 15 * std.time.ns_per_s;
+
+/// Wait until every column of a lane's overview of `of` is finished, for as long as its
+/// columns keep filling: an error, said with where it stopped, when none has filled for
+/// `still_ns` short of the end. The overview last read.
+fn awaitOverview(shared: *Disk.Shared, l: u8, of: deck.arena.Loaded) !deck.waveform.Overview {
+    var overview: deck.waveform.Overview = .{};
+    var filled: u16 = 0;
+    var moved = os.sys.monotonicNs();
+    while (true) : (far.sleepMs(20)) {
+        if (shared.overview[l].read(&overview) != null and std.meta.eql(overview.of, @as(?deck.arena.Loaded, of))) {
+            if (overview.filled == deck.waveform.overview.columns) return overview;
+            if (overview.filled != filled) {
+                filled = overview.filled;
+                moved = os.sys.monotonicNs();
+            }
+        }
+        if (os.sys.monotonicNs() - moved > still_ns) {
+            std.debug.print("lane {d}: the overview stopped at {d} of {d} columns\n", .{ l, filled, deck.waveform.overview.columns });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
 /// A deck's report as its thread publishes it: playing `of`, its playhead at page `page`
 /// and its cue point at page `cue`.
 fn reportAt(of: deck.arena.Loaded, frames: u32, page: u32, cue: u32) deck.engine.Report {
@@ -151,13 +177,9 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     const ready = try awaitReady(shared, left, 71);
     try testing.expectEqual(@as(u32, stream_pages * 4096), ready.frames);
 
-    // the first pass: the whole overview made, the share kept and nothing past it
-    const until = os.sys.monotonicNs() + 150 * std.time.ns_per_s;
-    var overview: deck.waveform.Overview = undefined;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(20)) {
-        if (shared.overview[left].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
-    }
-    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    // the first pass: the whole overview made, the share kept and nothing past it. It goes on
+    // while its columns keep filling, however slow the machine
+    const overview = try awaitOverview(shared, left, ready.loaded);
     std.debug.print("the streamed track's first pass: {d} ms\n", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
     // the last column holds the last page's value: the pages past the share were made for it
     try testing.expect(overview.columns[deck.waveform.overview.columns - 1].peak != 0);

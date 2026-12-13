@@ -193,13 +193,7 @@ test "LOAD of a WAV chosen on the stick: exactly that file is loaded and ready; 
     }
 
     // and the rest follows: the overview's columns fill to the track's end
-    const until = os.sys.monotonicNs() + within_ns;
-    var overview: deck.waveform.Overview = undefined;
-    while (os.sys.monotonicNs() < until) {
-        if (shared.overview[left].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
-        far.sleepMs(5);
-    }
-    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    const overview = try awaitOverview(shared, left, null);
     try testing.expectEqual(@as(?deck.arena.Loaded, ready.loaded), overview.of);
     // a column is 129 of the tone's frames, and says the largest of them: the first begins
     // at the saw's bottom, -10,000 of 32,768; the middle one at frame 66,150, where the saw
@@ -318,13 +312,7 @@ test "a track is made from its start whatever its deck's playhead: moved far int
     // the stick at its own rate again: on to the track's end, until every column of the
     // overview is finished
     far.stickSlow(.usb_1, 0, 0);
-    const by = os.sys.monotonicNs() + within_ns;
-    var overview: deck.waveform.Overview = undefined;
-    while (os.sys.monotonicNs() < by) {
-        if (shared.overview[left].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
-        far.sleepMs(5);
-    }
-    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    _ = try awaitOverview(shared, left, null);
     try testing.expect(resident(arena, ready.loaded, 50));
     try testing.expect(resident(arena, ready.loaded, 86));
 
@@ -411,13 +399,7 @@ test "a page's read that fails is asked again, and the load goes on; reads that 
     far.sleepMs(500);
     running.reports[1].publish(&reportAt(ready.loaded, long_frames, 70 * 4096));
     far.stickSlow(.usb_2, 0, 0);
-    const by = os.sys.monotonicNs() + within_ns;
-    var overview: deck.waveform.Overview = undefined;
-    while (os.sys.monotonicNs() < by) {
-        if (shared.overview[right].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
-        far.sleepMs(5);
-    }
-    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    _ = try awaitOverview(shared, right, null);
     try testing.expectEqual(Said.ready, stateOf(saidOf(shared, right).?));
     for (0..87) |page| {
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, @intCast(page * 4096), heard[0..1]));
@@ -530,12 +512,7 @@ test "a file bigger than the load window is read through it: every page of its t
     const ready = (try awaitLane(shared, left, .ready, 41)).held.ready;
     try testing.expectEqual(@as(u32, window_frames), ready.frames);
     // whole: every column of its overview finished
-    const until = os.sys.monotonicNs() + within_ns;
-    var overview: deck.waveform.Overview = undefined;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
-        if (shared.overview[left].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
-    }
-    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    _ = try awaitOverview(shared, left, null);
     // each page's first frame and its last are the file's, at their places
     const pages = (window_frames + 4095) / 4096;
     for (0..pages) |page| {
@@ -594,12 +571,7 @@ test "an AIFF on the stick is loaded as a WAV is: its big-endian frames are the 
     const ready = (try awaitLane(shared, left, .ready, 51)).held.ready;
     try testing.expectEqual(@as(u32, tone_frames), ready.frames);
     try testing.expectEqualStrings("an aiff tone.aif", ready.name.slice());
-    const until = os.sys.monotonicNs() + within_ns;
-    var overview: deck.waveform.Overview = undefined;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
-        if (shared.overview[left].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
-    }
-    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    _ = try awaitOverview(shared, left, null);
     const pages = (tone_frames + 4095) / 4096;
     for (0..pages) |page| {
         const first = page * 4096;
@@ -706,12 +678,7 @@ test "a FLAC on the stick, bigger than the load window, is decoded as it is read
     try bench.loadNamed(shared, .left, 61, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
     const ready = (try awaitLane(shared, left, .ready, 61)).held.ready;
     try testing.expectEqual(@as(u32, window_frames), ready.frames);
-    const until = os.sys.monotonicNs() + within_ns;
-    var overview: deck.waveform.Overview = undefined;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
-        if (shared.overview[left].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
-    }
-    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    _ = try awaitOverview(shared, left, null);
     const pages = (window_frames + 4095) / 4096;
     for (0..pages) |page| {
         const first = page * 4096;
@@ -792,12 +759,7 @@ test "an MP3 on the stick is decoded as it is read: its length is what its tags 
     const ready = (try awaitLane(shared, left, .ready, 71)).held.ready;
     try testing.expectEqual(@as(u32, frames), ready.frames);
     try testing.expectEqualStrings("a silent mp3.mp3", ready.name.slice());
-    const until = os.sys.monotonicNs() + within_ns;
-    var overview: deck.waveform.Overview = undefined;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
-        if (shared.overview[left].read(&overview) != null and overview.filled == deck.waveform.overview.columns) break;
-    }
-    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    _ = try awaitOverview(shared, left, null);
     // every frame of it resident, and silence: nothing of the decoder's but the track
     const pages = (frames + 4095) / 4096;
     for (0..pages) |page| {
@@ -816,11 +778,7 @@ test "an MP3 on the stick is decoded as it is read: its length is what its tags 
     try bench.loadNamed(shared, .left, 72, .{ .drive = .usb_1 }, half_path["/run/stick/1/".len..]);
     const half = (try awaitLane(shared, left, .ready, 72)).held.ready;
     try testing.expectEqual(@as(u32, 2 * half_frames), half.frames);
-    const half_until = os.sys.monotonicNs() + within_ns;
-    while (os.sys.monotonicNs() < half_until) : (far.sleepMs(5)) {
-        if (shared.overview[left].read(&overview) != null and std.meta.eql(overview.of, @as(?deck.arena.Loaded, half.loaded)) and overview.filled == deck.waveform.overview.columns) break;
-    }
-    try testing.expectEqual(@as(u16, deck.waveform.overview.columns), overview.filled);
+    _ = try awaitOverview(shared, left, half.loaded);
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), half.loaded, 0, &heard));
     for (heard) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try bench.takeFile(half_path);
@@ -841,14 +799,31 @@ fn expectToneThenSilence(arena: *Arena, of: deck.arena.Loaded, track_frames: u32
     }
 }
 
-/// Wait until every column of a lane's overview is finished: its track whole.
-fn awaitWhole(shared: *Disk.Shared, l: u8) !void {
-    const until = os.sys.monotonicNs() + within_ns;
-    var overview: deck.waveform.Overview = undefined;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
-        if (shared.overview[l].read(&overview) != null and overview.filled == deck.waveform.overview.columns) return;
+/// How long a lane's overview may go without a column filling while it is made: a load goes
+/// on while its columns keep filling, however slow the machine, and is stuck when none has
+/// for this long.
+const still_ns = within_ns;
+
+/// Wait until every column of a lane's overview is finished, of the load `of` when it is
+/// given, for as long as its columns keep filling: an error, said with where it stopped, when
+/// none has filled for `still_ns` short of the end. The overview last read.
+fn awaitOverview(shared: *Disk.Shared, l: u8, of: ?deck.arena.Loaded) !deck.waveform.Overview {
+    var overview: deck.waveform.Overview = .{};
+    var filled: u16 = 0;
+    var moved = os.sys.monotonicNs();
+    while (true) : (far.sleepMs(5)) {
+        if (shared.overview[l].read(&overview) != null and (of == null or std.meta.eql(overview.of, of))) {
+            if (overview.filled == deck.waveform.overview.columns) return overview;
+            if (overview.filled != filled) {
+                filled = overview.filled;
+                moved = os.sys.monotonicNs();
+            }
+        }
+        if (os.sys.monotonicNs() - moved > still_ns) {
+            std.debug.print("lane {d}: the overview stopped at {d} of {d} columns\n", .{ l, filled, deck.waveform.overview.columns });
+            return error.TestUnexpectedResult;
+        }
     }
-    return error.TestUnexpectedResult;
 }
 
 test "files whose bytes end where the loader did not look for them: an empty file is refused at once and the other deck's load waits no longer; audio that begins past the first read is read to; a WAV that ends long before its header says is the file's frames, then silence" {
@@ -892,7 +867,7 @@ test "files whose bytes end where the loader did not look for them: an empty fil
     try bench.loadNamed(shared, .left, 83, .{ .drive = .usb_1 }, "a padded flac.flac");
     const padded = (try awaitLane(shared, left, .ready, 83)).held.ready;
     try testing.expectEqual(@as(u32, tone_frames), padded.frames);
-    try awaitWhole(shared, left);
+    _ = try awaitOverview(shared, left, null);
     try expectToneThenSilence(arena, padded.loaded, tone_frames, tone_frames);
     try bench.takeFile("/run/stick/1/a padded flac.flac");
 
@@ -911,7 +886,7 @@ test "files whose bytes end where the loader did not look for them: an empty fil
     try bench.loadNamed(shared, .left, 84, .{ .drive = .usb_1 }, "a tagged mp3.mp3");
     const tagged = (try awaitLane(shared, left, .ready, 84)).held.ready;
     try testing.expectEqual(@as(u32, count * 1152 - 576 - 1000), tagged.frames);
-    try awaitWhole(shared, left);
+    _ = try awaitOverview(shared, left, null);
     try expectToneThenSilence(arena, tagged.loaded, tagged.frames, 0);
     try bench.takeFile("/run/stick/1/a tagged mp3.mp3");
 
@@ -926,7 +901,7 @@ test "files whose bytes end where the loader did not look for them: an empty fil
     try bench.loadNamed(shared, .left, 85, .{ .drive = .usb_1 }, "a cut wav.wav");
     const cut = (try awaitLane(shared, left, .ready, 85)).held.ready;
     try testing.expectEqual(@as(u32, said_frames), cut.frames);
-    try awaitWhole(shared, left);
+    _ = try awaitOverview(shared, left, null);
     try expectToneThenSilence(arena, cut.loaded, said_frames, tone_frames);
     try bench.takeFile("/run/stick/1/a cut wav.wav");
 

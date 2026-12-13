@@ -173,9 +173,11 @@ pub const specs = [_]Spec{
     .{ .name = "files-machine", .kind = .machine, .area = .drive, .budget_s = 200, .root = .{ .file = .{ .path = "tests/machine/drive/files_root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a track longer than a lane's share, streamed: its first pass makes 12,000 pages, then
     // refills move its window. Run alone, with the machine's own start, it took 138 s on a
-    // quiet host (load 4, the links unheld), about 95 s of it the case: a
-    // binary of its own, so drive-machine keeps its room, and its budget drive-machine's
-    .{ .name = "stream-machine", .kind = .machine, .area = .drive, .budget_s = 200, .root = .{ .file = .{ .path = "tests/machine/drive/stream_test.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    // quiet host (load 4, the links unheld) on the emulator's build before 5f32fc3, about
+    // 95 s of it the case; on 5f32fc3 the first pass alone took 165 s here (load 12), and
+    // the binary met 200 s: a binary of its own, so drive-machine keeps its room, its budget
+    // twice what was measured
+    .{ .name = "stream-machine", .kind = .machine, .area = .drive, .budget_s = 450, .root = .{ .file = .{ .path = "tests/machine/drive/stream_test.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // the measuring program started as it is run on the unit, told to read 40 blocks a
     // reading, and held to its whole run: a binary of its own, since its time is the
     // program's and not a test's. With it the area's binaries took 11.9 s where the
