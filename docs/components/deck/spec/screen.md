@@ -63,7 +63,7 @@ among `/dev/dri/card0` to `card7` (`config.display.max_cards` 8).
 
 | `Display.limits` | Value | Source |
 |---|---:|---|
-| `commands` | 320 | `Painter.max_commands` |
+| `commands` | 448 | `Painter.max_commands` |
 | `glyphs` | 1600 | `Painter.max_glyphs` |
 | `wave_sources` | 4 | `Painter.wave_sources` |
 
@@ -111,7 +111,9 @@ What a frame is made from, each read once a frame with one attempt:
 | each deck's lane, `lane.Said` (stem 0) | the disk thread | every frame | the same |
 | each lane's `waveform.Overview` | the disk thread | when its generation has moved, into the other of two copies | the copy in use stands; `missed` counted |
 | each lane's `waveform.Detail` | the disk thread | the same | the same |
-| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `jog_display` | the controls thread | every frame | last stands; `missed` counted |
+| each deck's `engine.report.Points`: its hot cues, its stored loops, the beats of the loop it plays | the deck's thread, when they change | when its generation has moved | last stands; `missed` counted |
+| each lane's `lane.Marks`: its file's grid (about 3 KiB) | the disk thread, once a load | when its generation has moved, into the other of two copies | the copy in use stands; `missed` counted |
+| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `jog_display`, each deck's `pads` and `quantize` | the controls thread | every frame, before the decks are made | last stands; `missed` counted |
 | `info.Status` | the main thread, each beat (`config.heartbeat.period_ms` 1000) | every frame while the menu is open | last stands; `missed` counted |
 | the peer's `Outgoing` | the disk thread | every frame while the menu is open | last stands |
 | the listing, `disk.browser.View` | the disk thread | while the browser is open and its generation has moved | last stands |
@@ -201,10 +203,12 @@ the same load) has, in its band:
 
 | Line | y | Text | Driven by |
 |---:|---:|---|---|
-| 1 | 2 | the track's name, from x + 2, cut to 276 pixels (34 characters) | the lane's `Track.name` |
+| 1 | 2 | the track's name, from x + 2, cut to 276 pixels (34 characters) less what the pads' words take and a space: 26 characters beside `HOT CUE`, 22 beside `Q BEAT LOOP` | the lane's `Track.name` |
+| 1 | 2 | what the deck's pads send, dim, ending 2 pixels from the band's right edge: `HOT CUE`, `BEAT LOOP` or `BEAT JUMP`, `Q` and a space before it while QUANTIZE is on (`decks.padsText`). The pads are dark under this program until their lights are charted ([links.md](links.md)): this says what a press will do | `Controls.Said`: `pads`, `quantize` |
 | 2 | 20 | `PLAY` or `PAUSE`, at the left | the report's `transport` |
 | 2 | 20 | the tempo, ending 2 pixels from the band's right edge: signed percent to two places, `+0.00%` at none, held to 99.99 | the report's `tempo`, parts a million |
 | 3 | 38 | the next track: while it loads, `LOADING` and its name, dim, on the blink; refused, why, in `chosen`. With neither, where the cue point is: `CUE 1:23.45`, minutes and seconds to the hundredth into the track (`decks.cueText`); while the deck loops, the loop's length in its place: `LOOP 2.00 S` (`decks.loopText`) | the lane's `Said.asked`; the report's `cue` and `loop` |
+| 3 | 38 | beside CUE or LOOP, ending 2 pixels from the band's right edge: the deck's tempo in beats a minute to the hundredth, `128.00` (`decks.bpmText`): its track's grid's tempo at the playhead (a tempo alone, the whole track's) at the deck's tempo. Nothing with no grid, or above `999.99` | the lane's `Marks`, its grid; the report's `tempo` |
 
 A deck that holds no track shows in its band only what is asked of its lane: while a file
 loads, its name dim on line 1 and `LOADING` dim on line 3, on the blink; refused, `NOT
@@ -275,13 +279,27 @@ thread when its generation has moved and shown only over the report of the same 
 
 | Where | Shows |
 |---|---|
-| The overview strip | each hot cue a tick 2 tall across the strip at its place, ink `hot`, under the cue's tick |
-| The scrolling lane | each hot cue in the lane's sight a line 1 tall across the lane at its row, ink `hot`, with its number (1 to 8) over the line's left end |
+| The overview strip | each hot cue a tick 2 tall across the strip at its place, ink `hot`, under the cue's tick; each stored loop its span under `loop` at cover 32 (half the deck's own loop's), under the deck's own |
+| The scrolling lane | each hot cue in the lane's sight a line 1 tall across the lane at its row, ink `hot`, with its number (1 to 8) over the line's left end; each stored loop's in and out lines, 1 tall, `loop` at cover 128, under the deck's own loop |
 | The band's third line | while the deck loops a loop two to a power beats long by its track's grid, `LOOP 4 BEATS` (`LOOP 1 BEAT`, `LOOP 1/2 BEAT`) in place of its seconds |
 
-The frame's worst list with eight hot cues a deck in sight is 275 commands and 1,553 glyphs
-at this layout, inside the painter's 320 and 1,600. Stored loops, the beats and the pad
-mode are proposed below ("Marks").
+The track's grid is its file's: the lane's marks as the disk thread publishes them
+([files.md](files.md), "A track's marks at a load"), which a deck takes and never changes,
+so the draw thread reads them where the deck's thread does and shows them only over the
+report of the same load. With a grid of beats (not a tempo alone, which has no beat's
+place):
+
+| Where | Shows |
+|---|---|
+| The scrolling lane | a line 1 tall across the lane at each beat in its sight, ink `beat`, under everything else drawn on it: a bar's first whole (every fourth from the grid's stated bar, or from its first beat when the file states none), the others at cover 96. No beat before the track's start or past its end. Beats nearer than 8 rows (above 750 a minute at this lane) draw none: lines that close say nothing, and the list holds a known most, 53 a lane |
+| The band's third line | the deck's tempo in beats a minute, as "The ground, the side columns and the bands" says; this a tempo alone gives too |
+
+The frame's worst list, with eight hot cues, eight stored loops and 53 beats a deck in
+sight, is 431 commands and 1,553 glyphs at this layout, inside the painter's 448 and 1,600.
+The covers, the 8 rows and the two inks (`hot` `#AB47BC`, `beat` `#B0BEC5`) are core's
+`scene`'s choices, first values for the owner's eye at the unit; a point's own colour (the
+owner: "the color should be user selectable") needs more inks than the palette has: one ink
+for every hot cue until the palette grows, the number saying which.
 
 ### The flank block
 
@@ -551,7 +569,7 @@ against these in turn; the first that takes it ends it.
 | A stream submitted, flipped, shown | `tests/machine/display/frame_test.zig` | machine |
 | The display whole with the scene's frame | `tests/machine/display/display_test.zig` | machine |
 | The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
-| The draw thread: the picture follows what is published (decks, a deck's hot cue and no other load's, overlay, menu, browser, pairing box); in standby the ground, then no frame until woken; the panel's rate, by the display's flips over its frames | `tests/machine/display/thread_test.zig` | machine |
+| The draw thread: the picture follows what is published (decks, what a deck's pads send, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box); in standby the ground, then no frame until woken; the panel's rate, by the display's flips over its frames | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |
 | A finger on a flank block through the controls thread and the draw thread to the panel on the picture | `tests/machine/display/touch_picture_test.zig` | machine |
@@ -583,30 +601,6 @@ What the screen would show for the work that starts next. Nothing here is built.
 layout is for the owner to read before it is built; where it waits on another line's spec,
 that is said. Numbers marked "a choice" are the screen's, to be set by eye at the unit.
 
-### Marks: stored loops, the beats and the pad mode
-
-For the cue and loop plan ([engine.md](engine.md#the-plan-from-here)). The hot cues and
-`LOOP 4 BEATS` are built ("Cues and loops", above). For the rest a deck's thread would
-publish its stored loops with its hot cues, the lane's grid comes with its marks
-([files.md](files.md)), and the controls would say the pad mode and QUANTIZE; the draw
-thread's model (`threads/screen_model.zig`) takes them, and core's `scene` draws them, so
-the change is made in core's `scene` and reaches here with `core.lock`.
-
-| Where | Shows |
-|---|---|
-| The overview strip | each stored loop its span under `loop` at cover 32, under the deck's own loop |
-| The scrolling lane | each stored loop's in and out lines; with a grid, a line 1 tall at each beat in the window, ink `beat`, every fourth from the grid's first a shade stronger (a file's grid states no bar) |
-| The band's third line | with a grid, the deck's tempo in beats a minute at its right end, the grid's at the playhead times the deck's tempo |
-| The band's first line, right end | the pad mode (`HOT CUE`, `BEAT LOOP`, `BEAT JUMP`), and `Q` while quantize is on: the pads are dark under this program until their lights are charted ([links.md](links.md)) |
-
-What it costs, to settle when it is built: the frame's worst list grows by up to 8 loops
-and the window's beats a deck beyond the 8 hot cues it holds today (`decks.worst.commands`;
-the painter's `max_commands`, 320 against a worst of 275 today, rises with it); and one ink
-more, `beat`, of the two the palette has spare (`hot` is taken). A point's own colour (the owner: "the
-color should be user selectable") needs more inks than the palette has: one ink for every
-hot cue until the palette grows, the number saying which. The inks' values are a choice, for
-the owner's eye at the unit with the cue's and the loop's.
-
 ### Already built, never shown to the owner
 
 Each was chosen in the implementation and is on the unit; none has been seen or set by
@@ -622,6 +616,7 @@ the owner:
 | The flank block's six lines | "The flank block" |
 | The menu's tabs, rows and their sizes; INFO's wording | "The settings menu" |
 | The pairing box: seven-segment figures, its lines, CANCEL | "The pairing box" |
+| The hot cues' and the beats' inks, a stored loop's and a beat's covers, the fewest rows between drawn beats, what the pads send and the tempo in beats a minute on the band | "Cues and loops" |
 
 ### The mixer's settings
 

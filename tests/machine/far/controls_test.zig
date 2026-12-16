@@ -876,6 +876,32 @@ test "at the power controller's far end: a pad is its deck's hot cue and, let go
     try powerKey(&running, null);
     try testing.expectEqual(engine.Command{ .hot_cue_up = 0 }, try nextEvent(&running, .right));
     try testing.expectEqual(@as(u32, 0), running.rings[@backingInt(board.Deck.left)].len());
+    // and the thread says what each deck's pads send, for the screen
+    try awaitSaid(&running, padsJumpAndHotCue, "the left deck's pads a jump of beats, the right's hot cues");
+}
+
+/// What the controls thread says of itself, waited for until it is as `is` says.
+fn awaitSaid(running: *Running, comptime is: fn (*const Controls.Said) bool, what: []const u8) !void {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) {
+        var value: Controls.Said = undefined;
+        if (running.shared.said.read(&value) != null and is(&value)) return;
+        far.sleepMs(2);
+    }
+    std.debug.print("the controls thread never said {s}\n", .{what});
+    return error.TestUnexpectedResult;
+}
+
+fn padsJumpAndHotCue(said: *const Controls.Said) bool {
+    return std.meta.eql(said.pads, .{ .beat_jump, .hot_cue });
+}
+
+fn saidQuantizeOff(said: *const Controls.Said) bool {
+    return !said.quantize;
+}
+
+fn saidQuantizeOn(said: *const Controls.Said) bool {
+    return said.quantize;
 }
 
 test "at the power controller's far end: 4 BEAT is its event and, held on a deck that is not looping, the loop doubled; LOOP IN its event and, held, one more; LOOP OUT, RELOOP/EXIT, CALL, MEMORY and DELETE each its event" {
@@ -957,7 +983,10 @@ test "QUANTIZE at the mixer's far end turns the level over in both decks' surfac
         if (os.sys.monotonicNs() >= kept_until) return error.TestUnexpectedResult;
         far.sleepMs(2);
     }
+    // and said for the screen, off; then on again
+    try awaitSaid(&running, saidQuantizeOff, "QUANTIZE off");
     try press(&running, row, &quantizeOn, .left);
+    try awaitSaid(&running, saidQuantizeOn, "QUANTIZE on");
     // the key let go before the case ends
     far.reply(.mixer, replyWith(.mixer, null)[0..links.of(.mixer).read]);
     // no event reached either ring: the level is the surface's

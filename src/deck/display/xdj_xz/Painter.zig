@@ -33,13 +33,13 @@ const Colour = core.units.Colour;
 const Painter = @This();
 
 /// The most commands and glyphs of a frame's list, and the largest page (the display's
-/// limits are made from these). The commands: the decks' bands with eight hot cues a deck in
-/// sight on the strip and the lane, under the settings menu, the pairing code's box and both
-/// overlays, come to 275 at the most. The glyphs: the menu's rows of text over the bands, the
+/// limits are made from these). The commands: the decks' bands with eight hot cues, eight
+/// stored loops and 53 beats a deck in sight on the strip and the lane, under the settings
+/// menu, the pairing code's box and both overlays, come to 431 at the most. The glyphs: the menu's rows of text over the bands, the
 /// box and both overlays with their lift rows, and the hot cues' numbers, come to 1,553 at
 /// the most in the screen's face, 8 pixels a character; a glyph costs a quad's vertices. The
 /// page: the face's, 25 cells of 10 by 18 across and eight rows of them.
-pub const max_commands = 320;
+pub const max_commands = 448;
 pub const max_glyphs = 1600;
 pub const page_w = 256;
 pub const page_h = 144;

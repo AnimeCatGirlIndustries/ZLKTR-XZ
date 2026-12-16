@@ -27,7 +27,7 @@ takes no lock and has one wait.
 | `Shared.commands` | a ring of `config.deck.command_ring` (64) `engine.Command`s ([deck.md](deck.md), "What a deck is sent, and what it reads"), pushed by the controls thread |
 | `Shared.surface` | the controls' levels, published by the controls thread: SHIFT, the loop's end the jog moves, the brake, start and lift times, the slider, QUANTIZE |
 | `Shared.report` | `engine.Report`, 88 bytes, published every turn; read by the controls, draw, disk and main threads. Its fields: [deck.md](deck.md#what-a-deck-says) |
-| `Shared.points` | `engine.report.Points`: the load, each hot cue's frame and the beats of the loop that plays, published when it changes; read by the draw thread ([The points](#the-points)) |
+| `Shared.points` | `engine.report.Points`: the load, each hot cue's frame, each stored loop's two ends and the beats of the loop that plays, published when it changes; read by the draw thread ([The points](#the-points)) |
 | `Shared.counts` | `engine.report.Counts`, published; read by the main thread |
 | `Shared.episodes`, `Shared.trace` | rings of 16 `Episode`s and 2,048 `Trace` lines, popped by the main thread |
 
@@ -41,6 +41,7 @@ when it differs from what was last published (`threads/deck.zig`, `Track.say`).
 |---|---|
 | `of` | the load the points are of; absent on an empty deck. A reader shows them only over the report of the same load |
 | `hot` | each of the eight hot cues' frames, the file's and those set on the deck; null where none is |
+| `loops` | each of the eight stored loops' two ends, the file's and those kept on the deck (MEMORY); null where none is |
 | `loop_beats` | while the deck loops a loop two to a power beats long by its track's grid, that power (`Grid.expOf`); null for any other loop, with no grid, and while it does not loop |
 
 A loop's beats are looked for once a loop, not once a turn: the thread keeps the loop it
@@ -63,7 +64,7 @@ the panel by the display area's (`tests/machine/display/thread_test.zig`).
 | 4 | By the phase: the deck's block made (`engine.deck.step`, then `engine.deck.make`, the platter read `config.deck.jog.look_back_ms` (2) before the turn's wake, or at a reply that showed it stopped) and made the device's words at the phase's level (`words.make`), clips counted; or a block of silence; or nothing | the block's own | |
 | 5 | The write, or the prepare. After an underrun: one prepare, and the same block written once more | one write, or two and a prepare | one to three |
 | 6 | The device's status: its stream and last period's end; the phase after what the device said (`deck_phase.after`) | | one |
-| 7 | The report published; then the track's points made (`Points.standing`: eight lookups, and the grid searched only when the loop that plays is another) and published when they differ from the last published | one copy of 88 bytes; one of the points, at a change | |
+| 7 | The report published; then the track's points made (`Points.standing`: sixteen lookups, and the grid searched only when the loop that plays is another) and published when they differ from the last published | one copy of 88 bytes; one of the points, at a change | |
 | 8 | The clock: the turn's time added to the counts, counted when over `config.audio.turn_budget_us` (1,000), the longest kept; the counts published when they differ from the last published | | one clock read |
 
 | Rule | |

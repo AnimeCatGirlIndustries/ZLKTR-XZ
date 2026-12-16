@@ -385,6 +385,17 @@ fn noBeats(points: *const engine.report.Points) bool {
     return points.loop_beats == null;
 }
 
+/// The file's stored loop, in the arena's frames.
+const file_loop: ?engine.report.Points.Span = .{ .in = 20 * 44_100, .out = 22 * 44_100 };
+
+fn loopKept(points: *const engine.report.Points) bool {
+    return points.loops[1] != null;
+}
+
+fn noLoopKept(points: *const engine.report.Points) bool {
+    return points.loops[1] == null;
+}
+
 fn atCue(report: *const engine.Report) bool {
     return playing(report) and report.at.frame >= cue_frame and report.cue == cue_frame;
 }
@@ -427,7 +438,10 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try testing.expectEqual(@as(u32, track_frames), ready.frames);
     var d: Deck = .{};
     try d.send(.{ .load = .{ .of = ready.loaded, .frames = ready.frames } });
-    _ = try awaitPoints(ready.loaded, fileCue, "the file's hot cue alone");
+    var points = try awaitPoints(ready.loaded, fileCue, "the file's hot cue alone");
+    // and the file's stored loop, from 20 s to 22 s, in its place, the first
+    try testing.expectEqual(file_loop, points.loops[0]);
+    try testing.expectEqual(@as(?engine.report.Points.Span, null), points.loops[1]);
 
     // playing from the track's start, the cue's pad pressed: the deck is at the point ten
     // seconds in and plays on from it, the cue point moved there, heard at the tone's pitch
@@ -446,7 +460,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     d.look();
     const before = d.report.at.frame;
     try d.send(.{ .hot_cue = .{ .n = set_pad, .shift = false } });
-    var points = try awaitPoints(ready.loaded, padSet, "a point on the pad pressed");
+    points = try awaitPoints(ready.loaded, padSet, "a point on the pad pressed");
     try d.send(.{ .hot_cue_up = set_pad });
     far.sleepMs(20);
     d.look();
@@ -470,6 +484,16 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try d.send(.{ .beat_loop = 2 });
     try d.until(loopLeft, "that it had left its loop");
     _ = try awaitPoints(ready.loaded, noBeats, "no loop's beats");
+
+    // MEMORY: the deck's loop kept in the first place free, the second, and said with its
+    // points; DELETE: the place it is kept in cleared, the file's kept
+    try d.send(.loop_store);
+    points = try awaitPoints(ready.loaded, loopKept, "the deck's loop stored");
+    try testing.expectEqual(@as(?engine.report.Points.Span, .{ .in = loop.in, .out = loop.out }), points.loops[1]);
+    try testing.expectEqual(file_loop, points.loops[0]);
+    try d.send(.loop_delete);
+    points = try awaitPoints(ready.loaded, noLoopKept, "the deck's stored loop deleted");
+    try testing.expectEqual(file_loop, points.loops[0]);
 
     // SHIFT with the pad: its point cleared, the file's kept
     try d.send(.{ .hot_cue = .{ .n = set_pad, .shift = true } });

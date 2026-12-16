@@ -330,7 +330,7 @@ pub fn run() Exit {
     // the draw thread: what makes the screen from what the decks and the disk thread say
     var draw_decks: [board.decks]Draw.FromDeck = undefined;
     for (&draw_decks, &decks_shared) |*of, *of_deck| of.* = .{ .report = &of_deck.report, .points = &of_deck.points };
-    drawing.init(&draw_shared, draw_decks, .{ .lanes = &shared.lane, .overviews = &shared.overview, .details = &shared.detail, .browser = &shared.browser, .peer = &shared.peer }, &controls_shared.said, .{ .versions = &versions, .status = &status_shared }, if (serving) &net_shared.pairing else null);
+    drawing.init(&draw_shared, draw_decks, .{ .lanes = &shared.lane, .marks = &shared.marks, .overviews = &shared.overview, .details = &shared.detail, .browser = &shared.browser, .peer = &shared.peer }, &controls_shared.said, .{ .versions = &versions, .status = &status_shared }, if (serving) &net_shared.pairing else null);
     drawing.start() catch |e| {
         log.err("the draw thread cannot be started ({t})", .{e});
         return .display;

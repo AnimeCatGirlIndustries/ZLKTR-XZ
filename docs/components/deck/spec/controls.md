@@ -45,7 +45,7 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | the controls | the deck | levels: SHIFT held, `brake_ms`, `start_ms`, `lift_ms`, the slider's asked tempo, the loop's end the jog moves (`adjust`), QUANTIZE | one `rt.Published(Surface)` a deck (`threads/deck.zig`, `Shared.surface`), read once a turn, one attempt. The latest is the truth: nothing is sent again |
 | the controls | the deck | events: `load`, `unload`, `tempo_reset` (with whether SHIFT was down), a loop key's and a pad's ("The pads and the rest of the cue and loop keys") | the deck's ring (`Shared.commands`, `deck.command_ring`, 64). The controls thread is its one producer. One that finds the ring full is kept (`config.control.owed_events`, 16 a deck) and sent again before any after it, at the next event or tick, in order; one past those is dropped and counted (`events_dropped`, said at the beat) |
 | the deck | every thread | its report | `Shared.report`, published once a turn |
-| the controls | the screen | each deck's core's `src/scene/overlay.zig` `PanelView` (its `Vinyl`, the overlay's times, which value the knob sets), the menu, the browser, the jog display's mode, counts | `Controls.Shared.said`, published after each wake |
+| the controls | the screen | each deck's core's `src/scene/overlay.zig` `PanelView` (its `Vinyl`, the overlay's times, which value the knob sets), the menu, the browser, the jog display's mode, what each deck's pads send and QUANTIZE, counts | `Controls.Shared.said`, published after each wake |
 | the controls | the disk thread | what is kept in `deck.conf` | `Controls.Shared.preferences`, published at the start and after each change a hand makes, with the disk thread's wake |
 | the disk thread | the controls | each lane's state, a drive's settings, the file list | published values, read on the controls' tick (`control.tick_ms`, 10) |
 | the controls | the jog's link | the display's frames | a write-only open of the node; up to `control.jog_frames_a_tick` (4) a tick, each when the node is writable |
@@ -490,7 +490,7 @@ keys' lights are [links.md](links.md)'s.
 
 | Control | Where | The controls do |
 |---|---|---|
-| HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP (the pad mode keys) | byte 6, bits 0 to 3 | a press chooses the deck's pad mode, a state of the step (`State.keys[deck].mode`), one a deck, HOT CUE at a start. Nothing is sent the deck, and nothing but the step reads the mode ("Open"). SLIP LOOP chooses nothing until slip is planned (core's deck.md, Open) |
+| HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP (the pad mode keys) | byte 6, bits 0 to 3 | a press chooses the deck's pad mode, a state of the step (`State.keys[deck].mode`), one a deck, HOT CUE at a start. Nothing is sent the deck. The thread says each deck's mode, and QUANTIZE, in `Controls.Said` (`pads`, `quantize`), which the screen's band shows ("Open"). SLIP LOOP chooses nothing until slip is planned (core's deck.md, Open) |
 | The pads, 1 to 8 | byte 7, bits 0 to 7 | by the deck's pad mode, below |
 | 4 BEAT | byte 8, bit 2 | a press sends `four_beat`, with SHIFT as it stands; held `control.loop_hold_ms` (700) from a press on a deck that was not looping, `loop_double` once: eight beats |
 | LOOP IN held | byte 8, bit 0 | beside its press's `loop_in`: held `control.loop_hold_ms`, `loop_in_held` once |
@@ -701,7 +701,7 @@ Unbuilt, or a stand-in:
   [deck.md](deck.md), "Open".
 - The outputs' settle and what the outputs call does are the machine's ([machine.md](machine.md)).
 - The bits of the loop keys (LOOP IN, LOOP OUT, RELOOP/EXIT), 4 BEAT, CALL, MEMORY, DELETE, the pads and their mode keys are read from the stock host's reading of the power controller's reply, not seen on the unit: a press of each at the unit confirms them.
-- Nothing shows a deck's pad mode or QUANTIZE: the pad mode is the step's state alone, published to nobody, until the screen's band reads it ([screen.md](screen.md), "Marks"); the pads', the mode keys', 4 BEAT's, CALL's, MEMORY's and DELETE's lights and QUANTIZE's are not driven ([links.md](links.md), "Proposed: the pads' and the keys' lights").
+- A deck's pad mode and QUANTIZE are shown on the screen's band alone ([screen.md](screen.md), "The ground, the side columns and the bands"): the pads', the mode keys', 4 BEAT's, CALL's, MEMORY's and DELETE's lights and QUANTIZE's are not driven ([links.md](links.md), "Proposed: the pads' and the keys' lights").
 - SLIP LOOP chooses nothing: slip is not planned.
 - `control.loop_hold_ms` (700) is a first value, never tried at the unit.
 - Standby and wake are not built: the shape is settled (the program's, the system running), the rest proposed above for the owner to read.

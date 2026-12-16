@@ -26,6 +26,7 @@ const Loaded = deck.arena.Loaded;
 var reports: [board.decks]rt.Published(engine.Report) = @splat(.{});
 var points: [board.decks]rt.Published(engine.report.Points) = @splat(.{});
 var lanes: [deck.arena.Deck.lanes]rt.Published(lane.Said) = @splat(.{});
+var marks: [deck.arena.Deck.lanes]rt.Published(lane.Marks) = @splat(.{});
 var overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.Overview) = @splat(.{});
 var details: [deck.arena.Deck.lanes]rt.Published(deck.waveform.Detail) = @splat(.{});
 var browser: rt.Published(deck.disk.browser.View) = .{};
@@ -98,7 +99,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     for (0..300) |r| rows.made.set(r);
     details[left].publish(&rows);
 
-    thread.init(&shared, .{ .{ .report = &reports[0], .points = &points[0] }, .{ .report = &reports[1], .points = &points[1] } }, .{ .lanes = &lanes, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls, .{ .versions = &versions, .status = &status }, &pairing);
+    thread.init(&shared, .{ .{ .report = &reports[0], .points = &points[0] }, .{ .report = &reports[1], .points = &points[1] } }, .{ .lanes = &lanes, .marks = &marks, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls, .{ .versions = &versions, .status = &status }, &pairing);
     try thread.start();
     defer if (thread.thread.current() != .ended) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -126,6 +127,12 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // stroke, its third row, is all eight
     far.pixel(122, 4, label);
     far.pixel(129, 4, label);
+    // at the line's right end what the deck's pads send, as the controls say it, dim: HOT
+    // CUE, seven characters ending two pixels from the band's edge, its H's two stems lit
+    // on its third row and the band's ink between them
+    far.pixel(342, 4, 0x686868);
+    far.pixel(347, 4, 0x686868);
+    far.pixel(344, 4, column);
     // the second line says PLAY now: the second letter's top left, an L's, is lit, and its
     // stem down to its foot
     far.pixel(122, 22, label);
@@ -185,6 +192,35 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(270, 310, hot_ink);
     far.pixel(397, 310, hot_ink);
     far.pixel(270, 311, lane_ink);
+    try step.caughtUp();
+
+    // a loop kept from 0.3 s to 0.4 s of the track's second: its span down the strip, 127
+    // to 169 of its 424 rows (the picture's rows 183 to 224), the loop's ink at 32 of 255
+    // over the overview's: (0 * 32 + 144 * 223 + 127) / 255 = 126, (172 * 32 + 144 * 223 +
+    // 127) / 255 = 148, (193 * 32 + 144 * 223 + 127) / 255 = 150; and its in and out lines
+    // across the lane 30 and 40 rows above the playhead's, the loop's ink at 128 over the
+    // lane's: (0 * 128 + 67 * 127 + 127) / 255 = 33, (172 * 128 + 160 * 127 + 127) / 255 =
+    // 166, (193 * 128 + 71 * 127 + 127) / 255 = 132
+    marked.loops[0] = .{ .in = 13_230, .out = 17_640 };
+    points[0].publish(&marked);
+    // and the track's grid, its file's: beats half a second apart, the first a tenth of a
+    // second in and a bar's first: its line whole in the beats' ink ten rows above the
+    // playhead's, the lane's bars above and below
+    marks[left].publish(&.{ .of = first, .marks = .{ .grid = .{ .grid = try .of(&.{4_410}, &.{0}, deck.core.units.beatFramesFromMicroBpm(44_100, 120_000_000), 0) } } });
+    try awaitFrames(frames(), 3);
+    far.picture();
+    far.pixel(130, 182, overview_ink);
+    far.pixel(130, 183, 0x7E9496);
+    far.pixel(130, 224, 0x7E9496);
+    far.pixel(130, 225, overview_ink);
+    far.pixel(270, 330, 0x21A684);
+    far.pixel(270, 320, 0x21A684);
+    far.pixel(270, 325, lane_ink);
+    const beat_ink = 0xB0BEC5;
+    far.pixel(270, 349, lane_ink);
+    far.pixel(270, 350, beat_ink);
+    far.pixel(397, 350, beat_ink);
+    far.pixel(270, 351, lane_ink);
     // another load's points are not this track's: nothing of them is drawn
     marked.of = .{ .lane = left, .load = 2 };
     points[0].publish(&marked);
@@ -192,6 +228,8 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.picture();
     far.pixel(120, 267, overview_ink);
     far.pixel(270, 310, lane_ink);
+    far.pixel(130, 200, overview_ink);
+    far.pixel(270, 330, lane_ink);
     try step.caughtUp();
 
     // the deck playing, its lane scrolling: the display takes a flip at nearly every frame's

@@ -131,22 +131,26 @@ pub const Loop = struct {
     }
 };
 
-/// What a deck says of its track's marks, for the threads that show them: the hot cues it
-/// holds, its file's and those set on it, and how many beats the loop it plays is long. It
-/// changes at a load, when the file's marks are taken, at a pad that sets or clears a point
-/// and when a loop begins or ends, so it is published apart from the report, when it has
+/// What a deck says of its track's marks, for the threads that show them: the hot cues and
+/// the stored loops it holds, its file's and those set on it, and how many beats the loop it
+/// plays is long. It changes at a load, when the file's marks are taken, at a pad that sets
+/// or clears a point, at a loop kept or deleted and when a loop begins or ends, so it is published apart from the report, when it has
 /// changed (docs/components/deck/spec/deck-thread.md, "The points").
 pub const Points = struct {
     /// The load they are of; absent when the deck is empty.
     of: ?Loaded = null,
     /// Each hot cue's place, a whole frame of the load; null where none is set.
     hot: [hot_cues]?u32 = @splat(null),
+    /// Each stored loop's two ends, whole frames of the load; null where none is kept.
+    loops: [stored_loops]?Span = @splat(null),
     /// While the deck loops a loop two to a power beats long by its track's grid, that
     /// power (-2 a quarter of a beat, 2 four beats); null for any other loop, with no grid,
     /// and while it does not loop.
     loop_beats: ?i8 = null,
 
     pub const hot_cues = core.model.points.hot_cues;
+    pub const stored_loops = core.model.points.loops;
+    pub const Span = struct { in: u32, out: u32 };
 
     /// The last loop whose length in beats was looked for, and what was found: the grid is
     /// searched when the loop is another, not once a turn. Whoever holds it begins it again
@@ -164,6 +168,7 @@ pub const Points = struct {
         };
         var out: Points = .{ .of = playing.of };
         for (&out.hot, 0..) |*hot, i| hot.* = if (marks.points.hotCue(i)) |frame| @intCast(frame) else null;
+        for (&out.loops, 0..) |*kept, i| kept.* = if (marks.points.loopAt(i)) |loop| .{ .in = @intCast(loop.in), .out = @intCast(loop.out) } else null;
         switch (playing.loop) {
             .looping => |loop| {
                 if (!std.meta.eql(beats.loop, @as(?sinc.position.Loop, loop))) beats.* = .{ .loop = loop, .exp = marks.grid.expOf(.{ .in = loop.in, .out = loop.out }, playing.frames) };
@@ -598,7 +603,7 @@ test "the report's loop: its state, and its ends as the deck holds them; none on
     try testing.expectEqual(Loop{}, of(&deck.Deck{}, .{}, said, false).loop);
 }
 
-test "a deck's points: none on an empty deck; its track's hot cues by their numbers; the beats of the loop it plays, found once a loop, and none for a loop of no whole power of two of beats or with no grid" {
+test "a deck's points: none on an empty deck; its track's hot cues and stored loops by their numbers; the beats of the loop it plays, found once a loop, and none for a loop of no whole power of two of beats or with no grid" {
     var beats: Points.Beats = .{};
     var marks: deck.Marks = .{};
     try testing.expectEqual(Points{}, Points.standing(&deck.Deck{}, &marks, &beats));
@@ -612,6 +617,13 @@ test "a deck's points: none on an empty deck; its track's hot cues by their numb
     var want: Points = .{ .of = loaded };
     want.hot[2] = 44_100;
     want.hot[7] = 399_999;
+    try testing.expectEqual(want, Points.standing(&d, &marks, &beats));
+    // a loop kept in the fourth place, and deleted
+    try marks.points.setLoop(3, 22_050, 110_250, 400_000);
+    want.loops[3] = .{ .in = 22_050, .out = 110_250 };
+    try testing.expectEqual(want, Points.standing(&d, &marks, &beats));
+    try marks.points.clear(.{ .loop = 3 });
+    want.loops[3] = null;
     try testing.expectEqual(want, Points.standing(&d, &marks, &beats));
     // a loop that is set and not played says no beats
     d.track.loaded.loop = .{ .set = .{ .in = 1000, .out = 89_200 } };

@@ -33,6 +33,7 @@ const Backlight = @import("../display/root.zig").xdj_xz.Backlight;
 const Controls = @import("Controls.zig");
 const screen_model = @import("screen_model.zig");
 const menus = @import("../control/menu.zig");
+const step = @import("../control/step.zig");
 const info = @import("../app/info.zig");
 const links = @import("../links/root.zig");
 const Outgoing = @import("../net/outgoing.zig").Outgoing;
@@ -52,10 +53,12 @@ pub const FromDeck = struct {
     points: *rt.Published(engine.report.Points),
 };
 
-/// What the thread is handed of the disk thread: each lane's state, and the overview of the
-/// track it holds and its rows about the playhead, as it publishes them.
+/// What the thread is handed of the disk thread: each lane's state, the marks of the track
+/// it holds (its file's grid), and its overview and its rows about the playhead, as it
+/// publishes them.
 pub const Disk = struct {
     lanes: *[lane_count]rt.Published(loader.lane.Said),
+    marks: *[lane_count]rt.Published(loader.lane.Marks),
     overviews: *[lane_count]rt.Published(waveform.Overview),
     details: *[lane_count]rt.Published(detail.Detail),
     browser: *rt.Published(loader.browser.View),
@@ -122,6 +125,11 @@ lanes: [board.decks]loader.lane.Said = @splat(.{}),
 /// only when it has moved, a pad's press or a loop's begin and end.
 points: [board.decks]engine.report.Points = @splat(.{}),
 points_seen: [board.decks]u32 = @splat(0),
+/// Each deck's lane's marks, its file's grid among them, read as the overview is: once a
+/// load.
+marks: [board.decks][2]loader.lane.Marks = @splat(@splat(.{})),
+marks_now: [board.decks]u1 = @splat(0),
+marks_generation: [board.decks]u32 = @splat(0),
 /// Each deck's lane's overview, two copies: the one last read whole, which the frame draws,
 /// and the one the next read goes into, so a read that meets a write costs nothing kept.
 /// Read again only when its generation has moved: at most a column's worth of times a load.
@@ -145,6 +153,10 @@ connection: Outgoing = .{},
 jog_display: links.jog_display.Mode = .simple,
 /// The mixer's settings, as the controls thread last said them: MIXER's rows.
 mixer: links.mixer_frame.Settings = .{},
+/// What each deck's pads send, and QUANTIZE, as the controls thread last said them: on each
+/// deck's band.
+pads: [board.decks]step.PadMode = @splat(.hot_cue),
+quantize: bool = false,
 /// The shown tab's rows, made each frame while the menu is open.
 menu_rows: screen_model.Rows = .{},
 /// The browser's rows, made each frame while it is open.
@@ -299,8 +311,10 @@ fn run(self: *Draw, thread: *Thread) !void {
 fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]draw.wave.Source) void {
     // each deck is drawn where it will be heard when its playhead's row is lit
     const lit_ns = self.display.litNs(@intCast(scene.decks.playhead_y)) orelse os.sys.monotonicNs();
+    // each deck's overlay and pads and the settings menu, as the controls thread last said them
+    self.readControls();
     var decks: [board.decks]scene.decks.DeckView = undefined;
-    for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, &self.points, &self.points_seen, self.decks) |which, *shown, *report, *said, *points, *points_seen, deck| {
+    for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, &self.points, &self.points_seen, self.decks, self.pads) |which, *shown, *report, *said, *points, *points_seen, deck, pads| {
         var read_report: engine.Report = undefined;
         if (deck.report.read(&read_report) != null) {
             report.* = read_report;
@@ -323,10 +337,8 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         // the window's key is its load: a made row of one load and one number does not change
         const key: u64 = if (rows.of) |o| @as(u32, @bitCast(o)) + @as(u64, 1) else 0;
         waves[scene.decks.scrollSource(which)] = .{ .window = .{ .key = key, .first = rows.first, .columns = &rows.columns, .made = &rows.made.masks } };
-        shown.* = if (report.*) |*r| screen_model.deckView(r, said, points, overview.of, rows.of, lit_ns) else .{};
+        shown.* = if (report.*) |*r| screen_model.deckView(r, said, points, self.marksOf(which), .{ .mode = pads, .quantize = self.quantize }, overview.of, rows.of, lit_ns) else .{};
     }
-    // each deck's overlay and the settings menu, as the controls thread last said them
-    self.readControls();
     // INFO's status, while the menu is open
     if (self.menu != null) {
         var read_status: info.Status = undefined;
@@ -363,8 +375,8 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     self.dropped +%= list.dropped;
 }
 
-/// Each deck's overlay, the menu, the browser and the panel's light, as the controls thread
-/// last said them; the light put out or lit again when its word changes.
+/// Each deck's overlay and pads, the menu, the browser and the panel's light, as the controls
+/// thread last said them; the light put out or lit again when its word changes.
 fn readControls(self: *Draw) void {
     var controls: Controls.Said = undefined;
     if (self.controls.read(&controls) != null) {
@@ -373,6 +385,8 @@ fn readControls(self: *Draw) void {
         self.browser = controls.browser;
         self.jog_display = controls.jog_display;
         self.mixer = controls.mixer;
+        self.pads = controls.pads;
+        self.quantize = controls.quantize;
         if (controls.dark != self.dark) {
             self.dark = controls.dark;
             if (self.dark) self.backlight.off() else self.backlight.on();
@@ -392,6 +406,21 @@ pub fn cause(self: *const Draw) []const u8 {
         error.NothingShown => "the display showed nothing for a run of periods",
         else => @errorName(e),
     };
+}
+
+/// A deck's lane's marks as last read whole, read as the overview is.
+fn marksOf(self: *Draw, which: board.Deck) *const loader.lane.Marks {
+    const d = @backingInt(which);
+    const published = &self.disk.marks[loader.lane.of(which)];
+    const generation = published.generation();
+    if (generation != self.marks_generation[d]) {
+        const into = self.marks_now[d] +% 1;
+        if (published.read(&self.marks[d][into])) |read| {
+            self.marks_now[d] = into;
+            self.marks_generation[d] = read;
+        } else self.missed +%= 1;
+    }
+    return &self.marks[d][self.marks_now[d]];
 }
 
 /// A deck's lane's overview as last read whole: read again into the other copy when its
