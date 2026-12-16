@@ -17,6 +17,13 @@
 //! that differs is said; the exit status is 1 when one does. A `#` line (lines
 //! lost, `capture.py`) begins the following again.
 //!
+//! A trace does not hold a track's marks, its stored points and its beat grid. So a command
+//! that reads them (a pad, a beat loop, a stored loop, a jump of beats; and LOOP IN, LOOP OUT
+//! and RELOOP while QUANTIZE is on) is written and not applied, and the replay follows the
+//! trace again from it, as from a `#` line, until the next block both make with the platter
+//! free. A trace written before the pads has no number after a command's flag and no
+//! QUANTIZE after the surface's readings: both are read as 0.
+//!
 //! A block line of its wake alone (`b WAKE`, as `chart_trace.py` writes) asks for a block and
 //! checks nothing. A loaded deck taken from an `s` line before any block says where it is
 //! stands at its track's middle.
@@ -137,7 +144,8 @@ const Replay = struct {
                 const ppm = w.next() orelse return error.Short;
                 const readings = w.next() orelse return error.Short;
                 if (!std.mem.eql(u8, ppm, "-")) surface.slider = .{ .ppm = try std.fmt.parseInt(i32, ppm, 10), .readings = try std.fmt.parseInt(u32, readings, 10) };
-                try self.write(.{ .surface = .{ .wake = self.wake, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider } });
+                if (w.peek() != null) surface.quantize = try flag(&w);
+                try self.write(.{ .surface = .{ .wake = self.wake, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider, .quantize = surface.quantize } });
                 self.apply(.{ .surface = surface });
             },
             'c' => {
@@ -145,12 +153,14 @@ const Replay = struct {
                 const which = try tag(std.meta.Tag(engine.Command), &w);
                 const frames = try num(u32, &w);
                 const shift = try flag(&w);
-                try self.write(.{ .command = .{ .wake = self.wake, .kind = which, .frames = frames, .shift = shift } });
-                self.apply(.{ .command = switch (which) {
-                    .load => .{ .load = .{ .of = a.loaded(0), .frames = frames } },
-                    .tempo_reset => .{ .tempo_reset = .{ .shift = shift } },
-                    inline else => |k| @unionInit(engine.Command, @tagName(k), {}),
-                } });
+                const value = if (w.peek() != null) try num(i32, &w) else 0;
+                const said: report.TraceCommand = .{ .wake = self.wake, .kind = which, .frames = frames, .shift = shift, .value = value };
+                try self.write(.{ .command = said });
+                if (readsMarks(which, self.deck.quantize)) {
+                    self.following = true;
+                    return;
+                }
+                self.apply(.{ .command = try sent(said) });
             },
             's' => {
                 self.wake = try num(u64, &w);
@@ -222,7 +232,7 @@ const Replay = struct {
     }
 
     fn apply(self: *Replay, event: engine.deck.Event) void {
-        self.deck = engine.deck.next(self.deck, &self.jog, &self.limits, event, self.wake).deck;
+        self.deck = engine.deck.next(self.deck, &no_marks, &self.jog, &self.limits, event, self.wake).deck;
     }
 
     /// The deck put where the trace's block left it, while the replay follows the trace: its
@@ -261,6 +271,34 @@ const Replay = struct {
         f.len = if (std.fmt.bufPrint(&f.said, fmt, args)) |s| s.len else |_| f.said.len;
     }
 };
+
+/// A track with no marks: the trace holds none.
+const no_marks: engine.deck.Marks = .{};
+
+/// Whether a command reads the track's marks, which the trace does not hold. With QUANTIZE
+/// on, LOOP IN, LOOP OUT and RELOOP read the grid too.
+fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
+    return switch (kind) {
+        .load, .unload, .tempo_reset, .fade, .start, .hot_cue_up => false,
+        .loop_in, .loop_out, .reloop => quantize,
+        .hot_cue, .beat_loop, .four_beat, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_call, .loop_delete, .beat_jump => true,
+    };
+}
+
+/// The command a `c` line says.
+fn sent(c: report.TraceCommand) !engine.Command {
+    return switch (c.kind) {
+        .load => .{ .load = .{ .of = a.loaded(0), .frames = c.frames } },
+        .tempo_reset => .{ .tempo_reset = .{ .shift = c.shift } },
+        .hot_cue => .{ .hot_cue = .{ .n = std.math.cast(u8, c.value) orelse return error.Overflow, .shift = c.shift } },
+        .hot_cue_up => .{ .hot_cue_up = std.math.cast(u8, c.value) orelse return error.Overflow },
+        .beat_loop => .{ .beat_loop = std.math.cast(i8, c.value) orelse return error.Overflow },
+        .four_beat => .{ .four_beat = .{ .shift = c.shift } },
+        .loop_call => .{ .loop_call = if (c.shift) .previous else .next },
+        .beat_jump => .{ .beat_jump = .{ .exp = std.math.cast(i8, c.value) orelse return error.Overflow, .back = c.shift } },
+        inline .unload, .loop_in, .loop_out, .reloop, .fade, .start, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
+    };
+}
 
 /// A threshold set from `NAME=VALUE`.
 fn set(limits: *engine.platter.Limits, arg: []const u8) !void {

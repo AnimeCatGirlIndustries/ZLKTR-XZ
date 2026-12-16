@@ -19,13 +19,13 @@ takes no lock and has one wait.
 
 | | Is |
 |---|---|
-| `deck.Of(A)` | a deck's thread over an arena of type `A`: `init(which, shared, arena)`, `start()`, `stop()` (asks, and waits for it) |
+| `deck.Of(A)` | a deck's thread over an arena of type `A`: `init(which, shared, arena, file_marks)`, the last the loader's published marks of the deck's lane (`Disk.Shared.marks`), `start()`, `stop()` (asks, and waits for it) |
 | `deck.name(which)` | `deck-1`, `deck-2`: the thread's name in the kernel |
 | Its place | the audio core (`board.cores.audio`, 3), SCHED_FIFO `board.fifo.deck_thread` (80), a stack of `config.audio.stack_bytes` (256 KiB) with every page written before the thread takes its class (`app/Thread.zig`) |
 | Its start | the device opened and prepared, the ring made, the jog's node tried, then it says it is in place. A device or a ring it cannot have is logged and ends it as failed |
 | `deck.Shared` | what every other thread reaches of a deck, placed once and never moved: the six below |
-| `Shared.commands` | a ring of `config.deck.command_ring` (64) `engine.Command`s (`load`, `unload`, `tempo_reset`), pushed by the controls thread |
-| `Shared.surface` | the controls' levels, published by the controls thread: SHIFT, the brake, start and lift times, the slider |
+| `Shared.commands` | a ring of `config.deck.command_ring` (64) `engine.Command`s ([deck.md](deck.md), "What a deck is sent, and what it reads"), pushed by the controls thread |
+| `Shared.surface` | the controls' levels, published by the controls thread: SHIFT, the loop's end the jog moves, the brake, start and lift times, the slider, QUANTIZE |
 | `Shared.report` | `engine.Report`, 88 bytes, published every turn; read by the controls, draw, disk and main threads. Its fields: [deck.md](deck.md#what-a-deck-says) |
 | `Shared.counts` | `engine.report.Counts`, published; read by the main thread |
 | `Shared.episodes`, `Shared.trace` | rings of 16 `Episode`s and 2,048 `Trace` lines, popped by the main thread |
@@ -36,7 +36,7 @@ takes no lock and has one wait.
 |---|---|---|---|
 | 1 | The one wait, in the thread's ring: the device ready for a block; or, with the stream suspended, `config.audio.retry_ms` (20). Beside it, while the jog's node is not open and its next try is due, the node's open (the ring's OPENAT): the kernel opens it, never the turn. Only the wait's own completion begins the turn: the open's alone gives the jog its node and the wait goes on, and a wait that a signal ends after its request was taken returns no completion and is waited again, no request queued twice | [the phase](#the-phase) | one |
 | 2 | The clock; whether a stop is asked; the turn the phase names (`deck_phase.turn`) | | one clock read |
-| 3 | What the deck learns, each applied by `engine.deck.next`, its cut and what its platter did counted: its jog's records; the controls' surface, read once and applied when it has changed; commands popped from the ring. Then the platter's episode, when what was learnt ended one | `config.deck.jog.records_a_turn` (16) records, one surface, `config.deck.commands_a_turn` (16) commands; the rest wait a block | one read a record and one that finds none |
+| 3 | What the deck learns. First its track's marks as the file had them: one look at the generation of the loader's published value, one copy (about 3 KiB) when it has moved, and what the deck has not set taken from them when they are of the load it holds ([deck.md](deck.md), "The track's marks"). Then each event applied by `engine.deck.next` with those marks, its cut and what its platter did counted and the edit it asks applied to them: its jog's records; the controls' surface, read once and applied when it has changed; commands popped from the ring. Then the platter's episode, when what was learnt ended one | `config.deck.jog.records_a_turn` (16) records, one surface, `config.deck.commands_a_turn` (16) commands; the rest wait a block | one read a record and one that finds none |
 | 4 | By the phase: the deck's block made (`engine.deck.step`, then `engine.deck.make`, the platter read `config.deck.jog.look_back_ms` (2) before the turn's wake, or at a reply that showed it stopped) and made the device's words at the phase's level (`words.make`), clips counted; or a block of silence; or nothing | the block's own | |
 | 5 | The write, or the prepare. After an underrun: one prepare, and the same block written once more | one write, or two and a prepare | one to three |
 | 6 | The device's status: its stream and last period's end; the phase after what the device said (`deck_phase.after`) | | one |
@@ -81,7 +81,8 @@ has changed since the line was last said.
 
 | Count | Counted | In the log line |
 |---|---|---|
-| `starts`, `stops`, `replaced`, `jumps` | a cut, by its kind: a start or a stop with no time to come or go in, a track taken from under a playing deck, a scrub's jump | said; brings the line |
+| `starts`, `stops`, `replaced`, `jumps` | a cut, by its kind: a start or a stop with no time to come or go in, a track taken from under a playing deck, a scrub's jump or a jump of beats | said; brings the line |
+| `cues`, `reloops`, `hot_cues`, `refused` | a cut, by its kind: CUE's, a loop's start gone back to, a hot cue's point gone to, at once or at the block that took a jump that waited for its beat (`Rendered.taken`); a cue or loop key the deck's state refused | said; brings the line |
 | `ended`, `moved` | a block the track's end stopped playing, or that ran onto it: a hand pushing the record on against it after is held there and not counted again; a block that put the position on a whole frame | said; brings the line |
 | `seams` | a block that read the track on both sides of a loop's seam (`Made.seam`) | said; brings the line |
 | `at_greatest` | a block whose step was held to the greatest | said; brings the line |
@@ -104,8 +105,8 @@ has changed since the line was last said.
 | The trace asked for | when `/run/deck-trace.ask` is there at a beat, each history is written to `/run/deck-1.trace` and `/run/deck-2.trace`, the deck and surface lines it gave up first, the lines written are logged, and the ask is removed: its going says the traces are written |
 | `r NS COUNT PERIOD DOWN TOUCH PLAY CUE WAKE` | a reply: its time; its count; its period in ticks of 1.92 us, 0 for none; four bits; the wake of the turn that took it |
 | `l WAKE` | the jog's link not answering, or its node gone |
-| `u WAKE SHIFT BRAKE START LIFT ADJUST SLIDER READINGS` | the surface, when new: SHIFT; the three times in ms; the loop's end the jog moves by name; the slider's tempo in ppm and its readings, `-` and `-` before it is read |
-| `c WAKE KIND FRAMES SHIFT` | a command by name; a load's track length in frames, else 0; TEMPO RESET's SHIFT, else 0 |
+| `u WAKE SHIFT BRAKE START LIFT ADJUST SLIDER READINGS QUANTIZE` | the surface, when new: SHIFT; the three times in ms; the loop's end the jog moves by name; the slider's tempo in ppm and its readings, `-` and `-` before it is read; QUANTIZE |
+| `c WAKE KIND FRAMES SHIFT VALUE` | a command by name; a load's track length in frames, else 0; the command's flag, else 0: SHIFT at TEMPO RESET, at a pad and at 4 BEAT, CALL to the loop before, a jump of beats back; the command's number, else 0: a hot cue's from 0, or a loop's or a jump's power of two of beats |
 | `s WAKE PLAYING TEMPO LOCKED CAUGHT FRAMES CUE LOOP IN OUT` | the deck: playing; its tempo in ppm, locked, caught; its track's length, 0 for none; its cue point; its loop by name, and its start and end (a started loop's start, 0 for none) |
 | `b WAKE STATE PAST PLACE SPEED AT STEP CORRECTION` | a block: the turn's wake; the platter's state by name; whether its time fell past the newest reply; the tracker's place in counts in 2^-16; its speed; where the deck was after the block in 2^-32 of a frame; the step the block ended at; a held platter's correction. Speeds and steps in 2^-32 of the record's speed |
 

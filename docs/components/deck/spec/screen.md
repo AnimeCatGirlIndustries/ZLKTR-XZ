@@ -63,11 +63,11 @@ among `/dev/dri/card0` to `card7` (`config.display.max_cards` 8).
 
 | `Display.limits` | Value | Source |
 |---|---:|---|
-| `commands` | 256 | `Painter.max_commands` |
-| `glyphs` | 1280 | `Painter.max_glyphs` |
+| `commands` | 320 | `Painter.max_commands` |
+| `glyphs` | 1600 | `Painter.max_glyphs` |
 | `wave_sources` | 4 | `Painter.wave_sources` |
 
-A list larger than `commands` or `glyphs` fails the build (`Display.submit`). A palette is held to 16 inks (`Display.inks_most`), a face's page to 256 by 64 (`Painter.page_w`, `page_h`), a waveform's slot to 256 by 512 (`Painter.wave_w`, `wave_h`): the painter's own sizes, not stated to the program.
+A list larger than `commands` or `glyphs` fails the build (`Display.submit`). A palette is held to 16 inks (`Display.inks_most`), a face's page to 256 by 144 (`Painter.page_w`, `page_h`), a waveform's slot to 256 by 512 (`Painter.wave_w`, `wave_h`): the painter's own sizes, not stated to the program.
 
 A frame's path:
 
@@ -266,8 +266,13 @@ as "The overview strip and the scrolling lane" and the band's third line say:
 | The scrolling lane | a line 1 tall across the lane at the cue's row, ink `cue` | started: its in line alone; set or looping: the lane between in and out under `loop` at cover 48, its in and out lines 1 tall in `loop`; while the deck loops, the out line 2 tall |
 | The band's third line, while no next track is loading or refused | `CUE 1:23.45` | while looping, `LOOP 2.00 S`, the loop's length, in place of the cue's line |
 
-`LOOP 4 BEATS` waits on a deck's beat grid. Hot cues, stored loops and the beats are
-proposed below ("Marks").
+Core's `scene` also draws a deck's hot cues (a tick on the strip, a line across the lane
+with its number, ink `hot`) and says a loop of beats' length in beats (`LOOP 4 BEATS`), from
+its model's `DeckView.hot` and `Loop.beats`. The draw thread's model fills neither yet: a
+deck's thread publishes no points (below, "Marks"), so no hot cue is drawn and a loop's
+length is said in seconds. The frame's worst list holds them all the same: 275 commands and
+1,553 glyphs at this layout, inside the painter's 320 and 1,600. Stored loops and the beats
+are proposed below ("Marks").
 
 ### The flank block
 
@@ -584,10 +589,10 @@ core's `scene` draws them, so the change is made in core's `scene` and reaches h
 | The band's third line | while a beat loop plays, `LOOP 4 BEATS` (or `1/2 BEAT`) in place of its seconds; with a grid, the deck's tempo in beats a minute at its right end, the grid's at the playhead times the deck's tempo |
 | The band's first line, right end | the pad mode (`HOT CUE`, `BEAT LOOP`, `BEAT JUMP`), and `Q` while quantize is on: the pads are dark under this program until their lights are charted ([links.md](links.md)) |
 
-What it costs, to settle when it is built: the frame's worst list grows by up to 8 hot cues,
-8 loops and the window's beats a deck (`decks.worst.commands`; the painter's
-`max_commands`, 256 against a worst of about 205 today, rises with it); and two inks,
-`hot` and `beat`, of the three the palette has spare. A point's own colour (the owner: "the
+What it costs, to settle when it is built: the frame's worst list grows by up to 8 loops
+and the window's beats a deck beyond the 8 hot cues it holds today (`decks.worst.commands`;
+the painter's `max_commands`, 320 against a worst of 275 today, rises with it); and one ink
+more, `beat`, of the two the palette has spare (`hot` is taken). A point's own colour (the owner: "the
 color should be user selectable") needs more inks than the palette has: one ink for every
 hot cue until the palette grows, the number saying which. The inks' values are a choice, for
 the owner's eye at the unit with the cue's and the loop's.

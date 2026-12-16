@@ -57,13 +57,15 @@ const Running = struct {
     going: bool = false,
     /// The jog's display, written once as the controls thread first writes it.
     display: deck.links.Link = deck.links.Link.init(.jog_l, .write),
+    /// The track's marks as the loader would publish them: none is, so the deck's are empty.
+    marks: deck.core.rt.Published(deck.disk.lane.Marks) = .{},
 
     /// The deck's thread started, its jog's far end first given its platter at rest and
     /// untouched at `count`, the count the case's platter starts at: what an earlier binary or
     /// case left there is not this case's, and the case's first reply moves nothing.
     fn begin(self: *Running, surface: engine.command.Surface, count: u16) !void {
         self.cache.init(&memory);
-        self.thread.init(.left, &self.shared, &self.cache);
+        self.thread.init(.left, &self.shared, &self.cache, &self.marks);
         self.shared.surface.publish(&surface);
         try self.show();
         (jog_far.Platter{ .count = count }).send(.jog_l);

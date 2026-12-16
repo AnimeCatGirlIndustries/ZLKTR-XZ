@@ -160,7 +160,10 @@ readings ("The readings"): its numbers and results, the build, the date and who 
 `tools/jog-replay/run.sh` replays a trace through the program's own tracker, platter and
 deck code on this machine, so a change can be tried against the same hand: it follows the
 trace until a block with the platter free, then compares every block and says the first that
-differs, and summarizes its own trace as `trace_summary.py` does. The replay is the build's,
+differs, and summarizes its own trace as `trace_summary.py` does. A trace does not hold a
+track's marks, so a command that reads them (a pad, a loop of beats, a stored loop, a jump
+of beats; LOOP IN, LOOP OUT and RELOOP with QUANTIZE on) is not replayed: the replay follows
+the trace again from it, to the next block both make with the platter free. The replay is the build's,
 `zig build jog-replay -- TRACE [THRESHOLD=VALUE ...]`, made with core at `core.lock` and
 compiled with every build; `run.sh` runs it from anywhere in a checkout and writes its trace
 to the system's temporary directory.

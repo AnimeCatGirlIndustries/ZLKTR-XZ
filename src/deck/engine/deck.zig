@@ -45,6 +45,9 @@ pub const Transport = core.deck.model.Transport;
 pub const Loop = core.deck.model.Loop;
 /// A change that is heard at once, with no slide: counted.
 pub const Cut = core.deck.model.Cut;
+/// A track's marks, its stored points and its beat grid in the arena's frames: what the
+/// deck's thread holds beside its deck and gives `next` to read.
+pub const Marks = core.deck.model.Marks;
 /// What a deck is given: a command off its ring, the controls' surface, a reply of its jog.
 pub const Event = model.Event;
 /// The deck after an event, and what the event was that is counted.
@@ -73,6 +76,8 @@ pub const Rendered = struct {
     ended: bool,
     /// A scrub jumped the playhead at the block's start: a cut.
     jumped: bool = false,
+    /// A jump that waited for its beat was taken at the block's start: its cut.
+    taken: ?Cut = null,
     /// The frames a held platter ran ahead of the deck past the greatest step, given up.
     given_up: u32 = 0,
     /// The block's time on the platter fell past the newest reply while the platter moved.
@@ -97,7 +102,7 @@ pub fn make(comptime A: type, arena: *A, out: *[block.block_frames][2]f32, deck:
         .loaded => |now| block.make(A, arena, out, now.of, now.at, stepped.from, stepped.asked, now.loop.played(), now.frames),
     };
     const left = model.after(deck, stepped, .{ .at = made.at, .held = made.held, .ended = made.ended });
-    return .{ .deck = left.deck, .made = made, .step = left.step, .ended = left.ended, .jumped = stepped.jumped, .given_up = left.given_up, .past_newest = stepped.past_newest, .noted = stepped.noted, .correction = stepped.correction, .platter_at = stepped.platter_at };
+    return .{ .deck = left.deck, .made = made, .step = left.step, .ended = left.ended, .jumped = stepped.jumped, .taken = stepped.taken, .given_up = left.given_up, .past_newest = stepped.past_newest, .noted = stepped.noted, .correction = stepped.correction, .platter_at = stepped.platter_at };
 }
 
 const testing = std.testing;
@@ -130,6 +135,9 @@ const ms = std.time.ns_per_ms;
 /// A jog never heard: the tracker of a link that has not answered.
 const idle: Tracker = .{};
 
+/// A track with no marks.
+const no_marks: Marks = .{};
+
 /// A track whose every sample says which frame it is: frame i is (i, -i), in words.
 fn counting() [track_frames][2]i32 {
     @setEvalBranchQuota(10 * track_frames);
@@ -155,7 +163,7 @@ fn frameOf(heard: [2]f32) i32 {
 }
 
 fn command_(deck: Deck, sent: command.Command) Next {
-    return next(deck, &idle, deck_limits, .{ .command = sent }, 0);
+    return next(deck, &no_marks, &idle, deck_limits, .{ .command = sent }, 0);
 }
 
 fn loadedDeck(a: *Small) Deck {
@@ -164,17 +172,17 @@ fn loadedDeck(a: *Small) Deck {
 
 /// PLAY pressed, as an edge of the jog's reply.
 fn play(deck: Deck) Next {
-    return next(deck, &idle, deck_limits, .{ .reply = .{ .pressed = .{ .play = true }, .ns = 0 } }, 0);
+    return next(deck, &no_marks, &idle, deck_limits, .{ .reply = .{ .pressed = .{ .play = true }, .ns = 0 } }, 0);
 }
 
 /// CUE pressed, as an edge of the jog's reply.
 fn cueDown(deck: Deck) Next {
-    return next(deck, &idle, deck_limits, .{ .reply = .{ .pressed = .{ .cue = true }, .ns = 0 } }, 0);
+    return next(deck, &no_marks, &idle, deck_limits, .{ .reply = .{ .pressed = .{ .cue = true }, .ns = 0 } }, 0);
 }
 
 /// The controls' surface with these times and SHIFT, and the slider where it is.
 fn surfaced(deck: Deck, surface: command.Surface) Deck {
-    return next(deck, &idle, deck_limits, .{ .surface = surface }, 0).deck;
+    return next(deck, &no_marks, &idle, deck_limits, .{ .surface = surface }, 0).deck;
 }
 
 /// The deck rendered `n` blocks with no jog, and what the last one said.
@@ -281,7 +289,7 @@ const Hand = struct {
         const r: Sample = .{ .down = moved < 0, .touch = h.touch, .count = h.raw, .period = period };
         const edges = h.jog.feed(r, .from(ns), h.seq);
         h.seq +%= 1;
-        deck.* = next(deck.*, &h.jog, deck_limits, .{ .reply = .{ .edges = edges, .ns = ns } }, ns).deck;
+        deck.* = next(deck.*, &no_marks, &h.jog, deck_limits, .{ .reply = .{ .edges = edges, .ns = ns } }, ns).deck;
     }
 
     /// The touch put on or taken off, at `ns`, the count where it is and the period as it was.
@@ -383,7 +391,7 @@ test "a load and PLAY during a hold: the motor starts underneath and nothing is 
     deck.track.loaded.at = .{ .frame = 4000 };
     var h = handAt(&deck, 0);
     h.press(&deck, 1 * ms, true);
-    deck = next(deck, &h.jog, deck_limits, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 64 * page_frames } } }, 2 * ms).deck;
+    deck = next(deck, &no_marks, &h.jog, deck_limits, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 64 * page_frames } } }, 2 * ms).deck;
     // PLAY under the hand: the motor rises, but the deck is the platter's, still
     deck = play(deck).deck;
     var wake: u64 = 4 * ms;

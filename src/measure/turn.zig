@@ -60,6 +60,8 @@ var memory: [Cache.memory_bytes]u8 align(4096) = undefined;
 var cache: Cache = undefined;
 var shared: [board.decks]deck.threads.deck.Shared = undefined;
 var threads: [board.decks]DeckThread = undefined;
+/// The tracks' marks, as the loader would publish them: none is.
+var marks: [board.decks]deck.core.rt.Published(deck.disk.lane.Marks) = @splat(.{});
 
 /// The tempos a reading is made at, in parts a million, with what each is for.
 const tempos = [_]struct { ppm: i32, what: []const u8 }{
@@ -124,9 +126,9 @@ pub fn run(asked: u32) bool {
 fn reading(blocks: u32, frames: u32, ppm: i32, what: []const u8) bool {
     var started: usize = 0;
     defer for (threads[0..started]) |*t| t.stop();
-    for (std.enums.values(board.Deck), &threads, &shared) |which, *t, *s| {
+    for (std.enums.values(board.Deck), &threads, &shared, &marks) |which, *t, *s, *m| {
         s.* = .{};
-        t.init(which, s, &cache);
+        t.init(which, s, &cache, m);
         t.start() catch |e| {
             log.err("turn: {s}'s thread could not be started: {t}", .{ deck.threads.deck.name(which), e });
             return false;

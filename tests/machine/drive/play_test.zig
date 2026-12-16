@@ -231,7 +231,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     defer display.close();
     jogPlay(.jog_l, false);
     far.sleepMs(30);
-    left.init(.left, &decks[0], running.arena());
+    left.init(.left, &decks[0], running.arena(), &running.shared.marks[0]);
     try left.start();
     var deck_going = true;
     defer if (deck_going) left.stop();

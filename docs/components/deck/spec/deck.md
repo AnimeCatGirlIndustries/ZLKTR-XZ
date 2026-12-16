@@ -36,6 +36,11 @@ pointer. The program's stop is not a command: it is asked through the thread.
 | `load` | the lane's load (`arena.Loaded`) and the track's length in the arena's frames | when the disk thread has published the lane `ready` |
 | `unload` | | when the lane holds nothing to play |
 | `tempo_reset` | whether SHIFT was down, not cooling | TEMPO RESET pressed |
+| `loop_in`, `loop_out`, `reloop` | | LOOP IN, LOOP OUT, RELOOP/EXIT pressed ("Cues and loops") |
+| `hot_cue`, `hot_cue_up` | the hot cue's number from 0; at the press, whether SHIFT was down | a pad pressed and let go in the HOT CUE pad mode ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
+| `beat_loop`, `four_beat`, `loop_in_held`, `loop_halve`, `loop_double` | a loop's length as a power of two of beats; 4 BEAT's SHIFT | a BEAT LOOP pad, 4 BEAT, LOOP IN held past the hold time |
+| `loop_store`, `loop_call`, `loop_delete` | CALL's way, next or previous | MEMORY, CALL, DELETE |
+| `beat_jump` | a length as a power of two of beats, and on or back | a BEAT JUMP pad |
 
 **The surface.** One `rt.Published(command.Surface)` a deck, written by the controls thread,
 read by the deck once a turn, one attempt. Levels: the latest is the truth.
@@ -46,16 +51,29 @@ read by the deck once a turn, one attempt. Levels: the latest is the truth.
 | `adjust` | `none`, `in` or `out`: LOOP IN held, else LOOP OUT held. On a looping deck the jog moves that end of the loop while it is ("IN and OUT ADJUST") |
 | `brake_ms`, `start_ms`, `lift_ms` | the brake's and the start's times and the lift ramp, each the time to change the speed by one. `lift_ms` is its row's default in core's settings table (100) until set |
 | `slider` | the tempo the TEMPO slider asks, in parts a million, and a count of its readings; null before it is read |
+| `quantize` | QUANTIZE on, one key for both decks: a point set is on the nearest beat and a jump is taken on the beat, where the track's grid has every beat's place (core's `docs/spec/deck.md`, "Quantize") |
 
 **The jog's link.** The deck's thread opens its jog's node read-only and reads up to
 `deck.jog.records_a_turn` (16) records a turn, never waiting. Each reply goes into the deck's
 jog tracker as its sample, and the tracker's edges (the touch, the counts moved) with the
 keys' (PLAY and CUE, `jog/reply.zig`'s `Keys`) into `next`.
 
+**The track's marks.** The deck's thread holds its track's marks beside its deck
+(`threads/deck.zig`, `Track`): core's `model.marks.Marks`, the track's stored points (the
+cue, eight hot cues, eight loops) and its beat grid, in the arena's frames. Every event is
+applied with them (`next` reads them and never writes), and what an event asks of them, a
+point set or cleared or a loop kept (`Next.edit`), the thread applies (`Edit.apply`).
+
+| When | The marks |
+|---|---|
+| a `load` or an `unload` is taken | empty: no point, no grid |
+| the loader has published the lane's marks, read from the file's tags ([files.md](files.md), "A track's marks at a load"), and they are of the load the deck holds | what the deck has not set since the load is taken from the file's (core's `Marks.fill`): each point not defined, and the grid. Once a load. They may come before the `load` command or long after it (a WAV's and an AIFF's tag lies after its audio): the thread looks at the published value's generation once a turn and copies it only when it has moved |
+| the deck asks an edit | changed, here and nowhere else: nothing is written back, and a point set on a deck lasts until its track is unloaded (the board, "Waiting on the owner") |
+
 ## A deck's state
 
-`deck.Deck`, at most 192 bytes, held by the deck's thread alone; the jog tracker is held
-beside it, not in it. Others read the report.
+`deck.Deck`, at most 216 bytes, held by the deck's thread alone; the jog tracker and the
+track's marks are held beside it, not in it. Others read the report.
 
 | Part | Is |
 |---|---|
@@ -72,7 +90,7 @@ comparing. The tempo is the deck's, not the track's: a load keeps it and its loc
 
 | Call | Does |
 |---|---|
-| `next(deck, tracker, limits, event, wake_ns)` | one event applied, with the platter's thresholds: a command, the surface, or a reply's edges (the tracker's and the keys', core's `deck.sent.Pressed`) with its time. Returns the deck after it, the cut it made if any, and what the platter's machine did that is counted |
+| `next(deck, marks, tracker, limits, event, wake_ns)` | one event applied, with the track's marks and the platter's thresholds: a command, the surface, or a reply's edges (the tracker's and the keys', core's `deck.sent.Pressed`) with its time. Returns the deck after it, the cut it made if any, what it refused, the edit it asks of the marks, and what the platter's machine did that is counted |
 | `stepOf(tempo_ppm)` | the step of a tempo, in whole numbers: the one place a speed is made from a tempo |
 | `step(deck, tracker, limits, wake_ns)` | the step of the deck's next block and the deck as it begins (`Stepped`): the platter after what the clock moved, its follow point and correction, a rest or a scrub's place, the motor's ramp, the step asked and the step it slides from. Pure: nothing is read of a track |
 | `make(A, arena, out, deck, stepped)` | this program's: the block made into `out` at that step through `block.make`, and the deck after it, which the model's `after` gives from where the block ended, whether a step was held and whether an end was met: where the block left it, a place past the greatest step given up, an end of the track met. `deck` is the deck before the step |
@@ -267,8 +285,12 @@ the place is past `at`. Exact while the step and the transport hold.
 
 ## Cues and loops
 
-A deck's cue point and its loop, in the model's state; what is felt, and the parts still
-proposed, are [engine.md](engine.md#proposed-cues-and-loops).
+A deck's cue point and its loop, in the model's state; what is felt is
+[engine.md](engine.md#cues-and-loops). Hot cues, loops of beats, QUANTIZE, the stored loops
+and the jump of beats are the model's too, and what a deck does with each is written once,
+in core's `docs/spec/deck.md` (its steps 39 to 42), with the tests beside the model. Here
+they are the commands above, the track's marks, a cut counted as `Counts.hot_cues`, and a
+jump that waited for its beat counted at the block that took it (`Rendered.taken`).
 
 | Part | Is |
 |---|---|
@@ -331,7 +353,7 @@ at once; an end moved back past where the deck is sends the deck to the loop's s
 (`reloop`). Pressing IN or OUT on a looping deck keeps the loop, as on the stock unit: a new
 loop is begun from out of it (RELOOP/EXIT, then IN). The end stays within the track, and
 the start at least one frame before the end, a turn past that limit not owed: the engine walks a loop of any length from one frame
-([engine.md](engine.md#proposed-cues-and-loops)). A longer least loop, if one is wanted by
+([engine.md](engine.md#cues-and-loops)). A longer least loop, if one is wanted by
 ear, is a number in `config.deck` beside this rate.
 
 
@@ -349,6 +371,8 @@ heard, the block the arena gives at the model's step.
 | core's `src/deck/model.zig`, `src/deck/sent.zig` | the tempo and the commands: a tempo as a step, a load and an unload, PLAY as an edge of the jog's reply, the slider, the lock and TEMPO RESET, a tempo changed while playing and during a start. A block's step: an empty and a stopped deck, a track's end, the brake and the start in a line. The platter: a steady drag moves the step less than 0.5% a block, ten held turns through the wrap end within a count, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the correction's bounds, a flick past 8, a nudge, a scrub, a load in a spin. CUE, the loop and IN and OUT ADJUST. The names and the order of what is sent |
 | `src/deck/engine/deck.zig` | what is heard at the model's step: an empty and a stopped deck silent by the same call, a tempo of 0 gives the track's frames, a lane unloaded under a deck is silence and counted, a deck braked to nothing is still, a resting hand is silent, a platter stopped dead is silent from the first block that knows of it, PLAY under a held record is not heard, the block after CUE is silence |
 | `src/deck/engine/report.zig` | the report is 88 bytes; its loop; an empty and a playing deck's; the stem that missed; the counts; an episode |
+| `src/deck/app/trace.zig` | a line of the trace as text, a pad's and a jump of beats' among them |
+| `tests/machine/far/controls_test.zig`, `far-machine` | a pad, a pad mode key and each cue and loop key pressed at the links' far end, what the deck is sent ([controls.md](controls.md)) |
 | `tests/machine/deck/thread_test.zig`, `deck-machine` | a deck's thread on the card: silence, a track played at its pitch, the tempo, a pause, a suspended link, both decks |
 | `tests/machine/far/jog_test.zig`, `far-jog-machine` | a deck's thread reading its jog at the far end ([controls.md](controls.md), "How it is checked") |
 
@@ -360,6 +384,8 @@ Unbuilt, or a stand-in:
 - The platter's speed is the constant `deck.jog.turn_frames` (33⅓ turns a minute), not a setting.
 - Stems: one stereo file a deck. Stems are the second alpha's (the owner); `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
 - Nothing shows the tempo's lock or whether the slider has caught the tempo: the deck keeps both (`Tempo.locked`, `caught`), and the report carries neither until a reader asks.
+- The track's marks are read by the deck alone: nothing publishes the points a deck holds, so the screen and the jog's display draw the cue and the loop from the report and no hot cue or stored loop ([screen.md](screen.md)); and the loader keeps no page for a point's sake, so in a streamed track a jump to a point far from the playhead is silence until its pages are read ([files.md](files.md), Open).
+- No machine test loads a tagged file under a deck's thread and presses its pad: the loader's marks are checked in the drive area, the model with marks in core, the keys in the far area, each alone.
 
 Never measured on the unit:
 

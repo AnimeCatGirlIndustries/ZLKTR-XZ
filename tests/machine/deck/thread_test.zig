@@ -83,6 +83,8 @@ fn jogOf(which: board.Deck) board.links.Id {
 const Running = struct {
     cache: Small = undefined,
     shared: deck.threads.deck.Shared = .{},
+    /// The track's marks as the loader would publish them: none is, so the deck's are empty.
+    marks: deck.core.rt.Published(deck.disk.lane.Marks) = .{},
     thread: DeckThread = undefined,
     report: engine.Report = undefined,
     counts: engine.report.Counts = .{},
@@ -105,7 +107,7 @@ const Running = struct {
         jogPlay(jogOf(which), false);
         far.sleepMs(30);
         self.cache.init(&memory[@backingInt(which)]);
-        self.thread.init(which, &self.shared, &self.cache);
+        self.thread.init(which, &self.shared, &self.cache, &self.marks);
         try self.thread.start();
         self.going = true;
         self.started = true;

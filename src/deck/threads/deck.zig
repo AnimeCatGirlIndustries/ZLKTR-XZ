@@ -14,7 +14,8 @@
 //!   1  one wait, in the ring: the device ready for a block; or, with the stream
 //!      suspended, `config.audio.retry_ms`
 //!   2  the clock; whether a stop is asked; the turn the phase names
-//!   3  what the deck learns (spec/deck.md, "The deck's thread's turn"): up to
+//!   3  what the deck learns (spec/deck.md, "The deck's thread's turn"): its track's marks
+//!      as its file had them, one copy when the loader has published them anew; up to
 //!      `config.deck.jog.records_a_turn` records read from its own jog's node, never
 //!      waiting, each into its tracker and its edges applied; the controls' surface read
 //!      once; up to `config.deck.commands_a_turn` commands taken and applied
@@ -45,6 +46,8 @@ const timing = @import("../timing/report.zig");
 const phase = @import("deck_phase.zig");
 const links = @import("../links/root.zig");
 const jog_reply = @import("../jog/reply.zig");
+const lane = @import("../disk/lane.zig");
+const Loaded = @import("../arena/arena.zig").Loaded;
 const Tracker = @import("../jog/root.zig").Tracker;
 /// The platter's thresholds, the deck's jog's.
 const limits = &@import("../jog/root.zig").limits;
@@ -98,13 +101,20 @@ pub fn Of(comptime A: type) type {
         /// The arena the deck's audio is in: read through the deck's block, by the load a
         /// `load` command carries, and by no other call.
         arena: *A,
+        /// The marks of the deck's lane's track as its file had them, published by the
+        /// loader once a load (`disk/lane.zig`, `Marks`).
+        file_marks: *rt.Published(lane.Marks),
+        /// The marks of the track the deck holds: the thread's own, read by every event and
+        /// changed by the edits the deck asks. Kept here, not on the thread's stack.
+        track: Track = .{},
         thread: Thread,
 
-        pub fn init(self: *Self, which: board.Deck, shared: *Shared, arena: *A) void {
+        pub fn init(self: *Self, which: board.Deck, shared: *Shared, arena: *A, file_marks: *rt.Published(lane.Marks)) void {
             self.* = .{
                 .which = which,
                 .shared = shared,
                 .arena = arena,
+                .file_marks = file_marks,
                 .thread = .init(.{ .name = name(which), .cpu = board.cores.audio, .class = .{ .fifo = board.fifo.deck_thread }, .stack_bytes = config.audio.stack_bytes }),
             };
         }
@@ -200,26 +210,31 @@ pub fn Of(comptime A: type) type {
                 const now, const does = phase.turn(state, fade_told or thread.stopAsked(), start_told);
                 state = now;
 
-                // 3: what the deck learns: its jog's replies, the controls' surface, its ring
-                jog.read(self.shared, &deck, woke, &counts);
+                // 3: what the deck learns: its track's marks, its jog's replies, the controls'
+                // surface, its ring
+                const marks = &self.track.marks;
+                self.track.read(self.file_marks);
+                self.track.fill(&deck);
+                jog.read(self.shared, &deck, marks, woke, &counts);
                 var surface: engine.command.Surface = undefined;
                 if (self.shared.surface.read(&surface)) |generation| if (surface_seen != generation) {
                     surface_seen = generation;
-                    trace(self.shared, &counts, .{ .surface = .{ .wake = woke, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider } });
-                    applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, limits, .{ .surface = surface }, woke));
+                    trace(self.shared, &counts, .{ .surface = .{ .wake = woke, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider, .quantize = surface.quantize } });
+                    applied(&deck, marks, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .surface = surface }, woke));
                 };
                 var taken: u32 = 0;
                 var sent: engine.Command = undefined;
                 while (taken < config.deck.commands_a_turn and self.shared.commands.pop(&sent)) : (taken += 1) {
                     if (sent == .fade) fade_told = true;
                     if (sent == .start) start_told = true;
-                    trace(self.shared, &counts, .{ .command = .{
-                        .wake = woke,
-                        .kind = sent,
-                        .frames = if (sent == .load) sent.load.frames else 0,
-                        .shift = if (sent == .tempo_reset) sent.tempo_reset.shift else false,
-                    } });
-                    applied(&deck, &counts, engine.deck.next(deck, &jog.tracker, limits, .{ .command = sent }, woke));
+                    trace(self.shared, &counts, .{ .command = .of(woke, sent) });
+                    applied(&deck, marks, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .command = sent }, woke));
+                    // another track's marks are not this one's: the deck's own begin empty, and
+                    // its file's are taken when the loader has said them
+                    if (sent == .load or sent == .unload) {
+                        self.track.begin();
+                        self.track.fill(&deck);
+                    }
                 }
                 stateTraced(self.shared, &counts, &said_state, woke, &deck);
                 // the platter's episode, when what was learnt ended one
@@ -324,9 +339,55 @@ fn jogLink(which: board.Deck) board.links.Id {
     };
 }
 
-/// An event applied to the deck, and what it made counted.
-fn applied(deck: *engine.Deck, counts: *engine.report.Counts, next: engine.deck.Next) void {
+/// The marks of the track a deck holds (spec/deck.md, "The track's marks"). They begin empty
+/// at a load; the file's, which the loader publishes once it has read the file's tags, fill
+/// what the deck has not set by then (core's `Marks.fill`); the deck's edits change them.
+/// They go with the track: nothing keeps a point set here past its unloading.
+const Track = struct {
+    marks: engine.deck.Marks = .{},
+    /// The lane's marks as last read, and the generation they were read at.
+    file: lane.Marks = .{},
+    seen: ?u32 = null,
+    /// The load whose file's marks `marks` has taken.
+    filled: ?Loaded = null,
+
+    /// The lane's marks read when they have been published anew: one look at the generation
+    /// a turn, one copy when it has moved. A read that meets the write is made again at the
+    /// next turn.
+    fn read(self: *Track, published: *rt.Published(lane.Marks)) void {
+        if (self.seen == published.generation()) return;
+        self.seen = published.read(&self.file) orelse {
+            // what a torn read leaves is never taken for a load's marks
+            self.file.of = null;
+            return;
+        };
+    }
+
+    /// The file's marks taken, once, when they are of the load the deck holds.
+    fn fill(self: *Track, deck: *const engine.Deck) void {
+        const of = switch (deck.track) {
+            .empty => return,
+            .loaded => |playing| playing.of,
+        };
+        if (self.filled == of or self.file.of != of) return;
+        self.marks.fill(&self.file.marks);
+        self.filled = of;
+    }
+
+    /// Another track, or none: no marks until its file's are taken.
+    fn begin(self: *Track) void {
+        self.marks = .{};
+        self.filled = null;
+    }
+};
+
+/// An event applied to the deck and its track's marks, and what it made counted.
+fn applied(deck: *engine.Deck, marks: *engine.deck.Marks, counts: *engine.report.Counts, next: engine.deck.Next) void {
     deck.* = next.deck;
+    if (next.edit) |edit| switch (deck.track) {
+        .empty => {},
+        .loaded => |playing| edit.apply(marks, playing.frames),
+    };
     if (next.cut) |cut| counts.cut(cut);
     if (next.refused != null) counts.refused +%= 1;
     if (next.noted) |noted| counts.noted(noted);
@@ -349,7 +410,7 @@ const Jog = struct {
 
     /// Up to `records_a_turn` records read, never waiting: each reply into the tracker and
     /// its edges applied to the deck at `woke`.
-    fn read(self: *Jog, shared: *Shared, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
+    fn read(self: *Jog, shared: *Shared, deck: *engine.Deck, marks: *engine.deck.Marks, woke: u64, counts: *engine.report.Counts) void {
         const fd = self.fd orelse return;
         var read_n: u32 = 0;
         while (read_n < config.deck.jog.records_a_turn) : (read_n += 1) {
@@ -363,11 +424,11 @@ const Jog = struct {
                         const pressed = self.keys.feed(reply);
                         counts.jog_replies +%= 1;
                         counts.jog_gaps +%= @intFromBool(edges.gap);
-                        applied(deck, counts, engine.deck.next(deck.*, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = pressed, .ns = frame.t_ns } }, woke));
+                        applied(deck, marks, counts, engine.deck.next(deck.*, marks, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = pressed, .ns = frame.t_ns } }, woke));
                     },
                     .state => |said| switch (said.now) {
                         .answering => {},
-                        .not_answering => self.lost(shared, deck, woke, counts),
+                        .not_answering => self.lost(shared, deck, marks, woke, counts),
                     },
                 },
                 .skipped => {},
@@ -375,7 +436,7 @@ const Jog = struct {
                 .gone => {
                     self.close();
                     self.retry_ns = woke + config.deck.jog.reopen_ms * std.time.ns_per_ms;
-                    self.lost(shared, deck, woke, counts);
+                    self.lost(shared, deck, marks, woke, counts);
                     return;
                 },
             }
@@ -416,11 +477,11 @@ const Jog = struct {
     const flags: linux.O = .{ .ACCMODE = .RDONLY, .NONBLOCK = true };
 
     /// The link not answering: the speed 0 and the touch let go, applied to the deck.
-    fn lost(self: *Jog, shared: *Shared, deck: *engine.Deck, woke: u64, counts: *engine.report.Counts) void {
+    fn lost(self: *Jog, shared: *Shared, deck: *engine.Deck, marks: *engine.deck.Marks, woke: u64, counts: *engine.report.Counts) void {
         counts.jog_lost +%= 1;
         trace(shared, counts, .{ .lost = woke });
         const edges = self.tracker.lost(.from(woke));
-        applied(deck, counts, engine.deck.next(deck.*, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = self.keys.lost(), .ns = woke } }, woke));
+        applied(deck, marks, counts, engine.deck.next(deck.*, marks, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = self.keys.lost(), .ns = woke } }, woke));
     }
 
     fn close(self: *Jog) void {

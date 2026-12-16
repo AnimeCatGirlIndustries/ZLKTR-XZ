@@ -170,6 +170,8 @@ pub const Counts = struct {
     /// loop's start.
     cues: u32 = 0,
     reloops: u32 = 0,
+    /// A hot cue's pad took the deck to its point, at once or at the beat it waited for.
+    hot_cues: u32 = 0,
     /// Loop keys the deck's state refused: OUT with no start, RELOOP with no loop.
     refused: u32 = 0,
     /// A playing deck ran off an end of its track.
@@ -232,6 +234,7 @@ pub const Counts = struct {
             .jump => self.jumps +%= 1,
             .cue => self.cues +%= 1,
             .reloop => self.reloops +%= 1,
+            .hot_cue => self.hot_cues +%= 1,
         }
     }
 
@@ -247,6 +250,7 @@ pub const Counts = struct {
 
     pub fn rendered(self: *Counts, r: *const deck.Rendered) void {
         if (r.jumped) self.cut(.jump);
+        if (r.taken) |made| self.cut(made);
         self.given_up +%= r.given_up;
         self.jog_past_newest +%= @intFromBool(r.past_newest);
         if (r.noted) |what| self.noted(what);
@@ -296,6 +300,7 @@ pub const TraceSurface = struct {
     adjust: command.Adjust,
     /// The slider's reading, when it has been read.
     slider: ?command.Slider,
+    quantize: bool = false,
 };
 
 /// A command the deck took from its ring at a turn's wake. A load says the track's length:
@@ -305,8 +310,39 @@ pub const TraceCommand = struct {
     kind: std.meta.Tag(command.Command),
     /// A load's track length; 0 for any other.
     frames: u32,
-    /// TEMPO RESET's SHIFT; false for any other.
+    /// The command's one flag: SHIFT at TEMPO RESET, at a hot cue's pad and at 4 BEAT; CALL
+    /// to the loop before; a jump of beats back. False for any other.
     shift: bool,
+    /// The command's one number: a hot cue's, pressed or let go; a beat loop's or a beat
+    /// jump's power of two. 0 for any other.
+    value: i32 = 0,
+
+    /// A command as the trace says it, taken at the wake `wake`.
+    pub fn of(wake: u64, sent_: command.Command) TraceCommand {
+        return .{
+            .wake = wake,
+            .kind = sent_,
+            .frames = switch (sent_) {
+                .load => |load| load.frames,
+                else => 0,
+            },
+            .shift = switch (sent_) {
+                .tempo_reset => |reset| reset.shift,
+                .hot_cue => |pad| pad.shift,
+                .four_beat => |key| key.shift,
+                .loop_call => |way| way == .previous,
+                .beat_jump => |jump| jump.back,
+                else => false,
+            },
+            .value = switch (sent_) {
+                .hot_cue => |pad| pad.n,
+                .hot_cue_up => |n| n,
+                .beat_loop => |exp| exp,
+                .beat_jump => |jump| jump.exp,
+                else => 0,
+            },
+        };
+    }
 };
 
 /// What the deck is, after an input changed it: its transport, its tempo, the track it holds,
@@ -489,7 +525,7 @@ const idle: Tracker = .{};
 const deck_limits = &@import("../jog/root.zig").limits;
 
 fn sent(d: deck.Deck, event: deck.Event) deck.Next {
-    return deck.next(d, &idle, deck_limits, event, 0);
+    return deck.next(d, &.{}, &idle, deck_limits, event, 0);
 }
 
 /// PLAY pressed: an edge of the jog's reply.
