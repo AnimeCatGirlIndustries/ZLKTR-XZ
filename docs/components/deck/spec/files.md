@@ -465,6 +465,25 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | The loader's decoding against the reference encoders' files, each page's frames had as the loader has them (FLAC 1.4.3 exact at 24-bit scale; LAME 3.100 within 0.02 of full scale), every frame of the file some page's | `tests/encoded/main.zig` |
 | The overview and the detail rows | zlktr-core's `src/audio/waveform.zig`; the program's row, `waveform/detail.zig`; the drive area's loads (the overview finished, the rows following the playhead) |
 
+## Proposed: a track's marks at a load
+
+Not built. For the cue and loop plan ([engine.md](engine.md#the-plan-from-here)): a deck is
+to know its track's stored points and its beat grid. Today the loader reads a file's header
+and its picture and nothing else of its tags.
+
+| | |
+|---|---|
+| What is read | Serato's two objects in the file's tags, its markers and its beat grid, by core's `tags` and `serato`, through the loader's own reads as the picture is found: in what is read before the audio for an MP3 and a FLAC, and in the chunk after the audio for a WAV and an AIFF, where the picture is looked for already |
+| What is made | core's `model.marks.Marks`: the points and the grid at the file's rate, then at the arena's (`Marks.at`), once, here. A file with neither has no points and `Grid.none` |
+| How it is said | a published value a lane in `Disk.Shared` beside the lane's `Said`, carrying the load it is of (`arena.Loaded`), as the overview and the artwork are. Published when the tags are read: with `ready` or after it, a WAV's and an AIFF's after their audio |
+| Who reads it | the deck's thread, on a load and whenever the value is newer and of the load it plays: it keeps the marks beside its deck (core's deck.md, step 38), a late arrival filling only what the deck has not set since the load. The draw thread, for the grid's beats |
+| Audio at the points | the pages round the cue point, every hot cue and every stored loop's start are made next after the track's first two seconds, and a streamed track keeps them as it keeps the cue's half minute: `arena.point_frames` round each, a first value. A point set on the deck is kept the same way from the turn it is set: the deck's thread publishes its points, as its report says its cue. At most 26 places (`zlktr_core.constants.points.max`) |
+| What is not | nothing is written back: a point set on a deck lasts until its track is unloaded (core's deck.md, Open, the owner's question). No grid is worked out of the audio |
+
+Checked in the drive area: a file made by the test with a tag holding points and a grid, in
+each container, loaded; its deck says the points; a jump to a point far from the playhead in
+a streamed track plays its frames at once.
+
 ## Portability: what moves to core
 
 **Proposed.** What has no machine in it moves to zlktr-core, so the desktop reads, decodes and

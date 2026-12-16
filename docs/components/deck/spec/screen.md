@@ -266,8 +266,8 @@ as "The overview strip and the scrolling lane" and the band's third line say:
 | The scrolling lane | a line 1 tall across the lane at the cue's row, ink `cue` | started: its in line alone; set or looping: the lane between in and out under `loop` at cover 48, its in and out lines 1 tall in `loop`; while the deck loops, the out line 2 tall |
 | The band's third line, while no next track is loading or refused | `CUE 1:23.45` | while looping, `LOOP 2.00 S`, the loop's length, in place of the cue's line |
 
-`LOOP 4 BEATS` waits on a deck's beat grid. Hot cues, saved loops and their list are not
-proposed until the engine's spec says what a deck holds.
+`LOOP 4 BEATS` waits on a deck's beat grid. Hot cues, stored loops and the beats are
+proposed below ("Marks").
 
 ### The flank block
 
@@ -568,6 +568,29 @@ the display's limits, fails the build.
 What the screen would show for the work that starts next. Nothing here is built. Each
 layout is for the owner to read before it is built; where it waits on another line's spec,
 that is said. Numbers marked "a choice" are the screen's, to be set by eye at the unit.
+
+### Marks: hot cues, stored loops and the beats
+
+For the cue and loop plan ([engine.md](engine.md#the-plan-from-here)). A deck's thread
+publishes the points it holds when one changes, and the lane's grid comes with its marks
+([files.md](files.md)); the draw thread's model (`threads/screen_model.zig`) takes both, and
+core's `scene` draws them, so the change is made in core's `scene` and reaches here with
+`core.lock`.
+
+| Where | Shows |
+|---|---|
+| The overview strip | each hot cue a tick 2 wide the strip's height, ink `hot`; each stored loop its span under `loop` at cover 32, under the deck's own loop |
+| The scrolling lane | each hot cue a line across the lane with its number (1 to 8) at the line's left end; each stored loop's in and out lines; with a grid, a line 1 tall at each beat in the window, ink `beat`, every fourth from the grid's first a shade stronger (a file's grid states no bar) |
+| The band's third line | while a beat loop plays, `LOOP 4 BEATS` (or `1/2 BEAT`) in place of its seconds; with a grid, the deck's tempo in beats a minute at its right end, the grid's at the playhead times the deck's tempo |
+| The band's first line, right end | the pad mode (`HOT CUE`, `BEAT LOOP`, `BEAT JUMP`), and `Q` while quantize is on: the pads are dark under this program until their lights are charted ([links.md](links.md)) |
+
+What it costs, to settle when it is built: the frame's worst list grows by up to 8 hot cues,
+8 loops and the window's beats a deck (`decks.worst.commands`; the painter's
+`max_commands`, 256 against a worst of about 205 today, rises with it); and two inks,
+`hot` and `beat`, of the three the palette has spare. A point's own colour (the owner: "the
+color should be user selectable") needs more inks than the palette has: one ink for every
+hot cue until the palette grows, the number saying which. The inks' values are a choice, for
+the owner's eye at the unit with the cue's and the loop's.
 
 ### Already built, never shown to the owner
 

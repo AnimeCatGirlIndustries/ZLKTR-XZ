@@ -470,10 +470,57 @@ Rules:
 - A press is a change to down. A key found down at a link's first reply, or the first after lost replies, is a level, not a press: nothing is sent on the ring. Let go sends nothing on the ring; for LOOP IN and LOOP OUT it changes the surface's `adjust`, as a found-down key does.
 - Every press is sent. A loop key on an empty deck, OUT with no IN, RELOOP/EXIT with no loop: refused and counted by the deck, which alone knows its state.
 - SHIFT with LOOP IN (back to the loop's start) is the deck's to read, from SHIFT in its surface: the same `loop_in` is sent.
-- No long press: LOOP IN held is a 4-beat loop on the stock unit, which needs a grid.
+- No long press yet: LOOP IN held is a 4-beat loop on the stock unit, which needs a grid ("Proposed: the pads and the rest of the cue and loop keys").
 - IN ADJUST and OUT ADJUST (IN or OUT held while the jog turns) are the deck's, from `adjust` in its surface ([deck.md](deck.md#cues-and-loops)); the controls give only which key is held.
 - The keys' lights (CUE, IN, OUT, RELOOP) follow the deck's report (a cue set, a loop held, a loop set and not held), not the presses: the links line's.
 - Stored points are core's `model.points`; the controls hold none.
+
+## Proposed: the pads and the rest of the cue and loop keys
+
+Nothing here is built. What a deck does with each event is zlktr-core's `docs/spec/deck.md`
+(steps 39 to 42), felt, for the owner to read at the unit; this is the controls' half: the
+bytes, the pad modes, what is sent. The bits are candidates, read from the stock host's
+reading of the power controller's reply and never seen pressed at the unit, the right deck's
+each the left's byte plus 12; the pads' and the mode keys' lights are
+[links.md](links.md)'s.
+
+| Control | Where | The controls do |
+|---|---|---|
+| HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP (the pad mode keys) | byte 6, bits 0 to 3 | a press chooses the deck's pad mode, a state of the step, one a deck, HOT CUE at a start. Said to the screen and to the lights; nothing is sent the deck. SLIP LOOP chooses nothing until slip is planned (core's deck.md, Open) |
+| The pads, 1 to 8 | byte 7, bits 0 to 7 | by the deck's pad mode, below |
+| 4 BEAT | byte 8, bit 2 | a press sends `four_beat`, with SHIFT as it stands; held past `control.loop_hold_ms` (700) on a deck that was not looping at the press, `loop_double` once: eight beats |
+| LOOP IN held | byte 8, bit 0 | beside what is built: held past `control.loop_hold_ms`, `loop_in_held` once |
+| CUE/LOOP CALL, next and previous | byte 8, bits 4 and 5 | a press sends `loop_call`, next or previous |
+| CUE/LOOP MEMORY | byte 8, bit 6 | a press sends `loop_store` |
+| CUE/LOOP DELETE | byte 8, bit 7 | a press sends `loop_delete` |
+| QUANTIZE | the mixer's reply, byte 17 bit 7 (validated) | a press turns the level `quantize` over, for both decks: on each deck's surface, kept in `deck.conf` by a row of core's settings table, said to its light |
+
+| Pad mode | A pad pressed | A pad let go |
+|---|---|---|
+| HOT CUE | `hot_cue`: the pad's number, and SHIFT as it stands | `hot_cue_up`: the pad's number |
+| BEAT LOOP | `beat_loop`: pads 1 to 8 are 1/4, 1/2, 1, 2, 4, 8, 16 and 32 beats | nothing |
+| BEAT JUMP | `beat_jump`: pads 1 to 8 are 1 back, 1 on, 2 back, 2 on, 4 back, 4 on, 8 back, 8 on | nothing |
+
+Rules, beside those of the loop keys built:
+
+- A pad found down at a link's first reply is a level: nothing is sent, and its let-go sends
+  `hot_cue_up` only if its press was sent.
+- A mode changed while a pad is down lets that pad go first: its `hot_cue_up` is sent.
+- A hold's time is a control's meaning and core's (`control.hold`), its number
+  `control.loop_hold_ms`: the one time here, and what it gates is a second press of the same
+  kind, not a wait for a state.
+- A command stays within 16 bytes (`engine/command.zig`); a pad's event carries a number and
+  a flag.
+- One reply can press several pads: each is sent, in the pads' order, within the ring's room
+  for a deck's events a wake (`Effects.max`, which rises from 2 to what one reply of both
+  decks' pads can send).
+- The step's rules for these keys take the map's controls as they stand; they move to core
+  with the step's vocabulary ("Open"), after the deck's model.
+
+Checked on the emulator at the links' far end, which sets any bit of a reply: each key
+pressed in the `far` area, the deck's answer read from its report and its trace. What the
+emulator cannot say: that a pad's bit is the pad's. A sitting at the unit pressing each
+closes that, with the loop keys' ("Open").
 
 ## The play meter (Proposed)
 
@@ -627,7 +674,7 @@ Unbuilt, or a stand-in:
 - The tracker and the platter's state machine move to core, decided per file in
   [deck.md](deck.md), "Open".
 - The outputs' settle and what the outputs call does are the machine's ([machine.md](machine.md)).
-- The loop keys' bits (LOOP IN, LOOP OUT, RELOOP/EXIT) are read from the stock host's reading of the power controller's reply, not seen on the unit: a press of each at the unit confirms them. 4 BEAT and the IN/OUT ADJUSTs are not built ("CUE and the loop keys").
+- The loop keys' bits (LOOP IN, LOOP OUT, RELOOP/EXIT) are read from the stock host's reading of the power controller's reply, not seen on the unit: a press of each at the unit confirms them. 4 BEAT, the pads, their mode keys, CALL, MEMORY, DELETE and QUANTIZE are proposed and not built ("Proposed: the pads and the rest of the cue and loop keys").
 - Standby and wake are not built: the shape is settled (the program's, the system running), the rest proposed above for the owner to read.
 - CDJ mode does not exist.
 - BEAT and the beat fractions have no effect: no deck has a beat grid.

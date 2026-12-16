@@ -368,11 +368,24 @@ this arena:
 | `jog/reply.zig` | the 24 bytes of this jog's microcontroller and where each field sits (`board.links`) | stays: the bytes on the wire are this controller's, as `links/` is |
 | `jog/tracker.zig` | moved: core's `jog.tracker` (`docs/spec/jog.md`), the owner's word of 2026-12-10, "Move it now" | done |
 | `engine/platter.zig` | moved with the tracker: core's `jog.platter`, its transitions `Of(jog, rate)`'s and its thresholds (`Limits`) a value given at run time, carried in `Seen`; the thresholds still set from the recording's round | done |
-| `engine/deck.zig` | `make` makes the block: it is generic over the arena type, reads the track by `arena.Loaded` and its `Position`s are this arena's frames, and it calls `block.make` with the track's stems. The rest is a turntable deck, `step` among it: the tempo, its lock and catch-up, the motor's ramps, the transport, the platter's gating, the step | the model to core: the step, `next` and the state go to core with the platter; the making stays beside `engine/block.zig` and the arena, whose move is the engine's and the disk's lines' to decide |
-| `engine/command.zig` | `load` carries `arena.Loaded`; the surface's fields are no machine's | to core with the model, the loaded track a type parameter of the deck |
+| `engine/deck.zig` | `make` makes the block: it is generic over the arena type, reads the track by `arena.Loaded` and its `Position`s are this arena's frames, and it calls `block.make` with the track's stems. The rest is a turntable deck, `step` among it: the tempo, its lock and catch-up, the motor's ramps, the transport, the platter's gating, the step | the model to core, planned: core's `docs/spec/deck.md`, step 37 (the owner, 2026-12-16). The state, `next`, `step` and what a block leaves go, generic over this deck's track, jog and numbers; the making stays beside `engine/block.zig` and the arena |
+| `engine/command.zig` | `load` carries `arena.Loaded`; the surface's fields are no machine's | to core with the model in step 37, the loaded track a type parameter; the ring stays |
 | `engine/report.zig` | the deck thread's counters and the trace's text, which the unit's tools read | stays: it is this program's telemetry |
 | `threads/deck.zig` | the thread on the audio core, the sound device, the jog's node, `os` | stays: it is the machine. Its defects are in [deck-thread.md](deck-thread.md), "Open" |
 
 Defects:
 
 - None known in `engine/deck.zig`, `command.zig` or `report.zig`. The platter's state machine's, the tracker's and the controls' are in [controls.md](controls.md), "Open".
+
+Doubts, none tried at the unit, each a case for a test or the owner's ear:
+
+- Reverse play begun before a loop's start walks away from the loop: nothing brings the deck
+  back into it.
+- A loop's start moved forwards past the deck by IN ADJUST leaves the deck before its loop;
+  only an end moved back past the deck sends it to the start.
+- IN or OUT pressed on a looping deck keeps the loop, and OUT held enters OUT ADJUST at
+  once: intended, not yet heard by the owner.
+- No test loads a track during IN or OUT ADJUST, loses the jog's link while CUE is down
+  through the deck's thread, or loses it while IN or OUT is held.
+- No machine test presses CUE or a loop key: the far ends can, and none does (the plan's
+  step 39 adds them).

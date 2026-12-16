@@ -143,6 +143,30 @@ specifies, the keys bound by the controls; the block plays the loop; the report 
 cue and the loop. **Not built**: the beat loop, which waits on a deck having a beat grid
 (nothing loads one: the library's reader); the track's stored cue at a load. The rest of this section is the proposal those come from.
 
+### The plan from here
+
+One plan across the projects (the owner, 2026-12-16: "We should probably have most of the
+work in core, and then it is simply just wired in"), made and built by the session on this
+line. What a deck does with each key, and the model it is built on, is zlktr-core's
+`docs/spec/deck.md`: its steps 37 to 42. This program's part of each step:
+
+| Core's step | Here | Its spec | Its check |
+|---|---|---|---|
+| 37, the model moved | `engine/deck.zig` keeps `make` and gives core's `deck.Of` this deck's numbers; `engine/command.zig` keeps the ring; the model's tests go with it, the tests that read a block's audio stay; `tools/jog-replay` and `app/trace.zig` read core's names | [deck.md](deck.md), "Open" | `fmt`, `build`, `test`; the first sitting's turns replayed to the same trace byte for byte; `-Dtest-area=deck -Dtest-area=far` |
+| 38, a track's marks | the loader reads the file's tags and publishes the lane's marks in the arena's frames; the deck's thread holds them beside its deck and publishes the points it holds; the pages round every point made early and kept | [files.md](files.md), "Proposed: a track's marks at a load"; [deck-thread.md](deck-thread.md) | `-Dtest-area=drive`: a tagged file's points said by its deck |
+| 39, hot cues | the pads and the pad mode keys read, their events on the deck's ring; the points on the screen; the first machine tests that press CUE, a loop key and a pad | [controls.md](controls.md), "Proposed: the pads and the rest of the cue and loop keys"; [screen.md](screen.md), "Marks" | `-Dtest-area=far`, `-Dtest-area=links`, `-Dtest-area=display` |
+| 40, beat loops | 4 BEAT, the BEAT LOOP pads, LOOP IN held; `LOOP 4 BEATS` and the beats on the lane | the same | the same |
+| 41, quantize | the QUANTIZE key, its level on the surface, its light | [controls.md](controls.md); [links.md](links.md), "Proposed: the pads' and the keys' lights" | `-Dtest-area=far`, `-Dtest-area=links` |
+| 42, stored loops and the beat jump | MEMORY, CALL and DELETE, the BEAT JUMP pads | [controls.md](controls.md) | `-Dtest-area=far` |
+
+The emulator needs no change for any of them: its far ends pass every bit of a reply a test
+sets ([links.md](links.md), "Tests"). The pads' and the loop keys' own lights are in the
+power controller's frame, which the kernel's driver makes: they wait on that driver's
+interface and on a sitting that charts them (links.md), and are the one part of this plan
+that the kernel's project carries.
+
+What follows was written before that plan and stands where the plan does not say otherwise.
+
 What follows is what a deck will do with CUE and with a loop, and what the engine needs for it.
 The controls' half (which keys, what they send) is [controls.md](controls.md), "CUE and the
 loop keys: the controls' half (Proposed)"; the deck's state is
@@ -207,6 +231,8 @@ and 8 BEAT, as printed on the unit).
 | A beat's length | a beat loop's end from `zlktr_core.model.grid` (`frameAt`, `beatAt`), in the file's frames, converted; with no grid, refused |
 
 ### From the other lines
+
+The lines are one session's now; the table says which component each part is in.
 
 | Line | Needs |
 |---|---|

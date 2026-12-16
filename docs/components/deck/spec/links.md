@@ -351,6 +351,32 @@ above in every case.
 Proposed, not built: the key lights by the same thread on the GPIO lines. The patterns are
 data (below, "Where the line falls"); the bits are this file's.
 
+### Proposed: the pads' and the keys' lights
+
+Not built, and not this program's alone. The pads' lights and colours, the pad mode keys'
+lights and RELOOP/EXIT's, 4 BEAT's, CALL's, MEMORY's and DELETE's are in the power
+controller's frame, which the kernel's driver makes from fields and takes from no program
+("Who drives which light"). Which byte each is, is not charted ("What only a sitting at the
+unit can chart", steps 3 and 4). So, in order:
+
+1. The sitting's steps 3 and 4: the frame against each pad's colour and each key's light.
+2. The kernel's driver gives a deck's lights as fields a program sets (its link spec,
+   `power-controller.md`): a level a key, a colour a pad. That is the kernel's project's
+   part of the cue and loop plan ([engine.md](engine.md#the-plan-from-here)), with a kernel
+   build `kernel.lock` then moves to.
+3. Here, the patterns from the deck's state, as the jog's four keys are today
+   (`control/jog_view.zig`): a pad lit where its point is set, in the point's colour once a
+   point has one; the mode key of the deck's pad mode lit; RELOOP/EXIT lit while a loop is
+   set, blinking with LOOP IN while it plays; 4 BEAT lit while the loop that plays is a beat
+   loop.
+
+Until then the pads are dark under this program, and the screen says the pad mode and which
+points are set ([screen.md](screen.md), "Marks").
+
+QUANTIZE's light is not in that frame: it is a line of the SoC's, an LED device of the
+kernel's. The controls thread writes it from the level `quantize`, through `os`, with the
+plan's quantize step.
+
 ### The mixer's settings
 
 What the mixer's frame carries, besides its counter and check.
