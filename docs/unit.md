@@ -5,7 +5,7 @@ of `xzii-services`; the tool is `xs`, called directly:
 
 ```sh
 export ZLKTR_HOLDER='<your session>'
-xs() { /Volumes/PMD/Projects/xzii-services/.venv/bin/xs "$@"; }
+xs() { ../xzii-services/.venv/bin/xs "$@"; }   # from this project's root in the umbrella
 xs lease status
 ```
 
@@ -14,7 +14,7 @@ A session drives the unit itself: it builds, loads, restarts and reads without a
 ## The emulator
 
 `zig build test-deck` starts the kernel named by `kernel.lock` on the emulator's 32-bit machine,
-the build of the emulator `emulator.lock` names (out of `/Volumes/PMD/build/emulator/TAG`,
+the build of the emulator `emulator.lock` names (out of `$ZLKTR_BUILD_DIR/emulator/TAG`,
 where the emulator's project keeps each tagged build),
 taking one of the `emulator` lease's two places for the run. The whole set is six starts:
 every test binary; the boot (the supervisor as the first program, with the deck program, to
@@ -87,9 +87,9 @@ it on a unit is the controller's.
 1. `zig build root-publish` puts the root image in the root store under its SHA-256. SSH
    keys come from `.env/authorized_keys` in the main checkout (never tracked or printed).
 2. Copy the newest package spec whose kernel matches `kernel.lock`
-   (`/Volumes/PMD/Projects/zlktr-xz/.tmp/pkg-<commit>/hardware.toml`) and put in the new
+   (`.tmp/pkg-<commit>/hardware.toml` in the umbrella's checkout of this project) and put in the new
    root's SHA-256 and path.
-3. `xs package SPEC --loader /Volumes/PMD/build/loader/1471a695 --out DIR`. A package is made
+3. `xs package SPEC --loader $ZLKTR_BUILD_DIR/loader/1471a695 --out DIR`. A package is made
    for a loader build's memory map and FIT configuration. The unit's installed loader
    (`386283b6`, on both copies) shares them with `1471a695` and `1471a695-ab`, which are not
    installed and differ from each other only in boot order (TFTP, NAND B, NAND A; and TFTP,
@@ -131,8 +131,8 @@ attaches nothing by itself.
 
 ```sh
 zig build system-volume-publish -Droot-keys=...        # the volume, into the root store
-xs flashroot plan    /Volumes/PMD/build/root/KEY       # the partition against the layout, its bad blocks, the tools, the image
-xs flashroot install /Volumes/PMD/build/root/KEY       # saves the partition, formats it, makes the volumes, writes system, reads it back
+xs flashroot plan    $ZLKTR_BUILD_DIR/root/KEY     # the partition against the layout, its bad blocks, the tools, the image
+xs flashroot install $ZLKTR_BUILD_DIR/root/KEY     # saves the partition, formats it, makes the volumes, writes system, reads it back
 xs flashroot restore store/flashroot/STAMP             # the way back: the partition erased and a save an install recorded written back
 ```
 

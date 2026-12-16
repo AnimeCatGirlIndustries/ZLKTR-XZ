@@ -155,7 +155,8 @@ How the coordinator lands, and what waits to land, is [docs/landing.md](docs/lan
 Nobody holds a branch, and a landing waits for a review only where the owner has said that
 change needs his read. A landing that turns out wrong is reverted; the history is the undo.
 
-**The coordinator (the session named `zlktr-xz`) owns getting work onto `main`.** A session
+**The coordinator (the session that holds the board's Integration line, or failing one the
+session whose branch it is) owns getting work onto `main`.** A session
 that finishes a branch pushes it and tells the coordinator. The coordinator lands every
 finished branch whose run on `origin` has passed, the same day, delegating the landing where
 that is faster, and lands it itself when its session has not. It then tells the owner what
