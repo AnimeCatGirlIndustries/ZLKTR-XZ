@@ -52,6 +52,7 @@ const Running = struct {
     read: rt.Published(deck.disk.preferences.Preferences) = .{},
     overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
     artworks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
+    marks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Marks) = @splat(.{}),
     browser: rt.Published(deck.disk.browser.View) = .{},
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
@@ -65,7 +66,7 @@ const Running = struct {
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, &self.rings, &self.surfaces, &self.reports) |*d, *ring, *published, *report| d.* = .{ .commands = ring, .surface = published, .report = report };
-        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .browser = &self.browser }, &self.screen);
+        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .marks = &self.marks, .browser = &self.browser }, &self.screen);
         try self.controls.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.controls.thread.awaitInPlace(5 * std.time.ns_per_s));
     }
@@ -412,6 +413,47 @@ test "each jog is written its deck's display: the left, holding a track, the rec
     shown = .{};
     deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, deck.control.jog_view.lightsOf(.empty, 0, null, .none, 0), &buf);
     far.sent(.jog_r, &buf);
+}
+
+test "a deck whose track's marks hold a grid has its jog written its tempo, the grid's where the deck is heard; marks of another load are no tempo" {
+    var running: Running = .{};
+    // both decks hold a track and play, so that their lights stand still. The left's lane has
+    // published its track's marks, a grid of 128 beats a minute; the right's lane still holds
+    // the marks of the load before, whose grid is not this track's
+    const left: deck.arena.Loaded = .{ .lane = deck.disk.lane.of(.left), .load = 7 };
+    const right: deck.arena.Loaded = .{ .lane = deck.disk.lane.of(.right), .load = 8 };
+    const before: deck.arena.Loaded = .{ .lane = deck.disk.lane.of(.right), .load = 3 };
+    for ([_]deck.arena.Loaded{ left, right }, [_]board.Deck{ .left, .right }) |load, which| {
+        var held = reportAt(.running);
+        held.of = load;
+        held.frames = 60 * deck.config.arena.rate;
+        held.transport = .playing;
+        running.reports[@backingInt(which)].publish(&held);
+    }
+    const tempo = deck.core.units.beatFramesFromMicroBpm(deck.config.arena.rate, 128_000_000);
+    running.marks[left.lane].publish(&.{ .of = left, .marks = .{ .grid = .{ .tempo = tempo } } });
+    running.marks[right.lane].publish(&.{ .of = before, .marks = .{ .grid = .{ .tempo = tempo } } });
+    try running.begin();
+    defer {
+        running.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    const frames = 9;
+    try running.written(.jog_l, frames);
+    try running.written(.jog_r, frames);
+    // the left jog's every status says 128.00 beats a minute; the right's says none
+    const jd = deck.links.jog_display;
+    const mode = (deck.control.step.State{}).jog_display;
+    var buf: [links.of(.jog_l).write]u8 = undefined;
+    inline for (.{ .{ left, board.Deck.left, links.Id.jog_l, @as(?u16, 12_800) }, .{ right, board.Deck.right, links.Id.jog_r, @as(?u16, null) } }) |one| {
+        const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(one[0]), .transport = .playing, .playhead = 0, .length = 60_000, .cue = 0, .bpm = one[3] } } };
+        var sender: jd.Sender = .{};
+        for (0..frames) |_| {
+            jd.frame(sender.next(shown, .{}), one[1], mode, playing_lights, &buf);
+            far.sent(one[2], &buf);
+        }
+    }
 }
 
 test "a deck whose track's overview is whole has its jog sent the strip made of it, fragment by fragment between the statuses" {

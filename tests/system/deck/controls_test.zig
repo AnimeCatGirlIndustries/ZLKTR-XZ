@@ -24,6 +24,7 @@ pub const Made = struct {
     read: rt.Published(deck.disk.preferences.Preferences) = .{},
     overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
     artworks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
+    marks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Marks) = @splat(.{}),
     browser: rt.Published(deck.disk.browser.View) = .{},
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
@@ -37,7 +38,7 @@ pub const Made = struct {
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, &self.rings, &self.surfaces, &self.reports) |*d, *ring, *published, *report| d.* = .{ .commands = ring, .surface = published, .report = report };
-        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .browser = &self.browser }, &self.screen);
+        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .marks = &self.marks, .browser = &self.browser }, &self.screen);
     }
 
     pub fn end(self: *Made) void {

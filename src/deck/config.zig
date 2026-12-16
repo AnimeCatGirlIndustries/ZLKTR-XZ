@@ -145,8 +145,8 @@ pub const display = struct {
     /// A choice: the draw thread's stack. It holds a frame's list (about 14 KiB at the
     /// screen's worst) and what it read; the display's own storage, some 40 KiB with its
     /// frame's stream, is the thread's value and is made there (`Display.open`), never on
-    /// the stack. Its two largest frames, read from the built tests, are its entry's, about
-    /// 14 KiB, and the frame's making, about 8.
+    /// the stack. Its two largest frames, read from the built program, are its entry's, about
+    /// 20 KiB, and the frame's making, about 5.
     pub const stack_bytes = 64 * 1024;
 };
 
@@ -455,7 +455,9 @@ pub const control = struct {
     };
 
     /// The controls thread's stack: its ring's completions and a link's reply at a time.
-    /// A choice, with room to spare over what it uses.
+    /// A choice, with room to spare over what it uses: its largest frame, read from the built
+    /// program, is its entry's, under 8 KiB. What it reads of a lane for a jog's display (the
+    /// overview, the picture, the marks) is read into the thread's own value, never here.
     pub const stack_bytes = 64 * 1024;
 
     /// A choice: the entries of the controls thread's io_uring, a power of two: room for every

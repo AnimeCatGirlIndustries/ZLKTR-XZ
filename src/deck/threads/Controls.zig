@@ -28,9 +28,11 @@ const os = @import("os");
 const board = @import("board");
 const rt = @import("zlktr_core").rt;
 const MonoNs = @import("zlktr_core").units.MonoNs;
+const Grid = @import("zlktr_core").model.grid.Grid;
 const config = @import("config");
 /// The arena's lanes: a stem of a deck each.
 const lanes = @import("../arena/root.zig").Deck.lanes;
+const Loaded = @import("../arena/root.zig").Loaded;
 const Thread = @import("../app/Thread.zig");
 const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
@@ -79,6 +81,8 @@ pub const Disk = struct {
     overviews: *[lanes]rt.Published(waveform.Overview),
     /// Each lane's embedded picture as the loader found it: what a jog's artwork is.
     artworks: *[lanes]rt.Published(loader.lane.Artwork),
+    /// Each lane's marks as the loader read them: their grid gives a jog its track's tempo.
+    marks: *[lanes]rt.Published(loader.lane.Marks),
     browser: *rt.Published(loader.browser.View),
 };
 
@@ -178,16 +182,24 @@ const JogDisplay = struct {
     fault_said: bool = false,
     /// A dark frame was taken by the driver since the owner last asked dark.
     dark_written: bool = false,
-    /// The strip of the deck's load, once its overview was whole; and the overview's
-    /// generation last read, so it is read again only when it has moved.
-    strip: ?jog_display.Strip = null,
+    /// The strip of the deck's load, made in place once its overview was whole
+    /// (`strip_made`); and the overview's generation last read, so it is read again only
+    /// when it has moved.
+    strip: jog_display.Strip = undefined,
+    strip_made: bool = false,
     overview_seen: u32 = 0,
-    /// The picture of the deck's load when it is of the form the jog shows; the count of
-    /// pictures taken, which tells the sender one has come; the slot's generation last read.
-    /// 32 KiB, in the thread's value: filled in place, never copied.
-    art: ?loader.lane.Artwork = null,
+    /// The picture of the deck's load when it is of the form the jog shows, of no load with
+    /// none; the count of pictures taken, which tells the sender one has come; the slot's
+    /// generation last read. 32 KiB, in the thread's value: filled in place, never copied
+    /// and never made on the thread's stack.
+    art: loader.lane.Artwork = .{},
     art_taken: u32 = 0,
     art_seen: u32 = 0,
+    /// The grid of the track the deck's lane holds and the load it is of, taken when the
+    /// lane's marks were last published; their generation last read.
+    grid: Grid = .{ .none = .no_source },
+    grid_of: ?Loaded = null,
+    marks_seen: u32 = 0,
     /// The deck's lane is loading, as the disk thread last said.
     loading: bool = false,
     /// What the jog's lights show, since when, and when a cue was last set or returned to:
@@ -265,6 +277,8 @@ overview_read: waveform.Overview = .{},
 /// Where a lane's picture is read to, whole, before it is taken: 32 KiB, in the thread's
 /// value and not on its stack.
 artwork_read: loader.lane.Artwork = .{},
+/// Where a lane's marks are read to, whole, before their grid is taken: about 3 KiB.
+marks_read: loader.lane.Marks = .{},
 /// Each deck's events its ring had no room for, sent again at each look.
 owed: [board.decks]Owed = @splat(.{}),
 /// Events dropped past those kept for a full ring, and requests a disk or network ring had
@@ -646,10 +660,21 @@ fn viewJogs(self: *Controls) void {
     const now_ns = os.sys.monotonicNs();
     const now_ms = now_ns / std.time.ns_per_ms;
     for (self.decks, &self.jogs, std.enums.values(board.Deck)) |deck, *jog_of, which| {
+        // the track's grid, its file's, taken when the lane's marks have been published anew
+        const marks = &self.disk.marks[loader.lane.of(which)];
+        if (marks.generation() != jog_of.marks_seen) {
+            if (marks.read(&self.marks_read)) |read_at| {
+                jog_of.marks_seen = read_at;
+                jog_of.grid = self.marks_read.marks.grid;
+                jog_of.grid_of = self.marks_read.of;
+            }
+        }
         var report: engine.Report = undefined;
         const was = jog_of.view;
         if (deck.report.read(&report) != null) {
-            jog_of.view = jog_view.of(report, now_ns);
+            // another load's grid is not this track's
+            const known = report.of != null and std.meta.eql(jog_of.grid_of, report.of);
+            jog_of.view = jog_view.of(report, if (known) &jog_of.grid else null, now_ns);
             if (report.loop.state != jog_of.loop) {
                 jog_of.loop = report.loop.state;
                 jog_of.loop_since_ms = now_ms;
@@ -669,8 +694,7 @@ fn viewJogs(self: *Controls) void {
         if (generation == jog_of.overview_seen) continue;
         if (published.read(&self.overview_read)) |read_at| {
             jog_of.overview_seen = read_at;
-            var made: jog_display.Strip = undefined;
-            jog_of.strip = if (jog_view.stripOf(&self.overview_read, &made)) made else null;
+            jog_of.strip_made = jog_view.stripOf(&self.overview_read, &jog_of.strip);
         }
     }
     for (&self.jogs, std.enums.values(board.Deck)) |*jog_of, which| self.takeArt(jog_of, which);
@@ -686,11 +710,10 @@ fn takeArt(self: *Controls, jog_of: *JogDisplay, deck: board.Deck) void {
     jog_of.art_seen = read_at;
     const got = &self.artwork_read;
     if (got.of == null or got.len == 0 or !jog_display.pictureFits(got.jpeg())) {
-        jog_of.art = null;
+        jog_of.art.of = null;
         return;
     }
-    if (jog_of.art == null) jog_of.art = .{};
-    const art = &jog_of.art.?;
+    const art = &jog_of.art;
     @memcpy(art.bytes[0..got.len], got.jpeg());
     art.len = got.len;
     art.of = got.of;
@@ -724,8 +747,8 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     const link = &self.links[@backingInt(jog_display.linkOf(deck))];
     if (jog_of.budget == 0) return;
     jog_of.budget -= 1;
-    const picture: ?jog_display.Picture = if (jog_of.art) |*art| .{ .of = @bitCast(art.of.?), .serial = jog_of.art_taken, .jpeg = art.jpeg() } else null;
-    var record = jog_of.pending orelse jog_of.sender.next(jog_of.view, .{ .strip = if (jog_of.strip) |*strip| strip else null, .picture = picture });
+    const picture: ?jog_display.Picture = if (jog_of.art.of) |of| .{ .of = @bitCast(of), .serial = jog_of.art_taken, .jpeg = jog_of.art.jpeg() } else null;
+    var record = jog_of.pending orelse jog_of.sender.next(jog_of.view, .{ .strip = if (jog_of.strip_made) &jog_of.strip else null, .picture = picture });
     // a status kept from a refused write says the view as it is now
     switch (record.body) {
         .status => {

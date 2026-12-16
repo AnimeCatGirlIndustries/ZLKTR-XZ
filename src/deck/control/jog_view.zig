@@ -6,7 +6,7 @@
 //!
 //! A deck stopped where its cue is, is `cued`; stopped elsewhere, `paused`. Its loop is
 //! shown once it has both ends, set or looping: a start alone (IN with no OUT yet) shows
-//! nothing. The track's tempo reads as none: it arrives with a grid.
+//! nothing. The track's tempo is its grid's where the deck is heard, and none with no grid.
 //!
 //! The jog's PLAY, CUE, LOOP IN and LOOP OUT lights show the deck's state in the stock
 //! program's patterns (spec/links.md, "The patterns"), and its loop's in the patterns
@@ -17,7 +17,9 @@ const std = @import("std");
 const config = @import("config");
 const engine = @import("../engine/root.zig");
 const jog_display = @import("../links/jog_display.zig");
-const Position = @import("zlktr_core").sinc.position.Position;
+const core = @import("zlktr_core");
+const Position = core.sinc.position.Position;
+const Grid = core.model.grid.Grid;
 const Loaded = @import("../arena/arena.zig").Loaded;
 const overview = @import("../waveform/overview.zig");
 
@@ -37,9 +39,21 @@ fn msOf(frames: u32) Ms {
     return @intCast(@as(u64, frames) * 1000 / config.arena.rate);
 }
 
+/// The track's own tempo where the deck is heard, in hundredths of a beat a minute: its
+/// grid's there, a tempo alone the whole track's. Null with no grid, and past what the
+/// view's number holds.
+fn bpmOf(grid: *const Grid, at: u32) ?u16 {
+    const beat_frames = grid.beatFramesAt(at) orelse return null;
+    return std.math.cast(u16, core.units.microBpmFromBeatFrames(config.arena.rate, beat_frames) / micro_bpm_a_hundredth);
+}
+
+/// Millionths of a beat a minute in a hundredth of one.
+const micro_bpm_a_hundredth = 10_000;
+
 /// The view of the deck `report` describes, its playhead where the deck is heard at `t_ns`
-/// (`engine.Report.heardFrame`, as the main screen draws it).
-pub fn of(report: engine.Report, t_ns: u64) View {
+/// (`engine.Report.heardFrame`, as the main screen draws it); `grid` its track's grid, null
+/// when none is known of the report's load.
+pub fn of(report: engine.Report, grid: ?*const Grid, t_ns: u64) View {
     // a tempo is held to the deck's limit, 100%: in hundredths of a percent it fits
     const tempo: i16 = @intCast(std.math.clamp(@divTrunc(report.tempo, ppm_a_hundredth), std.math.minInt(i16), std.math.maxInt(i16)));
     const loaded = report.of orelse return .{ .tempo = tempo };
@@ -58,6 +72,7 @@ pub fn of(report: engine.Report, t_ns: u64) View {
             .set, .looping => .{ .start = msOf(report.loop.in), .end = msOf(report.loop.out) },
             .none, .started => null,
         },
+        .bpm = if (grid) |g| bpmOf(g, at) else null,
     } } };
 }
 
@@ -169,14 +184,14 @@ fn reportOf(of_load: ?Loaded, at: u32, frames: u32, tempo: i32, transport: engin
 }
 
 test "an empty deck: no track, its tempo still shown, in hundredths of a percent" {
-    const v = of(reportOf(null, 0, 0, 25_000, .stopped), 0);
+    const v = of(reportOf(null, 0, 0, 25_000, .stopped), null, 0);
     try testing.expectEqual(@as(i16, 250), v.tempo);
     try testing.expect(v.track == .empty);
 }
 
 test "a loaded deck: its load as the view's number, the playhead, the length and the cue in milliseconds, its transport" {
     const load: Loaded = .{ .lane = 1, .load = 7 };
-    const v = of(reportOf(load, 44_100 * 10 + 441, 44_100 * 319 + 31_444, -8_000, .playing), 0);
+    const v = of(reportOf(load, 44_100 * 10 + 441, 44_100 * 319 + 31_444, -8_000, .playing), null, 0);
     const l = v.track.loaded;
     try testing.expectEqual(@as(u32, @bitCast(load)), l.id);
     try testing.expectEqual(jog_display.Transport.playing, l.transport);
@@ -188,21 +203,21 @@ test "a loaded deck: its load as the view's number, the playhead, the length and
     // stopped where its cue is: cued; stopped elsewhere: paused
     var r = reportOf(load, 44_100, 44_100 * 60, 0, .stopped);
     r.cue = 44_100;
-    try testing.expectEqual(jog_display.Transport.cued, of(r, 0).track.loaded.transport);
-    try testing.expectEqual(@as(?Ms, 1000), of(r, 0).track.loaded.cue);
+    try testing.expectEqual(jog_display.Transport.cued, of(r, null, 0).track.loaded.transport);
+    try testing.expectEqual(@as(?Ms, 1000), of(r, null, 0).track.loaded.cue);
     r.at = .{ .frame = 44_101 };
-    try testing.expectEqual(jog_display.Transport.paused, of(r, 0).track.loaded.transport);
+    try testing.expectEqual(jog_display.Transport.paused, of(r, null, 0).track.loaded.transport);
 }
 
 test "a deck's loop in milliseconds once it has both ends, set or looping; a start alone shows none" {
     var r = reportOf(.{ .lane = 0, .load = 3 }, 0, 44_100 * 60, 0, .playing);
-    try testing.expectEqual(@as(?jog_display.Loop, null), of(r, 0).track.loaded.loop);
+    try testing.expectEqual(@as(?jog_display.Loop, null), of(r, null, 0).track.loaded.loop);
     r.loop = .{ .state = .started, .in = 44_100 };
-    try testing.expectEqual(@as(?jog_display.Loop, null), of(r, 0).track.loaded.loop);
+    try testing.expectEqual(@as(?jog_display.Loop, null), of(r, null, 0).track.loaded.loop);
     r.loop = .{ .state = .looping, .in = 44_100, .out = 44_100 * 2 + 441 };
-    try testing.expectEqual(@as(?jog_display.Loop, .{ .start = 1_000, .end = 2_010 }), of(r, 0).track.loaded.loop);
+    try testing.expectEqual(@as(?jog_display.Loop, .{ .start = 1_000, .end = 2_010 }), of(r, null, 0).track.loaded.loop);
     r.loop.state = .set;
-    try testing.expectEqual(@as(?jog_display.Loop, .{ .start = 1_000, .end = 2_010 }), of(r, 0).track.loaded.loop);
+    try testing.expectEqual(@as(?jog_display.Loop, .{ .start = 1_000, .end = 2_010 }), of(r, null, 0).track.loaded.loop);
 }
 
 test "the lights' state: no track, loading whatever is held, cued, playing, stopped elsewhere" {
@@ -292,17 +307,17 @@ test "a playing deck's playhead is where it is heard: behind its next block by w
     // second 512 frames are queued, so the deck is heard 512 frames, 11 ms, behind its block
     r.written = 4_608;
     r.clock = .{ .stream = 1, .edge_frames = 4_096, .edge_ns = 5 * std.time.ns_per_s };
-    try testing.expectEqual(@as(Ms, msOf(44_100 - 512)), of(r, 5 * std.time.ns_per_s).track.loaded.playhead);
-    try testing.expect(of(r, 5 * std.time.ns_per_s).track.loaded.playhead < 1000);
+    try testing.expectEqual(@as(Ms, msOf(44_100 - 512)), of(r, null, 5 * std.time.ns_per_s).track.loaded.playhead);
+    try testing.expect(of(r, null, 5 * std.time.ns_per_s).track.loaded.playhead < 1000);
 }
 
 test "a playhead run off either end is shown at that end" {
     const load: Loaded = .{ .lane = 0, .load = 1 };
     var r = reportOf(load, 0, 44_100, 0, .stopped);
     r.at = Position.before_start;
-    try testing.expectEqual(@as(Ms, 0), of(r, 0).track.loaded.playhead);
+    try testing.expectEqual(@as(Ms, 0), of(r, null, 0).track.loaded.playhead);
     r.at = .{ .frame = 88_200 };
-    try testing.expectEqual(@as(Ms, 1000), of(r, 0).track.loaded.playhead);
+    try testing.expectEqual(@as(Ms, 1000), of(r, null, 0).track.loaded.playhead);
 }
 
 test "a strip from a whole overview: each column the largest peak it covers, a full peak the tallest column; none from one not whole or of no load" {
@@ -327,4 +342,24 @@ test "a strip from a whole overview: each column the largest peak it covers, a f
     o.filled = overview.columns;
     o.of = null;
     try testing.expect(!stripOf(&o, &strip));
+}
+
+test "a deck's tempo is its track's grid's where it is heard, in hundredths of a beat a minute: a tempo alone the whole track's; none with no grid, with no beats, or past what the number holds" {
+    const load: Loaded = .{ .lane = 0, .load = 4 };
+    const r = reportOf(load, 44_100 * 10, 44_100 * 60, 0, .stopped);
+    // 128 beats a minute the whole track
+    var grid: Grid = .{ .tempo = core.units.beatFramesFromMicroBpm(config.arena.rate, 128_000_000) };
+    try testing.expectEqual(@as(?u16, 12_800), of(r, &grid, 0).track.loaded.bpm);
+    // four beats at 120, then 150: the deck, ten seconds in, is in the second stretch
+    grid = .{ .grid = try .of(&.{ 0, 88_200 }, &.{ 0, 4 }, core.units.beatFramesFromMicroBpm(config.arena.rate, 150_000_000), 0) };
+    try testing.expectEqual(@as(?u16, 15_000), of(r, &grid, 0).track.loaded.bpm);
+    try testing.expectEqual(@as(?u16, 12_000), of(reportOf(load, 44_100, 44_100 * 60, 0, .stopped), &grid, 0).track.loaded.bpm);
+    // the deck's own tempo is not in it: the jog is told that apart
+    try testing.expectEqual(@as(?u16, 15_000), of(reportOf(load, 44_100 * 10, 44_100 * 60, 80_000, .stopped), &grid, 0).track.loaded.bpm);
+    // no beats, no grid known, and a tempo of more than 655.35 beats a minute
+    grid = .{ .none = .no_source };
+    try testing.expectEqual(@as(?u16, null), of(r, &grid, 0).track.loaded.bpm);
+    try testing.expectEqual(@as(?u16, null), of(r, null, 0).track.loaded.bpm);
+    grid = .{ .tempo = core.units.beatFramesFromMicroBpm(config.arena.rate, 700_000_000) };
+    try testing.expectEqual(@as(?u16, null), of(r, &grid, 0).track.loaded.bpm);
 }

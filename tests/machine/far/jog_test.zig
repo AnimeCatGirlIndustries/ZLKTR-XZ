@@ -548,6 +548,7 @@ test "the deck reads its jog while the controls thread writes the jog's display 
         read: rt.Published(deck.disk.preferences.Preferences) = .{},
         overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
         artworks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
+        marks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Marks) = @splat(.{}),
         browser: rt.Published(deck.disk.browser.View) = .{},
     };
     var disk: Disk = .{};
@@ -566,7 +567,7 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     controls.init(&shared, .{
         .{ .commands = &running.shared.commands, .surface = &running.shared.surface, .report = &running.shared.report },
         .{ .commands = &other.commands, .surface = &other.surface, .report = &other.report },
-    }, .{ .requests = &disk.requests, .wake = disk_wake, .lanes = &disk.lanes, .read = &disk.read, .overviews = &disk.overviews, .artworks = &disk.artworks, .browser = &disk.browser }, &screen);
+    }, .{ .requests = &disk.requests, .wake = disk_wake, .lanes = &disk.lanes, .read = &disk.read, .overviews = &disk.overviews, .artworks = &disk.artworks, .marks = &disk.marks, .browser = &disk.browser }, &screen);
     try controls.start();
     defer controls.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, controls.thread.awaitInPlace(5 * std.time.ns_per_s));

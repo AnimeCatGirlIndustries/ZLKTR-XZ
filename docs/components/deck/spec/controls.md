@@ -47,7 +47,7 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | the deck | every thread | its report | `Shared.report`, published once a turn |
 | the controls | the screen | each deck's core's `src/scene/overlay.zig` `PanelView` (its `Vinyl`, the overlay's times, which value the knob sets), the menu, the browser, the jog display's mode, what each deck's pads send and QUANTIZE, counts | `Controls.Shared.said`, published after each wake |
 | the controls | the disk thread | what is kept in `deck.conf` | `Controls.Shared.preferences`, published at the start and after each change a hand makes, with the disk thread's wake |
-| the disk thread | the controls | each lane's state, a drive's settings, the file list | published values, read on the controls' tick (`control.tick_ms`, 10) |
+| the disk thread | the controls | each lane's state, a drive's settings, the file list; for the jogs' displays each lane's overview, its picture and its track's marks (the grid, for the tempo) | published values, read on the controls' tick (`control.tick_ms`, 10); the three large ones only when their generation has moved, into values the thread keeps, never onto its stack |
 | the controls | the jog's link | the display's frames | a write-only open of the node; up to `control.jog_frames_a_tick` (4) a tick, each when the node is writable |
 
 ### The node's two opens
@@ -618,7 +618,7 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 | `src/deck/control/step.zig`, `surface.zig` | `deck` | the slider; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up and dead band through the step; the presets; the lock; the overlay; LOAD; the outputs; a drive's settings; the loop keys, the pads in each mode, the holds and QUANTIZE. The catch-up, the stops, `Hold`, the slider's line, the presets and the lock on their own are core's tests, beside `src/control/` there |
 | `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: a surface published whatever the ring holds, the events a full ring refused sent at the next look in order, one past those kept dropped and counted, the settings published at a hand's change, a drive's file applied once |
 | `tests/machine/far/jog_test.zig` | `far-jog-machine`, area `far` | a deck's thread reading its jog at the far end: a held platter through the wrap, let-gos on a stopped deck, a platter stopped dead, the link dropped and back, PLAY, the display written to the same node meanwhile |
-| `tests/machine/far/controls_test.zig` | `far-machine`, area `far` | the controls thread on its links: the slider, the outputs, LOAD, each jog's display, a jog's device removed and added, the knob and the overlay's lock, JOG MODE held while the knob sets the lift, TEMPO RESET pressed with SHIFT, a pad in each mode, 4 BEAT and LOOP IN pressed and held, LOOP OUT, RELOOP/EXIT, CALL, MEMORY and DELETE, QUANTIZE |
+| `tests/machine/far/controls_test.zig` | `far-machine`, area `far` | the controls thread on its links: the slider, the outputs, LOAD, each jog's display and its track's tempo, a jog's device removed and added, the knob and the overlay's lock, JOG MODE held while the knob sets the lift, TEMPO RESET pressed with SHIFT, a pad in each mode, 4 BEAT and LOOP IN pressed and held, LOOP OUT, RELOOP/EXIT, CALL, MEMORY and DELETE, QUANTIZE |
 
 Which areas a change runs on the emulator is `AGENTS.md`'s table, by path.
 

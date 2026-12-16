@@ -11,7 +11,7 @@ thread. The jog's replies (the wheel, its touch) are read by the deck's thread a
 | Path | Holds |
 |---|---|
 | `src/deck/links/jog_display.zig` | `View`, `Record`, `Body`, `frame` (the bytes), `Sender` (which record goes next), `Strip`, `Picture`, `pictureFits` |
-| `src/deck/control/jog_view.zig` | `of`: a `View` from a deck's report; `stripOf`: a `Strip` from a lane's overview |
+| `src/deck/control/jog_view.zig` | `of`: a `View` from a deck's report and its track's grid; `stripOf`: a `Strip` from a lane's overview |
 | `src/deck/threads/Controls.zig` | `viewJogs`, `takeArt`, `writeJog`, and the reopening in `onTick` |
 | `src/deck/links/Link.zig` | a node opened write-only, `write` |
 | `src/board/links.zig` | the links' table (a jog's write is 148 bytes) |
@@ -157,7 +157,8 @@ decoded. Any other picture is not sent, and the jog keeps the load's cleared art
 
 ## Where the bytes come from
 
-`jog_view.of` makes a `View` from the deck's `engine.Report` and the controls thread's clock.
+`jog_view.of` makes a `View` from the deck's `engine.Report`, its track's grid and the
+controls thread's clock.
 
 | Report | View | Frame |
 |---|---|---|
@@ -168,11 +169,12 @@ decoded. Any other picture is not sent, and the jog keeps the load's cleared art
 | `frames` | `length`, milliseconds | status 27; the `3f` record |
 | `cue` | `cue`, milliseconds | status 37 to 39 (the loop's start, with no loop) and 43 to 45 |
 | `loop`: `set` or `looping`, its `in` and `out` | `loop`, milliseconds; a start alone (`started`) or none is null | status 37 to 42 |
-| nothing | `bpm`: null | status 33, 34, 50, 59 at their values for none |
+| the track's grid (below), at `heardFrame` | `bpm`: the track's own tempo there in hundredths of a beat a minute (core's `Grid.beatFramesAt`), a tempo alone the whole track's; null with no grid known of the load, with no beats, or past 655.35 | status 21's bit 5, 33, 34, 50 and 59; at their values for none when null |
 
 | Other source | Published by | Becomes |
 |---|---|---|
 | the lane's `waveform.Overview` | the disk thread | the strip, when whole and of the load shown |
+| the lane's `lane.Marks` (the file's tags' grid) | the disk thread | the track's grid, kept a jog when the marks are published anew (`threads/Controls.zig`, `viewJogs`); given to `of` only while it is of the load the deck reports, so another load's grid is never this track's tempo |
 | the lane's `lane.Artwork` | the disk thread | the picture, when it fits and is of the load shown |
 | `step.State.jog_display` | the controls thread's own state | byte 4 of every frame, both jogs |
 
@@ -233,10 +235,10 @@ One setting for both jogs.
 | What | Where | Kind |
 |---|---|---|
 | The frame's bytes for each record, the two time forms, the captured status rebuilt, the sender's order, the strip, the fragments, `pictureFits` | `src/deck/links/jog_display.zig` | pure |
-| A view from a report; a strip from an overview | `src/deck/control/jog_view.zig` | pure |
+| A view from a report, its tempo from a grid; a strip from an overview | `src/deck/control/jog_view.zig` | pure |
 | The mode applied from a drive's settings; its line in `deck.conf` | `src/deck/control/step.zig`, `src/deck/disk/preferences.zig` | pure |
 | Where the JOG DISPLAY row is and that a touch falls on it; what the row says | core's `src/scene/targets.zig`, core's `src/scene/menu.zig` | pure |
-| Each jog written its deck's display; the strip; the artwork; a jog's device removed and added while its frame waits; a jog read by its deck while written | `tests/machine/far/controls_test.zig` | machine, area `far` |
+| Each jog written its deck's display; its track's tempo from the lane's marks, and none from another load's; the strip; the artwork; a jog's device removed and added while its frame waits; a jog read by its deck while written | `tests/machine/far/controls_test.zig` | machine, area `far` |
 | A jog's node read by one opener and written by another | `tests/machine/links/link_test.zig`, `tests/machine/far/links_test.zig` | machine, areas `links`, `far` |
 
 ## To change it
@@ -263,8 +265,12 @@ sample.
 - The lights' patterns are candidate: each state was seen once or twice in a capture, the
   lights themselves never looked at. The owner reads them at the unit.
 - The kinds `2d`, `30` and `3f` go in rounds, where jog.md has them on a change only.
-- The BPM is written only by tests: `jog_view.of` never sets it (no deck has a tempo of its
-  own until a grid), so bytes 33, 34, 50 and 59 always carry their values for none.
+- The deck's hot cues and stored loops are not written: `2d`, `30` and `3f` go empty, the
+  layout of their entries not being read. The deck publishes the points (`engine.report.Points`)
+  and the main screen draws them; the jog's entries wait on a reading of their layout.
+- The tempo heard (status 33) is the track's own times the deck's tempo: a platter held or
+  nudged is not in it. Whether the jog draws either number from this program's frames is
+  not seen at the unit.
 - Nothing shows the end of a track.
 - `config.control.jog_frames_a_tick` (4) is unproven on the unit under this program.
 - Whether the unit's jog has ever drawn this program's frames, strip or artwork is not known.
