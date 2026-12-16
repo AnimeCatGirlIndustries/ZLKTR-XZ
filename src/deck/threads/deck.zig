@@ -18,7 +18,8 @@
 //!      `config.deck.jog.records_a_turn` records read from its own jog's node, never
 //!      waiting, each into its tracker and its edges applied; the controls' surface read
 //!      once; up to `config.deck.commands_a_turn` commands taken and applied
-//!   4  the deck's block made (`engine.deck.render`) and turned into the device's words
+//!   4  the deck's block made (`engine.deck.step`, then `engine.deck.make`) and turned into
+//!      the device's words
 //!   5  one write; after an underrun, one prepare and the same block written once more
 //!   6  the device's status: one call
 //!   7  the report published: one copy; the counts, when one has moved

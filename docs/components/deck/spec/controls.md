@@ -15,8 +15,8 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | core's `jog.tracker` | `Tracker(jog)`, a jog's tracker given its numbers as a `Jog`: `feed`, `lost`, `at`, `readAt`, `rested`, `pastNewest`; `speedOf`, `still`. Fed a `Sample`. No controller's bytes, keys or numbers are in it |
 | `src/deck/jog/root.zig` | the deck's `Tracker` and `Platter` (`jog.platter.Of` at its jog and the arena's rate) and the platter's `limits`, all from `config.deck.jog` |
 | core's `jog.platter` | the platter's state machine: `State`, and `Of(jog, rate)`'s `touched`, `turned`, `unshifted`, `loaded`, `tick`, the hold's `follow` and `correction` and a nudge's `nudgePpm`; its thresholds one value given at run time (`Limits`, carried in `Seen` by value; the deck's are `jog/root.zig`'s `limits`) |
-| `src/deck/engine/deck.zig` | `next` and a block's `step`, which call the machine ([deck.md](deck.md)) |
-| `src/deck/engine/command.zig` | `Command`, its `Ring`, and `Surface` |
+| core's `deck`, named at the deck's numbers in `src/deck/engine/deck.zig` | `next` and a block's `step`, which call the machine ([deck.md](deck.md)) |
+| `src/deck/engine/command.zig` | core's `Command` and `Surface` at the arena's load, and the `Ring` |
 | `src/deck/threads/deck.zig` | the deck's thread: its jog's node read (`Jog`), the surface and the ring taken each turn |
 | `src/deck/control/step.zig` | `step`, the one writer of the controls' state: `State`, `Input`, `Effect` |
 | `src/deck/control/surface.zig` | one deck's controls, `Deck`: SHIFT and JOG MODE, its vinyl, the overlay's times, the slider; what is published; the XDJ-XZ's numbers as core's `control` takes them (`knob_line`, `cool_down_ns`, `tempo_line`) |
@@ -103,7 +103,7 @@ from it on 2026-11-25 by this line's session:
 | The touch closing after the hand began to move the platter | 15 to 135 ms, at every touch |
 | The count moving on after the touch opened | 5 to 272 ms |
 | A resting hand's creep | 20 to 45 counts back and forth in a second |
-| The left jog's drift after its let-go at 1,388.4 s | a count every 5 ms, at 0.073, 0.060, 0.044, 0.042 and 0.036 of the record's speed: a third of its speed lost in 20 ms (a case of `engine/deck.zig` makes the same drift) |
+| The left jog's drift after its let-go at 1,388.4 s | a count every 5 ms, at 0.073, 0.060, 0.044, 0.042 and 0.036 of the record's speed: a third of its speed lost in 20 ms (a case of core's `src/deck/model.zig` makes the same drift) |
 
 **The two slow turns replayed** through the program's own tracker, platter and deck
 (`tools/jog-replay/`, the log's replies made a trace by `chart_trace.py`), on a stopped deck,
@@ -588,7 +588,8 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 | `src/deck/jog/reply.zig` | `deck` | each field from a reply with that field alone set; the sample; the keys levels at the first reply, CUE's edges, CUE let go at a loss |
 | core's `src/jog/tracker.zig` | core's `core-test` | the speed of a period both ways; no period; ten turns through the wrap; the first reply (in a jog described by the test); the touch's edges; due and the fall; sparse steady replies; the wait held to 10 ms; replies with the count standing; a gap in which the platter came to rest; a gap in the numbers; the link not answering; a turn-round; a time between two replies; past the newest |
 | core's `src/jog/platter.zig` | core's `core-test` | the follow point and the band; the correction; a count's frames; the nudge's bend; a load and CUE; every transition compiled |
-| `src/deck/engine/deck.zig` | `deck` | every transition through `next` and a block's step and making: a steady drag, ten held turns, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the provisional let-go, a flick past 8, a nudge, a scrub, a load in a spin, the coast, a press and a braking hand in a spin, a drift under the hand's speed not caught, a slow move, a creep, a hand found down when the link answers again |
+| core's `src/deck/model.zig` | core's `core-test` | every transition through `next` and a block's step and what the block leaves: a steady drag, ten held turns, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the provisional let-go, a flick past 8, a nudge, a scrub, a load in a spin, the coast, a press and a braking hand in a spin, a drift under the hand's speed not caught, a slow move, a creep, a hand found down when the link answers again |
+| `src/deck/engine/deck.zig` | `deck` | what is heard of them, the block read from the arena: a resting hand silent, a platter stopped dead silent from the first block that knows of it, PLAY under a held record not heard |
 | `src/deck/control/step.zig`, `surface.zig` | `deck` | the slider; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up and dead band through the step; the presets; the lock; the overlay; LOAD; the outputs; a drive's settings. The catch-up, the stops, `Hold`, the slider's line, the presets and the lock on their own are core's tests, beside `src/control/` there |
 | `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: a surface published whatever the ring holds, the events a full ring refused sent at the next look in order, one past those kept dropped and counted, the settings published at a hand's change, a drive's file applied once |
 | `tests/machine/far/jog_test.zig` | `far-jog-machine`, area `far` | a deck's thread reading its jog at the far end: a held platter through the wrap, let-gos on a stopped deck, a platter stopped dead, the link dropped and back, PLAY, the display written to the same node meanwhile |

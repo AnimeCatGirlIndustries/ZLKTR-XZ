@@ -156,7 +156,7 @@ than the case plays it for, since a track that runs out rings
 ## Open
 
 `threads/deck.zig` stays in the deck program: it is the machine (the thread, the sound
-device, the jog's node). What of its turn's work moves to core is decided per file in
+device, the jog's node). What of its turn's work is core's is said file by file in
 [deck.md](deck.md), "Open".
 
 | | |

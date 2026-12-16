@@ -5,7 +5,7 @@
 const std = @import("std");
 const board = @import("board");
 const Sample = @import("zlktr_core").jog.tracker.Sample;
-const Pressed = @import("../engine/command.zig").Pressed;
+const Pressed = @import("zlktr_core").deck.sent.Pressed;
 
 /// The bytes of a reply.
 pub const len = board.links.of(.jog_l).read;

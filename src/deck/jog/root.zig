@@ -9,7 +9,7 @@ pub const reply = @import("reply.zig");
 pub const tracker = core.jog.tracker;
 
 /// The deck's jog as its tracker reads it: the numbers of `config.deck.jog`.
-const jog: tracker.Jog = .{
+pub const jog: tracker.Jog = .{
     .counts_a_turn = config.deck.jog.counts_a_turn,
     .turn_ps = @as(u64, config.deck.jog.turn_frames) * 1_000_000_000_000 / config.arena.rate,
     .period_tick_ps = config.deck.jog.period_tick_ps,

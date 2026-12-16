@@ -116,7 +116,7 @@ const Running = struct {
 
     /// What the disk thread does for a track: every page of a 1 kHz tone placed in lane 0.
     /// The load to send the deck with it.
-    fn place(self: *Running) engine.command.Load {
+    fn place(self: *Running) @FieldType(engine.Command, "load") {
         var cycle: [tone_period][2]i32 = undefined;
         for (&cycle, 0..) |*f, n| {
             const value: i32 = @intFromFloat(@round(tone_level * @sin(2 * std.math.pi * tone_hertz * @as(f64, @floatFromInt(n)) / rate)));

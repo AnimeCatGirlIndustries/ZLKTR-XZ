@@ -230,7 +230,8 @@ pub const deck = struct {
     /// slider asks a tenth of it (`control.tempo_range_ppm`, the stock unit's range).
     pub const tempo_limit_ppm = 1_000_000;
 
-    /// The jog wheel as a record: how its count becomes frames (src/deck/engine/deck.zig).
+    /// The jog wheel as a record: how its count becomes frames (zlktr-core's model of a deck
+    /// and its jog, given these numbers in src/deck/jog/root.zig and src/deck/engine/deck.zig).
     pub const jog = struct {
         /// The count's steps in one turn of the platter: the stock application's engine
         /// constant (spec/controls.md, "The jog's reply"), to be checked by ten turns of a

@@ -46,8 +46,8 @@ pub const Made = struct {
     /// for want of audio. Its going true and false between blocks is a cut to silence and
     /// from it: for the caller to count.
     still: bool,
-    /// The block moved the position onto a whole frame before it began (`begins`): for the
-    /// caller to count.
+    /// The block moved the position onto a whole frame before it began (the resampler's
+    /// `begins`): for the caller to count.
     moved: bool = false,
     /// The block read the track on both sides of its loop's seam: it went round it, or its
     /// kernel reached across it. Where a loop whose ends are not at zero crossings can click:
@@ -57,17 +57,6 @@ pub const Made = struct {
     /// silence.
     missing: u32,
 };
-
-/// Where a block begins: the position given; or, for a deck that is back at exactly its
-/// own speed forwards and staying there, with its position between two frames, the nearest
-/// whole frame to it (half a frame goes up). From a whole frame at that step the block is
-/// the track's frames as they are and stays on whole frames; left between two, every frame
-/// after would be filtered. The one place a position is moved that nothing asked to move:
-/// by half a frame at most, 11 microseconds.
-fn begins(at: Position, from: Step, to: Step) Position {
-    if (from != sinc.position.unit or to != from or at.part == 0 or std.meta.eql(at, Position.before_start)) return at;
-    return .{ .frame = at.frame +| @intFromBool(at.part >= 1 << 31) };
-}
 
 /// Make `out`, a deck's block, from the track whose audio is the load `of` in `arena`, none
 /// for a deck with nothing to play: a track `frames` long, walked from `at`, round `loop` if
@@ -84,27 +73,22 @@ pub fn make(comptime A: type, arena: *A, out: *[block_frames][2]f32, of: ?Loaded
     // a track is no longer than the longest the arena holds: a run never asks past it
     const longest = @as(u64, A.max_track_pages) * read.pageFrames(A);
     const track: u32 = @intCast(@min(frames, longest));
-    const first = resample.held(from);
-    const last = resample.held(to);
-    const start = begins(at, first, last);
+    // the block's walk, made once: each step held to the greatest, the start moved onto a
+    // whole frame for a deck back at its own speed, where each frame is read, what that
+    // takes of the track, and where the deck is after it
+    var places: [block_frames]u64 = undefined;
+    const b = resample.block(&places, at, from, to, loop, track);
+    const walked = b.walked;
     var made: Made = .{
-        .at = start,
-        .made = 0,
-        .ended = false,
-        .held = first != from or last != to,
-        .still = @abs(first) < still and @abs(last) < still,
-        .moved = !std.meta.eql(start, at),
+        .at = walked.at,
+        .made = walked.made,
+        .ended = walked.ended,
+        .held = b.held,
+        .still = @abs(b.first) < still and @abs(b.last) < still,
+        .moved = b.moved,
+        .seam = walked.spans.after.count != 0,
         .missing = 0,
     };
-
-    // the block's walk, made once: where each frame is read, what that takes of the track,
-    // and where the deck is after it
-    var places: [block_frames]u64 = undefined;
-    const walked = resample.walk(&places, start, first, last, loop, track);
-    made.at = walked.at;
-    made.made = walked.made;
-    made.ended = walked.ended;
-    made.seam = walked.spans.after.count != 0;
     const load = of orelse {
         @memset(out, .{ 0, 0 });
         return made;
@@ -226,9 +210,9 @@ test "one stem at a level of 1 is the sinc engine's block of the track: any step
                 var want: [block_frames][2]f32 = undefined;
                 const made = steady(&a, &out, of, at, stepOf(speed), l, track_frames);
                 // at its own speed forwards the deck begins on the nearest whole frame
-                const result = straight(&want, &track, begins(at, stepOf(speed), stepOf(speed)), stepOf(speed), l);
+                const result = straight(&want, &track, resample.begins(at, stepOf(speed), stepOf(speed)), stepOf(speed), l);
                 try testing.expectEqualSlices([2]f32, &want, &out);
-                const moved = !std.meta.eql(begins(at, stepOf(speed), stepOf(speed)), at);
+                const moved = !std.meta.eql(resample.begins(at, stepOf(speed), stepOf(speed)), at);
                 try testing.expectEqual(Made{ .at = result.at, .made = result.made, .ended = result.ended, .held = false, .still = false, .moved = moved, .seam = made.seam, .missing = 0 }, made);
             }
         }
@@ -310,13 +294,9 @@ test "back at exactly its own speed forwards between two frames, a deck begins o
     made = steady(&a, &out, of, .{ .frame = 300, .part = 0x8000_0000 }, unit, null, track_frames);
     try testing.expectEqualSlices([2]f32, track[301..][0..block_frames], &out);
     try testing.expectEqual(Position{ .frame = 301 + block_frames }, made.at);
-    // in reverse, and at any other step, the position is left as it is
-    try testing.expectEqual(Position{ .frame = 400, .part = 5 }, begins(.{ .frame = 400, .part = 5 }, -unit, -unit));
-    try testing.expectEqual(Position{ .frame = 400, .part = 5 }, begins(.{ .frame = 400, .part = 5 }, unit + 1, unit + 1));
+    // in reverse the position is left as it is
     made = steady(&a, &out, of, .{ .frame = 450, .part = 5 }, -unit, null, track_frames);
     try testing.expectEqual(Position{ .frame = 450 - block_frames, .part = 5 }, made.at);
-    // a deck at rest before the track's first frame is not between two frames: it begins on the first
-    try testing.expectEqual(Position.before_start, begins(Position.before_start, unit, unit));
     // with nothing to play, the position is moved the same: it is the deck's, not the sound's
     made = steady(&a, &out, null, .{ .frame = 300, .part = 9 }, unit, null, track_frames);
     try testing.expectEqual(Position{ .frame = 300 + block_frames }, made.at);

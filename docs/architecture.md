@@ -48,7 +48,8 @@ it today:
 | Core module | Used for | Where |
 |---|---|---|
 | `rt` | `Published`, `PublishedList`, `Ring`, `Generation`: what threads share without a lock | `threads/`, `arena/arena.zig`, `engine/command.zig` |
-| `sinc` | the windowed-sinc resampler, positions and steps | `engine/block.zig`, `engine/deck.zig`, core's `jog`; through core's `audio.convert`, `disk/Loader.zig` |
+| `sinc` | the windowed-sinc resampler, positions and steps | `engine/block.zig`, `engine/deck.zig`, core's `jog` and `deck`; through core's `audio.convert`, `disk/Loader.zig` |
+| `deck` | a deck's model: its state, what it is sent, an event applied, a block's step and what the block leaves of the deck | `engine/deck.zig`, `engine/command.zig`, `jog/reply.zig` |
 | `audio` | the formats: a file's header, where its audio lies, its embedded picture; a WAV's or an AIFF's frames unpacked, a FLAC frame decoded; the waveforms | `disk/Loader.zig`, `disk/decode.zig` |
 | `zlktr_mp3` (a module of its own: it links minimp3) | an MP3's frames decoded | `disk/decode.zig` |
 | `ninep` | the 9P server machine and protocol, the client, the link, the opening, pairing and the table of pairs | `net/tree.zig`, `net/pairing.zig`, `files/Files.zig` |
@@ -181,11 +182,12 @@ makes one block of 128 frames a turn: 2.9 ms. A turn, in order:
 The deck moves only by a block the device took. The thread allocates nothing and takes no
 lock. What it has to say is its report and its counts, which the main thread logs.
 
-The deck's state is a plain value (`engine/deck.zig`, [deck.md](components/deck/spec/deck.md)).
+The deck's state is a plain value: zlktr-core's model of a deck (`zlktr_core.deck`), named at
+this deck's numbers in `engine/deck.zig` ([deck.md](components/deck/spec/deck.md)).
 `next` applies one event and returns the state after it: a command (a load, an unload,
 TEMPO RESET), the surface, or a jog reply's edges (the touch, PLAY, a movement). A block of
-the deck is its step (`step`, pure) and then its making (`make`, which reads the track and
-finds its end). The step reads the tracker a little before the turn's wake, lets the
+the deck is its step (`step`, pure) and then its making (`make`, this program's, which reads
+the track and finds its end, the model saying what the deck is after it). The step reads the tracker a little before the turn's wake, lets the
 platter's state machine move by the clock, and moves the motor towards the tempo's step, or
 towards rest, over the start or brake time. The step asked depends on the platter's state
 (section 5). A block either starts at its step, which is an exact cut, or slides in a
@@ -197,8 +199,9 @@ each output frame is read, reads one or two runs of frames from the arena, and f
 block. A deck slower than one frame in 1,024 output frames makes silence. At a step of
 exactly one from a whole frame the block is the track's own frames. The resampler is the
 core's: `zlktr_core.sinc.Resampler(sinc.shape.shared)`, the shape both the deck and the
-desktop program play with. The deck calls it in `engine/block.zig` (`held`, `walk`, `fill`),
-in `engine/deck.zig` (`held`), and through core's `audio.convert` for a file at another rate. A
+desktop program play with. The deck calls it in `engine/block.zig` (`block`, which holds the
+steps and walks, and `fill`), core's model of a deck holds a step by it (`held`), and core's
+`audio.convert` resamples by it a file at another rate. A
 position is a whole number in 2^-32 of a frame, and a step is how far it moves in one output
 frame. The spec gives the greatest step as 8 and a run as 1,144 frames at most.
 

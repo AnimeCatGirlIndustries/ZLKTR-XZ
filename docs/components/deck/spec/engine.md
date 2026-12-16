@@ -9,9 +9,9 @@ is pure and runs on a deck's thread ([deck-thread.md](deck-thread.md)).
 | File | Holds | Specified in |
 |---|---|---|
 | `block.zig` | `Made`, `make`: a deck's block | here |
-| `deck.zig` | `Deck`, `next`, `stepOf`, `step`, `make`: a deck's state, an event applied, a block's step, a block made of the deck | [deck.md](deck.md); `make`'s call of the block [below](#how-a-deck-calls-it) |
+| `deck.zig` | `Deck`, `next`, `stepOf`, `step`: a deck's state, an event applied, a block's step, core's model of a deck (`zlktr_core.deck`) at this deck's numbers; `make`: a block made of the deck | [deck.md](deck.md); `make`'s call of the block [below](#how-a-deck-calls-it) |
 | `platter` | the platter's state machine: core's `jog.platter`, the deck's `Platter` in `jog/root.zig` | [controls.md](controls.md) |
-| `command.zig` | `Command`, `Ring`, `Surface`: what a deck is sent | [deck.md](deck.md) |
+| `command.zig` | `Command` and `Surface`, core's (`zlktr_core.deck.sent`) at the arena's load, and the `Ring`: what a deck is sent | [deck.md](deck.md) |
 | `report.zig` | `Report`, `Counts`, `Episode`, `Watch`, `Trace`: what a deck says and counts | [deck.md](deck.md), [deck-thread.md](deck-thread.md#what-it-says) |
 
 ## Interfaces
@@ -49,9 +49,9 @@ but `out`.
 | | A block, in order |
 |---|---|
 | 1 | A given loop is asserted to be of the track (`in < out`, `out <= frames`): a deck that hands another is a named stop. `frames` is cut to the arena's longest track (`A.max_track_pages` pages) |
-| 2 | Each step is held to the greatest (`sinc.resample.held`); `held` says whether either was |
+| 2 | Each step is held to the greatest; `held` says whether either was |
 | 3 | Where the block begins: `at`, or the nearest whole frame (a speed of 1, below); `moved` says which |
-| 4 | The walk, made once (`sinc.resample.walk`): where each frame is read, the one or two spans of the track that takes, and where the deck is after it. `at`, `made` and `ended` are the walk's |
+| 4 | The walk, made once: where each frame is read, the one or two spans of the track that takes, and where the deck is after it. `at`, `made` and `ended` are the walk's. Steps 2 to 4 are one call of the resampler, `block` (zlktr-core's `docs/spec/sinc.md`, "A deck's block"), the same a deck on any program makes |
 | 5 | A still block, or no track: `out` is silence and the arena is not read. The position has moved by the walk |
 | 6 | For each span, a run of the track's frames (`arena.read.run`), read straight into the frames `fill` reads. What was not resident is silence, and counted |
 | 7 | The block filled from those frames at the walk's places (`sinc.resample.fill`) |
@@ -75,7 +75,7 @@ but `out`.
 | `to` | the step asked ([deck.md](deck.md#a-blocks-step)): the motor's, bent by a nudge; a held platter's speed and correction; a spin's ramp |
 | `from` | the step the last block ended at, when this block or the last slid (the platter, the motor's brake or start, or a spin moving the speed) and the block is neither the first of a hold nor a held platter at rest; else the same step as `to`, so a change of step is a cut on the block's first frame |
 
-| `Made` | What `make` does with it |
+| `Made` | What the model's `after`, which `make` hands it, does with it |
 |---|---|
 | `at` | the deck's position. `Position.before_start` becomes frame 0: a deck run back off its start rests on its first frame, its transport kept |
 | `ended` | `Rendered.ended`, when the walk ran off the track's last frame and the deck was playing or its step was not 0: the deck is stopped there, its motor and step 0 |
@@ -152,7 +152,7 @@ line. What a deck does with each key, and the model it is built on, is zlktr-cor
 
 | Core's step | Here | Its spec | Its check |
 |---|---|---|---|
-| 37, the model moved | `engine/deck.zig` keeps `make` and gives core's `deck.Of` this deck's numbers; `engine/command.zig` keeps the ring; the model's tests go with it, the tests that read a block's audio stay; `tools/jog-replay` and `app/trace.zig` read core's names | [deck.md](deck.md), "Open" | `fmt`, `build`, `test`; the first sitting's turns replayed to the same trace byte for byte; `-Dtest-area=deck -Dtest-area=far` |
+| 37, the model moved | done: `engine/deck.zig` gives core's `deck.Of` this deck's numbers and keeps `make`; `engine/command.zig` names core's commands at the arena's load and keeps the ring; `engine/block.zig` walks its block by the resampler's `block`; the model's tests are core's, the tests that read a block's audio are here; `tools/jog-replay` and `app/trace.zig` read core's types by the engine's names | [deck.md](deck.md) | `fmt`, `build`, `test`; the first sitting's turns replayed to the same trace byte for byte; `-Dtest-area=deck -Dtest-area=far` |
 | 38, a track's marks | the loader reads the file's tags and publishes the lane's marks in the arena's frames; the deck's thread holds them beside its deck and publishes the points it holds; the pages round every point made early and kept | [files.md](files.md), "Proposed: a track's marks at a load"; [deck-thread.md](deck-thread.md) | `-Dtest-area=drive`: a tagged file's points said by its deck |
 | 39, hot cues | the pads and the pad mode keys read, their events on the deck's ring; the points on the screen; the first machine tests that press CUE, a loop key and a pad | [controls.md](controls.md), "Proposed: the pads and the rest of the cue and loop keys"; [screen.md](screen.md), "Marks" | `-Dtest-area=far`, `-Dtest-area=links`, `-Dtest-area=display` |
 | 40, beat loops | 4 BEAT, the BEAT LOOP pads, LOOP IN held; `LOOP 4 BEATS` and the beats on the lane | the same | the same |
