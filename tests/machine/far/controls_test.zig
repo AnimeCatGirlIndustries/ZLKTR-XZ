@@ -3,7 +3,8 @@
 //! outputs are brought up once the decks' streams are running and silent and the kernel has
 //! been up long enough for them to come up clean; a
 //! stop takes them down; LOAD is a load asked of the disk thread; each jog is written its
-//! display; the knob shows its overlay and a touch locks it. The jog's reading is the
+//! display; the knob shows its overlay and a touch locks it; a pad, a loop key and QUANTIZE
+//! pressed are a deck's events and its surface's level. The jog's reading is the
 //! deck's, and its case is the deck's (tests/machine/far/jog_test.zig). It runs after the
 //! links' own cases and the charting probe's, on links they have closed.
 const std = @import("std");
@@ -284,6 +285,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
         switch (row.reads.control) {
             .load => bound += 1,
             .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .vinyl_speed, .standby => {},
+            .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize => {},
         }
     }
     if (bound == 0) {
@@ -315,6 +317,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
         switch (row.reads.control) {
             .load => |of| try press(&running, row, &loadAsked, of),
             .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .vinyl_speed, .standby => {},
+            .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize => {},
         }
     }
 }
@@ -799,4 +802,164 @@ test "at the power controller's far end: JOG MODE held, the left knob turned pas
     // every key let go before the case ends: the reply stands at the far end for the cases
     // after it, and SHIFT left down there would have the left jog scrub where they hold it
     try powerRead(&running, &leftKeys(false, false, false, 100));
+}
+
+/// The map's row for a control.
+fn rowOf(control: deck.links.control_map.Control) !deck.links.control_map.Row {
+    for (deck.links.control_map.map) |row| {
+        if (row.reads == .control and std.meta.eql(row.reads.control, control)) return row;
+    }
+    return error.TestUnexpectedResult;
+}
+
+/// The power controller's reply with one control's key down and nothing else, sent and read
+/// by the thread; with none, the reply at rest.
+fn powerKey(running: *Running, control: ?deck.links.control_map.Control) !void {
+    const row = if (control) |c| try rowOf(c) else null;
+    try powerRead(running, replyWith(.power, row)[0..links.of(.power).read]);
+}
+
+/// Whether a deck's ring holds an event.
+fn eventSent(running: *Running, of: board.Deck) bool {
+    return running.rings[@backingInt(of)].len() != 0;
+}
+
+/// The next event on a deck's ring, waited for.
+fn nextEvent(running: *Running, of: board.Deck) !engine.Command {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) {
+        var command: engine.Command = undefined;
+        if (running.rings[@backingInt(of)].pop(&command)) return command;
+        far.sleepMs(2);
+    }
+    std.debug.print("no event came on the {t} deck's ring\n", .{of});
+    return error.TestUnexpectedResult;
+}
+
+test "at the power controller's far end: a pad is its deck's hot cue and, let go, its let-go; after BEAT LOOP a loop of beats, after BEAT JUMP a jump; the right deck's pad is the right deck's" {
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    // the left deck's pad 1, pressed as a change (`press`): a hot cue at a start, with no
+    // SHIFT; let go, its let-go
+    try press(&running, try rowOf(.{ .pad = .{ .deck = .left, .n = 0 } }), &eventSent, .left);
+    try testing.expectEqual(engine.Command{ .hot_cue = .{ .n = 0, .shift = false } }, try nextEvent(&running, .left));
+    try powerKey(&running, null);
+    try testing.expectEqual(engine.Command{ .hot_cue_up = 0 }, try nextEvent(&running, .left));
+    // the right deck's pad 8: the left's byte plus 12, its top bit
+    try powerKey(&running, .{ .pad = .{ .deck = .right, .n = 7 } });
+    try testing.expectEqual(engine.Command{ .hot_cue = .{ .n = 7, .shift = false } }, try nextEvent(&running, .right));
+    try powerKey(&running, null);
+    try testing.expectEqual(engine.Command{ .hot_cue_up = 7 }, try nextEvent(&running, .right));
+
+    // BEAT LOOP pressed and let go, then the left deck's pad 3: a loop of one beat, and no
+    // let-go after it
+    try powerKey(&running, .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } });
+    try powerKey(&running, null);
+    try powerKey(&running, .{ .pad = .{ .deck = .left, .n = 2 } });
+    try testing.expectEqual(engine.Command{ .beat_loop = 0 }, try nextEvent(&running, .left));
+    try powerKey(&running, null);
+    // BEAT JUMP, then the same pad: two beats back. It is the next event: the loop's pad let
+    // go sent none
+    try powerKey(&running, .{ .pad_mode = .{ .deck = .left, .key = .beat_jump } });
+    try powerKey(&running, null);
+    try powerKey(&running, .{ .pad = .{ .deck = .left, .n = 2 } });
+    try testing.expectEqual(engine.Command{ .beat_jump = .{ .exp = 1, .back = true } }, try nextEvent(&running, .left));
+    try powerKey(&running, null);
+    // the right deck's pads are hot cues still, and the left deck's ring holds nothing more
+    try powerKey(&running, .{ .pad = .{ .deck = .right, .n = 0 } });
+    try testing.expectEqual(engine.Command{ .hot_cue = .{ .n = 0, .shift = false } }, try nextEvent(&running, .right));
+    try powerKey(&running, null);
+    try testing.expectEqual(engine.Command{ .hot_cue_up = 0 }, try nextEvent(&running, .right));
+    try testing.expectEqual(@as(u32, 0), running.rings[@backingInt(board.Deck.left)].len());
+}
+
+test "at the power controller's far end: 4 BEAT is its event and, held on a deck that is not looping, the loop doubled; LOOP IN its event and, held, one more; LOOP OUT, RELOOP/EXIT, CALL, MEMORY and DELETE each its event" {
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    // no deck has published a report: neither is looping. 4 BEAT pressed as a change
+    // (`press`) and kept down: its event, then, its time held, the loop doubled
+    try press(&running, try rowOf(.{ .four_beat = .left }), &eventSent, .left);
+    try testing.expectEqual(engine.Command{ .four_beat = .{ .shift = false } }, try nextEvent(&running, .left));
+    try testing.expectEqual(engine.Command.loop_double, try nextEvent(&running, .left));
+    try powerKey(&running, null);
+    // LOOP IN pressed and kept down: its event, then the held one
+    try powerKey(&running, .{ .loop_in = .left });
+    try testing.expectEqual(engine.Command.loop_in, try nextEvent(&running, .left));
+    try testing.expectEqual(engine.Command.loop_in_held, try nextEvent(&running, .left));
+    try powerKey(&running, null);
+    // LOOP OUT, RELOOP/EXIT, CALL next and previous, MEMORY and DELETE, on the right deck:
+    // bits of bytes 20 and 21
+    const keys = [_]struct { deck.links.control_map.Control, engine.Command }{
+        .{ .{ .loop_out = .right }, .loop_out },
+        .{ .{ .reloop = .right }, .reloop },
+        .{ .{ .call_next = .right }, .{ .loop_call = .next } },
+        .{ .{ .call_previous = .right }, .{ .loop_call = .previous } },
+        .{ .{ .memory = .right }, .loop_store },
+        .{ .{ .delete = .right }, .loop_delete },
+    };
+    for (keys) |key| {
+        try powerKey(&running, key[0]);
+        try testing.expectEqual(key[1], try nextEvent(&running, .right));
+        try powerKey(&running, null);
+    }
+    // nothing else reached either ring
+    for (&running.rings) |*ring| try testing.expectEqual(@as(u32, 0), ring.len());
+}
+
+/// Whether both decks' surfaces say QUANTIZE as `want`.
+fn quantizeIs(running: *Running, want: bool) bool {
+    for (&running.surfaces) |*published| {
+        var surface: engine.command.Surface = undefined;
+        if (published.read(&surface) == null or surface.quantize != want) return false;
+    }
+    return true;
+}
+
+fn quantizeOff(running: *Running, _: board.Deck) bool {
+    return quantizeIs(running, false);
+}
+
+fn quantizeOn(running: *Running, _: board.Deck) bool {
+    return quantizeIs(running, true);
+}
+
+test "QUANTIZE at the mixer's far end turns the level over in both decks' surfaces, and in what is kept on a drive; pressed again, back" {
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    // on at a start, as the thread published each surface before it was in place
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (!quantizeIs(&running, true)) {
+        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
+        far.sleepMs(2);
+    }
+    const row = try rowOf(.quantize);
+    try press(&running, row, &quantizeOff, .left);
+    // a hand's change: published for the disk thread, off
+    const kept_until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (true) {
+        var kept: deck.disk.preferences.Preferences = undefined;
+        if (running.shared.preferences.read(&kept) != null and !kept.quantize) break;
+        if (os.sys.monotonicNs() >= kept_until) return error.TestUnexpectedResult;
+        far.sleepMs(2);
+    }
+    try press(&running, row, &quantizeOn, .left);
+    // the key let go before the case ends
+    far.reply(.mixer, replyWith(.mixer, null)[0..links.of(.mixer).read]);
+    // no event reached either ring: the level is the surface's
+    for (&running.rings) |*ring| try testing.expectEqual(@as(u32, 0), ring.len());
 }

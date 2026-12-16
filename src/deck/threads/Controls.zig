@@ -247,6 +247,9 @@ selection_read_ns: u64 = 0,
 /// the stream running in fact (the bit and frame clocks are the processor's; the SoC's port
 /// only answers them). A report that cannot be read whole this time leaves it as it was.
 decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
+/// Whether each deck is looping, as its last report said, for the step: what 4 BEAT's hold
+/// goes by. A report that cannot be read whole this time leaves it as it was.
+looping: [board.decks]bool = @splat(false),
 /// The screen and the jogs' displays dark, as the owner last said: standby, and the stop.
 dark: bool = false,
 /// The mixer's settings its frame last carried, taken by the driver: null until the
@@ -501,6 +504,7 @@ fn takenByMachine(self: *Controls, change: control_map.Change) bool {
     if (self.owner.state != .standby) return false;
     const key = switch (change.control) {
         .load, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .browse_push, .menu, .browse_open => true,
+        .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize => true,
         .tempo, .vinyl_speed, .browse, .standby => false,
     };
     if (key and pressed) self.runMachine(.{ .woken = now_ms });
@@ -591,18 +595,20 @@ pub fn look(self: *Controls) void {
         self.read_seen = generation;
         self.feed(.{ .preferences = kept });
     };
-    for (self.decks, &self.decks_seen) |deck, *seen| {
+    for (self.decks, &self.decks_seen, &self.looping) |deck, *seen, *looping| {
         var report: engine.Report = undefined;
-        if (deck.report.read(&report) != null) seen.* = .{
+        if (deck.report.read(&report) == null) continue;
+        seen.* = .{
             .phase = report.phase,
             .silent = report.step == 0,
             .clocked = report.clock.edge_frames > 0,
             .playing = report.transport == .playing,
             .touched = report.touch,
         };
+        looping.* = report.loop.state == .looping;
     }
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
-    self.feed(.{ .decks = .{ .since_start_ms = now_ms } });
+    self.feed(.{ .decks = .{ .since_start_ms = now_ms, .looping = self.looping } });
     const power = &self.links[@backingInt(board.links.Id.power)];
     // what the driver holds of the outputs call: the frame carried, and the release asked
     const held = if (power.isOpen()) power.outputsState() else null;

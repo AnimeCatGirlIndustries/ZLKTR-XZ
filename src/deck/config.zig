@@ -357,6 +357,12 @@ pub const control = struct {
     /// controls".
     pub const shift_cool_down_ms = 500;
 
+    /// How long 4 BEAT or LOOP IN is held before it is its held meaning, in milliseconds
+    /// (4 BEAT held on a deck that was not looping, eight beats; LOOP IN held, a loop of four
+    /// beats from the start it set): past a press's own length, short of a wait. A first
+    /// value, for the owner's hand at the unit.
+    pub const loop_hold_ms = 700;
+
     /// VINYL SPEED ADJUST's reading at the far stop from 0: about 0x3ff, 10 bits, turned
     /// slowly to each stop and back at a sitting at the unit. A reading above it is taken
     /// as it.
@@ -373,9 +379,9 @@ pub const control = struct {
 
     /// A choice: the controls thread's tick, in milliseconds: how often it looks at the
     /// decks' reports, sends again what a ring had no room for, ends a SHIFT's cool-down,
-    /// and tries a link whose node went. Nothing a player does waits on it but the jog's
-    /// going back from a scrub when SHIFT's cool-down ends: a control's change wakes the
-    /// thread.
+    /// finds 4 BEAT or LOOP IN held its time (`loop_hold_ms`), and tries a link whose node
+    /// went. Nothing else a player does waits on it but the jog's going back from a scrub
+    /// when SHIFT's cool-down ends: a control's change wakes the thread.
     pub const tick_ms = 10;
 
     /// A choice: the events a deck's ring had no room for that the controls thread keeps,

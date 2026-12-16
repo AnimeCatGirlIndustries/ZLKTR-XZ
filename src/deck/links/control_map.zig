@@ -36,6 +36,18 @@ pub const Control = union(enum) {
     loop_in: board.Deck,
     loop_out: board.Deck,
     reloop: board.Deck,
+    /// One of a deck's four pad mode keys: 1 while it is down.
+    pad_mode: PadKey,
+    /// One of a deck's eight pads: 1 while it is down.
+    pad: Pad,
+    /// A deck's 4 BEAT key: 1 while it is down, as are the four below.
+    four_beat: board.Deck,
+    /// A deck's CUE/LOOP CALL keys, next and previous.
+    call_next: board.Deck,
+    call_previous: board.Deck,
+    /// A deck's CUE/LOOP MEMORY and DELETE keys.
+    memory: board.Deck,
+    delete: board.Deck,
     /// A deck's VINYL SPEED ADJUST knob: 10 bits, 0 at one stop.
     vinyl_speed: board.Deck,
     /// The browse encoder's push, 1 while down.
@@ -46,6 +58,25 @@ pub const Control = union(enum) {
     browse_open,
     /// The standby key, labelled REC: 1 while pressed, on the power controller's link.
     standby,
+    /// The QUANTIZE key, one for both decks: 1 while pressed, on the mixer's link.
+    quantize,
+};
+
+/// The pads a deck has.
+pub const pads = 8;
+
+/// A deck's pad, by its number from 0: the pad printed 1 is 0.
+pub const Pad = struct {
+    deck: board.Deck,
+    n: u3,
+};
+
+/// A deck's pad mode key, by what is printed on it.
+pub const PadKey = struct {
+    deck: board.Deck,
+    key: Key,
+
+    pub const Key = enum { hot_cue, beat_loop, slip_loop, beat_jump };
 };
 
 pub const Field = union(enum) {
@@ -96,7 +127,7 @@ pub const map = [_]Row{
     .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x10 }, .reads = .charted },
     .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x08 }, .reads = .charted },
     // DECK QUANTIZE button, 1 while pressed: validated
-    .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x80 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x80 }, .reads = .{ .control = .quantize } },
     // Browse rotation: candidate, with sign confirmed in the charting sitting's marked
     // capture (../xz-vault/sittings/20261123-first-trip-zlktr/):
     // five clockwise clicks increase the counter by five, anticlockwise returns it.
@@ -145,6 +176,45 @@ pub const map = [_]Row{
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .right } } },
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .left } } },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .right } } },
+    // The pad mode keys (HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP), the eight pads, 4 BEAT,
+    // CUE/LOOP CALL next and previous, MEMORY and DELETE: candidates, each 1 while it is down,
+    // the right deck's the left's byte plus 12. Read from the same reading of this reply as
+    // the loop keys above; never seen pressed on the unit. The mode keys before the pads, so
+    // that a mode key and a pad in one reply are told the mode first; the pads in their order
+    .{ .link = .power, .offset = 6, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .hot_cue } } } },
+    .{ .link = .power, .offset = 18, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .hot_cue } } } },
+    .{ .link = .power, .offset = 6, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } } } },
+    .{ .link = .power, .offset = 18, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .beat_loop } } } },
+    .{ .link = .power, .offset = 6, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .slip_loop } } } },
+    .{ .link = .power, .offset = 18, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .slip_loop } } } },
+    .{ .link = .power, .offset = 6, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .beat_jump } } } },
+    .{ .link = .power, .offset = 18, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .beat_jump } } } },
+    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 0 } } } },
+    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 1 } } } },
+    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 2 } } } },
+    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 3 } } } },
+    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 4 } } } },
+    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 5 } } } },
+    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 6 } } } },
+    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 7 } } } },
+    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 0 } } } },
+    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 1 } } } },
+    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 2 } } } },
+    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 3 } } } },
+    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 4 } } } },
+    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 5 } } } },
+    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 6 } } } },
+    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 7 } } } },
+    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .four_beat = .left } } },
+    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .four_beat = .right } } },
+    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .call_next = .left } } },
+    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .call_next = .right } } },
+    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .call_previous = .left } } },
+    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .call_previous = .right } } },
+    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .memory = .left } } },
+    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .memory = .right } } },
+    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .delete = .left } } },
+    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .delete = .right } } },
     // The standby key (REC), 1 while pressed (after 20 ms), and one more key, which not
     // known: the power controller's firmware (xz-linux's mculink spec, power-controller.md,
     // "The reply"); the stock host's reading names byte 24 "USB REC"
@@ -316,7 +386,7 @@ test "a reply off the unit passes the check and gives both tempo sliders where t
     try testing.expect(links.checked(&first));
     const levels = d.feed(.power, .{ .t_ns = 5, .seq = 40, .bytes = &first }, &out);
     // the link's first reply: every control on it as it stands, the sliders first
-    try testing.expectEqual(@as(usize, 17), levels.len);
+    try testing.expectEqual(@as(usize, 51), levels.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 8156, .t_ns = 5, .level = true }, levels[0]);
     try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 0, .t_ns = 5, .level = true }, levels[1]);
     // its keys up and its knobs at 0
@@ -353,7 +423,7 @@ test "a reply that repeats tells nothing; a reply after a gap tells levels" {
     try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &same }, &out).len);
     // seq 2 was never read: nothing is known of what happened between
     const after = d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = &same }, &out);
-    try testing.expectEqual(@as(usize, 17), after.len);
+    try testing.expectEqual(@as(usize, 51), after.len);
     for (after) |change| try testing.expect(change.level);
 }
 
@@ -376,31 +446,94 @@ test "a reply that fails its check changes nothing" {
     try testing.expectEqual(@as(u32, 2), d.bad_check[power]);
 }
 
-test "the browse encoder is told; a byte the map knows and binds to nothing is not uncharted; any other is" {
+test "the browse encoder and QUANTIZE are told; a byte the map knows and binds to nothing is not uncharted; any other is" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
     var f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 24, 1 } });
-    // the link's first reply: each of its controls as it stands, the two LOAD keys up
+    // the link's first reply: each of its controls as it stands, QUANTIZE and the two LOAD
+    // keys up
     const levels = d.feed(.mixer, .{ .t_ns = 0, .seq = 0, .bytes = &f }, &out);
-    try testing.expectEqual(@as(usize, 6), levels.len);
-    try testing.expectEqual(Change{ .control = .browse, .value = 0x8000, .t_ns = 0, .level = true }, levels[0]);
-    try testing.expectEqual(Change{ .control = .{ .load = .left }, .value = 0, .t_ns = 0, .level = true }, levels[1]);
-    try testing.expectEqual(Change{ .control = .{ .load = .right }, .value = 0, .t_ns = 0, .level = true }, levels[2]);
+    try testing.expectEqual(@as(usize, 7), levels.len);
+    try testing.expectEqual(Change{ .control = .quantize, .value = 0, .t_ns = 0, .level = true }, levels[0]);
+    try testing.expectEqual(Change{ .control = .browse, .value = 0x8000, .t_ns = 0, .level = true }, levels[1]);
+    try testing.expectEqual(Change{ .control = .{ .load = .left }, .value = 0, .t_ns = 0, .level = true }, levels[2]);
+    try testing.expectEqual(Change{ .control = .{ .load = .right }, .value = 0, .t_ns = 0, .level = true }, levels[3]);
 
     // the browse encoder a step on
     f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 21, 1 }, .{ 24, 1 } });
     const turned = d.feed(.mixer, .{ .t_ns = 1, .seq = 1, .bytes = &f }, &out);
     try testing.expectEqual(Change{ .control = .browse, .value = 0x8001, .t_ns = 1, .level = false }, turned[0]);
 
-    // quantize pressed and a channel fader down to its stop: known bytes, no control
-    f = reply(.mixer, &.{ .{ 17, 0x80 }, .{ 20, 0x80 }, .{ 21, 1 }, .{ 24, 0 } });
+    // a channel fader down to its stop, byte 24: a known byte, no control
+    f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 21, 1 }, .{ 24, 0 } });
     try testing.expectEqual(@as(usize, 0), d.feed(.mixer, .{ .t_ns = 2, .seq = 2, .bytes = &f }, &out).len);
     try testing.expectEqual(@as(u32, 0), d.uncharted);
 
-    // bit 0 of the quantize button's byte belongs to no row
+    // QUANTIZE pressed, byte 17 bit 7: told, alone
+    f = reply(.mixer, &.{ .{ 17, 0x80 }, .{ 20, 0x80 }, .{ 21, 1 } });
+    const pressed = d.feed(.mixer, .{ .t_ns = 3, .seq = 3, .bytes = &f }, &out);
+    try testing.expectEqual(@as(usize, 1), pressed.len);
+    try testing.expectEqual(Change{ .control = .quantize, .value = 1, .t_ns = 3, .level = false }, pressed[0]);
+    try testing.expectEqual(@as(u32, 0), d.uncharted);
+
+    // bit 0 of the QUANTIZE key's byte belongs to no row
     f = reply(.mixer, &.{ .{ 17, 0x81 }, .{ 20, 0x80 }, .{ 21, 1 } });
-    try testing.expectEqual(@as(usize, 0), d.feed(.mixer, .{ .t_ns = 3, .seq = 3, .bytes = &f }, &out).len);
+    try testing.expectEqual(@as(usize, 0), d.feed(.mixer, .{ .t_ns = 4, .seq = 4, .bytes = &f }, &out).len);
     try testing.expectEqual(@as(u32, 1), d.uncharted);
+}
+
+test "a deck's pads are a bit each of one byte, told in the pads' order after its pad mode key; the right deck's are the left's bytes plus 12" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &reply(.power, &.{}) }, &out);
+    // the left deck's BEAT LOOP key, byte 6 bit 1, and its pads 1, 3 and 8, byte 7 bits 0, 2
+    // and 7, down in one reply
+    const left = d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &reply(.power, &.{ .{ 6, 0x02 }, .{ 7, 0x85 } }) }, &out);
+    try testing.expectEqual(@as(usize, 4), left.len);
+    try testing.expectEqual(Change{ .control = .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } }, .value = 1, .t_ns = 1, .level = false }, left[0]);
+    for ([_]u3{ 0, 2, 7 }, left[1..]) |n, told| {
+        try testing.expectEqual(Change{ .control = .{ .pad = .{ .deck = .left, .n = n } }, .value = 1, .t_ns = 1, .level = false }, told);
+    }
+    // the right deck's BEAT JUMP key, byte 18 bit 3, and all eight of its pads, byte 19, the
+    // left's held: the right's alone, each pad once, 1 to 8
+    const right = d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &reply(.power, &.{ .{ 6, 0x02 }, .{ 7, 0x85 }, .{ 18, 0x08 }, .{ 19, 0xff } }) }, &out);
+    try testing.expectEqual(@as(usize, 1 + pads), right.len);
+    try testing.expectEqual(Change{ .control = .{ .pad_mode = .{ .deck = .right, .key = .beat_jump } }, .value = 1, .t_ns = 2, .level = false }, right[0]);
+    for (right[1..], 0..) |told, n| {
+        try testing.expectEqual(Change{ .control = .{ .pad = .{ .deck = .right, .n = @intCast(n) } }, .value = 1, .t_ns = 2, .level = false }, told);
+    }
+    try testing.expectEqual(@as(u32, 0), d.uncharted);
+}
+
+test "4 BEAT, CALL next and previous, MEMORY and DELETE are bits 2, 4, 5, 6 and 7 of LOOP IN's byte, each told alone" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &reply(.power, &.{}) }, &out);
+    const keys = [_]struct { u8, Control }{
+        .{ 0x04, .{ .four_beat = .left } },
+        .{ 0x10, .{ .call_next = .left } },
+        .{ 0x20, .{ .call_previous = .left } },
+        .{ 0x40, .{ .memory = .left } },
+        .{ 0x80, .{ .delete = .left } },
+    };
+    var seq: u32 = 1;
+    for (keys) |key| {
+        // LOOP IN, bit 0 of the same byte, held throughout: it is told once, with the first
+        const told = d.feed(.power, .{ .t_ns = seq, .seq = seq, .bytes = &reply(.power, &.{.{ 8, 0x01 | key[0] }}) }, &out);
+        try testing.expectEqual(Change{ .control = key[1], .value = 1, .t_ns = seq, .level = false }, told[told.len - 1]);
+        try testing.expectEqual(@as(usize, if (seq == 1) 2 else 1), told.len);
+        seq += 1;
+        // let go, LOOP IN still down
+        const up = d.feed(.power, .{ .t_ns = seq, .seq = seq, .bytes = &reply(.power, &.{.{ 8, 0x01 }}) }, &out);
+        try testing.expectEqual(@as(usize, 1), up.len);
+        try testing.expectEqual(Change{ .control = key[1], .value = 0, .t_ns = seq, .level = false }, up[0]);
+        seq += 1;
+    }
+    // the right deck's DELETE is byte 20 bit 7
+    const right = d.feed(.power, .{ .t_ns = seq, .seq = seq, .bytes = &reply(.power, &.{ .{ 8, 0x01 }, .{ 20, 0x80 } }) }, &out);
+    try testing.expectEqual(@as(usize, 1), right.len);
+    try testing.expectEqual(Change{ .control = .{ .delete = .right }, .value = 1, .t_ns = seq, .level = false }, right[0]);
+    try testing.expectEqual(@as(u32, 0), d.uncharted);
 }
 
 test "SHIFT and VINYL SPEED ADJUST moved in one reply are told SHIFT first" {
@@ -470,7 +603,8 @@ test "every row lies inside its link's checked bytes and no two rows of a link r
             try testing.expect(apart or bits_apart);
         }
     }
-    // the power controller's seventeen: each deck's slider, SHIFT, JOG MODE, TEMPO RESET, LOOP IN,
-    // LOOP OUT, RELOOP and knob, and the standby key
-    try testing.expectEqual(@as(usize, 17), max_changes);
+    // the power controller's fifty-one: each deck's slider, SHIFT, JOG MODE, TEMPO RESET, LOOP
+    // IN, LOOP OUT, RELOOP and knob, its four pad mode keys, its eight pads, 4 BEAT, CALL next
+    // and previous, MEMORY and DELETE, and the standby key
+    try testing.expectEqual(@as(usize, 51), max_changes);
 }

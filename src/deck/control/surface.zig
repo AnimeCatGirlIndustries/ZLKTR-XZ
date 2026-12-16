@@ -1,9 +1,9 @@
 //! A deck's controls as the controls thread holds them (spec/controls.md, "The controls
 //! thread's state"): SHIFT and JOG MODE held and their cool-downs, the brake, start and lift
 //! with the knob that sets them, the overlay's times, and the TEMPO slider's reading. What
-//! the deck is given of it is one published `engine.command.Surface`, levels it reads once a
-//! turn (spec/deck.md, "The surface"). `step` alone changes it; this file says what it is and
-//! answers what it says.
+//! the deck is given of it, with the machine's QUANTIZE, is one published
+//! `engine.command.Surface`, levels it reads once a turn (spec/deck.md, "The surface"). `step`
+//! alone changes it; this file says what it is and answers what it says.
 //!
 //! What the controls mean is zlktr-core's `control` (its docs/spec/control.md): a key held
 //! with its cool-down, the vinyl times with the knob's catch-up, the lock and the presets,
@@ -122,8 +122,9 @@ pub const Deck = struct {
         return .none;
     }
 
-    /// What the deck is given.
-    pub fn published(self: Deck) command.Surface {
+    /// What the deck is given: its own levels, and `quantize`, the machine's QUANTIZE, which
+    /// is one for every deck.
+    pub fn published(self: Deck, quantize: bool) command.Surface {
         const t = self.vinyl.times;
         return .{
             .shift = self.down(),
@@ -132,6 +133,7 @@ pub const Deck = struct {
             .lift_ms = @intCast(t.lift_ms),
             .adjust = self.adjust(),
             .slider = self.slider,
+            .quantize = quantize,
         };
     }
 };
@@ -147,11 +149,11 @@ test "to the deck SHIFT is down while held and up at once when let go: its cool-
     var d: Deck = .{};
     d.shift = d.shift.next(true, at(1_000), cool_down_ns);
     try testing.expect(d.down());
-    try testing.expect(d.published().shift);
+    try testing.expect(d.published(false).shift);
     d.shift = d.shift.next(false, at(2_000), cool_down_ns);
     try testing.expect(d.shift.holding(at(2_000)));
     try testing.expect(!d.down());
-    try testing.expect(!d.published().shift);
+    try testing.expect(!d.published(false).shift);
 }
 
 test "the brake knob sets the brake; with SHIFT held or cooling the start; with JOG MODE held or cooling the lift" {
@@ -196,10 +198,11 @@ test "the slider is given the deck when it asks another tempo, or as a level, ea
     // as a level: where it stands, given again
     try testing.expect(d.slide(0, true));
     try testing.expect(d.slide(-12, false));
-    try testing.expectEqual(command.Slider{ .ppm = -12, .readings = 3 }, d.published().slider.?);
+    try testing.expectEqual(command.Slider{ .ppm = -12, .readings = 3 }, d.published(false).slider.?);
 }
 
-test "the deck is given SHIFT down, its three times and the slider" {
+test "the deck is given SHIFT down, its three times and the slider, and the machine's QUANTIZE as it is" {
     const d: Deck = .{ .shift = .down, .vinyl = .{ .times = .{ .brake_ms = 700, .start_ms = 2_000, .lift_ms = 250 } }, .slider = .{ .ppm = 5, .readings = 9 } };
-    try testing.expectEqual(command.Surface{ .shift = true, .brake_ms = 700, .start_ms = 2_000, .lift_ms = 250, .slider = .{ .ppm = 5, .readings = 9 } }, d.published());
+    try testing.expectEqual(command.Surface{ .shift = true, .brake_ms = 700, .start_ms = 2_000, .lift_ms = 250, .slider = .{ .ppm = 5, .readings = 9 } }, d.published(false));
+    try testing.expectEqual(command.Surface{ .shift = true, .brake_ms = 700, .start_ms = 2_000, .lift_ms = 250, .slider = .{ .ppm = 5, .readings = 9 }, .quantize = true }, d.published(true));
 }

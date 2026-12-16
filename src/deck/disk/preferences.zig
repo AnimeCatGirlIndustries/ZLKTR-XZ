@@ -44,14 +44,16 @@ const Codec = core.config_file.Codec(Table);
 pub const file_name = core.config_file.name;
 
 /// What the controller holds of the settings: each deck's four (core's `control.vinyl.Kept`),
-/// and the jogs' display and the mixer's settings, one for the machine. Plain, no rules: the
-/// controller's step makes them.
+/// and the jogs' display, the mixer's settings and QUANTIZE, one for the machine. Plain, no
+/// rules: the controller's step makes them.
 pub const Preferences = struct {
     deck: [board.decks]Kept = @splat((core.control.Vinyl{}).kept()),
     /// What both jogs' displays show; simple by default.
     jog_display: jog_display.Mode = .simple,
     /// The mixer's settings, written in its frame.
     mixer: mixer_frame.Settings = .{},
+    /// QUANTIZE, as its key last left it: on until the key says otherwise.
+    quantize: bool = true,
 
     /// As the table's values.
     pub fn values(self: *const Preferences) Table.Values {
@@ -71,6 +73,7 @@ pub const Preferences = struct {
         out.set(row.eq_curve, null, @backingInt(m.eq_curve));
         out.set(row.master_eq, null, @backingInt(m.master_eq));
         out.set(row.peak_limiter, null, @intFromBool(m.peak_limiter));
+        out.set(row.quantize, null, @intFromBool(self.quantize));
         return out;
     }
 
@@ -94,6 +97,7 @@ pub const Preferences = struct {
             .master_eq = @fromBackingInt(@intCast(from.v[row.master_eq][0])),
             .peak_limiter = from.v[row.peak_limiter][0] != 0,
         };
+        out.quantize = from.v[row.quantize][0] != 0;
         return out;
     }
 };
@@ -108,6 +112,7 @@ const row = struct {
     const eq_curve = Table.find("mixer.eq_curve").?;
     const master_eq = Table.find("mixer.master_eq").?;
     const peak_limiter = Table.find("mixer.peak_limiter").?;
+    const quantize = Table.find("quantize").?;
 };
 
 /// A mixer setting's row is one for the machine, a choice whose options are `E`'s values in
@@ -142,6 +147,9 @@ comptime {
     mixerChoice(row.master_eq, mixer_frame.MasterEq, m.master_eq, null);
     std.debug.assert(Table.rows[row.peak_limiter].kind == .boolean and Table.rows[row.peak_limiter].scope == .one);
     std.debug.assert(Table.rows[row.peak_limiter].default == @intFromBool(m.peak_limiter));
+    // QUANTIZE: one for the machine, on or off, its default the field's
+    std.debug.assert(Table.rows[row.quantize].kind == .boolean and Table.rows[row.quantize].scope == .one);
+    std.debug.assert(Table.rows[row.quantize].default == @intFromBool((Preferences{}).quantize));
 }
 
 /// What came of a job, for the log; a file read is also for the controller.
@@ -686,4 +694,22 @@ test "the jogs' display is one line for the machine, by its option's name; simpl
     try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse("jog.display = info\n", .drive, &defaults, &back));
     try testing.expectEqual(jog_display.Mode.info, Preferences.of(&back).jog_display);
     try testing.expectEqual(core.config_file.Result{ .refused = .{ .line = 1, .why = .wrong_value } }, Codec.parse("jog.display = big\n", .drive, &defaults, &back));
+}
+
+test "QUANTIZE is one line for the machine; on, the default, writes nothing; off, and back" {
+    var p: Preferences = .{};
+    const defaults: Table.Values = .defaults();
+    var out: [256]u8 = undefined;
+    try testing.expect(p.quantize);
+    const plain = p.values();
+    try testing.expectEqualStrings("", Codec.write(&plain, &defaults, &out).?);
+    p.quantize = false;
+    const values = p.values();
+    const text = Codec.write(&values, &defaults, &out).?;
+    try testing.expectEqualStrings("quantize = off\n", text);
+    var back: Table.Values = undefined;
+    try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse(text, .drive, &defaults, &back));
+    try testing.expect(!Preferences.of(&back).quantize);
+    try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse("quantize = on\n", .drive, &defaults, &back));
+    try testing.expect(Preferences.of(&back).quantize);
 }

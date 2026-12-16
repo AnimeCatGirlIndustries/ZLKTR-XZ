@@ -113,11 +113,19 @@ no stream of bad records holds a turn.
 |---:|---|---|---|
 | 0–1 | `vinyl_speed` left | VINYL SPEED ADJUST, 10 bits, high byte first, 0 at one stop, about 1,023 at the other; which stop is 0 is not recorded. One of the controller's two 16-bit values (0–1, 12–13), whose measure it does not say | candidate |
 | 2–3 | `tempo` left | TEMPO slider, 14 bits used, larger towards the top | validated |
+| 6, `0x01` to `0x08` | `pad_mode` left | the pad mode keys, HOT CUE, BEAT LOOP, SLIP LOOP and BEAT JUMP, a bit each in that order, 1 while down | candidate, from the stock host's reading; not seen on the unit |
+| 7 | `pad` left | the eight pads, a bit each from pad 1, 1 while down | as 6 |
+| 8, `0x01`, `0x02` | `loop_in`, `loop_out` left | LOOP IN and LOOP OUT, 1 while down | as 6 |
+| 8, `0x04` | `four_beat` left | 4 BEAT, 1 while down | as 6 |
+| 8, `0x10`, `0x20` | `call_next`, `call_previous` left | CUE/LOOP CALL, next and previous, 1 while down | as 6 |
+| 8, `0x40`, `0x80` | `memory`, `delete` left | CUE/LOOP MEMORY and DELETE, 1 while down | as 6 |
+| 9, `0x01` | `reloop` left | RELOOP/EXIT, 1 while down | as 6 |
 | 9, `0x08` | `jog_mode` left | JOG MODE (printed VINYL), 1 while down | candidate |
 | 9, `0x80` | `tempo_reset` left | TEMPO RESET, 1 while down | candidate |
 | 11, `0x01` | `shift` left | SHIFT, 1 while down | candidate |
 | 12–13 | `vinyl_speed` right | as 0–1 | candidate |
 | 14–15 | `tempo` right | as 2–3 | validated |
+| 18–21 | the right deck's pad mode keys, pads, loop keys, 4 BEAT, CALL, MEMORY, DELETE and RELOOP/EXIT | as 6 to 9 | as 6 |
 | 21, `0x08` | `jog_mode` right | as 9 | candidate |
 | 21, `0x80` | `tempo_reset` right | as 9 | candidate |
 | 23, `0x01` | `shift` right | as 11 | candidate |
@@ -128,8 +136,10 @@ no stream of bad records holds a turn.
 | 32–33 | the check | | |
 
 The right deck's keys are each the left's byte plus 12. Bytes 2–5 and 14–17 are analogue
-readings and 6–11 and 18–23 keys, 7 and 19 the eight pads of each deck; the rest of those is
-unread. No byte reports the mute, the supply or the controller's state.
+readings and 6–11 and 18–23 keys, 7 and 19 the eight pads of each deck; what of those no row
+above names is unread. What the controls do with each key is [controls.md](controls.md), "The
+pads and the rest of the cue and loop keys". No byte reports the mute, the supply or the
+controller's state.
 
 ### Written
 
@@ -166,7 +176,7 @@ deck's block, on and off every quarter second for some 5 s, then on
 | 16, `0x08` | `menu` | MENU, 1 while down | candidate |
 | 17, `0x10` | `load` left | LOAD 1, 1 while down | validated |
 | 17, `0x20` | `load` right | LOAD 2, 1 while down | validated |
-| 17, `0x80` | known, bound to nothing | DECK QUANTIZE, 1 while down | validated |
+| 17, `0x80` | `quantize` | DECK QUANTIZE, 1 while down | validated |
 | 19, `0x01` | `browse_push` | the rotary selector pushed, 1 while down; bit 7 of the byte also moves for a moment at a push | candidate |
 | 20–21 | `browse` | the rotary selector's counter, around `0x8000`, one a detent, rising clockwise | candidate |
 | 24 | known, bound to nothing | channel 1's on-air flag, 1 when the mixer's own rule says the channel is on air: its fader past the curve's threshold, its EQ knobs, the crossfader and more (mixer.md). The play meter binds it as `on_air` ([controls.md](controls.md)) | validated, with a fader moved alone |
