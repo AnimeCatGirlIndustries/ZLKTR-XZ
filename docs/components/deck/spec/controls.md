@@ -62,7 +62,7 @@ every `deck.jog.reopen_ms` (1,000), the others by the controls on its tick.
 ## The jog's reply
 
 24 bytes, in the order the kernel's link driver hands them over (`jog/reply.zig`). What each
-byte means was read on 2026-11-25 by this line's session from the stock application's own
+byte means was read on 2026-11-25 by the jog line's session of that time ("Deck thread architecture and performance") from the stock application's own
 reading of the reply in its version 1.26, from the unit's service schematics, and from the
 first sitting's log ([The readings](#the-readings)): no other field, no wider counter and no
 timestamp is in the reply.
@@ -95,7 +95,7 @@ this project with the charting probe built from `main` of that day (up to `7c952
 link's replies logged while each control was worked. Of the jogs: a slow turn by hand on a
 stopped deck on each, the left jog's at 44 to 48 s of the log (950 replies) and the right's
 at 107 to 111 s (1,046 replies), three touches, and the left jog's let-go at 1,388.4 s. Read
-from it on 2026-11-25 by this line's session:
+from it on 2026-11-25 by the jog line's session of that time ("Deck thread architecture and performance"):
 
 | Reading | Value |
 |---|---|
@@ -107,7 +107,7 @@ from it on 2026-11-25 by this line's session:
 
 **The two slow turns replayed** through the program's own tracker, platter and deck
 (`tools/jog-replay/`, the log's replies made a trace by `chart_trace.py`), on a stopped deck,
-on `main` at `2d65c83`, 2026-12-12, by this line's session:
+on `main` at `2d65c83`, 2026-12-12, by the jog line's session of that time ("Deck thread architecture and performance"):
 
 | Turn | Held | Fastest | Strayed at most, band 24 / no band | Silent blocks while moving, band 24 / no band | Ended |
 |---|---|---|---|---|---|
