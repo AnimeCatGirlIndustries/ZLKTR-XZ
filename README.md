@@ -48,7 +48,9 @@ written in Zig and runs on Linux only.
 You need Zig 0.17.1 and a checkout of
 [ZLKTR-Core](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core). The build takes the
 core library at the commit `core.lock` names, out of that checkout's repository; it looks
-for a directory `zlktr-core` beside this one, or where `-Dzlktr-core=PATH` says.
+for a directory `zlktr-core` beside this one (inside the
+[ZLKTR](https://github.com/AnimeCatGirlIndustries/ZLKTR) umbrella or a worktree of it, the
+umbrella's), or where `-Dzlktr-core=PATH` says.
 
 ```sh
 zig build fmt        # checks the sources' format; changes nothing

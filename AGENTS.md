@@ -59,8 +59,9 @@ owner asks, ship it, and fix forward.
 
 The shared library is `zlktr-core`, imported as `zlktr_core`. The build takes it at the
 commit `core.lock` names, out of core's repository (found through `-Dzlktr-core=PATH`, by
-default the umbrella's `zlktr-core` inside `ZLKTR`, else the checkout beside the main one:
-`zbuild/sibling.zig`), never from what a checkout happens to hold. A
+default the `zlktr-core` of the umbrella `ZLKTR`, or of the umbrella's worktree this checkout
+lies in, else the checkout beside the main one: `zbuild/sibling.zig`), never from what a
+checkout happens to hold. A
 change in core reaches this project in the commit that moves `core.lock`, which is checked
 and landed like any other; a change that adopts a new piece of core moves the lock in the
 same commit. What core holds is imported, never copied.
@@ -79,9 +80,9 @@ A test is `pure` (beside its code), `system` (`tests/system/`) or `machine`
 (`tests/machine/`); the catalog is `zbuild/tests.zig`. No test is skipped and none is gated
 on the host.
 
-The emulator is for what needs the machine and nothing else. It has no microcontrollers, no
-real GPU and no desktop: a pass there says nothing about the jog's feel, the picture on the
-panel, or a real peer.
+The emulator is for what needs the machine and nothing else. Its microcontrollers are
+models, and it has no real GPU and no desktop: a pass there says nothing about the jog's
+feel, the picture on the panel, or a real peer.
 
 | A change to | Needs, beyond `fmt`, `build`, `test` |
 |---|---|
@@ -134,14 +135,18 @@ and why.
 
 ## Landing work
 
-1. Work on a branch in your own worktree under `.claude/worktrees/`, cut from `main`.
+1. Work on a branch cut from `main`: in your own worktree under `.claude/worktrees/`, or,
+   for work across projects, in this project's clone in a worktree of the umbrella (the
+   umbrella's README, "Working in a worktree"), where the clone itself holds the branch.
 2. Stage by path. Never `git add -A`, `commit -a` or `git stash pop`.
 3. Push the branch, at its first commit and whenever it moves: `git push -u origin BRANCH`.
    The checks run on it there, and it can be read by the owner or by a session asked to
    review it. A review is asked for with a pull request (`gh pr create`).
 4. Land it yourself: `tools/land` (add `--area AREA` for each area the table names). It
-   rebases the branch onto `main`, runs the checks, fast-forwards `main` when they pass,
-   pushes `main` to `origin`, and prunes the build caches. One landing at a time; the script holds the lock.
+   brings `main` up to `origin`'s, rebases the branch onto it, runs the checks,
+   fast-forwards `main` when they pass, pushes `main` to `origin`, and prunes the build
+   caches. One landing at a time on the machine; the script holds the lock. In a clone that
+   holds the branch itself it lands in place, with no checkout of `main`.
 5. Delete the branch, its worktree and its branch on `origin`
    (`git push origin --delete BRANCH`) once it has landed.
 
@@ -238,7 +243,13 @@ Evidence goes to `../xz-vault`; a document here points to it by path and says wh
 
 ## Other projects
 
-Nothing is written in another project's tree. A change another project needs is asked of
-its session by message: `zlktr-core` (the shared library), `zlktr-desktop`, `linux` (the
-kernel), `emu` (the emulator), `uboot`, `xzii-services` (the unit's controller and leases).
-`../xzii` is the old project, read-only.
+The projects are the umbrella's submodules: `zlktr-core` (the shared library),
+`zlktr-desktop`, `xz-linux` (the kernel), `xz-emu` (the emulator), `xz-uboot`,
+`xzii-services` (the unit's controller and leases). A piece of work that crosses them is one
+plan, made by one session in a worktree of the umbrella, each project's part on a branch of
+that project and landed by that project's rules (the owner, 2026-12-16: "We are no longer
+siloing ourselves to just one subsystem. If we need to make changes to core, xz, and the
+emulator; that needs to be part of a cohesive plan, and done in this session as well").
+Nothing is written in another checkout's working tree: a session works in its own clones,
+and asks a session that holds uncommitted work to commit it. `../xzii` is the old project,
+read-only.

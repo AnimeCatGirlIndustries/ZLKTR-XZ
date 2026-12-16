@@ -7,8 +7,10 @@
 //! and two builds of one commit of this project are of one core.
 //!
 //! The repository is found through a checkout of it: the option `-Dzlktr-core=PATH`, by
-//! default the projects' `zlktr-core`, in the umbrella or beside the main checkout (zbuild/sibling.zig). Any checkout or
-//! worktree of core serves, since they share their commits.
+//! default the projects' `zlktr-core`: in the umbrella, in the umbrella's worktree this
+//! checkout lies in, or beside the main checkout (zbuild/sibling.zig). Any checkout or
+//! worktree of core serves, since they share their commits; a clone in a worktree of the
+//! umbrella also holds what was committed there and is not yet on core's `main`.
 //!
 //! Not a dependency in build.zig.zon: a `.path` there is relative to the checkout, and a
 //! worktree lies at another depth from `../zlktr-core` than the main checkout does.

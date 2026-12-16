@@ -1,14 +1,18 @@
 #!/bin/bash
-# Land this worktree's branch on main: rebase it onto main, run the checks the change needs,
-# fast-forward main when they pass, and push main to origin. One landing at a time. Then the
-# build caches are pruned, so the disk does not fill: this worktree's, which its branch has
-# landed from, and any other checkout's or the global one over `cache_cap_gb` that no running
-# `zig` is using (each is made again by its next build).
+# Land this worktree's branch on main: bring main up to origin's, rebase the branch onto it,
+# run the checks the change needs, fast-forward main when they pass, and push main to origin.
+# One landing at a time. Then the build caches are pruned, so the disk does not fill: this
+# worktree's, which its branch has landed from, and any other checkout's or the global one
+# over `cache_cap_gb` that no running `zig` is using (each is made again by its next build).
 #
 #   tools/land [--area AREA]...
 #
 # Each --area runs that area's machine tests on the emulator (AGENTS.md says which a change
 # needs; ZLKTR_HOLDER must name the session). A change to documents alone runs no check.
+#
+# Run in a worktree, it lands through the main checkout, which holds `main`. Run in a main
+# checkout that holds the branch itself (a clone in a worktree of the umbrella is worked in
+# so), it lands in place: `main` is a branch nothing has checked out, moved with origin's.
 set -euo pipefail
 
 areas=()
@@ -21,19 +25,39 @@ done
 
 branch=$(git rev-parse --abbrev-ref HEAD)
 common=$(git rev-parse --path-format=absolute --git-common-dir)
-# the main checkout, by the layout (zbuild/sibling.zig): inside the umbrella the common
-# directory is <umbrella>/.git/modules/<name>, standalone it is the main checkout's .git
+# this repository's main checkout, and the repository every clone of this project on the
+# machine locks a landing in, by the layout (zbuild/sibling.zig): in the umbrella the common
+# directory is <umbrella>/.git/modules/<name>; in a worktree of the umbrella it is
+# <umbrella>/.git/worktrees/<worktree>/modules/<name>, a clone whose main checkout lies in
+# that worktree's directory (git keeps it in `gitdir` beside `modules`); standalone it is the
+# main checkout's .git
 case "$common" in
-    */.git/modules/*) main_checkout="${common%%/.git/modules/*}/${common##*/.git/modules/}" ;;
-    *) main_checkout=$(dirname "$common") ;;
+    */.git/worktrees/*/modules/*)
+        keeper=${common%/modules/*}
+        kept=$(cat "$keeper/gitdir")
+        case "$kept" in /*) ;; *) kept="$keeper/$kept" ;; esac
+        main_checkout="$(cd "$(dirname "$kept")" && pwd)/${common##*/modules/}"
+        shared="${keeper%/.git/worktrees/*}/.git/modules/${common##*/modules/}" ;;
+    */.git/modules/*)
+        main_checkout="${common%%/.git/modules/*}/${common##*/.git/modules/}"
+        shared=$common ;;
+    *)
+        main_checkout=$(dirname "$common")
+        shared=$common ;;
 esac
-[ "$branch" != main ] || { echo "land: this is main; land a branch from its own worktree" >&2; exit 64; }
+[ "$branch" != main ] || { echo "land: this is main; land a branch" >&2; exit 64; }
+[ "$branch" != HEAD ] || { echo "land: no branch is checked out here" >&2; exit 64; }
 [ -z "$(git status --porcelain)" ] || { echo "land: uncommitted changes here; commit them first" >&2; exit 65; }
-[ -z "$(git -C "$main_checkout" status --porcelain)" ] || { echo "land: the main checkout ($main_checkout) has uncommitted changes" >&2; exit 65; }
-[ "$(git -C "$main_checkout" rev-parse --abbrev-ref HEAD)" = main ] || { echo "land: the main checkout is not on main" >&2; exit 65; }
+if [ "$(git rev-parse --show-toplevel)" = "$main_checkout" ]; then
+    in_place=yes
+else
+    in_place=
+    [ -z "$(git -C "$main_checkout" status --porcelain)" ] || { echo "land: the main checkout ($main_checkout) has uncommitted changes" >&2; exit 65; }
+    [ "$(git -C "$main_checkout" rev-parse --abbrev-ref HEAD)" = main ] || { echo "land: the main checkout is not on main" >&2; exit 65; }
+fi
 
-# one landing at a time: the lock is a directory, with the holder's pid inside
-lock="$common/land.lock"
+# one landing at a time on this machine: the lock is a directory, with the holder's pid inside
+lock="$shared/land.lock"
 while ! mkdir "$lock" 2>/dev/null; do
     holder=$(cat "$lock/pid" 2>/dev/null || echo)
     if [ -n "$holder" ] && ! ps -p "$holder" >/dev/null 2>&1; then
@@ -46,6 +70,15 @@ while ! mkdir "$lock" 2>/dev/null; do
 done
 echo $$ > "$lock/pid"
 trap 'rm -rf "$lock"' EXIT
+
+# main follows origin's, where another clone's landing shows; a main ahead of origin's (a
+# landing whose push failed) stays, and one that has parted from it stops the landing
+if [ -n "$in_place" ]; then
+    git fetch origin main:main || { echo "land: main here does not fast-forward to origin's" >&2; exit 66; }
+else
+    git fetch origin main
+    git -C "$main_checkout" merge --ff-only origin/main || { echo "land: main here does not fast-forward to origin's" >&2; exit 66; }
+fi
 
 git rebase main || { git rebase --abort; echo "land: $branch does not rebase onto main; rebase it by hand" >&2; exit 66; }
 
@@ -62,14 +95,21 @@ else
     echo "land: documents only; no check run"
 fi
 
-git -C "$main_checkout" merge --ff-only "$branch"
-echo "land: main is $(git rev-parse --short main), from $branch"
+if [ -n "$in_place" ]; then
+    # nothing holds main: origin's moves first, and main here follows it
+    git push origin "$branch:main" || { echo "land: origin's main has moved, or refused the push; land again" >&2; exit 67; }
+    git fetch origin main:main
+    echo "land: main is $(git rev-parse --short main), from $branch"
+else
+    git -C "$main_checkout" merge --ff-only "$branch"
+    echo "land: main is $(git rev-parse --short main), from $branch"
 
-# main here is the truth; origin follows it. A push that fails leaves the landing done
-git -C "$main_checkout" push origin main || {
-    echo "land: main has landed here and is not on origin; push it: git push origin main" >&2
-    exit 67
-}
+    # a push that fails leaves the landing done here, and the next landing's push carries it
+    git -C "$main_checkout" push origin main || {
+        echo "land: main has landed here and is not on origin; push it: git push origin main" >&2
+        exit 67
+    }
+fi
 
 # the caches: a checkout's grows by every build and is never pruned by Zig
 cache_cap_gb=10
@@ -81,10 +121,12 @@ prune() {
     echo "land: pruned $cache ($(du -sh "$cache" | cut -f1))"
     rm -rf "$cache"
 }
-prune "$PWD/.zig-cache" ""
+# a worktree's branch has landed and its cache is done with; a checkout landed in place
+# is worked in again, and keeps its cache under the cap like any other
+[ -n "$in_place" ] || prune "$PWD/.zig-cache" ""
 for checkout in "$main_checkout" "$main_checkout"/.claude/worktrees/*; do
     cache="$checkout/.zig-cache"
-    [ "$checkout" != "$PWD" ] && [ -d "$cache" ] || continue
+    { [ -n "$in_place" ] || [ "$checkout" != "$PWD" ]; } && [ -d "$cache" ] || continue
     [ "$(du -sk "$cache" | cut -f1)" -gt $((cache_cap_gb * 1024 * 1024)) ] && prune "$cache" "$checkout"
 done
 global=${ZIG_GLOBAL_CACHE_DIR:-$HOME/.cache/zig}

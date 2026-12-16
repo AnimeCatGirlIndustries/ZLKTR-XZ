@@ -6,11 +6,14 @@ carries them out.
 
 ## The lander
 
-One process lands every finished branch, one at a time, from one checkout. Two checkouts
-landing at once (the standalone one and the umbrella's `zlktr-xz`) are separate clones whose
-`land.lock` directories do not see each other: the second push is refused (`tools/land` never
-forces) and leaves that clone's local `main` ahead of `origin`, to be reset by hand. So exactly
-one checkout lands; from the retirement of the standalone sessions on, it is the umbrella's.
+Finished branches land one at a time. Inside the umbrella every clone of this project (the
+umbrella's `zlktr-xz`, and the clone in each worktree of the umbrella) takes one lock, in the
+umbrella's own repository of this project, and `tools/land` brings `main` up to `origin`'s
+before it rebases, so a landing made from one clone is under the next one made from another.
+A clone that holds the branch itself lands in place: it pushes the checked branch to
+`origin`'s `main`, never forcing, and a push refused because `origin` moved meanwhile is
+landed again. The standalone checkout beside the umbrella is retired and lands nothing: its
+lock is its own.
 
 Each pass, every two minutes:
 
