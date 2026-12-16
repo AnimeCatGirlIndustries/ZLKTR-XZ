@@ -43,7 +43,7 @@ Offsets are of the frame in the link driver's byte order.
 | 4 | the buttons' brightness less one, 2, in bits 0 to 3; the display mode in bits 4 and 5 (0 INFO, 1 SIMPLE, 2 ARTWORK) | `button_brightness_less_one`, `modeOf` | as captured; the mode named |
 | 5 | `22`: the display's brightness less one, 2, and the ring's brightness, 2 | `display_brightness_less_one`, `ring_brightness` | as captured |
 | 6 | the PLAY, CUE, LOOP IN and LOOP OUT lights: the deck's state in the stock program's patterns, and its loop's in those proposed for it ([links.md](links.md), "The patterns", "Proposed: the loop's lights"), as the controls thread gives them at the frame's making | `Lights`; `control/jog_view.zig`, `litOf`, `lightsOf` | named; the patterns candidate |
-| 7 | `83`: the JogRing light, the Vinyl light, the RT display flag (the backlight's gate); slip never | `header_7` | as captured |
+| 7 | `83`: the JogRing light, the Vinyl light, the RT display flag (the backlight's gate); `87` with the deck's SLIP on (bit 2) | `header7` | as captured; SLIP named, which the jog does not read |
 | 6, 7 in standby | both `00`: the four lights, the ring and Vinyl lights and the backlight's gate off, the records unchanged. Byte 0 bit 7, the jog's one-way standby, is never sent ([controls.md](controls.md), "Standby and wake") | `darken` | built; not seen at the unit |
 | 8 | `01 40`: the first record there, its length 64 | `record_head` | named |
 | 10 | the record's number, big endian | `Record.number` | ours |
@@ -53,7 +53,7 @@ Offsets are of the frame in the link driver's byte order.
 | 76 | `01 c0`: the second record there, on its second path, length 64 | `second_head` | named |
 | 78 | the frame counter, big endian | | the driver's |
 | 80 | the deck again | `sideOf` | named |
-| 82 | `20`: the logo on; the Slip light off | `logo_and_slip` | as captured |
+| 82 | `20`: the logo on; `21` with the deck's SLIP on, the Slip light (bit 0) | `logoAndSlip` | as captured; the light named, not seen at the unit |
 | 83, 84 | `01 01`: the Vinyl light, the JogRing light | `vinyl_and_ring` | as captured |
 | 93, 94 | `7f 7f`: no Jog light value | `no_jog_light` | named |
 | 144 | CRC-16/X-25 of bytes 0 to 143, big endian, then two zeros | | the driver's |
@@ -101,10 +101,10 @@ Two encodings of a time:
 
 | Offset | Width | No track | A track | Name in the code | Standing |
 |---:|---:|---|---|---|---|
-| 14 | 1 | `08` | `0c` at the cue, `08` playing, `0a` paused | `transportOf` | named; slip (bit 0) not built |
+| 14 | 1 | `08` | `0c` at the cue, `08` playing, `0a` paused; bit 0 set while slip holds the deck away, which opens 46 to 49 to the jog | `transportOf`, `Loaded.slip` | named |
 | 15 | 1 | `04`: auto cue | the same | `status_15` | as captured; on air, the time mode and the touch not sent |
 | 16 | 1 | master tempo and the tempo range: `40` left, `24` right | the same | `status16` | as captured: the decks' own are not sent |
-| 17 | 1 | `41`: vinyl mode, not the master | the same | `status_17` | as captured |
+| 17 | 1 | `41`: vinyl mode, not the master; `49` with the deck's SLIP on (bit 3) | the same | `status17` | as captured; SLIP named |
 | 18 | 1 | `01` | the same | `status_18` | as captured; the jog does not read it |
 | 21 | 1 | `5e` | `de`; `fe` with a BPM | `status21` | named: the BPM valid (bit 5) and the times valid (bit 7) from the view; bit 4 set, as in every capture |
 | 22 | 1 | `80`: no beat loop | the same | `no_beat_loop` | named |
@@ -116,7 +116,7 @@ Two encodings of a time:
 | 37 | 3 | `ff ff ff` | the loop's in time; with no loop the cue with bit 23 set; `ff ff ff` with neither | `Loaded.loop`, `Loaded.cue` | named |
 | 40 | 3 | `ff ff ff` | the loop's out time; `ff ff ff` with none | `Loaded.loop` | named |
 | 43 | 3 | `ff ff ff` | the cue's time; `ff ff ff` with none | `Loaded.cue` | named |
-| 46 | 4 | zero | the playhead, clock form, in the slip time's place | `Loaded.playhead` | as captured: the jog reads it only with slip on |
+| 46 | 4 | zero | the slip time, clock form: while slip holds the deck away, the place its motor has gone on to; else the playhead, as captured | `Loaded.slip`, `Loaded.playhead` | named: the jog reads it only with 14's bit 0 |
 | 50 | 2 | `99 95`: no BPM | the track's whole BPM and `00`; `99 95` with none | `no_bpm_50` | the whole BPM named; 51's meaning not known, written 0 |
 | 55 | 2 | `ff ff`: no cue countdown | the same | `no_cue_countdown` | named |
 | 59 | 2 | `99 59`: no BPM | the track's own BPM in tenths, 12 bits low byte first, `5` in 60's high nibble; `99 59` with none | `no_bpm_59` | named; the `5` as captured; the jog does not read it |
@@ -169,6 +169,7 @@ controls thread's clock.
 | `frames` | `length`, milliseconds | status 27; the `3f` record |
 | `cue` | `cue`, milliseconds | status 37 to 39 (the loop's start, with no loop) and 43 to 45 |
 | `loop`: `set` or `looping`, its `in` and `out` | `loop`, milliseconds; a start alone (`started`) or none is null | status 37 to 42 |
+| `slip`: while slip holds the deck away, the frame its motor has gone on to | `slip`, milliseconds, held to the track; null while nothing holds it away | status 14's bit 0, and 46 in the playhead's place |
 | the track's grid (below), at `heardFrame` | `bpm`: the track's own tempo there in hundredths of a beat a minute (core's `Grid.beatFramesAt`), a tempo alone the whole track's; null with no grid known of the load, with no beats, or past 655.35 | status 21's bit 5, 33, 34, 50 and 59; at their values for none when null |
 
 | Other source | Published by | Becomes |
@@ -177,6 +178,7 @@ controls thread's clock.
 | the lane's `lane.Marks` (the file's tags' grid) | the disk thread | the track's grid, kept a jog when the marks are published anew (`threads/Controls.zig`, `viewJogs`); given to `of` only while it is of the load the deck reports, so another load's grid is never this track's tempo |
 | the lane's `lane.Artwork` | the disk thread | the picture, when it fits and is of the load shown |
 | `step.State.jog_display` | the controls thread's own state | byte 4 of every frame, both jogs |
+| `step.State.surface[deck].slip`, the deck's SLIP as its key last left it | the controls thread's own state | header 7's bit 2, status 17's bit 3 and byte 82's bit 0, in every frame of that deck's jog |
 
 ## Which record goes next
 
@@ -235,10 +237,10 @@ One setting for both jogs.
 | What | Where | Kind |
 |---|---|---|
 | The frame's bytes for each record, the two time forms, the captured status rebuilt, the sender's order, the strip, the fragments, `pictureFits` | `src/deck/links/jog_display.zig` | pure |
-| A view from a report, its tempo from a grid; a strip from an overview | `src/deck/control/jog_view.zig` | pure |
+| A view from a report, its tempo from a grid, its slip's place; a strip from an overview | `src/deck/control/jog_view.zig` | pure |
 | The mode applied from a drive's settings; its line in `deck.conf` | `src/deck/control/step.zig`, `src/deck/disk/preferences.zig` | pure |
 | Where the JOG DISPLAY row is and that a touch falls on it; what the row says | core's `src/scene/targets.zig`, core's `src/scene/menu.zig` | pure |
-| Each jog written its deck's display; its track's tempo from the lane's marks, and none from another load's; the strip; the artwork; a jog's device removed and added while its frame waits; a jog read by its deck while written | `tests/machine/far/controls_test.zig` | machine, area `far` |
+| Each jog written its deck's display; its track's tempo from the lane's marks, and none from another load's; SLIP on after its key; the strip; the artwork; a jog's device removed and added while its frame waits; a jog read by its deck while written | `tests/machine/far/controls_test.zig` | machine, area `far` |
 | A jog's node read by one opener and written by another | `tests/machine/links/link_test.zig`, `tests/machine/far/links_test.zig` | machine, areas `links`, `far` |
 
 ## To change it
@@ -258,13 +260,16 @@ sample.
 | | The program | jog.md |
 |---|---|---|
 | Kinds `2d`, `30`, `3f` | rounds of four after a load, from the left jog's load capture (`../xz-vault/sittings/20261117-jog-display-capture/`, `jog-left-heat-01`), where the stock program cycles them with new record numbers | the stock host sends them on a change only, and two captures of 45 s and 112 s hold none in rounds. Not changed until the two are reconciled |
-| Status 46 to 49 | the playhead, as captured | the slip time, read only with slip on |
 
 ## Open
 
 - The lights' patterns are candidate: each state was seen once or twice in a capture, the
   lights themselves never looked at. The owner reads them at the unit.
 - The kinds `2d`, `30` and `3f` go in rounds, where jog.md has them on a change only.
+- Slip's fields are written as jog.md names them and none has been seen at the unit: SLIP on
+  as the header's bit, status 17's and the Slip light; the deck held away as status 14's bit
+  with the slip time. Whether the Slip light blinks while a deck is held away is not known:
+  it is steady with SLIP.
 - The deck's hot cues and stored loops are not written: `2d`, `30` and `3f` go empty, the
   layout of their entries not being read. The deck publishes the points (`engine.report.Points`)
   and the main screen draws them; the jog's entries wait on a reading of their layout.

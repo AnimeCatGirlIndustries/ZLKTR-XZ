@@ -68,6 +68,8 @@ pub const Deck = struct {
     /// LOOP IN and LOOP OUT down: the deck moves that end of a loop with the jog while it is.
     loop_in: bool = false,
     loop_out: bool = false,
+    /// SLIP, turned over by its key: off at a start, kept nowhere.
+    slip: bool = false,
 
     /// Whether SHIFT is down now: what the deck is given, and what TEMPO RESET carries
     /// The cool-down is not down.
@@ -134,6 +136,7 @@ pub const Deck = struct {
             .adjust = self.adjust(),
             .slider = self.slider,
             .quantize = quantize,
+            .slip = self.slip,
         };
     }
 };
@@ -201,8 +204,11 @@ test "the slider is given the deck when it asks another tempo, or as a level, ea
     try testing.expectEqual(command.Slider{ .ppm = -12, .readings = 3 }, d.published(false).slider.?);
 }
 
-test "the deck is given SHIFT down, its three times and the slider, and the machine's QUANTIZE as it is" {
+test "the deck is given SHIFT down, its three times and the slider, its SLIP, and the machine's QUANTIZE as it is" {
     const d: Deck = .{ .shift = .down, .vinyl = .{ .times = .{ .brake_ms = 700, .start_ms = 2_000, .lift_ms = 250 } }, .slider = .{ .ppm = 5, .readings = 9 } };
     try testing.expectEqual(command.Surface{ .shift = true, .brake_ms = 700, .start_ms = 2_000, .lift_ms = 250, .slider = .{ .ppm = 5, .readings = 9 } }, d.published(false));
     try testing.expectEqual(command.Surface{ .shift = true, .brake_ms = 700, .start_ms = 2_000, .lift_ms = 250, .slider = .{ .ppm = 5, .readings = 9 }, .quantize = true }, d.published(true));
+    var slipping = d;
+    slipping.slip = true;
+    try testing.expectEqual(command.Surface{ .shift = true, .brake_ms = 700, .start_ms = 2_000, .lift_ms = 250, .slider = .{ .ppm = 5, .readings = 9 }, .slip = true }, slipping.published(false));
 }

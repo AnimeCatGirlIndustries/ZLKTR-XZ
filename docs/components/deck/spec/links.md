@@ -120,12 +120,13 @@ no stream of bad records holds a turn.
 | 8, `0x10`, `0x20` | `call_next`, `call_previous` left | CUE/LOOP CALL, next and previous, 1 while down | as 6 |
 | 8, `0x40`, `0x80` | `memory`, `delete` left | CUE/LOOP MEMORY and DELETE, 1 while down | as 6 |
 | 9, `0x01` | `reloop` left | RELOOP/EXIT, 1 while down | as 6 |
+| 9, `0x02` | `slip` left | SLIP, 1 while down | as 6 |
 | 9, `0x08` | `jog_mode` left | JOG MODE (printed VINYL), 1 while down | candidate |
 | 9, `0x80` | `tempo_reset` left | TEMPO RESET, 1 while down | candidate |
 | 11, `0x01` | `shift` left | SHIFT, 1 while down | candidate |
 | 12–13 | `vinyl_speed` right | as 0–1 | candidate |
 | 14–15 | `tempo` right | as 2–3 | validated |
-| 18–21 | the right deck's pad mode keys, pads, loop keys, 4 BEAT, CALL, MEMORY, DELETE and RELOOP/EXIT | as 6 to 9 | as 6 |
+| 18–21 | the right deck's pad mode keys, pads, loop keys, 4 BEAT, CALL, MEMORY, DELETE, RELOOP/EXIT and SLIP | as 6 to 9 | as 6 |
 | 21, `0x08` | `jog_mode` right | as 9 | candidate |
 | 21, `0x80` | `tempo_reset` right | as 9 | candidate |
 | 23, `0x01` | `shift` right | as 11 | candidate |

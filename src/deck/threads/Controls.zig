@@ -107,8 +107,9 @@ pub const Said = struct {
     jog_display: control_links.jog_display.Mode = .simple,
     /// The mixer's settings, as the step holds them: MIXER's rows.
     mixer: control_links.mixer_frame.Settings = .{},
-    /// What each deck's pads send, and QUANTIZE: said on each deck's band.
+    /// What each deck's pads send, its SLIP, and QUANTIZE: said on each deck's band.
     pads: [board.decks]step.PadMode = @splat(.hot_cue),
+    slip: [board.decks]bool = @splat(false),
     quantize: bool = false,
     /// Whether the touch screen's input device is open.
     touch: bool = false,
@@ -520,7 +521,7 @@ fn takenByMachine(self: *Controls, change: control_map.Change) bool {
     }
     if (self.owner.state != .standby) return false;
     const key = switch (change.control) {
-        .load, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .browse_push, .menu, .browse_open => true,
+        .load, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .slip, .browse_push, .menu, .browse_open => true,
         .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize => true,
         .tempo, .vinyl_speed, .browse, .standby => false,
     };
@@ -761,7 +762,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     const lights = jog_view.lightsOf(jog_of.lit, now_ms -| jog_of.lit_since_ms, if (jog_of.marked_ms) |m| now_ms -| m else null, jog_of.loop, now_ms -| jog_of.loop_since_ms);
     var frame: [jog_display.frame_len]u8 = undefined;
-    jog_display.frame(record, deck, mode, lights, &frame);
+    jog_display.frame(record, deck, mode, lights, self.state.surface[@backingInt(deck)].slip, &frame);
     if (self.dark) jog_display.darken(&frame);
     switch (link.write(&frame)) {
         .wrote => {
@@ -942,5 +943,6 @@ fn publish(self: *Controls) void {
     const now: MonoNs = .from(os.sys.monotonicNs());
     for (&said.overlays, self.state.surface) |*o, d| o.* = .{ .vinyl = d.vinyl, .overlay = d.overlay, .knob = d.knob(now) };
     for (&said.pads, self.state.keys) |*pads, keys| pads.* = keys.mode;
+    for (&said.slip, self.state.surface) |*slip, d| slip.* = d.slip;
     self.shared.said.publish(&said);
 }

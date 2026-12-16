@@ -115,9 +115,9 @@ pub fn format(buf: []u8, line: engine.report.Trace) []const u8 {
         .reply => |r| std.fmt.bufPrint(buf, "r {d} {d} {d} {d} {d} {d} {d} {d}\n", .{ r.ns, r.count, r.period, @intFromBool(r.down), @intFromBool(r.touch), @intFromBool(r.play), @intFromBool(r.cue), r.wake }),
         .lost => |wake| std.fmt.bufPrint(buf, "l {d}\n", .{wake}),
         .surface => |u| if (u.slider) |slider|
-            std.fmt.bufPrint(buf, "u {d} {d} {d} {d} {d} {t} {d} {d} {d}\n", .{ u.wake, @intFromBool(u.shift), u.brake_ms, u.start_ms, u.lift_ms, u.adjust, slider.ppm, slider.readings, @intFromBool(u.quantize) })
+            std.fmt.bufPrint(buf, "u {d} {d} {d} {d} {d} {t} {d} {d} {d} {d}\n", .{ u.wake, @intFromBool(u.shift), u.brake_ms, u.start_ms, u.lift_ms, u.adjust, slider.ppm, slider.readings, @intFromBool(u.quantize), @intFromBool(u.slip) })
         else
-            std.fmt.bufPrint(buf, "u {d} {d} {d} {d} {d} {t} - - {d}\n", .{ u.wake, @intFromBool(u.shift), u.brake_ms, u.start_ms, u.lift_ms, u.adjust, @intFromBool(u.quantize) }),
+            std.fmt.bufPrint(buf, "u {d} {d} {d} {d} {d} {t} - - {d} {d}\n", .{ u.wake, @intFromBool(u.shift), u.brake_ms, u.start_ms, u.lift_ms, u.adjust, @intFromBool(u.quantize), @intFromBool(u.slip) }),
         .command => |c| std.fmt.bufPrint(buf, "c {d} {t} {d} {d} {d}\n", .{ c.wake, c.kind, c.frames, @intFromBool(c.shift), c.value }),
         .state => |d| std.fmt.bufPrint(buf, "s {d} {d} {d} {d} {d} {d} {d} {t} {d} {d}\n", .{ d.wake, @intFromBool(d.playing), d.tempo, @intFromBool(d.locked), @intFromBool(d.caught), d.frames, d.cue, d.loop, d.in, d.out }),
         .block => |b| std.fmt.bufPrint(buf, "b {d} {t} {d} {d} {d} {d} {d} {d}\n", .{ b.wake, b.state, @intFromBool(b.past_newest), b.place, b.speed, b.at, b.step, b.correction }),
@@ -130,11 +130,13 @@ test "a line of the trace is its numbers, whole" {
     var buf: [160]u8 = undefined;
     try testing.expectEqualStrings("r 5 1000 289 0 1 0 1 8\n", format(&buf, .{ .reply = .{ .ns = 5, .count = 1000, .period = 289, .down = false, .touch = true, .play = false, .cue = true, .wake = 8 } }));
     try testing.expectEqualStrings("l 6\n", format(&buf, .{ .lost = 6 }));
-    try testing.expectEqualStrings("u 9 1 300 400 500 out -20000 7 1\n", format(&buf, .{ .surface = .{ .wake = 9, .shift = true, .brake_ms = 300, .start_ms = 400, .lift_ms = 500, .adjust = .out, .slider = .{ .ppm = -20000, .readings = 7 }, .quantize = true } }));
-    try testing.expectEqualStrings("u 9 0 0 0 500 none - - 0\n", format(&buf, .{ .surface = .{ .wake = 9, .shift = false, .brake_ms = 0, .start_ms = 0, .lift_ms = 500, .adjust = .none, .slider = null } }));
+    try testing.expectEqualStrings("u 9 1 300 400 500 out -20000 7 1 0\n", format(&buf, .{ .surface = .{ .wake = 9, .shift = true, .brake_ms = 300, .start_ms = 400, .lift_ms = 500, .adjust = .out, .slider = .{ .ppm = -20000, .readings = 7 }, .quantize = true } }));
+    try testing.expectEqualStrings("u 9 0 0 0 500 none - - 0 1\n", format(&buf, .{ .surface = .{ .wake = 9, .shift = false, .brake_ms = 0, .start_ms = 0, .lift_ms = 500, .adjust = .none, .slider = null, .slip = true } }));
     try testing.expectEqualStrings("c 10 load 44100 0 0\n", format(&buf, .{ .command = .{ .wake = 10, .kind = .load, .frames = 44100, .shift = false } }));
     try testing.expectEqualStrings("c 10 hot_cue 0 1 3\n", format(&buf, .{ .command = .of(10, .{ .hot_cue = .{ .n = 3, .shift = true } }) }));
     try testing.expectEqualStrings("c 10 beat_jump 0 1 -2\n", format(&buf, .{ .command = .of(10, .{ .beat_jump = .{ .exp = -2, .back = true } }) }));
+    try testing.expectEqualStrings("c 10 slip_loop 0 0 -1\n", format(&buf, .{ .command = .of(10, .{ .slip_loop = -1 }) }));
+    try testing.expectEqualStrings("c 10 slip_loop_up 0 0 3\n", format(&buf, .{ .command = .of(10, .{ .slip_loop_up = 3 }) }));
     try testing.expectEqualStrings("s 11 1 -500 0 1 44100 30 looping 100 200\n", format(&buf, .{ .state = .{ .wake = 11, .playing = true, .tempo = -500, .locked = false, .caught = true, .frames = 44100, .cue = 30, .loop = .looping, .in = 100, .out = 200 } }));
     try testing.expectEqualStrings("b 7 held 1 65536 4294967296 8 -2 3\n", format(&buf, .{ .block = .{ .wake = 7, .state = .held, .past_newest = true, .place = 65536, .speed = 1 << 32, .at = 8, .step = -2, .correction = 3 } }));
 }

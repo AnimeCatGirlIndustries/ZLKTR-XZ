@@ -65,6 +65,9 @@ pub const Report = struct {
     cue: u32 = 0,
     /// The deck's loop: its state and its ends, whole frames of the load `of`.
     loop: Loop = .{},
+    /// While slip holds the deck away, the whole frame of the load its motor has gone on to
+    /// underneath, where the deck returns to; null while nothing holds it away.
+    slip: ?u32 = null,
     /// The signed step the last block was made at: 0 for a deck that is not playing.
     step: Step,
     /// The load the playhead is of; absent when the deck is empty. It is the value the
@@ -192,6 +195,7 @@ pub fn of(d: *const deck.Deck, last: Last, device: Device, touch: bool) Report {
         .at = if (loaded) |playing| playing.at else .{ .frame = 0 },
         .cue = if (loaded) |playing| playing.cue else 0,
         .loop = if (loaded) |playing| .of(playing.loop) else .{},
+        .slip = if (loaded) |playing| (if (playing.slip) |slip| slip.under.frame else null) else null,
         .step = last.step,
         .of = if (loaded) |playing| playing.of else null,
         .frames = if (loaded) |playing| playing.frames else 0,
@@ -223,6 +227,8 @@ pub const Counts = struct {
     reloops: u32 = 0,
     /// A hot cue's pad took the deck to its point, at once or at the beat it waited for.
     hot_cues: u32 = 0,
+    /// Slip ended away from where the motor had gone on to: the deck put back there.
+    slips: u32 = 0,
     /// Loop keys the deck's state refused: OUT with no start, RELOOP with no loop.
     refused: u32 = 0,
     /// A playing deck ran off an end of its track.
@@ -286,6 +292,7 @@ pub const Counts = struct {
             .cue => self.cues +%= 1,
             .reloop => self.reloops +%= 1,
             .hot_cue => self.hot_cues +%= 1,
+            .slip => self.slips +%= 1,
         }
     }
 
@@ -352,6 +359,7 @@ pub const TraceSurface = struct {
     /// The slider's reading, when it has been read.
     slider: ?command.Slider,
     quantize: bool = false,
+    slip: bool = false,
 };
 
 /// A command the deck took from its ring at a turn's wake. A load says the track's length:
@@ -364,8 +372,8 @@ pub const TraceCommand = struct {
     /// The command's one flag: SHIFT at TEMPO RESET, at a hot cue's pad and at 4 BEAT; CALL
     /// to the loop before; a jump of beats back. False for any other.
     shift: bool,
-    /// The command's one number: a hot cue's, pressed or let go; a beat loop's or a beat
-    /// jump's power of two. 0 for any other.
+    /// The command's one number: a hot cue's, pressed or let go; a beat loop's, a slip
+    /// loop's (pressed or let go) or a beat jump's power of two. 0 for any other.
     value: i32 = 0,
 
     /// A command as the trace says it, taken at the wake `wake`.
@@ -388,7 +396,7 @@ pub const TraceCommand = struct {
             .value = switch (sent_) {
                 .hot_cue => |pad| pad.n,
                 .hot_cue_up => |n| n,
-                .beat_loop => |exp| exp,
+                .beat_loop, .slip_loop, .slip_loop_up => |exp| exp,
                 .beat_jump => |jump| jump.exp,
                 else => 0,
             },
@@ -588,8 +596,8 @@ const said: Device = .{
     .phase = .running,
 };
 
-test "a report is 88 bytes" {
-    try testing.expectEqual(88, @sizeOf(Report));
+test "a report is 96 bytes" {
+    try testing.expectEqual(96, @sizeOf(Report));
 }
 
 test "the report's loop: its state, and its ends as the deck holds them; none on an empty deck" {
@@ -738,6 +746,20 @@ test "a deck that missed frames says which stem; the counts take each cut by its
     const over = sent(sent(paused.deck, play).deck, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 9 } } });
     counts.cut(over.cut.?);
     try testing.expectEqual(Counts{ .starts = 2, .stops = 1, .replaced = 1, .ended = 1, .moved = 0, .at_greatest = 0, .starved = 2, .missing = 200 }, counts);
+}
+
+test "a deck slip holds away says where its motor has gone on to, a whole frame; no other deck says a place; the deck put back there is a cut counted" {
+    var a: Small = undefined;
+    a.init(&memory);
+    var d = sent(.{}, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 3000 } } }).deck;
+    d = sent(d, play).deck;
+    try testing.expectEqual(@as(?u32, null), of(&d, .{}, said, false).slip);
+    d.track.loaded.slip = .{ .under = .{ .frame = 512, .part = 1 << 31 }, .by = .{ .hand = true } };
+    try testing.expectEqual(@as(?u32, 512), of(&d, .{}, said, false).slip);
+    try testing.expectEqual(@as(?u32, null), of(&.{}, .{}, said, false).slip);
+    var counts: Counts = .{};
+    counts.cut(.slip);
+    try testing.expectEqual(Counts{ .slips = 1 }, counts);
 }
 
 test "a watched hold, then its spin: each said when it ends, with its length, its peaks and the limits it met" {

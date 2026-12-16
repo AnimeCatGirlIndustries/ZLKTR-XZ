@@ -145,7 +145,8 @@ const Replay = struct {
                 const readings = w.next() orelse return error.Short;
                 if (!std.mem.eql(u8, ppm, "-")) surface.slider = .{ .ppm = try std.fmt.parseInt(i32, ppm, 10), .readings = try std.fmt.parseInt(u32, readings, 10) };
                 if (w.peek() != null) surface.quantize = try flag(&w);
-                try self.write(.{ .surface = .{ .wake = self.wake, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider, .quantize = surface.quantize } });
+                if (w.peek() != null) surface.slip = try flag(&w);
+                try self.write(.{ .surface = .{ .wake = self.wake, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider, .quantize = surface.quantize, .slip = surface.slip } });
                 self.apply(.{ .surface = surface });
             },
             'c' => {
@@ -279,9 +280,9 @@ const no_marks: engine.deck.Marks = .{};
 /// on, LOOP IN, LOOP OUT and RELOOP read the grid too.
 fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
     return switch (kind) {
-        .load, .unload, .tempo_reset, .fade, .start, .hot_cue_up => false,
+        .load, .unload, .tempo_reset, .fade, .start, .hot_cue_up, .slip_loop_up => false,
         .loop_in, .loop_out, .reloop => quantize,
-        .hot_cue, .beat_loop, .four_beat, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_call, .loop_delete, .beat_jump => true,
+        .hot_cue, .beat_loop, .four_beat, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_call, .loop_delete, .beat_jump, .slip_loop => true,
     };
 }
 
@@ -293,6 +294,8 @@ fn sent(c: report.TraceCommand) !engine.Command {
         .hot_cue => .{ .hot_cue = .{ .n = std.math.cast(u8, c.value) orelse return error.Overflow, .shift = c.shift } },
         .hot_cue_up => .{ .hot_cue_up = std.math.cast(u8, c.value) orelse return error.Overflow },
         .beat_loop => .{ .beat_loop = std.math.cast(i8, c.value) orelse return error.Overflow },
+        .slip_loop => .{ .slip_loop = std.math.cast(i8, c.value) orelse return error.Overflow },
+        .slip_loop_up => .{ .slip_loop_up = std.math.cast(i8, c.value) orelse return error.Overflow },
         .four_beat => .{ .four_beat = .{ .shift = c.shift } },
         .loop_call => .{ .loop_call = if (c.shift) .previous else .next },
         .beat_jump => .{ .beat_jump = .{ .exp = std.math.cast(i8, c.value) orelse return error.Overflow, .back = c.shift } },

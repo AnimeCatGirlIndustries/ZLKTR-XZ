@@ -73,6 +73,7 @@ pub fn of(report: engine.Report, grid: ?*const Grid, t_ns: u64) View {
             .none, .started => null,
         },
         .bpm = if (grid) |g| bpmOf(g, at) else null,
+        .slip = if (report.slip) |under| msOf(@min(under, report.frames)) else null,
     } } };
 }
 
@@ -207,6 +208,16 @@ test "a loaded deck: its load as the view's number, the playhead, the length and
     try testing.expectEqual(@as(?Ms, 1000), of(r, null, 0).track.loaded.cue);
     r.at = .{ .frame = 44_101 };
     try testing.expectEqual(jog_display.Transport.paused, of(r, null, 0).track.loaded.transport);
+}
+
+test "a deck slip holds away: the place its motor has gone on to, in milliseconds, held to the track; none while nothing holds it away" {
+    var r = reportOf(.{ .lane = 0, .load = 3 }, 44_100, 44_100 * 60, 0, .playing);
+    try testing.expectEqual(@as(?Ms, null), of(r, null, 0).track.loaded.slip);
+    r.slip = 44_100 * 5 + 441;
+    try testing.expectEqual(@as(?Ms, 5_010), of(r, null, 0).track.loaded.slip);
+    try testing.expectEqual(@as(Ms, 1_000), of(r, null, 0).track.loaded.playhead);
+    r.slip = 44_100 * 61;
+    try testing.expectEqual(@as(?Ms, 60_000), of(r, null, 0).track.loaded.slip);
 }
 
 test "a deck's loop in milliseconds once it has both ends, set or looping; a start alone shows none" {

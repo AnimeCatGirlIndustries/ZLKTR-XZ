@@ -136,7 +136,7 @@ fn show(deck_of: board.Deck) !deck.links.Link {
     try testing.expect(display.open());
     errdefer display.close();
     var shown: [board.links.of(.jog_l).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, deck_of, .simple, deck.control.jog_view.lightsOf(.empty, 0, null, .none, 0), &shown);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, deck_of, .simple, deck.control.jog_view.lightsOf(.empty, 0, null, .none, 0), false, &shown);
     // refused as busy where a display's frame written before still waits: the emulator's
     // locked model clocks a jog only when its far end has a reply for it. That frame is
     // a display's too, and goes first
@@ -408,7 +408,26 @@ fn loopLeft(report: *const engine.Report) bool {
     return report.loop.state == .set;
 }
 
-test "a track with marks in its tag, loaded under a deck's thread: the deck says its file's hot cue once the tag is read; the cue's pad takes the playing deck there, heard; a pad with no point sets one where the deck is, and SHIFT with it clears it; a loop of four beats is four of the grid's long and said so, and left by its length asked again" {
+/// Looping with slip holding the deck away, its motor's place underneath gone on past the
+/// loop's end while the deck is inside the loop.
+fn slipPastLoop(report: *const engine.Report) bool {
+    const under = report.slip orelse return false;
+    return report.loop.state == .looping and under >= report.loop.out and report.at.frame >= report.loop.in and report.at.frame < report.loop.out;
+}
+
+/// Playing with nothing holding the deck away, its loop left.
+fn slipOver(report: *const engine.Report) bool {
+    return playing(report) and report.slip == null and report.loop.state != .looping;
+}
+
+/// Held at its hot cue's point by slip: playing from there, behind where its motor has gone
+/// on to underneath.
+fn slipAtCue(report: *const engine.Report) bool {
+    const under = report.slip orelse return false;
+    return playing(report) and report.at.frame >= cue_frame and report.at.frame < under;
+}
+
+test "a track with marks in its tag, loaded under a deck's thread: the deck says its file's hot cue once the tag is read; the cue's pad takes the playing deck there, heard; a pad with no point sets one where the deck is, and SHIFT with it clears it; a loop of four beats is four of the grid's long and said so, and left by its length asked again; a slip loop's pad loops the deck while its motor's place goes on, and let go the deck is there, heard; with SLIP on a hot cue's pad held does the same" {
     decks = @splat(.{});
     var running: bench.Running = undefined;
     try running.beginWith(.{ .decks = &decks });
@@ -500,11 +519,40 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     points = try awaitPoints(ready.loaded, padCleared, "the pad's point cleared");
     try testing.expect(fileCue(&points));
 
-    // one jump to a hot cue, nothing refused, and every frame played was in the arena
+    // a slip loop of one beat (two to the power 0), as its pad sends it, SLIP off: the deck
+    // loops, a beat of the grid's long, and says where its motor has gone on to underneath,
+    // which passes the loop's end while the deck stays inside
+    try d.send(.{ .slip_loop = 0 });
+    try d.until(slipPastLoop, "that it looped with its motor's place gone on past the loop's end");
+    try testing.expectEqual(@as(u32, beat_frames), d.report.loop.out - d.report.loop.in);
+    var under = d.report.slip.?;
+    // the pad let go: the deck is where its motor had gone on to, or past it, playing on, its
+    // loop left; heard at the tone's pitch
+    try d.send(.{ .slip_loop_up = 0 });
+    try d.until(slipOver, "that slip was over, the loop left");
+    try testing.expect(d.report.at.frame >= under);
+    far.soundTake(.left);
+    try d.cleanRun(clean_frames, .playing);
+    far.soundTone(.left, judged_frames, heard(0));
+
+    // SLIP on, as the controls publish it in the deck's surface, and the file's hot cue's pad
+    // held: the deck plays from the point, ten seconds in, while its motor's place goes on;
+    // let go, the deck is there again
+    decks[0].surface.publish(&.{ .slip = true });
+    try d.send(.{ .hot_cue = .{ .n = cue_pad, .shift = false } });
+    try d.until(slipAtCue, "that it played from its hot cue with slip holding it away");
+    under = d.report.slip.?;
+    try d.send(.{ .hot_cue_up = cue_pad });
+    try d.until(slipOver, "that slip was over");
+    try testing.expect(d.report.at.frame >= under);
+
+    // two jumps to a hot cue and two returns by slip, nothing refused, and every frame played
+    // was in the arena
     left.stop();
     deck_going = false;
     d.look();
-    try testing.expectEqual(@as(u32, 1), d.counts.hot_cues);
+    try testing.expectEqual(@as(u32, 2), d.counts.hot_cues);
+    try testing.expectEqual(@as(u32, 2), d.counts.slips);
     try testing.expectEqual(@as(u32, 0), d.counts.refused);
     try testing.expectEqual(@as(u32, 0), d.counts.starved);
     try testing.expectEqual(@as(u32, 0), d.counts.clipped);

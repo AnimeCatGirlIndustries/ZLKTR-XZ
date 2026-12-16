@@ -144,14 +144,14 @@ specify, the keys bound by the controls; the block plays the loop; the report ca
 cue and the loop. A track's stored points and its grid are those in its file's tags
 ([files.md](files.md), "A track's marks at a load"); a track with none has the points set on
 the deck and no beat's length, so every key that needs one is refused and counted. Not
-built: what the plan's table below says of each step; slip; reverse.
+built: what the plan's table below says of each step; reverse.
 
 ### The plan from here
 
 One plan across the projects (the owner, 2026-12-16: "We should probably have most of the
 work in core, and then it is simply just wired in"), made and built by the session on this
 line. What a deck does with each key, and the model it is built on, is zlktr-core's
-`docs/spec/deck.md`: its steps 37 to 42. This program's part of each step:
+`docs/spec/deck.md`: its steps 37 to 43. This program's part of each step:
 
 | Core's step | Here | Its spec | Its check |
 |---|---|---|---|
@@ -161,6 +161,7 @@ line. What a deck does with each key, and the model it is built on, is zlktr-cor
 | 40, beat loops | done: 4 BEAT, the BEAT LOOP pads, LOOP IN held; `LOOP 4 BEATS` on the band; the grid's beats on the lane and the tempo in beats a minute on the band; the same tempo written to the jog's display ([jog-display.md](jog-display.md), "Where the bytes come from") | the same | the same |
 | 41, quantize | done: the QUANTIZE key, its level on the surface, kept in `deck.conf`; `Q` on each deck's band. Not built: its light | [controls.md](controls.md); [links.md](links.md), "Proposed: the pads' and the keys' lights" | `-Dtest-area=far`, `-Dtest-area=links` |
 | 42, stored loops and the beat jump | done: MEMORY, CALL and DELETE, the BEAT JUMP pads; the stored loops on the strip and the lane, and what the pads send on the band | [controls.md](controls.md) | `-Dtest-area=far` |
+| 43, slip | done: the SLIP key, its level a deck on that deck's surface; the SLIP LOOP pad mode, its pads sending `slip_loop` and `slip_loop_up`; the report's `slip`, the place the deck's motor has gone on to; `S` and `SLIP LOOP` on the band; SLIP and the slip time in the jog's frame; `Counts.slips`; the trace's surface line and the replay. Not built: SLIP's light; reverse | [controls.md](controls.md); [deck.md](deck.md); [jog-display.md](jog-display.md); [screen.md](screen.md) | `-Dtest-area=far`, `-Dtest-area=links`, `-Dtest-area=drive`, `-Dtest-area=deck`, `-Dtest-area=display` |
 
 The emulator needs no change for any of them: its far ends pass every bit of a reply a test
 sets ([links.md](links.md), "Tests"). The pads' and the loop keys' own lights are in the

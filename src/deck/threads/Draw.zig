@@ -153,9 +153,10 @@ connection: Outgoing = .{},
 jog_display: links.jog_display.Mode = .simple,
 /// The mixer's settings, as the controls thread last said them: MIXER's rows.
 mixer: links.mixer_frame.Settings = .{},
-/// What each deck's pads send, and QUANTIZE, as the controls thread last said them: on each
-/// deck's band.
+/// What each deck's pads send, its SLIP, and QUANTIZE, as the controls thread last said them:
+/// on each deck's band.
 pads: [board.decks]step.PadMode = @splat(.hot_cue),
+slip: [board.decks]bool = @splat(false),
 quantize: bool = false,
 /// The shown tab's rows, made each frame while the menu is open.
 menu_rows: screen_model.Rows = .{},
@@ -314,7 +315,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     // each deck's overlay and pads and the settings menu, as the controls thread last said them
     self.readControls();
     var decks: [board.decks]scene.decks.DeckView = undefined;
-    for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, &self.points, &self.points_seen, self.decks, self.pads) |which, *shown, *report, *said, *points, *points_seen, deck, pads| {
+    for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, &self.points, &self.points_seen, self.decks, self.pads, self.slip) |which, *shown, *report, *said, *points, *points_seen, deck, pads, slip| {
         var read_report: engine.Report = undefined;
         if (deck.report.read(&read_report) != null) {
             report.* = read_report;
@@ -337,7 +338,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         // the window's key is its load: a made row of one load and one number does not change
         const key: u64 = if (rows.of) |o| @as(u32, @bitCast(o)) + @as(u64, 1) else 0;
         waves[scene.decks.scrollSource(which)] = .{ .window = .{ .key = key, .first = rows.first, .columns = &rows.columns, .made = &rows.made.masks } };
-        shown.* = if (report.*) |*r| screen_model.deckView(r, said, points, self.marksOf(which), .{ .mode = pads, .quantize = self.quantize }, overview.of, rows.of, lit_ns) else .{};
+        shown.* = if (report.*) |*r| screen_model.deckView(r, said, points, self.marksOf(which), .{ .mode = pads, .slip = slip, .quantize = self.quantize }, overview.of, rows.of, lit_ns) else .{};
     }
     // INFO's status, while the menu is open
     if (self.menu != null) {
@@ -386,6 +387,7 @@ fn readControls(self: *Draw) void {
         self.jog_display = controls.jog_display;
         self.mixer = controls.mixer;
         self.pads = controls.pads;
+        self.slip = controls.slip;
         self.quantize = controls.quantize;
         if (controls.dark != self.dark) {
             self.dark = controls.dark;

@@ -223,7 +223,7 @@ pub fn Of(comptime A: type) type {
                 var surface: engine.command.Surface = undefined;
                 if (self.shared.surface.read(&surface)) |generation| if (surface_seen != generation) {
                     surface_seen = generation;
-                    trace(self.shared, &counts, .{ .surface = .{ .wake = woke, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider, .quantize = surface.quantize } });
+                    trace(self.shared, &counts, .{ .surface = .{ .wake = woke, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider, .quantize = surface.quantize, .slip = surface.slip } });
                     applied(&deck, marks, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .surface = surface }, woke));
                 };
                 var taken: u32 = 0;

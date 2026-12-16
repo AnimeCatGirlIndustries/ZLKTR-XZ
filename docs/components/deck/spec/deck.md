@@ -41,6 +41,7 @@ pointer. The program's stop is not a command: it is asked through the thread.
 | `beat_loop`, `four_beat`, `loop_in_held`, `loop_halve`, `loop_double` | a loop's length as a power of two of beats; 4 BEAT's SHIFT | a BEAT LOOP pad, 4 BEAT, LOOP IN held past the hold time |
 | `loop_store`, `loop_call`, `loop_delete` | CALL's way, next or previous | MEMORY, CALL, DELETE |
 | `beat_jump` | a length as a power of two of beats, and on or back | a BEAT JUMP pad |
+| `slip_loop`, `slip_loop_up` | a loop's length as a power of two of beats | a SLIP LOOP pad pressed and let go |
 
 **The surface.** One `rt.Published(command.Surface)` a deck, written by the controls thread,
 read by the deck once a turn, one attempt. Levels: the latest is the truth.
@@ -52,6 +53,7 @@ read by the deck once a turn, one attempt. Levels: the latest is the truth.
 | `brake_ms`, `start_ms`, `lift_ms` | the brake's and the start's times and the lift ramp, each the time to change the speed by one. `lift_ms` is its row's default in core's settings table (100) until set |
 | `slider` | the tempo the TEMPO slider asks, in parts a million, and a count of its readings; null before it is read |
 | `quantize` | QUANTIZE on, one key for both decks: a point set is on the nearest beat and a jump is taken on the beat, where the track's grid has every beat's place (core's `docs/spec/deck.md`, "Quantize") |
+| `slip` | the deck's SLIP on: while a hand holds the platter, a loop plays or a hot cue's pad is held on a playing deck, the deck's motor's place goes on underneath and the deck is back there when they end (core's `docs/spec/deck.md`, "Slip") |
 
 **The jog's link.** The deck's thread opens its jog's node read-only and reads up to
 `deck.jog.records_a_turn` (16) records a turn, never waiting. Each reply goes into the deck's
@@ -72,7 +74,7 @@ point set or cleared or a loop kept (`Next.edit`), the thread applies (`Edit.app
 
 ## A deck's state
 
-`deck.Deck`, at most 216 bytes, held by the deck's thread alone; the jog tracker and the
+`deck.Deck`, at most 232 bytes, held by the deck's thread alone; the jog tracker and the
 track's marks are held beside it, not in it. Others read the report.
 
 | Part | Is |
@@ -236,7 +238,7 @@ and the deck plays on under its motor.
 
 ## What a deck says
 
-`report.Report`, 88 bytes, made once a turn by `report.of` and published in
+`report.Report`, 96 bytes, made once a turn by `report.of` and published in
 `Shared.report`; every other thread reads it in place.
 
 | Field | Is |
@@ -246,6 +248,7 @@ and the deck plays on under its motor.
 | `at`, `step` | where the next block starts; the signed step the last block ended at, 0 after a turn that made none |
 | `cue` | the cue point, a whole frame of the load `of`, 0 when the deck is empty: read by the disk thread, which keeps a streamed track's pages from it ([files.md](files.md), "A track longer than its lane's share") |
 | `loop` | the deck's loop (`report.Loop`): its state, `none`, `started`, `set` or `looping`, and its `in` and `out`, whole frames of `of` (a start alone has `in` only): read by the jog's display (`jog_view`) |
+| `slip` | while slip holds the deck away, the whole frame of `of` its motor has gone on to underneath, where the deck returns to; null while nothing holds it away: read by the jog's display, which shows it as the slip time |
 | `of`, `frames` | the load the playhead is of, absent when the deck is empty; the track's length |
 | `tempo` | the deck's tempo |
 | `touch` | the jog's touch as its latest reply had it: read by the controls thread, which a touch wakes from standby. The platter's state is in the deck's trace, not its report |
@@ -287,10 +290,11 @@ the place is past `at`. Exact while the step and the transport hold.
 
 A deck's cue point and its loop, in the model's state; what is felt is
 [engine.md](engine.md#cues-and-loops). Hot cues, loops of beats, QUANTIZE, the stored loops
-and the jump of beats are the model's too, and what a deck does with each is written once,
-in core's `docs/spec/deck.md` (its steps 39 to 42), with the tests beside the model. Here
-they are the commands above, the track's marks, a cut counted as `Counts.hot_cues`, and a
-jump that waited for its beat counted at the block that took it (`Rendered.taken`).
+the jump of beats and slip are the model's too, and what a deck does with each is written
+once, in core's `docs/spec/deck.md` (its steps 39 to 43), with the tests beside the model.
+Here they are the commands above, the surface's `slip`, the track's marks, a cut counted as
+`Counts.hot_cues` or, for a deck put back where its motor had gone on to, `Counts.slips`,
+and a jump that waited for its beat counted at the block that took it (`Rendered.taken`).
 
 | Part | Is |
 |---|---|
@@ -370,7 +374,7 @@ heard, the block the arena gives at the model's step.
 | `src/deck/engine/command.zig` | a command is 12 bytes; the ring's capacity |
 | core's `src/deck/model.zig`, `src/deck/sent.zig` | the tempo and the commands: a tempo as a step, a load and an unload, PLAY as an edge of the jog's reply, the slider, the lock and TEMPO RESET, a tempo changed while playing and during a start. A block's step: an empty and a stopped deck, a track's end, the brake and the start in a line. The platter: a steady drag moves the step less than 0.5% a block, ten held turns through the wrap end within a count, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the correction's bounds, a flick past 8, a nudge, a scrub, a load in a spin. CUE, the loop and IN and OUT ADJUST. The names and the order of what is sent |
 | `src/deck/engine/deck.zig` | what is heard at the model's step: an empty and a stopped deck silent by the same call, a tempo of 0 gives the track's frames, a lane unloaded under a deck is silence and counted, a deck braked to nothing is still, a resting hand is silent, a platter stopped dead is silent from the first block that knows of it, PLAY under a held record is not heard, the block after CUE is silence |
-| `src/deck/engine/report.zig` | the report is 88 bytes; its loop; an empty and a playing deck's; the stem that missed; the counts; an episode |
+| `src/deck/engine/report.zig` | the report is 96 bytes; its loop; an empty and a playing deck's; a deck slip holds away; the stem that missed; the counts; an episode |
 | `src/deck/app/trace.zig` | a line of the trace as text, a pad's and a jump of beats' among them |
 | `tests/machine/far/controls_test.zig`, `far-machine` | a pad, a pad mode key and each cue and loop key pressed at the links' far end, what the deck is sent ([controls.md](controls.md)) |
 | `tests/machine/deck/thread_test.zig`, `deck-machine` | a deck's thread on the card: silence, a track played at its pitch, the tempo, a pause, a suspended link, both decks |
@@ -385,6 +389,7 @@ Unbuilt, or a stand-in:
 - Stems: one stereo file a deck. Stems are the second alpha's (the owner); `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
 - Nothing shows the tempo's lock or whether the slider has caught the tempo: the deck keeps both (`Tempo.locked`, `caught`), and the report carries neither until a reader asks.
 - Of the track's marks the deck publishes its hot cues, its stored loops and the beats of the loop it plays ([deck-thread.md](deck-thread.md#the-points)): the screen draws them, with the file's grid from the lane's marks, and the loader keeps a streamed track's pages round each ([files.md](files.md), "The points"). The jog's display is written the track's tempo and none of the points ([jog-display.md](jog-display.md), Open).
+- Slip: reverse and a pause in slip are not built, and what is felt of slip is first choices for the owner to read at the unit (core's `docs/spec/deck.md`, Open, "Slip, what is not built"). A trace's `s` line does not say a deck is held away: a replay begun from one in the middle of a slip does not know of it.
 - No machine test presses a pad at the links' far end on a deck whose track has marks: the drive area's case sends the deck's thread the pads' events as the controls would, and the far area presses the keys with no deck's thread.
 
 Never measured on the unit:

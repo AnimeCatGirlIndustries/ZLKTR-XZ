@@ -36,6 +36,8 @@ pub const Control = union(enum) {
     loop_in: board.Deck,
     loop_out: board.Deck,
     reloop: board.Deck,
+    /// A deck's SLIP key: 1 while it is down.
+    slip: board.Deck,
     /// One of a deck's four pad mode keys: 1 while it is down.
     pad_mode: PadKey,
     /// One of a deck's eight pads: 1 while it is down.
@@ -176,6 +178,10 @@ pub const map = [_]Row{
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .right } } },
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .left } } },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .right } } },
+    // SLIP: a candidate, 1 while it is down, bit 1 of RELOOP/EXIT's byte, from the same
+    // reading as the loop keys above; never seen pressed on the unit
+    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .slip = .left } } },
+    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .slip = .right } } },
     // The pad mode keys (HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP), the eight pads, 4 BEAT,
     // CUE/LOOP CALL next and previous, MEMORY and DELETE: candidates, each 1 while it is down,
     // the right deck's the left's byte plus 12. Read from the same reading of this reply as
@@ -386,7 +392,7 @@ test "a reply off the unit passes the check and gives both tempo sliders where t
     try testing.expect(links.checked(&first));
     const levels = d.feed(.power, .{ .t_ns = 5, .seq = 40, .bytes = &first }, &out);
     // the link's first reply: every control on it as it stands, the sliders first
-    try testing.expectEqual(@as(usize, 51), levels.len);
+    try testing.expectEqual(@as(usize, 53), levels.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 8156, .t_ns = 5, .level = true }, levels[0]);
     try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 0, .t_ns = 5, .level = true }, levels[1]);
     // its keys up and its knobs at 0
@@ -423,7 +429,7 @@ test "a reply that repeats tells nothing; a reply after a gap tells levels" {
     try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &same }, &out).len);
     // seq 2 was never read: nothing is known of what happened between
     const after = d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = &same }, &out);
-    try testing.expectEqual(@as(usize, 51), after.len);
+    try testing.expectEqual(@as(usize, 53), after.len);
     for (after) |change| try testing.expect(change.level);
 }
 
@@ -536,6 +542,24 @@ test "4 BEAT, CALL next and previous, MEMORY and DELETE are bits 2, 4, 5, 6 and 
     try testing.expectEqual(@as(u32, 0), d.uncharted);
 }
 
+test "SLIP is bit 1 of RELOOP/EXIT's byte, told alone; the right deck's is the left's byte plus 12" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &reply(.power, &.{}) }, &out);
+    // RELOOP/EXIT, bit 0 of the same byte, held throughout: told once, with the first
+    const down = d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &reply(.power, &.{.{ 9, 0x01 | 0x02 }}) }, &out);
+    try testing.expectEqual(@as(usize, 2), down.len);
+    try testing.expectEqual(Change{ .control = .{ .reloop = .left }, .value = 1, .t_ns = 1, .level = false }, down[0]);
+    try testing.expectEqual(Change{ .control = .{ .slip = .left }, .value = 1, .t_ns = 1, .level = false }, down[1]);
+    const up = d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &reply(.power, &.{.{ 9, 0x01 }}) }, &out);
+    try testing.expectEqual(@as(usize, 1), up.len);
+    try testing.expectEqual(Change{ .control = .{ .slip = .left }, .value = 0, .t_ns = 2, .level = false }, up[0]);
+    const right = d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = &reply(.power, &.{ .{ 9, 0x01 }, .{ 21, 0x02 } }) }, &out);
+    try testing.expectEqual(@as(usize, 1), right.len);
+    try testing.expectEqual(Change{ .control = .{ .slip = .right }, .value = 1, .t_ns = 3, .level = false }, right[0]);
+    try testing.expectEqual(@as(u32, 0), d.uncharted);
+}
+
 test "SHIFT and VINYL SPEED ADJUST moved in one reply are told SHIFT first" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
@@ -603,8 +627,8 @@ test "every row lies inside its link's checked bytes and no two rows of a link r
             try testing.expect(apart or bits_apart);
         }
     }
-    // the power controller's fifty-one: each deck's slider, SHIFT, JOG MODE, TEMPO RESET, LOOP
-    // IN, LOOP OUT, RELOOP and knob, its four pad mode keys, its eight pads, 4 BEAT, CALL next
-    // and previous, MEMORY and DELETE, and the standby key
-    try testing.expectEqual(@as(usize, 51), max_changes);
+    // the power controller's fifty-three: each deck's slider, SHIFT, JOG MODE, TEMPO RESET,
+    // LOOP IN, LOOP OUT, RELOOP, SLIP and knob, its four pad mode keys, its eight pads, 4 BEAT,
+    // CALL next and previous, MEMORY and DELETE, and the standby key
+    try testing.expectEqual(@as(usize, 53), max_changes);
 }

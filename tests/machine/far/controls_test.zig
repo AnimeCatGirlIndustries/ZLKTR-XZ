@@ -285,7 +285,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => bound += 1,
-            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .vinyl_speed, .standby => {},
+            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .slip, .vinyl_speed, .standby => {},
             .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize => {},
         }
     }
@@ -317,7 +317,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => |of| try press(&running, row, &loadAsked, of),
-            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .vinyl_speed, .standby => {},
+            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .slip, .vinyl_speed, .standby => {},
             .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize => {},
         }
     }
@@ -407,11 +407,11 @@ test "each jog is written its deck's display: the left, holding a track, the rec
         // no overview is published: no strip
         const record = sender.next(shown, .{});
         try testing.expectEqual(@as(u16, @intCast(k)), record.number);
-        deck.links.jog_display.frame(record, .left, mode, playing_lights, &buf);
+        deck.links.jog_display.frame(record, .left, mode, playing_lights, false, &buf);
         far.sent(.jog_l, &buf);
     }
     shown = .{};
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, deck.control.jog_view.lightsOf(.empty, 0, null, .none, 0), &buf);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, deck.control.jog_view.lightsOf(.empty, 0, null, .none, 0), false, &buf);
     far.sent(.jog_r, &buf);
 }
 
@@ -450,7 +450,7 @@ test "a deck whose track's marks hold a grid has its jog written its tempo, the 
         const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(one[0]), .transport = .playing, .playhead = 0, .length = 60_000, .cue = 0, .bpm = one[3] } } };
         var sender: jd.Sender = .{};
         for (0..frames) |_| {
-            jd.frame(sender.next(shown, .{}), one[1], mode, playing_lights, &buf);
+            jd.frame(sender.next(shown, .{}), one[1], mode, playing_lights, false, &buf);
             far.sent(one[2], &buf);
         }
     }
@@ -491,7 +491,7 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
     while (fragments < jd.strip_fragments) : (k += 1) {
         const record = sender.next(shown, .{ .strip = &strip });
         if (record.body == .strip) fragments += 1;
-        jd.frame(record, .left, mode, playing_lights, &buf);
+        jd.frame(record, .left, mode, playing_lights, false, &buf);
         far.sent(.jog_l, &buf);
     }
     try running.written(.jog_l, k);
@@ -533,7 +533,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     var k: u16 = 0;
     while (true) : (k += 1) {
         const record = sender.next(shown, .{ .picture = picture });
-        jd.frame(record, .left, .simple, playing_lights, &buf);
+        jd.frame(record, .left, .simple, playing_lights, false, &buf);
         far.sent(.jog_l, &buf);
         if (record.body == .artwork) break;
     }
@@ -982,6 +982,68 @@ test "at the power controller's far end: 4 BEAT is its event and, held on a deck
     }
     // nothing else reached either ring
     for (&running.rings) |*ring| try testing.expectEqual(@as(u32, 0), ring.len());
+}
+
+fn slipLeftAlone(running: *Running, _: board.Deck) bool {
+    var on: [board.decks]bool = undefined;
+    for (&running.surfaces, &on) |*published, *slip| {
+        var surface: engine.command.Surface = undefined;
+        if (published.read(&surface) == null) return false;
+        slip.* = surface.slip;
+    }
+    return on[@backingInt(board.Deck.left)] and !on[@backingInt(board.Deck.right)];
+}
+
+fn saidSlipLeftAndSlipLoops(said: *const Controls.Said) bool {
+    return std.meta.eql(said.slip, .{ true, false }) and std.meta.eql(said.pads, .{ .slip_loop, .hot_cue });
+}
+
+test "at the power controller's far end: SLIP turns its deck's level over in that deck's surface alone, and its jog is written it; after SLIP LOOP a pad is a slip loop of its beats and, let go, its let-go" {
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    // the left deck's SLIP, pressed as a change (`press`): on in its surface, the right's off
+    try press(&running, try rowOf(.{ .slip = .left }), &slipLeftAlone, .left);
+    try powerKey(&running, null);
+    // SLIP LOOP pressed and let go, then the left deck's pad 3: a slip loop of one beat; let
+    // go, its let-go, by the same beats
+    try powerKey(&running, .{ .pad_mode = .{ .deck = .left, .key = .slip_loop } });
+    try powerKey(&running, null);
+    try powerKey(&running, .{ .pad = .{ .deck = .left, .n = 2 } });
+    try testing.expectEqual(engine.Command{ .slip_loop = 0 }, try nextEvent(&running, .left));
+    try powerKey(&running, null);
+    try testing.expectEqual(engine.Command{ .slip_loop_up = 0 }, try nextEvent(&running, .left));
+    // SLIP itself was no event, and the right deck was sent nothing
+    for (&running.rings) |*ring| try testing.expectEqual(@as(u32, 0), ring.len());
+    // said for the screen: the left deck's SLIP on and its pads slip loops
+    try awaitSaid(&running, saidSlipLeftAndSlipLoops, "the left deck's SLIP on and its pads slip loops, the right's off and hot cues");
+    // and the left jog's display is written SLIP on. No deck has published a report, so each
+    // frame is the status of no track, its record's number the count of frames written
+    // before it on the link this thread opened: every frame from the count the thread said
+    // with SLIP on was made after it
+    var from: u32 = undefined;
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (true) {
+        const said = try running.said();
+        if (said.slip[@backingInt(board.Deck.left)]) {
+            from = said.written[@backingInt(links.Id.jog_l)];
+            break;
+        }
+        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
+        far.sleepMs(2);
+    }
+    const frames = 3;
+    try running.written(.jog_l, from + frames);
+    const mode = (deck.control.step.State{}).jog_display;
+    var buf: [links.of(.jog_l).write]u8 = undefined;
+    for (0..frames) |k| {
+        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{} } }, .left, mode, deck.control.jog_view.lightsOf(.empty, 0, null, .none, 0), true, &buf);
+        far.sent(.jog_l, &buf);
+    }
 }
 
 /// Whether both decks' surfaces say QUANTIZE as `want`.
