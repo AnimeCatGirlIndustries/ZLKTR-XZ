@@ -43,13 +43,3 @@ new `main` commit so the umbrella's pointer moves.
 | `net` (`84959fd`) | the umbrella's `zlktr-xz`, worktree `net` | the network line's audit and the network thread's restart; `fmt`, `build`, `test` and the machine tests pass. Not on `origin`: the network line's session is denied `git push`, which is the owner's to allow |
 | `net-play` (`8ba71f8`), on `net` | worktree `net-play` | the play meter's network side; moves `core.lock` to core `bf2382b` (core's `files.op.Access.write`, which `files/Files.zig` must handle). Lands after `net`, on the owner's word |
 | `links-no-vault` (`283aee1`), `no-vault-engine` (`c542514`) | `origin` | the evidence sweep's links and engine parts, held for the owner's word on the evidence rules (below) |
-
-## Pending lock moves
-
-- `kernel.lock` to `2f0e990a` (the kernel's commit `4d88bdc5`): byte for byte the unit's and
-  the emulator's files of `b895ea0c`, with the kernel's documents swept for the evidence rule.
-  From the kernel's commit `3efbfc53` on, `xzk` reads only `ZLKTR_BUILD_DIR` and keeps its
-  store at `$ZLKTR_BUILD_DIR/kernel`; so the commit that moves the lock past it also deletes
-  `XZK_STORE: ${{ github.workspace }}/kernel-store` from the machine job in
-  `.github/workflows/ci.yml`. Nothing else changes: the CI already exports `ZLKTR_BUILD_DIR`
-  before the kernel's fetch.

@@ -125,8 +125,9 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
-      XZK_STORE: ${{ github.workspace }}/kernel-store
       ZLKTR_SERVICES_DIR: ${{ github.workspace }}/xzii-services
+      # the controller's store, where the emulator's lease is kept: a run's own
+      XS_STORE: ${{ github.workspace }}/xs-store
       ZLKTR_HOLDER: origin's checks, run ${{ github.run_id }}
     defaults:
       run:
