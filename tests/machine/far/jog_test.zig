@@ -507,8 +507,11 @@ test "PLAY in the jog's reply moves the transport: pressed, the deck plays; pres
     try running.until(stopped, "stopped after PLAY again");
 }
 
+/// Sounding from its cue point while CUE is held: the deck's transport plays, as the model
+/// has it while the key is down, with CUE's cut counted and no start; well short of the
+/// track's end, so that it is the sound that is seen and not where it ran out.
 fn soundingFromCue(r: *const Running) bool {
-    return r.report.transport == .stopped and r.report.step != 0 and r.report.at.frame > r.report.cue;
+    return r.report.transport == .playing and r.report.step != 0 and r.report.at.frame > r.report.cue and r.report.at.frame < track_frames / 2 and r.counts.cues == 1 and r.counts.starts == 0;
 }
 
 fn onCue(r: *const Running) bool {
@@ -537,7 +540,7 @@ test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from 
     defer running.stop();
     var platter: jog_far.Platter = .{ .count = 1000 };
     // a loaded deck stands on its cue point, the track's first frame. CUE up first, so that
-    // the press is an edge; held, the deck sounds from the cue and its transport stays stopped
+    // the press is an edge; held, the deck sounds from the cue: no start is counted
     try running.until(onCueFirstFrame, "on its cue point, the first frame, at a load");
     for ([_]bool{ false, true }) |down| {
         platter.cue = down;
@@ -549,6 +552,8 @@ test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from 
     platter.cue = false;
     platter.send(.jog_l);
     try running.until(onCueFirstFrame, "back on its cue point when CUE is let go");
+    // it never ran to the track's end: the let-go took it back from the sound
+    try testing.expectEqual(@as(u32, 0), running.counts.ended);
 
     // played on and stopped by PLAY: the deck stands past its cue point
     for ([_]bool{ true, false }) |down| {
