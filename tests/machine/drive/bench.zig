@@ -1,5 +1,6 @@
 //! What the drive's machine tests share: a stick asked of the test runner and waited for in
-//! the kernel's own events, found by its socket and by what it holds, never by a name.
+//! the kernel's own events, found by its socket and by what it holds, never by a name; and
+//! the bytes of a tag that holds a track's marks, put together a field at a time.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -282,4 +283,84 @@ pub fn crc16(bytes: []const u8) u16 {
         for (0..8) |_| crc = if (crc & 0x8000 != 0) (crc << 1) ^ 0x8005 else crc << 1;
     }
     return crc;
+}
+
+/// Bytes a test puts together, in a buffer of its own.
+pub const Made = struct {
+    buf: []u8,
+    len: usize = 0,
+
+    pub fn add(self: *Made, bytes: []const u8) void {
+        @memcpy(self.buf[self.len..][0..bytes.len], bytes);
+        self.len += bytes.len;
+    }
+
+    pub fn word(self: *Made, value: u32, order: std.builtin.Endian) void {
+        std.mem.writeInt(u32, self.buf[self.len..][0..4], value, order);
+        self.len += 4;
+    }
+
+    /// `bytes` in base64, as Serato keeps an object.
+    pub fn base64(self: *Made, bytes: []const u8) void {
+        const encoder = std.base64.standard.Encoder;
+        self.len += encoder.encode(self.buf[self.len..][0..encoder.calcSize(bytes.len)], bytes).len;
+    }
+
+    pub fn slice(self: *const Made) []const u8 {
+        return self.buf[0..self.len];
+    }
+};
+
+/// Serato's markers object ("Serato Markers2") holding one hot cue and one stored loop: the
+/// version, then base64 of the version and each entry (its name, its length, its body).
+pub fn seratoMarkers(out: *Made, cue_index: u8, cue_ms: u32, loop_index: u8, start_ms: u32, end_ms: u32) void {
+    var raw_bytes: [64]u8 = undefined;
+    var raw: Made = .{ .buf = &raw_bytes };
+    raw.add(&.{ 1, 1 });
+    // a cue: a zero, its index, its place in milliseconds, a zero, its colour, two zeros,
+    // an empty name
+    raw.add("CUE\x00");
+    raw.word(13, .big);
+    raw.add(&.{ 0, cue_index });
+    raw.word(cue_ms, .big);
+    raw.add(&.{ 0, 0xCC, 0x00, 0x00, 0, 0, 0 });
+    // a loop: a zero, its index, its start and its end in milliseconds
+    raw.add("LOOP\x00");
+    raw.word(10, .big);
+    raw.add(&.{ 0, loop_index });
+    raw.word(start_ms, .big);
+    raw.word(end_ms, .big);
+    raw.add(&.{0});
+    out.add(&.{ 1, 1 });
+    out.base64(raw.slice());
+    out.add(&.{0});
+}
+
+/// Serato's beat grid object ("Serato BeatGrid") of one marker: the version, the count, the
+/// marker's seconds and its tempo, and one byte more.
+pub fn seratoGrid(out: *Made, seconds: f32, bpm: f32) void {
+    out.add(&.{ 1, 0 });
+    out.word(1, .big);
+    out.word(@bitCast(seconds), .big);
+    out.word(@bitCast(bpm), .big);
+    out.add(&.{0});
+}
+
+/// An ID3v2.3 general object frame: `data` under the description `name`.
+pub fn geobFrame(out: *Made, name: []const u8, data: []const u8) void {
+    const lead = "\x00application/octet-stream\x00\x00";
+    out.add("GEOB");
+    out.word(@intCast(lead.len + name.len + 1 + data.len), .big);
+    out.add(&.{ 0, 0 });
+    out.add(lead);
+    out.add(name);
+    out.add(&.{0});
+    out.add(data);
+}
+
+/// An ID3v2.3 tag around `frames`.
+pub fn id3Tag(out: *Made, frames: []const u8) void {
+    const size: u32 = @intCast(frames.len);
+    out.add(&.{ 'I', 'D', '3', 3, 0, 0, @intCast(size >> 21 & 0x7F), @intCast(size >> 14 & 0x7F), @intCast(size >> 7 & 0x7F), @intCast(size & 0x7F) });
+    out.add(frames);
 }

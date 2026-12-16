@@ -91,7 +91,9 @@ The first frame may take 1000 ms (`config.display.first_frame_ms`) before
 ## The draw thread
 
 `deck-draw`, on `board.cores.program`, in the default scheduling class, with a stack of
-`config.display.stack_bytes` (64 KiB). It is the only thread that has the display.
+`config.display.stack_bytes` (64 KiB), of which its frame's list is about 14; the display
+is made in place in the thread's own value (`Display.open`), tens of kilobytes that are
+never on that stack. It is the only thread that has the display.
 
 | Step | Detail |
 |---|---|
@@ -266,13 +268,20 @@ as "The overview strip and the scrolling lane" and the band's third line say:
 | The scrolling lane | a line 1 tall across the lane at the cue's row, ink `cue` | started: its in line alone; set or looping: the lane between in and out under `loop` at cover 48, its in and out lines 1 tall in `loop`; while the deck loops, the out line 2 tall |
 | The band's third line, while no next track is loading or refused | `CUE 1:23.45` | while looping, `LOOP 2.00 S`, the loop's length, in place of the cue's line |
 
-Core's `scene` also draws a deck's hot cues (a tick on the strip, a line across the lane
-with its number, ink `hot`) and says a loop of beats' length in beats (`LOOP 4 BEATS`), from
-its model's `DeckView.hot` and `Loop.beats`. The draw thread's model fills neither yet: a
-deck's thread publishes no points (below, "Marks"), so no hot cue is drawn and a loop's
-length is said in seconds. The frame's worst list holds them all the same: 275 commands and
-1,553 glyphs at this layout, inside the painter's 320 and 1,600. Stored loops and the beats
-are proposed below ("Marks").
+A deck's hot cues and the beats of the loop it plays are its thread's other publication
+(`engine.report.Points`, [deck-thread.md](deck-thread.md#the-points)), read by the draw
+thread when its generation has moved and shown only over the report of the same load
+(`threads/screen_model.zig`, `deckView`):
+
+| Where | Shows |
+|---|---|
+| The overview strip | each hot cue a tick 2 tall across the strip at its place, ink `hot`, under the cue's tick |
+| The scrolling lane | each hot cue in the lane's sight a line 1 tall across the lane at its row, ink `hot`, with its number (1 to 8) over the line's left end |
+| The band's third line | while the deck loops a loop two to a power beats long by its track's grid, `LOOP 4 BEATS` (`LOOP 1 BEAT`, `LOOP 1/2 BEAT`) in place of its seconds |
+
+The frame's worst list with eight hot cues a deck in sight is 275 commands and 1,553 glyphs
+at this layout, inside the painter's 320 and 1,600. Stored loops, the beats and the pad
+mode are proposed below ("Marks").
 
 ### The flank block
 
@@ -542,7 +551,7 @@ against these in turn; the first that takes it ends it.
 | A stream submitted, flipped, shown | `tests/machine/display/frame_test.zig` | machine |
 | The display whole with the scene's frame | `tests/machine/display/display_test.zig` | machine |
 | The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
-| The draw thread: the picture follows what is published (decks, overlay, menu, browser, pairing box); in standby the ground, then no frame until woken; the panel's rate, by the display's flips over its frames | `tests/machine/display/thread_test.zig` | machine |
+| The draw thread: the picture follows what is published (decks, a deck's hot cue and no other load's, overlay, menu, browser, pairing box); in standby the ground, then no frame until woken; the panel's rate, by the display's flips over its frames | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |
 | A finger on a flank block through the controls thread and the draw thread to the panel on the picture | `tests/machine/display/touch_picture_test.zig` | machine |
@@ -574,19 +583,20 @@ What the screen would show for the work that starts next. Nothing here is built.
 layout is for the owner to read before it is built; where it waits on another line's spec,
 that is said. Numbers marked "a choice" are the screen's, to be set by eye at the unit.
 
-### Marks: hot cues, stored loops and the beats
+### Marks: stored loops, the beats and the pad mode
 
-For the cue and loop plan ([engine.md](engine.md#the-plan-from-here)). A deck's thread
-publishes the points it holds when one changes, and the lane's grid comes with its marks
-([files.md](files.md)); the draw thread's model (`threads/screen_model.zig`) takes both, and
-core's `scene` draws them, so the change is made in core's `scene` and reaches here with
-`core.lock`.
+For the cue and loop plan ([engine.md](engine.md#the-plan-from-here)). The hot cues and
+`LOOP 4 BEATS` are built ("Cues and loops", above). For the rest a deck's thread would
+publish its stored loops with its hot cues, the lane's grid comes with its marks
+([files.md](files.md)), and the controls would say the pad mode and QUANTIZE; the draw
+thread's model (`threads/screen_model.zig`) takes them, and core's `scene` draws them, so
+the change is made in core's `scene` and reaches here with `core.lock`.
 
 | Where | Shows |
 |---|---|
-| The overview strip | each hot cue a tick 2 wide the strip's height, ink `hot`; each stored loop its span under `loop` at cover 32, under the deck's own loop |
-| The scrolling lane | each hot cue a line across the lane with its number (1 to 8) at the line's left end; each stored loop's in and out lines; with a grid, a line 1 tall at each beat in the window, ink `beat`, every fourth from the grid's first a shade stronger (a file's grid states no bar) |
-| The band's third line | while a beat loop plays, `LOOP 4 BEATS` (or `1/2 BEAT`) in place of its seconds; with a grid, the deck's tempo in beats a minute at its right end, the grid's at the playhead times the deck's tempo |
+| The overview strip | each stored loop its span under `loop` at cover 32, under the deck's own loop |
+| The scrolling lane | each stored loop's in and out lines; with a grid, a line 1 tall at each beat in the window, ink `beat`, every fourth from the grid's first a shade stronger (a file's grid states no bar) |
+| The band's third line | with a grid, the deck's tempo in beats a minute at its right end, the grid's at the playhead times the deck's tempo |
 | The band's first line, right end | the pad mode (`HOT CUE`, `BEAT LOOP`, `BEAT JUMP`), and `Q` while quantize is on: the pads are dark under this program until their lights are charted ([links.md](links.md)) |
 
 What it costs, to settle when it is built: the frame's worst list grows by up to 8 loops

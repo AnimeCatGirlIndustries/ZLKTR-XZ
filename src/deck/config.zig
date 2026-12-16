@@ -142,8 +142,11 @@ pub const display = struct {
     /// A choice: how long the first frame's drawing may take before the display is taken to
     /// have failed (`FirstFrameNotDrawn`): the 3D core wakes for it.
     pub const first_frame_ms = 1000;
-    /// A choice: the draw thread's stack. It holds a frame's list and what it read, a
-    /// few kilobytes; the display's own storage is the thread's value, not its stack.
+    /// A choice: the draw thread's stack. It holds a frame's list (about 14 KiB at the
+    /// screen's worst) and what it read; the display's own storage, some 40 KiB with its
+    /// frame's stream, is the thread's value and is made there (`Display.open`), never on
+    /// the stack. Its two largest frames, read from the built tests, are its entry's, about
+    /// 14 KiB, and the frame's making, about 8.
     pub const stack_bytes = 64 * 1024;
 };
 

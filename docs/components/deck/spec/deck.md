@@ -384,8 +384,8 @@ Unbuilt, or a stand-in:
 - The platter's speed is the constant `deck.jog.turn_frames` (33⅓ turns a minute), not a setting.
 - Stems: one stereo file a deck. Stems are the second alpha's (the owner); `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
 - Nothing shows the tempo's lock or whether the slider has caught the tempo: the deck keeps both (`Tempo.locked`, `caught`), and the report carries neither until a reader asks.
-- The track's marks are read by the deck alone: nothing publishes the points a deck holds, so the screen and the jog's display draw the cue and the loop from the report and no hot cue or stored loop ([screen.md](screen.md)); and the loader keeps no page for a point's sake, so in a streamed track a jump to a point far from the playhead is silence until its pages are read ([files.md](files.md), Open).
-- No machine test loads a tagged file under a deck's thread and presses its pad: the loader's marks are checked in the drive area, the model with marks in core, the keys in the far area, each alone.
+- Of the track's marks the deck publishes its hot cues and the beats of the loop it plays ([deck-thread.md](deck-thread.md#the-points)), which the screen draws. Not published: its stored loops and its grid, so no stored loop and no beat is drawn; and nothing but the draw thread reads the points: the jog's display shows no hot cue, and the loader keeps no page for a point's sake, so in a streamed track a jump to a point far from the playhead is silence until its pages are read ([files.md](files.md), Open).
+- No machine test presses a pad at the links' far end on a deck whose track has marks: the drive area's case sends the deck's thread the pads' events as the controls would, and the far area presses the keys with no deck's thread.
 
 Never measured on the unit:
 

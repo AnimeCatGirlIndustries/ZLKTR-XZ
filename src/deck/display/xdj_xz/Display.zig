@@ -99,7 +99,10 @@ pub const Error = Card.Error || Gpu.Error || error{
 
 /// Take the display: both cards, every buffer, the atlas written with `page`, `palette`'s
 /// colour for each ink. Nothing is shown: the panel keeps what it showed until `show`.
-pub fn open(face: *const draw_.Face, page: draw_.text.Page, palette: []const Colour) Error!Display {
+/// Made where it is to stay: a display is tens of kilobytes, its frame's stream among them,
+/// and none is ever on a thread's stack to be copied from. After an error `self` is not a
+/// display.
+pub fn open(self: *Display, face: *const draw_.Face, page: draw_.text.Page, palette: []const Colour) Error!void {
     std.debug.assert(palette.len <= inks_most);
     var card = try Card.open();
     errdefer card.close();
@@ -124,17 +127,19 @@ pub fn open(face: *const draw_.Face, page: draw_.text.Page, palette: []const Col
 
     var colours: [inks_most]Colour = @splat(.rgb(0, 0, 0));
     @memcpy(colours[0..palette.len], palette);
-    return .{
-        .card = card,
-        .gpu = gpu,
-        .handles = handles,
-        .target = target,
-        .vertices = vertices,
-        .atlas = atlas,
-        .face = face,
-        .palette = colours,
-        .inks = @intCast(palette.len),
-    };
+    self.card = card;
+    self.gpu = gpu;
+    self.handles = handles;
+    self.target = target;
+    self.vertices = vertices;
+    self.atlas = atlas;
+    self.slots = .{};
+    self.face = face;
+    self.palette = colours;
+    self.inks = @intCast(palette.len);
+    self.frames = 0;
+    self.times = .{};
+    self.committed_ns = null;
 }
 
 /// Give the display back: both cards, and with them every buffer.

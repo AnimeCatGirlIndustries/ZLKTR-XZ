@@ -37,7 +37,10 @@ const tone_period = 441;
 /// on through them. A track that ran out under it fails by name, never as a wrong tone.
 const track_frames = 40 * rate;
 
-var file_bytes: [44 + track_frames * 4]u8 = undefined;
+/// Room after the tone for a tag: the marked track's.
+const tag_room = 1024;
+
+var file_bytes: [44 + track_frames * 4 + tag_room]u8 = undefined;
 
 /// The tone's WAV: its header a field at a time, then its frames, each the tone's sample
 /// rounded to 16 bits.
@@ -61,7 +64,40 @@ fn makeTone() []const u8 {
         std.mem.writeInt(i16, buf[44 + i * 4 ..][0..2], cycle[i % tone_period], .little);
         std.mem.writeInt(i16, buf[46 + i * 4 ..][0..2], cycle[i % tone_period], .little);
     }
-    return buf;
+    return buf[0 .. 44 + track_frames * 4];
+}
+
+/// The marked track's marks: its fourth hot cue ten seconds in, a stored loop, and a grid
+/// whose first beat is half a second in at 120 beats a minute, a beat 22,050 frames.
+const cue_pad = 3;
+const cue_frame = 10 * rate;
+const beat_frames = rate / 2;
+
+var markers_bytes: [128]u8 = undefined;
+var grid_bytes: [32]u8 = undefined;
+var frames_bytes: [512]u8 = undefined;
+var tag_bytes: [512]u8 = undefined;
+
+/// The tone with its marks in a tag after its audio, as Serato writes them: an ID3 tag in a
+/// chunk of the file's own, holding the markers and the beat grid.
+fn makeMarkedTone() []const u8 {
+    const tone = makeTone();
+    var markers: bench.Made = .{ .buf = &markers_bytes };
+    bench.seratoMarkers(&markers, cue_pad, 10_000, 0, 20_000, 22_000);
+    var grid: bench.Made = .{ .buf = &grid_bytes };
+    bench.seratoGrid(&grid, 0.5, 120.0);
+    var frames: bench.Made = .{ .buf = &frames_bytes };
+    bench.geobFrame(&frames, "Serato Markers2", markers.slice());
+    bench.geobFrame(&frames, "Serato BeatGrid", grid.slice());
+    var tag: bench.Made = .{ .buf = &tag_bytes };
+    bench.id3Tag(&tag, frames.slice());
+    var file: bench.Made = .{ .buf = &file_bytes, .len = tone.len };
+    file.add("id3 ");
+    file.word(@intCast(tag.len), .little);
+    file.add(tag.slice());
+    if (tag.len & 1 == 1) file.add(&.{0});
+    std.mem.writeInt(u32, file_bytes[4..8], @intCast(file.len - 8), .little);
+    return file.slice();
 }
 
 /// The decks' threads' shared values, and the left deck's thread.
@@ -190,6 +226,31 @@ const Deck = struct {
     }
 };
 
+/// The left deck's points, once they are of the load `of` and `is` holds of them.
+fn awaitPoints(of: deck.arena.Loaded, comptime is: fn (*const engine.report.Points) bool, what: []const u8) !engine.report.Points {
+    const limit = os.sys.monotonicNs() + patience_ns;
+    var points: engine.report.Points = .{};
+    while (os.sys.monotonicNs() < limit) : (far.sleepMs(2)) {
+        var read: engine.report.Points = undefined;
+        if (decks[0].points.read(&read) == null) continue;
+        points = read;
+        if (std.meta.eql(points.of, @as(?deck.arena.Loaded, of)) and is(&points)) return points;
+    }
+    std.debug.print("the deck's points never said {s}: they are {any}\n", .{ what, points });
+    return error.TestUnexpectedResult;
+}
+
+/// The lane's track once it is ready of the load asked under `request`.
+fn awaitReady(shared: *deck.threads.Disk.Shared, request: u32) !lane.Track {
+    const limit = os.sys.monotonicNs() + patience_ns;
+    while (os.sys.monotonicNs() < limit) : (far.sleepMs(5)) {
+        var said: lane.Said = undefined;
+        if (shared.lane[lane.of(.left)].read(&said) == null) continue;
+        if (said.held == .ready and said.held.ready.request == request) return said.held.ready;
+    }
+    return error.TestUnexpectedResult;
+}
+
 fn playing(report: *const engine.Report) bool {
     return report.transport == .playing and report.step != 0 and report.phase == .running;
 }
@@ -239,7 +300,6 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     const shared = &running.shared;
     // its stream begun, as the owner of the machine's state begins it in the program
     try testing.expect(decks[0].commands.push(&.start));
-    const l = lane.of(.left);
 
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
@@ -253,15 +313,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
 
     // LOAD, as the controls thread asks it; the deck sent its load once its lane is ready
     try bench.loadNamed(shared, .left, 31, .{ .drive = .usb_1 }, "a tone to play.wav");
-    const ready = ready: {
-        const limit = os.sys.monotonicNs() + patience_ns;
-        while (os.sys.monotonicNs() < limit) : (far.sleepMs(5)) {
-            var said: lane.Said = undefined;
-            if (shared.lane[l].read(&said) == null) continue;
-            if (said.held == .ready and said.held.ready.request == 31) break :ready said.held.ready;
-        }
-        return error.TestUnexpectedResult;
-    };
+    const ready = try awaitReady(shared, 31);
     try testing.expectEqual(@as(u32, track_frames), ready.frames);
     // ready on its first pages, not on all of them
     try testing.expect(deck.arena.read.run(Arena, running.arena(), ready.loaded, 150 * 4096, &frame_of) != 0);
@@ -305,3 +357,136 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
 }
 
 var frame_of: [1][2]f32 = undefined;
+
+/// The file's hot cue and no other: the deck holds the marks its file's tag had.
+fn fileCue(points: *const engine.report.Points) bool {
+    for (points.hot, 0..) |hot, n| {
+        if (hot != if (n == cue_pad) @as(?u32, cue_frame) else null) return false;
+    }
+    return true;
+}
+
+/// The pad the case sets a point on, and clears it from.
+const set_pad = 5;
+
+fn padSet(points: *const engine.report.Points) bool {
+    return points.hot[set_pad] != null;
+}
+
+fn padCleared(points: *const engine.report.Points) bool {
+    return points.hot[set_pad] == null and points.hot[cue_pad] != null;
+}
+
+fn fourBeats(points: *const engine.report.Points) bool {
+    return points.loop_beats == 2;
+}
+
+fn noBeats(points: *const engine.report.Points) bool {
+    return points.loop_beats == null;
+}
+
+fn atCue(report: *const engine.Report) bool {
+    return playing(report) and report.at.frame >= cue_frame and report.cue == cue_frame;
+}
+
+fn looping(report: *const engine.Report) bool {
+    return report.loop.state == .looping;
+}
+
+fn loopLeft(report: *const engine.Report) bool {
+    return report.loop.state == .set;
+}
+
+test "a track with marks in its tag, loaded under a deck's thread: the deck says its file's hot cue once the tag is read; the cue's pad takes the playing deck there, heard; a pad with no point sets one where the deck is, and SHIFT with it clears it; a loop of four beats is four of the grid's long and said so, and left by its length asked again" {
+    decks = @splat(.{});
+    var running: bench.Running = undefined;
+    try running.beginWith(.{ .decks = &decks });
+    defer running.end();
+    var display = try show(.left);
+    defer display.close();
+    jogPlay(.jog_l, false);
+    far.sleepMs(30);
+    left.init(.left, &decks[0], running.arena(), &running.shared.marks[0]);
+    try left.start();
+    var deck_going = true;
+    defer if (deck_going) left.stop();
+    try testing.expectEqual(deck.Thread.Placed.in_place, left.thread.awaitInPlace(5 * std.time.ns_per_s));
+    const shared = &running.shared;
+    try testing.expect(decks[0].commands.push(&.start));
+
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    try bench.putFile("/run/stick/1/a marked tone.wav", makeMarkedTone());
+
+    // LOAD, and the deck sent its load once its lane is ready: on its first pages, the tag
+    // after the audio not yet read. The deck says the file's hot cue when the loader has read
+    // the tag and the deck's thread has taken its marks: by then every page is in the arena
+    try bench.loadNamed(shared, .left, 41, .{ .drive = .usb_1 }, "a marked tone.wav");
+    const ready = try awaitReady(shared, 41);
+    try testing.expectEqual(@as(u32, track_frames), ready.frames);
+    var d: Deck = .{};
+    try d.send(.{ .load = .{ .of = ready.loaded, .frames = ready.frames } });
+    _ = try awaitPoints(ready.loaded, fileCue, "the file's hot cue alone");
+
+    // playing from the track's start, the cue's pad pressed: the deck is at the point ten
+    // seconds in and plays on from it, the cue point moved there, heard at the tone's pitch
+    d.play();
+    try d.until(playing, "that it was playing");
+    try testing.expect(d.report.at.frame < cue_frame);
+    try d.send(.{ .hot_cue = .{ .n = cue_pad, .shift = false } });
+    try d.until(atCue, "that it played from its hot cue, the cue point there");
+    try d.send(.{ .hot_cue_up = cue_pad });
+    far.soundTake(.left);
+    try d.cleanRun(clean_frames, .playing);
+    far.soundTone(.left, judged_frames, heard(0));
+
+    // a pad with no point: one is set where the deck is, between where it was seen before
+    // the press and after the deck said the point, and the deck plays on
+    d.look();
+    const before = d.report.at.frame;
+    try d.send(.{ .hot_cue = .{ .n = set_pad, .shift = false } });
+    var points = try awaitPoints(ready.loaded, padSet, "a point on the pad pressed");
+    try d.send(.{ .hot_cue_up = set_pad });
+    far.sleepMs(20);
+    d.look();
+    try testing.expect(playing(&d.report));
+    try testing.expect(points.hot[set_pad].? >= before and points.hot[set_pad].? <= d.report.at.frame);
+    try testing.expectEqual(@as(?u32, cue_frame), points.hot[cue_pad]);
+
+    // a loop of four beats (two to the power 2) from where the deck is: four of the grid's
+    // beats long, said in beats, and the deck is inside it after more than its length
+    try d.send(.{ .beat_loop = 2 });
+    try d.until(looping, "that it looped");
+    const loop = d.report.loop;
+    try testing.expectEqual(@as(u32, 4 * beat_frames), loop.out - loop.in);
+    try testing.expect(loop.in >= points.hot[set_pad].?);
+    _ = try awaitPoints(ready.loaded, fourBeats, "a loop of four beats");
+    far.sleepMs(2500);
+    try d.until(playing, "that it played on in its loop");
+    try testing.expect(d.report.at.frame >= loop.in and d.report.at.frame < loop.out);
+    try testing.expectEqual(loop, d.report.loop);
+    // its length asked again: the loop is left, set still, and no beats are said
+    try d.send(.{ .beat_loop = 2 });
+    try d.until(loopLeft, "that it had left its loop");
+    _ = try awaitPoints(ready.loaded, noBeats, "no loop's beats");
+
+    // SHIFT with the pad: its point cleared, the file's kept
+    try d.send(.{ .hot_cue = .{ .n = set_pad, .shift = true } });
+    points = try awaitPoints(ready.loaded, padCleared, "the pad's point cleared");
+    try testing.expect(fileCue(&points));
+
+    // one jump to a hot cue, nothing refused, and every frame played was in the arena
+    left.stop();
+    deck_going = false;
+    d.look();
+    try testing.expectEqual(@as(u32, 1), d.counts.hot_cues);
+    try testing.expectEqual(@as(u32, 0), d.counts.refused);
+    try testing.expectEqual(@as(u32, 0), d.counts.starved);
+    try testing.expectEqual(@as(u32, 0), d.counts.clipped);
+
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.unlink("/run/stick/1/a marked tone.wav")));
+    linux.sync();
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+}

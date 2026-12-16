@@ -45,9 +45,11 @@ const Draw = @This();
 /// The thread's name, as the kernel shows it.
 pub const name = "deck-draw";
 
-/// What the thread is handed of a deck: the report it reads.
+/// What the thread is handed of a deck: the report it reads, and the points of its track's
+/// marks.
 pub const FromDeck = struct {
     report: *rt.Published(engine.Report),
+    points: *rt.Published(engine.report.Points),
 };
 
 /// What the thread is handed of the disk thread: each lane's state, and the overview of the
@@ -116,6 +118,10 @@ thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .de
 /// A deck is empty and its lane says nothing until each has published.
 reports: [board.decks]?engine.Report = @splat(null),
 lanes: [board.decks]loader.lane.Said = @splat(.{}),
+/// Each deck's points as last read whole, and the generation that read was of: read again
+/// only when it has moved, a pad's press or a loop's begin and end.
+points: [board.decks]engine.report.Points = @splat(.{}),
+points_seen: [board.decks]u32 = @splat(0),
 /// Each deck's lane's overview, two copies: the one last read whole, which the frame draws,
 /// and the one the next read goes into, so a read that meets a write costs nothing kept.
 /// Read again only when its generation has moved: at most a column's worth of times a load.
@@ -195,7 +201,7 @@ fn body(self: *Draw, thread: *Thread) Thread.Ended {
 fn run(self: *Draw, thread: *Thread) !void {
     var io = try linux.IoUring.init(ring_entries, 0);
     defer io.deinit();
-    self.display = try Display.open(&scene.face.face, scene.face.page, &scene.palette.built_in);
+    try self.display.open(&scene.face.face, scene.face.page, &scene.palette.built_in);
     defer self.display.close();
     const display = &self.display;
 
@@ -294,11 +300,18 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     // each deck is drawn where it will be heard when its playhead's row is lit
     const lit_ns = self.display.litNs(@intCast(scene.decks.playhead_y)) orelse os.sys.monotonicNs();
     var decks: [board.decks]scene.decks.DeckView = undefined;
-    for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, self.decks) |which, *shown, *report, *said, deck| {
+    for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, &self.points, &self.points_seen, self.decks) |which, *shown, *report, *said, *points, *points_seen, deck| {
         var read_report: engine.Report = undefined;
         if (deck.report.read(&read_report) != null) {
             report.* = read_report;
         } else if (deck.report.generation() != 0) self.missed +%= 1;
+        if (deck.points.generation() != points_seen.*) {
+            var read_points: engine.report.Points = undefined;
+            if (deck.points.read(&read_points)) |generation| {
+                points.* = read_points;
+                points_seen.* = generation;
+            } else self.missed +%= 1;
+        }
         const of_lane = &self.disk.lanes[loader.lane.of(which)];
         var read_said: loader.lane.Said = undefined;
         if (of_lane.read(&read_said) != null) {
@@ -310,7 +323,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         // the window's key is its load: a made row of one load and one number does not change
         const key: u64 = if (rows.of) |o| @as(u32, @bitCast(o)) + @as(u64, 1) else 0;
         waves[scene.decks.scrollSource(which)] = .{ .window = .{ .key = key, .first = rows.first, .columns = &rows.columns, .made = &rows.made.masks } };
-        shown.* = if (report.*) |*r| screen_model.deckView(r, said, overview.of, rows.of, lit_ns) else .{};
+        shown.* = if (report.*) |*r| screen_model.deckView(r, said, points, overview.of, rows.of, lit_ns) else .{};
     }
     // each deck's overlay and the settings menu, as the controls thread last said them
     self.readControls();

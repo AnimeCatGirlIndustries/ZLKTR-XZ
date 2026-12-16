@@ -1,11 +1,13 @@
 //! What a deck says of itself: one value, made once a block by the deck's thread and
-//! published, which every other thread reads in place. There is no second snapshot. And
+//! published, which every other thread reads in place. There is no second snapshot. What it
+//! says of its track's marks, published apart and only when it changes (`Points`). And
 //! what a deck counts: its cuts and what its blocks found.
 //!
 //! Pure: a report is made here from the deck after a block and what the device said; the
 //! thread that publishes it is `threads/deck.zig` (docs/components/deck/spec/deck-thread.md).
 const std = @import("std");
-const sinc = @import("zlktr_core").sinc;
+const core = @import("zlktr_core");
+const sinc = core.sinc;
 const timing = @import("../timing/report.zig");
 const config = @import("config");
 const Loaded = @import("../arena/arena.zig").Loaded;
@@ -126,6 +128,50 @@ pub const Loop = struct {
             .set => |l| .{ .state = .set, .in = l.in, .out = l.out },
             .looping => |l| .{ .state = .looping, .in = l.in, .out = l.out },
         };
+    }
+};
+
+/// What a deck says of its track's marks, for the threads that show them: the hot cues it
+/// holds, its file's and those set on it, and how many beats the loop it plays is long. It
+/// changes at a load, when the file's marks are taken, at a pad that sets or clears a point
+/// and when a loop begins or ends, so it is published apart from the report, when it has
+/// changed (docs/components/deck/spec/deck-thread.md, "The points").
+pub const Points = struct {
+    /// The load they are of; absent when the deck is empty.
+    of: ?Loaded = null,
+    /// Each hot cue's place, a whole frame of the load; null where none is set.
+    hot: [hot_cues]?u32 = @splat(null),
+    /// While the deck loops a loop two to a power beats long by its track's grid, that
+    /// power (-2 a quarter of a beat, 2 four beats); null for any other loop, with no grid,
+    /// and while it does not loop.
+    loop_beats: ?i8 = null,
+
+    pub const hot_cues = core.model.points.hot_cues;
+
+    /// The last loop whose length in beats was looked for, and what was found: the grid is
+    /// searched when the loop is another, not once a turn. Whoever holds it begins it again
+    /// (`.{}`) when the track's grid may be another.
+    pub const Beats = struct {
+        loop: ?sinc.position.Loop = null,
+        exp: ?i8 = null,
+    };
+
+    /// As the deck and its track's marks stand.
+    pub fn standing(d: *const deck.Deck, marks: *const deck.Marks, beats: *Beats) Points {
+        const playing = switch (d.track) {
+            .empty => return .{},
+            .loaded => |playing| playing,
+        };
+        var out: Points = .{ .of = playing.of };
+        for (&out.hot, 0..) |*hot, i| hot.* = if (marks.points.hotCue(i)) |frame| @intCast(frame) else null;
+        switch (playing.loop) {
+            .looping => |loop| {
+                if (!std.meta.eql(beats.loop, @as(?sinc.position.Loop, loop))) beats.* = .{ .loop = loop, .exp = marks.grid.expOf(.{ .in = loop.in, .out = loop.out }, playing.frames) };
+                out.loop_beats = beats.exp;
+            },
+            .none, .started, .set => {},
+        }
+        return out;
     }
 };
 
@@ -550,6 +596,50 @@ test "the report's loop: its state, and its ends as the deck holds them; none on
     d.track.loaded.loop = .{ .looping = .{ .in = 100, .out = 200 } };
     try testing.expectEqual(Loop{ .state = .looping, .in = 100, .out = 200 }, of(&d, .{}, said, false).loop);
     try testing.expectEqual(Loop{}, of(&deck.Deck{}, .{}, said, false).loop);
+}
+
+test "a deck's points: none on an empty deck; its track's hot cues by their numbers; the beats of the loop it plays, found once a loop, and none for a loop of no whole power of two of beats or with no grid" {
+    var beats: Points.Beats = .{};
+    var marks: deck.Marks = .{};
+    try testing.expectEqual(Points{}, Points.standing(&deck.Deck{}, &marks, &beats));
+    const loaded: Loaded = .{ .lane = 0, .load = 1 };
+    var d = sent(.{}, .{ .command = .{ .load = .{ .of = loaded, .frames = 400_000 } } }).deck;
+    try testing.expectEqual(Points{ .of = loaded }, Points.standing(&d, &marks, &beats));
+    // hot cues 2 and 7 set; a beat 22,050 frames long by the tag's tempo
+    try marks.points.set(.{ .hot_cue = 2 }, 44_100, 400_000);
+    try marks.points.set(.{ .hot_cue = 7 }, 399_999, 400_000);
+    marks.grid = .{ .tempo = core.units.beatFramesFromMicroBpm(44_100, 120_000_000) };
+    var want: Points = .{ .of = loaded };
+    want.hot[2] = 44_100;
+    want.hot[7] = 399_999;
+    try testing.expectEqual(want, Points.standing(&d, &marks, &beats));
+    // a loop that is set and not played says no beats
+    d.track.loaded.loop = .{ .set = .{ .in = 1000, .out = 89_200 } };
+    try testing.expectEqual(want, Points.standing(&d, &marks, &beats));
+    try testing.expectEqual(Points.Beats{}, beats);
+    // looping four beats, from any frame
+    d.track.loaded.loop = .{ .looping = .{ .in = 1000, .out = 89_200 } };
+    want.loop_beats = 2;
+    try testing.expectEqual(want, Points.standing(&d, &marks, &beats));
+    try testing.expectEqual(Points.Beats{ .loop = .{ .in = 1000, .out = 89_200 }, .exp = 2 }, beats);
+    // the same loop is not looked for again: what was found is said, whatever the grid
+    marks.grid = .{ .none = .no_source };
+    try testing.expectEqual(want, Points.standing(&d, &marks, &beats));
+    // begun again, as at another track's marks: no grid, no beats
+    beats = .{};
+    want.loop_beats = null;
+    try testing.expectEqual(want, Points.standing(&d, &marks, &beats));
+    // half a beat; and a loop of three beats is no power of two
+    marks.grid = .{ .tempo = core.units.beatFramesFromMicroBpm(44_100, 120_000_000) };
+    d.track.loaded.loop = .{ .looping = .{ .in = 0, .out = 11_025 } };
+    want.loop_beats = -1;
+    try testing.expectEqual(want, Points.standing(&d, &marks, &beats));
+    d.track.loaded.loop = .{ .looping = .{ .in = 0, .out = 66_150 } };
+    want.loop_beats = null;
+    try testing.expectEqual(want, Points.standing(&d, &marks, &beats));
+    // left: no beats
+    d.track.loaded.loop = .{ .set = .{ .in = 0, .out = 66_150 } };
+    try testing.expectEqual(want, Points.standing(&d, &marks, &beats));
 }
 
 test "an empty deck's report: no load, no length, stopped, its tempo and the device's clock all the same" {

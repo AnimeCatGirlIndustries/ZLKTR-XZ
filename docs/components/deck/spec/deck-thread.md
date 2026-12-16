@@ -23,12 +23,35 @@ takes no lock and has one wait.
 | `deck.name(which)` | `deck-1`, `deck-2`: the thread's name in the kernel |
 | Its place | the audio core (`board.cores.audio`, 3), SCHED_FIFO `board.fifo.deck_thread` (80), a stack of `config.audio.stack_bytes` (256 KiB) with every page written before the thread takes its class (`app/Thread.zig`) |
 | Its start | the device opened and prepared, the ring made, the jog's node tried, then it says it is in place. A device or a ring it cannot have is logged and ends it as failed |
-| `deck.Shared` | what every other thread reaches of a deck, placed once and never moved: the six below |
+| `deck.Shared` | what every other thread reaches of a deck, placed once and never moved: the seven below |
 | `Shared.commands` | a ring of `config.deck.command_ring` (64) `engine.Command`s ([deck.md](deck.md), "What a deck is sent, and what it reads"), pushed by the controls thread |
 | `Shared.surface` | the controls' levels, published by the controls thread: SHIFT, the loop's end the jog moves, the brake, start and lift times, the slider, QUANTIZE |
 | `Shared.report` | `engine.Report`, 88 bytes, published every turn; read by the controls, draw, disk and main threads. Its fields: [deck.md](deck.md#what-a-deck-says) |
+| `Shared.points` | `engine.report.Points`: the load, each hot cue's frame and the beats of the loop that plays, published when it changes; read by the draw thread ([The points](#the-points)) |
 | `Shared.counts` | `engine.report.Counts`, published; read by the main thread |
 | `Shared.episodes`, `Shared.trace` | rings of 16 `Episode`s and 2,048 `Trace` lines, popped by the main thread |
+
+## The points
+
+What a deck holds of its track's marks changes rarely and is wanted whole by whoever draws
+it, so it is not in the report: `engine.report.Points` is published in `Shared.points` only
+when it differs from what was last published (`threads/deck.zig`, `Track.say`).
+
+| Field | Is |
+|---|---|
+| `of` | the load the points are of; absent on an empty deck. A reader shows them only over the report of the same load |
+| `hot` | each of the eight hot cues' frames, the file's and those set on the deck; null where none is |
+| `loop_beats` | while the deck loops a loop two to a power beats long by its track's grid, that power (`Grid.expOf`); null for any other loop, with no grid, and while it does not loop |
+
+A loop's beats are looked for once a loop, not once a turn: the thread keeps the loop it
+last looked for and what was found (`Points.Beats`), and begins that again when the track's
+marks are another's (a load, an unload, the file's marks taken). The report's loop and the
+points are two publications: for a turn or a frame one may be ahead of the other, so a
+reader says a loop's beats only while the report too says the deck loops.
+
+Checked by `engine/report.zig`'s test of `Points.standing`, by the drive area's case that
+loads a file with marks under a deck's thread (`tests/machine/drive/play_test.zig`), and on
+the panel by the display area's (`tests/machine/display/thread_test.zig`).
 
 ## A turn
 
@@ -40,7 +63,7 @@ takes no lock and has one wait.
 | 4 | By the phase: the deck's block made (`engine.deck.step`, then `engine.deck.make`, the platter read `config.deck.jog.look_back_ms` (2) before the turn's wake, or at a reply that showed it stopped) and made the device's words at the phase's level (`words.make`), clips counted; or a block of silence; or nothing | the block's own | |
 | 5 | The write, or the prepare. After an underrun: one prepare, and the same block written once more | one write, or two and a prepare | one to three |
 | 6 | The device's status: its stream and last period's end; the phase after what the device said (`deck_phase.after`) | | one |
-| 7 | The report published | one copy of 88 bytes | |
+| 7 | The report published; then the track's points made (`Points.standing`: eight lookups, and the grid searched only when the loop that plays is another) and published when they differ from the last published | one copy of 88 bytes; one of the points, at a change | |
 | 8 | The clock: the turn's time added to the counts, counted when over `config.audio.turn_budget_us` (1,000), the longest kept; the counts published when they differ from the last published | | one clock read |
 
 | Rule | |

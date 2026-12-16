@@ -22,6 +22,7 @@ const touch = deck.links.touch;
 var rings: [board.decks]engine.command.Ring = @splat(.{});
 var surfaces: [board.decks]rt.Published(engine.command.Surface) = @splat(.{});
 var reports: [board.decks]rt.Published(engine.Report) = @splat(.{});
+var points: [board.decks]rt.Published(engine.report.Points) = @splat(.{});
 var requests: deck.disk.request.Ring = .{};
 var lanes: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Said) = @splat(.{});
 var read: rt.Published(deck.disk.preferences.Preferences) = .{};
@@ -94,7 +95,7 @@ test "a finger on the left deck's flank block opens its panel on the picture, th
     }
 
     var from_decks: [board.decks]Draw.FromDeck = undefined;
-    for (&from_decks, &reports) |*d, *report| d.* = .{ .report = report };
+    for (&from_decks, &reports, &points) |*d, *report, *of_points| d.* = .{ .report = report, .points = of_points };
     drawing.init(&draw_shared, from_decks, .{ .lanes = &lanes, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls_shared.said, .{ .versions = &versions, .status = &status }, null);
     drawing.start() catch |e| {
         controls.stop();

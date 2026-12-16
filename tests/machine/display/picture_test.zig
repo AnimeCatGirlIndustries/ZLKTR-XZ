@@ -87,7 +87,8 @@ fn pictureOf(display: *Display, list: *const List, waves: []const draw.wave.Sour
 test "a picture of each thing a list asks for holds what the list says" {
     var step = try Step.open();
     defer step.close();
-    var display = try Display.open(&face, page, &colours);
+    var display: Display = undefined;
+    try display.open(&face, page, &colours);
     defer display.close();
     var list: List = .empty;
 

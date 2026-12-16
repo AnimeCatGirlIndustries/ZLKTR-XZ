@@ -23,7 +23,8 @@
 //!      the device's words
 //!   5  one write; after an underrun, one prepare and the same block written once more
 //!   6  the device's status: one call
-//!   7  the report published: one copy; the counts, when one has moved
+//!   7  the report published: one copy; the track's points, when they have changed; the
+//!      counts, when one has moved
 //!   8  the clock: the turn's cost against its budget
 //!
 //! It allocates nothing, takes no lock and says nothing to the log in a turn: what it has
@@ -71,6 +72,9 @@ pub const Shared = struct {
     commands: engine.command.Ring = .{},
     /// What the deck says of itself, once a turn: read by any thread, one attempt.
     report: rt.Published(engine.Report) = .{},
+    /// What the deck says of its track's marks, its hot cues and its loop's beats:
+    /// published when it has changed, read by the draw thread.
+    points: rt.Published(engine.report.Points) = .{},
     /// What the deck counts: published when one has moved.
     counts: rt.Published(engine.report.Counts) = .{},
     /// The platter's held and spinning episodes as each ends: pushed by the deck's thread,
@@ -288,6 +292,7 @@ pub fn Of(comptime A: type) type {
 
                 // 7: what the deck says
                 self.shared.report.publish(&engine.report.of(&deck, last, .{ .clock = clock, .written = out.written, .phase = state }, jog.tracker.touch));
+                self.track.say(&deck, &self.shared.points);
 
                 // 8: what the turn cost
                 const us: u32 = @intCast(@min((os.sys.monotonicNs() - woke) / std.time.ns_per_us, std.math.maxInt(u32)));
@@ -350,6 +355,9 @@ const Track = struct {
     seen: ?u32 = null,
     /// The load whose file's marks `marks` has taken.
     filled: ?Loaded = null,
+    /// The points last published, and the loop whose beats were last looked for.
+    said: engine.report.Points = .{},
+    beats: engine.report.Points.Beats = .{},
 
     /// The lane's marks read when they have been published anew: one look at the generation
     /// a turn, one copy when it has moved. A read that meets the write is made again at the
@@ -372,12 +380,23 @@ const Track = struct {
         if (self.filled == of or self.file.of != of) return;
         self.marks.fill(&self.file.marks);
         self.filled = of;
+        // the grid may be another: a loop's beats are looked for again
+        self.beats = .{};
     }
 
     /// Another track, or none: no marks until its file's are taken.
     fn begin(self: *Track) void {
         self.marks = .{};
         self.filled = null;
+        self.beats = .{};
+    }
+
+    /// The deck's points published, when they are not as they were last published.
+    fn say(self: *Track, deck: *const engine.Deck, published: *rt.Published(engine.report.Points)) void {
+        const points: engine.report.Points = .standing(deck, &self.marks, &self.beats);
+        if (std.meta.eql(points, self.said)) return;
+        published.publish(&points);
+        self.said = points;
     }
 };
 

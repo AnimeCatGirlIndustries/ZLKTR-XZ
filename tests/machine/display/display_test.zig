@@ -32,7 +32,8 @@ fn awaitShown(display: *Display, ms: i32) ?draw.display.Shown {
 }
 
 test "the scene's frames are drawn and shown: the first with the mode set, each next only when the last was shown" {
-    var display = try Display.open(&scene.face.face, scene.face.page, &scene.palette.built_in);
+    var display: Display = undefined;
+    try display.open(&scene.face.face, scene.face.page, &scene.palette.built_in);
     defer display.close();
 
     var list: scene.screen.List = .empty;
