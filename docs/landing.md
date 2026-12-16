@@ -40,6 +40,4 @@ new `main` commit so the umbrella's pointer moves.
 
 | Branch | Where | State |
 |---|---|---|
-| `net` (`84959fd`) | the umbrella's `zlktr-xz`, worktree `net` | the network line's audit and the network thread's restart; `fmt`, `build`, `test` and the machine tests pass. Not on `origin`: the network line's session is denied `git push`, which is the owner's to allow |
-| `net-play` (`8ba71f8`), on `net` | worktree `net-play` | the play meter's network side; moves `core.lock` to core `bf2382b` (core's `files.op.Access.write`, which `files/Files.zig` must handle). Lands after `net`, on the owner's word |
 | `links-no-vault` (`283aee1`), `no-vault-engine` (`c542514`) | `origin` | the evidence sweep's links and engine parts, held for the owner's word on the evidence rules (below) |
