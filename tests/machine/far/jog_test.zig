@@ -593,6 +593,46 @@ test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from 
     platter.send(.jog_l);
 }
 
+test "the jog's link lost while CUE is held is CUE let go: the deck is back on its cue point, stopped, and stays there when the link answers again with CUE up" {
+    var running: Running = .{};
+    try running.begin(.{}, 1000);
+    defer running.stop();
+    var platter: jog_far.Platter = .{ .count = 1000 };
+    try running.until(onCueFirstFrame, "on its cue point, the first frame, at a load");
+    for ([_]bool{ false, true }) |down| {
+        platter.cue = down;
+        platter.send(.jog_l);
+        far.sleepMs(30);
+    }
+    try running.until(soundingFromCue, "sounding from its cue point while CUE is held");
+    const opens = running.counts.jog_opens;
+    // the link's driver unbound under the deck with CUE still down: its node gone
+    try far.unbind(.jog_l);
+    try running.until(onCueFirstFrame, "back on its cue point, its jog's link gone with CUE down");
+    try testing.expectEqual(@as(u32, 0), running.counts.ended);
+    // the link back, its reply CUE up: the deck opens the node again and stays on its cue
+    platter.cue = false;
+    try far.bind(.jog_l);
+    running.display.close();
+    try running.show();
+    const limit = os.sys.monotonicNs() + patience_ns;
+    while (running.counts.jog_opens == opens) {
+        if (os.sys.monotonicNs() > limit) {
+            std.debug.print("the deck never opened its jog again: its counts {any}\n", .{running.counts});
+            return error.TestUnexpectedResult;
+        }
+        far.sleepMs(10);
+        running.look();
+    }
+    const replies = running.counts.jog_replies;
+    platter.send(.jog_l);
+    try running.taken(replies +% 1);
+    try running.until(onCueFirstFrame, "still on its cue point, the link back with CUE up");
+    // two cuts of CUE's, its press and its let-go by the link's loss, and none since
+    try testing.expectEqual(@as(u32, 2), running.counts.cues);
+    try testing.expectEqual(@as(u32, 0), running.counts.starts);
+}
+
 /// The power controller's far end stood at a reply with nothing held, its switch on and its
 /// `01 00` at 28 and 29 (the kernel's power-controller.md), and read back through the link
 /// until it stands: no other opener holds the node while it is read.
