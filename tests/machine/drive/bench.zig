@@ -126,6 +126,8 @@ pub const Running = struct {
     disk: Disk,
     /// Each deck's report, where a deck's thread publishes it: here a case does.
     reports: [board.decks]deck.core.rt.Published(deck.engine.Report),
+    /// And each deck's points.
+    points: [board.decks]deck.core.rt.Published(deck.engine.report.Points),
 
     /// The arena the thread fills.
     pub fn arena(_: *Running) *deck.arena.Deck {
@@ -153,7 +155,9 @@ pub const Running = struct {
         tracks.init(pages.?);
         try self.shared.init();
         self.reports = @splat(.{});
+        self.points = @splat(.{});
         for (&self.shared.report, &self.reports, 0..) |*where, *report, d| where.* = if (with.decks) |of| &of[d].report else report;
+        for (&self.shared.points, &self.points, 0..) |*where, *points, d| where.* = if (with.decks) |of| &of[d].points else points;
         self.shared.preferences = with.held;
         self.shared.peers = with.peers;
         self.shared.ours = with.ours;

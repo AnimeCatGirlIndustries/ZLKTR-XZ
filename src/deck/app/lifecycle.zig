@@ -222,7 +222,10 @@ pub fn run() Exit {
         return .event_ring;
     };
     defer shared.deinit();
-    for (&shared.report, &decks_shared) |*report, *of_deck| report.* = &of_deck.report;
+    for (&shared.report, &shared.points, &decks_shared) |*report, *points, *of_deck| {
+        report.* = &of_deck.report;
+        points.* = &of_deck.points;
+    }
     // the devices the network thread finds, which the disk thread connects to
     if (net_ready) {
         shared.peers = &net_shared.peers;

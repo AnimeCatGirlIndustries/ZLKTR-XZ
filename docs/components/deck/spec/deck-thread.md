@@ -27,7 +27,7 @@ takes no lock and has one wait.
 | `Shared.commands` | a ring of `config.deck.command_ring` (64) `engine.Command`s ([deck.md](deck.md), "What a deck is sent, and what it reads"), pushed by the controls thread |
 | `Shared.surface` | the controls' levels, published by the controls thread: SHIFT, the loop's end the jog moves, the brake, start and lift times, the slider, QUANTIZE |
 | `Shared.report` | `engine.Report`, 88 bytes, published every turn; read by the controls, draw, disk and main threads. Its fields: [deck.md](deck.md#what-a-deck-says) |
-| `Shared.points` | `engine.report.Points`: the load, each hot cue's frame, each stored loop's two ends and the beats of the loop that plays, published when it changes; read by the draw thread ([The points](#the-points)) |
+| `Shared.points` | `engine.report.Points`: the load, each hot cue's frame, each stored loop's two ends and the beats of the loop that plays, published when it changes; read by the draw thread, and by the disk thread for the pages a streamed lane keeps round each ([The points](#the-points); [files.md](files.md), "A track longer than its lane's share") |
 | `Shared.counts` | `engine.report.Counts`, published; read by the main thread |
 | `Shared.episodes`, `Shared.trace` | rings of 16 `Episode`s and 2,048 `Trace` lines, popped by the main thread |
 

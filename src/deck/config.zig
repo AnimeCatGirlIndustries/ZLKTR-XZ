@@ -659,6 +659,14 @@ pub const load = struct {
     /// resident wherever the playhead has gone: half a minute.
     pub const stream_cue_pages = 323;
 
+    /// A choice: a streamed track's pages kept round each of the deck's hot cues and each of
+    /// its stored loops' starts, so a pad or CALL finds them resident wherever the playhead
+    /// has gone: fifteen seconds, the first of them before the point (`stream_point_lead_pages`)
+    /// for a hand that takes the record back. Room for every one a track can hold is taken
+    /// from the playhead's window, whether or not the track has them.
+    pub const stream_point_pages = 162;
+    pub const stream_point_lead_pages = 11;
+
     /// A choice: a streamed track's pages kept behind the deck's playhead, for a scratch or a
     /// jump back: a minute. The rest of the lane's share, less the head, is ahead of it.
     pub const stream_behind_pages = 646;

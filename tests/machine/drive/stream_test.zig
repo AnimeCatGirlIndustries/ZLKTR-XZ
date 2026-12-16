@@ -153,7 +153,7 @@ fn awaitPages(arena: *Arena, of: deck.arena.Loaded, first: u32, end: u32, within
     }
 }
 
-test "a track longer than its lane's share is streamed: its first pass keeps the share and makes the whole overview; the window follows the playhead forwards and back, the cue's pages kept wherever the cue is, each page its own" {
+test "a track longer than its lane's share is streamed: its first pass keeps the share and makes the whole overview; the window follows the playhead forwards and back, the cue's pages kept wherever the cue is and the pages round each point the deck says, each page its own" {
     var running: bench.Running = undefined;
     try running.begin();
     defer running.end();
@@ -162,7 +162,9 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     const arena = running.arena();
     const path = "/run/stick/1/a long set.flac";
     const cue_pages = deck.config.load.stream_cue_pages;
-    const window = Arena.share - cue_pages;
+    const window = deck.disk.Loader.window_pages;
+    const point_pages = deck.config.load.stream_point_pages;
+    const lead = deck.config.load.stream_point_lead_pages;
     const behind = deck.config.load.stream_behind_pages;
     const wait = 60 * std.time.ns_per_s;
 
@@ -219,6 +221,42 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     // CUE: the deck back on its cue finds it resident at once
     running.reports[0].publish(&reportAt(ready.loaded, ready.frames, cue_page, cue_page));
     try testing.expect(try pageIs(arena, ready.loaded, cue_page));
+
+    // the deck on its cue still, its window the track's start again (to page 8,060 or so):
+    // the refill for it has begun once the page after the cue's, given up before, is made
+    // again, and has given up what the last window held past this one. The deck then says a
+    // hot cue at page 9,000 and a stored loop from page 10,500, both past the window: each
+    // one's pages are made and kept, from a second before the point for fifteen, and
+    // nothing beside them
+    try awaitPages(arena, ready.loaded, cue_page + cue_pages, cue_page + cue_pages + 1, wait);
+    const hot_page = 9_000;
+    const loop_page = 10_500;
+    comptime {
+        std.debug.assert(cue_page + window < hot_page - lead);
+    }
+    var marked: deck.engine.report.Points = .{ .of = ready.loaded };
+    marked.hot[2] = hot_page * 4096;
+    marked.loops[0] = .{ .in = loop_page * 4096, .out = (loop_page + 10) * 4096 };
+    running.points[0].publish(&marked);
+    try awaitPages(arena, ready.loaded, hot_page - lead, hot_page - lead + point_pages, 2 * wait);
+    try awaitPages(arena, ready.loaded, loop_page - lead, loop_page - lead + point_pages, wait);
+    for ([_]u32{ hot_page - lead - 1, hot_page - lead + point_pages, loop_page - lead - 1, loop_page - lead + point_pages, stream_pages - 1 }) |p| try testing.expect(!try pageIs(arena, ready.loaded, p));
+    // the hot cue cleared and another set, at page 11,000: the new one's pages are made, the
+    // cleared one's given up, the stored loop's kept
+    const moved_page = 11_000;
+    marked.hot[2] = null;
+    marked.hot[5] = moved_page * 4096;
+    running.points[0].publish(&marked);
+    try awaitPages(arena, ready.loaded, moved_page - lead, moved_page - lead + point_pages, wait);
+    try testing.expect(!try pageIs(arena, ready.loaded, hot_page));
+    try awaitPages(arena, ready.loaded, loop_page - lead, loop_page - lead + point_pages, 0);
+    // another load's points are none of this track's: its pages go at the next refill, here
+    // the one the playhead's jump back to the track's start asks
+    marked.of = .{ .lane = ready.loaded.lane, .load = ready.loaded.load +% 1 };
+    running.points[0].publish(&marked);
+    running.reports[0].publish(&reportAt(ready.loaded, ready.frames, 0, cue_page));
+    try awaitPages(arena, ready.loaded, 0, cue_page, wait);
+    for ([_]u32{ moved_page, loop_page }) |p| try testing.expect(!try pageIs(arena, ready.loaded, p));
     // still the load the deck was given, and ready
     try testing.expect(arena.isLoaded(ready.loaded));
     _ = try awaitReady(shared, left, 71);

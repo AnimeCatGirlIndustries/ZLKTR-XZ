@@ -64,6 +64,9 @@ pub const Shared = struct {
     /// Each deck's report, where its thread publishes one: the thread reads the playhead
     /// from it on its tick. Set by the program before the thread starts.
     report: [board.decks]?*rt.Published(engine.Report) = @splat(null),
+    /// Each deck's points, where its thread publishes them: the hot cues and stored loops a
+    /// streamed lane keeps the pages round. Set by the program before the thread starts.
+    points: [board.decks]?*rt.Published(engine.report.Points) = @splat(null),
     /// The settings the controls thread holds, where it publishes them: once at its start
     /// and at each change a hand makes, adding to `wake` after. The thread keeps them on a
     /// drive (`disk/preferences.zig`). Set by the program before the thread starts.
@@ -350,7 +353,7 @@ fn turn(self: *Disk, all: *Files) !void {
     // a given-up op's result still comes, as `late` unless the kernel had finished it, and
     // goes to whoever asked as any result does
     try all.overdue(os.sys.monotonicNs());
-    self.loader.playheads(&self.shared.report);
+    self.loader.playheads(&self.shared.report, &self.shared.points);
     try self.loader.turn();
     for (std.enums.values(Socket)) |socket| {
         const s = @backingInt(socket);
