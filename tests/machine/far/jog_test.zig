@@ -507,6 +507,87 @@ test "PLAY in the jog's reply moves the transport: pressed, the deck plays; pres
     try running.until(stopped, "stopped after PLAY again");
 }
 
+fn soundingFromCue(r: *const Running) bool {
+    return r.report.transport == .stopped and r.report.step != 0 and r.report.at.frame > r.report.cue;
+}
+
+fn onCue(r: *const Running) bool {
+    return r.report.transport == .stopped and r.report.step == 0 and r.report.at.frame == r.report.cue;
+}
+
+fn onCueFirstFrame(r: *const Running) bool {
+    return onCue(r) and r.report.cue == 0;
+}
+
+fn onCueMoved(r: *const Running) bool {
+    return onCue(r) and r.report.cue != 0;
+}
+
+fn stoppedOffCue(r: *const Running) bool {
+    return r.report.transport == .stopped and r.report.step == 0 and r.report.at.frame > r.report.cue;
+}
+
+fn playingPastCue(r: *const Running) bool {
+    return r.report.transport == .playing and r.report.at.frame > r.report.cue + deck.config.arena.rate / 10;
+}
+
+test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from there while held and is back on it, stopped, when let go; stopped elsewhere it moves the cue point there; on a playing deck it goes back to the cue point and stops" {
+    var running: Running = .{};
+    try running.begin(.{}, 1000);
+    defer running.stop();
+    var platter: jog_far.Platter = .{ .count = 1000 };
+    // a loaded deck stands on its cue point, the track's first frame. CUE up first, so that
+    // the press is an edge; held, the deck sounds from the cue and its transport stays stopped
+    try running.until(onCueFirstFrame, "on its cue point, the first frame, at a load");
+    for ([_]bool{ false, true }) |down| {
+        platter.cue = down;
+        platter.send(.jog_l);
+        far.sleepMs(30);
+    }
+    try running.until(soundingFromCue, "sounding from its cue point while CUE is held");
+    // let go: back on the cue point, stopped
+    platter.cue = false;
+    platter.send(.jog_l);
+    try running.until(onCueFirstFrame, "back on its cue point when CUE is let go");
+
+    // played on and stopped by PLAY: the deck stands past its cue point
+    for ([_]bool{ true, false }) |down| {
+        platter.play = down;
+        platter.send(.jog_l);
+        far.sleepMs(30);
+    }
+    try running.until(playingPastCue, "playing, past its cue point");
+    for ([_]bool{ true, false }) |down| {
+        platter.play = down;
+        platter.send(.jog_l);
+        far.sleepMs(30);
+    }
+    try running.until(stoppedOffCue, "stopped by PLAY, off its cue point");
+    // CUE there moves the cue point to where the deck stands, and nothing sounds
+    const stood = running.at();
+    for ([_]bool{ true, false }) |down| {
+        platter.cue = down;
+        platter.send(.jog_l);
+        far.sleepMs(30);
+    }
+    try running.until(onCueMoved, "its cue point where it stood");
+    try testing.expectEqual(stood, @as(i64, running.report.cue));
+
+    // playing again and past it, CUE takes the deck back to the cue point and stops it
+    for ([_]bool{ true, false }) |down| {
+        platter.play = down;
+        platter.send(.jog_l);
+        far.sleepMs(30);
+    }
+    try running.until(playingPastCue, "playing again, past the cue point it set");
+    platter.cue = true;
+    platter.send(.jog_l);
+    try running.until(onCueMoved, "back on the cue point it set, stopped");
+    try testing.expectEqual(stood, @as(i64, running.report.cue));
+    platter.cue = false;
+    platter.send(.jog_l);
+}
+
 /// The power controller's far end stood at a reply with nothing held, its switch on and its
 /// `01 00` at 28 and 29 (the kernel's power-controller.md), and read back through the link
 /// until it stands: no other opener holds the node while it is read.

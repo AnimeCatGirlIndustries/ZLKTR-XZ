@@ -380,11 +380,11 @@ heard, the block the arena gives at the model's step.
 
 Unbuilt, or a stand-in:
 
-- The brake's and the start's beat fractions: no deck knows its track's tempo.
+- The brake's and the start's beat fractions: not built. A track's tempo is its file's grid's, in the lane's marks, which the deck's model holds; nothing makes a time of it.
 - The platter's speed is the constant `deck.jog.turn_frames` (33⅓ turns a minute), not a setting.
 - Stems: one stereo file a deck. Stems are the second alpha's (the owner); `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
 - Nothing shows the tempo's lock or whether the slider has caught the tempo: the deck keeps both (`Tempo.locked`, `caught`), and the report carries neither until a reader asks.
-- Of the track's marks the deck publishes its hot cues and the beats of the loop it plays ([deck-thread.md](deck-thread.md#the-points)), which the screen draws. Not published: its stored loops and its grid, so no stored loop and no beat is drawn; and nothing but the draw thread reads the points: the jog's display shows no hot cue, and the loader keeps no page for a point's sake, so in a streamed track a jump to a point far from the playhead is silence until its pages are read ([files.md](files.md), Open).
+- Of the track's marks the deck publishes its hot cues, its stored loops and the beats of the loop it plays ([deck-thread.md](deck-thread.md#the-points)): the screen draws them, with the file's grid from the lane's marks, and the loader keeps a streamed track's pages round each ([files.md](files.md), "The points"). The jog's display is written the track's tempo and none of the points ([jog-display.md](jog-display.md), Open).
 - No machine test presses a pad at the links' far end on a deck whose track has marks: the drive area's case sends the deck's thread the pads' events as the controls would, and the far area presses the keys with no deck's thread.
 
 Never measured on the unit:
@@ -413,14 +413,19 @@ Defects:
 
 Doubts, none tried at the unit, each a case for a test or the owner's ear:
 
-- Reverse play begun before a loop's start walks away from the loop: nothing brings the deck
-  back into it.
-- A loop's start moved forwards past the deck by IN ADJUST leaves the deck before its loop;
-  only an end moved back past the deck sends it to the start.
+- A loop's start moved forwards past the deck by IN ADJUST leaves the deck before its loop:
+  it plays on into the loop and loops at its end, with no cut, and a hand holding the record
+  still there holds it before the loop (core's model's test). Only an end moved back past
+  the deck sends it to the start. A hand turning the deck there is not tested, and whether a
+  start moved past the deck should take the deck with it is for the owner's ear (core's
+  `docs/spec/deck.md`, Open).
 - IN or OUT pressed on a looping deck keeps the loop, and OUT held enters OUT ADJUST at
   once: intended, not yet heard by the owner.
-- No test loads a track during IN or OUT ADJUST, loses the jog's link while CUE is down
-  through the deck's thread, or loses it while IN or OUT is held: the first and the last
-  are cases for core's model.
-- No machine test presses CUE or a loop key: the far ends can, and none does (the plan's
-  step 39 adds them).
+- A load during IN or OUT ADJUST, and the jog's link lost while IN or OUT is held (the end
+  stays held, and what the platter turned meanwhile is not the end's), are core's model's
+  tests. No test loses the jog's link while CUE is down, through the deck's thread.
+- CUE is pressed at the jog's far end under a deck's thread (`far-jog-machine`): sounding
+  from the cue point while held, back on it at the let-go, the cue point moved to where a
+  stopped deck stands, a playing deck taken back to it. The loop keys and the pads are
+  pressed at the power controller's far end with no deck's thread, and sent to a deck's
+  thread as the controls would in the drive area: no machine test has both ends at once.
