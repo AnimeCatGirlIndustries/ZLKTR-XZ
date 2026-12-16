@@ -87,6 +87,24 @@ pub const View = struct {
     track: Track = .empty,
 };
 
+/// The hot cues a jog's list holds: the eight entries of a `3f`.
+pub const hot_cues = 8;
+
+/// A deck's hot cues as its jog is told them: each one's place, null where none is set.
+pub const HotCues = [hot_cues]?Ms;
+
+/// The current hot cues' list, a `3f`'s data: the track's whole time, then the hot cues.
+pub const HotList = struct {
+    whole: Ms,
+    at: HotCues = @splat(null),
+};
+
+/// An entry's state for a hot cue that is set. jog.md has the states 0, 1 and 2 and does
+/// not say which of 1 and 2 is which: 1 is a first value, not seen at the unit.
+const hot_cue_set = 1;
+/// An entry's colour, an index into a table of the jog's that is not read: 0, a first value.
+const hot_cue_colour = 0;
+
 /// The waveform strip: one prefix byte, then 600 columns of seven bytes (documented:
 /// ../xzii/docs/boards/xdj-xz/panel-protocol.md, "Jog artwork and waveform strip"), sent as
 /// fragments of 58 bytes.
@@ -136,8 +154,9 @@ pub const Body = union(enum) {
     /// bytes. Sent empty.
     memory_hot_cues,
     /// The current hot cues (kind `3f`): the track's whole time in its first four bytes, then
-    /// eight entries, empty. Null sends all zeros.
-    hot_cues: ?Ms,
+    /// eight entries of six bytes, a hot cue each: its state, its colour's index, its time.
+    /// Null sends all zeros, which clears the jog's list.
+    hot_cues: ?HotList,
     /// The waveform strip cleared: one fragment of `80` and zeros (documented).
     strip_clear,
     /// The artwork cleared: one fragment, a length of zero (documented).
@@ -426,6 +445,18 @@ pub fn writeClock(out: *[4]u8, ms: Ms) void {
     std.mem.writeInt(u16, out[2..4], @intCast(t % 1000), .little);
 }
 
+/// A `3f`'s data: the whole time, then an entry a hot cue, in the hot cues' order. One not
+/// set is left zeros, state 0.
+fn writeHotCues(out: *[fragment_bytes]u8, list: HotList) void {
+    writeClock(out[0..4], list.whole);
+    for (list.at, 0..) |at, i| if (at) |ms| {
+        const entry = out[4 + 6 * i ..][0..6];
+        entry[0] = hot_cue_set;
+        entry[1] = hot_cue_colour;
+        writeClock(entry[2..6], ms);
+    };
+}
+
 /// The three-byte form of the cue and the loop: milliseconds, little endian, in the low
 /// 23 bits; the 24th is the loop start's flag. A later time is held to the most 23 bits
 /// hold (139 minutes); positions past 18 s are not measured.
@@ -537,9 +568,9 @@ pub fn frame(record: Record, deck: board.Deck, mode: Mode, lights: Lights, slip:
     switch (record.body) {
         .status => |view| writeStatus(out, deck, view, slip),
         .cue_points, .memory_hot_cues, .artwork_clear => writeOneFragment(out),
-        .hot_cues => |whole| {
+        .hot_cues => |list| {
             writeOneFragment(out);
-            if (whole) |ms| writeClock(out[18..22], ms);
+            if (list) |l| writeHotCues(out[18..76], l);
         },
         .strip_clear => {
             writeOneFragment(out);
@@ -559,7 +590,8 @@ pub fn frame(record: Record, deck: board.Deck, mode: Mode, lights: Lights, slip:
     out[93..95].* = no_jog_light;
 }
 
-/// What is to be sent of the load the view shows: a strip or picture of another, nothing.
+/// What is to be sent of the load the view shows: a strip, a picture or hot cues of another,
+/// nothing.
 fn ofLoad(track: Track, sends: Sender.Sends) Sender.Sends {
     const id = switch (track) {
         .empty => return .{},
@@ -568,14 +600,15 @@ fn ofLoad(track: Track, sends: Sender.Sends) Sender.Sends {
     return .{
         .strip = if (sends.strip) |st| (if (st.of == id) st else null) else null,
         .picture = if (sends.picture) |p| (if (p.of == id) p else null) else null,
+        .hot_cues = if (sends.hot_cues) |h| (if (h.of == id) h else null) else null,
     };
 }
 
 /// Which records go to one jog, in the stock program's order (spec/jog-display.md, "Which
 /// record goes next"): with no track, a status in every frame. At a load, `2d`, `30`, an empty
 /// `3f`, the strip and the artwork cleared, then the status. While a track is loaded,
-/// rounds of the status, `2d`, `30` and `3f`, the `3f` carrying the length in the first
-/// round after it changed. A track let go: the strip and the artwork cleared, which no
+/// rounds of the status, `2d`, `30` and `3f`, the `3f` carrying the track's whole time and
+/// the deck's hot cues as they stand. A track let go: the strip and the artwork cleared, which no
 /// capture shows, then a status in every frame.
 ///
 /// Fixed size and nothing queued: each call says one record, from the view as it is.
@@ -583,9 +616,10 @@ pub const Sender = struct {
     /// The next record's number.
     number: u16 = 0,
     at: At = .empty,
-    /// The load the jog was last told of, and whether a `3f` has carried its length.
+    /// The load the jog was last told of, and the hot cues' list a `3f` last carried of it;
+    /// null until one has.
     told: ?u32 = null,
-    length_told: bool = false,
+    hot_told: ?HotList = null,
     /// The strip's next fragment while one is being sent; and whether the strip of the
     /// present load has been begun.
     strip_run: ?u16 = null,
@@ -611,7 +645,11 @@ pub const Sender = struct {
     pub const Sends = struct {
         strip: ?*const Strip = null,
         picture: ?Picture = null,
+        /// The deck's hot cues as it last said them, and the load they are of.
+        hot_cues: ?Hot = null,
     };
+
+    pub const Hot = struct { of: u32, at: HotCues };
 
     /// The record for the next frame to this jog. A strip or a picture of another load than
     /// the view's is not sent.
@@ -637,7 +675,7 @@ pub const Sender = struct {
             },
             .loaded => |l| if (self.told != l.id) {
                 self.told = l.id;
-                self.length_told = false;
+                self.hot_told = null;
                 self.strip_run = null;
                 self.strip_begun = false;
                 self.art_run = null;
@@ -661,10 +699,12 @@ pub const Sender = struct {
         return body;
     }
 
-    /// A round: the status, then three records, `2d`, `30` and `3f`. While a strip or the
-    /// artwork is being sent its fragments take the three places, the strip's first, the
-    /// length first told in its `3f` as ever; the status keeps its place in every round. A
-    /// picture taken again for the same load is sent again from its start.
+    /// A round: the status, then three records, `2d`, `30` and `3f`, the `3f` the track's
+    /// whole time and its hot cues as they stand. While a strip or the artwork is being sent
+    /// its fragments take the three places, the strip's first; the status keeps its place in
+    /// every round, and so does a `3f` whose list is not the one last sent: the first after
+    /// a load, and one after a hot cue is set, moved or cleared. A picture taken again for
+    /// the same load is sent again from its start.
     fn round(self: *Sender, r: Round, view: View, sends: Sends) Body {
         if (sends.strip != null and !self.strip_begun) {
             self.strip_begun = true;
@@ -678,14 +718,18 @@ pub const Sender = struct {
             .status => .{ .cue_points, .{ .status = view } },
             .cue_points => .{ .memory_hot_cues, .cue_points },
             .memory_hot_cues => .{ .hot_cues, .memory_hot_cues },
-            .hot_cues => .{ .status, .{ .hot_cues = null } },
+            .hot_cues => .{ .status, .{ .hot_cues = listOf(view.track, sends.hot_cues) } },
         };
         self.at = .{ .round = after };
-        return switch (r) {
-            .status => own,
-            .hot_cues => if (!self.length_told) .{ .hot_cues = self.lengthOnce(view.track) } else self.fragment(sends) orelse own,
-            .cue_points, .memory_hot_cues => self.fragment(sends) orelse own,
-        };
+        switch (r) {
+            .status => return own,
+            .hot_cues => if (!std.meta.eql(self.hot_told, own.hot_cues)) {
+                self.hot_told = own.hot_cues;
+                return own;
+            },
+            .cue_points, .memory_hot_cues => {},
+        }
+        return self.fragment(sends) orelse own;
     }
 
     /// The next fragment of what is being sent: the strip's, then the artwork's.
@@ -714,13 +758,11 @@ pub const Sender = struct {
         return null;
     }
 
-    /// The length the first time a `3f` goes out after a load, null after.
-    fn lengthOnce(self: *Sender, track: Track) ?Ms {
-        if (self.length_told) return null;
-        self.length_told = true;
+    /// The list of the track shown: its whole time, and its hot cues when there are any said.
+    fn listOf(track: Track, hot: ?Hot) ?HotList {
         return switch (track) {
             .empty => null,
-            .loaded => |l| l.length,
+            .loaded => |l| .{ .whole = l.length, .at = if (hot) |h| h.at else @splat(null) },
         };
     }
 };
@@ -860,9 +902,15 @@ test "a record of one fragment: its kind, fragment 1 of 1, its data; the second 
     try expectUnstamped(&out);
     try testing.expectEqualSlices(u8, &.{ 0, 0 }, out[146..148]);
 
-    frame(.{ .number = 1, .held = true, .body = .{ .hot_cues = 5 * 60_000 + 19_713 } }, .left, .simple, held_lights, false, &out);
+    // a track's whole time with no hot cue: the time, every entry zeros
+    frame(.{ .number = 1, .held = true, .body = .{ .hot_cues = .{ .whole = 5 * 60_000 + 19_713 } } }, .left, .simple, held_lights, false, &out);
     try testing.expectEqual(@as(u8, 0x3f), out[13]);
-    try testing.expectEqualSlices(u8, &.{ 0x05, 0x13, 0xc9, 0x02, 0 }, out[18..23]);
+    try testing.expectEqualSlices(u8, &.{ 0x01, 0x00, 0x01, 0x00, 0x05, 0x13, 0xc9, 0x02 }, out[14..22]);
+    try testing.expect(std.mem.allEqual(u8, out[22..76], 0));
+    // none at all: zeros, which clears the jog's list
+    frame(.{ .number = 1, .held = true, .body = .{ .hot_cues = null } }, .left, .simple, held_lights, false, &out);
+    try testing.expectEqual(@as(u8, 0x3f), out[13]);
+    try testing.expect(std.mem.allEqual(u8, out[18..76], 0));
     frame(.{ .number = 1, .held = true, .body = .strip_clear }, .right, .simple, held_lights, false, &out);
     try testing.expectEqual(@as(u8, 0x2c), out[13]);
     try testing.expectEqualSlices(u8, &.{ 0x80, 0 }, out[18..20]);
@@ -872,13 +920,41 @@ test "a record of one fragment: its kind, fragment 1 of 1, its data; the second 
     try testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, out[18..21]);
 }
 
+test "the hot cues' record: the whole time, then six bytes a hot cue in their order: set, its colour's index, its time; one not set zeros" {
+    var out: [frame_len]u8 = undefined;
+    // the second hot cue at 1:02.345 and the eighth at 4:59.999, of a track 5:00.000 long
+    var list: HotList = .{ .whole = 300_000 };
+    list.at[1] = 62_345;
+    list.at[7] = 299_999;
+    frame(.{ .number = 2, .held = true, .body = .{ .hot_cues = list } }, .right, .simple, held_lights, false, &out);
+    try testing.expectEqualSlices(u8, &.{ 0x20, 0x3f, 0x01, 0x00, 0x01, 0x00 }, out[12..18]);
+    try testing.expectEqualSlices(u8, &.{ 0x05, 0x00, 0x00, 0x00 }, out[18..22]);
+    const entries = out[22..70];
+    for (0..hot_cues) |i| {
+        const entry = entries[6 * i ..][0..6];
+        switch (i) {
+            // 345 is 0x0159, 999 is 0x03e7, low byte first
+            1 => try testing.expectEqualSlices(u8, &.{ 0x01, 0x00, 0x01, 0x02, 0x59, 0x01 }, entry),
+            7 => try testing.expectEqualSlices(u8, &.{ 0x01, 0x00, 0x04, 0x3b, 0xe7, 0x03 }, entry),
+            else => try testing.expect(std.mem.allEqual(u8, entry, 0)),
+        }
+    }
+    // the fragment's last six bytes are no entry's
+    try testing.expect(std.mem.allEqual(u8, out[70..76], 0));
+    // a hot cue on the track's first frame is set, at a time of zeros
+    list = .{ .whole = 300_000 };
+    list.at[0] = 0;
+    frame(.{ .number = 3, .held = true, .body = .{ .hot_cues = list } }, .right, .simple, held_lights, false, &out);
+    try testing.expectEqualSlices(u8, &.{ 0x01, 0x00, 0x00, 0x00, 0x00, 0x00 }, out[22..28]);
+}
+
 fn kinds(sender: *Sender, view: View, comptime n: usize) [n]std.meta.Tag(Body) {
     var out: [n]std.meta.Tag(Body) = undefined;
     for (&out) |*k| k.* = sender.next(view, .{}).body;
     return out;
 }
 
-test "the sender: a status every frame with no track; the records of a load; then rounds, the length in the first" {
+test "the sender: a status every frame with no track; the records of a load; then rounds, each with the track's whole time and its hot cues" {
     var s: Sender = .{};
     const empty: View = .{};
     try testing.expectEqualSlices(std.meta.Tag(Body), &.{ .status, .status, .status }, &kinds(&s, empty, 3));
@@ -889,18 +965,26 @@ test "the sender: a status every frame with no track; the records of a load; the
         .cue_points, .memory_hot_cues, .hot_cues,
     }, &kinds(&s, loaded, 13));
 
-    // the length goes once, in the first round's 3f; the load's own 3f is empty
+    // the load's own 3f is empty, which clears the list of the track before; each round's
+    // carries the whole time, and the hot cues said of this load: here the third, at 12 s
+    var at: HotCues = @splat(null);
+    at[2] = 12_000;
     var t: Sender = .{};
-    var lengths: [3]?Ms = .{ 1, 1, 1 };
+    var lists: [3]?HotList = @splat(.{ .whole = 1 });
     var i: usize = 0;
-    for (0..13) |_| switch (t.next(loaded, .{}).body) {
+    for (0..13) |_| switch (t.next(loaded, .{ .hot_cues = .{ .of = 4, .at = at } }).body) {
         .hot_cues => |l| {
-            lengths[i] = l;
+            lists[i] = l;
             i += 1;
         },
         else => {},
     };
-    try testing.expectEqualSlices(?Ms, &.{ null, 90_000, null }, &lengths);
+    try testing.expectEqualSlices(?HotList, &.{ null, .{ .whole = 90_000, .at = at }, .{ .whole = 90_000, .at = at } }, &lists);
+
+    // hot cues said of another load are not this track's: the whole time alone
+    var u: Sender = .{};
+    for (0..8) |_| _ = u.next(loaded, .{ .hot_cues = .{ .of = 3, .at = at } });
+    try testing.expectEqual(@as(?HotList, .{ .whole = 90_000 }), u.next(loaded, .{ .hot_cues = .{ .of = 3, .at = at } }).body.hot_cues);
 }
 
 test "the sender: a new load midway through a round starts the load's records again; a track let go clears and goes back to statuses" {
@@ -913,6 +997,33 @@ test "the sender: a new load midway through a round starts the load's records ag
     // loaded again, then the same load told again: the round goes on, nothing is cleared
     _ = kinds(&s, second, 6);
     try testing.expectEqualSlices(std.meta.Tag(Body), &.{ .cue_points, .memory_hot_cues, .hot_cues, .status, .cue_points }, &kinds(&s, second, 5));
+}
+
+test "the sender: a hot cue set while a strip is being sent goes out in the round's own 3f, once, the strip going on round it" {
+    var heights: [strip_columns]u8 = @splat(1);
+    var strip: Strip = undefined;
+    strip.init(4, &heights);
+    var s: Sender = .{};
+    const loaded: View = .{ .track = .{ .loaded = .{ .id = 4, .transport = .cued, .playhead = 0, .length = 90_000 } } };
+    // the load's five records and the first round: the status, fragments 0 and 1, the list
+    for (0..9) |_| _ = s.next(loaded, .{ .strip = &strip });
+    // a round with nothing new: its three places are the strip's
+    try testing.expect(s.next(loaded, .{ .strip = &strip }).body == .status);
+    for ([_]u16{ 2, 3, 4 }) |index| try testing.expectEqual(index, s.next(loaded, .{ .strip = &strip }).body.strip.index);
+    // the first hot cue set at half a second: the round's 3f is the list, not a fragment
+    var at: HotCues = @splat(null);
+    at[0] = 500;
+    const sends: Sender.Sends = .{ .strip = &strip, .hot_cues = .{ .of = 4, .at = at } };
+    try testing.expect(s.next(loaded, sends).body == .status);
+    for ([_]u16{ 5, 6 }) |index| try testing.expectEqual(index, s.next(loaded, sends).body.strip.index);
+    try testing.expectEqual(@as(?HotList, .{ .whole = 90_000, .at = at }), s.next(loaded, sends).body.hot_cues);
+    // told: the next round's places are the strip's again, no fragment passed over
+    try testing.expect(s.next(loaded, sends).body == .status);
+    for ([_]u16{ 7, 8, 9 }) |index| try testing.expectEqual(index, s.next(loaded, sends).body.strip.index);
+    // cleared again: the list with none, in its place
+    try testing.expect(s.next(loaded, .{ .strip = &strip }).body == .status);
+    for ([_]u16{ 10, 11 }) |index| try testing.expectEqual(index, s.next(loaded, .{ .strip = &strip }).body.strip.index);
+    try testing.expectEqual(@as(?HotList, .{ .whole = 90_000 }), s.next(loaded, .{ .strip = &strip }).body.hot_cues);
 }
 
 test "the sender says in every record whether the jog holds a track, fragments too" {
@@ -955,7 +1066,7 @@ test "a strip: the prefix, then each column its colour, its height held to the t
     try testing.expect(std.mem.allEqual(u8, out[18 + rest .. 76], 0));
 }
 
-test "the sender: a strip of the load shown takes the round's places but the status's and the first length's, fragment by fragment, once" {
+test "the sender: a strip of the load shown takes the round's places but the status's and a changed list's, fragment by fragment, once" {
     var heights: [strip_columns]u8 = @splat(1);
     var strip: Strip = undefined;
     strip.init(4, &heights);
@@ -963,11 +1074,11 @@ test "the sender: a strip of the load shown takes the round's places but the sta
     const loaded: View = .{ .track = .{ .loaded = .{ .id = 4, .transport = .cued, .playhead = 0, .length = 90_000 } } };
     // the load's records first, the strip not among them
     for (0..5) |_| try testing.expect(s.next(loaded, .{ .strip = &strip }).body != .strip);
-    // the first round: the status, two fragments, the length
+    // the first round: the status, two fragments, the list: the whole time and no hot cue
     try testing.expect(s.next(loaded, .{ .strip = &strip }).body == .status);
     try testing.expectEqual(@as(u16, 0), s.next(loaded, .{ .strip = &strip }).body.strip.index);
     try testing.expectEqual(@as(u16, 1), s.next(loaded, .{ .strip = &strip }).body.strip.index);
-    try testing.expectEqual(@as(?Ms, 90_000), s.next(loaded, .{ .strip = &strip }).body.hot_cues);
+    try testing.expectEqual(@as(?HotList, .{ .whole = 90_000 }), s.next(loaded, .{ .strip = &strip }).body.hot_cues);
     // then three fragments a round until the 73rd, the status in each round
     var index: u16 = 2;
     var statuses: u32 = 0;

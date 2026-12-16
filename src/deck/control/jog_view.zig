@@ -77,6 +77,13 @@ pub fn of(report: engine.Report, grid: ?*const Grid, t_ns: u64) View {
     } } };
 }
 
+/// A deck's hot cues as its jog is told them: each one's place in milliseconds.
+pub fn hotCuesOf(points: *const engine.report.Points) jog_display.HotCues {
+    var out: jog_display.HotCues = undefined;
+    for (&out, points.hot) |*ms, hot| ms.* = if (hot) |frame| msOf(frame) else null;
+    return out;
+}
+
 /// What a deck's lights show: its track, whether it plays, and where it stands.
 pub const Lit = enum { empty, loading, cued, playing, stopped };
 
@@ -218,6 +225,20 @@ test "a deck slip holds away: the place its motor has gone on to, in millisecond
     try testing.expectEqual(@as(Ms, 1_000), of(r, null, 0).track.loaded.playhead);
     r.slip = 44_100 * 61;
     try testing.expectEqual(@as(?Ms, 60_000), of(r, null, 0).track.loaded.slip);
+}
+
+test "a deck's hot cues for its jog: each one's frame in milliseconds, rounded down; one not set none" {
+    try testing.expectEqual(@as(jog_display.HotCues, @splat(null)), hotCuesOf(&.{}));
+    var points: engine.report.Points = .{};
+    points.hot[0] = 0;
+    points.hot[3] = config.arena.rate * 3 / 2;
+    // one frame short of two seconds is 1,999 ms and a part: 1,999
+    points.hot[7] = 2 * config.arena.rate - 1;
+    var want: jog_display.HotCues = @splat(null);
+    want[0] = 0;
+    want[3] = 1500;
+    want[7] = 1999;
+    try testing.expectEqual(want, hotCuesOf(&points));
 }
 
 test "a deck's loop in milliseconds once it has both ends, set or looping; a start alone shows none" {

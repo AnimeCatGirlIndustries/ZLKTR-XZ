@@ -47,6 +47,7 @@ const Running = struct {
     rings: [board.decks]engine.command.Ring = @splat(.{}),
     surfaces: [board.decks]rt.Published(engine.command.Surface) = @splat(.{}),
     reports: [board.decks]rt.Published(engine.Report) = @splat(.{}),
+    points: [board.decks]rt.Published(engine.report.Points) = @splat(.{}),
     requests: deck.disk.request.Ring = .{},
     lanes: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Said) = @splat(.{}),
     read: rt.Published(deck.disk.preferences.Preferences) = .{},
@@ -65,7 +66,7 @@ const Running = struct {
         try self.shared.init();
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
-        for (&decks, &self.rings, &self.surfaces, &self.reports) |*d, *ring, *published, *report| d.* = .{ .commands = ring, .surface = published, .report = report };
+        for (&decks, &self.rings, &self.surfaces, &self.reports, &self.points) |*d, *ring, *published, *report, *points| d.* = .{ .commands = ring, .surface = published, .report = report, .points = points };
         self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .marks = &self.marks, .browser = &self.browser }, &self.screen);
         try self.controls.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.controls.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -453,6 +454,63 @@ test "a deck whose track's marks hold a grid has its jog written its tempo, the 
             jd.frame(sender.next(shown, .{}), one[1], mode, playing_lights, false, &buf);
             far.sent(one[2], &buf);
         }
+    }
+}
+
+test "a deck that says hot cues has its jog written them: the track's whole time and each hot cue's place in every round's list; points of another load are none" {
+    var running: Running = .{};
+    // both decks hold a track of a minute and play, so that their lights stand still. The
+    // left deck has published its points, its second hot cue at 12 s and its eighth at 45.5 s;
+    // the right's points are still those of the load before
+    const left: deck.arena.Loaded = .{ .lane = deck.disk.lane.of(.left), .load = 7 };
+    const right: deck.arena.Loaded = .{ .lane = deck.disk.lane.of(.right), .load = 8 };
+    const before: deck.arena.Loaded = .{ .lane = deck.disk.lane.of(.right), .load = 3 };
+    for ([_]deck.arena.Loaded{ left, right }, [_]board.Deck{ .left, .right }) |load, which| {
+        var held = reportAt(.running);
+        held.of = load;
+        held.frames = 60 * deck.config.arena.rate;
+        held.transport = .playing;
+        running.reports[@backingInt(which)].publish(&held);
+    }
+    var said: engine.report.Points = .{ .of = left };
+    said.hot[1] = 12 * deck.config.arena.rate;
+    said.hot[7] = 45 * deck.config.arena.rate + deck.config.arena.rate / 2;
+    running.points[@backingInt(board.Deck.left)].publish(&said);
+    said.of = before;
+    running.points[@backingInt(board.Deck.right)].publish(&said);
+    try running.begin();
+    defer {
+        running.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    // the load's five records, then two rounds: each round's last record is the list
+    const frames = 13;
+    try running.written(.jog_l, frames);
+    try running.written(.jog_r, frames);
+    const jd = deck.links.jog_display;
+    const mode = (deck.control.step.State{}).jog_display;
+    var at: jd.HotCues = @splat(null);
+    at[1] = 12_000;
+    at[7] = 45_500;
+    var buf: [links.of(.jog_l).write]u8 = undefined;
+    inline for (.{ .{ left, board.Deck.left, links.Id.jog_l, @as(?jd.Sender.Hot, .{ .of = @bitCast(left), .at = at }) }, .{ right, board.Deck.right, links.Id.jog_r, @as(?jd.Sender.Hot, null) } }) |one| {
+        const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(one[0]), .transport = .playing, .playhead = 0, .length = 60_000, .cue = 0 } } };
+        var sender: jd.Sender = .{};
+        var lists: u32 = 0;
+        for (0..frames) |_| {
+            const record = sender.next(shown, .{ .hot_cues = one[3] });
+            switch (record.body) {
+                .hot_cues => |list| if (list) |l| {
+                    lists += 1;
+                    try testing.expectEqual(jd.HotList{ .whole = 60_000, .at = if (one[3]) |h| h.at else @splat(null) }, l);
+                },
+                else => {},
+            }
+            jd.frame(record, one[1], mode, playing_lights, false, &buf);
+            far.sent(one[2], &buf);
+        }
+        try testing.expectEqual(@as(u32, 2), lists);
     }
 }
 

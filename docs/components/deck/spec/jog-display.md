@@ -69,7 +69,7 @@ Every other byte is zero. The jog draws the second record only in its PC-control
 | `33` | `artwork`, `artwork_clear` | a picture, in fragments; or one fragment that clears it |
 | `2d` | `cue_points` | the cue points' list, sent empty: all zeros. A count above ten would overrun the jog's storage and is never sent |
 | `30` | `memory_hot_cues` | the memory's hot cues, sent empty |
-| `3f` | `hot_cues` | the current hot cues: the track's whole time in bytes 18 to 21 once after a load, the entries empty; zeros otherwise |
+| `3f` | `hot_cues` | the current hot cues: the track's whole time, then the deck's eight hot cues, an entry each ([below](#the-hot-cues-3f)); all zeros at a load, which clears the list |
 
 ### A record in fragments
 
@@ -84,7 +84,7 @@ Every kind but the status.
 | Record | Fragments | Data |
 |---|---|---|
 | `2d`, `30` | 1 of 1 | zeros |
-| `3f` | 1 of 1 | the whole time in the clock form, once after a load; zeros otherwise |
+| `3f` | 1 of 1 | the hot cues' list; zeros at a load |
 | `2c` clear | 1 of 1 | byte 18 `80`, then zeros |
 | `33` clear | 1 of 1 | zeros: a length of zero |
 | `2c` strip | 73 of 58 bytes (`strip_fragments`) | the strip's 4,201 bytes |
@@ -157,6 +157,27 @@ decoded. Any other picture is not sent, and the jog keeps the load's cleared art
 
 ## Where the bytes come from
 
+### The hot cues (`3f`)
+
+The fragment's 58 bytes, as jog.md names them. The first 52 are written; the last six are
+zero.
+
+| Offset in the data | Width | Written | From |
+|---:|---:|---|---|
+| 0 | 4 | the track's whole time, clock form | `HotList.whole`, the view's `length` |
+| 4 + 6 × n, n from 0 to 7 | 6 | hot cue n's entry; zeros when it is not set | `HotList.at[n]` |
+
+| Entry byte | Written |
+|---:|---|
+| 0 | the state: 1, set (`hot_cue_set`). jog.md has the states 0, 1 and 2; 0 is none, and which of 1 and 2 is which is not read |
+| 1 | the colour's index: 0 (`hot_cue_colour`). The jog's table of colours is not read |
+| 2 to 5 | the hot cue's time, clock form |
+
+`jog_view.hotCuesOf` makes the eight times from the deck's `engine.report.Points`, each
+hot cue's frame in milliseconds, rounded down. The controls thread takes the points when
+the deck has published them anew and gives them to the sender with their load; points of
+another load than the view's are no hot cues (`ofLoad`).
+
 `jog_view.of` makes a `View` from the deck's `engine.Report`, its track's grid and the
 controls thread's clock.
 
@@ -166,7 +187,7 @@ controls thread's clock.
 | `of`, the load | `Track.loaded.id`; no load is `Track.empty` | status 21, 31, 72; and it starts the load's records |
 | `transport`, `at.frame`, `cue` | `playing` is `.playing`; `stopped` at the cue is `.cued`, elsewhere `.paused` | status 14; with the lane's loading, header 6 (`litOf`, `lightsOf`) |
 | `heardFrame` at the controls' clock: where the deck is heard, as the main screen draws it | `playhead`: milliseconds at `config.arena.rate` (44,100), held to the track; before its start, 0 | status 23 and 46 |
-| `frames` | `length`, milliseconds | status 27; the `3f` record |
+| `frames` | `length`, milliseconds | status 27; the `3f` record's whole time |
 | `cue` | `cue`, milliseconds | status 37 to 39 (the loop's start, with no loop) and 43 to 45 |
 | `loop`: `set` or `looping`, its `in` and `out` | `loop`, milliseconds; a start alone (`started`) or none is null | status 37 to 42 |
 | `slip`: while slip holds the deck away, the frame its motor has gone on to | `slip`, milliseconds, held to the track; null while nothing holds it away | status 14's bit 0, and 46 in the playhead's place |
@@ -177,6 +198,7 @@ controls thread's clock.
 | the lane's `waveform.Overview` | the disk thread | the strip, when whole and of the load shown |
 | the lane's `lane.Marks` (the file's tags' grid) | the disk thread | the track's grid, kept a jog when the marks are published anew (`threads/Controls.zig`, `viewJogs`); given to `of` only while it is of the load the deck reports, so another load's grid is never this track's tempo |
 | the lane's `lane.Artwork` | the disk thread | the picture, when it fits and is of the load shown |
+| the deck's `engine.report.Points` | the deck's thread, when they change | the `3f` record's entries, while they are of the load shown |
 | `step.State.jog_display` | the controls thread's own state | byte 4 of every frame, both jogs |
 | `step.State.surface[deck].slip`, the deck's SLIP as its key last left it | the controls thread's own state | header 7's bit 2, status 17's bit 3 and byte 82's bit 0, in every frame of that deck's jog |
 
@@ -188,8 +210,8 @@ controls thread's clock.
 |---|---|
 | No track | a status every frame |
 | A load the jog was not told of | `2d`, `30`, an empty `3f`, the strip cleared, the artwork cleared; then rounds |
-| A track held | rounds of four: the status, `2d`, `30`, `3f`; the first round's `3f` carries the track's whole time |
-| A strip ready, once a load | its 73 fragments take the places of `2d`, `30` and `3f`; the status and the first `3f` keep theirs |
+| A track held | rounds of four: the status, `2d`, `30`, `3f`; every round's `3f` carries the track's whole time and the deck's hot cues as they stand |
+| A strip ready, once a load | its 73 fragments take the places of `2d`, `30` and `3f`; the status keeps its place, and so does a `3f` whose list is not the one last sent: the first after a load, and one after a hot cue is set, moved or cleared |
 | A picture ready | its fragments follow the strip's in the same places; one taken again for the same load is sent again from its start |
 | A track let go | the strip cleared, the artwork cleared; then a status every frame |
 
@@ -208,7 +230,7 @@ is the node's one reader. Nothing is written at the open: a jog has no idle fram
 
 | When | What happens |
 |---|---|
-| The thread's start, and every tick (`config.control.tick_ms`, 10) | each deck's view is made again from its report, one read attempt (one that meets a write leaves the view as it was); each jog's budget is set to `config.control.jog_frames_a_tick` (4); the strip is made again if the overview's generation moved; the picture is taken again if its slot's generation moved |
+| The thread's start, and every tick (`config.control.tick_ms`, 10) | each deck's view is made again from its report, one read attempt (one that meets a write leaves the view as it was); the deck's hot cues are taken again if its points' generation moved; each jog's budget is set to `config.control.jog_frames_a_tick` (4); the strip is made again if the overview's generation moved; the picture is taken again if its slot's generation moved |
 | A jog's node says it takes a frame (`POLLOUT`), with budget left | one frame is written, never waiting, and one of the budget is spent |
 | The write is taken | the next wake sends the next record |
 | The write is refused because the frame before still waits (`EAGAIN`) | the record is kept and written first at the next wake, with its number; a kept status is filled again from the view as it then stands |
@@ -237,10 +259,10 @@ One setting for both jogs.
 | What | Where | Kind |
 |---|---|---|
 | The frame's bytes for each record, the two time forms, the captured status rebuilt, the sender's order, the strip, the fragments, `pictureFits` | `src/deck/links/jog_display.zig` | pure |
-| A view from a report, its tempo from a grid, its slip's place; a strip from an overview | `src/deck/control/jog_view.zig` | pure |
+| A view from a report, its tempo from a grid, its slip's place; the hot cues' times from the deck's points; a strip from an overview | `src/deck/control/jog_view.zig` | pure |
 | The mode applied from a drive's settings; its line in `deck.conf` | `src/deck/control/step.zig`, `src/deck/disk/preferences.zig` | pure |
 | Where the JOG DISPLAY row is and that a touch falls on it; what the row says | core's `src/scene/targets.zig`, core's `src/scene/menu.zig` | pure |
-| Each jog written its deck's display; its track's tempo from the lane's marks, and none from another load's; SLIP on after its key; the strip; the artwork; a jog's device removed and added while its frame waits; a jog read by its deck while written | `tests/machine/far/controls_test.zig` | machine, area `far` |
+| Each jog written its deck's display; its track's tempo from the lane's marks, and none from another load's; its deck's hot cues in every round's list, and none from another load's points; SLIP on after its key; the strip; the artwork; a jog's device removed and added while its frame waits; a jog read by its deck while written | `tests/machine/far/controls_test.zig` | machine, area `far` |
 | A jog's node read by one opener and written by another | `tests/machine/links/link_test.zig`, `tests/machine/far/links_test.zig` | machine, areas `links`, `far` |
 
 ## To change it
@@ -270,9 +292,17 @@ sample.
   as the header's bit, status 17's and the Slip light; the deck held away as status 14's bit
   with the slip time. Whether the Slip light blinks while a deck is held away is not known:
   it is steady with SLIP.
-- The deck's hot cues and stored loops are not written: `2d`, `30` and `3f` go empty, the
-  layout of their entries not being read. The deck publishes the points (`engine.report.Points`)
-  and the main screen draws them; the jog's entries wait on a reading of their layout.
+- The hot cues' list has not been seen at the unit: whether the jog draws a hot cue from
+  this program's `3f`, with what state 1 and colour 0 look like. Which of the states 1 and 2
+  is which, and the colours' table, are not read: both are first values.
+- The list is sent whole in every round, the hot cues with the whole time. The stock
+  program's rounds in the one capture of a load are all zeros, on a track with no hot cue
+  set; jog.md has zeros clear the list, so a list that is to stay is sent as it stands.
+- The deck's stored loops are not written, nor a hot cue to the memory's list: `2d` and `30`
+  go empty. The flags of a `2d`'s entries are not read, and what the memory's list is for
+  beside the current one is not known.
+- Status byte 70, the cue marker's kind (1 the current cue, 3 a hot cue), is zero as
+  captured: nothing says a hot cue there.
 - The tempo heard (status 33) is the track's own times the deck's tempo: a platter held or
   nudged is not in it. Whether the jog draws either number from this program's frames is
   not seen at the unit.

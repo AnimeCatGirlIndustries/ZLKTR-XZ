@@ -651,8 +651,8 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     try powerAtRest();
     var controls: Controls = undefined;
     controls.init(&shared, .{
-        .{ .commands = &running.shared.commands, .surface = &running.shared.surface, .report = &running.shared.report },
-        .{ .commands = &other.commands, .surface = &other.surface, .report = &other.report },
+        .{ .commands = &running.shared.commands, .surface = &running.shared.surface, .report = &running.shared.report, .points = &running.shared.points },
+        .{ .commands = &other.commands, .surface = &other.surface, .report = &other.report, .points = &other.points },
     }, .{ .requests = &disk.requests, .wake = disk_wake, .lanes = &disk.lanes, .read = &disk.read, .overviews = &disk.overviews, .artworks = &disk.artworks, .marks = &disk.marks, .browser = &disk.browser }, &screen);
     try controls.start();
     defer controls.stop();

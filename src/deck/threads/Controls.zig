@@ -62,11 +62,13 @@ const Controls = @This();
 pub const name = "deck-controls";
 
 /// What the thread is handed of a deck, and all it holds of one: the ring it sends events
-/// on, the surface it publishes the deck's levels in, and the report it reads.
+/// on, the surface it publishes the deck's levels in, the report it reads, and the deck's
+/// points, whose hot cues its jog is written.
 pub const Deck = struct {
     commands: *engine.command.Ring,
     surface: *rt.Published(engine.command.Surface),
     report: *rt.Published(engine.Report),
+    points: *rt.Published(engine.report.Points),
 };
 
 /// What the thread is handed of the disk thread: the ring its requests go on and the
@@ -201,6 +203,11 @@ const JogDisplay = struct {
     grid: Grid = .{ .none = .no_source },
     grid_of: ?Loaded = null,
     marks_seen: u32 = 0,
+    /// The deck's hot cues and the load they are of, as the deck last published its points;
+    /// their generation last read.
+    hot: jog_display.HotCues = @splat(null),
+    hot_of: ?Loaded = null,
+    points_seen: u32 = 0,
     /// The deck's lane is loading, as the disk thread last said.
     loading: bool = false,
     /// What the jog's lights show, since when, and when a cue was last set or returned to:
@@ -670,6 +677,15 @@ fn viewJogs(self: *Controls) void {
                 jog_of.grid_of = self.marks_read.of;
             }
         }
+        // the deck's hot cues, taken when it has published its points anew
+        if (deck.points.generation() != jog_of.points_seen) {
+            var points: engine.report.Points = undefined;
+            if (deck.points.read(&points)) |read_at| {
+                jog_of.points_seen = read_at;
+                jog_of.hot = jog_view.hotCuesOf(&points);
+                jog_of.hot_of = points.of;
+            }
+        }
         var report: engine.Report = undefined;
         const was = jog_of.view;
         if (deck.report.read(&report) != null) {
@@ -749,7 +765,8 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     if (jog_of.budget == 0) return;
     jog_of.budget -= 1;
     const picture: ?jog_display.Picture = if (jog_of.art.of) |of| .{ .of = @bitCast(of), .serial = jog_of.art_taken, .jpeg = jog_of.art.jpeg() } else null;
-    var record = jog_of.pending orelse jog_of.sender.next(jog_of.view, .{ .strip = if (jog_of.strip_made) &jog_of.strip else null, .picture = picture });
+    const hot: ?jog_display.Sender.Hot = if (jog_of.hot_of) |of| .{ .of = @bitCast(of), .at = jog_of.hot } else null;
+    var record = jog_of.pending orelse jog_of.sender.next(jog_of.view, .{ .strip = if (jog_of.strip_made) &jog_of.strip else null, .picture = picture, .hot_cues = hot });
     // a status kept from a refused write says the view as it is now
     switch (record.body) {
         .status => {
