@@ -52,6 +52,16 @@ comptime {
     std.debug.assert(config.load.artwork_most <= std.math.maxInt(u16));
 }
 
+/// A track's marks, its stored points and its beat grid, as the loader read them from its
+/// file's tags (core's `model.marks`), in the arena's frames. Published once a load, when
+/// the tags are read or the file is known to hold none: with the load's first pages for a
+/// FLAC and an MP3, after the audio for a WAV and an AIFF, whose tag lies there. `of` is the
+/// load they are of. A read copies it whole: read it when its generation moves.
+pub const Marks = struct {
+    of: ?arena.Loaded = null,
+    marks: core.model.marks.Marks = .{},
+};
+
 pub const Track = struct {
     /// The number of the request this answers: the asker's own.
     request: u32,

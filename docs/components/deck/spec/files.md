@@ -391,6 +391,7 @@ codec, which writes only what is not the table's default (a file of the defaults
 | `mixer.eq_curve` | one for the machine: `equalizer`, `isolator` | `equalizer` |
 | `mixer.master_eq` | one for the machine: `master_out`, `master_out_and_booth` | `master_out` |
 | `mixer.peak_limiter` | one for the machine | on |
+| `quantize` | one for the machine: QUANTIZE, as its key last left it ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") | on |
 
 A value both decks share is one line; one they do not is a line a deck
 (`deck2.vinyl.brake_ms = 700`).
@@ -465,24 +466,24 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | The loader's decoding against the reference encoders' files, each page's frames had as the loader has them (FLAC 1.4.3 exact at 24-bit scale; LAME 3.100 within 0.02 of full scale), every frame of the file some page's | `tests/encoded/main.zig` |
 | The overview and the detail rows | zlktr-core's `src/audio/waveform.zig`; the program's row, `waveform/detail.zig`; the drive area's loads (the overview finished, the rows following the playhead) |
 
-## Proposed: a track's marks at a load
+## A track's marks at a load
 
-Not built. For the cue and loop plan ([engine.md](engine.md#the-plan-from-here)): a deck is
-to know its track's stored points and its beat grid. Today the loader reads a file's header
-and its picture and nothing else of its tags.
+A deck knows its track's stored points and its beat grid ([engine.md](engine.md#the-plan-from-here)):
+the loader reads them from the file's tags, beside its header and its picture
+(`disk/Loader.zig`, `readMarks`, `showMarks`; `disk/lane.zig`, `Marks`).
 
 | | |
 |---|---|
 | What is read | Serato's two objects in the file's tags, its markers and its beat grid, by core's `tags` and `serato`, through the loader's own reads as the picture is found: in what is read before the audio for an MP3 and a FLAC, and in the chunk after the audio for a WAV and an AIFF, where the picture is looked for already |
 | What is made | core's `model.marks.Marks`: the points and the grid at the file's rate, then at the arena's (`Marks.at`), once, here. A file with neither has no points and `Grid.none` |
-| How it is said | a published value a lane in `Disk.Shared` beside the lane's `Said`, carrying the load it is of (`arena.Loaded`), as the overview and the artwork are. Published when the tags are read: with `ready` or after it, a WAV's and an AIFF's after their audio |
-| Who reads it | the deck's thread, on a load and whenever the value is newer and of the load it plays: it keeps the marks beside its deck (core's deck.md, step 38), a late arrival filling only what the deck has not set since the load. The draw thread, for the grid's beats |
-| Audio at the points | the pages round the cue point, every hot cue and every stored loop's start are made next after the track's first two seconds, and a streamed track keeps them as it keeps the cue's half minute: `arena.point_frames` round each, a first value. A point set on the deck is kept the same way from the turn it is set: the deck's thread publishes its points, as its report says its cue. At most 26 places (`zlktr_core.constants.points.max`) |
+| How it is said | a published value a lane in `Disk.Shared` (`marks`) beside the lane's `Said`, carrying the load it is of (`arena.Loaded`), as the overview and the artwork are. Published once a load, when the tags are read or the file is known to hold none: with `ready` or after it, a WAV's and an AIFF's after their audio |
+| Who reads it | the deck's thread, once a load, when the value is newer and of the load it holds: it keeps the marks beside its deck ([deck.md](deck.md), "The track's marks"), a late arrival filling only what the deck has not set since the load |
 | What is not | nothing is written back: a point set on a deck lasts until its track is unloaded (core's deck.md, Open, the owner's question). No grid is worked out of the audio |
 
-Checked in the drive area: a file made by the test with a tag holding points and a grid, in
-each container, loaded; its deck says the points; a jump to a point far from the playhead in
-a streamed track plays its frames at once.
+Checked in the drive area (`tests/machine/drive/load_test.zig`): files made by the test with
+a tag holding points and a grid, a WAV with its tag after the audio, an MP3 and a FLAC,
+loaded; the marks published are the tag's in the arena's frames, and a file with no tag has
+none.
 
 ## Portability: what moves to core
 
@@ -516,6 +517,8 @@ Defects:
 
 Unbuilt, or a stand-in:
 
+- No page is made or kept for a stored point's sake: the pages round a hot cue and a stored loop's start are made in the track's own order, and a streamed track keeps only its cue's half minute and its window, so a jump to a point far from the playhead there is silence until its refill makes it. To be built: those pages made next after the track's first two seconds and kept as the cue's are, `arena.point_frames` round each, at most 26 places (`zlktr_core.constants.points.max`), which needs the deck's thread to publish the points it holds, since a point may be set on the deck.
+- The draw thread does not read a track's marks: the grid's beats are not on the lane.
 - A jump far into a track still loading is silence until its pages are made; so is a jump in a streamed track beyond its cue's pages and its window, until its refill makes it. A cue marked where the deck stands is resident already; one moved by a stored cue would be silent until its refill (none is built).
 - A streamed track's first pass plays as any load: played past the share before the pass ends, the pages past it are silence until the first refill, which waits for the pass.
 - Not shown on the unit: a streamed track played through, and a refill's read beside the other deck's load.

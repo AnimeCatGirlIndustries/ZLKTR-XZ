@@ -192,11 +192,20 @@ const Load = struct {
     clipped: u32 = 0,
     /// The picture embedded in the file, while it is still looked for.
     find: ?core.audio.picture.Find = null,
+    /// The file's tags, while the track's marks are still looked for in them.
+    marks: ?Tags = null,
     /// The page being made, a block at a time across turns: its plan, its frames and its
     /// page of the arena.
     making: ?Making = null,
     /// What the load's work on the disk thread took, for the log.
     spent: Spent = .{},
+};
+
+/// A load's tags looked for: the walk to where they are, and their place once it is found,
+/// read when its bytes have arrived.
+const Tags = struct {
+    where: core.tags.Where = .{},
+    place: ?core.tags.Place = null,
 };
 
 /// A page of the load being made: what `Convert.needs` gave for it, the frames it named (held
@@ -242,6 +251,13 @@ details: *[lanes]rt.Published(detail.Detail),
 artworks: *[lanes]rt.Published(lane_module.Artwork),
 /// The load in hand's picture as it is found: copied here, published at its ready.
 art: lane_module.Artwork = .{},
+/// Each lane's marks, read from its file's tags: published once a load.
+marks: *[lanes]rt.Published(lane_module.Marks),
+/// A read of marks: core's working room, the marks at the file's rate, and what is
+/// published of them, at the arena's. Used within one call.
+marks_room: core.model.marks.Room = .{},
+marks_read: core.model.marks.Marks = .{},
+marks_out: lane_module.Marks = .{},
 /// The load region, mapped by the program: a window of a file's bytes, one load at a time.
 region: []u8,
 lane: [lanes]Lane = @splat(.{}),
@@ -273,8 +289,8 @@ scratch: [Arena.page_bytes]u8 = undefined,
 points: [lanes][Arena.max_track_pages]decode.Point = undefined,
 
 /// Make the loader's value, in place. Every lane says it is empty.
-pub fn init(self: *Loader, arena: *Arena, all: *io.Files, drives: *const [sockets]volume.Drive, said: *[lanes]rt.Published(Said), overviews: *[lanes]rt.Published(waveform.Overview), details: *[lanes]rt.Published(detail.Detail), artworks: *[lanes]rt.Published(lane_module.Artwork), region: []u8) void {
-    self.* = .{ .arena = arena, .all = all, .drives = drives, .said = said, .overviews = overviews, .details = details, .artworks = artworks, .region = region };
+pub fn init(self: *Loader, arena: *Arena, all: *io.Files, drives: *const [sockets]volume.Drive, said: *[lanes]rt.Published(Said), overviews: *[lanes]rt.Published(waveform.Overview), details: *[lanes]rt.Published(detail.Detail), artworks: *[lanes]rt.Published(lane_module.Artwork), marks: *[lanes]rt.Published(lane_module.Marks), region: []u8) void {
+    self.* = .{ .arena = arena, .all = all, .drives = drives, .said = said, .overviews = overviews, .details = details, .artworks = artworks, .marks = marks, .region = region };
     for (0..lanes) |l| {
         self.tell(@intCast(l));
         self.showOverview(@intCast(l));
@@ -428,6 +444,7 @@ fn endLoad(self: *Loader) void {
     const load = if (self.active) |*a| a else return;
     load.over = true;
     load.find = null;
+    load.marks = null;
     // a page half made is not going to be: its page of the arena is free again
     if (load.making) |m| if (m.ticket) |ticket| {
         _ = self.arena.abandon(ticket);
@@ -562,7 +579,10 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
                 // and nothing more is read once its drive has left
                 if (n == 0 or load.arrived >= load.file_bytes or load.read_end) self.readEnded(load);
                 if (load.info == null) self.parse(l);
-                if (self.active != null and self.active.?.info != null) self.look(l);
+                if (self.active != null and self.active.?.info != null) {
+                    self.look(l);
+                    self.readMarks(l);
+                }
             },
             .failed => |fault| self.readFailed(l, fault),
             .opened, .listed, .wrote, .ok => self.readFailed(l, .refused),
@@ -603,6 +623,45 @@ fn look(self: *Loader, l: u8) void {
             load.find = null;
         },
     }
+}
+
+/// The track's marks looked for in what has arrived of its file: its tags found, then read
+/// (core's `model.marks.read`: Serato's markers its points, Serato's beat grid or the tag's
+/// tempo its grid), made the arena's frames and published. Bytes not arrived are waited
+/// for, a WAV's or an AIFF's tag lying after its audio; when no more will come, or the file
+/// holds no tags, the lane's marks are none.
+fn readMarks(self: *Loader, l: u8) void {
+    const load = &self.active.?;
+    const tags = if (load.marks) |*t| t else return;
+    const lane = &self.lane[l];
+    const info = load.info.?;
+    const arrived = self.window(load);
+    self.marks_out.marks = .{};
+    if (tags.place == null) switch (tags.where.step(arrived, load.file_bytes)) {
+        .at => |place| tags.place = place,
+        .none => return self.showMarks(l),
+        .wait => return if (load.read_end) self.showMarks(l),
+    };
+    const said = core.model.marks.read(arrived, tags.place.?, info.rate(), info.frames(), &self.marks_room, &self.marks_read) catch {
+        // the tags' bytes have not all arrived: read again when more have
+        return if (load.read_end) self.showMarks(l);
+    };
+    const left_out = said.left_out + self.marks_read.at(info.rate(), config.arena.rate, lane.frames, &self.marks_out.marks);
+    const points = &self.marks_out.marks.points;
+    var hot: u8 = 0;
+    var loops: u8 = 0;
+    for (0..core.model.points.hot_cues) |i| hot += @intFromBool(points.hotCue(i) != null);
+    for (0..core.model.points.loops) |i| loops += @intFromBool(points.loopAt(i) != null);
+    log.info("lane {d}: its marks: {d} hot cues, {d} loops, {d} left out{s}; its grid {t}", .{ l, hot, loops, left_out, if (said.unread) ", tags that do not hold together" else "", std.meta.activeTag(self.marks_out.marks.grid) });
+    self.showMarks(l);
+}
+
+/// The lane's marks published, as `marks_out` holds them, of the lane's load: the tags are
+/// looked for no more.
+fn showMarks(self: *Loader, l: u8) void {
+    self.active.?.marks = null;
+    self.marks_out.of = self.lane[l].loaded;
+    self.marks[l].publish(&self.marks_out);
 }
 
 /// The lane's picture published, as far as it is found: none until one is.
@@ -658,6 +717,7 @@ fn parse(self: *Loader, l: u8) void {
     load.next_page = 0;
     load.end_page = pages;
     load.find = .of(info);
+    load.marks = .{};
     self.art.len = 0;
     load.clipped = 0;
     load.stalled = false;
@@ -716,11 +776,12 @@ fn makePages(self: *Loader, until: u64) void {
     const blocks = Convert.blocksOf(info.rate());
     while (true) {
         if (load.making == null) {
-            // every page made: a refill's turn ends; a load ends once the picture is found, or
-            // no more of the file will come (a WAV's or an AIFF's tag lies after the audio)
+            // every page made: a refill's turn ends; a load ends once the picture and the
+            // marks are found, or no more of the file will come (a WAV's or an AIFF's tag
+            // lies after the audio)
             if (load.next_page >= load.end_page) {
                 if (load.refill) return self.refilled(l);
-                if (load.find == null or load.read_end) self.endLoad();
+                if ((load.find == null and load.marks == null) or load.read_end) self.endLoad();
                 return;
             }
             const p = load.next_page;
@@ -820,7 +881,7 @@ fn makePages(self: *Loader, until: u64) void {
             log.info("lane {d}: on the disk thread: decoding {d} ms (its longest frame {d} us), making the pages {d} ms, the waveforms {d} ms, moving the load window {d} ms ({d} times, {d} kB); its longest turn {d} us", .{ l, spent.decode_ns / std.time.ns_per_ms, self.decoding.frame_most_ns / std.time.ns_per_us, spent.convert_ns / std.time.ns_per_ms, spent.waveform_ns / std.time.ns_per_ms, spent.window_ns / std.time.ns_per_ms, spent.window_moves, spent.window_moved / 1000, spent.turn_most_ns / std.time.ns_per_us });
             const clipped = load.clipped +| self.decoding.clipped;
             if (clipped != 0) log.info("lane {d}: {d} samples held to full scale", .{ l, clipped });
-            if (load.find == null or load.read_end) return self.endLoad();
+            if ((load.find == null and load.marks == null) or load.read_end) return self.endLoad();
             return;
         }
         if (now >= until) return;
@@ -1046,10 +1107,14 @@ fn advance(self: *Loader, until: u64) !void {
                 return self.lost(l);
             }
             if (free == 0 and load.next_page >= load.end_page) {
-                // every page made and the window full of what follows the audio: the
-                // picture is not in reach, and the load ends without it
-                log.warn("lane {d}: the picture lies past the load window's {d} bytes after the audio: not looked for further", .{ l, self.region.len });
+                // every page made and the window full of what follows the audio: the tag
+                // is not in reach, and the load ends without its picture and its marks
+                log.warn("lane {d}: the tag lies past the load window's {d} bytes after the audio: not looked for further", .{ l, self.region.len });
                 load.find = null;
+                if (load.marks != null) {
+                    self.marks_out.marks = .{};
+                    self.showMarks(l);
+                }
                 return self.endLoad();
             }
             if (free != 0) {
@@ -1078,8 +1143,8 @@ fn room(self: *Loader, load: *Load) usize {
     if (free >= config.load.read_bytes or load.info == null) return free;
     // the first byte any page from the next on needs: the next's first source frame, or a
     // compressed file's next frame to decode
-    // with every page made, what is still read is for the picture: a WAV's or an AIFF's tag
-    // after its audio, which the find walks to from the audio's end
+    // with every page made, what is still read is for the picture and the marks: a WAV's or
+    // an AIFF's tag after its audio, which their finds walk to from the audio's end
     const keep_from = if (load.next_page >= load.end_page) switch (load.info.?) {
         .pcm => |info| @min(load.arrived, info.audio_offset + info.audio_bytes),
         .flac, .mp3 => load.arrived,

@@ -57,6 +57,8 @@ pub const Shared = struct {
     detail: [Loader.lanes]rt.Published(detail.Detail) = @splat(.{}),
     /// Each lane's picture, found in its file (spec/jog-display.md, "The artwork (`33`)").
     artwork: [Loader.lanes]rt.Published(lane.Artwork) = @splat(.{}),
+    /// Each lane's marks, read from its file's tags (spec/files.md, "A track's marks at a load").
+    marks: [Loader.lanes]rt.Published(lane.Marks) = @splat(.{}),
     /// What the thread is asked: the controls thread pushes, then adds to `wake`.
     requests: asking.Ring = .{},
     /// Each deck's report, where its thread publishes one: the thread reads the playhead
@@ -225,7 +227,7 @@ fn run(self: *Disk, thread: *Thread) !void {
     defer self.mounter.stop();
     // what a program before this one left mounted is taken away before anything is mounted
     _ = self.mounter.ask(.sweep);
-    self.loader.init(self.tracks, &all, &self.drives, &self.shared.lane, &self.shared.overview, &self.shared.detail, &self.shared.artwork, self.region);
+    self.loader.init(self.tracks, &all, &self.drives, &self.shared.lane, &self.shared.overview, &self.shared.detail, &self.shared.artwork, &self.shared.marks, self.region);
 
     for (std.enums.values(Socket)) |socket| self.shared.drive[@backingInt(socket)].publish(&self.drives[@backingInt(socket)].state);
     // every block device there is, said again: a stick already in is met as one plugged now

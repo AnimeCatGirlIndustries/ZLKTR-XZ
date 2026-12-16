@@ -1017,3 +1017,221 @@ test "a picture in a chunk after a WAV's audio: found as the file's end arrives,
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
+
+/// Bytes a test puts together, in a buffer of its own.
+const Made = struct {
+    buf: []u8,
+    len: usize = 0,
+
+    fn add(self: *Made, bytes: []const u8) void {
+        @memcpy(self.buf[self.len..][0..bytes.len], bytes);
+        self.len += bytes.len;
+    }
+
+    fn word(self: *Made, value: u32, order: std.builtin.Endian) void {
+        std.mem.writeInt(u32, self.buf[self.len..][0..4], value, order);
+        self.len += 4;
+    }
+
+    /// `bytes` in base64, as Serato keeps an object.
+    fn base64(self: *Made, bytes: []const u8) void {
+        const encoder = std.base64.standard.Encoder;
+        self.len += encoder.encode(self.buf[self.len..][0..encoder.calcSize(bytes.len)], bytes).len;
+    }
+
+    fn slice(self: *const Made) []const u8 {
+        return self.buf[0..self.len];
+    }
+};
+
+/// Serato's markers object ("Serato Markers2") holding one hot cue and one stored loop: the
+/// version, then base64 of the version and each entry (its name, its length, its body).
+fn seratoMarkers(out: *Made, cue_index: u8, cue_ms: u32, loop_index: u8, start_ms: u32, end_ms: u32) void {
+    var raw_bytes: [64]u8 = undefined;
+    var raw: Made = .{ .buf = &raw_bytes };
+    raw.add(&.{ 1, 1 });
+    // a cue: a zero, its index, its place in milliseconds, a zero, its colour, two zeros,
+    // an empty name
+    raw.add("CUE\x00");
+    raw.word(13, .big);
+    raw.add(&.{ 0, cue_index });
+    raw.word(cue_ms, .big);
+    raw.add(&.{ 0, 0xCC, 0x00, 0x00, 0, 0, 0 });
+    // a loop: a zero, its index, its start and its end in milliseconds
+    raw.add("LOOP\x00");
+    raw.word(10, .big);
+    raw.add(&.{ 0, loop_index });
+    raw.word(start_ms, .big);
+    raw.word(end_ms, .big);
+    raw.add(&.{0});
+    out.add(&.{ 1, 1 });
+    out.base64(raw.slice());
+    out.add(&.{0});
+}
+
+/// Serato's beat grid object ("Serato BeatGrid") of one marker: the version, the count, the
+/// marker's seconds and its tempo, and one byte more.
+fn seratoGrid(out: *Made, seconds: f32, bpm: f32) void {
+    out.add(&.{ 1, 0 });
+    out.word(1, .big);
+    out.word(@bitCast(seconds), .big);
+    out.word(@bitCast(bpm), .big);
+    out.add(&.{0});
+}
+
+/// An ID3v2.3 general object frame: `data` under the description `name`.
+fn geobFrame(out: *Made, name: []const u8, data: []const u8) void {
+    const lead = "\x00application/octet-stream\x00\x00";
+    out.add("GEOB");
+    out.word(@intCast(lead.len + name.len + 1 + data.len), .big);
+    out.add(&.{ 0, 0 });
+    out.add(lead);
+    out.add(name);
+    out.add(&.{0});
+    out.add(data);
+}
+
+/// An ID3v2.3 tag around `frames`.
+fn id3Tag(out: *Made, frames: []const u8) void {
+    const size: u32 = @intCast(frames.len);
+    out.add(&.{ 'I', 'D', '3', 3, 0, 0, @intCast(size >> 21 & 0x7F), @intCast(size >> 14 & 0x7F), @intCast(size >> 7 & 0x7F), @intCast(size & 0x7F) });
+    out.add(frames);
+}
+
+/// One of Serato's objects as a FLAC's comment holds it: `KEY=`, then base64 of the type, an
+/// empty file name, the object's name and the object.
+fn flacComment(out: *Made, key: []const u8, name: []const u8, data: []const u8) void {
+    var raw_bytes: [192]u8 = undefined;
+    var raw: Made = .{ .buf = &raw_bytes };
+    raw.add("application/octet-stream\x00\x00");
+    raw.add(name);
+    raw.add(&.{0});
+    raw.add(data);
+    var value_bytes: [256]u8 = undefined;
+    var value: Made = .{ .buf = &value_bytes };
+    value.base64(raw.slice());
+    out.word(@intCast(key.len + 1 + value.len), .little);
+    out.add(key);
+    out.add("=");
+    out.add(value.slice());
+}
+
+var marks_bytes: [1024]u8 = undefined;
+var markers_bytes: [128]u8 = undefined;
+var grid_bytes: [32]u8 = undefined;
+var tag_bytes: [1024]u8 = undefined;
+var marks_seen: lane.Marks = .{};
+
+/// The marks the loader published of the load `of`.
+fn awaitMarks(shared: *Disk.Shared, l: u8, of: deck.arena.Loaded) !*const deck.core.model.marks.Marks {
+    const until = os.sys.monotonicNs() + within_ns;
+    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
+        if (shared.marks[l].read(&marks_seen) != null and std.meta.eql(marks_seen.of, @as(?deck.arena.Loaded, of))) return &marks_seen.marks;
+    }
+    return error.TestUnexpectedResult;
+}
+
+test "a track's marks at a load: Serato's hot cue, loop and grid read from the tag after a WAV's audio, in the arena's frames; from an MP3's tag at its start, with the tag's tempo; from a FLAC's comments; a file with no tag has none" {
+    var running: bench.Running = undefined;
+    try running.begin();
+    defer running.end();
+    const shared = &running.shared;
+    const left = lane.of(.left);
+    const units = deck.core.units;
+    const Loop = deck.core.model.points.Loop;
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    try bench.clearRoot("/run/stick/1");
+
+    // hot cue 2 at one second, loop 0 from half a second to a second and a half, and a grid
+    // whose first beat is at half a second, at 120 beats a minute
+    var markers: Made = .{ .buf = &markers_bytes };
+    seratoMarkers(&markers, 2, 1000, 0, 500, 1500);
+    var grid: Made = .{ .buf = &grid_bytes };
+    seratoGrid(&grid, 0.5, 120.0);
+    var frames: Made = .{ .buf = &marks_bytes };
+    geobFrame(&frames, "Serato Markers2", markers.slice());
+    geobFrame(&frames, "Serato BeatGrid", grid.slice());
+    // and a tempo the grid is taken over
+    frames.add("TBPM");
+    frames.word(4, .big);
+    frames.add(&.{ 0, 0, 0, '9', '9', '9' });
+    var tag: Made = .{ .buf = &tag_bytes };
+    id3Tag(&tag, frames.slice());
+
+    // a WAV at 48,000 Hz, its tag in a chunk after the audio: the marks come once the file's
+    // end has arrived, in the arena's frames
+    const wav = makeWav(&file_bytes, 48_000, 3 * 48_000);
+    var file: Made = .{ .buf = &file_bytes, .len = wav.len };
+    file.add("id3 ");
+    file.word(@intCast(tag.len), .little);
+    file.add(tag.slice());
+    if (tag.len & 1 == 1) file.add(&.{0});
+    std.mem.writeInt(u32, file_bytes[4..8], @intCast(file.len - 8), .little);
+    try bench.putFile("/run/stick/1/marked.wav", file.slice());
+    try bench.loadNamed(shared, .left, 80, .{ .drive = .usb_1 }, "marked.wav");
+    const wav_ready = (try awaitLane(shared, left, .ready, 80)).held.ready;
+    try testing.expectEqual(@as(u32, 3 * 44_100), wav_ready.frames);
+    var marks = try awaitMarks(shared, left, wav_ready.loaded);
+    try testing.expectEqual(@as(?units.Frames, 44_100), marks.points.hotCue(2));
+    try testing.expectEqual(@as(?Loop, .{ .in = 22_050, .out = 66_150 }), marks.points.loopAt(0));
+    try testing.expectEqual(@as(?units.Frames, null), marks.points.cuePoint());
+    try testing.expectEqual(@as(u16, 1), marks.grid.grid.count);
+    try testing.expectEqual(@as(units.Frames, 22_050), marks.grid.grid.frames[0]);
+    try testing.expectEqual(units.beatFramesFromMicroBpm(44_100, 120_000_000), marks.grid.grid.tail);
+    try bench.takeFile("/run/stick/1/marked.wav");
+
+    // an MP3: its tag at its first byte, holding the markers and a tempo and no grid
+    frames.len = 0;
+    geobFrame(&frames, "Serato Markers2", markers.slice());
+    frames.add("TBPM");
+    frames.word(4, .big);
+    frames.add(&.{ 0, 0, 0, '1', '2', '8' });
+    tag.len = 0;
+    id3Tag(&tag, frames.slice());
+    @memcpy(file_bytes[0..tag.len], tag.slice());
+    const mp3 = makeMp3(file_bytes[tag.len..], 100, 576, 0);
+    try bench.putFile("/run/stick/1/marked.mp3", file_bytes[0 .. tag.len + mp3.len]);
+    try bench.loadNamed(shared, .left, 81, .{ .drive = .usb_1 }, "marked.mp3");
+    const mp3_ready = (try awaitLane(shared, left, .ready, 81)).held.ready;
+    try testing.expectEqual(@as(u32, 100 * 1152 - 576), mp3_ready.frames);
+    marks = try awaitMarks(shared, left, mp3_ready.loaded);
+    try testing.expectEqual(@as(?units.Frames, 44_100), marks.points.hotCue(2));
+    try testing.expectEqual(@as(?Loop, .{ .in = 22_050, .out = 66_150 }), marks.points.loopAt(0));
+    try testing.expectEqual(deck.core.model.grid.Grid{ .tempo = units.beatFramesFromMicroBpm(44_100, 128_000_000) }, marks.grid);
+    try bench.takeFile("/run/stick/1/marked.mp3");
+
+    // a FLAC: the same two objects as comments, in base64
+    var comments: Made = .{ .buf = &marks_bytes };
+    comments.word(6, .little);
+    comments.add("vendor");
+    comments.word(2, .little);
+    flacComment(&comments, "SERATO_MARKERS_V2", "Serato Markers2", markers.slice());
+    flacComment(&comments, "SERATO_BEATGRID", "Serato BeatGrid", grid.slice());
+    // the comments in place of the padding block the builder writes, as the last block
+    // before the audio
+    const flac = makeFlac(&file_bytes, 3 * 44_100, @intCast(comments.len));
+    file_bytes[42] = 0x84;
+    @memcpy(file_bytes[46..][0..comments.len], comments.slice());
+    try bench.putFile("/run/stick/1/marked.flac", flac);
+    try bench.loadNamed(shared, .left, 82, .{ .drive = .usb_1 }, "marked.flac");
+    const flac_ready = (try awaitLane(shared, left, .ready, 82)).held.ready;
+    marks = try awaitMarks(shared, left, flac_ready.loaded);
+    try testing.expectEqual(@as(?units.Frames, 44_100), marks.points.hotCue(2));
+    try testing.expectEqual(@as(?Loop, .{ .in = 22_050, .out = 66_150 }), marks.points.loopAt(0));
+    try testing.expectEqual(@as(units.Frames, 22_050), marks.grid.grid.frames[0]);
+    try bench.takeFile("/run/stick/1/marked.flac");
+
+    // the tone with no tag: the marks of its load are none
+    try bench.putFile("/run/stick/1/a tone.wav", makeWav(&file_bytes, 44_100, tone_frames));
+    try bench.loadNamed(shared, .left, 83, .{ .drive = .usb_1 }, "a tone.wav");
+    const plain = (try awaitLane(shared, left, .ready, 83)).held.ready;
+    marks = try awaitMarks(shared, left, plain.loaded);
+    try testing.expectEqual(deck.core.model.points.Points{}, marks.points);
+    try testing.expectEqual(deck.core.model.grid.Grid{ .none = .no_source }, marks.grid);
+
+    try bench.takeFile("/run/stick/1/a tone.wav");
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+}
