@@ -40,8 +40,7 @@ The parts are looked at together on every tick; each is said once when it is rea
 | The streams | every deck's report says `running`, its last block silent, and the sound processor's clock taking its frames (the bit and frame clocks are the processor's, the SoC's port answers them, so frames taken are the stream running in fact) | `streams: every deck running silent, …` |
 | The screen | the draw thread has shown a frame (`Draw.Said.frames`). It holds nothing: the screen is not part of the sound | `screen: its first frame shown` |
 
-**When the outputs are released.** The owner's decision: "The program unmutes through the
-driver as soon as its audio is running and silent, with no fixed wait." The release is
+**When the outputs are released.** Audio must run silent. The release is
 asked at the first tick on which the streams are ready and the mixer holds its frame, and
 asked again at each tick until the call is made (a refused call is said once,
 `outputs: the call could not be made; …`). A deck no longer ready before the call is made
@@ -124,7 +123,7 @@ power-off.
 
 | | |
 |---|---|
-| No mute on a warm path | by the power controller's firmware its mute, once released, closes only at its power-down; by the mixer's firmware (`../xz-vault/vendor/pioneer-dj/xdj-xz/extracted/v1.26-review-20261124/mixer-protocol-20261205/findings.md`) no field mutes its converters and its standby request holds the DSP in reset. So a restart of the program, a reboot, a kexec or a program that died have no mute to close. Read in the firmware; untested at the unit |
+| No mute on a warm path | by the power controller's firmware its mute, once released, closes only at its power-down; by the mixer's firmware no field mutes its converters and its standby request holds the DSP in reset. So a restart of the program, a reboot, a kexec or a program that died have no mute to close. Read in the firmware; untested at the unit |
 | A flick of the power switch | the power controller powers the machine down and starts it again by itself; nothing of the program's stop runs past that ([supervisor](../../supervisor/spec/README.md), "A flick of the switch") |
 | The lights in each state | uncharted ([links.md](links.md)) |
 | The off frame of the mixer and the jogs | not known: what the microcontrollers do with no traffic |

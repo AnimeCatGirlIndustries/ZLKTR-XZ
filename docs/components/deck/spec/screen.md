@@ -297,8 +297,7 @@ place):
 The frame's worst list, with eight hot cues, eight stored loops and 53 beats a deck in
 sight, is 431 commands and 1,553 glyphs at this layout, inside the painter's 448 and 1,600.
 The covers, the 8 rows and the two inks (`hot` `#AB47BC`, `beat` `#B0BEC5`) are core's
-`scene`'s choices, first values for the owner's eye at the unit; a point's own colour (the
-owner: "the color should be user selectable") needs more inks than the palette has: one ink
+`scene` defaults. User-selectable point colours require more palette entries. One ink
 for every hot cue until the palette grows, the number saying which.
 
 ### The flank block
@@ -583,7 +582,7 @@ The areas are `deck` (the pure suites), `display`, and `far`.
 |---|---|
 | Move or size a part | its entry in `config.screen`, or its place in `targets.zig` when a touch reads it |
 | Add a touch target | its box and hit-test in `targets.zig`, its drawing in the scene, its action in `step.zig` |
-| Add a view | asked of core's session: a part of core's `scene` with `build` and `worst`, its place in `screen.build` and in `screen.List`'s sums; then `core.lock` moved to it here |
+| Add a view | in Core: a part of core's `scene` with `build` and `worst`, its place in `screen.build` and in `screen.List`'s sums; then `core.lock` moved to it here |
 | Add a row to a tab | the tab's enum in `control/menu.zig`, its label and value in `threads/screen_model.zig`, what a touch on it does in `menu.menuHit` |
 | Add an INFO value | a field of `info.Status`, its read in `lifecycle.gather`, its row |
 | Add an ink | `palette.zig`: the number and its colour, in step |
@@ -597,14 +596,9 @@ the display's limits, fails the build.
 
 ## Proposed
 
-What the screen would show for the work that starts next. Nothing here is built. Each
-layout is for the owner to read before it is built; where it waits on another line's spec,
-that is said. Numbers marked "a choice" are the screen's, to be set by eye at the unit.
+Review the proposed layouts at panel size. Validate timing and contrast on hardware.
 
-### Already built, never shown to the owner
-
-Each was chosen in the implementation and is on the unit; none has been seen or set by
-the owner:
+### Implemented layouts awaiting validation
 
 | Choice | Where |
 |---|---|
@@ -643,9 +637,8 @@ the library's lists in place of the folders, when the disk line's library is bui
 
 ### Portability
 
-The owner asked for "everything to be as portable as possible to allow more development
-there with final verification in the emulator". Read as: the screen is developed on the
-desktop and checked on the emulator and the unit. What that asks of this component:
+Develop portable drawing and layout on the desktop. Confirm integration on the emulator
+and check physical appearance at the panel.
 
 - The drawing library is core's `draw`, moved as it was (core's plan step 35).
 - The scene takes a screen model: plain fields, or types that are core's, filled by the
@@ -674,15 +667,14 @@ desktop and checked on the emulator and the unit. What that asks of this compone
 
 ## Open
 
-- This file is the first specification of the screen: the owner has read none of the behaviour here as a spec.
 - The face stops at U+00FF: a name in another script (Greek, Cyrillic, Japanese) or with a sign past Latin-1 (`€`, a curly quote) draws a box for each such character. A face holds 256 code points; a block of more is the drawing library's to add.
-- The face's strokes are a pixel wide, where the stand-in it replaced drew two; the owner has not seen it on the panel.
+- The face's strokes are a pixel wide, where the stand-in it replaced drew two; check it on the panel.
 - `BEAT` and the four beat fractions are drawn dim, hit-tested and discarded: there is no BEAT setting until a deck has a beat grid.
 - A waveform is one ink: a bar as wide as the peak, brighter with the high band. The low and mid bands are not drawn.
 - An INFO value over 56 characters is cut: none of the values is longer (the longest, the loader's version with a build marked `-dirty`, is 33).
 - The browser's path line draws the path's first 64 characters: a deep folder's own name is cut off.
-- The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values were chosen in the implementation; the owner has not seen or set them.
-- After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (core's `vinyl.Vinyl.choose`). Whether the knob should instead take the time over at its first turn is open with the owner (board, "Waiting on the owner").
+- The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values were chosen in the implementation; verify them on the panel.
+- After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (core's `vinyl.Vinyl.choose`). Whether the knob should instead take the time over at its first turn is open.
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
 - MENU, BROWSE, the browse knob's push and its rotation are candidate fields of the control map (`links/control_map.zig`), each from a few presses or clicks in one capture.

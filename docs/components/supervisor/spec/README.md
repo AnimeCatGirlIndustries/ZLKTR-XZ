@@ -262,10 +262,8 @@ with no way to take it is.
 
 ## Standby (Proposed)
 
-Not built. The owner's choice, in his words: "It doesn't
-suspend to disk or ram, it's still running, just nothing is on except the standby led".
-The deck program's half is [controls.md](../../deck/spec/controls.md), "Standby and wake
-(Proposed)".
+The deck implements [standby and wake](../../deck/spec/controls.md#standby-and-wake).
+The system stays running.
 
 The supervisor's part is none: the program goes on beating and the watchdog is kicked as at
 any time; the services run, so the deck keeps its address and a paired desktop can still
@@ -278,7 +276,7 @@ in and back on the way out, through whatever the kernel offers.
 
 ## The root on the unit's flash (Proposed)
 
-Not built, but for the `system` volume's image; for the owner to read. The kernel's half
+Not built, but for the `system` volume's image; pending review. The kernel's half
 (the partition map, UBI and its volumes, the command line) is the kernel project's proposal,
 `../xz-linux/xz/docs/kernel/notes/flash-root.md`: one UBI partition from 25 MiB to 255 MiB,
 volumes `system` (the read-only root), `config` and `data`. This is the supervisor's half.
@@ -313,7 +311,7 @@ recovery mounts nothing of it, and that no plan mounts `ubi0:system`.
 | Plan | With the root on flash |
 |---|---|
 | release | the flash root, and the mounts above |
-| utility | the RAM root by TFTP, and the same volumes as the release, read-write. The owner's answer: the program writes the NAND in its use, and development is to exercise that, not avoid it; the kernel's next key attaches the `ubi` partition in the utility image too |
+| utility | the RAM root by TFTP, and the same volumes as the release, read-write. The program writes the NAND in its use, and development is to exercise that, not avoid it; the kernel's next key attaches the `ubi` partition in the utility image too |
 | recovery | unchanged: its RAM root from `kernel_b`, nothing of the NAND mounted. Its use grows: the image a person repairs or lays out the UBI partition from, by SSH, with the tools its image holds ([recovery](../../recovery/spec/README.md); its kernel has UBI and attaches nothing by itself, so the layout is made whole from it), and the image the loader's boot count falls back to |
 
 ### What it must not assume is in RAM
@@ -327,12 +325,12 @@ recovery mounts nothing of it, and that no plan mounts `ubi0:system`.
 `ubi` partition, the utility's included. On a unit whose NAND has not been laid out the
 attach is refused and nothing is written: the stock software keeps two UBI images in that
 region, and UBI refuses a partition whose images disagree. That was measured on the emulator
-over a copy of the unit's flash (`../xz-vault/unit/xz-1/flash/20261115-full-nand-backup/`),
+over a copy of the unit's flash,
 the chip byte-identical afterwards; the unit's flash as it stands has not been measured. An attach formats a partition only when it is
 blank or already laid out ([unit.md](../../../unit.md), "A new image"). The utility plan then
 goes on with no volumes, its mounts of `config` and `data` refused and said; a release image
 has no root and the kernel restarts for ever. The first boot of an attaching image on the
-unit waits on the owner's knowledge.
+unit requires authorization.
 
 ### The stop
 
@@ -356,8 +354,7 @@ read into 4,096 bytes ("Open"): with the new mounts its list is about a kilobyte
 
 ### The `config` volume: the system's configuration
 
-The owner's answer: the
-`config` volume holds the system's configuration only. A DJ's settings stay in `deck.conf`
+The `config` volume holds system configuration. DJ settings stay in `deck.conf`
 on the stick, and the program reads them there; the unit keeps no second
 copy.
 
@@ -370,7 +367,7 @@ exists, each its own proposal:
 |---|---|
 | SSH host keys, if the release plan ever runs SSH | the release plan runs no SSH |
 | Network settings that differ from the defaults (a fixed address, a hostname) | the deck takes DHCP and a link-local address, and has a fixed hostname |
-| What the owner sets once for the machine rather than for a DJ (the idle time before standby, if it is the machine's) | standby is not built, and whose setting that is is the owner's |
+| System-wide settings | Automatic standby policy remains open |
 
 Until one exists the volume is made and mounted, and empty.
 

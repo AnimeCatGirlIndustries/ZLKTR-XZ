@@ -19,8 +19,7 @@ const State = std.meta.Tag(volume.State);
 pub const Name = deck.disk.volume.Name;
 
 /// How long the kernel may take to find a stick plugged in, or to see one gone. On the unit
-/// a stick was readable 2.5 s after it was plugged (the measurement:
-/// ../xzii/docs/components/deck/spec/storage.md, "A stick plugged in").
+/// a stick was readable 2.5 s after it was plugged in.
 const found_within_ns = 15 * std.time.ns_per_s;
 
 /// The next block device the kernel adds to, or removes from, a socket: waited for.
@@ -76,7 +75,7 @@ pub fn pulled(events: i32, socket: Socket, name: *const Name) !void {
 }
 
 /// How long the thread may take to come to a state: the kernel finding a stick is most of
-/// it (2.5 s on the unit: ../xzii/docs/components/deck/spec/storage.md).
+/// it (2.5 s on the unit).
 const within_ns = 15 * std.time.ns_per_s;
 
 /// What the thread says a socket's drive is: one attempt, as any reader makes; null when

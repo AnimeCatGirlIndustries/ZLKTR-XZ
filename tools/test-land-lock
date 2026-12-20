@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Exercise just the landing lock, without running git or publishing."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+block = Path(__file__).with_name("land-lock.sh").read_text()
+with tempfile.TemporaryDirectory(dir=".") as shared:
+    cmd = ["bash", "-ec", 'shared=$1\n' + block + '\necho locked; read -r line || true', "land", shared]
+    env = dict(os.environ, ZLKTR_LAND_TIMEOUT="0")
+
+    def run():
+        return subprocess.run(cmd, env=env, input="", capture_output=True, text=True, timeout=3)
+
+    with subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as holder:
+        assert holder.stdout.readline() == "locked\n"
+        try:
+            busy = run()
+            assert busy.returncode == 75 and str(holder.pid) in busy.stderr, busy
+        finally:
+            holder.kill()
+    assert run().returncode == 0
+    lock = Path(shared, "land.lock")
+    assert lock.is_file()
+    lock.unlink()
+    lock.mkdir()
+    assert run().returncode == 75 and lock.is_dir()

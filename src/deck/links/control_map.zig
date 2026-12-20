@@ -6,7 +6,7 @@
 //!
 //! The rows are our own findings on the unit, one control moved at a time while the link
 //! was recorded, except where a row says otherwise. Their record, with what each is not yet
-//! known to do, is ../xzii/docs/boards/xdj-xz/panel-protocol.md, "Fields with evidence".
+//! known to do, is in docs/components/deck/spec/links.md.
 //! Offsets are in the order the kernel's link driver hands a reply over in.
 //!
 //! Pure: no I/O, no allocation.
@@ -131,7 +131,7 @@ pub const map = [_]Row{
     // DECK QUANTIZE button, 1 while pressed: validated
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x80 }, .reads = .{ .control = .quantize } },
     // Browse rotation: candidate, with sign confirmed in the charting sitting's marked
-    // capture (../xz-vault/sittings/20261123-first-trip-zlktr/):
+    // capture of the encoder:
     // five clockwise clicks increase the counter by five, anticlockwise returns it.
     // spec/links.md, "The mixer", gives its standing.
     .{ .link = .mixer, .offset = 20, .field = .word, .reads = .{ .control = .browse } },
@@ -169,8 +169,7 @@ pub const map = [_]Row{
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .left } } },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .right } } },
     // LOOP IN, LOOP OUT, RELOOP/EXIT: candidates, each 1 while it is down, the right deck's the left's
-    // byte plus 12. Read from the stock host's reading of this reply (../xz-vault, the
-    // v1.26 review's power-keys-20261207), which gives SHIFT, JOG MODE and TEMPO RESET where
+    // byte plus 12. The stock host v1.26 maps SHIFT, JOG MODE and TEMPO RESET where
     // the charting sitting found them; not yet seen on the unit
     .{ .link = .power, .offset = 8, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .left } } },
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .right } } },
@@ -357,10 +356,7 @@ fn reply(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(id)
 /// slider being moved while the stock program's reads of the link were
 /// traced: bus traffic, nothing of the deck's software or storage. The capture's own
 /// analysis read the left slider as 8156 in it, and records that the right slider's bytes held
-/// 0 throughout that run. It is
-/// the sample `first_observed` of the first run in
-/// ../xzii/docs/components/bench/reference/panel-tempo-fixtures.json at bfd982e7, kept in that
-/// file's byte order so that it can be compared with it: the stock program's, in which each
+/// 0 throughout that run. The sample uses the stock program's byte order, in which each
 /// group of four bytes is the wire's reversed.
 const unit_reply = "dc1f000000009f1f00000000000000000000f01e00000000010000000000000100007b7c";
 

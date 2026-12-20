@@ -5,8 +5,7 @@
 //! is known of its bytes is named below; every other byte is copied, sent as the stock
 //! program sends it until it is understood or built.
 //!
-//! The meanings named are the stock host's and the mixer's own, read from their code (the
-//! reading is in ../xz-vault; xz-linux's mculink spec states it); the seven settings were
+//! The stock host and mixer define the fields in the kernel's mculink spec. Seven settings were
 //! each seen to move alone on the unit under the stock software's utility menu. What the
 //! mixer does with the start, standby and test bits has not been tried on the unit.
 //!

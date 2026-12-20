@@ -3,16 +3,11 @@
 //! (`Sender`). Pure: it reads no link and knows nothing of the program but the frame.
 //! The spec is docs/components/deck/spec/jog-display.md.
 //!
-//! Offsets are of the frame in the driver's byte order, as
-//! ../xzii/docs/boards/xdj-xz/panel-protocol.md counts them ("Jog artwork and waveform
-//! strip", "Jog display modes", "Jog playhead, cue and loop positions"), and as the spec's
-//! tables add.
+//! Offsets follow the link driver's byte order.
 //! A field is written by name when its meaning is known or a candidate; every other byte
 //! is a named constant labelled `copied`: sent as the stock program sent it, its meaning
-//! not understood, until a capture explains it (the owner's: "Yes, labelled as copied"). A
-//! candidate is matched against tracks of known length and tempo in one or two captures
-//! (../xz-vault/sittings/20261117-jog-display-capture/, 20261118-jog-display-capture/),
-//! with no held-out repeat.
+//! not understood until a capture explains it. Candidates match one or two captures
+//! of known tracks and have no held-out repeat.
 //!
 //! A frame carries two records. The first is one record of the stock program's kinds, a
 //! status or one fragment of something longer; the second is the same in every frame
@@ -105,9 +100,7 @@ const hot_cue_set = 1;
 /// An entry's colour, an index into a table of the jog's that is not read: 0, a first value.
 const hot_cue_colour = 0;
 
-/// The waveform strip: one prefix byte, then 600 columns of seven bytes (documented:
-/// ../xzii/docs/boards/xdj-xz/panel-protocol.md, "Jog artwork and waveform strip"), sent as
-/// fragments of 58 bytes.
+/// One prefix byte and 600 seven-byte columns, sent in 58-byte fragments.
 pub const strip_columns = 600;
 pub const strip_bytes = 1 + strip_columns * 7;
 pub const fragment_bytes = 58;
@@ -176,7 +169,7 @@ pub const Fragment = struct {
 };
 
 /// A picture to show on the jog: a JPEG embedded in the loaded file, passed through as it is
-/// (the owner's), with the load it is of and a number that moves each time the thread takes
+/// with the load it is of and a number that moves each time the thread takes
 /// a picture, so that one arriving late for the same load is sent again.
 pub const Picture = struct {
     of: u32,
@@ -776,8 +769,7 @@ const hex = @import("hex.zig").hex;
 /// jog that took it. The left jog, in SIMPLE, a track loaded and paused at its cue: 5:19.713
 /// long, the cue and the playhead at 140 ms, its tempo 83.00 BPM, the slider at its centre.
 /// Record number 0x6db7, frame counter 0x3991 (the stock program's). From a capture of a
-/// load on the left deck (../xz-vault/sittings/20261117-jog-display-capture/,
-/// jog-left-heat-01, the bus of the left jog, at 289.248 s), each group of four bytes
+/// load on the left deck at 289.248 s, each group of four bytes
 /// reversed to the driver's order.
 const witness = hex("0000000012220f8301406db710210c044041010000fe8000008c000513c90201" ++
     "00530000008c0080ffffff8c000000008c005302000000ffff00003e53000000" ++

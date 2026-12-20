@@ -18,7 +18,7 @@
 //! The rule is core's (zlktr-core's docs/design.md, "Builds"). The runs lie in `.run/` in
 //! the directory that holds the folder at the top, the umbrella or the standalone projects'
 //! directory, so every layout reaches the same. The stores lie in the machine's one shared
-//! build directory, which every project reads from `ZLKTR_BUILD_DIR` (the owner's), or
+//! build directory, which every project reads from `ZLKTR_BUILD_DIR`, or
 //! from `-Dbuild-dir=PATH`.
 const std = @import("std");
 
@@ -80,9 +80,9 @@ fn buildDir(b: *std.Build) []const u8 {
     return build_dir orelse asked: {
         const path = b.option([]const u8, "build-dir", "The machine's shared build directory, where the stores lie (default: the environment's ZLKTR_BUILD_DIR)") orelse
             b.graph.environ_map.get("ZLKTR_BUILD_DIR") orelse
-            @panic("no shared build directory: set ZLKTR_BUILD_DIR, or give -Dbuild-dir=PATH");
-        build_dir = path;
-        break :asked path;
+            b.pathJoin(&.{ layout(b).umbrella orelse layout(b).projects, "build" });
+        build_dir = b.pathResolve(&.{path});
+        break :asked build_dir.?;
     };
 }
 

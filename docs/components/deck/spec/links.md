@@ -40,14 +40,13 @@ Every byte below has one of these.
 | validated | seen and confirmed on the unit in repeated, isolated runs |
 | candidate | seen in one run, or matched in one or two captures, with no held-out repeat |
 | published | from the vendor's published source only |
-| read | the stock host's own name and meaning for it, or the microcontroller's, read from their code; not seen moving on the unit. The kernel's mculink spec states it (xz-linux, `xz/docs/mculink/spec/`), and the reading is in `../xz-vault` |
+| read | the stock host's own name and meaning for it, or the microcontroller's, read from their code; not seen moving on the unit. The kernel's mculink spec states it (xz-linux, `xz/docs/mculink/spec/`) |
 | copied | written as the stock program writes it; its meaning is not understood; a named constant or a recorded frame labelled so |
 | ours | a number this program counts |
 | the driver's | a number the link driver writes over what the program sends: the frame counter and the check |
 
 Offsets are in the link driver's byte order: the stock program's buffer with each group of
-four bytes reversed. The evidence for the stock side is
-`../xzii/docs/boards/xdj-xz/panel-protocol.md` and the sittings in `../xz-vault/sittings/`.
+four bytes reversed. The rankings below distinguish on-device readings from inference.
 
 ## The driver, as the program meets it
 
@@ -161,8 +160,7 @@ fail its check and are ignored. The driver that composes the frame from its fiel
 the program's fields in place of that call is the kernel's next key.
 
 The stock program's frame moves at its start only in byte 51 bit 0, a light of the left
-deck's block, on and off every quarter second for some 5 s, then on
-(`../xz-vault/sittings/20261124-stock-cold-start/`).
+deck's block, on and off every quarter second for some 5 s, then on.
 
 ## The mixer
 
@@ -232,8 +230,7 @@ Nothing is written at an open.
 
 ## What a stock cold start sends
 
-From a bus trace of the stock software's cold start with nothing touched
-(`../xz-vault/sittings/20261124-stock-cold-start/`). Against it, what this program writes:
+From a bus trace of the stock software's cold start with nothing touched. Against it, what this program writes:
 
 | Link | The stock start | This program |
 |---|---|---|
@@ -286,15 +283,9 @@ thread publishes the replies and frames written per link in its `Said`.
 
 ## The lights and the mixer's settings
 
-Each jog's PLAY, CUE, LOOP IN and LOOP OUT are built, in the patterns below, for the owner to
-read at the unit, and the mixer's seven validated settings. The rest of this section is
-proposed, not built.
-The evidence for the stock side is `../xzii/docs/boards/xdj-xz/panel-protocol.md`
-("Transmit commands"), `../xzii/docs/boards/xdj-xz/panel-inventory.csv`, the firmware
-analysis on branch `review/firmware-inventory-20261124` (`notes/controller-protocol-fields.md`,
-`notes/controller-protocol-investigation.md`, `notes/power-controller-review.md`; meanings
-only), and the captures named below in `../xz-vault/sittings/`. A light's standing is as
-above.
+Each jog drives PLAY, CUE, LOOP IN and LOOP OUT. The mixer accepts seven validated
+settings. Check light patterns on the unit. Other routes remain proposed. The
+field tables distinguish protocol readings from observations.
 
 ### Who drives which light
 
@@ -346,7 +337,7 @@ from playing or from elsewhere, or the same track's cue moved.
 
 ### Proposed: the loop's lights
 
-Built, for the owner to read at the unit: no capture has a loop played, so these are a
+Built, for physical verification: no capture has a loop played, so these are a
 choice, not the stock program's. On a deck that holds a track, from its report's loop
 (`report.loop.state`), each blink begun lit when the loop's state begins:
 
@@ -414,12 +405,10 @@ What the mixer's frame carries, besides its counter and check.
 | 60–91 | four beat records, 8 bytes each: BPM and a time whose unit is not known; zero but at a new beat | | read |
 
 Each validated setting moved in its bits within 2 ms of the utility menu's encoder being
-turned, and nothing else moved; the mixer echoes nothing
-(`../xz-vault/sittings/2026-11-xzii-bench/stock-capture-20261116/mixer-*`). Byte 33, `0x10` early in a stock start,
+turned, and nothing else moved; the mixer echoes nothing. Byte 33, `0x10` early in a stock start,
 is the second player's tempo word: its own speed.
 
-Built: the seven validated settings are the owner's to change (his words: "adjusting the
-mixer settings"). Their meaning is core's settings table (rows `mixer.*`, one for the
+The seven validated settings are configurable. Core's settings table defines them (rows `mixer.*`, one for the
 machine, their options in `mixer_frame`'s enums' order); they are kept in `deck.conf`, shown
 and stepped in the menu's MIXER tab ([screen.md](screen.md)), held in the controls' step
 (`State.mixer`), and written in the mixer's frame (`mixer_frame.of`), which the controls
@@ -433,11 +422,8 @@ once BEAT FX or the mixer's sync needs them. Until then they stay as at rest.
 
 The stock utility menu's MIXER group has fifteen settings: the seven above and eight more.
 None of the eight has been seen moving on the unit, and nothing has run the mixer's firmware:
-their bits are read from the stock host's code and the mixer's (static, 2026-12-05, by the
-kernel's project and the controls line), their values are the service manual's utility list,
-and the values at rest are the recorded frame's, which agree with the stock menu as it stood
-at the captures of 2026-11-16. They are built with the standing "read", for the owner to try
-at the unit; no setting waits to be seen moving first.
+their bits follow the host and mixer firmware. The values come from the service manual
+and match the captured idle frame. Verify each field independently on the unit.
 
 | Setting | Bytes | Values, the first sent as 0 | At rest | Standing |
 |---|---:|---|---|---|
@@ -451,7 +437,7 @@ at the unit; no setting waits to be seen moving first.
 
 Also in the frame and not in the menu's MIXER group: the pads' and buttons' brightness (byte
 7 bits 4–5, 1 to 4 sent less one; the menu's GENERAL group) and FX quantize (byte 7 bits
-6–7). Neither is a row of the MIXER tab until the owner asks.
+6–7). Neither is a row of the MIXER tab until their behavior is specified.
 
 The build, in two parts.
 
@@ -470,7 +456,7 @@ The build, in two parts.
    unscrolled (fifteen do); [screen.md](screen.md)'s rows table gains `MIC TO BOOTH`,
    `TALKOVER MODE`, `TALKOVER LEVEL`, `HEADPHONES` and `USB OUT LEVEL`. Beyond `fmt`,
    `build` and `test`: the areas `links` and `far` and the display area, unheld.
-2. The control tones, built as inferred if the owner wants rows that may do nothing; the
+2. The control tones, built as inferred if unverified controls are acceptable; the
    mixer MIDI message once a capture of the stock utility menu, each setting stepped through
    its values (below, step 6 of the sitting), shows which bits it moves. What that capture
    shows of the host's settings 140 to 143 is also told to the kernel's session, whose spec
@@ -498,7 +484,7 @@ the patterns arrive as a plan on a branch of core first (core's `docs/design.md`
 ### What only a sitting at the unit can chart
 
 Under the stock software, with every link and every GPIO write captured, the unit's controller
-driving; the owner does each step and says aloud what he sees light. Each is a capture of its
+driving; record the observed lights after each step. Each is a capture of its
 own.
 
 1. Nothing touched for 30 s: the at-rest frame of every link and every GPIO line.
@@ -521,7 +507,7 @@ own.
 
 Under this program, with the charting probe (`src/probes/links-chart/`):
 
-- Each of the eleven source-only GPIO lines written 1 and then 0 by a probe, the owner naming
+- Each of the eleven source-only GPIO lines written 1 and then 0 by a probe, recording
   what lights, which gives their polarity.
 - CH1's fader, then CH2's, each raised from its bottom stop and lowered back three times,
   alone, then again in the other order: the mixer's reply bytes 24 and 25, and how far up the
@@ -545,12 +531,12 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
 - `Link.Use.read` is reached only by tests: the deck's thread opens
   its jog's node itself, and nothing in the program asks the outputs' state.
 - `Reader.next` loops without a count on malformed records.
-- The mixer's settings are written as recorded; the program sets none of them.
+- Physically verify the seven configurable mixer fields in the MIXER tab.
 - The rows marked candidate have had no held-out repeat; which stop of VINYL SPEED ADJUST
   reads 0 is not recorded.
 - The touch decoder's reading of a release at the greatest pressure has not been seen on the
   unit.
-- No light is driven by the program. Of the lights, one route is validated (DECK QUANTIZE on
+- Check the physical light patterns. One route is validated (DECK QUANTIZE on
   GPIO 158); PLAY and CUE in a jog's byte 6 are candidates; the power controller's light
   blocks are not charted light by light; the mixer section's lights and the USB access lights
   have no known route.

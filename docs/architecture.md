@@ -244,19 +244,18 @@ minute. The thresholds are first values, not yet set from the real wheel. Among 
 quarter of the record's), the grab (a quarter of the speed lost in 20 ms), the hold band
 (24 counts), the correction's numbers and the counts in a turn. The tracker and the state
 machine have not been tried on the unit since they were built. No real replies exist for a
-scratch, a fast move, a spin or a coast. CUE is decoded and ignored. CDJ mode is not built.
+scratch, a fast move, a spin or a coast. PLAY and CUE use key edges. CDJ mode is not built.
 
 ## 6. The other parts of the deck program
 
 **The controls thread** ([controls.md](components/deck/spec/controls.md)). `deck-controls`
-waits for the power, panel and mixer links to be readable, each jog's node to be writable,
+waits for the power and mixer links to be readable, each jog's node to be writable,
 the touch screen's device, a 10 ms tick and its wake. A reply goes to the control map's
 decoder (`links/control_map.zig`), which says what changed. Each change goes to
 `control/step.zig`, one pure function that is the only writer of the controls' state. The
 thread carries out its effects: an event on a deck's ring, a deck's surface published, a
-request to the disk or network thread, the analogue outputs up or down. The outputs are not
-brought up sooner than 10 s after the kernel's start; that time stands in for a cause that
-is not known.
+request to the disk or network thread, or an output change. The [machine state](components/deck/spec/machine.md)
+requests output release when audio runs silent and the mixer frame has gone out.
 
 **The links** ([links.md](components/deck/spec/links.md),
 [jog-display.md](components/deck/spec/jog-display.md)). The control surface has five
@@ -268,9 +267,8 @@ while the device says it is ready. Every frame, either way, ends in a CRC-16 che
 A read gives one record: a reply, or word that the device stopped or started answering. The
 driver hands over a reply only when it differs from the last, and once after each open. A
 node has one reader, so a jog's node is opened twice: read by its deck, written by the
-controls thread, which sends the jog's display its frames. The frames written to the panel
-and the mixer at each open are copied from what was recorded on the wire. They are labelled
-as copied and are not understood. The program drives no light.
+controls thread, which sends the jog its display frames and PLAY, CUE and loop lights.
+The controls thread writes the mixer's selected settings. The panel port is separate.
 
 **The screen** ([screen.md](components/deck/spec/screen.md)). The scene (core's `scene`, at the deck's layout: `src/deck/screen.zig`)
 builds a list of draw commands from what the threads publish and from nothing else. The
@@ -278,7 +276,7 @@ unit's display (`src/deck/display/xdj_xz/`) draws the list on the 800 by 480 pan
 painter turns it into the 3D core's command stream, the stream is submitted to the graphics
 cores' card, and the panel's card flips to the result at the next refresh. The draw thread
 draws a frame only when the one before was shown. After 64 late periods in a row it ends,
-and the program with it. The text face is a 5 by 7 stand-in.
+and the program with it.
 
 **The disk thread and the drives** ([files.md](components/deck/spec/files.md); what is not
 built, [library.md](components/deck/spec/library.md)). `deck-disk` waits for the kernel's
@@ -287,8 +285,7 @@ is owed, a 20 ms tick. A stick plugged into one of the two USB sockets has its f
 read. If it holds exFAT the helper mounts it under `/run/stick/`. Every file is asked of
 through `files/Files.zig`, which never waits: a drive's ops are requests on the thread's
 ring, and a peer's go over a 9P session. The thread also keeps the settings in a drive's
-`deck.conf`, written 5 s after the last change a hand made. LOAD from a stick takes the
-first loadable file of its root; that is a stand-in until there is a browser for a stick.
+`deck.conf`, written 5 s after the last adjustment. LOAD uses the navigator selection.
 
 **The network thread** ([net.md](components/deck/spec/net.md)). `deck-net` is started only
 when the unit has a uid. It serves 9P on port 564 to two connections at most. Each is one

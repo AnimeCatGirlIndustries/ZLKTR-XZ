@@ -140,7 +140,25 @@ pub fn build(b: *std.Build) void {
     // standard output
     const native = b.graph.host;
     const native_core = core.module(b, native, .ReleaseSafe);
-    const native_library = program.deckLibrary(b, native_core, program.os(b, native, .ReleaseSafe), program.board(b, native, .ReleaseSafe), program.config(b, native_core), build_version);
+    // Run only the two pure jog modules on the native host. The same cases remain
+    // reachable through the deck module in the complete Linux suites.
+    const jog_tests = b.step("test-jog", "Run native jog reply and display tests");
+    const native_board = program.board(b, native, .ReleaseSafe);
+    const native_config = program.config(b, native_core);
+    inline for (.{ "jog/root", "links/jog_display" }) |file| {
+        const module = b.createModule(.{
+            .root_source_file = b.path("src/deck/" ++ file ++ ".zig"),
+            .target = native,
+            .optimize = .ReleaseSafe,
+        });
+        module.addImport("board", native_board);
+        module.addImport("zlktr_core", native_core);
+        module.addImport("config", native_config);
+        const binary = b.addTest(.{ .root_module = module, .filters = filters });
+        jog_tests.dependOn(&b.addRunArtifact(binary).step);
+    }
+
+    const native_library = program.deckLibrary(b, native_core, program.os(b, native, .ReleaseSafe), native_board, native_config, build_version);
     const jog_replay = program.jogReplay(b, native_library);
     check.dependOn(&jog_replay.step);
     const run_replay = b.addRunArtifact(jog_replay);

@@ -18,7 +18,7 @@ is pure and runs on a deck's thread ([deck-thread.md](deck-thread.md)).
 
 | Term | Is |
 |---|---|
-| Track | what a deck plays: one stereo file, its audio a lane of the arena by the load the disk thread gave the deck (`arena.Loaded`). Stems, several streams of one track played as one, are the second alpha's (the owner) |
+| Track | what a deck plays: one stereo file, its audio a lane of the arena by the load the disk thread gave the deck (`arena.Loaded`). Stems, several streams of one track played as one, are the second alpha's |
 | Block | `config.audio.block_frames` (128) output frames, stereo, as `f32`: 2.9 ms |
 | Still | a block both of whose steps are smaller than `block.still`: one frame in `config.deck.still_below` (1,024) output frames |
 
@@ -148,9 +148,7 @@ built: what the plan's table below says of each step; reverse.
 
 ### The plan from here
 
-One plan across the projects (the owner, 2026-12-16: "We should probably have most of the
-work in core, and then it is simply just wired in"), made and built by the session on this
-line. What a deck does with each key, and the model it is built on, is zlktr-core's
+Core defines key behavior and the model in
 `docs/spec/deck.md`: its steps 37 to 43. This program's part of each step:
 
 | Core's step | Here | Its spec | Its check |
@@ -177,7 +175,7 @@ loop keys: the controls' half"; the deck's state is
 [deck.md](deck.md#cues-and-loops). The held loop the block takes is built and tested
 (zlktr-core's `docs/spec/sinc.md`, "A block's walk"); the manual loop makes one.
 
-### What is felt, to be read by the owner before it is built
+### Behavior to validate on the unit
 
 **CUE**, read from the jog's reply by the deck's own thread, so a press reaches the sound
 within a turn. In the platter's Free and Nudge states; what it does under a hand, a spin or
@@ -228,7 +226,7 @@ and 8 BEAT, as printed on the unit).
 | A loop made only in `next` | `in < out <= frames`, both whole frames; the block's assertion stands (`Behaviour`, step 1) |
 | The frame heard at a press | from the event's `at_ns` and the deck's report's clock, as the report reckons a frame heard, rounded to the nearest whole frame |
 | A cue's exact cut | `at` set to the cue point and the block handed one step at both ends. At exactly its own speed the block is then the track's frames from the cue |
-| What is counted | each cue's cut, as a kind of `deck.Cut`; each block that read the track on both sides of a loop's seam (`Made.seam`, counted in `Counts.seams`, said in the counts line); each refused press, by its kind. The owner, of what a cut leaves: "count them, decide by ear" |
+| What is counted | each cue's cut, as a kind of `deck.Cut`; each block that read the track on both sides of a loop's seam (`Made.seam`, counted in `Counts.seams`, said in the counts line); each refused press, by its kind. Assess audible artifacts by listening alongside the counts. |
 | What the report says | the cue point and the loop's state, so the screen and the jog display can show them and the keys' lights follow them |
 | Points from the track | the disk line publishes, with a lane's `ready`, the track's stored cue and loops in the arena's frames: read from its file's tags (`zlktr_core.serato`), held as `zlktr_core.model.points`, converted from the file's frames with `units.framesAt` |
 | Audio at the points | a cue or a reloop to a place not yet made is silence until it is, counted, and the block does not wait. So the loader makes the pages round the stored cue and each stored loop's start next after the first two seconds |
@@ -236,7 +234,7 @@ and 8 BEAT, as printed on the unit).
 
 ### From the other lines
 
-The lines are one session's now; the table says which component each part is in.
+The table lists the component responsible for each part.
 
 | Line | Needs |
 |---|---|
@@ -252,7 +250,7 @@ The lines are one session's now; the table says which component each part is in.
 | Code | |
 |---|---|
 | The held loop: `sinc.position.Loop`, the walk round a seam, the second span, `block.make`'s `loop` | called by the deck's `make` while it loops, its keys bound by the controls |
-| Mutes, a stem's level, a set of more than one stem | not built (the owner: "stems is going to be alpha 2"). The block takes one track's load; its runs go straight to the filter. Stems come back in the second alpha as a sum of their runs before the one filter |
+| Mutes, a stem's level, a set of more than one stem | not built. The block takes one track's load; its runs go straight to the filter. Stems come back in the second alpha as a sum of their runs before the one filter |
 | `src/measure/block.zig` timing the loop path | changed: it times the program's path, one track, no loop, going back by a cut before a block could leave its resident frames. A loop's rows come back with loops |
 
 ## Open

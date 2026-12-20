@@ -1,7 +1,7 @@
-# Proposed: the surface, one API for what a hand does and what is shown
+# Proposal for a shared control and display interface
 
-Not built, and not agreed: a plan for the owner to read. Nothing here changes what the unit
-does; it changes where the code that does it lives and how its parts meet. It covers the
+Separate physical bindings from behavior while preserving observable
+input, display and audio timing. The proposal covers the
 controls ([controls.md](controls.md)), the links' lights and frames ([links.md](links.md),
 [jog-display.md](jog-display.md)), the machine's standby ([machine.md](machine.md)) and the
 screen's model ([screen.md](screen.md)), and core's `control` and `scene`.
@@ -50,7 +50,7 @@ Each lands by itself with every test passing. Phase 1 changes no behaviour.
 
 | Phase | Step | Where |
 |---|---|---|
-| 0 | this document read by the owner; the stale text below corrected | documents |
+| 0 | scope and equivalence cases agreed | documents |
 | 1.1 | the map's rows for the right deck made from the left's; each `Control` its kind; `takenByMachine` and the tests' counts derived from the map | here |
 | 1.2 | the step split into its sub-steps, `State` in parts | here |
 | 1.3 | the settings held as core's values; `mixer_frame.of` and the jog's mode take them; the step, `preferences` and the screen's model import no link type | here |
@@ -77,38 +77,18 @@ Each lands by itself with every test passing. Phase 1 changes no behaviour.
   leave for its automatic standby and its screen saver, and a jog's frame has a screen-saver
   bit. The stock time before either is recorded nowhere.
 
-Text that no longer says what the code does, to correct in phase 0:
+## Open decisions
 
-| Document | Says | Is |
-|---|---|---|
-| [controls.md](controls.md), "Open" | "Standby and wake are not built" | built ("Standby and wake", above it) |
-| [links.md](links.md), "Open" | "No light is driven by the program"; "The mixer's settings are written as recorded; the program sets none of them" | each jog's four lights are driven; seven settings are set |
-| `docs/architecture.md`, section 6 | the outputs held 10 s from the kernel's start; the power and panel links read; the program driving no light; a 5 by 7 face; LOAD taking a stick's first file | the release on state ([machine.md](machine.md)); no panel link; the jogs' lights; Spleen 8x16; the browser |
+- Choose whether to start with phase 1 alone or approve the complete sequence.
+- Move lights to the power controller's field interface only after testing
+  mute release on the emulator. Hardware trials require separate direction.
+- Measure light fields independently, including standby indication.
+- Specify automatic standby and screen saver policy.
 
-## Open
+## Coordination and verification
 
-For the owner:
-
-- Whether the plan goes ahead as written, and whether phase 1 starts before he has read the
-  later phases.
-- Phase 3 moves the lights onto the power controller's fields call, which replaces the
-  outputs call: the path that asks the mute's release. Proposed: last in that phase, checked
-  on the emulator, and on the unit only on his word.
-- A sitting at the unit to chart the power controller's light blocks and the standby light,
-  each field set alone and watched.
-- The time before an automatic standby and a screen saver, and whether either is wanted.
-
-For whoever takes this up:
-
-- Nothing is built and no board line is taken. The lines it would hold are "Controls and
-  power", "Links: LEDs, mixer, jog display" and "Screen".
-- The cue and loop line writes in the same files (its next piece is reverse: a key and a
-  command): a new key is cheapest after step 1.1, a new command after phase 5's trace step.
-  It has said it tells this line before it cuts a branch there.
-- The disk and library line owns the browser's behaviour, its page's row type and the
-  navigator; this line owns how a control or a touch reaches it and the published view's
-  shape. Agreed between the two.
-- The tests a change here must keep: the pure tests beside `control/`, `links/` and
-  `threads/screen_model.zig`; `tests/system/deck/controls_test.zig` and `net_test.zig`
-  (both make a `Controls` by hand, so its `init` and `Said` move both); the areas `links`,
-  `far` and `display`, unheld.
+Coordinate reverse playback with the key map and command trace. The library
+owns listing and page semantics. Controls own selection, input routing and
+the published view. Keep the pure tests beside `control/`, `links/` and
+`threads/screen_model.zig`. Check both system tests that construct Controls
+and exercise the affected machine areas (links, far and display).
