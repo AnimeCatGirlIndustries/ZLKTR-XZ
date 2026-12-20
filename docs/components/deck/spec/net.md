@@ -235,7 +235,7 @@ draw and controls threads read them.
 
 ## A play reported to the device that holds the file
 
-Each device manages the library it holds (the owner's rule), so a deck that plays a file
+Each device manages the library it holds, so a deck that plays a file
 it reads over 9P asks the device holding it to count the play, and that device does the
 write. How the ask crosses and what counts are zlktr-core's (its `docs/ninep-plan.md`, "A
 play written back to the library it came from"; `docs/spec/ctl.md`): the client's `write`,
@@ -250,7 +250,7 @@ holder, another deck playing its stick, is further off (Open).
 | Part | The disk thread |
 |---|---|
 | It is asked `played` with a deck and its load's number | when the lane still holds that load and its file was opened on another device, under a library's `audio/`: makes the play (8 random bytes for its uid) and keeps it, with what the lane kept at the load: the device's uid, the library as its directory names it, the file's qid version as its open gave it, and the path under `audio/`. A stick's file makes nothing: the deck writes no library to a drive. A play whose line core's grammar would refuse (a name beginning with a dot, a library's name that is no uid) is not kept, and the log says so |
-| The list (`net/plays.zig`) | `net.plays` entries, oldest first, in memory only. Full, the oldest gives way and the log counts it. A restart of the program loses them, which is the owner's choice |
+| The list (`net/plays.zig`) | `net.plays` entries, oldest first, in memory only. Full, the oldest gives way and the log counts it. A restart of the program loses them |
 | The ask | when the device reached is a play's holder, its oldest play is asked, one at a time: `ctl` opened for writing, the line `played <library> <play> file <version> <path>` written at offset 0 in one message, the file closed. Three ops on the peer's volume, each with the navigator's deadline (`load.read_within_ms`), asked after the loader's and the navigator's ops of the same turn |
 | The holder took the whole line | the play is forgotten: it is counted there |
 | The holder said no: `not_kept`, `no_such_library`, `unknown_item`, `read_only`, `malformed`, or it has no `ctl` | forgotten and logged: asking again changes nothing |
@@ -297,8 +297,7 @@ kernel's check for a duplicate. Discovery and 9P over it need nothing else on th
 The kernel makes both addresses. An address made from the Ethernet address would put it
 in every AAAA the deck announces, and so in what a peer keeps, shows and logs, when the uid
 is a hash of that address so as not to send it. So the identifier is the kernel's stable
-one (RFC 7217; the owner's decision): a hash
-one (RFC 7217, the owner's decision): a hash
+one (RFC 7217), a hash
 of a secret, the prefix and the interface's permanent hardware address (the kernel's
 `perm_addr`, which an address the supervisor sets does not change), the same at every start
 while the secret and that address are, for the link-local address and the SLAAC one alike. The kernel has it with IPv6 and
@@ -342,7 +341,7 @@ forwarding. The DHCP and `zcip` scripts stay IPv4's.
 
 ### What the screen shows
 
-For the owner, since it is seen at the unit. Proposed: NETWORK's address row shows the IPv4
+Proposed: NETWORK's address row shows the IPv4
 address when there is one, as it does, since that is what a person types at a desktop; with
 none, it shows that the deck is reachable over IPv6 on the link, without the address, which
 is long and cannot be typed without its scope. Once the desktop finds decks by discovery
@@ -367,7 +366,7 @@ since its `a080274`, over IPv4 alone.
 
 | Of | Needs |
 |---|---|
-| The kernel | IPv6 built in, not a module: the address must be there when the program starts. Stateless autoconfiguration and multicast listener discovery, which are IPv6's own. Nothing more: no tunnels, no IPsec, no multicast routing, no policy routing, no netfilter for IPv6. By the kernel project's reading the Ethernet driver passes `ff02::fb` with no change. The release and utility kernels have IPv6 built in; the recovery kernel does not. Read on the emulator by the kernel's session on 2026-11-29 (the kernel build it ran was not given with the reading): the interface had a link-local address made from its own identifier (EUI-64, from the Ethernet address) and an address made from the emulator's router advertisement's prefix, and no temporary address. Not yet read: when the link-local address stops being tentative, `ff02::fb` across a wire between two machines, the unit |
+| The kernel | IPv6 built in, not a module: the address must be there when the program starts. Stateless autoconfiguration and multicast listener discovery, which are IPv6's own. Nothing more: no tunnels, no IPsec, no multicast routing, no policy routing, no netfilter for IPv6. By the kernel project's reading the Ethernet driver passes `ff02::fb` with no change. The release and utility kernels have IPv6 built in; the recovery kernel does not. Read on the emulator  (the kernel build it ran was not given with the reading): the interface had a link-local address made from its own identifier (EUI-64, from the Ethernet address) and an address made from the emulator's router advertisement's prefix, and no temporary address. Not yet read: when the link-local address stops being tentative, `ff02::fb` across a wire between two machines, the unit |
 | The image | BusyBox's `ip` with IPv6, for a person looking; the three settings above written at the start |
 | The emulator | its kernel with IPv6, before any of this can be shown there; its network gives the machine a link-local address and a router advertisement's prefix |
 
@@ -422,10 +421,10 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 
 | | |
 |---|---|
-| The seal's cost on the unit | A sealed session has crossed between the unit and the desktop's application: it paired and sent files (the owner's report; nothing captured). Its cost a message on the unit's processor is not read |
+| The seal's cost on the unit | A sealed session has crossed between the unit and the desktop's application: it paired and sent files (reported without a capture). Its cost a message on the unit's processor is not read |
 | A deck and a desktop of different cores cannot talk | The seal has no unsealed mode and pairing's records changed with it: a far end built with a core before the seal is refused by name (`unsupported_version`, or the opening's `version`). Both ends are built with the core `core.lock` names, or a later one |
 | The opening's deadline is not run by a test | No test gives a far end that takes the connection and says nothing; `net.open_within_ms` is a first value, read on no link |
-| The secret the IPv6 addresses are made from has no source yet | The owner's decision is RFC 7217 addresses. The secret is written before the interface comes up and is the same at every start: where it comes from is not designed. Until it is written the kernel makes the addresses from the Ethernet address, so the deck gives discovery no IPv6 address before then |
+| The secret the IPv6 addresses are made from has no source yet | Use RFC 7217 addresses. The secret is written before the interface comes up and is the same at every start: where it comes from is not designed. Until it is written the kernel makes the addresses from the Ethernet address, so the deck gives discovery no IPv6 address before then |
 | A pulled or moved cable is not seen | The Ethernet's carrier is always up: the FEC's link is fixed to the board's switch, so the kernel never says the link changed (the board, Network). A peer heard before stays until its records run out (120 s), and a network changed under the deck is seen only when its IPv4 address or its route changes. The switch's port 6 is the USB-B port's USB-to-LAN chip, so a computer on USB-B is on the deck's network and is found as one on the Ethernet is |
 | An mDNS datagram's IP TTL is not checked | A datagram is heard only from the joined interface, sent to the group or the deck (`IP_PKTINFO`), but a host on the link can still announce what it likes. RFC 6762's TTL of 255 would tell a datagram routed from beyond the link; it is not required because the desktop is not known to send at 255 |
 | The stop's bound is not a bound | `net.stop_within_ms` is compared only between completions; the wait itself has no timer, so work in flight that never completes holds the stop |

@@ -233,8 +233,7 @@ it as it was. The thread loads nothing unasked, and only a deck's stem 0.
 
 ## How LOAD chooses a file
 
-The file is always one the hand chose in the navigator (the owner's priorities, AGENTS.md:
-"the USB browser, LOAD, eject"; library.md, "A file browser for a stick").
+LOAD uses the navigator selection ([library.md](library.md)).
 
 | LOAD is pressed with | Does |
 |---|---|
@@ -479,7 +478,7 @@ the loader reads them from the file's tags, beside its header and its picture
 | What is made | core's `model.marks.Marks`: the points and the grid at the file's rate, then at the arena's (`Marks.at`), once, here. A file with neither has no points and `Grid.none` |
 | How it is said | a published value a lane in `Disk.Shared` (`marks`) beside the lane's `Said`, carrying the load it is of (`arena.Loaded`), as the overview and the artwork are. Published once a load, when the tags are read or the file is known to hold none: with `ready` or after it, a WAV's and an AIFF's after their audio |
 | Who reads it | the deck's thread, once a load, when the value is newer and of the load it holds: it keeps the marks beside its deck ([deck.md](deck.md), "The track's marks"), a late arrival filling only what the deck has not set since the load. And the draw thread, for the grid, which no deck changes: its beats on the lane and the tempo on the band, over the report of the same load ([screen.md](screen.md), "Cues and loops") |
-| What is not | nothing is written back: a point set on a deck lasts until its track is unloaded (core's deck.md, Open, the owner's question). No grid is worked out of the audio |
+| What is not | nothing is written back: a point set on a deck lasts until its track is unloaded. No grid is worked out of the audio |
 
 Checked in the drive area (`tests/machine/drive/load_test.zig`): files made by the test with
 a tag holding points and a grid, a WAV with its tag after the audio, an MP3 and a FLAC,

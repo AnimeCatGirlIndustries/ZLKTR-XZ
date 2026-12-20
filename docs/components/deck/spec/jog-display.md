@@ -281,12 +281,12 @@ sample.
 
 | | The program | jog.md |
 |---|---|---|
-| Kinds `2d`, `30`, `3f` | rounds of four after a load, from the left jog's load capture (`../xz-vault/sittings/20261117-jog-display-capture/`, `jog-left-heat-01`), where the stock program cycles them with new record numbers | the stock host sends them on a change only, and two captures of 45 s and 112 s hold none in rounds. Not changed until the two are reconciled |
+| Kinds `2d`, `30`, `3f` | rounds of four after a load, from the left jog's load capture, where the stock program cycles them with new record numbers | the stock host sends them on a change only, and two captures of 45 s and 112 s hold none in rounds. Not changed until the two are reconciled |
 
 ## Open
 
 - The lights' patterns are candidate: each state was seen once or twice in a capture, the
-  lights themselves never looked at. The owner reads them at the unit.
+  lights themselves never looked at. Verify them at the unit.
 - The kinds `2d`, `30` and `3f` go in rounds, where jog.md has them on a change only.
 - Slip's fields are written as jog.md names them and none has been seen at the unit: SLIP on
   as the header's bit, status 17's and the Slip light; the deck held away as status 14's bit

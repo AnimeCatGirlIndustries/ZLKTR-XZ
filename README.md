@@ -39,7 +39,7 @@ written in Zig and runs on Linux only.
 |---|---|
 | How the pieces fit and how the main mechanisms work | [docs/architecture.md](docs/architecture.md) |
 | What a component does, and what of it is unbuilt, guessed or wrong | its spec under [docs/components/](docs/components/) (the [deck's](docs/components/deck/spec/), the [supervisor's](docs/components/supervisor/spec/README.md), the [recovery image's](docs/components/recovery/spec/README.md)) |
-| What is open: features, defects, who has each | [docs/board.md](docs/board.md) |
+| Current features, gaps and validation needs | [docs/board.md](docs/board.md) |
 | Running something on the unit or the emulator, the flash root, the jog's trace | [docs/unit.md](docs/unit.md) |
 | The rules for changing this tree | [AGENTS.md](AGENTS.md) |
 
@@ -52,11 +52,27 @@ for a directory `zlktr-core` beside this one (inside the
 [ZLKTR](https://github.com/AnimeCatGirlIndustries/ZLKTR) umbrella or a worktree of it, the
 umbrella's), or where `-Dzlktr-core=PATH` says.
 
+For local iteration start with the affected boundary. Jog reply and display
+tests run natively with the locked Core sources. No container, emulator, flash
+image or device is involved. Tracker and platter behavior belongs to Core.
+
+```sh
+zig build test-jog
+zig build test-jog -Dtest-filter=CUE
+```
+
+For wider checks use a Linux container runtime compatible with Docker.
+
 ```sh
 zig build fmt        # checks the sources' format; changes nothing
 zig build            # compiles every program and every test, for the host and for the deck
 zig build test       # the tests that need no machine, in Linux containers, the pure ones for the deck's processor too (needs Docker)
 ```
+
+The shared build directory defaults to `build/` alongside the component
+directories. Override with `ZLKTR_BUILD_DIR` or `-Dbuild-dir=PATH`. Set
+`ZLKTR_SERVICES_DIR` to use another Services checkout. Use one shared
+`XS_STORE` for leases across worktrees. Pass absolute paths for shared stores.
 
 The machine tests run on the emulated XDJ-XZ and need more than this repository: the
 emulator's release `emulator.lock` names

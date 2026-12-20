@@ -1,43 +1,26 @@
-# Landing: how finished work reaches `main`
+# Integrating XZ
 
-How the coordinator gets work onto `main`, written down so the umbrella's session can take it
-over. The rules are [AGENTS.md](../AGENTS.md), "Landing work"; this is the procedure that
-carries them out.
+Work on a branch in an isolated checkout. For a change spanning components,
+use the umbrella's worktree procedure. Keep the component branch in its own clone.
 
-## The lander
+1. Bring the branch up to date with the intended base. Inspect the staged diff
+   for private data and check that the spec and tests match the implementation.
+2. Run the [checks for the affected boundaries](../AGENTS.md#test-selection).
+   Commit by path and push the branch. Keep proposals separate from release work.
+3. Verify CI against the exact revision. Resolve conflicts on the branch and
+   recheck affected behavior. Published dependencies must be available before
+   consumers reference them, including the Core commit in `core.lock`.
+4. Record the integrated revision in the umbrella and run the workspace checks.
+   Report the commit, checks performed and unresolved validation.
 
-Finished branches land one at a time. Inside the umbrella every clone of this project (the
-umbrella's `zlktr-xz`, and the clone in each worktree of the umbrella) takes one lock, in the
-umbrella's own repository of this project, and `tools/land` brings `main` up to `origin`'s
-before it rebases, so a landing made from one clone is under the next one made from another.
-A clone that holds the branch itself lands in place: it pushes the checked branch to
-`origin`'s `main`, never forcing, and a push refused because `origin` moved meanwhile is
-landed again. The standalone checkout beside the umbrella is retired and lands nothing: its
-lock is its own.
+`tools/land` is a publishing operation. It takes a lock, updates the base,
+rebases, runs integration checks, pushes to main and prunes caches. Its
+`--area AREA` option adds machine tests. Use it only for an intended landing.
+For local validation use the direct build commands in [README.md](../README.md).
 
-Each pass, every two minutes:
-
-1. `git fetch origin --prune`.
-2. For each branch on `origin`, skip it if it is `main`, `wip/…`, `held/…`, `review/…`, one of
-   the parked TDM branches, or a head already tried (a file of tried heads, one SHA a line).
-3. Skip it if `git cherry origin/main origin/B` shows no `+` (nothing new).
-4. Land it only if `gh run list --branch B` shows `completed success` on that exact head.
-5. Make a throwaway worktree on `origin/B`, run `tools/land` there (with `ZLKTR_HOLDER` set and
-   `ZLKTR_BUILD_DIR` in the environment: a long-running lander started before the variable
-   existed fails every build), and on success delete `origin/B`.
-6. On failure, abort the rebase, log the first lines of the error, and record the head as
-   tried. A failed rebase goes back to the branch's line to rebase onto `main` and push under a
-   new name (`B-2`), since nothing is force pushed. A conflict in documents only (the board, a
-   spec's Open) the lander's owner may resolve itself and push as `B-2`.
-
-A branch is held from landing by recording its head as tried. A new head pushed to the same
-branch is not held until it is recorded too.
-
-After each landing the lander's owner tells the owner what landed, and tells zlktr-core the
-new `main` commit so the umbrella's pointer moves.
-
-## What waits to land, in order
-
-| Branch | Where | State |
-|---|---|---|
-| `links-no-vault` (`283aee1`), `no-vault-engine` (`c542514`) | `origin` | the evidence sweep's links and engine parts, held for the owner's word on the evidence rules (below) |
+The lock is shared across umbrella worktrees. Python 3 acquires a kernel lock
+before checking for local edits. Set `ZLKTR_LAND_TIMEOUT` in seconds to change
+the 60 second wait, or use zero to fail immediately. Exit 75 reports contention.
+Use `lsof` on the reported path to check holders. Keep the lock file in place
+even if the recorded PID has exited. The kernel releases it on the last close.
+Run `python3 tools/test-land-lock` to check contention and crash recovery locally.

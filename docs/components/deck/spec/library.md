@@ -1,21 +1,15 @@
 # deck: the library on a drive, and the drive's management
 
-**Proposed. Nothing here is built.** What the deck reads and writes of a drive beyond its
-audio: the library's database, a file browser for a stick, and what managing a drive covers
+**Partial.** Browsing, settings and eject are implemented. Catalogue persistence
+remains proposed. This spec covers the library database, browsing and drive management
 (eject, a pull, two sticks, space, the settings file). It extends [files.md](files.md): the
 same disk thread, the same `Files`, the same navigator. What a drive holds, and every
 writer's rules for it, are zlktr-core's ([drive.md](../../../../../zlktr-core/docs/spec/drive.md),
 [tables.md](../../../../../zlktr-core/docs/spec/tables.md),
 [schema.md](../../../../../zlktr-core/docs/spec/schema.md)); this spec says how the deck
-meets them. Behaviour felt at the unit (what LOAD does, how eject is asked, what the screen
-shows) is marked **for the owner** and is read by him before it is built.
-
-The library's shape is settled ([board](../../../board.md), "What moves to core"): one
-database file a library, assets a table that points to files, a container format for what
-can be made again, all under `.zlktr`. Everything finer is a **proposal**: the tables and
-their columns (core's schema.md, tables.md), the pack's layout and its write rules
-(container.md), and what this spec says the deck reads and writes of them. Nothing is built
-on those until the owner has read them, and a session of his may take the library up anew.
+meets them. Keep catalogue scope, Arrow placement, table definitions and pack
+layout aligned with Core's `docs/library-plan.md`. The proposed drive layout
+uses `.zlktr`. The browser does not require a catalogue.
 
 ## What a stick holds, as the deck sees it
 
@@ -60,13 +54,12 @@ rows or a track's counts: those are the desktop's.
 |---|---|
 | When | in small batches every few seconds and at eject, each one core write batch. Not while a load reads that drive, as the settings' write already waits. A loaded track is whole in the arena, so playing lanes do not hold a write back |
 | A failed write | the batch is kept and tried again at the next; a drive full or read-only plays and is written nothing, and the screen says so |
-| Creating a library | not on the deck in the first build: a stick with none plays from its files, and the desktop prepares one. **For the owner** whether a deck ever makes one |
+| Creating a library | not on the deck in the first build: a stick with none plays from its files, and the desktop prepares one. Decide whether a deck ever makes one |
 
 ## A file browser for a stick
 
-**Built** ([files.md](files.md#the-navigator), [screen.md](screen.md#the-file-browser)), as
-proposed and not yet read by the owner at the unit (AGENTS.md: a proposed behaviour is
-built, not held). A drive lists as a peer does through `Files` (`list`), so the paging, the
+**Built** ([files.md](files.md#the-navigator), [screen.md](screen.md#the-file-browser)).
+A drive lists as a peer does through `Files` (`list`), so the paging, the
 generation and the choice are the same.
 
 | | |
@@ -81,7 +74,7 @@ generation and the choice are the same.
 
 | | |
 |---|---|
-| Eject | **built** for the settings (the plays wait on the library): a touch on `EJECT`, at the right end of a present stick's row on the browser's first page (chosen by this line, as the owner asked for a control and named none; he reads it at the unit). The disk thread writes what is owed it (the settings, at once, not after their wait), closes its files, unmounts, and says `ejected`: the row says `EJECTED`, and the stick may be pulled. A track whole in the arena plays on; one still loading from it is gone, as at a pull |
+| Eject | **built** for the settings (the plays wait on the library): a touch on `EJECT`, at the right end of a present stick's row on the browser's first page. The disk thread writes what is owed it (the settings, at once, not after their wait), closes its files, unmounts, and says `ejected`: the row says `EJECTED`, and the stick may be pulled. A track whole in the arena plays on; one still loading from it is gone, as at a pull |
 | A pull | as today: what is in flight fails `gone`, the drive is let go; a library open on it is closed with nothing written; tracks whole in the arena play on, a track still loading is `gone` |
 | Space | a drive's free space read at mount and after each write, through the helper (`statfs`), and published with the drive's state; a write that would not fit is not begun |
 | Read-only | a drive the kernel mounted read-only, or turned read-only on an error, plays and is written nothing; said on the screen |
@@ -94,7 +87,7 @@ generation and the choice are the same.
 |---|---|
 | Today | the deck makes a track's overview and detail as it loads (`waveform/`), and finds embedded art (zlktr-core's `audio.picture`) |
 | With a prepared stick | the desktop writes a track's overview and detail, and its artwork in the jog's form (core's drive.md), so the browser shows a waveform before a load and the jog shows art the deck never decodes |
-| Where they live | in core's container format; its layout is proposed, not the owner's ([container.md](../../../../../zlktr-core/docs/spec/container.md), reviewed by the deck): packs, a few files under `.zlktr/` of at most a GiB each, any kind in any pack, each entry aligned to 4 KiB, self-describing and checked by its hash against its row. A damaged or unknown entry is absent, and what it held is made again |
+| Where they live | in core's container format; its layout is proposed, ([container.md](../../../../../zlktr-core/docs/spec/container.md), reviewed by the deck): packs, a few files under `.zlktr/` of at most a GiB each, any kind in any pack, each entry aligned to 4 KiB, self-describing and checked by its hash against its row. A damaged or unknown entry is absent, and what it held is made again |
 | Reading one | the disk thread reads the row's length at the row's offset in the row's pack, in the loader's bounded page reads; core's pure `Entry.decode` and `Entry.check` judge it. A deck walks no pack and lists `.zlktr/` once at a mount |
 | What the deck writes into them | the overview and the detail it made at a load, for a track with none, flagged peaks only, at its engine's rate. Written only past a pack's live end, into space the desktop already grew, the pack synced before the row is committed; never a new pack, never a compaction, never into a pack of another library. With no grown space it writes nothing and keeps what it made for the load. No sample index in the first build: the deck decodes a track whole from its start |
 | A write's cost | on the deck's kernel, a 4 KiB write inside a grown pack writes its own 8 sectors and no directory entry, with the deck's mount; `lazytime` is not needed (measured on the emulator; not yet on the unit's stick) |
@@ -104,9 +97,9 @@ generation and the choice are the same.
 
 | From | What | State |
 |---|---|---|
-| zlktr-core | the `library` module: create, open, the fixed statements, the capped `Listing`, the write batch, the SQLite build and its declarations, cross-compiled for the deck | begun on core's main: the SQLite build and a schema in code (create, open a drive's or a local library, a file that is not a library refused), its tables proposed; the statements, the `Listing` and the batch wait on the owner's reading of the tables |
+| zlktr-core | the `library` module: create, open, the fixed statements, the capped `Listing`, the write batch, the SQLite build and its declarations, cross-compiled for the deck | begun on core's main: the SQLite build and a schema in code (create, open a drive's or a local library, a file that is not a library refused), its tables proposed; the statements, the `Listing` and the batch wait on schema approval |
 | zlktr-core | the sort key's fold, small enough for the deck | drafted, not built |
-| zlktr-core | the container's code (`Entry.decode`, `check`, `encode`, the grid's decode) | proposed ([container.md](../../../../../zlktr-core/docs/spec/container.md)), for the owner to read; not built until he has |
+| zlktr-core | the container's code (`Entry.decode`, `check`, `encode`, the grid's decode) | proposed ([container.md](../../../../../zlktr-core/docs/spec/container.md)) |
 | zlktr-core | the moved pieces: the formats' header readers first, then waveforms, then the decoders ([files.md](files.md#portability-what-moves-to-core)) | the header readers built on core's branch `audio`, with core for review; the rest planned |
 | the desktop | a library writer for a drive: `.zlktr/library.db` at the schema's version, rows naming the audio by path, sort keys, artwork in the jog's form, waveforms | not built |
 | the desktop | serving a library over 9P (`lib/<uid>/library.db`, `query`, core's tree.md), for the deck's browser of a peer's library | not built |
@@ -114,7 +107,7 @@ generation and the choice are the same.
 ## Open
 
 - Unbuilt: everything here but the file browser for a stick and eject.
-- For the owner: the library's tables and columns and the container's layout, as core proposes them; this spec's reading and writing follow whatever he settles.
-- For the owner, at the unit: the file browser, LOAD with it closed, and `EJECT`, as built; whether a deck ever creates a library; what the screen shows for a full, read-only or dirty drive.
+- Confirm Core's schema and container layout before implementing persistent writes.
+- Check at the unit: the file browser, LOAD with it closed, and `EJECT`, as built; whether a deck ever creates a library; what the screen shows for a full, read-only or dirty drive.
 - Not measured on the unit: a library query's step behind playing lanes; the SQLite buffer's size; a write batch's cost on the deck's stick with the arena whole; a pack entry's read and write on the stick.
 - Waits on core: the `library` module's statements and batch, the container's code, the fold.

@@ -62,7 +62,7 @@ every `deck.jog.reopen_ms` (1,000), the others by the controls on its tick.
 ## The jog's reply
 
 24 bytes, in the order the kernel's link driver hands them over (`jog/reply.zig`). What each
-byte means was read on 2026-11-25 by the jog line's session of that time ("Deck thread architecture and performance") from the stock application's own
+byte means follows from the stock application's own
 reading of the reply in its version 1.26, from the unit's service schematics, and from the
 first sitting's log ([The readings](#the-readings)): no other field, no wider counter and no
 timestamp is in the reply.
@@ -90,12 +90,11 @@ What the hardware gives, and what the code takes from it:
 
 ### The readings
 
-**The first sitting**, 2026-11-23, at the owner's unit: taken by the controller's session for
-this project with the charting probe built from `main` of that day (up to `7c95267`), every
-link's replies logged while each control was worked. Of the jogs: a slow turn by hand on a
+A charting probe logged all link replies while each control was operated. The
+jog measurements cover a slow turn by hand on a
 stopped deck on each, the left jog's at 44 to 48 s of the log (950 replies) and the right's
 at 107 to 111 s (1,046 replies), three touches, and the left jog's let-go at 1,388.4 s. Read
-from it on 2026-11-25 by the jog line's session of that time ("Deck thread architecture and performance"):
+the following measurements from those samples.
 
 | Reading | Value |
 |---|---|
@@ -107,7 +106,7 @@ from it on 2026-11-25 by the jog line's session of that time ("Deck thread archi
 
 **The two slow turns replayed** through the program's own tracker, platter and deck
 (`tools/jog-replay/`, the log's replies made a trace by `chart_trace.py`), on a stopped deck,
-on `main` at `2d65c83`, 2026-12-12, by the jog line's session of that time ("Deck thread architecture and performance"):
+with build `2d65c83`.
 
 | Turn | Held | Fastest | Strayed at most, band 24 / no band | Silent blocks while moving, band 24 / no band | Ended |
 |---|---|---|---|---|---|
@@ -391,7 +390,7 @@ one. Each is its row's default until it is set: the lift 100, the brake and the 
 
 | Rule | |
 |---|---|
-| A reading as a time | core's `catchup.value` on `surface.knob_line`, its curve by what the knob sets (`Vinyl.curve`): within `control.knob_dead_band` (8) of 0 it is 0; within it of `control.vinyl_top` (1,023), or above, it is 5,000. Between, a line for the brake and the start, and its square for the lift: a lift is set in tens to hundreds of milliseconds, where the line moves about 45 ms a step past the dead band and the square about 13 at the default 100 ms; a second of lift is under half the knob's travel (Proposed: for the owner's hand at the unit). The square keeps the whole 0 to 5,000, so every lift a drive holds is reached. A value held at either end is caught at its stop. When what the knob sets changes, its place is read again on the new value's line |
+| A reading as a time | core's `catchup.value` on `surface.knob_line`, its curve by what the knob sets (`Vinyl.curve`): within `control.knob_dead_band` (8) of 0 it is 0; within it of `control.vinyl_top` (1,023), or above, it is 5,000. Between, a line for the brake and the start, and its square for the lift: a lift is set in tens to hundreds of milliseconds, where the line moves about 45 ms a step past the dead band and the square about 13 at the default 100 ms; a second of lift is under half the knob's travel (Proposed: for physical validation). The square keeps the whole 0 to 5,000, so every lift a drive holds is reached. A value held at either end is caught at its stop. When what the knob sets changes, its place is read again on the new value's line |
 | The dead band | a change within `control.knob_dead_band` of the last change's reading is nothing: no value moves and the overlay is not kept up. A level (a link's first reply, or the first after lost replies) within the band is nothing as well; past it, it is taken and shows nothing. The first reading of all is taken whatever it is |
 | Catch-up | the knob is absolute. It sets nothing until its reading reaches or passes the value it sets, then follows it. Never read before, it catches only on the value |
 | What uncatches it | the program's start; what it sets changing (SHIFT or JOG MODE held, or a cool-down's end); a preset; an unlock; a drive's settings. After each it is caught only if it stands on the value |
@@ -429,7 +428,7 @@ the other, so a report can hold one axis of the new place and the other of the o
 emulator through the kernel's own driver, `tests/machine/far/touch_test.zig`), and a finger
 spreads over tens of pixels while it settles, where a row is 40. A finger held still may give
 one report, since the input layer leaves out unchanged values: the time makes that press. Both
-numbers are first values, for the owner's hand at the unit (Proposed). After the press the
+numbers are first values, for physical validation (Proposed). After the press the
 finger moving presses nothing more until it is lifted and put down again.
 
 It grows and shrinks over `control.overlay_pop_ms` (150); its targets are live only while it
@@ -482,7 +481,7 @@ Rules:
 ## The pads and the rest of the cue and loop keys
 
 What a deck does with each event is zlktr-core's `docs/spec/deck.md` (steps 39 to 43),
-felt, for the owner to read at the unit; this is the controls' half: the bytes
+felt, for physical verification; this is the controls' half: the bytes
 (`links/control_map.zig`), the pad modes and what is sent (`control/step.zig`). The bits are
 candidates, read from the stock host's reading of the power controller's reply and never seen
 pressed at the unit, the right deck's each the left's byte plus 12; the pads' and the mode
@@ -554,7 +553,7 @@ sitting at the unit pressing each closes that, with the loop keys' ("Open").
 
 ## The play meter (Proposed)
 
-Not built. The owner's rule: a deck that plays a file
+Not built. A deck that plays a file
 it reads over 9P has the play counted on the device that holds the file, and a load counts
 once heard 30 s in total (core's `model.library.Play.counts`, `constants.play.counted_heard_ms`).
 The disk thread's half (`played` on its ring, and what it reports to the peer) is
@@ -574,18 +573,16 @@ current load and whether that load is counted.
 | Which channel is which deck | CH1 is the left deck and CH2 the right only while each channel's input selector is on its deck, the stock routing. This program neither reads nor sets the selector, and no byte of it is charted: a deck routed to the other channel is counted against the wrong channel's on-air flag |
 
 Needs, before it is built: the `played` request on `main` (the network line's branch
-`net-played`); the on-air rows bound (above); and, for the on-air and the scratch's part only, the owner's answer on what counts as
+`net-played`); the on-air rows bound (above); and, for the on-air and the scratch's part only, a decision on what counts as
 heard: the channel on air by the mixer's rule (which takes in the fader, the trim, the master level, the isolator's kill and the crossfader), and whether a scratch counts. The meter has no XDJ-XZ
 byte in it: if the desktop wants the same meter, it moves to core with the board's "Controls:
 what a control means".
 
 ## Standby and wake
 
-The owner's shape, in his words: "turn off the leds, the lcd, jogwheels and mute outputs,
-then maybe drop to a lower cpu and turn off the mixer. It doesn't suspend to disk or ram,
-it's still running, just nothing is on except the standby led (this is shared by rec, and
-have a different behavior)." Built in the machine's owner ([machine.md](machine.md)), with
-the proposal's defaults for what he has not answered; he reads it at the unit.
+Standby keeps the system running. The [machine state](machine.md) darkens the
+displays and silences playback. The standby indicator and mixer require separate
+hardware verification.
 
 | | What | Where |
 |---|---|---|
@@ -673,7 +670,7 @@ The band is the least that keeps B's resting hand silent, and its cost is read f
 3. If the band from B costs C's slowest move more than a hand would accept, the band alone
    cannot do it, and what a rest is changes instead (a longer `rest_after_ms`, or a band that
    follows a rest point that creeps). That is felt at the unit, so it is written here and
-   read by the owner before it is built.
+   checked with a trace before tuning.
 
 With no band the worst lag on the first sitting's slow turns is 6.7 counts
 ([The readings](#the-readings)), but a resting hand is heard.
@@ -707,12 +704,12 @@ Unbuilt, or a stand-in:
 - The outputs' settle and what the outputs call does are the machine's ([machine.md](machine.md)).
 - The bits of the loop keys (LOOP IN, LOOP OUT, RELOOP/EXIT), SLIP, 4 BEAT, CALL, MEMORY, DELETE, the pads and their mode keys are read from the stock host's reading of the power controller's reply, not seen on the unit: a press of each at the unit confirms them.
 - A deck's pad mode, its SLIP and QUANTIZE are shown on the screen's band alone ([screen.md](screen.md), "The ground, the side columns and the bands"), SLIP also in the jog's frame: the pads', the mode keys', SLIP's, 4 BEAT's, CALL's, MEMORY's and DELETE's lights and QUANTIZE's are not driven ([links.md](links.md), "Proposed: the pads' and the keys' lights").
-- SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for the owner to read at the unit with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open). REVERSE is read by no row: reverse is not built.
+- SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for physical verification with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open). REVERSE is read by no row: reverse is not built.
 - `control.loop_hold_ms` (700) is a first value, never tried at the unit.
-- Standby and wake are not built: the shape is settled (the program's, the system running), the rest proposed above for the owner to read.
+- Verify standby and wake on hardware, including the shared indicator.
 - CDJ mode does not exist.
-- BEAT and the beat fractions have no effect: no deck has a beat grid.
-- A preset chosen uncatches the knob, so a turn changes nothing until the knob reaches the preset's value. Asked for instead: a turn updates the time. Awaiting the owner's answer.
+- Check BEAT and beat fraction controls with and without a tagged grid.
+- A preset chosen uncatches the knob, so a turn changes nothing until the knob reaches the preset's value. Asked for instead: a turn updates the time. Pickup behavior remains open.
 
 To refactor, and what moves to `zlktr-core` (no XDJ-XZ byte in it; the board's "What moves
 to core", "Controls: what a control means"):

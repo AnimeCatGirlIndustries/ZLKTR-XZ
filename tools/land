@@ -47,6 +47,7 @@ case "$common" in
 esac
 [ "$branch" != main ] || { echo "land: this is main; land a branch" >&2; exit 64; }
 [ "$branch" != HEAD ] || { echo "land: no branch is checked out here" >&2; exit 64; }
+. "$(dirname "$0")/land-lock.sh"
 [ -z "$(git status --porcelain)" ] || { echo "land: uncommitted changes here; commit them first" >&2; exit 65; }
 if [ "$(git rev-parse --show-toplevel)" = "$main_checkout" ]; then
     in_place=yes
@@ -55,21 +56,6 @@ else
     [ -z "$(git -C "$main_checkout" status --porcelain)" ] || { echo "land: the main checkout ($main_checkout) has uncommitted changes" >&2; exit 65; }
     [ "$(git -C "$main_checkout" rev-parse --abbrev-ref HEAD)" = main ] || { echo "land: the main checkout is not on main" >&2; exit 65; }
 fi
-
-# one landing at a time on this machine: the lock is a directory, with the holder's pid inside
-lock="$shared/land.lock"
-while ! mkdir "$lock" 2>/dev/null; do
-    holder=$(cat "$lock/pid" 2>/dev/null || echo)
-    if [ -n "$holder" ] && ! ps -p "$holder" >/dev/null 2>&1; then
-        echo "land: the lock's holder ($holder) is gone; taking it" >&2
-        rm -rf "$lock"
-        continue
-    fi
-    echo "land: waiting for another landing (pid ${holder:-unknown})" >&2
-    sleep 5
-done
-echo $$ > "$lock/pid"
-trap 'rm -rf "$lock"' EXIT
 
 # main follows origin's, where another clone's landing shows; a main ahead of origin's (a
 # landing whose push failed) stays, and one that has parted from it stops the landing

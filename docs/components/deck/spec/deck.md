@@ -70,7 +70,7 @@ point set or cleared or a loop kept (`Next.edit`), the thread applies (`Edit.app
 |---|---|
 | a `load` or an `unload` is taken | empty: no point, no grid |
 | the loader has published the lane's marks, read from the file's tags ([files.md](files.md), "A track's marks at a load"), and they are of the load the deck holds | what the deck has not set since the load is taken from the file's (core's `Marks.fill`): each point not defined, and the grid. Once a load. They may come before the `load` command or long after it (a WAV's and an AIFF's tag lies after its audio): the thread looks at the published value's generation once a turn and copies it only when it has moved |
-| the deck asks an edit | changed, here and nowhere else: nothing is written back, and a point set on a deck lasts until its track is unloaded (the board, "Waiting on the owner") |
+| the deck asks an edit | changed, here and nowhere else: nothing is written back, and a point set on a deck lasts until its track is unloaded |
 
 ## A deck's state
 
@@ -334,8 +334,7 @@ press changes nothing and is counted (`Counts.refused`); cues and reloops are co
 
 ### CUE under the platter, and IN and OUT ADJUST
 
-Both felt, so for the owner to read at the unit; built as written here, and changed if he
-says so.
+Both behaviors require physical validation.
 
 **CUE in the platter's other states**. The rule is one: on a stopped deck CUE marks where the record stands;
 on a playing deck it returns to the cue point and stops, whatever the platter is doing.
@@ -386,10 +385,10 @@ Unbuilt, or a stand-in:
 
 - The brake's and the start's beat fractions: not built. A track's tempo is its file's grid's, in the lane's marks, which the deck's model holds; nothing makes a time of it.
 - The platter's speed is the constant `deck.jog.turn_frames` (33⅓ turns a minute), not a setting.
-- Stems: one stereo file a deck. Stems are the second alpha's (the owner); `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
+- Stems: one stereo file a deck. Stems are the second alpha's; `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
 - Nothing shows the tempo's lock or whether the slider has caught the tempo: the deck keeps both (`Tempo.locked`, `caught`), and the report carries neither until a reader asks.
 - Of the track's marks the deck publishes its hot cues, its stored loops and the beats of the loop it plays ([deck-thread.md](deck-thread.md#the-points)): the screen draws them, with the file's grid from the lane's marks, and the loader keeps a streamed track's pages round each ([files.md](files.md), "The points"). The jog's display is written the track's tempo and the hot cues, not the stored loops ([jog-display.md](jog-display.md), "The hot cues (`3f`)" and Open).
-- Slip: reverse and a pause in slip are not built, and what is felt of slip is first choices for the owner to read at the unit (core's `docs/spec/deck.md`, Open, "Slip, what is not built"). A trace's `s` line does not say a deck is held away: a replay begun from one in the middle of a slip does not know of it.
+- Slip: reverse and a pause in slip are not built, and what is felt of slip is first choices for physical verification (core's `docs/spec/deck.md`, Open, "Slip, what is not built"). A trace's `s` line does not say a deck is held away: a replay begun from one in the middle of a slip does not know of it.
 - No machine test presses a pad at the links' far end on a deck whose track has marks: the drive area's case sends the deck's thread the pads' events as the controls would, and the far area presses the keys with no deck's thread.
 
 Never measured on the unit:
@@ -405,7 +404,7 @@ or this arena:
 | File | Ties | Decided |
 |---|---|---|
 | `jog/reply.zig` | the 24 bytes of this jog's microcontroller and where each field sits (`board.links`) | stays: the bytes on the wire are this controller's, as `links/` is |
-| `jog/tracker.zig` | moved: core's `jog.tracker` (`docs/spec/jog.md`), the owner's word of 2026-12-10, "Move it now" | done |
+| Jog tracker | Core `jog.tracker` (`docs/spec/jog.md`) | shared |
 | `engine/platter.zig` | moved with the tracker: core's `jog.platter`, its transitions `Of(jog, rate)`'s and its thresholds (`Limits`) a value given at run time, carried in `Seen`; the thresholds still set from the recording's round | done |
 | `engine/deck.zig` | the model is core's `deck`: the state, `next`, `step` and what a block leaves (`after`), generic over a deck's track, jog and numbers, given here as this deck's. `make` makes the block: it is generic over the arena type, reads the track by `arena.Loaded`, its `Position`s are this arena's frames, and it calls `block.make` with the track's stems | done: the model moved, the making stays beside `engine/block.zig` and the arena |
 | `engine/command.zig` | the commands and the surface are core's `deck.sent`, the loaded track a type parameter, `arena.Loaded` here; the ring is sized from `config.deck.command_ring` | done: the ring stays |
@@ -416,16 +415,16 @@ Defects:
 
 - None known in `engine/deck.zig`, `command.zig` or `report.zig`; what the model must still fit is in core's `docs/spec/deck.md`. The platter's state machine's, the tracker's and the controls' are in [controls.md](controls.md), "Open".
 
-Doubts, none tried at the unit, each a case for a test or the owner's ear:
+Doubts, none tried at the unit, each a case for a test or physical listening:
 
 - A loop's start moved forwards past the deck by IN ADJUST leaves the deck before its loop:
   it plays on into the loop and loops at its end, with no cut, and a hand holding the record
   still there holds it before the loop (core's model's test). Only an end moved back past
   the deck sends it to the start. A hand turning the deck there is not tested, and whether a
-  start moved past the deck should take the deck with it is for the owner's ear (core's
+  start moved past the deck should take the deck with it is for physical listening (core's
   `docs/spec/deck.md`, Open).
 - IN or OUT pressed on a looping deck keeps the loop, and OUT held enters OUT ADJUST at
-  once: intended, not yet heard by the owner.
+  once: intended, pending a listening check.
 - A load during IN or OUT ADJUST, and the jog's link lost while IN or OUT is held (the end
   stays held, and what the platter turned meanwhile is not the end's), are core's model's
   tests.

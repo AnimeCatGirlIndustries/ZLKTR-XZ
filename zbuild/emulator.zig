@@ -730,7 +730,8 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
         run.addFileArg(b.path("emulator.lock"));
         run.addArgs(&.{ "--emulators", sibling.store(b, "emulator") });
     }
-    run.setEnvironmentVariable("ZLKTR_SERVICES_DIR", sibling.project(b, "xzii-services"));
+    const services = b.graph.environ_map.get("ZLKTR_SERVICES_DIR") orelse sibling.project(b, "xzii-services");
+    run.setEnvironmentVariable("ZLKTR_SERVICES_DIR", b.pathResolve(&.{services}));
     run.addArgs(&.{ "--link-hold-us", b.fmt("{d}", .{linkHoldUs(b)}) });
     run.addArgs(&.{ "--runs", sibling.runs(b) });
     // a start with none boots its root from the emulator's NAND

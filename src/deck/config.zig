@@ -105,8 +105,7 @@ pub const screen = struct {
 
     /// A choice: the screen's one blink, on for this many of the panel's refreshes and off
     /// for as many: a quarter second each way at 60 a second. Counted in refreshes, so every
-    /// edge falls on one and everything that blinks does so together (the owner's: "blinking
-    /// is never synced. Synced blinking to the panel").
+    /// edge falls on one and everything that blinks does so together.
     pub const blink_frames = 15;
 };
 
@@ -160,15 +159,13 @@ pub const touch = struct {
     /// axis `pixel = at_zero + per_raw * raw`. Raw X runs from high at the left to low at
     /// the right, raw Y from low at the top to high at the bottom.
     ///
-    /// Our measurement on one unit: the owner pressed the middle of five
+    /// Calibration on one unit used the centre of five
     /// places on the screen whose pixels were known, and the raw values read for each were
     /// fitted; a fingertip on a place some tens of pixels wide, so good to about 8 pixels
     /// (the line misses the five by 4.0, 4.8, 7.8, 3.4 and 3.6 pixels across and by 0.5,
     /// 0.7, 3.2, 3.6 and 1.6 down).
     /// A fit with both raw axes in each pixel axis moves nothing by more than a pixel: no
     /// rotation or shear. Under our kernel the raw values for the same places are the same.
-    /// The record is ../xzii/docs/components/bench/reference/touch-calibration-2026-11-14.json
-    /// (`fit`).
     pub const x_at_zero: f32 = 799.3;
     pub const x_per_raw: f32 = -0.20062;
     pub const y_at_zero: f32 = -12.7;
@@ -186,8 +183,7 @@ pub const touch = struct {
 pub const deck = struct {
     /// A choice: a deck moving slower than one frame in this many output frames makes
     /// silence, its position still moving: a record held still, or all but, has nothing
-    /// to say. The owner's, of a speed of 0: "we can tun this as some slow speed stuff wil
-    /// be wanted, but silence and a certain thresh hold works. we can tune later." A first
+    /// to say. A first
     /// value, to tune by ear: at a thousandth of its
     /// speed even the top of the band, 20 kHz, comes out at 20 Hz, so nothing that could
     /// be heard is below it.
@@ -314,16 +310,14 @@ pub const deck = struct {
         pub const rest_after_ms = 10;
 
         /// The frames one turn of a held platter moves the track, as a record at 33 1/3
-        /// turns a minute: 1.8 s of audio a turn at the arena's rate. The owner's: "this
-        /// should be a setting, but 33.3 for now".
+        /// turns a minute, or 1.8 s of audio a turn at the arena's rate.
         pub const turn_frames = arena.rate * 9 / 5;
 
         /// A choice: how much the rim, turned, nudges the deck's speed: a turn a second
         /// bends it by this many parts a million of its speed. A first value, to tune by ear.
         pub const nudge_ppm_a_turn_a_second = 250_000;
 
-        /// The most a nudge bends the speed either way, in parts a million: the owner's,
-        /// "nudge is within a few percent"; 4% a first value.
+        /// A nudge is capped at 4% in either direction.
         pub const nudge_most_ppm = 40_000;
 
         /// A choice: the frames one turn moves the track with SHIFT held, scrubbing: 30 s
@@ -337,8 +331,8 @@ pub const deck = struct {
 pub const control = struct {
     /// Each deck's TEMPO slider, the left then the right, measured on one unit: its readings
     /// at its bottom stop, at rest in its centre, at its top stop, a reading larger towards
-    /// the top (src/deck/links/control_map.zig). The extremes seen in two sweeps of each that
-    /// the owner confirmed, and the middle of the readings taken at rest in the centre (left
+    /// the top (src/deck/links/control_map.zig). Two sweeps per slider gave the extrema.
+    /// The centres are midpoints of readings at rest (left
     /// 8,062 to 8,199; right 7,644 and 7,711). Another unit's will differ.
     pub const sliders = [_]@import("zlktr_core").control.tempo.Calibration{
         .{ .bottom = 17, .centre = 8130, .top = 16354 },
@@ -356,14 +350,13 @@ pub const control = struct {
 
     /// How long after SHIFT is let go a knob or the jog still takes its shifted meaning, in
     /// milliseconds: a hand leaving SHIFT a moment before the knob does not set what the
-    /// knob sets unshifted. The owner's: "allow a 0.5 sec cool down on shift + pot/encoder
-    /// controls".
+    /// knob sets unshifted.
     pub const shift_cool_down_ms = 500;
 
     /// How long 4 BEAT or LOOP IN is held before it is its held meaning, in milliseconds
     /// (4 BEAT held on a deck that was not looping, eight beats; LOOP IN held, a loop of four
     /// beats from the start it set): past a press's own length, short of a wait. A first
-    /// value, for the owner's hand at the unit.
+    /// value, for physical validation.
     pub const loop_hold_ms = 700;
 
     /// VINYL SPEED ADJUST's reading at the far stop from 0: about 0x3ff, 10 bits, turned
@@ -372,7 +365,7 @@ pub const control = struct {
     pub const vinyl_top = 1023;
 
     /// The longest brake or start VINYL SPEED ADJUST sets, at its top, in milliseconds; 0
-    /// at its other stop is no time, a cut. The owner's: "0-5".
+    /// at its other stop is no time, a cut.
     pub const vinyl_most_ms = 5_000;
 
     /// A choice: VINYL SPEED ADJUST's readings either side of its last change that are not a
@@ -421,8 +414,7 @@ pub const control = struct {
     pub const let_go_within_ms = 200;
 
     /// How long the brake and start overlay stays up after its last adjustment, a knob's
-    /// turn or a touch on it, in milliseconds (the owner's: "1.5 seconds should be enough,
-    /// and maybe a setting"); and, a choice, how long it takes to pop out of its
+    /// turn or a touch on it, in milliseconds, and how long it takes to pop out of its
     /// deck or back in (docs/components/deck/spec/screen.md, "The brake, start and lift panel").
     pub const overlay_hide_ms = 1_500;
     pub const overlay_pop_ms = 150;
@@ -449,8 +441,7 @@ pub const control = struct {
         /// How long LOOP IN blinks after a cue is set or returned to: about 1.5 s.
         pub const marked_for_ms = 1500;
         /// LOOP IN and LOOP OUT together while a deck plays round its loop: a choice, no
-        /// capture having a loop played (spec/links.md, "Proposed: the loop's lights"); the
-        /// owner sets it at the unit. A started loop's LOOP IN blinks at `loop_in_ms`.
+        /// capture having a loop played. A started loop blinks at `loop_in_ms`.
         pub const looping_ms = 500;
     };
 
@@ -470,8 +461,7 @@ pub const control = struct {
 pub const audio = struct {
     /// A choice: the frames of a block, which is what a deck makes and writes at a time:
     /// 2.9 ms, which the unit took on both links with no underrun
-    /// (../xzii/docs/components/deck/spec/audio.md, Gaps); the kernel's card takes any
-    /// period from 8 frames.
+    /// (the kernel card accepts periods from 8 frames).
     pub const block_frames = 128;
 
     /// The id of the sound card the decks play through, as the kernel names it
@@ -480,11 +470,10 @@ pub const audio = struct {
     pub const card = "ALPHATHETAD810";
 
     /// The blocks a deck's device holds, its periods a buffer: 256 frames, 5.8 ms between
-    /// a block written and heard at the most. The owner's: "2 was was thought to be
-    /// adequate, I agree. Let make sure this works, and we can adjust." The card takes two
+    /// a block written and heard at the most. The card takes two
     /// or more, and the stock software runs two. Not yet shown to hold on the unit under
     /// this program; under another program two hold for minutes with four lanes and underrun
-    /// with eight (../xzii/docs/components/deck/spec/audio.md).
+    /// with eight.
     pub const periods = 2;
 
     /// A choice: the blocks a deck fades over when the program is told to stop, 100 ms:
@@ -516,8 +505,7 @@ pub const audio = struct {
 pub const arena = struct {
     /// The rate of every frame it holds, in hertz: the output's. The links to the mixer
     /// carry 44,100 Hz and nothing else (xz-linux xz/docs/audio/spec/README.md, "The
-    /// card"), and a file at another rate is converted to it once, as it is loaded (the
-    /// owner's; spec/files.md, "Formats and conversion").
+    /// card"). A file at another rate is converted once on load (spec/files.md).
     pub const rate = 44_100;
 
     /// The rates of the files it takes, in hertz: 44,100 to 96,000, and MPEG's
@@ -527,7 +515,7 @@ pub const arena = struct {
     pub const file_rates = [_]u32{ 44_100, 48_000, 88_200, 96_000, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000 };
 
     /// A choice: its memory, in bytes, half the unit's 1 GB
-    /// (../xzii/docs/components/deck/spec/board.md). A first value, a guess measured against
+    /// of RAM. A first value, measured against
     /// one stick.
     pub const bytes = 512 * 1024 * 1024;
 
@@ -591,8 +579,7 @@ pub const files = struct {
     pub const in_flight = 8;
 
     /// A drive's ops in flight at once. A stick takes one request at a time (measured on
-    /// the unit, one stick: ../xzii/docs/components/deck/spec/storage.md, Limits and
-    /// budgets).
+    /// the unit with one stick).
     pub const drive_in_flight = 1;
 
     /// A choice: a peer's requests in flight at once, and its files held open: one load
@@ -623,16 +610,15 @@ pub const load = struct {
     pub const source_frames = 9 * 1024;
 
     /// The load region: a window of a file's bytes, read ahead of the decoder, one load at
-    /// a time (the owner's: "I would rather a window if that's feasible", and one load at a
-    /// time). A choice: room for sixteen reads, and for a header whose chunks
+    /// a time. Room for sixteen reads, and for a header whose chunks
     /// before the audio (a picture in its metadata) are a few MiB.
     pub const window_bytes = 4 * 1024 * 1024;
 
     /// A choice: bytes of a file asked for in one read. Two of the kernel's 128 KiB
     /// read-aheads, so a read is a few of a stick's requests of at most 120 kB (measured
-    /// on the unit, one stick: ../xzii/docs/components/deck/spec/storage.md), and the first
+    /// on the unit, one stick), and the first
     /// pages are made from the first read, about 27 ms of a stick read at 9.6 MB a second
-    /// (measured on the unit: ../xz-vault/sittings/20261123-first-trip-zlktr/).
+    /// (measured on the unit).
     pub const read_bytes = 256 * 1024;
 
     /// A choice: the most bytes still to be used that the window moves to its start to make
@@ -642,8 +628,7 @@ pub const load = struct {
     /// 24-bit page's frames are 53 KiB), so a page that waits for bytes never holds the move
     /// up; and less than the window by a read. A window moved whenever a read does not fit
     /// stays full for a file made slower than it is read, and moves about 4 MB for each
-    /// page's 50 KB: 52 s of a 240 s 96,000 Hz track's 89 s load, measured on the unit
-    /// (../xz-vault/sittings/20261124-loader-ar5-ar6/).
+    /// page's 50 KB: 52 s of a 240 s 96,000 Hz track's 89 s load, measured on the unit.
     pub const window_move_most = 2 * read_bytes;
 
     /// A choice: how long a turn of the disk thread may spend making pages and the rows a
@@ -683,7 +668,7 @@ pub const load = struct {
     pub const read_tries = 3;
 
     /// A read's deadline on a drive: over the longest a stick was seen to stall after a
-    /// write (5.9 s; ../xzii/docs/components/deck/spec/storage.md). A first value.
+    /// write (5.9 s). A first value.
     pub const read_within_ms = 10_000;
 
     /// A choice: a directory's entries listed at once, to find a file in or to browse: a
@@ -708,8 +693,7 @@ pub const browser = struct {
 
 /// A DJ's settings kept on a drive's `deck.conf` (src/deck/disk/preferences.zig).
 pub const preferences = struct {
-    /// How long after the last change a hand made the settings are written (the owner's:
-    /// "synced to user preferences on drive. after ~5 seconds").
+    /// Wait for this much idle time after the last settings change before writing.
     pub const write_after_ms = 5000;
 
     /// An op's deadline in a write: a drive read's, which is over the longest a stick was
@@ -740,7 +724,7 @@ pub const net = struct {
     /// A choice: connections served at once: a desktop and another deck.
     pub const connections = 2;
 
-    /// A choice: session keys kept, by the client's uid, in memory only (the owner's); a new
+    /// Session keys are kept in memory only, by client uid. A new
     /// one gives up the oldest.
     pub const keys = 4;
 
@@ -818,7 +802,7 @@ pub const net = struct {
 };
 
 /// The owner of the machine's state (src/deck/machine/; docs/components/deck/spec/machine.md).
-/// Every decision there follows a state a part says, never a time: the owner's rule, the
+/// Every decision follows a reported state. The
 /// program unmutes as soon as its audio is running and silent.
 pub const machine = struct {
     /// A choice: how long after the start, or the stop, a part not yet ready is said once in
