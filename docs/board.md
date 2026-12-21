@@ -7,6 +7,9 @@ updating this page.
 
 ## Playback and controls
 
+The [deck foundation plan](components/deck/foundation-plan.md) orders the
+unit checks below that precede further cue, loop and deck work.
+
 | Area | Implemented | Next decision or check |
 |---|---|---|
 | [Jog](components/deck/spec/controls.md) | Absolute count, direction, touch, period, key edges and link loss. Core tracks platter position. VINYL is the supported mode. | Replay scratches, fast turns, coasting, rest and release against real replies before changing thresholds. Check drift and the initial movement under touch. |
