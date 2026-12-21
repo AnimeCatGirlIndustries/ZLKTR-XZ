@@ -143,6 +143,8 @@ pub fn build(b: *std.Build) void {
     // The jog's pure modules on the native host: core's tracker, platter, deck model and
     // control at `core.lock`, and this program's reply, display records, jog view and deck
     // (src/deck/jog_tests.zig). The same cases remain reachable in the complete Linux suites.
+    // Core's cases are chosen by its namespaces' names, about 150 of them: a summary with far
+    // fewer means core renamed one.
     const jog_tests = b.step("test-jog", "Run native jog tests: core's tracker, platter and deck model, the reply, display and deck");
     const native_board = program.board(b, native, .ReleaseSafe);
     const native_config = program.config(b, native_core);

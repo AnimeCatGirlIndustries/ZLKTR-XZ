@@ -96,6 +96,8 @@ jobs:
         run: zig build fmt
       - name: Build
         run: zig build
+      - name: The jog's native tests
+        run: zig build test-jog --summary all
       # the pure tests built for the deck's processor run in an ARMv7 container: QEMU in user
       # mode, its handler registered in the kernel for ARM binaries where the runner's
       # processor has no 32-bit mode of its own. Registered by the image Docker's own QEMU
