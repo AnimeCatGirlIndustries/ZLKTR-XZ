@@ -2,6 +2,8 @@
 //! of each said as a line (chart.zig), until it is told to stop. A line read from its
 //! input is a mark: what the operator is about to do at the controls, said into the log
 //! with its time, so that a log says of itself which lines are which control.
+//! A line that begins with a light's word (lights.zig) also sets the power controller's
+//! lights, so that one sitting charts a light and the key under it.
 //!
 //! It ends when its input ends or it is sent TERM or INT, and then says what it counted.
 //! One wait, in a ring: the links' nodes, its input, its signals. It is run with the deck
@@ -11,6 +13,7 @@ const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const chart = @import("chart.zig");
+const lights = @import("lights.zig");
 
 const linux = std.os.linux;
 const links = board.links;
@@ -70,6 +73,9 @@ pub fn run(in: i32, out_fd: i32) void {
     poll(&io, in, input_tag) catch return;
     poll(&io, told, signal_tag) catch return;
 
+    // the power controller's lights as the input's lines set them: dark until one does
+    var lit = lights.rest;
+
     // a line of the input, as far as it has come
     var typed: [200]u8 = undefined;
     var typed_len: usize = 0;
@@ -94,6 +100,14 @@ pub fn run(in: i32, out_fd: i32) void {
                 for (bytes) |c| {
                     if (c == '\n') {
                         out.say(said.mark(&buf, os.sys.monotonicNs(), typed[0..typed_len]));
+                        switch (lights.apply(&lit, typed[0..typed_len])) {
+                            .mark => {},
+                            .bad => out.print("links-chart: that light's numbers are not understood; nothing set\n", .{}),
+                            .set => {
+                                const e = all[@backingInt(links.Id.power)].powerSet(&lit);
+                                if (e != .SUCCESS) out.print("links-chart: the lights were not set ({t})\n", .{e});
+                            },
+                        }
                         typed_len = 0;
                     } else if (typed_len < typed.len) {
                         typed[typed_len] = c;
