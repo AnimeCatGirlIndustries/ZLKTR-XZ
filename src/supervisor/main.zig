@@ -109,7 +109,7 @@ pub fn main() void {
         var last: services.Report = .{};
         const end = machine.end(now, turn.switchOff(duties.switch_level), waking.take(), &last);
         turn.carryOut(&last);
-        if (end.signal) |sig| turn.signal(end.pids[0..end.n_pids], sig);
+        if (end.signal != null) for (end.pids[0..end.n_pids], end.signals[0..end.n_pids]) |pid, sig| turn.signal(&.{pid}, sig);
         switch (end.action) {
             .finish => |then| turn.finish(then, duties.sticks_dir, duties.volumes),
             .none, .tell, .kill, .to_power_off => {},

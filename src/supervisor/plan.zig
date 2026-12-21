@@ -90,6 +90,10 @@ pub const Service = struct {
     exit_file: ?[:0]const u8 = null,
     /// The cgroup it runs in: `rt`, `io` or `system`.
     cgroup: []const u8,
+    /// What asks it to stop. A shell takes no notice of SIGTERM and ends at SIGHUP.
+    asked_by: Ask = .term,
+
+    pub const Ask = enum { term, hup };
 };
 
 /// One thing the start does. The order of a plan's steps is the order they are done in.
@@ -292,7 +296,7 @@ pub const host_keys = "/var/lib/config/dropbear";
 const dropbear: Service = .{ .name = "dropbear", .path = "/usr/sbin/dropbear", .args = &.{ "-F", "-E", "-s", "-g", "-R" }, .cgroup = "system" };
 /// A root shell on the serial console, for a machine that is off the network. Whoever holds
 /// the serial cable holds the machine anyway; the release image has none.
-const serial_shell: Service = .{ .name = "getty", .path = "/sbin/getty", .args = &.{ "-n", "-l", "/bin/sh", "-L", "115200", "ttymxc0", "vt100" }, .cgroup = "system" };
+const serial_shell: Service = .{ .name = "getty", .path = "/sbin/getty", .args = &.{ "-n", "-l", "/bin/sh", "-L", "115200", "ttymxc0", "vt100" }, .cgroup = "system", .asked_by = .hup };
 
 fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
     comptime {

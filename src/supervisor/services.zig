@@ -24,8 +24,9 @@ pub fn namedBinary(file: []const u8, out: *[path_max + 1]u8) ?[:0]const u8 {
     return out[0..text.len :0];
 }
 
-/// What a supervised process is sent when the machine switches off: asked, then ended.
-pub const Signal = enum { term, kill };
+/// What a supervised process is sent when the machine switches off: asked (SIGTERM, or
+/// SIGHUP where its service says so), then ended.
+pub const Signal = enum { term, hup, kill };
 
 /// Status 0: a stop that was asked for.
 fn clean(how: Ended.How) bool {

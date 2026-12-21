@@ -106,10 +106,13 @@ pub const Loop = struct {
 
     pub const End = struct {
         action: Stop.Action,
-        /// What `pids[0..n_pids]` are sent, when the action signals: every running process
-        /// is asked to stop, and at the deadline every one still running is ended.
+        /// Whether the action signals, and which kind: every running process is asked to
+        /// stop (`term`), and at the deadline every one still running is ended (`kill`).
         signal: ?services.Signal = null,
+        /// The processes signalled, and what each is sent: asked as its service says
+        /// (`Service.asked_by`), ended by SIGKILL.
         pids: [max_supervised]u32 = undefined,
+        signals: [max_supervised]services.Signal = undefined,
         n_pids: usize = 0,
         /// The loop sleeps until then, unless a child or the power switch wakes it.
         sleep_until: u64,
@@ -135,6 +138,10 @@ pub const Loop = struct {
                 for (l.items[0..l.n]) |*it| switch (it.state) {
                     .running => |pid| {
                         out.pids[out.n_pids] = pid;
+                        out.signals[out.n_pids] = switch (it.service.asked_by) {
+                            .term => .term,
+                            .hup => .hup,
+                        };
                         out.n_pids += 1;
                     },
                     // from here nothing restarts
@@ -148,6 +155,7 @@ pub const Loop = struct {
                 for (l.items[0..l.n]) |it| switch (it.state) {
                     .running => |pid| {
                         out.pids[out.n_pids] = pid;
+                        out.signals[out.n_pids] = .kill;
                         out.n_pids += 1;
                     },
                     else => {},
@@ -391,6 +399,22 @@ test "what does not exit is ended at the deadline, the program and every service
     // and the power-off does not wait for it for ever
     try testing.expectEqual(@as(u64, t0 + 14 * s), ended.end.sleep_until);
     try testing.expectEqual(Stop.Action{ .finish = .power_off }, m.turn(t0 + 14 * s, t0 + 1 * s, &.{}, true).end.action);
+}
+
+test "the stop asks each process as its service says: the serial shell by SIGHUP, which a shell ends at, the rest by SIGTERM; at the deadline every one by SIGKILL" {
+    var m: Machine = .{ .loop = .init(plans.of(.utility, false)) };
+    const t0: u64 = 1000 * s;
+    _ = m.turn(t0, null, &.{}, false);
+    const shell = m.pidOf("getty");
+    const told = m.turn(t0 + 5 * s, t0 + 5 * s, &.{}, true);
+    try testing.expectEqual(Stop.Action.tell, told.end.action);
+    try testing.expectEqual(@as(usize, 5), told.end.n_pids);
+    for (told.end.pids[0..told.end.n_pids], told.end.signals[0..told.end.n_pids]) |pid, sig| {
+        try testing.expectEqual(if (pid == shell) services.Signal.hup else services.Signal.term, sig);
+    }
+    const ended = m.turn(t0 + 17 * s, t0 + 5 * s, &.{}, true);
+    try testing.expectEqual(@as(?services.Signal, .kill), ended.end.signal);
+    for (ended.end.signals[0..ended.end.n_pids]) |sig| try testing.expectEqual(services.Signal.kill, sig);
 }
 
 test "with the power switch on nothing is signalled and nothing stops" {

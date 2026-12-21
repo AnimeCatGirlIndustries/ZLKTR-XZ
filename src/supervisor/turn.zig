@@ -102,6 +102,7 @@ pub fn switchOff(level: [:0]const u8) bool {
 pub fn signal(pids: []const u32, sig: services.Signal) void {
     for (pids) |pid| _ = os.process.signal(pid, switch (sig) {
         .term => .TERM,
+        .hup => .HUP,
         .kill => .KILL,
     });
 }
