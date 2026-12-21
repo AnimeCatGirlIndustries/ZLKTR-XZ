@@ -56,11 +56,18 @@ Stage 5 and the model work in stage 1 do not.
 
 ### 0. Main on the unit
 
-Deliver the deck program built from main with `xs deck` under the `unit`
-lease. It replaces the running program without a flash write and
-`xs deck --back` restores the image's program. Read the build line from
-the log. Hold the lease for each sitting and keep the level down for
-restarts. Requires the owner's direction.
+Two routes put main's deck program on the unit. The owner chooses.
+
+| Route | Delivers | Cost |
+|---|---|---|
+| One image with the standby work | Main plus the agreed `topic/power-standby` revisions, its kernel and loader, in one delivery and one sitting | Flash writes for the kernel slot and loader; waits for that work |
+| `xs deck` now | The program alone over the running image. `xs deck --back` restores the image's program | No flash write. Reply timing is repeated after the later kernel |
+
+Before each sitting read the selected image from `xs list` and
+`zlktr.image` and `zlktr.source` from the unit's command line, and record
+both with the readings: a restart can boot a selected network image in
+place of the flash image. Hold the `unit` lease for each sitting and keep
+the level down for restarts.
 
 `xs deck` replaces the program only. The unit keeps the kernel and root of
 its flash image, made at `8a878cf`, whose `kernel.lock` names key
@@ -152,8 +159,10 @@ bit is cited from the sitting.
    sends them every round and stock sends them on change.
 4. Deck, pad and mode-key lights go through the power controller's frame.
    That frame, the light blocks and the machine's states belong to the
-   standby work in progress. This plan supplies the per-deck light state
-   and takes the output map from that work.
+   standby work on `topic/power-standby`, which produces the output map
+   (the power controller's light blocks, the GPIO lights and jog byte 6)
+   from a charting sitting. This plan supplies the per-deck light state as
+   its input.
 
 Check: [jog-display.md](spec/jog-display.md) and [links.md](spec/links.md)
 state observed patterns; the pad lights follow the pad mode at the unit.
@@ -170,8 +179,9 @@ state observed patterns; the pad lights follow the pad mode at the unit.
 2. Name the cause of the draw thread's missed reads: which publication
    loses the read and whether a frame showed an old value. It closes with
    the cause stated and either no missed read in ten minutes or a stated
-   bound on the staleness. The standby load average closes with the threads
-   that account for it named. The standby work reads the same figures.
+   bound on the staleness, read while the program runs. The load average
+   and missed reads in the dark standby are not pursued: `topic/power-standby`
+   replaces that state with the power controller's own standby.
 3. Fix the partial-write replay defect in [audio.md](spec/audio.md).
 4. Document the `fade` and `start` commands in [deck.md](spec/deck.md),
    which lists neither. Bind Core's `loop_halve` or ask Core to remove it;
@@ -198,7 +208,7 @@ is absorbed in this order.
 | 0 and 1, no behaviour change | After stage 1. Its equivalence cases use the recording and the block-for-block replay |
 | 2, deck-control rules to Core | After stage 3, when the key map is fixed |
 | 3, lights | Stage 4, with the output map |
-| 4, standby in the view | With the standby work, which owns the machine states. Main keeps standby in the machine owner |
+| 4, standby in the view | Decided on `topic/power-standby`, which owns the machine states and ends standby in the power controller's supply-off state |
 | 5, trace generated from Core types | After stage 1's thresholds are set. It rewrites the trace the tuning depends on |
 
 ## Boundaries with other work
@@ -229,7 +239,7 @@ Stale statements found in other repositories are reported, not edited here.
 
 | Decision | Needed for |
 |---|---|
-| Deliver main's deck program to the unit with `xs deck` | Stages 1 to 4 |
+| Deliver main to the unit: one image with the standby work, or `xs deck` now | Stages 1 to 4 |
 | Two sittings at the controls: the jog recording, then keys, lights and displays | Stages 1, 3 and 4 |
 | Build tempo range and master tempo now, or send a stated constant | Stage 2 |
 | Absorb the surface proposal in the order above | After stage 1 |
