@@ -168,11 +168,14 @@ const standby_says = boot_says ++ [_][]const u8{
 /// power-off, whose last frame the power controller obeys with its switch on. The start ends
 /// with the machine in standby and then started again by the second key alone.
 const standby_off_says = [_][]const u8{
-    "standby: the supervisor asked for the power-off",
     "supervisor: USR2: the program is told to stop, then the machine powers off",
     "supervisor: deck exited with status 0",
     "supervisor: stopped: the kernel is asked to power off",
 };
+
+/// And what the deck program says of it in its own time, before or after the supervisor's
+/// line: the two are two processes' lines.
+const standby_also = "standby: the supervisor asked for the power-off";
 
 /// When the restart's far end moves the switch back on: as soon as the supervisor has told
 /// the program to stop.
@@ -622,6 +625,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (standby_says) |text| run.addArgs(&.{ "--says", text });
         for (standby_off_says) |text| run.addArgs(&.{ "--off-says", text });
         run.addArgs(&.{ "--also", switch_says[0] });
+        run.addArgs(&.{ "--also", standby_also });
     }
 
     // the restart asked by a signal: its stand-in mounts under the sticks' directory and sends
