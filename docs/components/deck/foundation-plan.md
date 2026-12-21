@@ -7,7 +7,9 @@ closes that base. Cue, loop and further deck functions resume when the
 [exit criteria](#exit-criteria) hold.
 
 Status: proposed. The stages needing the unit wait on the owner's direction
-to deliver a build and on a sitting at the controls.
+to deliver a build and on a sitting at the controls. On acceptance the state
+table and readings below move to [the board](../../board.md) and the specs;
+this file keeps the stages, boundaries and exit criteria.
 
 ## Where the base stands
 
@@ -60,6 +62,23 @@ lease. It replaces the running program without a flash write and
 the log. Hold the lease for each sitting and keep the level down for
 restarts. Requires the owner's direction.
 
+`xs deck` replaces the program only. The unit keeps the kernel and root of
+its flash image, made at `8a878cf`, whose `kernel.lock` names key
+`b895ea0c`; main's names `2f0e990a`. The running kernel reports 7.3.4 and
+no build key, so the key is taken from that revision's lock, not read from
+the unit. Between `8a878cf` and main the program's kernel boundary is
+unchanged: `links/Link.zig`, `Reader.zig` and `record.zig` are identical,
+the only `mculink` calls remain outputs and outputs-state (numbers 1 and 2),
+and `src/os` gained only standard socket requests. Main's program needs
+nothing of the newer kernel. If the check below fails on a kernel
+difference, stage 0 becomes an image delivery, which is a separate request.
+
+The standby work changes the link driver, so a later kernel will reach the
+unit. Counts a turn, touch flicker, friction and a hand's speeds are
+properties of the jog and its firmware and stand across kernels. Reply
+timing (stage 1 step 5) is the driver's: repeat that step and the replay on
+the new kernel.
+
 Check: the log names main's build and Core `548fe48`; both jogs' link
 statistics show no bad check; a track loads and plays on each deck.
 
@@ -89,13 +108,17 @@ statistics show no bad check; a track loads and plays on each deck.
    deck, and CUE under a held and a spinning platter.
 
 Check: no threshold in `config.zig` or Core is labelled a first guess; the
-recording replays with no differing block; the owner accepts the feel of a
-scratch, a spin, a catch and a nudge.
+recording replays with no differing block and no episode strays from the
+platter by more than the band it was set with; then the owner accepts the
+feel of a scratch, a spin, a catch and a nudge.
 
 ### 2. Transport and tempo
 
 1. Press PLAY and CUE on each deck at the unit: start, stop, cue set,
-   preview and return. Record the press latency from the trace.
+   preview and return. Record the press latency from the trace, from the
+   reply's timestamp to the first block it changes. The limit is 10 ms: one
+   key debounce of 1.7 ms, two transfers and at most two periods of 2,902 µs.
+   A longer press is a defect in the deck's read and is fixed in this stage.
 2. Confirm which way a TEMPO slider is faster against the panel's legend.
 3. Decide tempo range selection and master tempo. The jog status record
    carries both fields; this program sends constants copied from a capture,
@@ -140,12 +163,20 @@ state observed patterns; the pad lights follow the pad mode at the unit.
 1. Measure the deck turn at main on the unit with a jog turning, both jog
    displays active and both decks playing, and with the whole program over
    two periods ([deck-thread.md](spec/deck-thread.md), [audio.md](spec/audio.md)).
-2. Diagnose the draw thread's missed reads and the standby load average.
+   The limit is `turn_budget_us`, 1,000 µs a deck, so both turns and their
+   wakes fit one period of 2,902 µs. It passes with no turn over budget and
+   no underrun in ten minutes. A turn over it is counted and the block is
+   still made; a repeat is reduced by moving work off the turn.
+2. Name the cause of the draw thread's missed reads: which publication
+   loses the read and whether a frame showed an old value. It closes with
+   the cause stated and either no missed read in ten minutes or a stated
+   bound on the staleness. The standby load average closes with the threads
+   that account for it named. The standby work reads the same figures.
 3. Fix the partial-write replay defect in [audio.md](spec/audio.md).
-4. Remove one of the two ways a deck is stopped (`fade` command and
-   `askToStop`) or state why both stay, and document `fade` and `start` in
-   [deck.md](spec/deck.md). Remove Core's unused `loop_halve` or bind it.
-5. Correct the specs that contradict the code:
+4. Document the `fade` and `start` commands in [deck.md](spec/deck.md),
+   which lists neither. Bind Core's `loop_halve` or ask Core to remove it;
+   this program reaches halving another way.
+5. Correct this repository's specs that contradict the code:
 
 | Document | Stale statement |
 |---|---|
@@ -153,8 +184,6 @@ state observed patterns; the pad lights follow the pad mode at the unit.
 | [architecture.md](../../architecture.md), [deck-thread.md](spec/deck-thread.md) | Decks stop before controls (controls stop first); a full ring drops events; the platter in the report; a panel link read |
 | [links.md](spec/links.md) | `Link.Use.read`; the reader's skipped result |
 | [engine.md](spec/engine.md) | The section kept from before the cue and loop plan |
-| Linux `mculink` status and mixer spec | `deck/input/outframe.zig` and `links/idle_frames.zig`, which do not exist |
-| Core deck and design specs | Open-item numbers no longer in `open.md` |
 
 Check: `tools/test jog`, `tools/test xz` and `tools/test core` pass; each
 row above is corrected or deleted.
@@ -178,6 +207,13 @@ is absorbed in this order.
 |---|---|---|
 | Standby | The power controller's frame, the light blocks, the machine's states, the link driver | Stage 4 takes the output map and supplies per-deck light state |
 | Library | `src/deck/disk/`, `src/deck/files/` and the peer side of the disk and network threads | A load waiting behind a directory listing delays stage 2's load-to-play check; it is fixed there |
+
+Stale statements found in other repositories are reported, not edited here.
+
+| Finding | Owner |
+|---|---|
+| Linux `mculink` status and mixer spec cite `deck/input/outframe.zig` and `links/idle_frames.zig`, which do not exist | The next change landing in Linux, expected from the standby work |
+| Core's deck and design specs cite open-item numbers no longer in `open.md` | The library plan's first phase |
 
 ## Exit criteria
 
