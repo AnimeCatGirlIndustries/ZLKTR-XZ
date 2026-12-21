@@ -22,12 +22,14 @@ never a gate.
 |---|---|
 | `starting` | from the program's first tick until the mute is open |
 | `running` | the mute open and the decks heard |
-| `standby` | the screen, the jogs' displays and the power controller's lights dark; every control read and none acting ([controls.md](controls.md), "Standby and wake") |
 | `stopping` | told to stop: the decks fading, then the lights |
 | `off` | the stop done: the controls thread lets its links go and ends |
 
-Standby is this owner's too: [controls.md](controls.md), "Standby and wake", says what it
-darkens and what wakes it. A wake goes back by the start's own path.
+Standby is not a state of the program: it is the power controller's, with the main supply
+off. The owner's part is to refuse it while a deck plays and else to ask the supervisor for
+the power-off, once ([controls.md](controls.md), "Standby and wake"); the stop that follows
+is the one below. The published state's value 2, which a standby with the program running
+had, is not given again.
 
 ## The start
 
@@ -54,7 +56,7 @@ left the mute open the driver says so from its binding (bit 3 warm, bit 2 open),
 `OUTPUTS_WAIT` 2: the thread that reads it holds the jogs and the mixer, which must not stop
 for it.
 
-The backlight: at the draw thread's first frame a level of 0, which a stop or a standby of the program before left, is given the tree's default (`config.display.backlight_default`); a level that lights is left as it is.
+The backlight: at the draw thread's first frame a level of 0, which a stop of the program before left, is given the tree's default (`config.display.backlight_default`); a level that lights is left as it is.
 
 The streams are begun by the owner. A deck's thread opens its device and its jog and is
 `opened`: it writes nothing, so its stream has not begun, and it reads its jog, its surface
@@ -70,7 +72,7 @@ are written from the start: they carry no sound.
 | | Step | Done when | Line |
 |---|---|---|---|
 | 1 | every deck told to fade (`engine.Command.fade` in its ring): its last blocks, each quieter, then the device's buffer of silence (`threads/deck_phase.zig`). Told again at each tick while a deck has not begun its fade, so a command its ring had no room for is not lost | every deck's report says `done` or `failed`; a deck that never published is not waited for | `stopping: every deck told to fade`, then `stopping: every deck's fade done` |
-| 2 | the screen and the jogs' displays dark: the owner says `dark`, as standby does. The draw thread puts the backlight out (its level kept, then 0, `display/xdj_xz/Backlight.zig`), draws the ground alone, and says the panel dark once that frame is shown and nothing is drawn after it (`Draw.Said.dark`); the controls thread writes each jog its display's frame darkened (`links/jog_display.zig`, `darken`). What the program gave them last is what they show after it: the driver repeats a jog's last frame, and the backlight keeps its level | the draw thread says the panel dark, or never showed a frame (none runs), and every jog whose node is open has had a dark frame taken by the driver. Not ready 1 s after the stop began: said once, and waited for | `stopping: the screen and the jogs' displays dark` |
+| 2 | the screen and the jogs' displays dark: the owner says `dark`. The draw thread puts the backlight out (its level kept, then 0, `display/xdj_xz/Backlight.zig`), draws the ground alone, and says the panel dark once that frame is shown and nothing is drawn after it (`Draw.Said.dark`); the controls thread writes each jog its display's frame darkened (`links/jog_display.zig`, `darken`). What the program gave them last is what they show after it: the driver repeats a jog's last frame, and the backlight keeps its level | the draw thread says the panel dark, or never showed a frame (none runs), and every jog whose node is open has had a dark frame taken by the driver. Not ready 1 s after the stop began: said once, and waited for | `stopping: the screen and the jogs' displays dark` |
 | 3 | the outputs call with "muted": the wound-down frame, which darkens the power controller's lights and closes nothing. Asked again at each tick until it is taken. With the outputs never opened, or no power controller's node, there is nothing to darken | the call made | `off: the wound-down frame taken: …` |
 
 The stop is the owner's from the first step: `lifecycle.zig` stops the controls thread
@@ -115,8 +117,8 @@ power-off.
 
 | Kind | Where | Checks |
 |---|---|---|
-| Pure | `src/deck/machine/root.zig` | the start: the mixer's frame written until taken, the outputs asked at the first tick the decks run silent and the mixer's frame has gone out, asked again until made, `running` on the driver's word; the screen holding nothing; a mixer whose frame never goes out holding the outputs, said once, never passed on a time; a deck no longer ready; a refused call; the selection; the stop's fade, lights and off; a stop with nothing to darken; a deck that never says done, said once and waited for; the mixer's node coming back |
-| Machine (`far`) | `tests/machine/far/controls_test.zig` | the controls thread with the owner: the outputs down while a deck is not running silent or its clock has taken no frames, up once both are; at the stop each deck told to fade once, then the outputs down |
+| Pure | `src/deck/machine/root.zig` | the start: the mixer's frame written until taken, the outputs asked at the first tick the decks run silent and the mixer's frame has gone out, asked again until made, `running` on the driver's word; the screen holding nothing; a mixer whose frame never goes out holding the outputs, said once, never passed on a time; a deck no longer ready; a refused call; the selection; the stop's fade, lights and off; standby refused while a deck plays, else asked of the supervisor once; a stop with nothing to darken; a deck that never says done, said once and waited for; the mixer's node coming back |
+| Machine (`far`) | `tests/machine/far/controls_test.zig` | the controls thread with the owner: the outputs down while a deck is not running silent or its clock has taken no frames, up once both are; at the stop each deck told to fade once, then the outputs down; the standby key alone doing nothing, and with SHIFT held asking standby |
 | The emulator, `boot`, `restart`, `root` | `zbuild/emulator.zig` | the program started, stopped at the switch, told to stop and killed, each time started again by the supervisor and beating |
 
 ## Open

@@ -69,3 +69,8 @@ pub fn reap() ?Ended {
 pub fn signal(pid: u32, sig: linux.SIG) linux.E {
     return linux.errno(linux.kill(@intCast(pid), sig));
 }
+
+/// The process that started this one.
+pub fn parent() u32 {
+    return @intCast(linux.getppid());
+}

@@ -77,7 +77,7 @@ pub const Report = struct {
     frames: u32,
     /// The deck's tempo, in parts a million, whatever the transport makes of the step.
     tempo: i32,
-    /// The jog's top touched, as its latest reply had it: what wakes the machine from standby.
+    /// The jog's top touched, as its latest reply had it.
     touch: bool = false,
     transport: deck.Transport,
     /// 1 when the deck's track missed frames in the last block, else 0.

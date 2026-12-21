@@ -581,30 +581,31 @@ what a control means".
 
 ## Standby and wake
 
-Standby keeps the system running. The [machine state](machine.md) darkens the
-displays and silences playback. The standby indicator and mixer require separate
-hardware verification.
+Standby is the power controller's own: the main supply off, every light, display, the
+mixer and the sound without power, and only the controller awake on its standby rails. The
+program does not imitate it. It asks the supervisor for the machine's power-off, and the
+kernel's power-off with the power switch on is what leaves the controller in standby
+([supervisor](../../supervisor/spec/README.md), "How a run ends"; the kernel's project,
+`xz/docs/mculink/spec/power-controller.md`).
 
 | | What | Where |
 |---|---|---|
-| The key | the standby key is the one labelled REC: the power controller's reply byte 24 bit 0 (its firmware's "second key", debounced 20 ms; the stock host's reading names it "USB REC"). A press is its 0 to 1 edge, never a level | `links/control_map.zig` `.standby`; `threads/Controls.zig` `takenByMachine` |
+| The keys | SHIFT of either deck held, and the standby key pressed. The standby key is the one labelled REC: the power controller's reply byte 24 bit 0 (debounced 20 ms by its firmware); a press is its 0 to 1 edge, never a level. SHIFT is each deck's reply bit (11 and 23, bit 0), a level. The standby key alone does nothing | `links/control_map.zig` `.standby`, `.shift`; `threads/Controls.zig` `takenByMachine` |
 | Refused | while a deck plays: `standby refused: a deck is playing` | `machine/root.zig` `toStandby` |
-| The screen | the backlight's level read and kept, then 0, at which the kernel's driver stops the PWM and lowers the enable line. Behind it the draw thread draws the ground once and then nothing until the panel is lit ([screen.md](screen.md), "Standby") | `display/xdj_xz/Backlight.zig`, `threads/Draw.zig` |
-| The jogs' displays | each jog frame written with header byte 7 clear (the backlight's gate off, the ring and Vinyl lights off) and byte 6's four lights off. Never header byte 0 bit 7: that is the jog's own standby, which deletes its display's task, and only a reset of the jog brings the display back | `links/jog_display.zig` `darken` |
-| The power controller's lights | the wound-down frame, by the outputs call with "muted", asked at each tick until taken. It closes no mute: none can be closed once released ([machine.md](machine.md), "The outputs, by the firmware"), so the silence is the decks', none of them playing | `machine/root.zig` `inStandby` |
-| The mixer | left as it is. Its standby request holds its DSP in reset until a power cycle, so it is never asked here; no other field of its frame is known to darken its meters | |
-| While in standby | every control is read and none acts: the sliders, the knobs and the touch screen change nothing. The drives stay mounted, the network stays up, the decks keep their tracks and places, the program beats | `threads/Controls.zig` `takenByMachine`, `readTouch` |
-| Woken | by the standby key or any other key (LOAD, SHIFT, JOG MODE, TEMPO RESET, the browse push, MENU, BROWSE, a loop key, SLIP, a pad or a pad mode key, 4 BEAT, CALL, MEMORY, DELETE, QUANTIZE), which does nothing else; or by a deck that plays or is touched (its jog's keys and its top are the deck thread's). Back by the start's own path: the screen and the jogs back at once, the outputs asked again once the decks run silent, `running` on the mute open. The backlight given back the level kept, or the tree's default (89) when none was read | `machine/root.zig` `wake` |
+| Asked | once: the supervisor is sent the signal of a power-off (SIGUSR2, `os.power.askPowerOff`), where the program is its child. The machine's state does not change by it: the program runs on until the supervisor's stop, which is the stop of any end ([machine.md](machine.md), "The stop"): the decks fade, the settings go to the stick, the screen and the jogs' displays go dark, the drives are let go | `machine/root.zig` `Effect.power_off`; `threads/Controls.zig` `askPowerOff`; `app/lifecycle.zig` |
+| In standby | nothing of the program runs: the SoC has no supply. The power controller lights the standby light itself | |
+| Woken | by the standby key alone, which the power controller watches (it reads no SHIFT in standby), or by the power switch off and on. The machine starts from cold: the loader, the kernel, the supervisor, the program's start ([machine.md](machine.md), "The start"). The sound is back when the controller opens its mute, by its own rule no sooner than 12.44 s after it released the resets | the power controller's firmware |
 
-Lines, after `machine: `: `standby: the screen, the jogs' displays and the lights dark`,
-`standby refused: a deck is playing`, `woken: …`.
+Lines, after `machine: `: `standby: the supervisor asked for the power-off, which ends in
+the power controller's standby`, `standby refused: a deck is playing`.
 
-What is not built: the standby light (header byte 104 bit 0 of the power controller's
-frame, shared with REC, set by field through the driver's `POWER_SET`: its sense is
-inferred, and the program sets no light of that frame yet); the key lights (`xz:*` LEDs,
-which the program never lights); an idle time (the mixer's reply byte 0 bit 3, its "idle"
-permission, is what the stock software read for it); the clock lowered. Light data the
-power controller is sent in its first 7 s after it starts the machine is ignored by it.
+Seen on the unit (2026-12-20, a power-off asked with the switch on): the kernel's log has
+both jogs and the mixer prepared for standby and the last frame going; the unit then answers
+nothing on the network; the standby key pressed alone starts it from cold, the driver saying
+`a cold start, the mute closed`.
+
+What is not built: an idle time (the mixer's reply byte 0 bit 3, its "idle" permission, is
+what the stock software read for it).
 
 ## How it is checked
 
@@ -706,7 +707,6 @@ Unbuilt, or a stand-in:
 - A deck's pad mode, its SLIP and QUANTIZE are shown on the screen's band alone ([screen.md](screen.md), "The ground, the side columns and the bands"), SLIP also in the jog's frame: the pads', the mode keys', SLIP's, 4 BEAT's, CALL's, MEMORY's and DELETE's lights and QUANTIZE's are not driven ([links.md](links.md), "Proposed: the pads' and the keys' lights").
 - SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for physical verification with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open). REVERSE is read by no row: reverse is not built.
 - `control.loop_hold_ms` (700) is a first value, never tried at the unit.
-- Verify standby and wake on hardware, including the shared indicator.
 - CDJ mode does not exist.
 - Check BEAT and beat fraction controls with and without a tagged grid.
 - A preset chosen uncatches the knob, so a turn changes nothing until the knob reaches the preset's value. Asked for instead: a turn updates the time. Pickup behavior remains open.

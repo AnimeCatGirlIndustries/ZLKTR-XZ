@@ -41,3 +41,13 @@ pub fn kexecLoaded() bool {
 pub fn kexec() linux.E {
     return linux.errno(linux.reboot(.MAGIC1, .MAGIC2, .KEXEC, null));
 }
+
+/// The supervisor of a machine whose init it is.
+pub const supervisor_pid: u32 = 1;
+
+/// Ask the supervisor `pid` for the machine's power-off after its orderly stop: SIGUSR2, as
+/// busybox's `poweroff` sends init. The kernel's error: SUCCESS when it was sent. Asked with
+/// the power switch on, the power-off ends in the power controller's standby.
+pub fn askPowerOff(pid: u32) linux.E {
+    return linux.errno(linux.kill(@intCast(pid), .USR2));
+}

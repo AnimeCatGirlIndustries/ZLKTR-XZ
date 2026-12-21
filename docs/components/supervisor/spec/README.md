@@ -208,7 +208,7 @@ A run ends in a power-off or a restart, both by the same stop.
 | Asked by | The end | Said |
 |---|---|---|
 | The power switch's level reading `off` | power-off | `the power switch is off: the program is told to stop` |
-| SIGUSR2 to PID 1 (busybox's `poweroff`) | power-off | `USR2: the program is told to stop, then the machine powers off` |
+| SIGUSR2 to PID 1 (busybox's `poweroff`; the deck program's standby) | power-off | `USR2: the program is told to stop, then the machine powers off` |
 | SIGTERM to PID 1 (busybox's `reboot`) | restart | `TERM: the program is told to stop, then the machine restarts` |
 | SIGUSR1 to PID 1 (busybox's `halt`) | none: refused | `USR1 (halt) is not offered: the watchdog would reset a halted machine; reboot or poweroff` |
 
@@ -260,19 +260,17 @@ When ends cross:
 A signal sent before the wakes are open is dropped by the kernel, as any signal to PID 1
 with no way to take it is.
 
-## Standby (Proposed)
+## Standby
 
-The deck implements [standby and wake](../../deck/spec/controls.md#standby-and-wake).
-The system stays running.
+Standby is the power-off of "How a run ends", asked with the power switch on: the power
+controller takes the main supply and stays in its own standby, the standby light lit, until
+its key is pressed or the switch cycled; the machine then starts from cold. Seen on the
+unit (2026-12-20).
 
-The supervisor's part is none: the program goes on beating and the watchdog is kicked as at
-any time; the services run, so the deck keeps its address and a paired desktop can still
-reach it. The power switch off is still the power-off of "How a run ends", which is what the
-stock unit calls standby.
-
-If a lowered processor clock is offered for standby, the supervisor's start still writes
-`performance` to `cpufreq/policy0/scaling_governor`; the program changes the clock on the way
-in and back on the way out, through whatever the kernel offers.
+The deck program asks it by SIGUSR2 to the supervisor when SHIFT and the standby key are
+pressed and no deck plays ([controls.md](../../deck/spec/controls.md#standby-and-wake)).
+The supervisor does nothing more for it than for busybox's `poweroff`: the same signal, the
+same stop.
 
 ## The root on the unit's flash (Proposed)
 
@@ -347,10 +345,8 @@ read into 4,096 bytes ("Open"): with the new mounts its list is about a kilobyte
 
 ### How standby meets it
 
-| ([controls.md](../../deck/spec/controls.md), "Standby and wake") | With the root on flash |
-|---|---|
-| The program's standby | the volumes stay mounted. Going in, the program asks for `deck.conf` to be written to the stick at once, as at a stop; nothing of the unit's flash is written |
-| The power-off (the switch) | the stop above: the volumes unmounted or read-only before the last frame |
+Standby is a power-off ("Standby"): the stop above, the volumes unmounted or read-only
+before the last frame.
 
 ### The `config` volume: the system's configuration
 
@@ -393,7 +389,7 @@ what the supervisor and the program open:
 | USB host, mass storage, the uevent netlink socket | the sticks |
 | `fec`, IPv4 with multicast, TCP and UDP, `/sys/class/net/*`; IPv6, built into the release and utility kernels, its addresses unmanaged here until the stable secret is written ([net.md](../../deck/spec/net.md), "Proposed: IPv6") | the network and discovery |
 | `/sys/class/thermal/thermal_zone0` | INFO's temperature |
-| the backlight and LED classes | standby, if shape A is built |
+| the backlight class | the screen put out at the stop |
 
 Nothing beyond what runs: the kernel project finds all of it in the release kernel's built configuration. The init path is `/sbin/supervisor`; the RAM roots keep
 `/init` as a link to it.

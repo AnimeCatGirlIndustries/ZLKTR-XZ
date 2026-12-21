@@ -119,9 +119,12 @@ pub const Said = struct {
     outputs: Outputs = .down,
     /// The machine's state, as the owner holds it.
     machine: machine.State = .starting,
-    /// The screen and the jogs' displays dark, as the owner says (standby, and the stop's
-    /// last steps): the draw thread puts the backlight out while it is.
+    /// The screen and the jogs' displays dark, as the owner says (the stop's last steps):
+    /// the draw thread puts the backlight out while it is.
     dark: bool = false,
+    /// Standby was asked (SHIFT and the standby key) and the supervisor told, or there was
+    /// none to tell.
+    standby_asked: bool = false,
     /// Events dropped past those kept for a deck whose ring was full; requests the disk or
     /// the network thread's ring had no room for; replies in which a byte no row of the map
     /// reads changed. Said at the beat when one moves.
@@ -142,6 +145,9 @@ pub const Shared = struct {
     preferences: rt.Published(loader.preferences.Preferences) = .{},
     /// The counter the thread's ring wakes on: added to when it is asked to stop.
     wake: i32,
+    /// The process asked for the machine's power-off when standby is asked: the supervisor,
+    /// set by whoever starts the program under one. Null: none is asked, and that is said.
+    supervisor: ?u32 = null,
 
     pub fn init(self: *Shared) error{NoCounter}!void {
         self.* = .{ .wake = os.sys.eventfd() orelse return error.NoCounter };
@@ -273,8 +279,13 @@ decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
 /// Whether each deck is looping, as its last report said, for the step: what 4 BEAT's hold
 /// goes by. A report that cannot be read whole this time leaves it as it was.
 looping: [board.decks]bool = @splat(false),
-/// The screen and the jogs' displays dark, as the owner last said: standby, and the stop.
+/// The screen and the jogs' displays dark, as the owner last said: the stop.
 dark: bool = false,
+/// Each deck's SHIFT held, as the power controller's reply last had it: what makes the
+/// standby key standby.
+shift: [board.decks]bool = @splat(false),
+/// Standby was asked: published.
+standby_asked: bool = false,
 /// The mixer's settings its frame last carried, taken by the driver: null until the
 /// machine's start has written it. A setting changed since is written again at the tick.
 mixer_sent: ?control_links.mixer_frame.Settings = null,
@@ -352,7 +363,7 @@ fn run(self: *Controls, thread: *Thread) !void {
         // the stop is the owner's: the decks told to fade, the lights once they are done; the
         // links are let go once it says the machine is off
         if (thread.stopAsked()) {
-            if (self.owner.state == .starting or self.owner.state == .running or self.owner.state == .standby) self.runMachine(.{ .stop_asked = os.sys.monotonicNs() / std.time.ns_per_ms });
+            if (self.owner.state == .starting or self.owner.state == .running) self.runMachine(.{ .stop_asked = os.sys.monotonicNs() / std.time.ns_per_ms });
             if (self.owner.state == .off) {
                 log.info("stopping: the links let go", .{});
                 break;
@@ -503,8 +514,7 @@ fn readTouch(self: *Controls) void {
                     .held => |h| touch_input.calibrate(h.x, h.y),
                     .lifted => null,
                 };
-                // in standby a touch is read and does nothing
-                if (self.owner.state != .standby) self.feed(.{ .touch = .{ .at = at, .t_ns = os.sys.monotonicNs() } });
+                self.feed(.{ .touch = .{ .at = at, .t_ns = os.sys.monotonicNs() } });
             },
             .nothing => break,
             .gone => {
@@ -516,24 +526,23 @@ fn readTouch(self: *Controls) void {
     self.publish();
 }
 
-/// Whether a change is the machine's owner's and not the step's: the standby key, and in
-/// standby every control, which is read and does nothing; a key pressed then wakes the
-/// machine and does nothing else.
+/// Whether a change is the machine's owner's and not the step's: the standby key. Pressed
+/// with a deck's SHIFT held it asks standby; alone it does nothing. SHIFT itself is the
+/// step's too: its level is only noted here.
 fn takenByMachine(self: *Controls, change: control_map.Change) bool {
-    const now_ms = change.t_ns / std.time.ns_per_ms;
-    const pressed = !change.level and change.value != 0;
-    if (change.control == .standby) {
-        if (pressed) self.runMachine(.{ .standby_key = now_ms });
-        return true;
+    switch (change.control) {
+        .shift => |deck| self.shift[@backingInt(deck)] = change.value != 0,
+        .standby => {
+            const pressed = !change.level and change.value != 0;
+            const shifted = for (self.shift) |held| {
+                if (held) break true;
+            } else false;
+            if (pressed and shifted) self.runMachine(.{ .standby_key = change.t_ns / std.time.ns_per_ms });
+            return true;
+        },
+        else => {},
     }
-    if (self.owner.state != .standby) return false;
-    const key = switch (change.control) {
-        .load, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .slip, .browse_push, .menu, .browse_open => true,
-        .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize => true,
-        .tempo, .vinyl_speed, .browse, .standby => false,
-    };
-    if (key and pressed) self.runMachine(.{ .woken = now_ms });
-    return true;
+    return false;
 }
 
 /// One input to the step, and what it says carried out: the one way anything this thread
@@ -628,7 +637,6 @@ pub fn look(self: *Controls) void {
             .silent = report.step == 0,
             .clocked = report.clock.edge_frames > 0,
             .playing = report.transport == .playing,
-            .touched = report.touch,
         };
         looping.* = report.loop.state == .looping;
     }
@@ -829,10 +837,11 @@ fn runMachine(self: *Controls, event: machine.Event) void {
         .outputs => |open| self.outputs(open),
         .fade => for (std.enums.values(board.Deck)) |deck| self.send(deck, .fade),
         .start => for (std.enums.values(board.Deck)) |deck| self.send(deck, .start),
-        .dark => |dark| {
-            self.dark = dark;
+        .dark => {
+            self.dark = true;
             for (&self.jogs) |*j| j.dark_written = false;
         },
+        .power_off => self.askPowerOff(),
         .say => |line| switch (line.what) {
             .starting, .stopping => machine_log.info("{s}", .{machine.Line.words(line.what)}),
             .power_waiting, .mixer_waiting, .streams_waiting, .screen_waiting, .release_refused, .decks_waiting => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
@@ -937,6 +946,15 @@ fn outputs(self: *Controls, open: bool) void {
     self.runMachine(.outputs_refused);
 }
 
+/// Standby asked: the supervisor is sent the signal of a power-off (`os.power.askPowerOff`).
+/// Its stop then tells this program to stop, as at any end.
+fn askPowerOff(self: *Controls) void {
+    self.standby_asked = true;
+    const pid = self.shared.supervisor orelse return machine_log.warn("standby: no supervisor to ask for the power-off; nothing is done", .{});
+    const e = os.power.askPowerOff(pid);
+    if (e != .SUCCESS) machine_log.err("standby: the supervisor (pid {d}) could not be asked for the power-off ({t})", .{ pid, e });
+}
+
 fn publish(self: *Controls) void {
     var said: Said = .{
         .overlays = undefined,
@@ -949,6 +967,7 @@ fn publish(self: *Controls) void {
         .outputs = if (self.owner.outputsOpen()) .up else .down,
         .machine = self.owner.state,
         .dark = self.dark,
+        .standby_asked = self.standby_asked,
         .events_dropped = self.events_dropped,
         .requests_dropped = self.requests_dropped,
         .uncharted = self.decoder.uncharted,

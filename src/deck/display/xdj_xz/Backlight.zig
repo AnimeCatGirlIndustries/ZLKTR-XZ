@@ -1,7 +1,7 @@
-//! The panel's backlight, through the kernel's backlight class: its level read and kept, the
-//! light put out, and the kept level given back. At level 0 the kernel's driver stops the
-//! PWM and lowers the enable line, which is dark. The level's sense (0 to the table's
-//! greatest, rising with the light) is the kernel's tree's.
+//! The panel's backlight, through the kernel's backlight class: the light put out at the
+//! program's stop, and lit at its start when it was left out. At level 0 the kernel's driver
+//! stops the PWM and lowers the enable line, which is dark. The level's sense (0 to the
+//! table's greatest, rising with the light) is the kernel's tree's.
 const std = @import("std");
 const os = @import("os");
 const config = @import("config");
@@ -9,23 +9,15 @@ const config = @import("config");
 const Backlight = @This();
 const log = std.log.scoped(.display);
 
-/// The level read before the light was put out, given back when it is lit again.
-kept: ?u16 = null,
 /// A failure said once until the next that works.
 fault_said: bool = false,
 
-/// The light put out, its level kept first.
+/// The light put out.
 pub fn off(self: *Backlight) void {
-    var text: [16]u8 = undefined;
-    const read = os.sys.readFile(config.display.backlight_path, &text);
-    self.kept = switch (read) {
-        .whole => |w| std.fmt.parseInt(u16, std.mem.trim(u8, w, " \n"), 10) catch null,
-        else => null,
-    };
     self.set(0);
 }
 
-/// The light lit at a start: a level of 0, which the last program's stop or standby left,
+/// The light lit at a start: a level of 0, which the last program's stop left,
 /// given the tree's default; a level that lights, or none to be read, left as it is.
 pub fn lit(self: *Backlight) void {
     var text: [16]u8 = undefined;
@@ -34,12 +26,6 @@ pub fn lit(self: *Backlight) void {
         else => return,
     };
     if (level == 0) self.set(config.display.backlight_default);
-}
-
-/// The light given back the level kept, or the tree's default when none was read.
-pub fn on(self: *Backlight) void {
-    self.set(self.kept orelse config.display.backlight_default);
-    self.kept = null;
 }
 
 fn set(self: *Backlight, level: u16) void {

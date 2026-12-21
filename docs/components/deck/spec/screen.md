@@ -516,20 +516,16 @@ refresh a frame falls on is the display's last count plus the periods from then 
 frame's lit time, to the nearest (`screen.refreshOf`). The knob's place on the overlay is
 the one thing that blinks.
 
-### Standby
+### Dark
 
-Standby is the machine's ([controls.md](controls.md), "Standby and wake"): the controls
-thread says the panel is dark (`Controls.Said.dark`), and the draw thread puts the backlight
-out and lights it again (`display/xdj_xz/Backlight.zig`).
+At the stop's dark step ([machine.md](machine.md), "The stop") the controls thread says the
+panel is dark (`Controls.Said.dark`), and the draw thread puts the backlight out
+(`display/xdj_xz/Backlight.zig`). Dark is not undone: the next light is the next start's.
 
 | When | Shows |
 |---|---|
 | The word is dark | the ground alone, the whole panel in `background` (`screen.ground`), drawn once behind the dark panel |
-| The ground shown, the word still dark | no frame: the draw thread gives the display nothing and waits for nothing, so no period is late; it reads the controls thread's word again a refresh on (`threads/Draw.zig`, `look_tag`). From the ground's flip it says the panel is dark (`Draw.Said.dark`), which the machine's owner waits for at a stop and on the way to standby |
-| The word is lit again | the decks' view at once, from its next frame, as it was: the decks, the menu and the overlays as the controls thread says them; `Draw.Said.dark` cleared |
-
-Standby has no delay, so no box counts down to it. The jog displays' standby is the links
-line's.
+| The ground shown | no frame: the draw thread gives the display nothing and waits for nothing, so no period is late; a turn is then a refresh, in which it looks whether it was told to stop (`threads/Draw.zig`, `look_tag`). From the ground's flip it says the panel is dark (`Draw.Said.dark`), which the machine's owner waits for |
 
 ## A touch, in order
 

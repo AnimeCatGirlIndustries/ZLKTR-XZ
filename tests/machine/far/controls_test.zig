@@ -340,7 +340,7 @@ fn powerRead(running: *Running, frame: []const u8) !void {
     return error.TestUnexpectedResult;
 }
 
-test "the standby key (REC) at the power controller's far end: standby, the lights asked down; pressed again, the outputs asked up again by the start's path" {
+test "the standby key (REC) at the power controller's far end: alone it does nothing; with a deck's SHIFT held, standby is asked of the supervisor, and the machine runs on until its stop" {
     var running: Running = .{};
     try running.begin();
     defer {
@@ -349,21 +349,30 @@ test "the standby key (REC) at the power controller's far end: standby, the ligh
         os.sys.close(running.disk_wake);
     }
     for (&running.reports) |*report| report.publish(&reportAt(.running));
-    // standby is taken from running alone: the mute open, by the driver's word, which on a
-    // machine just started is the power controller's own time after its start
     try running.awaitMachine(.running, 20_000);
-    const row = for (deck.links.control_map.map) |r| {
-        if (r.reads == .control and r.reads.control == .standby) break r;
-    } else return error.TestUnexpectedResult;
+    const key = try rowOf(.standby);
+    const shift = try rowOf(.{ .shift = .left });
     const len = links.of(.power).read;
+    // the key alone, pressed and let go: nothing asked
     try powerRead(&running, replyWith(.power, null)[0..len]);
-    try powerRead(&running, replyWith(.power, row)[0..len]);
-    try running.awaitMachine(.standby, 2_000);
-    try running.awaitOutputs(.down, 2_000);
+    try powerRead(&running, replyWith(.power, key)[0..len]);
     try powerRead(&running, replyWith(.power, null)[0..len]);
-    try powerRead(&running, replyWith(.power, row)[0..len]);
-    try running.awaitOutputs(.up, 2_000);
-    try testing.expect((try running.said()).machine != .standby);
+    try testing.expect(!(try running.said()).standby_asked);
+    // SHIFT down, then the key with it
+    var held = replyWith(.power, shift);
+    try powerRead(&running, held[0..len]);
+    held[key.offset] |= key.field.bits;
+    links.stamp(held[0..len]);
+    try powerRead(&running, held[0..len]);
+    const until = os.sys.monotonicNs() + 2_000 * std.time.ns_per_ms;
+    while (!(try running.said()).standby_asked) {
+        if (os.sys.monotonicNs() > until) return error.TestUnexpectedResult;
+        far.sleepMs(2);
+    }
+    // the test has no supervisor: the machine runs on, its outputs up
+    try testing.expectEqual(deck.machine.State.running, (try running.said()).machine);
+    // SHIFT is not left held at the far end for the cases after
+    try powerRead(&running, replyWith(.power, null)[0..len]);
 }
 
 test "each jog is written its deck's display: the left, holding a track, the records of a load and then its status; the right, empty, the status of no track" {

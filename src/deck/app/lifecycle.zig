@@ -186,6 +186,8 @@ pub fn run() Exit {
         return .event_ring;
     };
     defer controls_shared.deinit();
+    // standby is the supervisor's power-off: asked of it where this program is its child
+    if (os.process.parent() == os.power.supervisor_pid) controls_shared.supervisor = os.power.supervisor_pid;
 
     // the unit's uid, which the deck serves and connects under; and what the network thread
     // shares, made before the disk thread, which reads the devices it finds from its start

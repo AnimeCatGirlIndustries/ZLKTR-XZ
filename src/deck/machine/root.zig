@@ -25,8 +25,9 @@ const board = @import("board");
 const config = @import("config");
 const Phase = @import("../engine/report.zig").Phase;
 
-/// The machine's state.
-pub const State = enum(u8) { starting, running, standby, stopping, off };
+/// The machine's state. The values are published (the controls thread's `Said`): 2 was a
+/// standby with the program running, which is gone, and is not given again.
+pub const State = enum(u8) { starting = 0, running = 1, stopping = 3, off = 4 };
 
 /// The steps of the stop, in their order.
 pub const StopStep = enum(u8) {
@@ -85,8 +86,6 @@ pub const DeckSeen = struct {
     clocked: bool = false,
     /// Its transport is playing.
     playing: bool = false,
-    /// Its jog's top is touched.
-    touched: bool = false,
 
     fn ready(self: DeckSeen) bool {
         return self.phase == .running and self.silent and self.clocked;
@@ -148,10 +147,8 @@ pub const Event = union(enum) {
     selected: Selection,
     /// The program is to stop.
     stop_asked: u64,
-    /// The standby key (REC) pressed.
+    /// Standby asked: the standby key (REC) pressed with a deck's SHIFT held.
     standby_key: u64,
-    /// Any other key pressed while in standby: it wakes the machine and does nothing else.
-    woken: u64,
 };
 
 /// A frame the owner asks the thread to write.
@@ -189,9 +186,8 @@ pub const Line = struct {
         dark,
         dark_waiting,
         off,
-        standby,
+        standby_asked,
         standby_refused,
-        woken,
     };
 
     /// The words said, after `machine: `.
@@ -218,9 +214,8 @@ pub const Line = struct {
             .dark_waiting => "stopping: the screen or a jog's display not yet dark; waiting",
             .decks_waiting => "stopping: a deck has not said its fade is done; waiting",
             .off => "off: the wound-down frame taken: the lights; the mute is not closed by it",
-            .standby => "standby: the screen, the jogs' displays and the lights dark",
+            .standby_asked => "standby: the supervisor asked for the power-off, which ends in the power controller's standby",
             .standby_refused => "standby refused: a deck is playing",
-            .woken => "woken: the screen, the jogs' displays and the lights back",
         };
     }
 };
@@ -233,8 +228,12 @@ pub const Effect = union(enum) {
     fade,
     /// Tell every deck to begin its stream: its thread, opened, writes from then.
     start,
-    /// The screen and the jogs' displays dark, or back.
-    dark: bool,
+    /// The screen and the jogs' displays dark: the stop's, never undone.
+    dark,
+    /// Ask the supervisor for the machine's power-off. Its stop tells this program to stop
+    /// as at any end, and the kernel's power-off leaves the power controller in its standby:
+    /// the main supply off, until its key is pressed or the switch cycled.
+    power_off,
     say: Line,
 };
 
@@ -281,6 +280,8 @@ pub const Machine = struct {
     dark_waiting_said: bool = false,
     /// A deck was playing at the last tick: standby is refused while one is.
     playing: bool = false,
+    /// The supervisor was asked for the power-off: not asked twice.
+    standby_asked: bool = false,
 
     fn notePlaying(self: *Machine, seen: Seen) void {
         self.playing = false;
@@ -298,17 +299,14 @@ pub const Machine = struct {
             .selected => |s| self.selection = s,
             .seen => |seen| switch (self.state) {
                 .starting => self.start(seen, &effects),
-                .standby => self.inStandby(seen, &effects),
                 .stopping => self.stop(seen, &effects),
                 .running => self.notePlaying(seen),
                 .off => {},
             },
             .standby_key => |now_ms| switch (self.state) {
-                .running => self.toStandby(now_ms, &effects),
-                .standby => self.wake(now_ms, &effects),
-                .starting, .stopping, .off => {},
+                .starting, .running => self.toStandby(now_ms, &effects),
+                .stopping, .off => {},
             },
-            .woken => |now_ms| if (self.state == .standby) self.wake(now_ms, &effects),
             .taken => |frame| switch (frame) {
                 .mixer_settled => self.mixer_settled = true,
             },
@@ -325,7 +323,7 @@ pub const Machine = struct {
             // a node that went and came back is given its part's setting for the state the
             // machine is in, not the start's frame
             .mixer_reopened => if (self.mixer_settled) effects.add(.{ .write = .mixer_settled }),
-            .stop_asked => |now_ms| if (self.state == .starting or self.state == .running or self.state == .standby) {
+            .stop_asked => |now_ms| if (self.state == .starting or self.state == .running) {
                 self.state = .stopping;
                 self.stop_ms = now_ms;
                 self.stop_step = .fade;
@@ -337,36 +335,18 @@ pub const Machine = struct {
         return effects;
     }
 
-    /// Standby: refused while a deck plays; else the screen and the jogs' displays dark and
-    /// the power controller's lights by the wound-down frame (it closes no mute: none can be
-    /// closed once released, so the silence is the decks', none of them playing).
+    /// Standby is the power controller's, reached by the machine's power-off: refused while
+    /// a deck plays; else the supervisor is asked, once. The state does not change here: the
+    /// supervisor's stop arrives as `stop_asked`, as at any end.
     fn toStandby(self: *Machine, now_ms: u64, effects: *Effects) void {
         if (self.playing) {
             effects.add(.{ .say = .{ .what = .standby_refused, .ms = 0 } });
             return;
         }
-        self.state = .standby;
-        effects.add(.{ .dark = true });
-        effects.add(.{ .say = .{ .what = .standby, .ms = self.since(now_ms) } });
-    }
-
-    /// In standby: the lights asked dark at each tick until the call is made; a deck that
-    /// plays or is touched wakes the machine, as a key does.
-    fn inStandby(self: *Machine, seen: Seen, effects: *Effects) void {
-        for (seen.decks) |deck| if (deck.playing or deck.touched) return self.wake(seen.now_ms, effects);
-        if (self.open and seen.power_open) {
-            self.asked = false;
-            effects.add(.{ .outputs = false });
-        }
-    }
-
-    /// Back to running by the start's own path: the screen and the jogs back, the outputs
-    /// asked again once the decks run silent, `running` on the mute open.
-    fn wake(self: *Machine, now_ms: u64, effects: *Effects) void {
-        self.state = .starting;
-        self.asked = null;
-        effects.add(.{ .dark = false });
-        effects.add(.{ .say = .{ .what = .woken, .ms = self.since(now_ms) } });
+        if (self.standby_asked) return;
+        self.standby_asked = true;
+        effects.add(.power_off);
+        effects.add(.{ .say = .{ .what = .standby_asked, .ms = self.since(now_ms) } });
     }
 
     fn since(self: *const Machine, now_ms: u64) u64 {
@@ -466,7 +446,7 @@ pub const Machine = struct {
                 }
                 effects.add(.{ .say = .{ .what = .decks_faded, .ms = now -| self.stop_ms } });
                 self.stop_step = .dark;
-                effects.add(.{ .dark = true });
+                effects.add(.dark);
                 self.darkened(seen, effects);
             },
             .dark => self.darkened(seen, effects),
@@ -585,7 +565,7 @@ test "the screen does not hold the outputs: they are asked with no frame ever sh
             .say => |l| if (l.what == .screen_waiting) {
                 screen_waits += 1;
             },
-            .fade, .start, .dark => {},
+            .fade, .start, .dark, .power_off => {},
         };
     }
     try testing.expect(asked);
@@ -649,7 +629,7 @@ test "the selection: held at starting, the outputs held muted, the mixer's frame
             .say => |l| if (l.what == .held_starting) {
                 held += 1;
             },
-            .fade, .start, .dark => {},
+            .fade, .start, .dark, .power_off => {},
         };
     }
     try testing.expectEqual(@as(u32, 1), held);
@@ -680,7 +660,7 @@ test "the stop: every deck told to fade; once each says it is done, the screen a
     s.now_ms = 10_120;
     s.screen_shown = true;
     const faded = m.next(.{ .seen = s });
-    try testing.expect(said(faded, .decks_faded) and has(faded, .{ .dark = true }) and !has(faded, .{ .outputs = false }));
+    try testing.expect(said(faded, .decks_faded) and has(faded, .dark) and !has(faded, .{ .outputs = false }));
     // the screen dark, a jog not yet: still waiting
     s.screen_dark = true;
     s.now_ms = 10_125;
@@ -734,46 +714,31 @@ test "the mixer's node coming back mid-run is given its setting, not the start's
     try testing.expectEqual(@as(usize, 0), early.next(.mixer_reopened).slice().len);
 }
 
-test "standby: refused while a deck plays; else dark and the lights asked down until taken; any key, a deck played or touched wakes it by the start's path" {
+test "standby: refused while a deck plays; else the supervisor asked for the power-off, once; the state is the stop's to change" {
     var m: Machine = .{ .state = .running, .open = true, .mixer_settled = true };
     var s: Seen = .{ .now_ms = 0, .power_open = true, .mute_open = true, .mixer_gone = true, .decks = all_ready };
     s.decks[0].playing = true;
     _ = m.next(.{ .seen = s });
-    try testing.expect(said(m.next(.{ .standby_key = 10 }), .standby_refused));
-    try testing.expectEqual(State.running, m.state);
+    const refused = m.next(.{ .standby_key = 10 });
+    try testing.expect(said(refused, .standby_refused) and !has(refused, .power_off));
     s.decks[0].playing = false;
     s.now_ms = 20;
     _ = m.next(.{ .seen = s });
-    const went = m.next(.{ .standby_key = 30 });
-    try testing.expect(has(went, .{ .dark = true }) and said(went, .standby));
-    try testing.expectEqual(State.standby, m.state);
-    s.now_ms = 40;
-    try testing.expect(has(m.next(.{ .seen = s }), .{ .outputs = false }));
-    _ = m.next(.{ .outputs_done = .{ .open = false, .now_ms = 45 } });
-    s.now_ms = 50;
-    try testing.expect(!has(m.next(.{ .seen = s }), .{ .outputs = false }));
-    // any key wakes: back by the start's path, the outputs asked again, running on the mute open
-    const woke = m.next(.{ .woken = 60 });
-    try testing.expect(has(woke, .{ .dark = false }) and said(woke, .woken));
-    s.now_ms = 70;
-    try testing.expect(has(m.next(.{ .seen = s }), .{ .outputs = true }));
-    _ = m.next(.{ .outputs_done = .{ .open = true, .now_ms = 75 } });
-    s.now_ms = 80;
-    try testing.expect(said(m.next(.{ .seen = s }), .running));
-    // the standby key again, and a deck touched in standby wakes it too
-    _ = m.next(.{ .standby_key = 90 });
-    try testing.expectEqual(State.standby, m.state);
-    s.decks[1].touched = true;
-    s.now_ms = 100;
-    try testing.expect(said(m.next(.{ .seen = s }), .woken));
-    try testing.expectEqual(State.starting, m.state);
+    const asked = m.next(.{ .standby_key = 30 });
+    try testing.expect(has(asked, .power_off) and said(asked, .standby_asked));
+    try testing.expectEqual(State.running, m.state);
+    // pressed again before the supervisor's stop: nothing more
+    try testing.expectEqual(@as(usize, 0), m.next(.{ .standby_key = 40 }).slice().len);
+    // the supervisor's stop is any stop
+    try testing.expect(has(m.next(.{ .stop_asked = 50 }), .fade));
+    try testing.expectEqual(State.stopping, m.state);
+    try testing.expectEqual(@as(usize, 0), m.next(.{ .standby_key = 60 }).slice().len);
 }
 
-test "a stop from standby fades the decks and ends as any stop" {
-    var m: Machine = .{ .state = .standby };
-    const asked = m.next(.{ .stop_asked = 0 });
-    try testing.expect(has(asked, .fade));
-    try testing.expect(said(m.next(.{ .seen = .{ .now_ms = 10, .power_open = true, .decks = all_done, .jogs_dark = true } }), .off));
+test "standby asked while starting, the mute not yet open, is taken as when running" {
+    var m: Machine = .{};
+    _ = m.next(.{ .seen = .{ .now_ms = 0 } });
+    try testing.expect(has(m.next(.{ .standby_key = 10 }), .power_off));
 }
 
 test "at the stop a jog's display not yet dark is said once and waited for: the lights wait on it, not on a time" {
