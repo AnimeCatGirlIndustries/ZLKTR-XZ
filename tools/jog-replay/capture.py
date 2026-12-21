@@ -19,7 +19,7 @@ seconds, out = float(sys.argv[1]), sys.argv[2]
 xs = os.environ.get("XS", "xs")
 remote = (
     "while :; do touch /run/deck-trace.ask; "
-    "while [ -e /run/deck-trace.ask ]; do :; done; "
+    "while [ -e /run/deck-trace.ask ]; do sleep 0.05; done; "
     "echo @@1; cat /run/deck-1.trace; echo @@2; cat /run/deck-2.trace; echo @@end; done"
 )
 os.makedirs(out, exist_ok=True)

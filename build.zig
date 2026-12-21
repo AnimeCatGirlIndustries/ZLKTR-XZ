@@ -140,25 +140,29 @@ pub fn build(b: *std.Build) void {
     // standard output
     const native = b.graph.host;
     const native_core = core.module(b, native, .ReleaseSafe);
-    // Run only the two pure jog modules on the native host. The same cases remain
-    // reachable through the deck module in the complete Linux suites.
-    const jog_tests = b.step("test-jog", "Run native jog reply and display tests");
+    // The jog's pure modules on the native host: core's tracker, platter, deck model and
+    // control at `core.lock`, and this program's reply, display records, jog view and deck
+    // (src/deck/jog_tests.zig). The same cases remain reachable in the complete Linux suites.
+    const jog_tests = b.step("test-jog", "Run native jog tests: core's tracker, platter and deck model, the reply, display and deck");
     const native_board = program.board(b, native, .ReleaseSafe);
     const native_config = program.config(b, native_core);
-    inline for (.{ "jog/root", "links/jog_display" }) |file| {
+    const native_os = program.os(b, native, .ReleaseSafe);
+    const core_jog_filters: []const []const u8 = if (filters.len != 0) filters else &.{ "jog.", "deck.", "control." };
+    jog_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = native_core, .filters = core_jog_filters })).step);
+    {
         const module = b.createModule(.{
-            .root_source_file = b.path("src/deck/" ++ file ++ ".zig"),
+            .root_source_file = b.path("src/deck/jog_tests.zig"),
             .target = native,
             .optimize = .ReleaseSafe,
         });
         module.addImport("board", native_board);
         module.addImport("zlktr_core", native_core);
         module.addImport("config", native_config);
-        const binary = b.addTest(.{ .root_module = module, .filters = filters });
-        jog_tests.dependOn(&b.addRunArtifact(binary).step);
+        module.addImport("os", native_os);
+        jog_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module, .filters = filters })).step);
     }
 
-    const native_library = program.deckLibrary(b, native_core, program.os(b, native, .ReleaseSafe), native_board, native_config, build_version);
+    const native_library = program.deckLibrary(b, native_core, native_os, native_board, native_config, build_version);
     const jog_replay = program.jogReplay(b, native_library);
     check.dependOn(&jog_replay.step);
     const run_replay = b.addRunArtifact(jog_replay);

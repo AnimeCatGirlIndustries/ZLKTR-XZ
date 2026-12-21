@@ -52,9 +52,11 @@ for a directory `zlktr-core` beside this one (inside the
 [ZLKTR](https://github.com/AnimeCatGirlIndustries/ZLKTR) umbrella or a worktree of it, the
 umbrella's), or where `-Dzlktr-core=PATH` says.
 
-For local iteration start with the affected boundary. Jog reply and display
-tests run natively with the locked Core sources. No container, emulator, flash
-image or device is involved. Tracker and platter behavior belongs to Core.
+For local iteration start with the affected boundary. `test-jog` runs natively
+every pure module between a jog's reply and what its deck plays and shows:
+Core's tracker, platter, deck model and control at `core.lock`, and this
+program's reply, display records, jog view and deck. No container, emulator,
+flash image or device is involved. Change tracker and platter behavior in Core.
 
 ```sh
 zig build test-jog
