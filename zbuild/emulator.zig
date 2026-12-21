@@ -37,6 +37,10 @@
 //!               mounts a file system under the sticks' directory and sends the supervisor
 //!               SIGTERM, which stops it, unmounts it and restarts the machine, the power
 //!               switch never moved
+//!               and a third, the standby: the boot's root with the deck program, a deck's
+//!               SHIFT held and the second key pressed at the far end, the program asking
+//!               the supervisor for the power-off, the power controller taking the supply
+//!               with its switch on, and the second key alone starting the machine again
 //!
 //!   the root    the utility root image (zbuild/root.zig) as the machine's initramfs, as the
 //!               unit boots it: the supervisor from /init with everything its plan starts
@@ -150,6 +154,23 @@ const hung_off_says = [_][]const u8{
     "supervisor: the power switch is off: the program is told to stop",
     "supervisor: what still ran at the deadline is ended: the program and every service",
     "supervisor: deck killed by signal 9 (KILL)",
+    "supervisor: stopped: the kernel is asked to power off",
+};
+
+/// What the standby's start says before its far end presses the keys: the boot's, then the
+/// deck program running, so that its controls are read.
+const standby_says = boot_says ++ [_][]const u8{
+    "running: the mute open",
+};
+
+/// And once a deck's SHIFT is held and the second key pressed, the power switch on
+/// throughout: the deck program asks the supervisor, which stops it and asks the kernel's
+/// power-off, whose last frame the power controller obeys with its switch on. The start ends
+/// with the machine in standby and then started again by the second key alone.
+const standby_off_says = [_][]const u8{
+    "standby: the supervisor asked for the power-off",
+    "supervisor: USR2: the program is told to stop, then the machine powers off",
+    "supervisor: deck exited with status 0",
     "supervisor: stopped: the kernel is asked to power off",
 };
 
@@ -591,6 +612,16 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (boot_says) |text| run.addArgs(&.{ "--says", text });
         for (restart_off_says) |text| run.addArgs(&.{ "--off-says", text });
         for (restart_also) |text| run.addArgs(&.{ "--also", text });
+    }
+
+    // the standby: the boot's root, the deck program itself; the keys, the supply taken with
+    // the switch on, and the second key's start
+    if (s.areas.contains(.restart)) {
+        start(b, run, &groups, utility, boot_initramfs, s.wait, first_program_s, "the area restart, standby and the key's start");
+        run.addArgs(&.{ "--area", "restart", "--ends", "standby" });
+        for (standby_says) |text| run.addArgs(&.{ "--says", text });
+        for (standby_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        run.addArgs(&.{ "--also", switch_says[0] });
     }
 
     // the restart asked by a signal: its stand-in mounts under the sticks' directory and sends

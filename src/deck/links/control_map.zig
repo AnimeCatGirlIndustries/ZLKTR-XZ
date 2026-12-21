@@ -164,8 +164,8 @@ pub const map = [_]Row{
     // SHIFT, JOG MODE, TEMPO RESET: each 1 while it is down, pressed twice a second apart;
     // the right deck's each the left's byte plus 12. SHIFT before VINYL SPEED ADJUST, so
     // that SHIFT and the knob in one reply are told SHIFT first
-    .{ .link = .power, .offset = 11, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .left } } },
-    .{ .link = .power, .offset = 23, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .right } } },
+    .{ .link = .power, .offset = links.power_shift_bytes[0], .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .left } } },
+    .{ .link = .power, .offset = links.power_shift_bytes[1], .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .right } } },
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .left } } },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .right } } },
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .left } } },
@@ -235,7 +235,7 @@ pub const map = [_]Row{
     // The standby key (REC), 1 while pressed (after 20 ms), and one more key, which not
     // known: the power controller's firmware (xz-linux's mculink spec, power-controller.md,
     // "The reply"); the stock host's reading names byte 24 "USB REC"
-    .{ .link = .power, .offset = 24, .field = .{ .bits = 0x01 }, .reads = .{ .control = .standby } },
+    .{ .link = .power, .offset = links.power_second_key_byte, .field = .{ .bits = 0x01 }, .reads = .{ .control = .standby } },
     .{ .link = .power, .offset = 25, .field = .{ .bits = 0x01 }, .reads = .charted },
     // 01 at byte 28 and 00 at 29 in every reply the controller makes (power-controller.md)
     .{ .link = .power, .offset = 28, .field = .byte, .reads = .charted },

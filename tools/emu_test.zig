@@ -11,7 +11,7 @@
 //!
 //!   --lock kernel.lock --variant NAME --xzk DIR EMULATOR --runs DIR --initramfs FILE
 //!   --wait SECONDS --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...]
-//!   [--also TEXT...] [--ends restart (--on-again-at TEXT | --switch stays-on)] [--never TEXT...]
+//!   [--also TEXT...] [--ends restart (--on-again-at TEXT | --switch stays-on) | --ends standby] [--never TEXT...]
 //!   [--ssh-key FILE ((--ssh | --ssh-tty) COMMAND --ssh-says TEXT)... [--restarted-says TEXT...]]
 //!
 //! EMULATOR is `--emulator-lock emulator.lock --emulators DIR`: the emulator's command is the
@@ -106,6 +106,11 @@
 //! off with the switch on, restarts the machine. With `--switch stays-on` instead, the power
 //! switch is never moved: the first program itself asks for the restart (the supervisor sent
 //! SIGTERM), every TEXT is a `--says` TEXT said before it, and there is no `--off-says`. A
+//! With `--ends standby` the power switch is never moved either: once every `--says` TEXT is
+//! said, the far end holds a deck's SHIFT and presses the second key, the console is to hold
+//! every `--off-says` TEXT, and the power controller is to take the supply with its switch
+//! on (the monitor's `shutdown`): the machine's standby. Every key is then let go and the
+//! second key pressed alone, and the start ends with the machine starting again. A
 //! second start of the machine that was not declared, or that comes before what was to be
 //! said, is a machine that reset, and fails.
 //!
@@ -259,7 +264,7 @@ const Args = struct {
     /// A group that starts nothing: only this is said.
     say: []const u8 = "",
     /// How the start is to end.
-    ends: enum { shutdown, restart } = .shutdown,
+    ends: enum { shutdown, restart, standby } = .shutdown,
     /// When the start ends in a restart: the console's text at which the power switch, gone
     /// off, is moved back on.
     on_again_at: []const u8 = "",
@@ -342,6 +347,8 @@ pub fn main(init: std.process.Init) !u8 {
                 try std.fmt.bufPrint(&what, "{d} test binaries passed on the emulator's machine", .{args.names.len})
             else if (args.ends == .restart and args.switch_stays_on)
                 try std.fmt.bufPrint(&what, "{d} expected lines were said, the first program asked for a restart with the switch never moved, and the machine restarted", .{args.says.len + args.also.len})
+            else if (args.ends == .standby)
+                try std.fmt.bufPrint(&what, "{d} expected lines were said, SHIFT with the second key put the machine in standby with its switch on, and the second key alone started it again", .{args.says.len + args.off_says.len + args.also.len})
             else if (args.ends == .restart)
                 try std.fmt.bufPrint(&what, "{d} expected lines were said, the switch came back on during the stop, and the power controller started the machine again", .{args.says.len + args.off_says.len + args.also.len})
             else if (args.restarted_says.len != 0)
@@ -644,6 +651,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // the machine's picture, as a test asked for it
     var picture: Picture = .{ .judge_rate = std.mem.eql(u8, args.link_hold_us, "0") };
     var on_again = false;
+    // a start that ends in standby: how far its far end's keys have come
+    var keys: enum { rest, shift, both, stood_by, let_go, woken } = .rest;
     // what the machine was asked over SSH and did not answer as it was to
     var asked_over_ssh = false;
     var ssh_wrong: std.Io.Writer.Allocating = .init(arena);
@@ -727,7 +736,12 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         const starts = std.mem.count(u8, console, kernel_starts);
         if (starts > 1) {
             const asked_for = args.restarted_says.len != 0 and asked_over_ssh and starts == 2;
-            if (!asked_for) break if (args.ends == .restart and missingOf(console, in_order, &.{}) == null) .restarted else .reset;
+            const declared = switch (args.ends) {
+                .shutdown => false,
+                .restart => true,
+                .standby => keys == .woken,
+            };
+            if (!asked_for) break if (declared and missingOf(console, in_order, &.{}) == null) .restarted else .reset;
             // the unit's switch is on when it starts again
             if (starts_seen == 1) try power.reply(&powerReply(.on));
         }
@@ -758,7 +772,20 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             // frame until the supply goes, and the controller lets it go only while its
             // reply has the switch off. Then the machine is asked whether its power
             // controller has taken the supply, which is the one thing its `shutdown` means.
-            if (to_go_off and done_at == null and !args.switch_stays_on) try power.reply(&powerReply(.off));
+            if (to_go_off and done_at == null and !args.switch_stays_on and args.ends != .standby) try power.reply(&powerReply(.off));
+            // or, for the standby, the switch on throughout: a deck's SHIFT held, then the
+            // second key with it, a look apart, as a hand presses them
+            if (args.ends == .standby) switch (keys) {
+                .rest => {
+                    try power.reply(&powerKeys(.{ .shift = true }));
+                    keys = .shift;
+                },
+                .shift => {
+                    try power.reply(&powerKeys(.{ .shift = true, .second = true }));
+                    keys = .both;
+                },
+                else => {},
+            };
             // and, where the start is to end in a restart, back on at the console's word: the
             // stop goes on to its end, and the supervisor, finding the switch on again, asks a restart
             if (args.on_again_at.len != 0 and !on_again and std.mem.indexOf(u8, console, args.on_again_at) != null) {
@@ -770,7 +797,24 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                     try say.print("test-deck: the machine's monitor could not be asked whether the power is off ({t})\n", .{e});
                     break .no_monitor;
                 };
-                if (std.mem.eql(u8, status.status, "shutdown")) break .off;
+                if (std.mem.eql(u8, status.status, "shutdown")) switch (keys) {
+                    // in standby: every key let go, then the second key alone, which is all
+                    // the controller reads there; the wait for the machine's start begins
+                    .both => {
+                        keys = .stood_by;
+                        done_at = null;
+                    },
+                    .stood_by => {
+                        try power.reply(&powerKeys(.{}));
+                        keys = .let_go;
+                    },
+                    .let_go => {
+                        try power.reply(&powerKeys(.{ .second = true }));
+                        keys = .woken;
+                    },
+                    .woken => {},
+                    .rest, .shift => break .off,
+                };
                 if (done_at == null) done_at = Io.Timestamp.now(io, .awake);
                 if (done_at.?.untilNow(io, .awake).nanoseconds > off_seconds * std.time.ns_per_s) break .no_end;
             }
@@ -790,12 +834,15 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
 
     passed = switch (args.ends) {
         .shutdown => outcome == .off,
-        .restart => outcome == .restarted,
+        .restart, .standby => outcome == .restarted,
     };
     switch (outcome) {
         .off => if (!passed) try say.print("test-deck: the machine powered off where it was to restart: its power controller took the supply\n", .{}),
         .restarted => {},
-        .no_end => try say.print("test-deck: the machine neither powered off nor started again within {d} s of what it was to say\n", .{off_seconds}),
+        .no_end => if (args.ends == .standby)
+            try say.print("test-deck: the standby stopped with the far end's keys at \"{t}\": {d} s without its next step\n", .{ keys, off_seconds })
+        else
+            try say.print("test-deck: the machine neither powered off nor started again within {d} s of what it was to say\n", .{off_seconds}),
         .no_monitor => {},
         .panic => try say.print("test-deck: the kernel panicked\n", .{}),
         .reset => try say.print("test-deck: the machine reset and started again\n", .{}),
@@ -1091,6 +1138,17 @@ const FarEnd = struct {
 fn powerReply(level: enum { on, off }) [links.of(.power).read]u8 {
     var bytes: [links.of(.power).read]u8 = @splat(0);
     bytes[links.power_switch_byte] = @intFromBool(level == .on);
+    links.stamp(&bytes);
+    return bytes;
+}
+
+/// The power controller's reply with its switch on and these keys down: a deck's SHIFT (the
+/// left's) and the second key, labelled REC.
+fn powerKeys(down: struct { shift: bool = false, second: bool = false }) [links.of(.power).read]u8 {
+    var bytes: [links.of(.power).read]u8 = @splat(0);
+    bytes[links.power_switch_byte] = 1;
+    bytes[links.power_shift_bytes[0]] = @intFromBool(down.shift);
+    bytes[links.power_second_key_byte] = @intFromBool(down.second);
     links.stamp(&bytes);
     return bytes;
 }
@@ -2308,7 +2366,7 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
         } else if (std.mem.eql(u8, arg, "--say")) {
             args.say = value;
         } else if (std.mem.eql(u8, arg, "--ends")) {
-            args.ends = if (std.mem.eql(u8, value, "restart")) .restart else if (std.mem.eql(u8, value, "shutdown")) .shutdown else return error.Usage;
+            args.ends = if (std.mem.eql(u8, value, "restart")) .restart else if (std.mem.eql(u8, value, "shutdown")) .shutdown else if (std.mem.eql(u8, value, "standby")) .standby else return error.Usage;
         } else if (std.mem.eql(u8, arg, "--on-again-at")) {
             args.on_again_at = value;
         } else if (std.mem.eql(u8, arg, "--switch")) {
@@ -2388,7 +2446,7 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     if (args.picture and args.names.len == 0) return error.Usage;
     // a restart is a first program's start: told when the switch comes back on, or asked by
     // the first program with the switch never moved, everything said before it
-    if (args.ends == .restart and args.names.len != 0) return error.Usage;
+    if (args.ends != .shutdown and args.names.len != 0) return error.Usage;
     if (args.on_again_at.len != 0 and (args.ends != .restart or args.switch_stays_on)) return error.Usage;
     if (args.ends == .restart and args.on_again_at.len == 0 and !args.switch_stays_on) return error.Usage;
     if (args.switch_stays_on and (args.ends != .restart or args.off_says.len != 0)) return error.Usage;
@@ -2464,6 +2522,12 @@ test "a command line that does not say what it covers, or whose area a binary is
     try testing.expectEqualStrings("a", restart[0].on_again_at);
     // or asked by the first program, the switch never moved: then nothing is said after a
     // switch-off, and nothing moves it back on
+    // a start that ends in standby moves no switch, and is no tests' start
+    const standby = try parse(arena, &(first ++ [_][]const u8{ "--ends", "standby", "--off-says", "b" }));
+    try testing.expect(standby[0].ends == .standby and !standby[0].switch_stays_on);
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ends", "standby", "--on-again-at", "a" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ends", "standby", "--switch", "stays-on" })));
+    try testing.expectError(error.Usage, parse(arena, &(head ++ [_][]const u8{ "--covers", "c", "--area", "os", "os", "--ends", "standby" })));
     const asked = try parse(arena, &(first ++ [_][]const u8{ "--ends", "restart", "--switch", "stays-on" }));
     try testing.expect(asked[0].switch_stays_on);
     try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--switch", "stays-on" })));

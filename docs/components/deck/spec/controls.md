@@ -602,7 +602,14 @@ the power controller's standby`, `standby refused: a deck is playing`.
 Seen on the unit (2026-12-20, a power-off asked with the switch on): the kernel's log has
 both jogs and the mixer prepared for standby and the last frame going; the unit then answers
 nothing on the network; the standby key pressed alone starts it from cold, the driver saying
-`a cold start, the mute closed`.
+`a cold start, the mute closed`. And with this program: SHIFT held and the standby key
+pressed gave the program's line, the supervisor's stop, the same power-off and standby, and
+the same cold start on the key.
+
+On the emulator, the `restart` area's third start runs the whole of it with the program
+itself (`zbuild/emulator.zig`, "the standby"): the keys at the far end, the lines above, the
+power controller taking the supply with its switch on, and the key alone starting the
+machine again. The keys alone, without the power-off, are `tests/machine/far/controls_test.zig`'s.
 
 What is not built: an idle time (the mixer's reply byte 0 bit 3, its "idle" permission, is
 what the stock software read for it).

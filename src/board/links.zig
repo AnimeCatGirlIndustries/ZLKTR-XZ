@@ -66,6 +66,12 @@ pub fn of(id: Id) Link {
 /// spec, "The power switch").
 pub const power_switch_byte = 27;
 
+/// Where it says each deck's SHIFT key, the left's then the right's, and the second key,
+/// labelled REC, which alone wakes the controller from standby: bit 0, 1 while down (the
+/// spec, "Standby and wake").
+pub const power_shift_bytes = [2]u8{ 11, 23 };
+pub const power_second_key_byte = 24;
+
 /// The longest reply of any link.
 pub const max_read = blk: {
     var m: u16 = 0;
