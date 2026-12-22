@@ -610,7 +610,8 @@ const idle: Tracker = .{};
 const deck_limits = &@import("../jog/root.zig").limits;
 
 fn sent(d: deck.Deck, event: deck.Event) deck.Next {
-    return deck.next(d, &.{}, &idle, deck_limits, event, 0);
+    var marks: deck.Marks = .{};
+    return deck.next(d, &marks, &idle, deck_limits, event, 0);
 }
 
 /// PLAY pressed: an edge of the jog's reply.

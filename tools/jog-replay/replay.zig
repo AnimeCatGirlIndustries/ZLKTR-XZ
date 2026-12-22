@@ -18,7 +18,7 @@
 //! lost, `capture.py`) begins the following again.
 //!
 //! A trace does not hold a track's marks, its stored points and its beat grid. So a command
-//! that reads them (a pad, a beat loop, a stored loop, a jump of beats; and LOOP IN, LOOP OUT
+//! that reads them (a pad, 4 BEAT, a stored loop; and LOOP IN, LOOP OUT
 //! and RELOOP while QUANTIZE is on) is written and not applied, and the replay follows the
 //! trace again from it, as from a `#` line, until the next block both make with the platter
 //! free. A trace written before the pads has no number after a command's flag: it is
@@ -91,6 +91,9 @@ const Replay = struct {
     out: *std.Io.Writer,
     deck: engine.Deck = .{},
     jog: Tracker = .{},
+    /// The deck's track's marks, which the deck changes itself. The trace holds no file's
+    /// marks, so these begin empty at each load.
+    marks: engine.deck.Marks = .{},
     keys: deck_lib.jog.reply.Keys = .{},
     /// The platter's thresholds: the deck's, but for those the command line names.
     limits: engine.platter.Limits = deck_lib.jog.limits,
@@ -320,7 +323,7 @@ const Replay = struct {
     }
 
     fn apply(self: *Replay, event: engine.deck.Event) void {
-        self.deck = engine.deck.next(self.deck, &no_marks, &self.jog, &self.limits, event, self.wake).deck;
+        self.deck = engine.deck.next(self.deck, &self.marks, &self.jog, &self.limits, event, self.wake).deck;
     }
 
     /// The deck put where the trace's block left it, while the replay follows the trace: its
@@ -369,9 +372,6 @@ const older_pad: std.StaticStringMap(enum { press, hot_up, slip_up }) = .initCom
     .{ "hot_cue_up", .hot_up },
     .{ "slip_loop_up", .slip_up },
 });
-
-/// A track with no marks: the trace holds none.
-const no_marks: engine.deck.Marks = .{};
 
 /// Whether a command reads the track's marks, which the trace does not hold. With QUANTIZE
 /// on, LOOP IN, LOOP OUT and RELOOP read the grid too.

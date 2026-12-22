@@ -8,7 +8,7 @@ loop, tempo value and platter, and SHIFT, the loop key held, the vinyl
 times, SLIP and QUANTIZE, each changed only by an event on the deck's
 ring, applied in the order sent (step 1 of the remediation). The deck holds
 its loop keys and times their holds (step 4) and owns its pad mode and the
-pads it holds (step 5). The deck thread owns the marks. A jog reply and a ring's event are
+pads it holds (step 5), and changes its track's marks itself (step 6). The deck thread keeps the marks beside the deck and reads the file's. A jog reply and a ring's event are
 applied by their times within a turn (step 3). The lights are
 worked out from a 10 ms sample of the deck's report.
 
@@ -61,7 +61,7 @@ level.
 | Pad mode, pads held | Was the controls'. The deck's since step 5 | Was never: the controls translated a pad into a command by mode. The pads' and mode keys' own events since | Was the controls' copy. The deck's report since |
 | 4 BEAT and LOOP IN hold timers | Was the controls', due on the 10 ms tick. The deck's since step 4 | Was `loop_double`, `loop_in_held` commands. The keys' own events since | Nowhere |
 | "Is the deck looping" | Was a copy in the controls, read from the report each tick. Gone since step 4 | It decided what a held 4 BEAT means | n/a |
-| Hot cues, stored loops, edits | The deck thread's `Track` (`threads/deck.zig`): the model returns an edit and the thread must apply it before the next event | Passed into `next` | Points published by the thread |
+| Hot cues, stored loops, edits | Was the deck thread's `Track`: the model returned an edit and the thread had to apply it before the next event. The deck's since step 6: `next` changes the marks | Passed into `next` | Points published by the thread |
 | Tracker and PLAY/CUE key levels | The deck thread's `Jog`, passed beside the deck | Passed into `next` | The report (touch only) |
 | Lights and their blink start times | Controls (`threads/Controls.zig`, `control/jog_view.zig`) | n/a | Recomputed from tick samples |
 | Stream fade and start | The thread, carried as `fade` and `start` in Core's `Command`, which the model ignores | n/a | n/a |
@@ -73,7 +73,7 @@ Defects that follow:
 |---|---|
 | Stale copy decides an action (closed by step 4) | 4 BEAT pressed on a deck not looping, RELOOP/EXIT at 300 ms with the key still down: at 700 ms `loop_double` was sent and applied to the loop that was exited. A loop that began under one tick before the press was doubled at the press and again at 700 ms |
 | Two derivations disagree | The jog display shows "cued" when the frame equals the cue. The model also requires no fraction of a frame; stopped on the cue's frame with a fraction, CUE moves the cue where the display promised a preview |
-| A second caller diverges silently | Any caller of `next` that does not apply the returned edit plays stale marks. The turn is composed four times: the deck thread, the jog replay, and Core's and this program's test renders |
+| A second caller diverges silently (closed by step 6) | Any caller of `next` that does not apply the returned edit plays stale marks. The turn is composed four times: the deck thread, the jog replay, and Core's and this program's test renders |
 | Light timing follows the sample | A loop made and left inside 10 ms never blinks; a blink's phase starts at the tick, not at the event |
 
 ### 3. State the deck owns and reports to nobody
@@ -149,6 +149,15 @@ gone. A `load` or an `unload` dropped is sent again at its lane's next word.
 A key's press dropped did nothing: the lost-press case is closed as a rule,
 since no held key outlives it and no level stays wrong. `fade` and `start`
 are dropped as any event is (step 10).
+
+Built: step 6. The track's marks are the deck's: Core's `next` takes them
+to change, makes a point set or cleared and a loop kept in them, empties
+them at a load and an unload, and fills them from the file's marks when the
+thread sends those as an event. The returned edit, the thread's `applied`
+edit and its emptying of the marks are gone, so the thread, the replay and
+the tests' renders cannot hold different marks after the same events. The
+marks stay beside the deck, not inside its 232 bytes: they are about 3 KiB
+and a deck is copied at every event.
 
 Built: step 5. The pad mode is the deck's (Core's `Deck.pads`), said in
 its report, which the screen reads. The controls send a pad down, a pad up

@@ -69,17 +69,17 @@ worth of events.
 jog tracker as its sample, and the tracker's edges (the touch, the counts moved) with the
 keys' (PLAY and CUE, `jog/reply.zig`'s `Keys`) into `next`.
 
-**The track's marks.** The deck's thread holds its track's marks beside its deck
-(`threads/deck.zig`, `Track`): core's `model.marks.Marks`, the track's stored points (the
-cue, eight hot cues, eight loops) and its beat grid, in the arena's frames. Every event is
-applied with them (`next` reads them and never writes), and what an event asks of them, a
-point set or cleared or a loop kept (`Next.edit`), the thread applies (`Edit.apply`).
+**The track's marks.** The track's marks are the deck's own, kept beside the deck for
+their size (`threads/deck.zig`, `Track.marks`): core's `model.marks.Marks`, the track's
+stored points (the cue, eight hot cues, eight loops) and its beat grid, in the arena's
+frames. `next` alone changes them (core's `docs/spec/deck.md`, "The track's marks"): the
+thread hands them to every event and writes nothing in them itself.
 
 | When | The marks |
 |---|---|
-| a `load` or an `unload` is taken | empty: no point, no grid |
-| the loader has published the lane's marks, read from the file's tags ([files.md](files.md), "A track's marks at a load"), and they are of the load the deck holds | what the deck has not set since the load is taken from the file's (core's `Marks.fill`): each point not defined, and the grid. Once a load. They may come before the `load` command or long after it (a WAV's and an AIFF's tag lies after its audio): the thread looks at the published value's generation once a turn and copies it only when it has moved |
-| the deck asks an edit | changed, here and nowhere else: nothing is written back, and a point set on a deck lasts until its track is unloaded |
+| a `load` or an `unload` is taken | emptied by the deck: no point, no grid |
+| the loader has published the lane's marks, read from the file's tags ([files.md](files.md), "A track's marks at a load"), and they are of the load the deck holds | the thread sends the deck the file's marks as an event (`Event.marks`), and the deck takes from them what it has not set since the load (core's `Marks.fill`): each point not defined, and the grid. Once a load. They may come before the `load` command or long after it (a WAV's and an AIFF's tag lies after its audio): the thread looks at the published value's generation once a turn and copies it only when it has moved |
+| an event sets or clears a point, or keeps a loop | changed by the deck as it takes the event: nothing is written back to the file, and a point set on a deck lasts until its track is unloaded |
 
 ## A deck's state
 
@@ -102,7 +102,7 @@ comparing. The tempo is the deck's, not the track's: a load keeps it and its loc
 
 | Call | Does |
 |---|---|
-| `next(deck, marks, tracker, limits, event, wake_ns)` | one event applied, with the track's marks and the platter's thresholds: a command, or a reply's edges (the tracker's and the keys', core's `deck.sent.Pressed`) with its time. Returns the deck after it, the cut it made if any, what it refused, the edit it asks of the marks, and what the platter's machine did that is counted |
+| `next(deck, marks, tracker, limits, event, wake_ns)` | one event applied, with the track's marks and the platter's thresholds: a command, or a reply's edges (the tracker's and the keys', core's `deck.sent.Pressed`) with its time, a turn's wake, or the file's marks. The marks are the deck's, changed here. Returns the deck after it, the cut it made if any, what it refused, and what the platter's machine did that is counted |
 | `stepOf(tempo_ppm)` | the step of a tempo, in whole numbers: the one place a speed is made from a tempo |
 | `step(deck, tracker, limits, wake_ns)` | the step of the deck's next block and the deck as it begins (`Stepped`): the platter after what the clock moved, its follow point and correction, a rest or a scrub's place, the motor's ramp, the step asked and the step it slides from. Pure: nothing is read of a track |
 | `make(A, arena, out, deck, stepped)` | this program's: the block made into `out` at that step through `block.make`, and the deck after it, which the model's `after` gives from where the block ended, whether a step was held and whether an end was met: where the block left it, a place past the greatest step given up, an end of the track met. `deck` is the deck before the step |

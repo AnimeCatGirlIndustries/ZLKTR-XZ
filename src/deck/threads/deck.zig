@@ -216,7 +216,7 @@ pub fn Of(comptime A: type) type {
                 // 3: what the deck learns: its track's marks, its jog's replies, its ring
                 const marks = &self.track.marks;
                 self.track.read(self.file_marks);
-                self.track.fill(&deck);
+                self.track.fill(&deck, &jog.tracker, limits, woke);
                 // the jog's records and the ring's events, each in its own order and the two
                 // by their times: the earlier of the next of each is applied, a record first
                 // when their times are one. At most the two budgets' sum of turns of this loop
@@ -244,18 +244,18 @@ pub fn Of(comptime A: type) type {
                     if (sent.command == .fade) fade_told = true;
                     if (sent.command == .start) start_told = true;
                     trace(self.shared, &counts, .{ .command = .of(woke, sent.command) });
-                    applied(&deck, marks, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .command = sent.command }, woke));
+                    applied(&deck, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .command = sent.command }, woke));
                     // another track's marks are not this one's: the deck's own begin empty, and
                     // its file's are taken when the loader has said them
                     if (sent.command == .load or sent.command == .unload) {
                         self.track.begin();
-                        self.track.fill(&deck);
+                        self.track.fill(&deck, &jog.tracker, limits, woke);
                     }
                 }
                 // a key the deck holds for its time: the wake alone, and what it made of it
                 if (phase.holdTold(deck.keys.waiting(), self.shared.commands.len())) {
                     const was = deck.keys;
-                    applied(&deck, marks, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .wake, woke));
+                    applied(&deck, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .wake, woke));
                     const four_beat = was.four_beat_waits and !deck.keys.four_beat_waits;
                     const loop_in = was.loop_in_waits and !deck.keys.loop_in_waits;
                     if (four_beat or loop_in) trace(self.shared, &counts, .{ .held = .{ .wake = woke, .four_beat = four_beat, .loop_in = loop_in } });
@@ -391,22 +391,23 @@ const Track = struct {
         };
     }
 
-    /// The file's marks taken, once, when they are of the load the deck holds.
-    fn fill(self: *Track, deck: *const engine.Deck) void {
+    /// The file's marks sent the deck, once, when they are of the load it holds: the deck
+    /// takes from them what it has not set.
+    fn fill(self: *Track, deck: *engine.Deck, tracker: *const Tracker, platter_limits: *const engine.platter.Limits, woke: u64) void {
         const of = switch (deck.track) {
             .empty => return,
             .loaded => |playing| playing.of,
         };
         if (self.filled == of or self.file.of != of) return;
-        self.marks.fill(&self.file.marks);
+        deck.* = engine.deck.next(deck.*, &self.marks, tracker, platter_limits, .{ .marks = &self.file.marks }, woke).deck;
         self.filled = of;
         // the grid may be another: a loop's beats are looked for again
         self.beats = .{};
     }
 
-    /// Another track, or none: no marks until its file's are taken.
+    /// Another track, or none: the deck has emptied its marks, and its file's are not yet
+    /// sent it.
     fn begin(self: *Track) void {
-        self.marks = .{};
         self.filled = null;
         self.beats = .{};
     }
@@ -420,13 +421,9 @@ const Track = struct {
     }
 };
 
-/// An event applied to the deck and its track's marks, and what it made counted.
-fn applied(deck: *engine.Deck, marks: *engine.deck.Marks, counts: *engine.report.Counts, next: engine.deck.Next) void {
+/// The deck after an event, and what the event made counted.
+fn applied(deck: *engine.Deck, counts: *engine.report.Counts, next: engine.deck.Next) void {
     deck.* = next.deck;
-    if (next.edit) |edit| switch (deck.track) {
-        .empty => {},
-        .loaded => |playing| edit.apply(marks, playing.frames),
-    };
     if (next.cut) |cut| counts.cut(cut);
     if (next.refused != null) counts.refused +%= 1;
     if (next.noted) |noted| counts.noted(noted);
@@ -523,7 +520,7 @@ const Jog = struct {
                 const pressed = self.keys.feed(reply);
                 counts.jog_replies +%= 1;
                 counts.jog_gaps +%= @intFromBool(edges.gap);
-                applied(deck, marks, counts, engine.deck.next(deck.*, marks, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = pressed, .ns = r.ns } }, woke));
+                applied(deck, counts, engine.deck.next(deck.*, marks, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = pressed, .ns = r.ns } }, woke));
             },
             .lost => self.lost(shared, deck, marks, woke, counts),
         }
@@ -567,7 +564,7 @@ const Jog = struct {
         counts.jog_lost +%= 1;
         trace(shared, counts, .{ .lost = woke });
         const edges = self.tracker.lost(.from(woke));
-        applied(deck, marks, counts, engine.deck.next(deck.*, marks, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = self.keys.lost(), .ns = woke } }, woke));
+        applied(deck, counts, engine.deck.next(deck.*, marks, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = self.keys.lost(), .ns = woke } }, woke));
     }
 
     fn close(self: *Jog) void {

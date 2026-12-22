@@ -137,7 +137,7 @@ const ms = std.time.ns_per_ms;
 const idle: Tracker = .{};
 
 /// A track with no marks.
-const no_marks: Marks = .{};
+var no_marks: Marks = .{};
 
 /// A track whose every sample says which frame it is: frame i is (i, -i), in words.
 fn counting() [track_frames][2]i32 {
