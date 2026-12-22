@@ -91,9 +91,6 @@ const Replay = struct {
     out: *std.Io.Writer,
     deck: engine.Deck = .{},
     jog: Tracker = .{},
-    /// The deck's track's marks, which the deck changes itself. The trace holds no file's
-    /// marks, so these begin empty at each load.
-    marks: engine.deck.Marks = .{},
     keys: deck_lib.jog.reply.Keys = .{},
     /// The platter's thresholds: the deck's, but for those the command line names.
     limits: engine.platter.Limits = deck_lib.jog.limits,
@@ -323,7 +320,9 @@ const Replay = struct {
     }
 
     fn apply(self: *Replay, event: engine.deck.Event) void {
-        self.deck = engine.deck.next(self.deck, &self.marks, &self.jog, &self.limits, event, self.wake).deck;
+        // the trace holds no marks and no event that reads them is replayed (`readsMarks`)
+        var no_marks: engine.deck.Marks = .{};
+        self.deck = engine.deck.next(self.deck, &no_marks, &self.jog, &self.limits, event, self.wake).deck;
     }
 
     /// The deck put where the trace's block left it, while the replay follows the trace: its

@@ -78,7 +78,7 @@ thread hands them to every event and writes nothing in them itself.
 | When | The marks |
 |---|---|
 | a `load` or an `unload` is taken | emptied by the deck: no point, no grid |
-| the loader has published the lane's marks, read from the file's tags ([files.md](files.md), "A track's marks at a load"), and they are of the load the deck holds | the thread sends the deck the file's marks as an event (`Event.marks`), and the deck takes from them what it has not set since the load (core's `Marks.fill`): each point not defined, and the grid. Once a load. They may come before the `load` command or long after it (a WAV's and an AIFF's tag lies after its audio): the thread looks at the published value's generation once a turn and copies it only when it has moved |
+| the loader has published the lane's marks, read from the file's tags ([files.md](files.md), "A track's marks at a load"), and they are of the load the deck holds | the thread sends the deck the file's marks as an event (`Event.marks`), and the deck takes them, leaving each point it has set or cleared since the load as it left it (core's `Marks.fill`): the file's other points, and the grid. Once a load. They may come before the `load` command or long after it (a WAV's and an AIFF's tag lies after its audio): the thread looks at the published value's generation once a turn and copies it only when it has moved |
 | an event sets or clears a point, or keeps a loop | changed by the deck as it takes the event: nothing is written back to the file, and a point set on a deck lasts until its track is unloaded |
 
 ## A deck's state

@@ -154,8 +154,11 @@ Built: step 6. The track's marks are the deck's: Core's `next` takes them
 to change, makes a point set or cleared and a loop kept in them, empties
 them at a load and an unload, and fills them from the file's marks when the
 thread sends those as an event. The returned edit, the thread's `applied`
-edit and its emptying of the marks are gone, so the thread, the replay and
-the tests' renders cannot hold different marks after the same events. The
+edit and its emptying of the marks are gone, so the thread and the tests'
+renders cannot hold different marks after the same events. The file's marks
+are taken once a load and leave every point the deck set or cleared as the
+deck left it. The replay holds no marks: a trace has none, and it replays no
+event that reads them. The
 marks stay beside the deck, not inside its 232 bytes: they are about 3 KiB
 and a deck is copied at every event.
 

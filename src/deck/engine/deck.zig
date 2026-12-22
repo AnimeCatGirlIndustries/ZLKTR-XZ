@@ -136,8 +136,11 @@ const ms = std.time.ns_per_ms;
 /// A jog never heard: the tracker of a link that has not answered.
 const idle: Tracker = .{};
 
-/// A track with no marks.
-var no_marks: Marks = .{};
+/// `next` for a track with no marks: each call's marks are its own.
+fn nextBare(deck: Deck, jog_: *const Tracker, platter_limits: *const platter.Limits, event: Event, wake_ns: u64) Next {
+    var no_marks: Marks = .{};
+    return next(deck, &no_marks, jog_, platter_limits, event, wake_ns);
+}
 
 /// A track whose every sample says which frame it is: frame i is (i, -i), in words.
 fn counting() [track_frames][2]i32 {
@@ -164,7 +167,7 @@ fn frameOf(heard: [2]f32) i32 {
 }
 
 fn command_(deck: Deck, sent: command.Command) Next {
-    return next(deck, &no_marks, &idle, deck_limits, .{ .command = sent }, 0);
+    return nextBare(deck, &idle, deck_limits, .{ .command = sent }, 0);
 }
 
 fn loadedDeck(a: *Small) Deck {
@@ -173,12 +176,12 @@ fn loadedDeck(a: *Small) Deck {
 
 /// PLAY pressed, as an edge of the jog's reply.
 fn play(deck: Deck) Next {
-    return next(deck, &no_marks, &idle, deck_limits, .{ .reply = .{ .pressed = .{ .play = true }, .ns = 0 } }, 0);
+    return nextBare(deck, &idle, deck_limits, .{ .reply = .{ .pressed = .{ .play = true }, .ns = 0 } }, 0);
 }
 
 /// CUE pressed, as an edge of the jog's reply.
 fn cueDown(deck: Deck) Next {
-    return next(deck, &no_marks, &idle, deck_limits, .{ .reply = .{ .pressed = .{ .cue = true }, .ns = 0 } }, 0);
+    return nextBare(deck, &idle, deck_limits, .{ .reply = .{ .pressed = .{ .cue = true }, .ns = 0 } }, 0);
 }
 
 /// The deck rendered `n` blocks with no jog, and what the last one said.
@@ -255,7 +258,7 @@ test "a deck braked to nothing by PLAY again is still: its blocks are silence by
     a.init(&memory);
     const track = counting();
     place(&a, &track);
-    var deck = play(next(loadedDeck(&a), &no_marks, &idle, deck_limits, .{ .command = .{ .brake_ms = 50 } }, 0).deck).deck;
+    var deck = play(nextBare(loadedDeck(&a), &idle, deck_limits, .{ .command = .{ .brake_ms = 50 } }, 0).deck).deck;
     _ = renderBlocks(&a, &deck, 2);
     deck = play(deck).deck;
     // the brake's line, a block at a time, down to a step of nothing
@@ -285,7 +288,7 @@ const Hand = struct {
         const r: Sample = .{ .down = moved < 0, .touch = h.touch, .count = h.raw, .period = period };
         const edges = h.jog.feed(r, .from(ns), h.seq);
         h.seq +%= 1;
-        deck.* = next(deck.*, &no_marks, &h.jog, deck_limits, .{ .reply = .{ .edges = edges, .ns = ns } }, ns).deck;
+        deck.* = nextBare(deck.*, &h.jog, deck_limits, .{ .reply = .{ .edges = edges, .ns = ns } }, ns).deck;
     }
 
     /// The touch put on or taken off, at `ns`, the count where it is and the period as it was.
@@ -387,7 +390,7 @@ test "a load and PLAY during a hold: the motor starts underneath and nothing is 
     deck.track.loaded.at = .{ .frame = 4000 };
     var h = handAt(&deck, 0);
     h.press(&deck, 1 * ms, true);
-    deck = next(deck, &no_marks, &h.jog, deck_limits, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 64 * page_frames } } }, 2 * ms).deck;
+    deck = nextBare(deck, &h.jog, deck_limits, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 64 * page_frames } } }, 2 * ms).deck;
     // PLAY under the hand: the motor rises, but the deck is the platter's, still
     deck = play(deck).deck;
     var wake: u64 = 4 * ms;
