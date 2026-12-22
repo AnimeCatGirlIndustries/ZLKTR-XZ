@@ -156,8 +156,10 @@ pub const map = [_]Row{
     // The jogs' links have no row: a jog's reply is read by its deck, through the jog's own
     // table of what its bytes say (src/deck/jog/reply.zig; spec/controls.md, "The jog's reply")
 
-    // The rest, candidates: seen at the charting sitting, one control moved at a time,
-    // in one run, not yet in the held-out repeat.
+    // The rest, candidates: seen at the charting sitting of 2026-11-23, one control moved
+    // at a time, in one run, not yet in the held-out repeat. Every key of the power
+    // controller's reply below was pressed twice on each deck there, and its bit rose
+    // exactly twice (re-read 2026-12-21); the order matches the stock host v1.26's tables.
     //
     // SHIFT, JOG MODE, TEMPO RESET: each 1 while it is down, pressed twice a second apart;
     // the right deck's each the left's byte plus 12. SHIFT before VINYL SPEED ADJUST, so
@@ -168,23 +170,20 @@ pub const map = [_]Row{
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .right } } },
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .left } } },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .right } } },
-    // LOOP IN, LOOP OUT, RELOOP/EXIT: candidates, each 1 while it is down, the right deck's the left's
-    // byte plus 12. The stock host v1.26 maps SHIFT, JOG MODE and TEMPO RESET where
-    // the charting sitting found them; not yet seen on the unit
+    // LOOP IN, LOOP OUT, RELOOP/EXIT: candidates, each 1 while it is down, the right deck's
+    // the left's byte plus 12
     .{ .link = .power, .offset = 8, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .left } } },
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .right } } },
     .{ .link = .power, .offset = 8, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .left } } },
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .right } } },
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .left } } },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .right } } },
-    // SLIP: a candidate, 1 while it is down, bit 1 of RELOOP/EXIT's byte, from the same
-    // reading as the loop keys above; never seen pressed on the unit
+    // SLIP: a candidate, 1 while it is down, bit 1 of RELOOP/EXIT's byte
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .slip = .left } } },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .slip = .right } } },
     // The pad mode keys (HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP), the eight pads, 4 BEAT,
     // CUE/LOOP CALL next and previous, MEMORY and DELETE: candidates, each 1 while it is down,
-    // the right deck's the left's byte plus 12. Read from the same reading of this reply as
-    // the loop keys above; never seen pressed on the unit. The mode keys before the pads, so
+    // the right deck's the left's byte plus 12. The mode keys before the pads, so
     // that a mode key and a pad in one reply are told the mode first; the pads in their order
     .{ .link = .power, .offset = 6, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .hot_cue } } } },
     .{ .link = .power, .offset = 18, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .hot_cue } } } },
@@ -220,6 +219,17 @@ pub const map = [_]Row{
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .memory = .right } } },
     .{ .link = .power, .offset = 8, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .delete = .left } } },
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .delete = .right } } },
+    // A deck's keys with no function yet, candidates as the keys above, each 1 while it is
+    // down, the right deck's the left's byte plus 12: TEMPO RANGE; REVERSE, MASTER, BEAT SYNC
+    // and MASTER TEMPO; SEARCH forward and back, TRACK SEARCH forward and back. USB STOP is
+    // the stock host's table alone (published): it was not pressed at the sitting. Each is
+    // known and bound to nothing, and gets its control in the change that binds it
+    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x08 }, .reads = .charted },
+    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x08 }, .reads = .charted },
+    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x74 }, .reads = .charted },
+    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x74 }, .reads = .charted },
+    .{ .link = .power, .offset = 10, .field = .{ .bits = 0x1f }, .reads = .charted },
+    .{ .link = .power, .offset = 22, .field = .{ .bits = 0x1f }, .reads = .charted },
     // The standby key (REC), 1 while pressed (after 20 ms), and one more key, which not
     // known: the power controller's firmware (xz-linux's mculink spec, power-controller.md,
     // "The reply"); the stock host's reading names byte 24 "USB REC"
@@ -482,6 +492,31 @@ test "the browse encoder and QUANTIZE are told; a byte the map knows and binds t
     f = reply(.mixer, &.{ .{ 17, 0x81 }, .{ 20, 0x80 }, .{ 21, 1 } });
     try testing.expectEqual(@as(usize, 0), d.feed(.mixer, .{ .t_ns = 4, .seq = 4, .bytes = &f }, &out).len);
     try testing.expectEqual(@as(u32, 1), d.uncharted);
+}
+
+test "a deck key with no function yet is known: TEMPO RANGE, REVERSE, MASTER, BEAT SYNC, MASTER TEMPO, SEARCH, TRACK SEARCH and USB STOP change nothing and are not uncharted" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    var f = reply(.power, &.{});
+    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &f }, &out);
+    // the left deck's byte and bit, and the right deck's twelve bytes on
+    const keys = [_]struct { usize, u8 }{
+        .{ 8, 0x08 }, // TEMPO RANGE
+        .{ 9, 0x04 }, // REVERSE
+        .{ 9, 0x10 }, // MASTER
+        .{ 9, 0x20 }, // BEAT SYNC
+        .{ 9, 0x40 }, // MASTER TEMPO
+        .{ 10, 0x01 }, .{ 10, 0x02 }, // SEARCH forward, back
+        .{ 10, 0x04 }, .{ 10, 0x08 }, // TRACK SEARCH forward, back
+        .{ 10, 0x10 }, // USB STOP
+    };
+    var seq: u32 = 1;
+    for ([_]usize{ 0, 12 }) |deck| for (keys) |key| {
+        f = reply(.power, &.{.{ key[0] + deck, key[1] }});
+        try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = seq, .seq = seq, .bytes = &f }, &out).len);
+        seq += 1;
+    };
+    try testing.expectEqual(@as(u32, 0), d.uncharted);
 }
 
 test "a deck's pads are a bit each of one byte, told in the pads' order after its pad mode key; the right deck's are the left's bytes plus 12" {

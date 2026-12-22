@@ -483,8 +483,9 @@ Rules:
 What a deck does with each event is zlktr-core's `docs/spec/deck.md` (steps 39 to 43),
 felt, for physical verification; this is the controls' half: the bytes
 (`links/control_map.zig`), the pad modes and what is sent (`control/step.zig`). The bits are
-candidates, read from the stock host's reading of the power controller's reply and never seen
-pressed at the unit, the right deck's each the left's byte plus 12; the pads' and the mode
+candidates, each pressed twice on each deck at the charting sitting of 2026-11-23 in the stock
+host's order ([links.md](links.md), "The power controller"), the right deck's each the left's
+byte plus 12; the pads' and the mode
 keys' lights are [links.md](links.md)'s.
 
 | Control | Where | The controls do |
@@ -702,7 +703,6 @@ Unbuilt, or a stand-in:
 - The tracker and the platter's state machine move to core, decided per file in
   [deck.md](deck.md), "Open".
 - The outputs' settle and what the outputs call does are the machine's ([machine.md](machine.md)).
-- The bits of the loop keys (LOOP IN, LOOP OUT, RELOOP/EXIT), SLIP, 4 BEAT, CALL, MEMORY, DELETE, the pads and their mode keys are read from the stock host's reading of the power controller's reply, not seen on the unit: a press of each at the unit confirms them.
 - A deck's pad mode, its SLIP and QUANTIZE are shown on the screen's band alone ([screen.md](screen.md), "The ground, the side columns and the bands"), SLIP also in the jog's frame: the pads', the mode keys', SLIP's, 4 BEAT's, CALL's, MEMORY's and DELETE's lights and QUANTIZE's are not driven ([links.md](links.md), "Proposed: the pads' and the keys' lights").
 - SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for physical verification with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open). REVERSE is read by no row: reverse is not built.
 - `control.loop_hold_ms` (700) is a first value, never tried at the unit.

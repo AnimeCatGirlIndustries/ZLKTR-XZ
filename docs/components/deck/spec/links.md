@@ -112,7 +112,7 @@ no stream of bad records holds a turn.
 |---:|---|---|---|
 | 0–1 | `vinyl_speed` left | VINYL SPEED ADJUST, 10 bits, high byte first, 0 at one stop, about 1,023 at the other; which stop is 0 is not recorded. One of the controller's two 16-bit values (0–1, 12–13), whose measure it does not say | candidate |
 | 2–3 | `tempo` left | TEMPO slider, 14 bits used, larger towards the top | validated |
-| 6, `0x01` to `0x08` | `pad_mode` left | the pad mode keys, HOT CUE, BEAT LOOP, SLIP LOOP and BEAT JUMP, a bit each in that order, 1 while down | candidate, from the stock host's reading; not seen on the unit |
+| 6, `0x01` to `0x08` | `pad_mode` left | the pad mode keys, HOT CUE, BEAT LOOP, SLIP LOOP and BEAT JUMP, a bit each in that order, 1 while down | candidate: pressed twice on each deck at the charting sitting of 2026-11-23, its bit rising exactly twice (re-read 2026-12-21), in the stock host's order |
 | 7 | `pad` left | the eight pads, a bit each from pad 1, 1 while down | as 6 |
 | 8, `0x01`, `0x02` | `loop_in`, `loop_out` left | LOOP IN and LOOP OUT, 1 while down | as 6 |
 | 8, `0x04` | `four_beat` left | 4 BEAT, 1 while down | as 6 |
@@ -120,12 +120,17 @@ no stream of bad records holds a turn.
 | 8, `0x40`, `0x80` | `memory`, `delete` left | CUE/LOOP MEMORY and DELETE, 1 while down | as 6 |
 | 9, `0x01` | `reloop` left | RELOOP/EXIT, 1 while down | as 6 |
 | 9, `0x02` | `slip` left | SLIP, 1 while down | as 6 |
+| 8, `0x08` | known, bound to nothing | TEMPO RANGE, 1 while down | as 6 |
+| 9, `0x04`, `0x10`, `0x20`, `0x40` | known, bound to nothing | REVERSE, MASTER, BEAT SYNC and MASTER TEMPO, 1 while down | as 6 |
+| 10, `0x01`, `0x02` | known, bound to nothing | SEARCH forward and back, 1 while down | as 6 |
+| 10, `0x04`, `0x08` | known, bound to nothing | TRACK SEARCH forward and back, 1 while down | as 6 |
+| 10, `0x10` | known, bound to nothing | USB STOP, 1 while down | published: the stock host's table, not pressed at the sitting |
 | 9, `0x08` | `jog_mode` left | JOG MODE (printed VINYL), 1 while down | candidate |
 | 9, `0x80` | `tempo_reset` left | TEMPO RESET, 1 while down | candidate |
 | 11, `0x01` | `shift` left | SHIFT, 1 while down | candidate |
 | 12–13 | `vinyl_speed` right | as 0–1 | candidate |
 | 14–15 | `tempo` right | as 2–3 | validated |
-| 18–21 | the right deck's pad mode keys, pads, loop keys, 4 BEAT, CALL, MEMORY, DELETE, RELOOP/EXIT and SLIP | as 6 to 9 | as 6 |
+| 18–22 | the right deck's pad mode keys, pads, loop keys, 4 BEAT, TEMPO RANGE, CALL, MEMORY, DELETE, RELOOP/EXIT, SLIP, REVERSE, MASTER, BEAT SYNC, MASTER TEMPO, SEARCH, TRACK SEARCH and USB STOP | as 6 to 10 | as 6 to 10 |
 | 21, `0x08` | `jog_mode` right | as 9 | candidate |
 | 21, `0x80` | `tempo_reset` right | as 9 | candidate |
 | 23, `0x01` | `shift` right | as 11 | candidate |
