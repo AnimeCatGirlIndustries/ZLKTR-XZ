@@ -130,7 +130,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
-      ZLKTR_SERVICES_DIR: ${{ github.workspace }}/xzii-services
+      ZLKTR_SERVICES_DIR: ${{ github.workspace }}/zlktr-services
       # the controller's store, where the emulator's lease is kept: a run's own
       XS_STORE: ${{ github.workspace }}/xs-store
       ZLKTR_HOLDER: origin's checks, run ${{ github.run_id }}
@@ -163,7 +163,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AnimeCatGirlIndustries/ZLKTR-Services
-          path: xzii-services
+          path: zlktr-services
       - name: Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
@@ -221,7 +221,7 @@ jobs:
           (cd "$store" && uv sync --quiet)
           "$store/.venv/bin/zlktr-emu" --help > /dev/null
       - name: The lease
-        run: (cd "$GITHUB_WORKSPACE/xzii-services" && uv sync --quiet) && "$GITHUB_WORKSPACE/xzii-services/.venv/bin/xs" lease status emulator
+        run: (cd "$GITHUB_WORKSPACE/zlktr-services" && uv sync --quiet) && "$GITHUB_WORKSPACE/zlktr-services/.venv/bin/xs" lease status emulator
       - name: The containers' image
         run: |
           for image in \

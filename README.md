@@ -88,7 +88,7 @@ emulator's release `emulator.lock` names
 names ([ZLKTR-Linux](https://github.com/AnimeCatGirlIndustries/ZLKTR-Linux)), fetched by
 that project's command in `xz-linux` beside this one; and the lease's command
 ([ZLKTR-Services](https://github.com/AnimeCatGirlIndustries/ZLKTR-Services)) in
-`xzii-services`, which keeps its leases in the store `XS_STORE` names. `.github/workflows/ci.yml` is the whole of it, step by step. The emulator's own command
+`zlktr-services`, which keeps its leases in the store `XS_STORE` names. `.github/workflows/ci.yml` is the whole of it, step by step. The emulator's own command
 takes a place of the emulator's lease for each start, and `ZLKTR_HOLDER` names who holds it.
 
 ```sh

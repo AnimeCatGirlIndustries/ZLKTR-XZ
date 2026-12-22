@@ -5,7 +5,7 @@ runs, configure the shared stores as in [README.md](../README.md).
 
 ```sh
 export ZLKTR_HOLDER='<unique holder>'
-xs() { "${ZLKTR_SERVICES_DIR:-../xzii-services}/.venv/bin/xs" "$@"; }
+xs() { "${ZLKTR_SERVICES_DIR:-../zlktr-services}/.venv/bin/xs" "$@"; }
 xs lease status
 ```
 
