@@ -221,15 +221,17 @@ pub const map = [_]Row{
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .delete = .right } } },
     // A deck's keys with no function yet, candidates as the keys above, each 1 while it is
     // down, the right deck's the left's byte plus 12: TEMPO RANGE; REVERSE, MASTER, BEAT SYNC
-    // and MASTER TEMPO; SEARCH forward and back, TRACK SEARCH forward and back. USB STOP is
-    // the stock host's table alone (published): it was not pressed at the sitting. Each is
+    // and MASTER TEMPO; SEARCH forward and back, TRACK SEARCH forward and back. Each is
     // known and bound to nothing, and gets its control in the change that binds it
     .{ .link = .power, .offset = 8, .field = .{ .bits = 0x08 }, .reads = .charted },
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x08 }, .reads = .charted },
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x74 }, .reads = .charted },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x74 }, .reads = .charted },
-    .{ .link = .power, .offset = 10, .field = .{ .bits = 0x1f }, .reads = .charted },
-    .{ .link = .power, .offset = 22, .field = .{ .bits = 0x1f }, .reads = .charted },
+    .{ .link = .power, .offset = 10, .field = .{ .bits = 0x0f }, .reads = .charted },
+    .{ .link = .power, .offset = 22, .field = .{ .bits = 0x0f }, .reads = .charted },
+    // USB STOP: published, the stock host's table alone; not pressed at the sitting
+    .{ .link = .power, .offset = 10, .field = .{ .bits = 0x10 }, .reads = .charted },
+    .{ .link = .power, .offset = 22, .field = .{ .bits = 0x10 }, .reads = .charted },
     // The standby key (REC), 1 while pressed (after 20 ms), and one more key, which not
     // known: the power controller's firmware (xz-linux's mculink spec, power-controller.md,
     // "The reply"); the stock host's reading names byte 24 "USB REC"
