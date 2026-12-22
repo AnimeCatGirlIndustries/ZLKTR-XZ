@@ -3,7 +3,7 @@
 //! it, and decides nothing itself.
 //!
 //!   opened     the device and the jog open, nothing written: the stream not begun. The
-//!              turn reads the jog, the surface and the ring, and publishes the report, on
+//!              turn reads the jog and the ring, and publishes the report, on
 //!              its own short wait; `start` begins the stream, a fade ends the thread
 //!   running    a block of the deck a period
 //!   suspended  the card's driver suspended the stream (its link has no clock, or the

@@ -176,9 +176,9 @@ const Deck = struct {
         pressPlay(.jog_l);
     }
 
-    /// The tempo slider read at `ppm`, published as the controls publish it.
+    /// The tempo slider read at `ppm`, sent as the controls send it.
     fn tempo(_: *Deck, ppm: i32) void {
-        decks[0].surface.publish(&.{ .slider = .{ .ppm = ppm, .readings = 1 } });
+        std.debug.assert(decks[0].commands.push(&.{ .slider = ppm }));
     }
 
     fn until(self: *Deck, comptime is: fn (*const engine.Report) bool, what: []const u8) !void {
@@ -467,7 +467,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     d.play();
     try d.until(playing, "that it was playing");
     try testing.expect(d.report.at.frame < cue_frame);
-    try d.send(.{ .hot_cue = .{ .n = cue_pad, .shift = false } });
+    try d.send(.{ .hot_cue = cue_pad });
     try d.until(atCue, "that it played from its hot cue, the cue point there");
     try d.send(.{ .hot_cue_up = cue_pad });
     far.soundTake(.left);
@@ -478,7 +478,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     // the press and after the deck said the point, and the deck plays on
     d.look();
     const before = d.report.at.frame;
-    try d.send(.{ .hot_cue = .{ .n = set_pad, .shift = false } });
+    try d.send(.{ .hot_cue = set_pad });
     points = try awaitPoints(ready.loaded, padSet, "a point on the pad pressed");
     try d.send(.{ .hot_cue_up = set_pad });
     far.sleepMs(20);
@@ -515,7 +515,9 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try testing.expectEqual(file_loop, points.loops[0]);
 
     // SHIFT with the pad: its point cleared, the file's kept
-    try d.send(.{ .hot_cue = .{ .n = set_pad, .shift = true } });
+    try d.send(.{ .shift = true });
+    try d.send(.{ .hot_cue = set_pad });
+    try d.send(.{ .shift = false });
     points = try awaitPoints(ready.loaded, padCleared, "the pad's point cleared");
     try testing.expect(fileCue(&points));
 
@@ -535,11 +537,11 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try d.cleanRun(clean_frames, .playing);
     far.soundTone(.left, judged_frames, heard(0));
 
-    // SLIP on, as the controls publish it in the deck's surface, and the file's hot cue's pad
+    // SLIP pressed, as the controls send it, and the file's hot cue's pad
     // held: the deck plays from the point, ten seconds in, while its motor's place goes on;
     // let go, the deck is there again
-    decks[0].surface.publish(&.{ .slip = true });
-    try d.send(.{ .hot_cue = .{ .n = cue_pad, .shift = false } });
+    try d.send(.slip);
+    try d.send(.{ .hot_cue = cue_pad });
     try d.until(slipAtCue, "that it played from its hot cue with slip holding it away");
     under = d.report.slip.?;
     try d.send(.{ .hot_cue_up = cue_pad });

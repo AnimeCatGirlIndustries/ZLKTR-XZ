@@ -17,8 +17,8 @@
 //!   3  what the deck learns (spec/deck.md, "The deck's thread's turn"): its track's marks
 //!      as its file had them, one copy when the loader has published them anew; up to
 //!      `config.deck.jog.records_a_turn` records read from its own jog's node, never
-//!      waiting, each into its tracker and its edges applied; the controls' surface read
-//!      once; up to `config.deck.commands_a_turn` commands taken and applied
+//!      waiting, each into its tracker and its edges applied; up to
+//!      `config.deck.commands_a_turn` events taken from its ring and applied in order
 //!   4  the deck's block made (`engine.deck.step`, then `engine.deck.make`) and turned into
 //!      the device's words
 //!   5  one write; after an underrun, one prepare and the same block written once more
@@ -83,9 +83,6 @@ pub const Shared = struct {
     /// The trace: every input the deck took and every block, pushed by the deck's thread,
     /// drained by the main thread at its beat into its history (`app/trace.zig`).
     trace: TraceRing = .{},
-    /// The controls' levels for this deck: written by the controls thread, read by the
-    /// deck's once a turn (spec/deck.md, "The surface").
-    surface: rt.Published(engine.command.Surface) = .{},
 };
 
 /// What is queued on the thread's ring at once: its one wait, and its jog's node's open
@@ -163,7 +160,6 @@ pub fn Of(comptime A: type) type {
         /// The thread's turns, until it is done or its device fails it.
         fn run(self: *Self, thread: *Thread, out: *Output, io: *linux.IoUring, jog: *Jog, opened: engine.report.Counts) Thread.Ended {
             var deck: engine.Deck = .{};
-            var surface_seen: ?u32 = null;
             // the deck as the trace last said it
             var said_state: ?engine.report.TraceState = null;
             var watch: engine.report.Watch = .{};
@@ -214,18 +210,11 @@ pub fn Of(comptime A: type) type {
                 const now, const does = phase.turn(state, fade_told or thread.stopAsked(), start_told);
                 state = now;
 
-                // 3: what the deck learns: its track's marks, its jog's replies, the controls'
-                // surface, its ring
+                // 3: what the deck learns: its track's marks, its jog's replies, its ring
                 const marks = &self.track.marks;
                 self.track.read(self.file_marks);
                 self.track.fill(&deck);
                 jog.read(self.shared, &deck, marks, woke, &counts);
-                var surface: engine.command.Surface = undefined;
-                if (self.shared.surface.read(&surface)) |generation| if (surface_seen != generation) {
-                    surface_seen = generation;
-                    trace(self.shared, &counts, .{ .surface = .{ .wake = woke, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider, .quantize = surface.quantize, .slip = surface.slip } });
-                    applied(&deck, marks, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .surface = surface }, woke));
-                };
                 var taken: u32 = 0;
                 var sent: engine.Command = undefined;
                 while (taken < config.deck.commands_a_turn and self.shared.commands.pop(&sent)) : (taken += 1) {

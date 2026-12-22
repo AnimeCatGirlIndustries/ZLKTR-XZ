@@ -7,8 +7,9 @@
 //! What decides is `control/step.zig`, one pure function; this file feeds it each input and
 //! carries out each effect. A link's reply goes to the control map's decoder, each change
 //! it tells to the step. An event the step names goes onto that deck's ring, of which this
-//! thread is the one producer; a deck's levels (SHIFT, its times, the slider) are published
-//! in its surface, which this thread alone writes; a load it names is asked of the disk
+//! thread is the one producer: a key, SHIFT, the slider and each vinyl time alike, in the
+//! order they happened. A deck's SLIP and the decks' QUANTIZE are the decks' own, shown and
+//! kept from their reports (`seeLevels`). A load the step names is asked of the disk
 //! thread, on that thread's ring, of which this thread is the one sender too. On the tick it
 //! reads each deck's lane as the disk thread published it and the decks' reports, for the
 //! step's sake, and opens again a link whose node went.
@@ -62,11 +63,9 @@ const Controls = @This();
 pub const name = "deck-controls";
 
 /// What the thread is handed of a deck, and all it holds of one: the ring it sends events
-/// on, the surface it publishes the deck's levels in, the report it reads, and the deck's
-/// points, whose hot cues its jog is written.
+/// on, the report it reads, and the deck's points, whose hot cues its jog is written.
 pub const Deck = struct {
     commands: *engine.command.Ring,
-    surface: *rt.Published(engine.command.Surface),
     report: *rt.Published(engine.Report),
     points: *rt.Published(engine.report.Points),
 };
@@ -276,6 +275,11 @@ selection_read_ns: u64 = 0,
 /// the stream running in fact (the bit and frame clocks are the processor's; the SoC's port
 /// only answers them). A report that cannot be read whole this time leaves it as it was.
 decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
+/// Each deck's SLIP and the decks' QUANTIZE as their last reports said (`seeLevels`): what
+/// the screen and the jogs' displays show and what a drive is given to keep. QUANTIZE is as
+/// the settings have it until a deck reports.
+slip: [board.decks]bool = @splat(false),
+quantize: bool = (loader.preferences.Preferences{}).quantize,
 /// Whether each deck is looping, as its last report said, for the step: what 4 BEAT's hold
 /// goes by. A report that cannot be read whole this time leaves it as it was.
 looping: [board.decks]bool = @splat(false),
@@ -353,7 +357,8 @@ fn run(self: *Controls, thread: *Thread) !void {
     self.viewJogs();
     self.publish();
     self.publishPreferences();
-    for (std.enums.values(board.Deck)) |deck| self.publishSurface(deck);
+    // QUANTIZE as the settings have it before a drive's file is read: each deck's own from here
+    for (std.enums.values(board.Deck)) |deck| self.send(deck, .{ .quantize_kept = self.quantize });
     thread.inPlace();
     log.info("started", .{});
 
@@ -554,8 +559,27 @@ pub fn feed(self: *Controls, input: step.Input) void {
 
 /// The settings kept on a drive, as the step holds them, published for the disk thread,
 /// and the thread woken to see them.
+/// Each deck's SLIP and the decks' QUANTIZE, as their reports say: the decks' own, shown and
+/// kept from here. QUANTIZE is the left deck's: its key is one for both. One a hand turned
+/// over is kept on a drive once the deck says it.
+fn seeLevels(self: *Controls) void {
+    var moved = false;
+    for (self.decks, &self.slip, std.enums.values(board.Deck)) |deck, *slip, which| {
+        var report: engine.Report = undefined;
+        if (deck.report.read(&report) == null) continue;
+        if (slip.* != report.slip_on) moved = true;
+        slip.* = report.slip_on;
+        if (which == .left and self.quantize != report.quantize) {
+            self.quantize = report.quantize;
+            moved = true;
+            if (self.state.changed != 0) self.publishPreferences();
+        }
+    }
+    if (moved) self.publish();
+}
+
 fn publishPreferences(self: *Controls) void {
-    const held = step.preferences(&self.state);
+    const held = step.preferences(&self.state, self.quantize);
     self.shared.preferences.publish(&held);
     self.published_changed = self.state.changed;
     os.sys.signal(self.disk.wake);
@@ -640,6 +664,7 @@ pub fn look(self: *Controls) void {
         };
         looping.* = report.loop.state == .looping;
     }
+    self.seeLevels();
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     self.feed(.{ .decks = .{ .since_start_ms = now_ms, .looping = self.looping } });
     const power = &self.links[@backingInt(board.links.Id.power)];
@@ -787,7 +812,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     const lights = jog_view.lightsOf(jog_of.lit, now_ms -| jog_of.lit_since_ms, if (jog_of.marked_ms) |m| now_ms -| m else null, jog_of.loop, now_ms -| jog_of.loop_since_ms);
     var frame: [jog_display.frame_len]u8 = undefined;
-    jog_display.frame(record, deck, mode, lights, self.state.surface[@backingInt(deck)].slip, &frame);
+    jog_display.frame(record, deck, mode, lights, self.slip[@backingInt(deck)], &frame);
     if (self.dark) jog_display.darken(&frame);
     switch (link.write(&frame)) {
         .wrote => {
@@ -808,7 +833,6 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
 fn apply(self: *Controls, effects: step.Effects) void {
     for (effects.slice()) |effect| switch (effect) {
         .deck => |to| self.send(to.deck, to.command),
-        .surface => |deck| self.publishSurface(deck),
         .disk => |request| self.ask(request),
         .net => |request| if (self.net) |n| {
             if (n.requests.push(&request)) {
@@ -913,12 +937,6 @@ fn send(self: *Controls, deck: board.Deck, command: engine.Command) void {
     owed.said = true;
 }
 
-/// A deck's levels, as the step holds them, published for its thread.
-fn publishSurface(self: *Controls, deck: board.Deck) void {
-    const surface = step.surfaceOf(&self.state, deck);
-    self.decks[@backingInt(deck)].surface.publish(&surface);
-}
-
 /// A request onto the disk thread's ring, and the thread woken. One the ring has no room
 /// for is counted: the press that asked it is lost, and LOAD is pressed again.
 fn ask(self: *Controls, request: loader.Request) void {
@@ -963,7 +981,7 @@ fn publish(self: *Controls) void {
         .browser = self.state.browser,
         .jog_display = self.state.jog_display,
         .mixer = self.state.mixer,
-        .quantize = self.state.quantize,
+        .quantize = self.quantize,
         .outputs = if (self.owner.outputsOpen()) .up else .down,
         .machine = self.owner.state,
         .dark = self.dark,
@@ -979,6 +997,6 @@ fn publish(self: *Controls) void {
     const now: MonoNs = .from(os.sys.monotonicNs());
     for (&said.overlays, self.state.surface) |*o, d| o.* = .{ .vinyl = d.vinyl, .overlay = d.overlay, .knob = d.knob(now) };
     for (&said.pads, self.state.keys) |*pads, keys| pads.* = keys.mode;
-    for (&said.slip, self.state.surface) |*slip, d| slip.* = d.slip;
+    said.slip = self.slip;
     self.shared.said.publish(&said);
 }

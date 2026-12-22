@@ -48,7 +48,7 @@ pub const Cut = core.deck.model.Cut;
 /// A track's marks, its stored points and its beat grid in the arena's frames: what the
 /// deck's thread holds beside its deck and gives `next` to read.
 pub const Marks = core.deck.model.Marks;
-/// What a deck is given: a command off its ring, the controls' surface, a reply of its jog.
+/// What a deck is given: an event off its ring, or a reply of its jog.
 pub const Event = model.Event;
 /// The deck after an event, and what the event was that is counted.
 pub const Next = model.Next;
@@ -180,11 +180,6 @@ fn cueDown(deck: Deck) Next {
     return next(deck, &no_marks, &idle, deck_limits, .{ .reply = .{ .pressed = .{ .cue = true }, .ns = 0 } }, 0);
 }
 
-/// The controls' surface with these times and SHIFT, and the slider where it is.
-fn surfaced(deck: Deck, surface: command.Surface) Deck {
-    return next(deck, &no_marks, &idle, deck_limits, .{ .surface = surface }, 0).deck;
-}
-
 /// The deck rendered `n` blocks with no jog, and what the last one said.
 fn renderBlocks(a: *Small, deck: *Deck, n: usize) Rendered {
     var out: [block.block_frames][2]f32 = undefined;
@@ -259,7 +254,7 @@ test "a deck braked to nothing by PLAY again is still: its blocks are silence by
     a.init(&memory);
     const track = counting();
     place(&a, &track);
-    var deck = play(surfaced(loadedDeck(&a), .{ .brake_ms = 50 })).deck;
+    var deck = play(next(loadedDeck(&a), &no_marks, &idle, deck_limits, .{ .command = .{ .brake_ms = 50 } }, 0).deck).deck;
     _ = renderBlocks(&a, &deck, 2);
     deck = play(deck).deck;
     // the brake's line, a block at a time, down to a step of nothing

@@ -1,5 +1,5 @@
 //! A deck's trace replayed through the program's own tracker, platter and deck code, on this
-//! machine: every input line (a reply, a link lost, the surface, a command) applied in the
+//! machine: every input line (a reply, a link lost, a command) applied in the
 //! trace's order at its turn's wake, and a block made at each block line's wake.
 //!
 //! usage: replay TRACE [THRESHOLD=VALUE ...] > OUT.trace
@@ -21,8 +21,11 @@
 //! that reads them (a pad, a beat loop, a stored loop, a jump of beats; and LOOP IN, LOOP OUT
 //! and RELOOP while QUANTIZE is on) is written and not applied, and the replay follows the
 //! trace again from it, as from a `#` line, until the next block both make with the platter
-//! free. A trace written before the pads has no number after a command's flag and no
-//! QUANTIZE after the surface's readings: both are read as 0.
+//! free. A trace written before the pads has no number after a command's flag: it is
+//! read as 0. A trace written while the controls published a deck its levels has `u` lines
+//! (`u WAKE SHIFT BRAKE START LIFT ADJUST SLIDER READINGS [QUANTIZE [SLIP]]`) and no levels
+//! on its `s` lines: each `u` line is applied as the events that set what it changed, and
+//! SHIFT on its TEMPO RESET, pad and 4 BEAT lines is as the line says.
 //!
 //! A block line of its wake alone (`b WAKE`, as `chart_trace.py` writes) asks for a block and
 //! checks nothing. A loaded deck taken from an `s` line before any block says where it is
@@ -92,6 +95,10 @@ const Replay = struct {
     wake: u64 = 0,
     /// Following the trace, not yet comparing with it.
     following: bool = true,
+    /// The trace has `u` lines: written while the controls published a deck its levels.
+    levelled: bool = false,
+    /// The slider's readings as such a trace's last `u` line counted them.
+    readings: ?u32 = null,
     synced_at: ?u32 = null,
     said: ?report.TraceState = null,
     replies: u32 = 0,
@@ -132,22 +139,32 @@ const Replay = struct {
                 try self.write(.{ .lost = self.wake });
                 self.apply(.{ .reply = .{ .edges = self.jog.lost(.from(self.wake)), .pressed = self.keys.lost(), .ns = self.wake } });
             },
+            // a trace written while the controls published a deck its levels: the line's
+            // levels as the events that set them, each that differs from the deck's
             'u' => {
                 self.wake = try num(u64, &w);
-                var surface: engine.command.Surface = .{
-                    .shift = try flag(&w),
-                    .brake_ms = try num(u16, &w),
-                    .start_ms = try num(u16, &w),
-                    .lift_ms = try num(u16, &w),
-                    .adjust = try tag(engine.command.Adjust, &w),
-                };
+                self.levelled = true;
+                const shift = try flag(&w);
+                const brake_ms = try num(u16, &w);
+                const start_ms = try num(u16, &w);
+                const lift_ms = try num(u16, &w);
+                const adjust = try tag(engine.command.Adjust, &w);
                 const ppm = w.next() orelse return error.Short;
                 const readings = w.next() orelse return error.Short;
-                if (!std.mem.eql(u8, ppm, "-")) surface.slider = .{ .ppm = try std.fmt.parseInt(i32, ppm, 10), .readings = try std.fmt.parseInt(u32, readings, 10) };
-                if (w.peek() != null) surface.quantize = try flag(&w);
-                if (w.peek() != null) surface.slip = try flag(&w);
-                try self.write(.{ .surface = .{ .wake = self.wake, .shift = surface.shift, .brake_ms = surface.brake_ms, .start_ms = surface.start_ms, .lift_ms = surface.lift_ms, .adjust = surface.adjust, .slider = surface.slider, .quantize = surface.quantize, .slip = surface.slip } });
-                self.apply(.{ .surface = surface });
+                const quantize = if (w.peek() != null) try flag(&w) else false;
+                const slip = if (w.peek() != null) try flag(&w) else false;
+                if (brake_ms != self.deck.settings.brake_ms) try self.level(.{ .brake_ms = brake_ms });
+                if (start_ms != self.deck.settings.start_ms) try self.level(.{ .start_ms = start_ms });
+                if (lift_ms != self.deck.settings.lift_ms) try self.level(.{ .lift_ms = lift_ms });
+                if (shift != self.deck.shift) try self.level(.{ .shift = shift });
+                if (adjust != self.deck.adjust) try self.level(.{ .adjust = adjust });
+                if (quantize != self.deck.quantize) try self.level(.{ .quantize_kept = quantize });
+                if (slip != self.deck.slip) try self.level(.slip);
+                if (!std.mem.eql(u8, ppm, "-")) {
+                    const n = try std.fmt.parseInt(u32, readings, 10);
+                    if (self.readings != n) try self.level(.{ .slider = try std.fmt.parseInt(i32, ppm, 10) });
+                    self.readings = n;
+                }
             },
             'c' => {
                 self.wake = try num(u64, &w);
@@ -161,11 +178,15 @@ const Replay = struct {
                     self.following = true;
                     return;
                 }
+                // such a trace's TEMPO RESET, pad and 4 BEAT carry SHIFT as it was at the press
+                const carried = self.levelled and (which == .tempo_reset or which == .hot_cue or which == .four_beat) and shift != self.deck.shift;
+                if (carried) self.apply(.{ .command = .{ .shift = shift } });
                 self.apply(.{ .command = try sent(said) });
+                if (carried) self.apply(.{ .command = .{ .shift = !shift } });
             },
             's' => {
                 self.wake = try num(u64, &w);
-                const s: report.TraceState = .{
+                var s: report.TraceState = .{
                     .wake = self.wake,
                     .playing = try flag(&w),
                     .tempo = try num(i32, &w),
@@ -177,12 +198,23 @@ const Replay = struct {
                     .in = try num(u32, &w),
                     .out = try num(u32, &w),
                 };
+                const made: report.TraceState = .of(self.wake, &self.deck);
+                // the deck's levels, which a trace written before they were the deck's does not say
+                const levels = w.peek() != null;
+                if (levels) {
+                    s.shift = try flag(&w);
+                    s.brake_ms = try num(u16, &w);
+                    s.start_ms = try num(u16, &w);
+                    s.lift_ms = try num(u16, &w);
+                    s.adjust = try tag(engine.command.Adjust, &w);
+                    s.slip = try flag(&w);
+                    s.quantize = try flag(&w);
+                } else inline for (.{ "shift", "brake_ms", "start_ms", "lift_ms", "adjust", "slip", "quantize" }) |field| @field(s, field) = @field(made, field);
                 if (self.following) {
                     adopt(&self.deck, s);
                     return;
                 }
                 self.states_compared += 1;
-                const made: report.TraceState = .of(self.wake, &self.deck);
                 if (!made.same(s)) {
                     self.states_differ += 1;
                     self.differs(number, "the deck: the trace's {any}, the replay's {any}", .{ s, made });
@@ -230,6 +262,12 @@ const Replay = struct {
             },
             else => return error.UnknownLine,
         }
+    }
+
+    /// An event the trace's line stands for, written as its own line and applied.
+    fn level(self: *Replay, sent_: engine.Command) !void {
+        try self.write(.{ .command = .of(self.wake, sent_) });
+        self.apply(.{ .command = sent_ });
     }
 
     fn apply(self: *Replay, event: engine.deck.Event) void {
@@ -280,7 +318,7 @@ const no_marks: engine.deck.Marks = .{};
 /// on, LOOP IN, LOOP OUT and RELOOP read the grid too.
 fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
     return switch (kind) {
-        .load, .unload, .tempo_reset, .fade, .start, .hot_cue_up, .slip_loop_up => false,
+        .load, .unload, .tempo_reset, .fade, .start, .hot_cue_up, .slip_loop_up, .shift, .adjust, .slider, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept => false,
         .loop_in, .loop_out, .reloop => quantize,
         .hot_cue, .beat_loop, .four_beat, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_call, .loop_delete, .beat_jump, .slip_loop => true,
     };
@@ -290,16 +328,19 @@ fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
 fn sent(c: report.TraceCommand) !engine.Command {
     return switch (c.kind) {
         .load => .{ .load = .{ .of = a.loaded(0), .frames = c.frames } },
-        .tempo_reset => .{ .tempo_reset = .{ .shift = c.shift } },
-        .hot_cue => .{ .hot_cue = .{ .n = std.math.cast(u8, c.value) orelse return error.Overflow, .shift = c.shift } },
+        .hot_cue => .{ .hot_cue = std.math.cast(u8, c.value) orelse return error.Overflow },
         .hot_cue_up => .{ .hot_cue_up = std.math.cast(u8, c.value) orelse return error.Overflow },
         .beat_loop => .{ .beat_loop = std.math.cast(i8, c.value) orelse return error.Overflow },
         .slip_loop => .{ .slip_loop = std.math.cast(i8, c.value) orelse return error.Overflow },
         .slip_loop_up => .{ .slip_loop_up = std.math.cast(i8, c.value) orelse return error.Overflow },
-        .four_beat => .{ .four_beat = .{ .shift = c.shift } },
+        .shift => .{ .shift = c.shift },
+        .quantize_kept => .{ .quantize_kept = c.shift },
+        .slider => .{ .slider = c.value },
+        .adjust => .{ .adjust = std.enums.fromInt(engine.command.Adjust, c.value) orelse return error.Overflow },
+        inline .brake_ms, .start_ms, .lift_ms => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u16, c.value) orelse return error.Overflow),
         .loop_call => .{ .loop_call = if (c.shift) .previous else .next },
         .beat_jump => .{ .beat_jump = .{ .exp = std.math.cast(i8, c.value) orelse return error.Overflow, .back = c.shift } },
-        inline .unload, .loop_in, .loop_out, .reloop, .fade, .start, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
+        inline .unload, .tempo_reset, .four_beat, .slip, .quantize, .loop_in, .loop_out, .reloop, .fade, .start, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
     };
 }
 

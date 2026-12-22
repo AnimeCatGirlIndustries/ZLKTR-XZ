@@ -63,10 +63,10 @@ const Running = struct {
     /// The deck's thread started, its jog's far end first given its platter at rest and
     /// untouched at `count`, the count the case's platter starts at: what an earlier binary or
     /// case left there is not this case's, and the case's first reply moves nothing.
-    fn begin(self: *Running, surface: engine.command.Surface, count: u16) !void {
+    fn begin(self: *Running, brake_ms: u16, count: u16) !void {
         self.cache.init(&memory);
         self.thread.init(.left, &self.shared, &self.cache, &self.marks);
-        self.shared.surface.publish(&surface);
+        std.debug.assert(self.shared.commands.push(&.{ .brake_ms = brake_ms }));
         try self.show();
         (jog_far.Platter{ .count = count }).send(.jog_l);
         try self.thread.start();
@@ -225,7 +225,7 @@ const count_frames: u64 = @intCast(framesOf(1) + 1);
 test "a platter turned under a hand, through its count's wrap, is held where the counts put the track; a gap changes nothing; let go on a stopped deck, the turning jog is followed until it is still" {
     var running: Running = .{};
     // a long brake, which a let-go on a stopped deck does not use: the platter is followed
-    try running.begin(.{ .brake_ms = 2000 }, 0xff00);
+    try running.begin(2000, 0xff00);
     defer running.stop();
 
     // the platter at rest and untouched, its count just short of the wrap: the link's first
@@ -348,7 +348,7 @@ fn placeOf(r: *const engine.Report) i64 {
 test "let go on a stopped deck, at several speeds either way and however its replies come, the deck ends where every count put the track, within one count" {
     var running: Running = .{};
     // a long brake, which a let-go on a stopped deck does not use
-    try running.begin(.{ .brake_ms = 2000 }, 30_000);
+    try running.begin(2000, 30_000);
     defer running.stop();
     var platter: jog_far.Platter = .{ .count = 30_000 };
     platter.send(.jog_l);
@@ -406,7 +406,7 @@ test "let go on a stopped deck, at several speeds either way and however its rep
 
 test "a platter under the hand stopped dead from 5.6 times the record's speed: the deck at step 0 on its place, and it stays there, no crawl back" {
     var running: Running = .{};
-    try running.begin(.{}, 4000);
+    try running.begin(0, 4000);
     defer running.stop();
     var platter: jog_far.Platter = .{ .count = 4000 };
     platter.send(.jog_l);
@@ -453,7 +453,7 @@ test "a platter under the hand stopped dead from 5.6 times the record's speed: t
 
 test "a hold whose jog's link drops and comes back with the hand still on the platter is held again at once, where the deck is" {
     var running: Running = .{};
-    try running.begin(.{}, 2000);
+    try running.begin(0, 2000);
     defer running.stop();
     var platter: jog_far.Platter = .{ .count = 2000 };
     platter.send(.jog_l);
@@ -489,7 +489,7 @@ test "a hold whose jog's link drops and comes back with the hand still on the pl
 
 test "PLAY in the jog's reply moves the transport: pressed, the deck plays; pressed again, it stops" {
     var running: Running = .{};
-    try running.begin(.{}, 1000);
+    try running.begin(0, 1000);
     defer running.stop();
     var platter: jog_far.Platter = .{ .count = 1000 };
     // up first, so that the press is an edge and not a key found down at the first reply
@@ -536,7 +536,7 @@ fn playingPastCue(r: *const Running) bool {
 
 test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from there while held and is back on it, stopped, when let go; stopped elsewhere it moves the cue point there; on a playing deck it goes back to the cue point and stops" {
     var running: Running = .{};
-    try running.begin(.{}, 1000);
+    try running.begin(0, 1000);
     defer running.stop();
     var platter: jog_far.Platter = .{ .count = 1000 };
     // a loaded deck stands on its cue point, the track's first frame. CUE up first, so that
@@ -595,7 +595,7 @@ test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from 
 
 test "the jog's link lost while CUE is held is CUE let go: the deck is back on its cue point, stopped, and stays there when the link answers again with CUE up" {
     var running: Running = .{};
-    try running.begin(.{}, 1000);
+    try running.begin(0, 1000);
     defer running.stop();
     var platter: jog_far.Platter = .{ .count = 1000 };
     try running.until(onCueFirstFrame, "on its cue point, the first frame, at a load");
@@ -665,9 +665,9 @@ fn powerAtRest() !void {
 
 test "the deck reads its jog while the controls thread writes the jog's display to the same node" {
     var running: Running = .{};
-    try running.begin(.{}, 500);
+    try running.begin(0, 500);
     defer running.stop();
-    // the controls thread with the deck's own ring, surface and report, the disk's as stubs
+    // the controls thread with the deck's own ring and report, the disk's as stubs
     const Disk = struct {
         requests: deck.disk.request.Ring = .{},
         lanes: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Said) = @splat(.{}),
@@ -691,8 +691,8 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     try powerAtRest();
     var controls: Controls = undefined;
     controls.init(&shared, .{
-        .{ .commands = &running.shared.commands, .surface = &running.shared.surface, .report = &running.shared.report, .points = &running.shared.points },
-        .{ .commands = &other.commands, .surface = &other.surface, .report = &other.report, .points = &other.points },
+        .{ .commands = &running.shared.commands, .report = &running.shared.report, .points = &running.shared.points },
+        .{ .commands = &other.commands, .report = &other.report, .points = &other.points },
     }, .{ .requests = &disk.requests, .wake = disk_wake, .lanes = &disk.lanes, .read = &disk.read, .overviews = &disk.overviews, .artworks = &disk.artworks, .marks = &disk.marks, .browser = &disk.browser }, &screen);
     try controls.start();
     defer controls.stop();

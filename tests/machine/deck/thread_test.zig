@@ -94,8 +94,6 @@ const Running = struct {
     started: bool = false,
     /// Which deck it is, once begun.
     which: board.Deck = .left,
-    /// The slider's readings published.
-    readings: u32 = 0,
     /// The jog's display, written once as the controls thread first writes it.
     display: deck.links.Link = undefined,
 
@@ -161,10 +159,9 @@ const Running = struct {
         pressPlay(jogOf(self.which));
     }
 
-    /// The tempo slider read at `ppm`, published as the controls publish it.
+    /// The tempo slider read at `ppm`, sent as the controls send it.
     fn tempo(self: *Running, ppm: i32) void {
-        self.readings += 1;
-        self.shared.surface.publish(&.{ .slider = .{ .ppm = ppm, .readings = self.readings } });
+        std.debug.assert(self.shared.commands.push(&.{ .slider = ppm }));
     }
 
     /// The deck's report and counts as they now stand: a read that met a write keeps the

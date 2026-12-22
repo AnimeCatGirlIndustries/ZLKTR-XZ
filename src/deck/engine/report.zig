@@ -79,6 +79,9 @@ pub const Report = struct {
     tempo: i32,
     /// The jog's top touched, as its latest reply had it.
     touch: bool = false,
+    /// SLIP on and QUANTIZE on: the deck's own levels, turned over by their keys.
+    slip_on: bool = false,
+    quantize: bool = false,
     transport: deck.Transport,
     /// 1 when the deck's track missed frames in the last block, else 0.
     starved: u8,
@@ -201,6 +204,8 @@ pub fn of(d: *const deck.Deck, last: Last, device: Device, touch: bool) Report {
         .frames = if (loaded) |playing| playing.frames else 0,
         .tempo = d.tempo.ppm,
         .touch = touch,
+        .slip_on = d.slip,
+        .quantize = d.quantize,
         .transport = if (loaded) |playing| playing.transport else .stopped,
         .starved = last.starved,
         .phase = device.phase,
@@ -322,14 +327,13 @@ pub const Counts = struct {
 };
 
 /// A line of a deck's trace: every input the deck's state took, in the order its thread took
-/// them (its jog's replies, its surface, its commands), what it was when one of those changed
+/// them (its jog's replies, its commands), what it was when one of those changed
 /// it, and every block it made. So a replay given the inputs remakes the blocks.
 pub const Trace = union(enum) {
     reply: TraceReply,
     /// The jog's link not answering, at this wake: the tracker let go (`Tracker.lost`).
     lost: u64,
     block: TraceBlock,
-    surface: TraceSurface,
     command: TraceCommand,
     state: TraceState,
 };
@@ -348,20 +352,6 @@ pub const TraceReply = struct {
     wake: u64,
 };
 
-/// The surface the deck read at a turn's wake, when it was new.
-pub const TraceSurface = struct {
-    wake: u64,
-    shift: bool,
-    brake_ms: u16,
-    start_ms: u16,
-    lift_ms: u16,
-    adjust: command.Adjust,
-    /// The slider's reading, when it has been read.
-    slider: ?command.Slider,
-    quantize: bool = false,
-    slip: bool = false,
-};
-
 /// A command the deck took from its ring at a turn's wake. A load says the track's length:
 /// the arena's handle is this run's alone.
 pub const TraceCommand = struct {
@@ -369,11 +359,12 @@ pub const TraceCommand = struct {
     kind: std.meta.Tag(command.Command),
     /// A load's track length; 0 for any other.
     frames: u32,
-    /// The command's one flag: SHIFT at TEMPO RESET, at a hot cue's pad and at 4 BEAT; CALL
-    /// to the loop before; a jump of beats back. False for any other.
+    /// The command's one flag: SHIFT down; QUANTIZE as kept; CALL to the loop before; a jump
+    /// of beats back. False for any other.
     shift: bool,
     /// The command's one number: a hot cue's, pressed or let go; a beat loop's, a slip
-    /// loop's (pressed or let go) or a beat jump's power of two. 0 for any other.
+    /// loop's (pressed or let go) or a beat jump's power of two; the slider's parts a
+    /// million; a vinyl time's ms; the loop's end held (`Adjust`'s number). 0 for any other.
     value: i32 = 0,
 
     /// A command as the trace says it, taken at the wake `wake`.
@@ -386,16 +377,16 @@ pub const TraceCommand = struct {
                 else => 0,
             },
             .shift = switch (sent_) {
-                .tempo_reset => |reset| reset.shift,
-                .hot_cue => |pad| pad.shift,
-                .four_beat => |key| key.shift,
+                .shift, .quantize_kept => |on| on,
                 .loop_call => |way| way == .previous,
                 .beat_jump => |jump| jump.back,
                 else => false,
             },
             .value = switch (sent_) {
-                .hot_cue => |pad| pad.n,
-                .hot_cue_up => |n| n,
+                .hot_cue, .hot_cue_up => |n| n,
+                .slider => |ppm| ppm,
+                .brake_ms, .start_ms, .lift_ms => |ms| ms,
+                .adjust => |end| @backingInt(end),
                 .beat_loop, .slip_loop, .slip_loop_up => |exp| exp,
                 .beat_jump => |jump| jump.exp,
                 else => 0,
@@ -405,7 +396,8 @@ pub const TraceCommand = struct {
 };
 
 /// What the deck is, after an input changed it: its transport, its tempo, the track it holds,
-/// its cue point and its loop. A replay of part of a trace starts from the last of these.
+/// its cue point, its loop and the levels its events set. A replay of part of a trace starts
+/// from the last of these.
 pub const TraceState = struct {
     wake: u64,
     playing: bool,
@@ -419,6 +411,13 @@ pub const TraceState = struct {
     /// The loop's start and end (a started loop's start, both 0 with none).
     in: u32,
     out: u32,
+    shift: bool = false,
+    brake_ms: u16 = 0,
+    start_ms: u16 = 0,
+    lift_ms: u16 = 0,
+    adjust: command.Adjust = .none,
+    slip: bool = false,
+    quantize: bool = false,
 
     /// The deck's state as a trace says it.
     pub fn of(wake: u64, d: *const deck.Deck) TraceState {
@@ -438,6 +437,13 @@ pub const TraceState = struct {
             .loop = loop.state,
             .in = loop.in,
             .out = loop.out,
+            .shift = d.shift,
+            .brake_ms = d.settings.brake_ms,
+            .start_ms = d.settings.start_ms,
+            .lift_ms = d.settings.lift_ms,
+            .adjust = d.adjust,
+            .slip = d.slip,
+            .quantize = d.quantize,
         };
     }
 
@@ -666,7 +672,7 @@ test "an empty deck's report: no load, no length, stopped, its tempo and the dev
     var a: Small = undefined;
     a.init(&memory);
     var out: [block.block_frames][2]f32 = undefined;
-    const tempo = sent(.{}, .{ .surface = .{ .slider = .{ .ppm = -40_000, .readings = 1 } } }).deck;
+    const tempo = sent(.{}, .{ .command = .{ .slider = -40_000 } }).deck;
     const r = deck.make(Small, &a, &out, tempo, deck.step(tempo, &idle, deck_limits, 0));
     const report = of(&r.deck, .of(&r), said, true);
     try testing.expect(report.touch);
@@ -691,7 +697,7 @@ test "a playing deck's report: its load, its length, where its next block starts
     sample.store(a.bytes(ticket).?, &@as([256][2]i32, @splat(.{ 0, 0 })));
     std.debug.assert(a.publish(ticket) == .done);
     var d = sent(.{}, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 3000 } } }).deck;
-    d = sent(d, .{ .surface = .{ .slider = .{ .ppm = 100_000, .readings = 1 } } }).deck;
+    d = sent(d, .{ .command = .{ .slider = 100_000 } }).deck;
     d = sent(d, play).deck;
     var out: [block.block_frames][2]f32 = undefined;
     const r = deck.make(Small, &a, &out, d, deck.step(d, &idle, deck_limits, 0));

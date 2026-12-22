@@ -9,9 +9,9 @@
 //! QUANTIZE (spec/controls.md, "The pads and the rest of the cue and loop keys"), LOAD and a
 //! drive's settings. The outputs are the machine's (`machine/`). The
 //! jog, PLAY and the platter's state are the deck's, read from its own link; the
-//! tempo and its lock are the deck's too. What the deck is given goes two ways: events
-//! on its ring (load, unload, TEMPO RESET, a loop key's or a pad's press), and levels in its
-//! published surface.
+//! tempo and its lock are the deck's too, and its SLIP and QUANTIZE. What the deck is given
+//! goes one way: events on its ring, in the order they happened (load, unload, a key's or a
+//! pad's press, SHIFT down and up, the slider moved, a vinyl time changed).
 //!
 //! A load is two steps with the disk thread between them. LOAD pressed asks the disk
 //! thread for a load into that deck's lane, under a number of this function's; the lane's
@@ -61,9 +61,6 @@ pub const State = struct {
     jog_display: jog_display.Mode = .simple,
     /// The mixer's settings, one for the machine: MIXER's rows, written in the mixer's frame.
     mixer: mixer_frame.Settings = .{},
-    /// QUANTIZE, one for the machine: turned over by its key, given every deck in its surface,
-    /// kept on a drive.
-    quantize: bool = (disk.preferences.Preferences{}).quantize,
     /// Each deck's pads, their mode, and its keys that are held for a second meaning.
     keys: [board.decks]Keys = @splat(.{}),
     /// Whether each deck is looping, as its report said at the last tick: what 4 BEAT's hold
@@ -194,8 +191,6 @@ pub const Input = union(enum) {
 pub const Effect = union(enum) {
     /// Put this event on this deck's ring.
     deck: struct { deck: board.Deck, command: engine.Command },
-    /// Publish this deck's surface, as `surfaceOf` makes it: its levels moved.
-    surface: board.Deck,
     /// Ask this of the disk thread.
     disk: disk.Request,
     net: net.Request,
@@ -210,10 +205,11 @@ pub const Effects = struct {
     pub const max = control_map.pads;
 
     comptime {
-        // the tick's most: each deck's two holds made, and a touch's press, which moves a
-        // deck's surface or asks one thing; QUANTIZE and a drive's settings move every deck's
-        // surface
-        std.debug.assert(max >= 2 * board.decks + board.decks);
+        // the tick's most: each deck's two holds made, and a touch's press, which sends a
+        // deck its brake and start or asks one thing; a drive's settings send every deck its
+        // three times and QUANTIZE as kept
+        std.debug.assert(max >= 2 * board.decks + 2);
+        std.debug.assert(max >= 4 * board.decks);
     }
 
     pub fn slice(self: *const Effects) []const Effect {
@@ -238,7 +234,7 @@ pub fn step(state: *State, input: Input) Effects {
                 .tempo => |deck| {
                     const d = &state.surface[@backingInt(deck)];
                     const ppm = core.control.tempo.ppm(config.control.sliders[@backingInt(deck)], surface.tempo_line, change.value);
-                    if (d.slide(ppm, change.level)) effects.add(.{ .surface = deck });
+                    if (d.slide(ppm, change.level)) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .slider = ppm } } });
                 },
                 // LOAD pressed with the browser open asks the disk thread to load the file
                 // chosen on the page shown into the deck's lane, under the next number; on a
@@ -297,7 +293,7 @@ pub fn step(state: *State, input: Input) Effects {
                     const was = d.down();
                     d.shift = d.shift.next(change.value != 0, now, surface.cool_down_ns);
                     d.follow(now);
-                    if (d.down() != was) effects.add(.{ .surface = deck });
+                    if (d.down() != was) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .shift = d.down() } } });
                 },
                 // JOG MODE, the button printed "VINYL": held, the brake knob sets the lift;
                 // let go, it cools down as SHIFT does. The deck is given nothing of it.
@@ -306,18 +302,14 @@ pub fn step(state: *State, input: Input) Effects {
                     d.jog_mode = d.jog_mode.next(change.value != 0, now, surface.cool_down_ns);
                     d.follow(now);
                 },
-                // TEMPO RESET pressed: the deck's rule, sent with whether SHIFT is down, not
-                // cooling.
+                // TEMPO RESET pressed: the deck's rule, by SHIFT as the deck was sent it.
                 .tempo_reset => |deck| {
-                    if (!change.level and change.value != 0) {
-                        const shift = state.surface[@backingInt(deck)].down();
-                        effects.add(.{ .deck = .{ .deck = deck, .command = .{ .tempo_reset = .{ .shift = shift } } } });
-                    }
+                    if (!change.level and change.value != 0) effects.add(.{ .deck = .{ .deck = deck, .command = .tempo_reset } });
                 },
                 // The loop keys: each press an event on its deck's ring. What it does, and whether it
-                // is refused, is the deck's, which alone knows its loop; SHIFT with IN it reads in
-                // its surface. IN and OUT held are levels on the surface too: on a looping deck the
-                // jog moves that end while one is (IN and OUT ADJUST).
+                // is refused, is the deck's, which alone knows its loop and holds SHIFT as
+                // it was sent. IN and OUT going down and coming up are events too: on a looping
+                // deck the jog moves that end while one is held (IN and OUT ADJUST).
                 // LOOP IN held on past `loop_hold_ms` is one event more, sent on the tick.
                 .loop_in => |deck| {
                     const held = &state.keys[@backingInt(deck)].loop_in;
@@ -330,23 +322,21 @@ pub fn step(state: *State, input: Input) Effects {
                     const d = &state.surface[@backingInt(deck)];
                     const was = d.adjust();
                     d.loop_in = change.value != 0;
-                    if (d.adjust() != was) effects.add(.{ .surface = deck });
+                    if (d.adjust() != was) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .adjust = d.adjust() } } });
                 },
                 .loop_out => |deck| {
                     if (!change.level and change.value != 0) effects.add(.{ .deck = .{ .deck = deck, .command = .loop_out } });
                     const d = &state.surface[@backingInt(deck)];
                     const was = d.adjust();
                     d.loop_out = change.value != 0;
-                    if (d.adjust() != was) effects.add(.{ .surface = deck });
+                    if (d.adjust() != was) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .adjust = d.adjust() } } });
                 },
                 .reloop => |deck| if (!change.level and change.value != 0) {
                     effects.add(.{ .deck = .{ .deck = deck, .command = .reloop } });
                 },
-                // SLIP pressed turns its deck's level over: the deck is given it in its surface.
+                // SLIP pressed: the deck's own level, which it turns over.
                 .slip => |deck| if (!change.level and change.value != 0) {
-                    const d = &state.surface[@backingInt(deck)];
-                    d.slip = !d.slip;
-                    effects.add(.{ .surface = deck });
+                    effects.add(.{ .deck = .{ .deck = deck, .command = .slip } });
                 },
                 // A pad mode key pressed chooses what the deck's pads send. A pad that is
                 // down in the mode left is let go first: its hot cue's or its slip loop's
@@ -388,7 +378,7 @@ pub fn step(state: *State, input: Input) Effects {
                         }
                     } else if (!change.level) {
                         const command: engine.Command = switch (k.mode) {
-                            .hot_cue => .{ .hot_cue = .{ .n = pad.n, .shift = state.surface[@backingInt(pad.deck)].down() } },
+                            .hot_cue => .{ .hot_cue = pad.n },
                             .beat_loop => .{ .beat_loop = beats(pad.n) },
                             .slip_loop => .{ .slip_loop = beats(pad.n) },
                             .beat_jump => .{ .beat_jump = .{ .exp = pad.n / 2, .back = pad.n % 2 == 0 } },
@@ -407,7 +397,7 @@ pub fn step(state: *State, input: Input) Effects {
                     if (change.value == 0) {
                         held.* = .idle;
                     } else if (!change.level) {
-                        effects.add(.{ .deck = .{ .deck = deck, .command = .{ .four_beat = .{ .shift = state.surface[d].down() } } } });
+                        effects.add(.{ .deck = .{ .deck = deck, .command = .four_beat } });
                         held.* = if (state.looping[d]) .idle else .{ .since = change.t_ns };
                     }
                 },
@@ -424,20 +414,20 @@ pub fn step(state: *State, input: Input) Effects {
                 .delete => |deck| if (!change.level and change.value != 0) {
                     effects.add(.{ .deck = .{ .deck = deck, .command = .loop_delete } });
                 },
-                // QUANTIZE pressed turns the level over, for every deck: a hand's change, kept
-                // on a drive.
+                // QUANTIZE pressed, one key for every deck: each deck turns its own over. A
+                // hand's change, kept on a drive from what the decks report.
                 .quantize => if (!change.level and change.value != 0) {
-                    state.quantize = !state.quantize;
                     state.changed +%= 1;
-                    for (std.enums.values(board.Deck)) |deck| effects.add(.{ .surface = deck });
+                    for (std.enums.values(board.Deck)) |deck| effects.add(.{ .deck = .{ .deck = deck, .command = .quantize } });
                 },
                 // VINYL SPEED ADJUST: the brake, the start or the lift, whichever it sets now,
                 // once it has caught the value; a turn past its dead band shows the overlay.
                 .vinyl_speed => |deck| {
                     const d = &state.surface[@backingInt(deck)];
+                    const was = d.vinyl.times;
                     if (d.turned(change.value, change.level, change.t_ns)) {
                         state.changed +%= 1;
-                        effects.add(.{ .surface = deck });
+                        timesSent(&effects, deck, was, d.vinyl.times);
                     }
                 },
             }
@@ -515,12 +505,11 @@ pub fn step(state: *State, input: Input) Effects {
             if (state.changed != 0) return effects;
             state.jog_display = read.jog_display;
             state.mixer = read.mixer;
-            const quantize_was = state.quantize;
-            state.quantize = read.quantize;
             for (&state.surface, read.deck, std.enums.values(board.Deck)) |*d, kept, deck| {
-                const was = d.published(quantize_was);
+                const was = d.vinyl.times;
                 d.vinyl.apply(kept);
-                if (!std.meta.eql(was, d.published(state.quantize))) effects.add(.{ .surface = deck });
+                timesSent(&effects, deck, was, d.vinyl.times);
+                effects.add(.{ .deck = .{ .deck = deck, .command = .{ .quantize_kept = read.quantize } } });
             }
         },
     }
@@ -557,9 +546,10 @@ fn touched(state: *State, at: touch.Point, down: bool, t_ns: u64, effects: *Effe
             // the knob's rows: a touch does nothing to them, and `hit` gives none of them
             .brake, .start, .lift => continue,
         };
+        const was = s.times;
         s.choose(preset);
         state.changed +%= 1;
-        effects.add(.{ .surface = deck });
+        timesSent(effects, deck, was, s.times);
     }
     if (covered or !down) return;
     if (state.pairing) |p| {
@@ -677,10 +667,11 @@ fn askBrowse(state: *State, effects: *Effects, action: disk.browser.Action) void
     state.browser.?.pending = true;
 }
 
-/// What a deck is given in its published surface: its own levels, its SLIP among them, and
-/// the machine's QUANTIZE.
-pub fn surfaceOf(state: *const State, deck: board.Deck) engine.command.Surface {
-    return state.surface[@backingInt(deck)].published(state.quantize);
+/// Each of a deck's vinyl times that moved, sent it as its event.
+fn timesSent(effects: *Effects, deck: board.Deck, was: core.control.vinyl.Times, now: core.control.vinyl.Times) void {
+    if (now.brake_ms != was.brake_ms) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .brake_ms = @intCast(now.brake_ms) } } });
+    if (now.start_ms != was.start_ms) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .start_ms = @intCast(now.start_ms) } } });
+    if (now.lift_ms != was.lift_ms) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .lift_ms = @intCast(now.lift_ms) } } });
 }
 
 /// The beats a pad's loop is long, as a power of two: the pads 1/4, 1/2, 1, 2, 4, 8, 16, 32.
@@ -688,9 +679,10 @@ fn beats(pad: u3) i8 {
     return @as(i8, pad) - 2;
 }
 
-/// What the controls hold of the settings kept on a drive, as the disk thread is given it.
-pub fn preferences(state: *const State) disk.preferences.Preferences {
-    var out: disk.preferences.Preferences = .{ .jog_display = state.jog_display, .mixer = state.mixer, .quantize = state.quantize };
+/// The settings kept on a drive, as the disk thread is given them: what the controls hold,
+/// and `quantize`, the decks' own as their report says it.
+pub fn preferences(state: *const State, quantize: bool) disk.preferences.Preferences {
+    var out: disk.preferences.Preferences = .{ .jog_display = state.jog_display, .mixer = state.mixer, .quantize = quantize };
     for (&out.deck, state.surface) |*kept, d| kept.* = d.vinyl.kept();
     return out;
 }
@@ -743,32 +735,23 @@ fn expectCommands(deck: board.Deck, commands: []const engine.Command, effects: E
     for (commands, effects.slice()) |command, effect| try testing.expectEqual(Effect{ .deck = .{ .deck = deck, .command = command } }, effect);
 }
 
-fn expectSurface(deck: board.Deck, effects: Effects) !void {
-    try testing.expectEqual(@as(usize, 1), effects.slice().len);
-    try testing.expectEqual(Effect{ .surface = deck }, effects.slice()[0]);
-}
-
 test "a TEMPO slider moved gives its deck the tempo its reading asks, and the other deck nothing" {
     var state: State = .{};
     // the left slider at its top stop: a tenth slower
-    try expectSurface(.left, step(&state, changed(.{ .tempo = .left }, 16354)));
-    try testing.expectEqual(engine.command.Slider{ .ppm = -100_000, .readings = 1 }, surfaceOf(&state, .left).slider.?);
-    try testing.expectEqual(@as(?engine.command.Slider, null), surfaceOf(&state, .right).slider);
+    try expectCommand(.left, .{ .slider = -100_000 }, step(&state, changed(.{ .tempo = .left }, 16354)));
     // the right slider at its bottom stop: a tenth faster
-    try expectSurface(.right, step(&state, changed(.{ .tempo = .right }, 15)));
-    try testing.expectEqual(@as(i32, 100_000), surfaceOf(&state, .right).slider.?.ppm);
+    try expectCommand(.right, .{ .slider = 100_000 }, step(&state, changed(.{ .tempo = .right }, 15)));
 }
 
 test "a slider at rest in its centre asks the track's own speed, once: its wandering there gives nothing more; a level is given again" {
     var state: State = .{};
-    try expectSurface(.left, step(&state, level(.{ .tempo = .left }, 8130)));
+    try expectCommand(.left, .{ .slider = 0 }, step(&state, level(.{ .tempo = .left }, 8130)));
     for ([_]u16{ 8131, 8128, 8140, 8100, 8130 }) |reading| try expectNothing(step(&state, changed(.{ .tempo = .left }, reading)));
     // the link's replies were lost and it answers again: the slider has not moved, and is
     // where it stands
-    try expectSurface(.left, step(&state, level(.{ .tempo = .left }, 8130)));
+    try expectCommand(.left, .{ .slider = 0 }, step(&state, level(.{ .tempo = .left }, 8130)));
     // out of the hold it is another tempo
-    try expectSurface(.left, step(&state, changed(.{ .tempo = .left }, 8130 + 97)));
-    try testing.expectEqual(engine.command.Slider{ .ppm = core.control.tempo.ppm(config.control.sliders[0], surface.tempo_line, 8130 + 97), .readings = 3 }, surfaceOf(&state, .left).slider.?);
+    try expectCommand(.left, .{ .slider = core.control.tempo.ppm(config.control.sliders[0], surface.tempo_line, 8130 + 97) }, step(&state, changed(.{ .tempo = .left }, 8130 + 97)));
 }
 
 test "JOG MODE pressed gives the deck nothing: held it only turns the brake knob to the lift" {
@@ -778,29 +761,27 @@ test "JOG MODE pressed gives the deck nothing: held it only turns the brake knob
     try expectNothing(step(&state, changed(.{ .jog_mode = .left }, 0)));
 }
 
-test "TEMPO RESET is sent with SHIFT down, and without in SHIFT's cool-down; a press found down after a gap is nothing; let go is nothing" {
+test "TEMPO RESET is sent at a press, after SHIFT's own events in the order they happened; a press found down after a gap is nothing; let go is nothing" {
     var state: State = .{};
-    try expectCommand(.left, .{ .tempo_reset = .{ .shift = false } }, step(&state, changedAt(.{ .tempo_reset = .left }, 1, 10)));
+    try expectCommand(.left, .tempo_reset, step(&state, changedAt(.{ .tempo_reset = .left }, 1, 10)));
     try expectNothing(step(&state, changedAt(.{ .tempo_reset = .left }, 0, 20)));
-    // SHIFT held: SHIFT given the deck, and TEMPO RESET carries it
-    try expectSurface(.left, step(&state, changedAt(.{ .shift = .left }, 1, 30)));
-    try expectCommand(.left, .{ .tempo_reset = .{ .shift = true } }, step(&state, changedAt(.{ .tempo_reset = .left }, 1, 40)));
+    // SHIFT held: the deck is sent it before the press
+    try expectCommand(.left, .{ .shift = true }, step(&state, changedAt(.{ .shift = .left }, 1, 30)));
+    try expectCommand(.left, .tempo_reset, step(&state, changedAt(.{ .tempo_reset = .left }, 1, 40)));
     _ = step(&state, changedAt(.{ .tempo_reset = .left }, 0, 50));
-    // SHIFT let go: within its cool-down TEMPO RESET is not shifted
-    try expectSurface(.left, step(&state, changedAt(.{ .shift = .left }, 0, 60)));
-    try expectCommand(.left, .{ .tempo_reset = .{ .shift = false } }, step(&state, changedAt(.{ .tempo_reset = .left }, 1, 70)));
+    // SHIFT let go: the deck is sent it up at once, cool-down or not
+    try expectCommand(.left, .{ .shift = false }, step(&state, changedAt(.{ .shift = .left }, 0, 60)));
+    try expectCommand(.left, .tempo_reset, step(&state, changedAt(.{ .tempo_reset = .left }, 1, 70)));
     // found down after a gap: no press; let go and pressed, one
     try expectNothing(step(&state, level(.{ .tempo_reset = .right }, 1)));
     try expectNothing(step(&state, changed(.{ .tempo_reset = .right }, 0)));
-    try expectCommand(.right, .{ .tempo_reset = .{ .shift = false } }, step(&state, changed(.{ .tempo_reset = .right }, 1)));
+    try expectCommand(.right, .tempo_reset, step(&state, changed(.{ .tempo_reset = .right }, 1)));
 }
 
 test "SHIFT is given the deck down at once and up at once: its cool-down is the knob's alone" {
     var state: State = .{};
-    try expectSurface(.right, step(&state, changedAt(.{ .shift = .right }, 1, 100)));
-    try testing.expect(surfaceOf(&state, .right).shift);
-    try expectSurface(.right, step(&state, changedAt(.{ .shift = .right }, 0, 200)));
-    try testing.expect(!surfaceOf(&state, .right).shift);
+    try expectCommand(.right, .{ .shift = true }, step(&state, changedAt(.{ .shift = .right }, 1, 100)));
+    try expectCommand(.right, .{ .shift = false }, step(&state, changedAt(.{ .shift = .right }, 0, 200)));
     // up told again as a level: nothing
     try expectNothing(step(&state, level(.{ .shift = .right }, 0)));
     // nor the tick that ends the cool-down
@@ -1103,34 +1084,26 @@ test "VINYL SPEED ADJUST sets the brake, given the deck; with SHIFT held or in i
     // power-on: the knob on the brake's 0, a level: caught, nothing given
     try expectNothing(step(&state, level(.{ .vinyl_speed = .left }, 0)));
     try testing.expect(state.surface[0].vinyl.knob.caught);
-    try expectSurface(.left, step(&state, knobAt(.left, 200, 1_000)));
-    const brake = knobMs(200, .brake);
-    try testing.expectEqual(brake, surfaceOf(&state, .left).brake_ms);
+    try expectCommand(.left, .{ .brake_ms = knobMs(200, .brake) }, step(&state, knobAt(.left, 200, 1_000)));
     // SHIFT held: the start, at 0, which the knob at 200 must come back to
     _ = step(&state, changedAt(.{ .shift = .left }, 1, 1_100));
     try expectNothing(step(&state, knobAt(.left, 300, 1_200)));
     // on the start's 0: caught, and nothing moved
     try expectNothing(step(&state, knobAt(.left, 0, 1_300)));
     try testing.expect(state.surface[0].vinyl.knob.caught);
-    try expectSurface(.left, step(&state, knobAt(.left, 100, 1_400)));
-    try testing.expectEqual(knobMs(100, .start), surfaceOf(&state, .left).start_ms);
-    try testing.expectEqual(brake, surfaceOf(&state, .left).brake_ms);
+    try expectCommand(.left, .{ .start_ms = knobMs(100, .start) }, step(&state, knobAt(.left, 100, 1_400)));
     // SHIFT let go: still the start through its cool-down
     _ = step(&state, changedAt(.{ .shift = .left }, 0, 1_500));
-    try expectSurface(.left, step(&state, knobAt(.left, 120, 1_600)));
-    try testing.expectEqual(knobMs(120, .start), surfaceOf(&state, .left).start_ms);
+    try expectCommand(.left, .{ .start_ms = knobMs(120, .start) }, step(&state, knobAt(.left, 120, 1_600)));
     // the cool-down over at the tick: the brake again, which the knob must reach
     _ = step(&state, tickAt(1_500 + config.control.shift_cool_down_ms));
     try expectNothing(step(&state, knobAt(.left, 150, 2_100)));
-    try expectSurface(.left, step(&state, knobAt(.left, 220, 2_200)));
-    try testing.expectEqual(knobMs(220, .brake), surfaceOf(&state, .left).brake_ms);
+    try expectCommand(.left, .{ .brake_ms = knobMs(220, .brake) }, step(&state, knobAt(.left, 220, 2_200)));
     // JOG MODE held: the lift, caught when the knob reaches it
     _ = step(&state, changedAt(.{ .jog_mode = .left }, 1, 2_300));
     const lift = liftReadingOf((core.control.vinyl.Times{}).lift_ms);
     try expectNothing(step(&state, knobAt(.left, lift + 20, 2_400)));
-    try expectSurface(.left, step(&state, knobAt(.left, lift - 10, 2_500)));
-    try testing.expectEqual(knobMs(lift - 10, .lift), surfaceOf(&state, .left).lift_ms);
-    try testing.expectEqual(knobMs(220, .brake), surfaceOf(&state, .left).brake_ms);
+    try expectCommand(.left, .{ .lift_ms = knobMs(lift - 10, .lift) }, step(&state, knobAt(.left, lift - 10, 2_500)));
     // let go, and its cool-down over: the brake again, not caught
     _ = step(&state, changedAt(.{ .jog_mode = .left }, 0, 2_600));
     _ = step(&state, tickAt(2_600 + config.control.shift_cool_down_ms));
@@ -1141,7 +1114,7 @@ test "VINYL SPEED ADJUST sets the brake, given the deck; with SHIFT held or in i
 test "a knob's wobble within its dead band is nothing: no value moves and the overlay is not kept up" {
     var state: State = .{};
     _ = step(&state, level(.{ .vinyl_speed = .right }, 0));
-    try expectSurface(.right, step(&state, knobAt(.right, 400, 5_000)));
+    try expectCommand(.right, .{ .brake_ms = knobMs(400, .brake) }, step(&state, knobAt(.right, 400, 5_000)));
     const overlay = state.surface[1].overlay;
     for ([_]u16{ 401, 399, 400 + config.control.knob_dead_band, 400 - config.control.knob_dead_band }) |r| {
         try expectNothing(step(&state, knobAt(.right, r, 6_000)));
@@ -1177,11 +1150,11 @@ test "the overlay's lock: touched on the whole panel it locks; the knob then set
     try testing.expect(state.surface[0].vinyl.locked);
     try testing.expectEqual(whole + 10, state.surface[0].overlay.adjusted_ns);
     _ = step(&state, lifted(whole + 20));
-    const held = surfaceOf(&state, .left);
+    const held = state.surface[0].vinyl.times;
     try expectNothing(tap(&state, touchOn(.left, .power, whole + 25)));
     _ = step(&state, lifted(whole + 25));
     try expectNothing(step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = config.control.vinyl_top, .t_ns = whole + 30, .level = false } }));
-    try testing.expectEqual(held, surfaceOf(&state, .left));
+    try testing.expectEqual(held, state.surface[0].vinyl.times);
     try testing.expectEqual(whole + 30, state.surface[0].overlay.adjusted_ns);
     // unlocked: the knob stands at the top and the brake low, so it catches up first
     _ = tap(&state, touchOn(.left, .lock, whole + 40));
@@ -1189,8 +1162,7 @@ test "the overlay's lock: touched on the whole panel it locks; the knob then set
     try testing.expect(!state.surface[0].vinyl.locked);
     try testing.expect(!state.surface[0].vinyl.knob.caught);
     try expectNothing(step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 900, .t_ns = whole + 60, .level = false } }));
-    try expectSurface(.left, step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 0, .t_ns = whole + 70, .level = false } }));
-    try testing.expectEqual(@as(u16, 0), surfaceOf(&state, .left).brake_ms);
+    try expectCommand(.left, .{ .brake_ms = 0 }, step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 0, .t_ns = whole + 70, .level = false } }));
 }
 
 test "a time preset touched sets brake and start and is given the deck; the knob catches up with it" {
@@ -1199,15 +1171,13 @@ test "a time preset touched sets brake and start and is given the deck; the knob
     _ = step(&state, level(.{ .vinyl_speed = .right }, 0));
     _ = step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .right }, .value = 20, .t_ns = t, .level = false } });
     const whole = t + overlay_times.pop_ns;
-    try expectSurface(.right, tap(&state, touchOn(.right, .turntable, whole)));
+    try expectCommands(.right, &.{ .{ .brake_ms = 700 }, .{ .start_ms = 700 } }, tap(&state, touchOn(.right, .turntable, whole)));
     _ = step(&state, lifted(whole));
-    try testing.expectEqual(@as(u16, 700), surfaceOf(&state, .right).brake_ms);
-    try testing.expectEqual(@as(u16, 700), surfaceOf(&state, .right).start_ms);
     try testing.expect(!state.surface[1].vinyl.knob.caught);
     try expectNothing(step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .right }, .value = 140, .t_ns = whole + 1, .level = false } }));
-    try expectSurface(.right, step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .right }, .value = 150, .t_ns = whole + 2, .level = false } }));
-    try testing.expectEqual(knobMs(150, .brake), surfaceOf(&state, .right).brake_ms);
-    try expectSurface(.right, tap(&state, touchOn(.right, .power, whole + 3)));
+    try expectCommand(.right, .{ .brake_ms = knobMs(150, .brake) }, step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .right }, .value = 150, .t_ns = whole + 2, .level = false } }));
+    const power = core.control.vinyl.Preset.power.times();
+    try expectCommands(.right, &.{ .{ .brake_ms = @intCast(power.brake_ms) }, .{ .start_ms = @intCast(power.start_ms) } }, tap(&state, touchOn(.right, .power, whole + 3)));
     _ = step(&state, lifted(whole + 3));
     try testing.expect(core.control.vinyl.Preset.power.holds(state.surface[1].vinyl));
 }
@@ -1254,12 +1224,11 @@ test "a touch on a deck's block on its flank opens its overlay at any time, lock
 test "the knob's place at power-on sets nothing: the held value stands, and the knob catches up to it" {
     var state: State = .{};
     try expectNothing(step(&state, level(.{ .vinyl_speed = .left }, 511)));
-    try testing.expectEqual(@as(u16, 0), surfaceOf(&state, .left).brake_ms);
+    try testing.expectEqual(@as(u32, 0), state.surface[0].vinyl.times.brake_ms);
     try testing.expect(!state.surface[0].vinyl.knob.caught);
     // turned down through 0: caught at once, and the brake set where it stands
     try expectNothing(step(&state, knobAt(.left, 0, 5_000)));
-    try expectSurface(.left, step(&state, knobAt(.left, 100, 6_000)));
-    try testing.expectEqual(knobMs(100, .brake), surfaceOf(&state, .left).brake_ms);
+    try expectCommand(.left, .{ .brake_ms = knobMs(100, .brake) }, step(&state, knobAt(.left, 100, 6_000)));
 }
 
 test "a hand's change is counted: a knob's turn that sets a value, a preset, the lock; not a turn that sets nothing" {
@@ -1280,7 +1249,7 @@ test "a hand's change is counted: a knob's turn that sets a value, a preset, the
     _ = tap(&state, touchOn(.right, .power, whole + 3));
     _ = step(&state, lifted(whole + 3));
     try testing.expectEqual(@as(u32, 4), state.changed);
-    try testing.expectEqual(core.control.vinyl.Kept{ .brake_ms = 4_000, .start_ms = 2_000, .lift_ms = (core.control.vinyl.Times{}).lift_ms, .locked = false }, preferences(&state).deck[1]);
+    try testing.expectEqual(core.control.vinyl.Kept{ .brake_ms = 4_000, .start_ms = 2_000, .lift_ms = (core.control.vinyl.Times{}).lift_ms, .locked = false }, preferences(&state, true).deck[1]);
 }
 
 test "a touch on MIXER's row steps that setting to its next value, round to its first, and is a hand's change kept on a drive; a drive's mixer settings are applied as the rest" {
@@ -1305,7 +1274,7 @@ test "a touch on MIXER's row steps that setting to its next value, round to its 
         _ = step(&state, lifted(6 * std.time.ns_per_s));
     }
     try testing.expectEqual(mixer_frame.Settings{ .peak_limiter = false, .booth_attenuator = .minus6db }, state.mixer);
-    try testing.expectEqual(state.mixer, preferences(&state).mixer);
+    try testing.expectEqual(state.mixer, preferences(&state, true).mixer);
     // a drive's, before any hand's change, applied
     var fresh: State = .{};
     var read: disk.preferences.Preferences = .{};
@@ -1321,14 +1290,22 @@ test "a drive's settings are applied while no hand has changed anything: each de
     read.deck[0] = .{ .brake_ms = 1_000, .start_ms = 500, .lift_ms = 300, .locked = true };
     read.deck[1] = (core.control.Vinyl{}).kept();
     read.jog_display = .artwork;
-    // the right deck's are its own already: only the left is given
-    try expectSurface(.left, step(&state, .{ .preferences = read }));
-    try testing.expectEqual(engine.command.Surface{ .brake_ms = 1_000, .start_ms = 500, .lift_ms = 300, .quantize = true }, surfaceOf(&state, .left));
+    // the right deck's times are its own already: only the left is sent its three; each is
+    // sent QUANTIZE as it was kept
+    const applied = step(&state, .{ .preferences = read });
+    const want = [_]Effect{
+        .{ .deck = .{ .deck = .left, .command = .{ .brake_ms = 1_000 } } },
+        .{ .deck = .{ .deck = .left, .command = .{ .start_ms = 500 } } },
+        .{ .deck = .{ .deck = .left, .command = .{ .lift_ms = 300 } } },
+        .{ .deck = .{ .deck = .left, .command = .{ .quantize_kept = true } } },
+        .{ .deck = .{ .deck = .right, .command = .{ .quantize_kept = true } } },
+    };
+    try testing.expectEqualSlices(Effect, &want, applied.slice());
     try testing.expect(state.surface[0].vinyl.locked);
     try testing.expect(!state.surface[0].vinyl.knob.caught);
     try testing.expectEqual(@as(u32, 0), state.changed);
     try testing.expectEqual(jog_display.Mode.artwork, state.jog_display);
-    try testing.expectEqual(read, preferences(&state));
+    try testing.expectEqual(read, preferences(&state, read.quantize));
     // a hand's change on the right deck; then another drive's file: not applied to either
     _ = step(&state, level(.{ .vinyl_speed = .right }, 0));
     _ = step(&state, knobAt(.right, 100, 5_000));
@@ -1336,19 +1313,23 @@ test "a drive's settings are applied while no hand has changed anything: each de
     read.deck[0].brake_ms = 3_000;
     read.jog_display = .info;
     try expectNothing(step(&state, .{ .preferences = read }));
-    try testing.expectEqual(@as(u16, 1_000), surfaceOf(&state, .left).brake_ms);
+    try testing.expectEqual(@as(u32, 1_000), state.surface[0].vinyl.times.brake_ms);
     try testing.expectEqual(jog_display.Mode.artwork, state.jog_display);
 }
 
-test "a drive's settings that move both decks' surfaces give each its own" {
+test "a drive's settings that move both decks' times send each its own" {
     var state: State = .{};
     var read: disk.preferences.Preferences = .{};
     read.deck[0].brake_ms = 700;
     read.deck[1].start_ms = 700;
     const effects = step(&state, .{ .preferences = read });
-    try testing.expectEqual(@as(usize, board.decks), effects.slice().len);
-    try testing.expectEqual(Effect{ .surface = .left }, effects.slice()[0]);
-    try testing.expectEqual(Effect{ .surface = .right }, effects.slice()[1]);
+    const want = [_]Effect{
+        .{ .deck = .{ .deck = .left, .command = .{ .brake_ms = 700 } } },
+        .{ .deck = .{ .deck = .left, .command = .{ .quantize_kept = true } } },
+        .{ .deck = .{ .deck = .right, .command = .{ .start_ms = 700 } } },
+        .{ .deck = .{ .deck = .right, .command = .{ .quantize_kept = true } } },
+    };
+    try testing.expectEqualSlices(Effect, &want, effects.slice());
 }
 
 test "the most an input does: a pad mode key pressed with every pad of its deck down as a hot cue, each let go" {
@@ -1386,43 +1367,36 @@ test "no input leaves more to be done than an input may" {
     }
 }
 
-/// A press's event on the deck's ring, then the surface it changed.
-fn expectCommandAndSurface(deck: board.Deck, command: engine.Command, effects: Effects) !void {
-    try testing.expectEqual(@as(usize, 2), effects.slice().len);
-    try testing.expectEqual(Effect{ .deck = .{ .deck = deck, .command = command } }, effects.slice()[0]);
-    try testing.expectEqual(Effect{ .surface = deck }, effects.slice()[1]);
-}
-
 test "LOOP IN, LOOP OUT and RELOOP/EXIT pressed are each its event on that deck's ring, SHIFT or not; let go, or found down after a gap, no event" {
     var state: State = .{};
-    try expectCommandAndSurface(.left, .loop_in, step(&state, changed(.{ .loop_in = .left }, 1)));
-    try expectSurface(.left, step(&state, changed(.{ .loop_in = .left }, 0)));
-    try expectCommandAndSurface(.left, .loop_out, step(&state, changed(.{ .loop_out = .left }, 1)));
-    try expectSurface(.left, step(&state, changed(.{ .loop_out = .left }, 0)));
+    try expectCommands(.left, &.{ .loop_in, .{ .adjust = .in } }, step(&state, changed(.{ .loop_in = .left }, 1)));
+    try expectCommand(.left, .{ .adjust = .none }, step(&state, changed(.{ .loop_in = .left }, 0)));
+    try expectCommands(.left, &.{ .loop_out, .{ .adjust = .out } }, step(&state, changed(.{ .loop_out = .left }, 1)));
+    try expectCommand(.left, .{ .adjust = .none }, step(&state, changed(.{ .loop_out = .left }, 0)));
     try expectCommand(.right, .reloop, step(&state, changed(.{ .reloop = .right }, 1)));
-    // SHIFT with IN is the same event: the deck reads SHIFT in its surface
-    _ = step(&state, changed(.{ .shift = .left }, 1));
-    try expectCommandAndSurface(.left, .loop_in, step(&state, changed(.{ .loop_in = .left }, 1)));
-    // found down after a gap: no event, but the level is the surface's
-    try expectSurface(.right, step(&state, level(.{ .loop_out = .right }, 1)));
+    // SHIFT with IN is the same event: the deck holds SHIFT, sent it before
+    try expectCommand(.left, .{ .shift = true }, step(&state, changed(.{ .shift = .left }, 1)));
+    try expectCommands(.left, &.{ .loop_in, .{ .adjust = .in } }, step(&state, changed(.{ .loop_in = .left }, 1)));
+    // found down after a gap: no press, but the deck is sent the key is held
+    try expectCommand(.right, .{ .adjust = .out }, step(&state, level(.{ .loop_out = .right }, 1)));
     try expectNothing(step(&state, level(.{ .loop_out = .right }, 1)));
     try expectNothing(step(&state, level(.{ .reloop = .left }, 1)));
 }
 
 test "LOOP IN or LOOP OUT held is the end the deck's jog moves: IN's while it is down, else OUT's" {
     var state: State = .{};
-    try testing.expectEqual(engine.command.Adjust.none, surfaceOf(&state, .left).adjust);
+    try testing.expectEqual(engine.command.Adjust.none, state.surface[0].adjust());
     _ = step(&state, changed(.{ .loop_out = .left }, 1));
-    try testing.expectEqual(engine.command.Adjust.out, surfaceOf(&state, .left).adjust);
+    try testing.expectEqual(engine.command.Adjust.out, state.surface[0].adjust());
     // IN down as well: IN's; IN let go, OUT's again
     _ = step(&state, changed(.{ .loop_in = .left }, 1));
-    try testing.expectEqual(engine.command.Adjust.in, surfaceOf(&state, .left).adjust);
+    try testing.expectEqual(engine.command.Adjust.in, state.surface[0].adjust());
     _ = step(&state, changed(.{ .loop_in = .left }, 0));
-    try testing.expectEqual(engine.command.Adjust.out, surfaceOf(&state, .left).adjust);
+    try testing.expectEqual(engine.command.Adjust.out, state.surface[0].adjust());
     _ = step(&state, changed(.{ .loop_out = .left }, 0));
-    try testing.expectEqual(engine.command.Adjust.none, surfaceOf(&state, .left).adjust);
-    // the other deck's surface is untouched
-    try testing.expectEqual(engine.command.Adjust.none, surfaceOf(&state, .right).adjust);
+    try testing.expectEqual(engine.command.Adjust.none, state.surface[0].adjust());
+    // the other deck's keys are untouched
+    try testing.expectEqual(engine.command.Adjust.none, state.surface[1].adjust());
 }
 
 test "a touch presses at the median of its first reports, once: a half-read first report is outvoted, a held finger's wandering after it presses nothing" {
@@ -1492,22 +1466,22 @@ fn modeKey(deck: board.Deck, key: control_map.PadKey.Key) control_map.Control {
 test "a deck's pads are hot cues at a start: a pad pressed is its hot cue, by its number from 0, with SHIFT as it stands; let go, its let-go; each deck its own" {
     var state: State = .{};
     try testing.expectEqual(PadMode.hot_cue, state.keys[0].mode);
-    try expectCommand(.left, .{ .hot_cue = .{ .n = 0, .shift = false } }, step(&state, changed(padOf(.left, 1), 1)));
+    try expectCommand(.left, .{ .hot_cue = 0 }, step(&state, changed(padOf(.left, 1), 1)));
     try expectCommand(.left, .{ .hot_cue_up = 0 }, step(&state, changed(padOf(.left, 1), 0)));
     // SHIFT down at the press: carried; let go while the pad is down, the let-go is the same
     _ = step(&state, changedAt(.{ .shift = .left }, 1, 10));
-    try expectCommand(.left, .{ .hot_cue = .{ .n = 7, .shift = true } }, step(&state, changedAt(padOf(.left, 8), 1, 20)));
+    try expectCommand(.left, .{ .hot_cue = 7 }, step(&state, changedAt(padOf(.left, 8), 1, 20)));
     _ = step(&state, changedAt(.{ .shift = .left }, 0, 30));
     try expectCommand(.left, .{ .hot_cue_up = 7 }, step(&state, changedAt(padOf(.left, 8), 0, 40)));
     // in SHIFT's cool-down a press is not shifted
-    try expectCommand(.left, .{ .hot_cue = .{ .n = 2, .shift = false } }, step(&state, changedAt(padOf(.left, 3), 1, 50)));
+    try expectCommand(.left, .{ .hot_cue = 2 }, step(&state, changedAt(padOf(.left, 3), 1, 50)));
     // the right deck's pad is the right deck's hot cue, the left's SHIFT nothing to it
     _ = step(&state, changedAt(.{ .shift = .left }, 1, 60));
-    try expectCommand(.right, .{ .hot_cue = .{ .n = 4, .shift = false } }, step(&state, changedAt(padOf(.right, 5), 1, 70)));
+    try expectCommand(.right, .{ .hot_cue = 4 }, step(&state, changedAt(padOf(.right, 5), 1, 70)));
     try expectCommand(.right, .{ .hot_cue_up = 4 }, step(&state, changedAt(padOf(.right, 5), 0, 80)));
     // two pads down at once are each let go by its own number
-    try expectCommand(.right, .{ .hot_cue = .{ .n = 0, .shift = false } }, step(&state, changed(padOf(.right, 1), 1)));
-    try expectCommand(.right, .{ .hot_cue = .{ .n = 1, .shift = false } }, step(&state, changed(padOf(.right, 2), 1)));
+    try expectCommand(.right, .{ .hot_cue = 0 }, step(&state, changed(padOf(.right, 1), 1)));
+    try expectCommand(.right, .{ .hot_cue = 1 }, step(&state, changed(padOf(.right, 2), 1)));
     try expectCommand(.right, .{ .hot_cue_up = 0 }, step(&state, changed(padOf(.right, 1), 0)));
     try expectCommand(.right, .{ .hot_cue_up = 1 }, step(&state, changed(padOf(.right, 2), 0)));
 }
@@ -1519,7 +1493,7 @@ test "a pad found down at a link's first reply is a level: nothing is sent, nor 
     // up told as a level, never pressed: nothing
     try expectNothing(step(&state, level(padOf(.left, 2), 0)));
     // pressed and sent; replies lost; found still down: nothing, and its let-go is owed still
-    try expectCommand(.left, .{ .hot_cue = .{ .n = 1, .shift = false } }, step(&state, changed(padOf(.left, 2), 1)));
+    try expectCommand(.left, .{ .hot_cue = 1 }, step(&state, changed(padOf(.left, 2), 1)));
     try expectNothing(step(&state, level(padOf(.left, 2), 1)));
     try expectCommand(.left, .{ .hot_cue_up = 1 }, step(&state, changed(padOf(.left, 2), 0)));
     // pressed and sent; replies lost, the let-go among them; found up: let go, once
@@ -1539,7 +1513,7 @@ test "BEAT LOOP pressed makes its deck's pads loops of beats, 1/4 to 32, and a l
         try expectNothing(step(&state, changed(padOf(.left, @intCast(printed)), 0)));
     }
     try testing.expectEqual(PadMode.hot_cue, state.keys[1].mode);
-    try expectCommand(.right, .{ .hot_cue = .{ .n = 0, .shift = false } }, step(&state, changed(padOf(.right, 1), 1)));
+    try expectCommand(.right, .{ .hot_cue = 0 }, step(&state, changed(padOf(.right, 1), 1)));
     // found down after lost replies, a pad is no press in this mode either
     try expectNothing(step(&state, level(padOf(.left, 4), 1)));
 }
@@ -1559,7 +1533,7 @@ test "BEAT JUMP pressed makes its deck's pads jumps of beats: 1 back, 1 on, 2 ba
     }
     // HOT CUE pressed: hot cues again
     try expectNothing(step(&state, changed(modeKey(.right, .hot_cue), 1)));
-    try expectCommand(.right, .{ .hot_cue = .{ .n = 5, .shift = false } }, step(&state, changed(padOf(.right, 6), 1)));
+    try expectCommand(.right, .{ .hot_cue = 5 }, step(&state, changed(padOf(.right, 6), 1)));
 }
 
 test "SLIP LOOP pressed makes its deck's pads slip loops of beats, 1/4 to 32: a pad pressed is its loop and, let go, its let-go, by the same beats; a pad mode key found down is a level and chooses nothing" {
@@ -1589,27 +1563,15 @@ test "SLIP LOOP pressed makes its deck's pads slip loops of beats, 1/4 to 32: a 
     try testing.expectEqual(PadMode.slip_loop, state.keys[0].mode);
 }
 
-test "SLIP pressed turns its deck's level over, in that deck's surface alone; found down, or let go, nothing; no event and nothing to keep on a drive" {
+test "SLIP pressed is its deck's event, the deck's own to turn over; found down, or let go, nothing; nothing to keep on a drive" {
     var state: State = .{};
-    try testing.expect(!surfaceOf(&state, .left).slip and !surfaceOf(&state, .right).slip);
     try expectNothing(step(&state, level(.{ .slip = .left }, 1)));
     try expectNothing(step(&state, changed(.{ .slip = .left }, 0)));
-    try testing.expect(!surfaceOf(&state, .left).slip);
-    const on = step(&state, changed(.{ .slip = .left }, 1));
-    try testing.expectEqual(@as(usize, 1), on.slice().len);
-    try testing.expectEqual(Effect{ .surface = .left }, on.slice()[0]);
-    try testing.expect(surfaceOf(&state, .left).slip and !surfaceOf(&state, .right).slip);
+    try expectCommand(.left, .slip, step(&state, changed(.{ .slip = .left }, 1)));
     try expectNothing(step(&state, changed(.{ .slip = .left }, 0)));
-    try testing.expect(surfaceOf(&state, .left).slip);
-    // a drive's settings bring none and take none away
     try testing.expectEqual(@as(u32, 0), state.changed);
-    _ = step(&state, .{ .preferences = .{} });
-    try testing.expect(surfaceOf(&state, .left).slip);
-    const off = step(&state, changed(.{ .slip = .left }, 1));
-    try testing.expectEqual(Effect{ .surface = .left }, off.slice()[0]);
-    try testing.expect(!surfaceOf(&state, .left).slip);
-    _ = step(&state, changed(.{ .slip = .right }, 1));
-    try testing.expect(!surfaceOf(&state, .left).slip and surfaceOf(&state, .right).slip);
+    try expectCommand(.left, .slip, step(&state, changed(.{ .slip = .left }, 1)));
+    try expectCommand(.right, .slip, step(&state, changed(.{ .slip = .right }, 1)));
 }
 
 test "a pad mode changed while pads are down lets them go first, in the pads' order, and their own let-go then sends nothing; the mode's own key lets none go" {
@@ -1640,12 +1602,12 @@ test "a pad mode changed while pads are down lets them go first, in the pads' or
 
 test "4 BEAT pressed is its event with SHIFT as it stands; found down, or let go, nothing" {
     var state: State = .{};
-    try expectCommand(.left, .{ .four_beat = .{ .shift = false } }, step(&state, changedAt(.{ .four_beat = .left }, 1, 10)));
+    try expectCommand(.left, .four_beat, step(&state, changedAt(.{ .four_beat = .left }, 1, 10)));
     try expectNothing(step(&state, changedAt(.{ .four_beat = .left }, 0, 20)));
     _ = step(&state, changedAt(.{ .shift = .right }, 1, 30));
-    try expectCommand(.right, .{ .four_beat = .{ .shift = true } }, step(&state, changedAt(.{ .four_beat = .right }, 1, 40)));
+    try expectCommand(.right, .four_beat, step(&state, changedAt(.{ .four_beat = .right }, 1, 40)));
     // the left deck's SHIFT is up
-    try expectCommand(.left, .{ .four_beat = .{ .shift = false } }, step(&state, changedAt(.{ .four_beat = .left }, 1, 50)));
+    try expectCommand(.left, .four_beat, step(&state, changedAt(.{ .four_beat = .left }, 1, 50)));
     try expectNothing(step(&state, level(.{ .four_beat = .left }, 1)));
     var found: State = .{};
     try expectNothing(step(&found, level(.{ .four_beat = .left }, 1)));
@@ -1686,18 +1648,18 @@ test "4 BEAT held its time on a deck that was not looping at the press is the lo
 test "LOOP IN held its time is one event more, once, on the tick, beside its press; let go before, or found down, it is not" {
     const hold = config.control.loop_hold_ms;
     var state: State = .{};
-    try expectCommandAndSurface(.right, .loop_in, step(&state, changedAt(.{ .loop_in = .right }, 1, 2_000)));
+    try expectCommands(.right, &.{ .loop_in, .{ .adjust = .in } }, step(&state, changedAt(.{ .loop_in = .right }, 1, 2_000)));
     try expectNothing(step(&state, tickAt(2_000 + hold - 1)));
     try expectCommand(.right, .loop_in_held, step(&state, tickAt(2_000 + hold)));
     try expectNothing(step(&state, tickAt(2_000 + 2 * hold)));
-    // let go: the level the jog's ADJUST reads, and no event
-    try expectSurface(.right, step(&state, changedAt(.{ .loop_in = .right }, 0, 2_000 + 3 * hold)));
+    // let go: the jog's ADJUST ends
+    try expectCommand(.right, .{ .adjust = .none }, step(&state, changedAt(.{ .loop_in = .right }, 0, 2_000 + 3 * hold)));
     // a press let go early
     _ = step(&state, changedAt(.{ .loop_in = .right }, 1, 6_000));
     _ = step(&state, changedAt(.{ .loop_in = .right }, 0, 6_000 + hold - 1));
     try expectNothing(step(&state, tickAt(6_000 + hold)));
-    // found down at a link's first reply: the level alone, held however long
-    try expectSurface(.left, step(&state, level(.{ .loop_in = .left }, 1)));
+    // found down at a link's first reply: held, for ADJUST alone, however long
+    try expectCommand(.left, .{ .adjust = .in }, step(&state, level(.{ .loop_in = .left }, 1)));
     try expectNothing(step(&state, tickAt(60_000)));
 }
 
@@ -1734,39 +1696,26 @@ test "CALL next and previous, MEMORY and DELETE pressed are each its event on th
     try expectCommand(.right, .{ .loop_call = .next }, step(&state, changed(.{ .call_next = .right }, 1)));
 }
 
-test "QUANTIZE is on at a start; a press turns it over for both decks, a hand's change kept on a drive; let go, or found down, nothing" {
+test "QUANTIZE pressed is each deck's event, the decks' own to turn over, and a hand's change; let go, or found down, nothing; what is kept is as the decks report" {
     var state: State = .{};
-    try testing.expect(surfaceOf(&state, .left).quantize and surfaceOf(&state, .right).quantize);
     try expectNothing(step(&state, level(.quantize, 1)));
     try expectNothing(step(&state, changed(.quantize, 0)));
     try testing.expectEqual(@as(u32, 0), state.changed);
-    const off = step(&state, changed(.quantize, 1));
-    try testing.expectEqual(@as(usize, board.decks), off.slice().len);
-    try testing.expectEqual(Effect{ .surface = .left }, off.slice()[0]);
-    try testing.expectEqual(Effect{ .surface = .right }, off.slice()[1]);
-    try testing.expect(!surfaceOf(&state, .left).quantize and !surfaceOf(&state, .right).quantize);
+    const pressed = step(&state, changed(.quantize, 1));
+    try testing.expectEqualSlices(Effect, &.{ .{ .deck = .{ .deck = .left, .command = .quantize } }, .{ .deck = .{ .deck = .right, .command = .quantize } } }, pressed.slice());
     try testing.expectEqual(@as(u32, 1), state.changed);
-    try testing.expect(!preferences(&state).quantize);
     try expectNothing(step(&state, changed(.quantize, 0)));
-    // pressed again: on
-    try testing.expectEqual(@as(usize, board.decks), step(&state, changed(.quantize, 1)).slice().len);
-    try testing.expect(surfaceOf(&state, .left).quantize and surfaceOf(&state, .right).quantize);
-    try testing.expect(preferences(&state).quantize);
+    try testing.expect(!preferences(&state, false).quantize);
+    try testing.expect(preferences(&state, true).quantize);
 }
 
-test "a drive's QUANTIZE is applied while no hand has changed anything, and given both decks; after the key's press, not" {
+test "a drive's QUANTIZE is sent both decks as kept while no hand has changed anything; after the key's press, not" {
     var state: State = .{};
     var read: disk.preferences.Preferences = .{};
     read.quantize = false;
-    const applied = step(&state, .{ .preferences = read });
-    try testing.expectEqual(@as(usize, board.decks), applied.slice().len);
-    try testing.expectEqual(Effect{ .surface = .left }, applied.slice()[0]);
-    try testing.expectEqual(Effect{ .surface = .right }, applied.slice()[1]);
-    try testing.expect(!surfaceOf(&state, .right).quantize);
-    // the same again moves nothing
-    try expectNothing(step(&state, .{ .preferences = read }));
-    // the key pressed: on, a hand's change; a drive's file after it is not applied
+    const want = [_]Effect{ .{ .deck = .{ .deck = .left, .command = .{ .quantize_kept = false } } }, .{ .deck = .{ .deck = .right, .command = .{ .quantize_kept = false } } } };
+    try testing.expectEqualSlices(Effect, &want, step(&state, .{ .preferences = read }).slice());
+    // the key pressed: a hand's change; a drive's file after it is not applied
     _ = step(&state, changed(.quantize, 1));
     try expectNothing(step(&state, .{ .preferences = read }));
-    try testing.expect(surfaceOf(&state, .left).quantize);
 }

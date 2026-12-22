@@ -1,9 +1,9 @@
 //! A deck's controls as the controls thread holds them (spec/controls.md, "The controls
 //! thread's state"): SHIFT and JOG MODE held and their cool-downs, the brake, start and lift
-//! with the knob that sets them, the overlay's times, and the TEMPO slider's reading. What
-//! the deck is given of it, with the machine's QUANTIZE, is one published
-//! `engine.command.Surface`, levels it reads once a turn (spec/deck.md, "The surface"). `step`
-//! alone changes it; this file says what it is and answers what it says.
+//! with the knob that sets them, the overlay's times, and the TEMPO slider's reading. A deck
+//! is sent each change of it as an event (spec/deck.md, "What a deck is sent"); none of it
+//! is the deck's state. `step` alone changes it; this file says what it is and answers what
+//! it says.
 //!
 //! What the controls mean is zlktr-core's `control` (its docs/spec/control.md): a key held
 //! with its cool-down, the vinyl times with the knob's catch-up, the lock and the presets,
@@ -49,7 +49,7 @@ comptime {
     // each slider has room either side of its hold
     const hold: i32 = config.control.tempo_hold;
     for (config.control.sliders) |s| std.debug.assert(@as(i32, s.bottom) < @as(i32, s.centre) - hold and @as(i32, s.centre) + hold < @as(i32, s.top));
-    // a time a deck is given fits the surface's field: the longest a row of core's keeps
+    // a time a deck is sent fits its event: the longest a row of core's keeps
     for (std.enums.values(Knob)) |k| std.debug.assert(control.vinyl.most(k) <= std.math.maxInt(u16));
 }
 
@@ -62,17 +62,14 @@ pub const Deck = struct {
     vinyl: Vinyl = .{},
     /// When the deck's overlay last began to show and was last adjusted: the screen's.
     overlay: overlay_times.Times = .{},
-    /// The TEMPO slider's reading as the tempo it asks, and its readings counted; null
-    /// before it was read.
-    slider: ?command.Slider = null,
+    /// The TEMPO slider's reading as the tempo it asks, parts a million; null before it
+    /// was read. Kept to send the deck a reading only when it asks another tempo.
+    slider: ?i32 = null,
     /// LOOP IN and LOOP OUT down: the deck moves that end of a loop with the jog while it is.
     loop_in: bool = false,
     loop_out: bool = false,
-    /// SLIP, turned over by its key: off at a start, kept nowhere.
-    slip: bool = false,
 
-    /// Whether SHIFT is down now: what the deck is given, and what TEMPO RESET carries
-    /// The cool-down is not down.
+    /// Whether SHIFT is down now: what the deck is sent. The cool-down is not down.
     pub fn down(self: Deck) bool {
         return self.shift == .down;
     }
@@ -112,8 +109,8 @@ pub const Deck = struct {
     /// tempo, which the deck has.
     pub fn slide(self: *Deck, ppm: i32, level: bool) bool {
         const last = self.slider;
-        if (!level) if (last) |s| if (s.ppm == ppm) return false;
-        self.slider = .{ .ppm = ppm, .readings = if (last) |s| s.readings +% 1 else 1 };
+        if (!level) if (last) |s| if (s == ppm) return false;
+        self.slider = ppm;
         return true;
     }
 
@@ -122,22 +119,6 @@ pub const Deck = struct {
         if (self.loop_in) return .in;
         if (self.loop_out) return .out;
         return .none;
-    }
-
-    /// What the deck is given: its own levels, and `quantize`, the machine's QUANTIZE, which
-    /// is one for every deck.
-    pub fn published(self: Deck, quantize: bool) command.Surface {
-        const t = self.vinyl.times;
-        return .{
-            .shift = self.down(),
-            .brake_ms = @intCast(t.brake_ms),
-            .start_ms = @intCast(t.start_ms),
-            .lift_ms = @intCast(t.lift_ms),
-            .adjust = self.adjust(),
-            .slider = self.slider,
-            .quantize = quantize,
-            .slip = self.slip,
-        };
     }
 };
 
@@ -152,11 +133,9 @@ test "to the deck SHIFT is down while held and up at once when let go: its cool-
     var d: Deck = .{};
     d.shift = d.shift.next(true, at(1_000), cool_down_ns);
     try testing.expect(d.down());
-    try testing.expect(d.published(false).shift);
     d.shift = d.shift.next(false, at(2_000), cool_down_ns);
     try testing.expect(d.shift.holding(at(2_000)));
     try testing.expect(!d.down());
-    try testing.expect(!d.published(false).shift);
 }
 
 test "the brake knob sets the brake; with SHIFT held or cooling the start; with JOG MODE held or cooling the lift" {
@@ -191,24 +170,14 @@ test "the overlay pops out at a turn past the knob's dead band, not at a level, 
     try testing.expectEqual(@as(u64, 0), d.overlay.grown(t0 + std.time.ns_per_s + overlay_times.hide_ns + overlay_times.pop_ns));
 }
 
-test "the slider is given the deck when it asks another tempo, or as a level, each reading counted" {
+test "the slider is sent the deck when it asks another tempo, or as a level" {
     var d: Deck = .{};
     try testing.expect(d.slide(0, true));
-    try testing.expectEqual(command.Slider{ .ppm = 0, .readings = 1 }, d.slider.?);
+    try testing.expectEqual(@as(?i32, 0), d.slider);
     // the same tempo again, a change: nothing
     try testing.expect(!d.slide(0, false));
-    try testing.expectEqual(@as(u32, 1), d.slider.?.readings);
-    // as a level: where it stands, given again
+    // as a level: where it stands, sent again
     try testing.expect(d.slide(0, true));
     try testing.expect(d.slide(-12, false));
-    try testing.expectEqual(command.Slider{ .ppm = -12, .readings = 3 }, d.published(false).slider.?);
-}
-
-test "the deck is given SHIFT down, its three times and the slider, its SLIP, and the machine's QUANTIZE as it is" {
-    const d: Deck = .{ .shift = .down, .vinyl = .{ .times = .{ .brake_ms = 700, .start_ms = 2_000, .lift_ms = 250 } }, .slider = .{ .ppm = 5, .readings = 9 } };
-    try testing.expectEqual(command.Surface{ .shift = true, .brake_ms = 700, .start_ms = 2_000, .lift_ms = 250, .slider = .{ .ppm = 5, .readings = 9 } }, d.published(false));
-    try testing.expectEqual(command.Surface{ .shift = true, .brake_ms = 700, .start_ms = 2_000, .lift_ms = 250, .slider = .{ .ppm = 5, .readings = 9 }, .quantize = true }, d.published(true));
-    var slipping = d;
-    slipping.slip = true;
-    try testing.expectEqual(command.Surface{ .shift = true, .brake_ms = 700, .start_ms = 2_000, .lift_ms = 250, .slider = .{ .ppm = 5, .readings = 9 }, .slip = true }, slipping.published(false));
+    try testing.expectEqual(@as(?i32, -12), d.slider);
 }

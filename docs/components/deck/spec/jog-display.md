@@ -200,7 +200,7 @@ controls thread's clock.
 | the lane's `lane.Artwork` | the disk thread | the picture, when it fits and is of the load shown |
 | the deck's `engine.report.Points` | the deck's thread, when they change | the `3f` record's entries, while they are of the load shown |
 | `step.State.jog_display` | the controls thread's own state | byte 4 of every frame, both jogs |
-| `step.State.surface[deck].slip`, the deck's SLIP as its key last left it | the controls thread's own state | header 7's bit 2, status 17's bit 3 and byte 82's bit 0, in every frame of that deck's jog |
+| `Report.slip_on`, the deck's SLIP as its report last said it | the deck's thread; read by the controls thread at its tick (`Controls.seeLevels`) | header 7's bit 2, status 17's bit 3 and byte 82's bit 0, in every frame of that deck's jog |
 
 ## Which record goes next
 

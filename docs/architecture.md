@@ -109,8 +109,7 @@ meets a write gives nothing, so the reader tries again at its next turn. A **rin
 | From | To | What | Mechanism |
 |---|---|---|---|
 | a jog's link | its deck | each reply the driver hands over, with its time and number | the deck's own non-blocking read, up to 16 records a turn |
-| controls | a deck | levels: SHIFT, the brake, start and lift times, the tempo the slider asks | a published `Surface`, read once a turn |
-| controls | a deck | events: `load`, `unload`, `tempo_reset` | the deck's ring of 64; up to 16 taken a turn. A full ring drops the event and counts it |
+| controls | a deck | events, applied in the order sent: `load`, `unload`, the keys' and the pads', and each change of SHIFT, the brake, start and lift times, the tempo the slider asks, SLIP and QUANTIZE | the deck's ring of 64; up to 16 taken a turn. An event a full ring refuses is kept, 16 a deck, and sent again in order; one past those is dropped and counted |
 | a deck | any thread | its report: transport, tempo, playhead, platter, device clock, phase | published once a turn |
 | a deck | main | its counts; platter episodes; the trace | published; a ring of 16; a ring of 2,048. Read and drained at the beat |
 | controls | disk | `load`, `browse` | a ring of 8, then the disk thread's eventfd |
@@ -173,7 +172,7 @@ makes one block of 128 frames a turn: 2.9 ms. A turn, in order:
 
 1. One wait in its ring, for the sound device to have room.
 2. Its jog's replies are read, each fed to the tracker and its edges applied to the deck.
-   The controls' surface is read once. Up to 16 commands are taken from its ring.
+   Up to 16 events are taken from its ring and applied in the order sent.
 3. The block is made and turned into the device's words.
 4. One write. After an underrun, one prepare and the same block written once more.
 5. The device's status is asked; the report is published; the turn's cost is counted
@@ -185,7 +184,7 @@ lock. What it has to say is its report and its counts, which the main thread log
 The deck's state is a plain value: zlktr-core's model of a deck (`zlktr_core.deck`), named at
 this deck's numbers in `engine/deck.zig` ([deck.md](components/deck/spec/deck.md)).
 `next` applies one event and returns the state after it: a command (a load, an unload,
-TEMPO RESET), the surface, or a jog reply's edges (the touch, PLAY, a movement). A block of
+TEMPO RESET, SHIFT, the slider), or a jog reply's edges (the touch, PLAY, a movement). A block of
 the deck is its step (`step`, pure) and then its making (`make`, this program's, which reads
 the track and finds its end, the model saying what the deck is after it). The step reads the tracker a little before the turn's wake, lets the
 platter's state machine move by the clock, and moves the motor towards the tempo's step, or
@@ -253,7 +252,7 @@ waits for the power and mixer links to be readable, each jog's node to be writab
 the touch screen's device, a 10 ms tick and its wake. A reply goes to the control map's
 decoder (`links/control_map.zig`), which says what changed. Each change goes to
 `control/step.zig`, one pure function that is the only writer of the controls' state. The
-thread carries out its effects: an event on a deck's ring, a deck's surface published, a
+thread carries out its effects: an event on a deck's ring, a
 request to the disk or network thread, or an output change. The [machine state](components/deck/spec/machine.md)
 requests output release when audio runs silent and the mixer frame has gone out.
 

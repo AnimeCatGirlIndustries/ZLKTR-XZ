@@ -20,7 +20,6 @@ const touch = deck.links.touch;
 /// What the controls thread is given in place of the decks and the disk thread: nothing
 /// is loaded and nothing answers.
 var rings: [board.decks]engine.command.Ring = @splat(.{});
-var surfaces: [board.decks]rt.Published(engine.command.Surface) = @splat(.{});
 var reports: [board.decks]rt.Published(engine.Report) = @splat(.{});
 var points: [board.decks]rt.Published(engine.report.Points) = @splat(.{});
 var requests: deck.disk.request.Ring = .{};
@@ -87,7 +86,7 @@ test "a finger on the left deck's flank block opens its panel on the picture, th
     const disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
     defer os.sys.close(disk_wake);
     var of_decks: [board.decks]Controls.Deck = undefined;
-    for (&of_decks, &rings, &surfaces, &reports, &points) |*d, *ring, *surface, *report, *of_points| d.* = .{ .commands = ring, .surface = surface, .report = report, .points = of_points };
+    for (&of_decks, &rings, &reports, &points) |*d, *ring, *report, *of_points| d.* = .{ .commands = ring, .report = report, .points = of_points };
     controls.init(&controls_shared, of_decks, .{ .requests = &requests, .wake = disk_wake, .lanes = &lanes, .read = &read, .overviews = &overviews, .artworks = &artworks, .marks = &marks, .browser = &browser }, &draw_shared.said);
     try controls.start();
     if (controls.thread.awaitInPlace(5 * std.time.ns_per_s) != .in_place) {

@@ -367,7 +367,7 @@ down:
 | Target | Does |
 |---|---|
 | `LOCK` | toggles the lock; unlocked, the knob must catch its value again |
-| `IMMEDIATE`, `TURNTABLE`, `POWER OFF` | sets brake and start together and publishes the deck's surface; the knob must catch the new value before it sets anything; refused while locked |
+| `IMMEDIATE`, `TURNTABLE`, `POWER OFF` | sets brake and start together and sends the deck each that moved; the knob must catch the new value before it sets anything; refused while locked |
 | `BEAT`, `1/8`, `1/4`, `1/2`, `1` | nothing |
 | `BRAKE`, `START`, `LIFT`, the space between cells | nothing but keeping the panel up |
 

@@ -59,7 +59,7 @@ for it.
 The backlight: at the draw thread's first frame a level of 0, which a stop of the program before left, is given the tree's default (`config.display.backlight_default`); a level that lights is left as it is.
 
 The streams are begun by the owner. A deck's thread opens its device and its jog and is
-`opened`: it writes nothing, so its stream has not begun, and it reads its jog, its surface
+`opened`: it writes nothing, so its stream has not begun, and it reads its jog
 and its ring and publishes its report. Once the mixer holds its frame (gone out, or held
 `none` by the selection) the owner tells every deck `start` (`engine.Command.start`), again
 at each tick while a deck is still `opened`, so a command its ring had no room for is not

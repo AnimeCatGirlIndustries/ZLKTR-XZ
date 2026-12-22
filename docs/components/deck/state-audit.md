@@ -3,13 +3,19 @@
 The rule: a deck owns its state, each piece is defined once, nothing else
 manages it, and every message is applied in the order it happened.
 
-The rule does not hold today. Core's `Deck` owns the transport, playhead,
-cue, loop, tempo value and platter. The controls thread owns the toggles,
-the held keys, the pad modes and the hold timers, and copies them to the
-deck as a level sampled once a turn. The deck thread owns the marks. The
-lights are worked out from a 10 ms sample of the deck's report.
+The rule holds in part. Core's `Deck` owns the transport, playhead, cue,
+loop, tempo value and platter, and SHIFT, the loop key held, the vinyl
+times, SLIP and QUANTIZE, each changed only by an event on the deck's
+ring, applied in the order sent (step 1 of the remediation). The controls
+thread owns the pad modes, the hold timers and a copy of whether a deck
+loops. The deck thread owns the marks. A jog reply is applied before the
+ring's events of its turn, and an event carries no time. The lights are
+worked out from a 10 ms sample of the deck's report.
 
-Read at XZ `92acd57` and Core `b428cf0`. Findings come from the code
+Read at XZ `92acd57` and Core `b428cf0`: the findings say the code as it
+was there. Step 1 is built on the branch state after that; what it closed,
+and what of finding 1 remains, is under the remediation's table. Every
+other finding stands. Findings come from the code
 paths; no scenario below was reproduced on the emulator or the unit. The
 remediation is in the last section and its Core side is specified in
 Core's `docs/spec/deck-engine.md`.
@@ -114,7 +120,7 @@ is one event in one ordered stream, and a reader gets one view.
 
 | Step | Change | Removes | Closes |
 |---|---|---|---|
-| 1 | One input stream a deck. `Surface` goes. SHIFT, a loop key down and up, the slider, each vinyl time, SLIP and QUANTIZE become events on the deck's ring, sent in the order the controls read them. The deck owns SLIP and QUANTIZE and turns them over itself. SHIFT comes off the three commands that carry it | Core `sent.Surface`, `next(.surface)`; here `control/surface.zig`'s published level, the trace's `s` restatement, the per-turn surface read | Finding 1 except the jog's order; SLIP, QUANTIZE, SHIFT in finding 2 |
+| 1 | One input stream a deck. `Surface` goes. SHIFT, a loop key down and up, the slider, each vinyl time, SLIP and QUANTIZE become events on the deck's ring, sent in the order the controls read them. The deck owns SLIP and QUANTIZE and turns them over itself. SHIFT comes off the three commands that carry it | Core `sent.Surface`, `next(.surface)`; here `control/surface.zig`'s published level, the trace's `u` line, the per-turn surface read | Finding 1 except the jog's order; SLIP, QUANTIZE, SHIFT in finding 2 |
 | 2 | One overload rule: the sender's kept list goes; the ring is sized for the worst burst, a full ring drops the event and counts it, and the deck releases every held key when it is told events were lost | `Owed` | The lost-press case |
 | 3 | Jog replies and ring events merged by time inside the turn. Ring events carry the time the controls read them | — | The jog's order in finding 1 |
 | 4 | Key holds in the model: 4 BEAT and LOOP IN go down and up with times; the deck decides what a hold means from its own loop state | The controls' hold timers, `loop_double` and `loop_in_held` as sent commands, the `looping` copy | The stale-copy defects |
@@ -125,7 +131,21 @@ is one event in one ordered stream, and a reader gets one view.
 | 9 | Tempo range and tempo owned by the deck: the slider event is a position, the range is deck state | The two range constants | Range in finding 2 |
 | 10 | `fade` and `start` leave Core's `Command`; PLAY and CUE become transport events from any source | — | Lifecycle in finding 2 |
 
-Steps 1 and 2 change the ring's contract and are specified with their
+Built: step 1. A deck is sent events and nothing else
+([deck.md](spec/deck.md), "What a deck is sent, and what it reads"; Core's
+`docs/spec/deck.md`, "One stream of events").
+
+| Of | Closed by step 1 | Remains |
+|---|---|---|
+| Finding 1 | channel 3: no level is published, sampled or collapsed. SHIFT against LOOP IN, the slider against TEMPO RESET and a level overtaking a kept command are applied in the order sent. SHIFT has one carrier, the deck's own field | the jog's order and event times: a jog reply is applied before the ring's events of its turn, so SHIFT pressed and the jog turned inside one turn stands (step 3). The lost press with the ring and the kept list both full (step 2) |
+| Finding 2 | SLIP and QUANTIZE are the deck's, shown and kept from its report; SHIFT and the loop key held reach the deck as events; the slider's reading count is gone | every other row. The vinyl times are still edited by the controls and narrowed to 16 bits in their events |
+| Finding 4 | Core's `Surface` and the trace's restatement of it | the rest |
+
+A limit step 1 leaves: a deck that loses a `quantize` event, its ring and the
+kept list both full, differs from the other deck; what is shown and kept
+follows the left deck (step 2).
+
+Step 2 changes the ring's contract and is specified with its
 limits in [deck-thread.md](spec/deck-thread.md) when built. Each step
 lands in Core first, with both consumers' `core.lock` moved and tested.
 Each is checked on the emulator at the links' far end before the unit.

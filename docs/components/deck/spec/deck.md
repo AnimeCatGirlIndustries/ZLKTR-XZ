@@ -15,45 +15,46 @@ the gating table are in [controls.md](controls.md).
 
 | File | Holds |
 |---|---|
-| core's `deck` (`src/deck/model.zig`, `src/deck/sent.zig` there) | the model: `Deck`, `Tempo`, `Settings`, `Track`; `next`, `stepOf`, a block's `step`, and `after`, what a block leaves of the deck; `Command`, `Surface` and its `Slider`. Its numbers are a `Description`'s: what names a loaded track, the jog, the rate, a block's frames, the tempo's limit, a scrub's turn, the resampler's shape |
-| `src/deck/engine/command.zig` | core's `Command` and `Surface` named at the arena's load (`arena.Loaded`); the `Ring` |
+| core's `deck` (`src/deck/model.zig`, `src/deck/sent.zig` there) | the model: `Deck`, `Tempo`, `Settings`, `Track`; `next`, `stepOf`, a block's `step`, and `after`, what a block leaves of the deck; `Command`. Its numbers are a `Description`'s: what names a loaded track, the jog, the rate, a block's frames, the tempo's limit, a scrub's turn, the resampler's shape |
+| `src/deck/engine/command.zig` | core's `Command` named at the arena's load (`arena.Loaded`); the `Ring` |
 | `src/deck/engine/deck.zig` | core's model at this deck's numbers, its `Deck`, `next`, `stepOf` and `step` named; a block's `make` |
 | core's `jog.platter` | the platter's state machine, the hold's follow point and correction, the nudge's bend ([controls.md](controls.md)) |
 | `src/deck/engine/report.zig` | `Report` and `of`; `Counts`; the diagnostics `Watch`, `Episode`, `Trace` |
 | `src/deck/engine/block.zig` | `make`: a block from the arena at a step ([engine.md](engine.md)) |
 | core's `jog.tracker`; `src/deck/jog/root.zig` | the jog tracker, held beside the deck; the deck's jog as core takes it (`jog`), its `Tracker`, `Platter` and `limits`, at `config.deck.jog` |
-| `src/deck/threads/deck.zig` | the deck's thread: `Shared` (the ring, the surface, the report, the counts), the turn |
+| `src/deck/threads/deck.zig` | the deck's thread: `Shared` (the ring, the report, the counts), the turn |
 | `src/deck/config.zig` | `deck`, `deck.jog`, `audio.block_frames` (128), `arena.rate` (44,100), `sinc.greatest_step` (8) |
 
 ## What a deck is sent, and what it reads
 
 **The ring.** `command.Ring`, `deck.command_ring` (64) commands of 12 bytes, one producer (the
-controls thread), popped by the deck's thread. Events: each happened once. A command holds no
-pointer. The program's stop is not a command: it is asked through the thread.
+controls thread), popped by the deck's thread. Events: each happened once, and the deck applies them in the
+order they were sent. A deck is sent nothing else by the controls: every level it acts on
+is its own field, changed only by an event (core's `docs/spec/deck.md`, "One stream of
+events"). A command holds no pointer. The program's stop is not a command: it is asked through the thread.
 
 | Command | Carries | Sent |
 |---|---|---|
 | `load` | the lane's load (`arena.Loaded`) and the track's length in the arena's frames | when the disk thread has published the lane `ready` |
 | `unload` | | when the lane holds nothing to play |
-| `tempo_reset` | whether SHIFT was down, not cooling | TEMPO RESET pressed |
+| `tempo_reset` | | TEMPO RESET pressed. What it does goes by SHIFT as the deck holds it |
 | `loop_in`, `loop_out`, `reloop` | | LOOP IN, LOOP OUT, RELOOP/EXIT pressed ("Cues and loops") |
-| `hot_cue`, `hot_cue_up` | the hot cue's number from 0; at the press, whether SHIFT was down | a pad pressed and let go in the HOT CUE pad mode ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
-| `beat_loop`, `four_beat`, `loop_in_held`, `loop_halve`, `loop_double` | a loop's length as a power of two of beats; 4 BEAT's SHIFT | a BEAT LOOP pad, 4 BEAT, LOOP IN held past the hold time |
+| `hot_cue`, `hot_cue_up` | the hot cue's number from 0 | a pad pressed and let go in the HOT CUE pad mode ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
+| `beat_loop`, `four_beat`, `loop_in_held`, `loop_halve`, `loop_double` | a loop's length as a power of two of beats; `four_beat`, `loop_in_held`, `loop_halve` and `loop_double` nothing | a BEAT LOOP pad, 4 BEAT, LOOP IN held past the hold time |
 | `loop_store`, `loop_call`, `loop_delete` | CALL's way, next or previous | MEMORY, CALL, DELETE |
 | `beat_jump` | a length as a power of two of beats, and on or back | a BEAT JUMP pad |
 | `slip_loop`, `slip_loop_up` | a loop's length as a power of two of beats | a SLIP LOOP pad pressed and let go |
+| `shift` | SHIFT down or up | SHIFT went down or came up, with no cool-down: the jog scrubs only while the deck holds it down, and TEMPO RESET, a hot cue's pad, 4 BEAT and LOOP IN go by it |
+| `adjust` | `none`, `in` or `out`: LOOP IN held, else LOOP OUT held | LOOP IN or LOOP OUT went down or came up; at a press, after the key's own `loop_in` or `loop_out`. On a looping deck the jog moves that end of the loop while it is held ("IN and OUT ADJUST") |
+| `slider` | the tempo the TEMPO slider asks, in parts a million | a reading that asks another tempo, or a reading as a level. Every one is a new reading to the tempo's rule |
+| `brake_ms`, `start_ms`, `lift_ms` | the brake's time, the start's, or the lift ramp's, in ms: each the time to change the speed by one | that time moved, one event a time. Until it is sent one the deck's is its row's default in core's settings table (`lift_ms` 100) |
+| `slip` | | SLIP pressed: the deck turns its own SLIP over. While it is on and a hand holds the platter, a loop plays or a hot cue's pad is held on a playing deck, the deck's motor's place goes on underneath and the deck is back there when they end (core's `docs/spec/deck.md`, "Slip") |
+| `quantize` | | QUANTIZE pressed, one key for both decks, sent to each: the deck turns its own QUANTIZE over. While it is on a point set is on the nearest beat and a jump is taken on the beat, where the track's grid has every beat's place (core's `docs/spec/deck.md`, "Quantize") |
+| `quantize_kept` | QUANTIZE as the settings have it | at the controls thread's start, and when a drive's settings are applied: the deck's QUANTIZE is set to it |
 
-**The surface.** One `rt.Published(command.Surface)` a deck, written by the controls thread,
-read by the deck once a turn, one attempt. Levels: the latest is the truth.
-
-| Field | Is |
-|---|---|
-| `shift` | SHIFT held: the jog scrubs only while it is, with no cool-down |
-| `adjust` | `none`, `in` or `out`: LOOP IN held, else LOOP OUT held. On a looping deck the jog moves that end of the loop while it is ("IN and OUT ADJUST") |
-| `brake_ms`, `start_ms`, `lift_ms` | the brake's and the start's times and the lift ramp, each the time to change the speed by one. `lift_ms` is its row's default in core's settings table (100) until set |
-| `slider` | the tempo the TEMPO slider asks, in parts a million, and a count of its readings; null before it is read |
-| `quantize` | QUANTIZE on, one key for both decks: a point set is on the nearest beat and a jump is taken on the beat, where the track's grid has every beat's place (core's `docs/spec/deck.md`, "Quantize") |
-| `slip` | the deck's SLIP on: while a hand holds the platter, a loop plays or a hot cue's pad is held on a playing deck, the deck's motor's place goes on underneath and the deck is back there when they end (core's `docs/spec/deck.md`, "Slip") |
+A deck that loses a `quantize` (its ring and the sender's kept events both full,
+[controls.md](controls.md), "What crosses between threads") differs from the other deck
+until a `quantize_kept` sets both.
 
 **The jog's link.** The deck's thread opens its jog's node read-only and reads up to
 `deck.jog.records_a_turn` (16) records a turn, never waiting. Each reply goes into the deck's
@@ -80,9 +81,10 @@ track's marks are held beside it, not in it. Others read the report.
 | Part | Is |
 |---|---|
 | `tempo` | `ppm`, the deck's one tempo in parts a million; `locked`; `caught`, whether the slider writes it; `slider`, the last reading seen |
-| `settings` | `brake_ms`, `start_ms`, `lift_ms`, from the surface |
-| `shift` | SHIFT held, from the surface |
-| `adjust` | LOOP IN or LOOP OUT held, from the surface |
+| `settings` | `brake_ms`, `start_ms`, `lift_ms`, each set by its event |
+| `shift` | SHIFT held, set by `shift` |
+| `adjust` | LOOP IN or LOOP OUT held, set by `adjust` |
+| `quantize`, `slip` | QUANTIZE and SLIP on: turned over by `quantize` and `slip`; QUANTIZE set by `quantize_kept` |
 | `platter` | the platter's state, a union: `free`, `nudge`, `held`, `spin`, `scrub`, each with what it keeps ([controls.md](controls.md), "The states") |
 | `track` | `empty`, or `loaded`: the track's load of its lane (`arena.Loaded`), its length, `at` (where the next block starts), `transport` (`stopped` or `playing`), `motor`, `step` (the step the last block ended at), `slid`, `made_as` (the platter's state the last block was made in) |
 
@@ -92,7 +94,7 @@ comparing. The tempo is the deck's, not the track's: a load keeps it and its loc
 
 | Call | Does |
 |---|---|
-| `next(deck, marks, tracker, limits, event, wake_ns)` | one event applied, with the track's marks and the platter's thresholds: a command, the surface, or a reply's edges (the tracker's and the keys', core's `deck.sent.Pressed`) with its time. Returns the deck after it, the cut it made if any, what it refused, the edit it asks of the marks, and what the platter's machine did that is counted |
+| `next(deck, marks, tracker, limits, event, wake_ns)` | one event applied, with the track's marks and the platter's thresholds: a command, or a reply's edges (the tracker's and the keys', core's `deck.sent.Pressed`) with its time. Returns the deck after it, the cut it made if any, what it refused, the edit it asks of the marks, and what the platter's machine did that is counted |
 | `stepOf(tempo_ppm)` | the step of a tempo, in whole numbers: the one place a speed is made from a tempo |
 | `step(deck, tracker, limits, wake_ns)` | the step of the deck's next block and the deck as it begins (`Stepped`): the platter after what the clock moved, its follow point and correction, a rest or a scrub's place, the motor's ramp, the step asked and the step it slides from. Pure: nothing is read of a track |
 | `make(A, arena, out, deck, stepped)` | this program's: the block made into `out` at that step through `block.make`, and the deck after it, which the model's `after` gives from where the block ended, whether a step was held and whether an end was met: where the block left it, a place past the greatest step given up, an end of the track met. `deck` is the deck before the step |
@@ -110,7 +112,9 @@ What every input does in every platter state is the gating table of
 | PLAY pressed, a playing deck | stops, the playhead kept: the motor goes to nothing over the brake's time | `stop`, when the brake's time is 0 and the platter is Free or Nudge |
 | PLAY pressed, an empty deck | nothing | |
 | `tempo_reset` | the tempo's rule, below | |
-| the surface | the times and SHIFT taken, from the next block; SHIFT let go ends a scrub; a new slider reading is the tempo's rule | |
+| `shift`, `adjust`, a vinyl time | the deck's field set, from the next block; SHIFT let go ends a scrub | |
+| `slider` | a new reading: the tempo's rule, below | |
+| `slip`, `quantize`, `quantize_kept` | the deck's SLIP or QUANTIZE turned over, or QUANTIZE set | |
 | a reply's touch edge | `platter.touched` | |
 | a reply's counts moved | `platter.turned` | `jump`, for each block a scrub moved the playhead |
 | CUE pressed | nothing | |
@@ -226,8 +230,9 @@ and a block made at rest.
 What the deck learns each turn, in this order, each with a bound that is a count
 (`threads/deck.zig`; the whole turn is [deck-thread.md](deck-thread.md)'s): up to
 `deck.jog.records_a_turn` (16) records from the jog's node, each reply into the tracker and
-its edges into `next`; the surface, read once, into `next` when it has changed; up to
-`deck.commands_a_turn` (16) commands from the ring into `next`. Then the block is made at the
+its edges into `next`; up to
+`deck.commands_a_turn` (16) commands from the ring into `next`, in the order sent. A reply
+is applied before the turn's commands whichever happened first: an event carries no time. Then the block is made at the
 turn's wake. What `next` applied stands; the deck `make` returns is kept only when the
 device took the block.
 
@@ -248,6 +253,7 @@ and the deck plays on under its motor.
 | `at`, `step` | where the next block starts; the signed step the last block ended at, 0 after a turn that made none |
 | `cue` | the cue point, a whole frame of the load `of`, 0 when the deck is empty: read by the disk thread, which keeps a streamed track's pages from it ([files.md](files.md), "A track longer than its lane's share") |
 | `loop` | the deck's loop (`report.Loop`): its state, `none`, `started`, `set` or `looping`, and its `in` and `out`, whole frames of `of` (a start alone has `in` only): read by the jog's display (`jog_view`) |
+| `slip_on`, `quantize` | the deck's SLIP and QUANTIZE on: read by the controls thread, which shows them and keeps QUANTIZE on a drive ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
 | `slip` | while slip holds the deck away, the whole frame of `of` its motor has gone on to underneath, where the deck returns to; null while nothing holds it away: read by the jog's display, which shows it as the slip time |
 | `of`, `frames` | the load the playhead is of, absent when the deck is empty; the track's length |
 | `tempo` | the deck's tempo |
@@ -273,7 +279,7 @@ main thread at its beat (`app/lifecycle.zig`):
 Two diagnostics leave the deck's thread by rings the main thread drains at its beat. An
 `Episode` is a hold or a spin, said when it ends: how long, how it began, its peak speed and
 step, and the limits it met (`Shared.episodes`, 16). The `Trace` is every input the deck took
-(its jog's replies, the link lost, its surface, its commands), the deck when one changed it,
+(its jog's replies, the link lost, its commands), the deck when one changed it,
 and every block (`Shared.trace`, 2,048); `app/trace.zig` keeps each deck's last 8,192 lines and writes
 them under `/run` when the file `/run/deck-trace.ask` is there.
 
@@ -292,7 +298,7 @@ A deck's cue point and its loop, in the model's state; what is felt is
 [engine.md](engine.md#cues-and-loops). Hot cues, loops of beats, QUANTIZE, the stored loops
 the jump of beats and slip are the model's too, and what a deck does with each is written
 once, in core's `docs/spec/deck.md` (its steps 39 to 43), with the tests beside the model.
-Here they are the commands above, the surface's `slip`, the track's marks, a cut counted as
+Here they are the commands above, the track's marks, a cut counted as
 `Counts.hot_cues` or, for a deck put back where its motor had gone on to, `Counts.slips`,
 and a jump that waited for its beat counted at the block that took it (`Rendered.taken`).
 
@@ -407,7 +413,7 @@ or this arena:
 | Jog tracker | Core `jog.tracker` (`docs/spec/jog.md`) | shared |
 | `engine/platter.zig` | moved with the tracker: core's `jog.platter`, its transitions `Of(jog, rate)`'s and its thresholds (`Limits`) a value given at run time, carried in `Seen`; the thresholds still set from the recording's round | done |
 | `engine/deck.zig` | the model is core's `deck`: the state, `next`, `step` and what a block leaves (`after`), generic over a deck's track, jog and numbers, given here as this deck's. `make` makes the block: it is generic over the arena type, reads the track by `arena.Loaded`, its `Position`s are this arena's frames, and it calls `block.make` with the track's stems | done: the model moved, the making stays beside `engine/block.zig` and the arena |
-| `engine/command.zig` | the commands and the surface are core's `deck.sent`, the loaded track a type parameter, `arena.Loaded` here; the ring is sized from `config.deck.command_ring` | done: the ring stays |
+| `engine/command.zig` | the commands are core's `deck.sent`, the loaded track a type parameter, `arena.Loaded` here; the ring is sized from `config.deck.command_ring` | done: the ring stays |
 | `engine/report.zig` | the deck thread's counters and the trace's text, which the unit's tools read | stays: it is this program's telemetry |
 | `threads/deck.zig` | the thread on the audio core, the sound device, the jog's node, `os` | stays: it is the machine. Its defects are in [deck-thread.md](deck-thread.md), "Open" |
 
