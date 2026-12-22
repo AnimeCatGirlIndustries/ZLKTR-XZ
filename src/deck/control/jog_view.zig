@@ -382,3 +382,17 @@ test "a deck's tempo is its track's grid's where it is heard, in hundredths of a
     grid = .{ .tempo = core.units.beatFramesFromMicroBpm(config.arena.rate, 700_000_000) };
     try testing.expectEqual(@as(?u16, null), of(r, &grid, 0).track.loaded.bpm);
 }
+
+test "a deck's own word reaches the jog: loaded and stopped on its cue point it is cued; a part of a frame off, paused; playing, playing" {
+    const limits = &@import("../jog/root.zig").limits;
+    const idle: @import("../jog/root.zig").Tracker = .{};
+    const device: engine.report.Device = .{ .clock = .{}, .written = 0, .phase = .running };
+    var marks: engine.deck.TrackMarks = .{};
+    var d = engine.deck.next(.{}, &marks, &idle, limits, .{ .command = .{ .load = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 44_100 } } }, 0).deck;
+    try testing.expectEqual(jog_display.Transport.cued, of(engine.report.of(&d, .{}, device, false), null, 0).track.loaded.transport);
+    var off = d;
+    off.track.loaded.at.part = 1;
+    try testing.expectEqual(jog_display.Transport.paused, of(engine.report.of(&off, .{}, device, false), null, 0).track.loaded.transport);
+    d = engine.deck.next(d, &marks, &idle, limits, .{ .reply = .{ .pressed = .{ .play = true }, .ns = 0 } }, 0).deck;
+    try testing.expectEqual(jog_display.Transport.playing, of(engine.report.of(&d, .{}, device, false), null, 0).track.loaded.transport);
+}

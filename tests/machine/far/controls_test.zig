@@ -1118,9 +1118,11 @@ test "at the power controller's far end: SLIP is its deck's event alone; once th
     try testing.expect(running.quiet());
     // the left jog's display is written SLIP on. The deck's report is of no track, so each
     // frame is the status of no track, its record's number the count of frames written
-    // before it on the link this thread opened. The thread reads the report at each tick
-    // before it writes: two ticks' frames on from now, every frame was made after it read
-    // SLIP on
+    // before it on the link this thread opened. The report was published once, above, and
+    // nothing writes it again, so no read of it after that is torn: every tick that began
+    // after the publish read SLIP on before it wrote. A tick under way at the publish may
+    // have read the report before it; two ticks' frames on from the count read now, every
+    // frame is of a later tick
     const from = (try running.said()).written[@backingInt(links.Id.jog_l)] + 2 * deck.config.control.jog_frames_a_tick;
     try running.written(.jog_l, from);
     const frames = 3;

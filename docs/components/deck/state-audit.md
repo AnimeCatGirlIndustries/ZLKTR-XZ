@@ -126,7 +126,7 @@ is one event in one ordered stream, and a reader gets one view.
 | 4 | Key holds in the model: 4 BEAT and LOOP IN go down and up with times; the deck decides what a hold means from its own loop state | The controls' hold timers, `loop_double` and `loop_in_held` as sent commands, the `looping` copy | The stale-copy defects |
 | 5 | Pad modes in the deck: the controls send pad n down and up and the mode key; the deck knows its mode | The controls' pad translation and synthesised let-goes | Pad state in finding 2 |
 | 6 | Marks inside the deck's state: `next` applies its own edits | `Track.applied` and the returned edit | The silent-divergence defect |
-| 7 | One `View` from Core a turn, holding all displayable state including preview, waiting, adjusting, lock, caught and "on cue". The report, the screen and the jog display read it. The duplicate types go | The types of finding 4; the screen's and jog's own derivations | Findings 3 and 4 |
+| 7 | One `View` from Core a turn, holding the deck's state that something shows or says, "on cue" among it; a field joins it with its first reader. The report, the screen and the jog display read it. The duplicate types go | The types of finding 4; the screen's and jog's own derivations | Findings 3 and 4 |
 | 8 | Lights as a function of the view and the event's time, in Core | The controls' `Lit` and blink times | Light timing |
 | 9 | Tempo range and tempo owned by the deck: the slider event is a position, the range is deck state | The two range constants | Range in finding 2 |
 | 10 | `fade` and `start` leave Core's `Command`; PLAY and CUE become transport events from any source | — | Lifecycle in finding 2 |
@@ -151,7 +151,7 @@ since no held key outlives it and no level stays wrong. `fade` and `start`
 are dropped as any event is (step 10).
 
 Built: step 7. The report holds Core's `View` (`Deck.view`), the one
-definition of what a deck shows; the thread adds its device's clock, the
+definition of what a deck shows, holding only fields something reads; the thread adds its device's clock, the
 last block's step, the touch and its phase. The report's own loop type and
 its copies of the deck's fields are gone, as are the jog view's own on-cue
 rule (it disagreed with the deck's by a part of a frame), its loop state

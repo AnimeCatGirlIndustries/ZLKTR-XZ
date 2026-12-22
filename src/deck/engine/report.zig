@@ -60,7 +60,7 @@ pub const Report = struct {
     /// The deck as Core says it (`Deck.view`): its track, its playhead, its transport, its
     /// cue point and loop, its tempo and its levels. One definition, read by every thread
     /// that shows the deck.
-    view: deck.View = .{},
+    view: deck.View,
     clock: timing.Report,
     written: u64,
     /// The signed step the last block was made at: 0 for a deck that is not playing.
@@ -87,12 +87,6 @@ pub const Report = struct {
         return @intCast(@min(heard >> 32, view.frames));
     }
 };
-
-comptime {
-    // one copy a block, read in place: four lines of the deck's cache. The view is Core's
-    // and says the deck whole, its held keys and its platter with it
-    std.debug.assert(@sizeOf(Report) <= 128);
-}
 
 /// What the deck's last block was, for its report: nothing, after a turn that made none.
 pub const Last = struct {
@@ -572,8 +566,8 @@ const said: Device = .{
     .phase = .running,
 };
 
-test "a report is 104 bytes: the deck's view, 60, and what its thread adds" {
-    try testing.expectEqual(60, @sizeOf(deck.View));
+test "a report is 104 bytes: the deck's view, 56, and what its thread adds" {
+    try testing.expectEqual(56, @sizeOf(deck.View));
     try testing.expectEqual(104, @sizeOf(Report));
 }
 

@@ -259,7 +259,7 @@ and the deck plays on under its motor.
 
 `report.Report`, 104 bytes, made once a turn by `report.of` and published in
 `Shared.report`; every other thread reads it in place. What it says of the deck is
-core's `View` (`Deck.view`, core's `docs/spec/deck.md`), 60 bytes: one definition of what
+core's `View` (`Deck.view`, core's `docs/spec/deck.md`), 56 bytes: one definition of what
 a deck shows, which the screen, the jogs' displays, the controls, the loader and the trace
 read. No thread works out a deck's state from other fields: whether a stopped deck stands
 on its cue point is `view.on_cue`, the deck's own rule.
@@ -269,13 +269,11 @@ on its cue point is `view.on_cue`, the deck's own rule.
 | `view.of`, `view.frames` | the load the playhead is of, absent when the deck is empty; the track's length |
 | `view.at` | where the next block starts |
 | `view.transport`, `view.on_cue` | `stopped` or `playing`; stopped exactly on the cue point, the frame and no part of one |
-| `view.previewing`, `view.waiting`, `view.adjusting` | CUE or a pad sounds the deck while held; a jump waits for its beat; the loop's end the jog moves |
 | `view.cue` | the cue point, a whole frame of the load, 0 when the deck is empty: read by the disk thread, which keeps a streamed track's pages from it ([files.md](files.md), "A track longer than its lane's share") |
 | `view.loop` | the deck's loop (core's `LoopView`): its state, `none`, `started`, `set` or `looping`, and its `in` and `out`, whole frames of the load (a start alone has `in` only) |
 | `view.slip` | while slip holds the deck away, the whole frame its motor has gone on to underneath, where the deck returns to; null while nothing holds it away: shown by the jog's display as the slip time |
-| `view.tempo`, `view.locked`, `view.caught` | the deck's tempo, its lock, and whether the slider has caught it |
-| `view.slip_on`, `view.quantize`, `view.shift`, `view.pads` | the deck's levels: SLIP, QUANTIZE, SHIFT and what its pads do. The screen's band and the jog's frame read them here; the controls read the left deck's QUANTIZE to keep it on a drive ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
-| `view.platter` | the platter's state by name |
+| `view.tempo`, `view.locked`, `view.caught` | the deck's tempo, its lock, and whether the slider has caught it; the lock and the catch are read by the trace's state line |
+| `view.slip_on`, `view.quantize`, `view.shift`, `view.pads` | the deck's levels: SLIP, QUANTIZE, SHIFT and what its pads do. The screen's band and the jog's frame read SLIP, QUANTIZE and the pads here, and the trace's state line SHIFT; the controls read the left deck's QUANTIZE to keep it on a drive ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
 | `clock` | `timing.Report`: the device's stream, and its last period's end in frames and in time |
 | `written` | frames written to the device in this stream, the last block included |
 | `step` | the signed step the last block ended at, 0 after a turn that made none |

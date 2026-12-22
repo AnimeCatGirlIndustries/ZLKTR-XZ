@@ -113,7 +113,7 @@ What a frame is made from, each read once a frame with one attempt:
 | each lane's `waveform.Detail` | the disk thread | the same | the same |
 | each deck's `engine.report.Points`: its hot cues, its stored loops, the beats of the loop it plays | the deck's thread, when they change | when its generation has moved | last stands; `missed` counted |
 | each lane's `lane.Marks`: its file's grid (about 3 KiB) | the disk thread, once a load | when its generation has moved, into the other of two copies | the copy in use stands; `missed` counted |
-| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `jog_display`, each deck's `slip`, and `quantize` | the controls thread | every frame, before the decks are made | last stands; `missed` counted |
+| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `jog_display` | the controls thread | every frame, before the decks are made | last stands; `missed` counted |
 | `info.Status` | the main thread, each beat (`config.heartbeat.period_ms` 1000) | every frame while the menu is open | last stands; `missed` counted |
 | the peer's `Outgoing` | the disk thread | every frame while the menu is open | last stands |
 | the listing, `disk.browser.View` | the disk thread | while the browser is open and its generation has moved | last stands |
@@ -204,7 +204,7 @@ the same load) has, in its band:
 | Line | y | Text | Driven by |
 |---:|---:|---|---|
 | 1 | 2 | the track's name, from x + 2, cut to 276 pixels (34 characters) less what the pads' words take and a space: 26 characters beside `HOT CUE`, 22 beside `Q BEAT LOOP` | the lane's `Track.name` |
-| 1 | 2 | what the deck's pads do, as its report says (`Report.pads`), dim, ending 2 pixels from the band's right edge: `HOT CUE`, `BEAT LOOP`, `SLIP LOOP` or `BEAT JUMP`; before it `Q` while QUANTIZE is on, and before that `S` while the deck's SLIP is, a space between each (`decks.padsText`). The pads are dark under this program until their lights are charted ([links.md](links.md)): this says what a press will do | the deck's `Report.pads`; `Controls.Said`: `slip`, `quantize` |
+| 1 | 2 | what the deck's pads do, as its report says (`Report.view.pads`), dim, ending 2 pixels from the band's right edge: `HOT CUE`, `BEAT LOOP`, `SLIP LOOP` or `BEAT JUMP`; before it `Q` while QUANTIZE is on, and before that `S` while the deck's SLIP is, a space between each (`decks.padsText`). The pads are dark under this program until their lights are charted ([links.md](links.md)): this says what a press will do | the deck's `Report.pads`; `Controls.Said`: `slip`, `quantize` |
 | 2 | 20 | `PLAY` or `PAUSE`, at the left | the report's `transport` |
 | 2 | 20 | the tempo, ending 2 pixels from the band's right edge: signed percent to two places, `+0.00%` at none, held to 99.99 | the report's `tempo`, parts a million |
 | 3 | 38 | the next track: while it loads, `LOADING` and its name, dim, on the blink; refused, why, in `chosen`. With neither, where the cue point is: `CUE 1:23.45`, minutes and seconds to the hundredth into the track (`decks.cueText`); while the deck loops, the loop's length in its place: `LOOP 2.00 S` (`decks.loopText`) | the lane's `Said.asked`; the report's `cue` and `loop` |

@@ -515,7 +515,7 @@ fn soundingFromCue(r: *const Running) bool {
 }
 
 fn onCue(r: *const Running) bool {
-    return r.report.view.transport == .stopped and r.report.step == 0 and r.report.view.at.frame == r.report.view.cue;
+    return r.report.view.on_cue and r.report.step == 0;
 }
 
 fn onCueFirstFrame(r: *const Running) bool {

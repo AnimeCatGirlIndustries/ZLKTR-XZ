@@ -218,9 +218,9 @@ const JogDisplay = struct {
     marked_ms: ?u64 = null,
     /// The deck's loop's state, as its report last said, and since when.
     loop: engine.deck.LoopView.State = .none,
+    loop_since_ms: u64 = 0,
     /// The deck's SLIP, as its report last said: its jog's light.
     slip: bool = false,
-    loop_since_ms: u64 = 0,
 };
 
 /// The ticks the settings wait for a deck's report after QUANTIZE's key: a deck turns
