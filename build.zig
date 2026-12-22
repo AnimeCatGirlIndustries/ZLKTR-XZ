@@ -177,6 +177,8 @@ pub fn build(b: *std.Build) void {
     const native_library = program.deckLibrary(b, native_core, native_os, native_board, native_config, build_version);
     const jog_replay = program.jogReplay(b, native_library);
     check.dependOn(&jog_replay.step);
+    // the replay's own cases: a history of today and one of each older kind it reads
+    jog_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = jog_replay.root_module, .filters = filters })).step);
     const run_replay = b.addRunArtifact(jog_replay);
     run_replay.addPassthruArgs();
     b.step("jog-replay", "Replay a deck's trace on this machine (pass -- the trace and any thresholds)").dependOn(&run_replay.step);

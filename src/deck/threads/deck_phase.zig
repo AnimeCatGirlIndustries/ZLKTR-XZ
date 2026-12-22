@@ -134,6 +134,13 @@ pub fn after(state: State, said: Output.Said, edge: bool) State {
 /// next event, each given by its time in ns on the monotonic clock, null when there is none.
 pub const Learnt = enum { nothing, record, event };
 
+/// Whether a deck whose key waits its hold is told this turn's wake: only once its ring is
+/// empty. A let-go still on the ring, behind the turn's budget of events, came before this
+/// wake, and the hold is not made ahead of it.
+pub fn holdTold(key_waits: bool, events_left: u32) bool {
+    return key_waits and events_left == 0;
+}
+
 /// The earlier of the two is learnt first; a record first when their times are one, for the
 /// driver gave it that time and the event's sender read its control no sooner. Each of the
 /// two comes in its own order, so what a deck learns in a turn is in the order it happened.
@@ -271,4 +278,10 @@ test "opened: the deck learns on its own short wait and writes nothing until sta
     try testing.expectEqual(State.done, turn(.opened, true, true)[0]);
     // start told to a deck already running changes nothing
     try testing.expectEqual(State.running, turn(.running, false, true)[0]);
+}
+
+test "a hold is told the wake only by a turn that emptied the ring: an event left behind the budget may be its key's let-go" {
+    try std.testing.expect(holdTold(true, 0));
+    try std.testing.expect(!holdTold(true, 1));
+    try std.testing.expect(!holdTold(false, 0));
 }

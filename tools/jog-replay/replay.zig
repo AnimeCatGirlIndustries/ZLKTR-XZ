@@ -174,8 +174,8 @@ const Replay = struct {
             },
             'c' => {
                 self.wake = try num(u64, &w);
-                // two events of traces written while the controls timed a hold and said
-                // which loop key was down: the key held, and IN's hold
+                // three events of traces written while the controls timed a hold and said
+                // which loop key was down: the key held, IN's hold, and 4 BEAT's
                 const name = w.peek() orelse return error.Short;
                 if (std.mem.eql(u8, name, "adjust")) {
                     _ = w.next();
@@ -184,8 +184,9 @@ const Replay = struct {
                     self.keyed(std.enums.fromInt(engine.command.Adjust, try num(i32, &w)) orelse return error.Overflow);
                     return;
                 }
-                if (std.mem.eql(u8, name, "loop_in_held")) {
-                    try self.write(.{ .held = .{ .wake = self.wake, .four_beat = false, .loop_in = true } });
+                const in_held = std.mem.eql(u8, name, "loop_in_held");
+                if (in_held or std.mem.eql(u8, name, "loop_double")) {
+                    try self.write(.{ .held = .{ .wake = self.wake, .four_beat = !in_held, .loop_in = in_held } });
                     self.following = true;
                     return;
                 }
@@ -349,7 +350,7 @@ fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
     return switch (kind) {
         .load, .unload, .tempo_reset, .fade, .start, .hot_cue_up, .slip_loop_up, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slider, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released => false,
         .loop_in, .loop_out, .reloop => quantize,
-        .hot_cue, .beat_loop, .four_beat, .loop_halve, .loop_double, .loop_store, .loop_call, .loop_delete, .beat_jump, .slip_loop => true,
+        .hot_cue, .beat_loop, .four_beat, .loop_store, .loop_call, .loop_delete, .beat_jump, .slip_loop => true,
     };
 }
 
@@ -368,7 +369,7 @@ fn sent(c: report.TraceCommand) !engine.Command {
         inline .brake_ms, .start_ms, .lift_ms => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u16, c.value) orelse return error.Overflow),
         .loop_call => .{ .loop_call = if (c.flag) .previous else .next },
         .beat_jump => .{ .beat_jump = .{ .exp = std.math.cast(i8, c.value) orelse return error.Overflow, .back = c.flag } },
-        inline .unload, .tempo_reset, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .fade, .start, .loop_in_up, .loop_out_up, .four_beat_up, .loop_halve, .loop_double, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
+        inline .unload, .tempo_reset, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .fade, .start, .loop_in_up, .loop_out_up, .four_beat_up, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
     };
 }
 
@@ -421,4 +422,58 @@ fn flag(w: *std.mem.TokenIterator(u8, .scalar)) !bool {
 
 fn tag(comptime E: type, w: *std.mem.TokenIterator(u8, .scalar)) !E {
     return std.meta.stringToEnum(E, w.next() orelse return error.Short) orelse error.UnknownName;
+}
+
+const testing = std.testing;
+
+/// The lines replayed, the replay's own trace written into `into`.
+fn replayed(lines: []const []const u8, out: *std.Io.Writer) !Replay {
+    a.init(&memory);
+    var r: Replay = .{ .out = out };
+    for (lines, 1..) |line, number| try r.take(line, @intCast(number));
+    return r;
+}
+
+test "a history as the program writes it: the loop keys are the deck's from their events, and a hold the deck made is written and followed from" {
+    var buf: [2048]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&buf);
+    var r = try replayed(&.{
+        "c 10 load 100000 0 0",
+        "c 20 loop_in 0 0 0",
+    }, &out);
+    try testing.expect(r.deck.keys.loop_in and r.deck.keys.waiting());
+    try testing.expectEqual(engine.command.Adjust.in, r.deck.keys.adjust());
+    r.following = false;
+    try r.take("h 720 0 1", 3);
+    try testing.expect(r.following);
+    try r.take("c 800 loop_in_up 0 0 0", 4);
+    try testing.expectEqual(engine.command.Adjust.none, r.deck.keys.adjust());
+    try testing.expect(std.mem.indexOf(u8, out.buffered(), "h 720 0 1\n") != null);
+    try testing.expect(std.mem.indexOf(u8, out.buffered(), "c 800 loop_in_up 0 0 0\n") != null);
+}
+
+test "a history written while the controls timed the holds: its adjust lines set the key the deck holds, and its loop_in_held and loop_double lines are the holds, followed from" {
+    var buf: [2048]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&buf);
+    var r = try replayed(&.{
+        "c 10 load 100000 0 0",
+        "c 20 loop_in 0 0 0",
+        "c 20 adjust 0 0 1",
+    }, &out);
+    try testing.expectEqual(engine.command.Adjust.in, r.deck.keys.adjust());
+    r.following = false;
+    try r.take("c 720 loop_in_held 0 0 0", 4);
+    try testing.expect(r.following);
+    try r.take("c 800 adjust 0 0 2", 5);
+    try testing.expectEqual(engine.command.Adjust.out, r.deck.keys.adjust());
+    try r.take("c 900 adjust 0 0 0", 6);
+    try testing.expectEqual(engine.command.Adjust.none, r.deck.keys.adjust());
+    r.following = false;
+    try r.take("c 1700 loop_double 0 0 0", 7);
+    try testing.expect(r.following);
+    try testing.expect(std.mem.indexOf(u8, out.buffered(), "h 720 0 1\n") != null);
+    try testing.expect(std.mem.indexOf(u8, out.buffered(), "h 1700 1 0\n") != null);
+    // no line of the older kinds is written: the replay's trace is the program's of today
+    try testing.expect(std.mem.indexOf(u8, out.buffered(), "adjust") == null);
+    try testing.expectError(error.UnknownName, r.take("c 1800 loop_halve 0 0 0", 8));
 }

@@ -1062,7 +1062,7 @@ fn saidQuantizeOn(said: *const Controls.Said) bool {
     return said.quantize;
 }
 
-test "at the power controller's far end: 4 BEAT is its event and, held on a deck that is not looping, the loop doubled; LOOP IN its event and, held, one more; LOOP OUT, RELOOP/EXIT, CALL, MEMORY and DELETE each its event" {
+test "at the power controller's far end: 4 BEAT, LOOP IN and LOOP OUT are each its event going down and its let-go coming up, and no hold's time sends more; RELOOP/EXIT, CALL, MEMORY and DELETE each its event" {
     var running: Running = .{};
     try running.begin();
     defer {

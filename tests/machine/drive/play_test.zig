@@ -507,6 +507,22 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try testing.expect(eightBeats(&d.report));
     try d.send(.reloop);
     try d.until(loopLeft, "that it had left 4 BEAT's loop");
+    // let go before its time, 4 BEAT is four beats and no more, long after the time
+    try d.send(.four_beat);
+    try d.send(.four_beat_up);
+    try d.until(looping, "that it looped at 4 BEAT let go at once");
+    far.sleepMs(2 * deck.config.deck.loop_hold_ms);
+    d.look();
+    try testing.expectEqual(@as(u32, 4 * beat_frames), d.report.loop.out - d.report.loop.in);
+    try d.send(.reloop);
+    try d.until(loopLeft, "that it had left the loop");
+    // LOOP IN down and held: a start at the press and, held its time, four beats from it
+    try d.send(.loop_in);
+    try d.until(looping, "that LOOP IN held its time made a loop");
+    try testing.expectEqual(@as(u32, 4 * beat_frames), d.report.loop.out - d.report.loop.in);
+    try d.send(.loop_in_up);
+    try d.send(.reloop);
+    try d.until(loopLeft, "that it had left LOOP IN's loop");
 
     // a loop of four beats (two to the power 2) from where the deck is: four of the grid's
     // beats long, said in beats, and the deck is inside it after more than its length

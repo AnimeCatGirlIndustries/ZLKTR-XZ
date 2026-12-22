@@ -59,8 +59,8 @@ level.
 | Tempo range | A controls constant, ±10%; a second constant limits the deck | Folded into the slider's value | The jog display sends a copied constant |
 | Brake, start, lift | Controls and preferences | Surface copy, narrowed from 32 to 16 bits | The controls' overlay |
 | Pad mode, pads held | Controls | Never: the controls translate a pad into a command by mode | The controls' copy |
-| 4 BEAT and LOOP IN hold timers | Controls, due on the 10 ms tick | `loop_double`, `loop_in_held` commands | Nowhere |
-| "Is the deck looping" | A copy in the controls, read from the report each tick | It decides what a held 4 BEAT means | n/a |
+| 4 BEAT and LOOP IN hold timers | Was the controls', due on the 10 ms tick. The deck's since step 4 | Was `loop_double`, `loop_in_held` commands. The keys' own events since | Nowhere |
+| "Is the deck looping" | Was a copy in the controls, read from the report each tick. Gone since step 4 | It decided what a held 4 BEAT means | n/a |
 | Hot cues, stored loops, edits | The deck thread's `Track` (`threads/deck.zig`): the model returns an edit and the thread must apply it before the next event | Passed into `next` | Points published by the thread |
 | Tracker and PLAY/CUE key levels | The deck thread's `Jog`, passed beside the deck | Passed into `next` | The report (touch only) |
 | Lights and their blink start times | Controls (`threads/Controls.zig`, `control/jog_view.zig`) | n/a | Recomputed from tick samples |
@@ -71,7 +71,7 @@ Defects that follow:
 
 | Defect | Case |
 |---|---|
-| Stale copy decides an action | 4 BEAT pressed on a deck not looping, RELOOP/EXIT at 300 ms with the key still down: at 700 ms `loop_double` is sent and applied to the loop that was exited. A loop that begins under one tick before the press is doubled at the press and again at 700 ms |
+| Stale copy decides an action (closed by step 4) | 4 BEAT pressed on a deck not looping, RELOOP/EXIT at 300 ms with the key still down: at 700 ms `loop_double` was sent and applied to the loop that was exited. A loop that began under one tick before the press was doubled at the press and again at 700 ms |
 | Two derivations disagree | The jog display shows "cued" when the frame equals the cue. The model also requires no fraction of a frame; stopped on the cue's frame with a fraction, CUE moves the cue where the display promised a preview |
 | A second caller diverges silently | Any caller of `next` that does not apply the returned edit plays stale marks. The turn is composed four times: the deck thread, the jog replay, and Core's and this program's test renders |
 | Light timing follows the sample | A loop made and left inside 10 ms never blinks; a blink's phase starts at the tick, not at the event |
@@ -150,14 +150,17 @@ A key's press dropped did nothing: the lost-press case is closed as a rule,
 since no held key outlives it and no level stays wrong. `fade` and `start`
 are dropped as any event is (step 10).
 
-Built: step 4. The deck holds LOOP IN, LOOP OUT and 4 BEAT from their
-press to their let-go and times the holds from its turns' wakes (Core's
+Built: step 4. The deck holds LOOP IN and LOOP OUT from their press to
+their let-go, keeps 4 BEAT's hold while it waits, and times the holds from
+its turns' wakes (Core's
 `Deck.keys` and `Event.wake`). The controls' `Held` timers, their copy of
 whether a deck loops, the `adjust` and `loop_in_held` events and the
 `loop_double` sent from a timer are gone. Both stale-copy cases are closed:
-the deck knows at the press whether it loops, and a hold doubles only the
-loop the deck still plays. Core keeps `loop_halve` and `loop_double` as
-events for a program with keys for them; this one sends neither. The trace
+the deck knows at the press whether it loops, and a hold is of the loop
+its press made: it ends when the deck leaves that loop. The keys are let go
+at a load and an unload, a hold not made within twice its time lapses, and
+a hold is told its wake only by a turn that emptied the ring. Core's
+`loop_halve` and `loop_double`, which nothing sent, are removed. The trace
 says a hold the deck made (`h`), and a replay follows the trace's blocks
 from there, as after any event that reads the grid.
 

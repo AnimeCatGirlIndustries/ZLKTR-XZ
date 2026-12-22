@@ -37,8 +37,6 @@ const model = core.deck.Of(.{
 
 /// A deck: its tempo, its settings, its platter's state and its track, if it holds one.
 pub const Deck = model.Deck;
-/// The loop keys as a deck holds them, and the holds that wait their time.
-pub const Keys = model.Keys;
 /// What a deck that holds a track is: the load, its length, its place, its transport, its
 /// cue point and its loop.
 pub const Playing = model.Playing;

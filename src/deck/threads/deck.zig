@@ -253,7 +253,7 @@ pub fn Of(comptime A: type) type {
                     }
                 }
                 // a key the deck holds for its time: the wake alone, and what it made of it
-                if (deck.keys.waiting()) {
+                if (phase.holdTold(deck.keys.waiting(), self.shared.commands.len())) {
                     const was = deck.keys;
                     applied(&deck, marks, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .wake, woke));
                     const four_beat = was.four_beat_waits and !deck.keys.four_beat_waits;
