@@ -710,8 +710,8 @@ gives 23.5. The tracker's numbers are a compile-time parameter, tried by a rebui
 
 Unbuilt, or a stand-in:
 
-- The tracker and the platter's state machine move to core, decided per file in
-  [deck.md](deck.md), "Open".
+- The controls hold state that is a deck's and send it as a level a turn: the
+  [deck state audit](../state-audit.md) lists it and the order of its remedy.
 - The outputs' settle and what the outputs call does are the machine's ([machine.md](machine.md)).
 - A deck's pad mode, its SLIP and QUANTIZE are shown on the screen's band alone ([screen.md](screen.md), "The ground, the side columns and the bands"), SLIP also in the jog's frame: the pads', the mode keys', SLIP's, 4 BEAT's, CALL's, MEMORY's and DELETE's lights and QUANTIZE's are not driven ([links.md](links.md), "Proposed: the pads' and the keys' lights").
 - SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for physical verification with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open). REVERSE is read by no row: reverse is not built.

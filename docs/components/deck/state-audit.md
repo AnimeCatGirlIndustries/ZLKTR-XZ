@@ -1,0 +1,134 @@
+# Deck state audit
+
+The rule: a deck owns its state, each piece is defined once, nothing else
+manages it, and every message is applied in the order it happened.
+
+The rule does not hold today. Core's `Deck` owns the transport, playhead,
+cue, loop, tempo value and platter. The controls thread owns the toggles,
+the held keys, the pad modes and the hold timers, and copies them to the
+deck as a level sampled once a turn. The deck thread owns the marks. The
+lights are worked out from a 10 ms sample of the deck's report.
+
+Read at XZ `92acd57` and Core `b428cf0`. Findings come from the code
+paths; no scenario below was reproduced on the emulator or the unit. The
+remediation is in the last section and its Core side is specified in
+Core's `docs/spec/deck-engine.md`.
+
+## Findings
+
+### 1. Messages are applied by channel, not in order
+
+A deck's turn (`threads/deck.zig`) takes four channels in a fixed order:
+
+| Order | Channel | Carrier | Applied as it happened |
+|---|---|---|---|
+| 1 | Track marks | Published value, polled | Polled |
+| 2 | Jog replies: platter, PLAY, CUE | The deck's own descriptor, at most 16 a turn | In order, each with its time, but always before 3 and 4 |
+| 3 | Surface: SHIFT, SLIP, QUANTIZE, loop key held, slider, brake, start and lift | Published level, read once a turn, applied if its generation moved | No. Latest wins. Two changes inside one turn collapse. A torn read skips it for the turn |
+| 4 | Commands: load, loop keys, pads, TEMPO RESET | Ring of 64, at most 16 popped a turn; 16 more kept by the sender and re-sent on its 10 ms tick; past that dropped and counted | In order within the ring, with no time |
+
+Consequences:
+
+| Case | What the deck does |
+|---|---|
+| SHIFT down, LOOP IN, SHIFT up handled by the controls in one wake | `loop_in` reads the sampled `shift`, now false: IN ADJUST begins where SHIFT+IN should cut to the loop's start |
+| LOOP IN, then SHIFT, inside one turn | Applied as SHIFT+IN: the surface goes before the commands |
+| Slider moved, then TEMPO RESET, inside one turn | The slider is always applied first, whatever the order was |
+| SHIFT pressed and the jog turned inside one turn | The turn is applied under the old SHIFT |
+| A command kept for a full ring | Arrives up to a tick late; the levels are never queued and overtake it |
+| Ring and kept list both full | A press is dropped; its let-go is still sent |
+
+SHIFT has two carriers. `tempo_reset`, `hot_cue` and `four_beat` carry
+SHIFT as it stood at the press. `loop_in` and the jog read the sampled
+level.
+
+### 2. State owned outside the deck
+
+| State | Owner today | How the deck gets it | Shown from |
+|---|---|---|---|
+| SLIP on | Controls (`control/step.zig`, toggled there) | Surface copy | The controls' copy: the screen and the jog's light can show a state the deck has not applied |
+| QUANTIZE on | Controls, machine-wide, with preferences | Surface copy | The controls' copy |
+| SHIFT, loop key held | Controls | Surface copy, and a flag on three commands | Nowhere |
+| Slider tempo and its reading count | Controls (`control/surface.zig`) | Surface copy | The deck's report (the value only) |
+| Tempo range | A controls constant, ±10%; a second constant limits the deck | Folded into the slider's value | The jog display sends a copied constant |
+| Brake, start, lift | Controls and preferences | Surface copy, narrowed from 32 to 16 bits | The controls' overlay |
+| Pad mode, pads held | Controls | Never: the controls translate a pad into a command by mode | The controls' copy |
+| 4 BEAT and LOOP IN hold timers | Controls, due on the 10 ms tick | `loop_double`, `loop_in_held` commands | Nowhere |
+| "Is the deck looping" | A copy in the controls, read from the report each tick | It decides what a held 4 BEAT means | n/a |
+| Hot cues, stored loops, edits | The deck thread's `Track` (`threads/deck.zig`): the model returns an edit and the thread must apply it before the next event | Passed into `next` | Points published by the thread |
+| Tracker and PLAY/CUE key levels | The deck thread's `Jog`, passed beside the deck | Passed into `next` | The report (touch only) |
+| Lights and their blink start times | Controls (`threads/Controls.zig`, `control/jog_view.zig`) | n/a | Recomputed from tick samples |
+| Stream fade and start | The thread, carried as `fade` and `start` in Core's `Command`, which the model ignores | n/a | n/a |
+| Load and unload timing | Controls (`asked`, `holds`) | Commands | n/a |
+
+Defects that follow:
+
+| Defect | Case |
+|---|---|
+| Stale copy decides an action | 4 BEAT pressed on a deck not looping, RELOOP/EXIT at 300 ms with the key still down: at 700 ms `loop_double` is sent and applied to the loop that was exited. A loop that begins under one tick before the press is doubled at the press and again at 700 ms |
+| Two derivations disagree | The jog display shows "cued" when the frame equals the cue. The model also requires no fraction of a frame; stopped on the cue's frame with a fraction, CUE moves the cue where the display promised a preview |
+| A second caller diverges silently | Any caller of `next` that does not apply the returned edit plays stale marks. The turn is composed four times: the deck thread, the jog replay, and Core's and this program's test renders |
+| Light timing follows the sample | A loop made and left inside 10 ms never blinks; a blink's phase starts at the tick, not at the event |
+
+### 3. State the deck owns and reports to nobody
+
+The report carries none of: CUE or pad preview, a waiting quantized jump,
+a loop end being adjusted, tempo locked, slider caught, the platter's
+state. A CUE preview shows as "playing". The lock cannot be shown. A
+comment in `threads/Controls.zig` says lock and caught are in the report;
+they are not.
+
+### 4. One concept, several types
+
+| Concept | Definitions |
+|---|---|
+| Loop | Core model, report, scene, jog display record, jog view, trace, resampler: 7 |
+| Transport | Core model, jog display record, jog view, and two booleans: 5 |
+| Tempo | Core model, report, scene, jog display record (16-bit), trace: 5 |
+| Hot cue set | Core marks, report points, scene, jog display record, draw thread, controls: 6 |
+| Vinyl times | Core `Times`, `Kept`, the surface's fields, the deck's `Settings`: 4 |
+| Surface | Core `Surface`, the trace's restatement, the controls' `Deck`: 3 |
+| Key held | Two in the model, bitmasks in the controls: 3 |
+| Pad mode | Controls and scene, bridged by name: 2 |
+
+A new loop state means editing at least six types. The trace and the jog
+replay restate Core's `Surface` and `Command` by hand.
+
+### 5. Earlier refactors that did not land
+
+| Work | State | Bearing |
+|---|---|---|
+| Tracker and platter to Core | Landed. No copy remains here. `spec/controls.md` still lists it as open | None |
+| Deck model (`next`, `step`, `after`) to Core | Landed for the model. The turn, block, report, marks and trace stayed here | The model moved; ownership did not |
+| Decks read their own jog; controls publish a surface value | Landed. It is the origin of the once-a-turn surface copy | Created finding 1 |
+| The surface proposal: three seams, one view model, a lights model, six phases | Never built or agreed. Its nine listed defects are all still present; `control/step.zig` has grown since | Would have removed findings 2 to 4 on the controls side |
+| CDJ jog mode (a top touch locks the tempo, counts add to the deck's tempo) | Built before the jog rebuild of 2026-11-25 and lost in it. `spec/controls.md` says it does not exist | Tempo ownership: it was to act on the deck's one tempo value |
+| Knob readings and settings in the log | Built, held, never landed | None |
+| Platter easing past the newest reply; jog command times | Superseded by Core's tracker; dropped | None |
+| Foundation plan stages 1, 3 to 8 | Not started. Of stage 2, the ten key rows landed | Stages 1, 2 and 4 are this remediation |
+
+## Remediation
+
+One rule decides each item: the deck's state is Core's `Deck`, an input
+is one event in one ordered stream, and a reader gets one view.
+
+| Step | Change | Removes | Closes |
+|---|---|---|---|
+| 1 | One input stream a deck. `Surface` goes. SHIFT, a loop key down and up, the slider, each vinyl time, SLIP and QUANTIZE become events on the deck's ring, sent in the order the controls read them. The deck owns SLIP and QUANTIZE and turns them over itself. SHIFT comes off the three commands that carry it | Core `sent.Surface`, `next(.surface)`; here `control/surface.zig`'s published level, the trace's `s` restatement, the per-turn surface read | Finding 1 except the jog's order; SLIP, QUANTIZE, SHIFT in finding 2 |
+| 2 | One overload rule: the sender's kept list goes; the ring is sized for the worst burst, a full ring drops the event and counts it, and the deck releases every held key when it is told events were lost | `Owed` | The lost-press case |
+| 3 | Jog replies and ring events merged by time inside the turn. Ring events carry the time the controls read them | — | The jog's order in finding 1 |
+| 4 | Key holds in the model: 4 BEAT and LOOP IN go down and up with times; the deck decides what a hold means from its own loop state | The controls' hold timers, `loop_double` and `loop_in_held` as sent commands, the `looping` copy | The stale-copy defects |
+| 5 | Pad modes in the deck: the controls send pad n down and up and the mode key; the deck knows its mode | The controls' pad translation and synthesised let-goes | Pad state in finding 2 |
+| 6 | Marks inside the deck's state: `next` applies its own edits | `Track.applied` and the returned edit | The silent-divergence defect |
+| 7 | One `View` from Core a turn, holding all displayable state including preview, waiting, adjusting, lock, caught and "on cue". The report, the screen and the jog display read it. The duplicate types go | The types of finding 4; the screen's and jog's own derivations | Findings 3 and 4 |
+| 8 | Lights as a function of the view and the event's time, in Core | The controls' `Lit` and blink times | Light timing |
+| 9 | Tempo range and tempo owned by the deck: the slider event is a position, the range is deck state | The two range constants | Range in finding 2 |
+| 10 | `fade` and `start` leave Core's `Command`; PLAY and CUE become transport events from any source | — | Lifecycle in finding 2 |
+
+Steps 1 and 2 change the ring's contract and are specified with their
+limits in [deck-thread.md](spec/deck-thread.md) when built. Each step
+lands in Core first, with both consumers' `core.lock` moved and tested.
+Each is checked on the emulator at the links' far end before the unit.
+
+Steps 6 to 10 are stages 1 to 4 of the
+[foundation plan](foundation-plan.md); steps 1 to 5 precede its stage 1.

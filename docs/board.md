@@ -8,7 +8,9 @@ updating this page.
 ## Playback and controls
 
 The [deck foundation plan](components/deck/foundation-plan.md) orders the
-unit checks below that precede further cue, loop and deck work.
+unit checks below that precede further cue, loop and deck work. The
+[deck state audit](components/deck/state-audit.md) lists where a deck's
+state is held outside the deck and the steps that end it; they come first.
 
 | Area | Implemented | Next decision or check |
 |---|---|---|
