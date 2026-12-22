@@ -75,7 +75,7 @@ pub fn deckView(report: *const engine.Report, said: *const lane.Said, points: *c
         .hot = if (marked) points.hot else @splat(null),
         .loops = if (marked) kept(&points.loops) else @splat(null),
         .grid = if (std.meta.eql(file.of, @as(?Loaded, loaded))) &file.marks.grid else null,
-        .pads = switch (pads.mode) {
+        .pads = switch (report.pads) {
             inline else => |mode| @field(scene.decks.Pads, @tagName(mode)),
         },
         .quantize = pads.quantize,
@@ -92,10 +92,9 @@ pub fn deckView(report: *const engine.Report, said: *const lane.Said, points: *c
     };
 }
 
-/// What the controls say of a deck's pads: what they send, the deck's SLIP, and the
-/// machine's QUANTIZE.
+/// What the controls say beside a deck's pads: the deck's SLIP, and the machine's QUANTIZE.
+/// What the pads do is the deck's own, in its report.
 pub const Pads = struct {
-    mode: step.PadMode,
     slip: bool,
     quantize: bool,
 };
@@ -411,7 +410,7 @@ fn drive(state: *const volume.State, buf: []u8) Said {
 const testing = std.testing;
 
 /// Pads that send hot cues, SLIP and QUANTIZE off.
-const quiet: Pads = .{ .mode = .hot_cue, .slip = false, .quantize = false };
+const quiet: Pads = .{ .slip = false, .quantize = false };
 
 /// A deck's report with this load, transport and tempo, and nothing else said: for the tests.
 fn reported(loaded: ?Loaded, transport: engine.deck.Transport, tempo: i32) engine.Report {
@@ -685,14 +684,15 @@ test "the browser's first page names each source and what it is; a folder's rows
     try testing.expectEqual(scene.browser.Kind.file, page.rows[1].kind);
 }
 
-test "a deck's grid is its lane's file's when the marks are of the report's load; what its pads send, its SLIP and QUANTIZE are as the controls say" {
+test "a deck's grid is its lane's file's when the marks are of the report's load; what its pads do is its report's, its SLIP and QUANTIZE as the controls say" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     const next: Loaded = .{ .lane = 0, .load = 8 };
     const said: lane.Said = .{ .held = .{ .ready = held(first, "tone.wav") } };
-    const report = reported(first, .playing, 0);
+    var report = reported(first, .playing, 0);
+    report.pads = .slip_loop;
     var file: lane.Marks = .{ .of = first };
     file.marks.grid = .{ .tempo = core.units.beatFramesFromMicroBpm(44_100, 120_000_000) };
-    const shown = deckView(&report, &said, &.{}, &file, .{ .mode = .slip_loop, .slip = true, .quantize = true }, null, null, 0);
+    const shown = deckView(&report, &said, &.{}, &file, .{ .slip = true, .quantize = true }, null, null, 0);
     try testing.expectEqual(@as(?*const core.model.grid.Grid, &file.marks.grid), shown.grid);
     try testing.expectEqual(@as(?scene.decks.Pads, .slip_loop), shown.pads);
     try testing.expect(shown.quantize);
@@ -702,7 +702,7 @@ test "a deck's grid is its lane's file's when the marks are of the report's load
     for ([_]*const lane.Marks{ &file, &.{} }) |other| {
         const without = deckView(&report, &said, &.{}, other, quiet, null, null, 0);
         try testing.expectEqual(@as(?*const core.model.grid.Grid, null), without.grid);
-        try testing.expectEqual(@as(?scene.decks.Pads, .hot_cue), without.pads);
+        try testing.expectEqual(@as(?scene.decks.Pads, .slip_loop), without.pads);
         try testing.expect(!without.quantize);
         try testing.expect(!without.slip);
     }

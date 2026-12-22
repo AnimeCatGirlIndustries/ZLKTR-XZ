@@ -60,9 +60,25 @@ const Events = struct {
     /// let-go, at a link's first reply too; a deck that holds no such key passes it over,
     /// and so does this.
     down: [3]bool = @splat(false),
+    /// The pads as their events left them, a bit a pad: a pad found up is sent as its let-go
+    /// the same way.
+    pads: u8 = 0,
 
     /// Whether a key's event is one a deck would pass over: the let-go of a key not down.
     fn passedOver(self: *Events, command: engine.Command) bool {
+        switch (command) {
+            .pad => |n| {
+                self.pads |= @as(u8, 1) << @intCast(n);
+                return false;
+            },
+            .pad_up => |n| {
+                const bit = @as(u8, 1) << @intCast(n);
+                const was = self.pads & bit != 0;
+                self.pads &= ~bit;
+                return !was;
+            },
+            else => {},
+        }
         const key: usize, const goes_down = switch (command) {
             .loop_in => .{ 0, true },
             .loop_in_up => .{ 0, false },
@@ -1004,38 +1020,36 @@ test "at the power controller's far end: a pad is its deck's hot cue and, let go
     // the left deck's pad 1, pressed as a change (`press`): a hot cue at a start, with no
     // SHIFT; let go, its let-go
     try press(&running, try rowOf(.{ .pad = .{ .deck = .left, .n = 0 } }), &eventSent, .left);
-    try testing.expectEqual(engine.Command{ .hot_cue = 0 }, try nextEvent(&running, .left));
+    try testing.expectEqual(engine.Command{ .pad = 0 }, try nextEvent(&running, .left));
     try powerKey(&running, null);
-    try testing.expectEqual(engine.Command{ .hot_cue_up = 0 }, try nextEvent(&running, .left));
+    try testing.expectEqual(engine.Command{ .pad_up = 0 }, try nextEvent(&running, .left));
     // the right deck's pad 8: the left's byte plus 12, its top bit
     try powerKey(&running, .{ .pad = .{ .deck = .right, .n = 7 } });
-    try testing.expectEqual(engine.Command{ .hot_cue = 7 }, try nextEvent(&running, .right));
+    try testing.expectEqual(engine.Command{ .pad = 7 }, try nextEvent(&running, .right));
     try powerKey(&running, null);
-    try testing.expectEqual(engine.Command{ .hot_cue_up = 7 }, try nextEvent(&running, .right));
+    try testing.expectEqual(engine.Command{ .pad_up = 7 }, try nextEvent(&running, .right));
 
     // BEAT LOOP pressed and let go, then the left deck's pad 3: a loop of one beat, and no
     // let-go after it
     try powerKey(&running, .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } });
+    try testing.expectEqual(engine.Command{ .pad_mode = .beat_loop }, try nextEvent(&running, .left));
     try powerKey(&running, null);
     try powerKey(&running, .{ .pad = .{ .deck = .left, .n = 2 } });
-    try testing.expectEqual(engine.Command{ .beat_loop = 0 }, try nextEvent(&running, .left));
+    try testing.expectEqual(engine.Command{ .pad = 2 }, try nextEvent(&running, .left));
     try powerKey(&running, null);
+    try testing.expectEqual(engine.Command{ .pad_up = 2 }, try nextEvent(&running, .left));
     // BEAT JUMP, then the same pad: two beats back. It is the next event: the loop's pad let
     // go sent none
     try powerKey(&running, .{ .pad_mode = .{ .deck = .left, .key = .beat_jump } });
-    try powerKey(&running, null);
-    try powerKey(&running, .{ .pad = .{ .deck = .left, .n = 2 } });
-    try testing.expectEqual(engine.Command{ .beat_jump = .{ .exp = 1, .back = true } }, try nextEvent(&running, .left));
+    try testing.expectEqual(engine.Command{ .pad_mode = .beat_jump }, try nextEvent(&running, .left));
     try powerKey(&running, null);
     // the right deck's pads are hot cues still, and the left deck's ring holds nothing more
     try powerKey(&running, .{ .pad = .{ .deck = .right, .n = 0 } });
-    try testing.expectEqual(engine.Command{ .hot_cue = 0 }, try nextEvent(&running, .right));
+    try testing.expectEqual(engine.Command{ .pad = 0 }, try nextEvent(&running, .right));
     try powerKey(&running, null);
-    try testing.expectEqual(engine.Command{ .hot_cue_up = 0 }, try nextEvent(&running, .right));
+    try testing.expectEqual(engine.Command{ .pad_up = 0 }, try nextEvent(&running, .right));
     running.take();
     try testing.expectEqual(@as(u32, 0), running.events[@backingInt(board.Deck.left)].len);
-    // and the thread says what each deck's pads send, for the screen
-    try awaitSaid(&running, padsJumpAndHotCue, "the left deck's pads a jump of beats, the right's hot cues");
 }
 
 /// What the controls thread says of itself, waited for until it is as `is` says.
@@ -1048,10 +1062,6 @@ fn awaitSaid(running: *Running, comptime is: fn (*const Controls.Said) bool, wha
     }
     std.debug.print("the controls thread never said {s}\n", .{what});
     return error.TestUnexpectedResult;
-}
-
-fn padsJumpAndHotCue(said: *const Controls.Said) bool {
-    return std.meta.eql(said.pads, .{ .beat_jump, .hot_cue });
 }
 
 fn saidQuantizeOff(said: *const Controls.Said) bool {
@@ -1103,7 +1113,7 @@ test "at the power controller's far end: 4 BEAT, LOOP IN and LOOP OUT are each i
 }
 
 fn saidSlipLeftAndSlipLoops(said: *const Controls.Said) bool {
-    return std.meta.eql(said.slip, .{ true, false }) and std.meta.eql(said.pads, .{ .slip_loop, .hot_cue });
+    return std.meta.eql(said.slip, .{ true, false });
 }
 
 test "at the power controller's far end: SLIP is its deck's event alone; once the deck reports it on, it is said for the screen and its jog is written it; after SLIP LOOP a pad is a slip loop of its beats and, let go, its let-go" {
@@ -1123,11 +1133,12 @@ test "at the power controller's far end: SLIP is its deck's event alone; once th
     // SLIP LOOP pressed and let go, then the left deck's pad 3: a slip loop of one beat; let
     // go, its let-go, by the same beats
     try powerKey(&running, .{ .pad_mode = .{ .deck = .left, .key = .slip_loop } });
+    try testing.expectEqual(engine.Command{ .pad_mode = .slip_loop }, try nextEvent(&running, .left));
     try powerKey(&running, null);
     try powerKey(&running, .{ .pad = .{ .deck = .left, .n = 2 } });
-    try testing.expectEqual(engine.Command{ .slip_loop = 0 }, try nextEvent(&running, .left));
+    try testing.expectEqual(engine.Command{ .pad = 2 }, try nextEvent(&running, .left));
     try powerKey(&running, null);
-    try testing.expectEqual(engine.Command{ .slip_loop_up = 0 }, try nextEvent(&running, .left));
+    try testing.expectEqual(engine.Command{ .pad_up = 2 }, try nextEvent(&running, .left));
     // the right deck was sent nothing
     try testing.expect(running.quiet());
     // said for the screen: the left deck's SLIP on and its pads slip loops

@@ -39,12 +39,11 @@ events"). A command holds no pointer. The program's stop is not a command: it is
 | `unload` | | when the lane holds nothing to play |
 | `tempo_reset` | | TEMPO RESET pressed. What it does goes by SHIFT as the deck holds it |
 | `loop_in`, `loop_out`, `reloop` | | LOOP IN, LOOP OUT, RELOOP/EXIT pressed ("Cues and loops") |
-| `hot_cue`, `hot_cue_up` | the hot cue's number from 0 | a pad pressed and let go in the HOT CUE pad mode ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
-| `beat_loop`, `four_beat` | a loop's length as a power of two of beats; `four_beat` nothing | a BEAT LOOP pad; 4 BEAT going down |
+| `pad`, `pad_up` | the pad's number from 0 | a pad going down and coming up; a pad found up is its let-go too ([controls.md](controls.md), "The pads and the rest of the cue and loop keys"). What the pad does is the deck's pad mode's |
+| `pad_mode` | the mode: hot cues, loops of beats, slip loops, jumps of beats | a pad mode key pressed. The mode is the deck's own, said in its report |
+| `four_beat` | | 4 BEAT going down |
 | `loop_in_up`, `loop_out_up`, `four_beat_up` | | LOOP IN, LOOP OUT or 4 BEAT came up. The deck holds LOOP IN and LOOP OUT down from their press to this, and of 4 BEAT only its hold while it waits (core's `docs/spec/deck.md`, "Beat loops"); a let-go of a key it does not hold is passed over, and a load and an unload let go of all. It times 4 BEAT's and LOOP IN's holds itself, `deck.loop_hold_ms` (700) from the wake of the turn that learnt the press to the wake of the turn that finds it due, so a hold is made within one turn of its time (2.9 ms while the stream runs); the wake is told only by a turn that emptied the deck's ring, so a let-go behind the turn's budget of events is learnt before its hold could be made; a hold not made within twice its time lapses. It reads from the keys which end of a looping deck's loop the jog moves ("IN and OUT ADJUST") |
 | `loop_store`, `loop_call`, `loop_delete` | CALL's way, next or previous | MEMORY, CALL, DELETE |
-| `beat_jump` | a length as a power of two of beats, and on or back | a BEAT JUMP pad |
-| `slip_loop`, `slip_loop_up` | a loop's length as a power of two of beats | a SLIP LOOP pad pressed and let go |
 | `shift` | SHIFT down or up | SHIFT went down or came up, with no cool-down: the jog scrubs only while the deck holds it down, and TEMPO RESET, a hot cue's pad, 4 BEAT and LOOP IN go by it |
 
 | `slider` | the tempo the TEMPO slider asks, in parts a million | a reading that asks another tempo, or a reading as a level. Every one is a new reading to the tempo's rule |

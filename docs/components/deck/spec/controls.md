@@ -360,132 +360,10 @@ waits `control.stop_within_ms` (500) for the decks before the outputs go down wi
 | (the outputs) | not the step's | the machine's owner asks them, in its order ([machine.md](machine.md), "The start") |
 | `changed` | the changes a hand has made to what is kept on a drive | below |
 | `jog_display` | what the jogs' displays show | a setting of the menu's, kept on a drive |
-| `keys[deck]` | the deck's pad mode, its pads down as hot cues or as slip loops, and 4 BEAT and LOOP IN held | "The pads and the rest of the cue and loop keys" |
-| `looping[deck]` | whether the deck is looping, as its report said at the last tick | what 4 BEAT's hold goes by at its press |
-| `menu`, `browser`, `listing`, `pairing`, `browse_count` | the settings menu, the file browser and the pairing dialog | MENU, BROWSE, the browse encoder and the touch screen |
-
-### SHIFT and JOG MODE
-
-Each is core's `control.Hold`: `up`, `down`, or `cooling` until a time. Let go after being
-down, it cools for `control.shift_cool_down_ms` (500, given core in nanoseconds as
-`deck_controls.cool_down_ns`), then is up. The cool-down is the knob's alone: the
-deck is sent `shift` when SHIFT goes down and at once when it is let go. The deck is given
-nothing of JOG MODE.
-
-### The brake, start and lift settings, and the knob
-
-Core's `control.Vinyl`, a deck each (`deck_controls.Deck.vinyl`): its `times`, `brake_ms`,
-`start_ms`, `lift_ms` (each 0 to its row's top in core's settings table, 5,000), `locked`,
-the knob's catch (`reading`, `place`, `caught`) and what the knob `sets`. The overlay's times
-are beside it, `deck_controls.Deck.overlay`. Each time is a rate: the time to change the speed by
-one. Each is its row's default until it is set: the lift 100, the brake and the start 0.
-
-| Held | VINYL SPEED ADJUST sets |
-|---|---|
-| nothing | the brake |
-| SHIFT, or its cool-down | the start |
-| JOG MODE, or its cool-down; over SHIFT | the lift ramp |
-
-| Rule | |
-|---|---|
-| A reading as a time | core's `catchup.value` on `deck_controls.knob_line`, its curve by what the knob sets (`Vinyl.curve`): within `control.knob_dead_band` (8) of 0 it is 0; within it of `control.vinyl_top` (1,023), or above, it is 5,000. Between, a line for the brake and the start, and its square for the lift: a lift is set in tens to hundreds of milliseconds, where the line moves about 45 ms a step past the dead band and the square about 13 at the default 100 ms; a second of lift is under half the knob's travel (Proposed: for physical validation). The square keeps the whole 0 to 5,000, so every lift a drive holds is reached. A value held at either end is caught at its stop. When what the knob sets changes, its place is read again on the new value's line |
-| The dead band | a change within `control.knob_dead_band` of the last change's reading is nothing: no value moves and the overlay is not kept up. A level (a link's first reply, or the first after lost replies) within the band is nothing as well; past it, it is taken and shows nothing. The first reading of all is taken whatever it is |
-| Catch-up | the knob is absolute. It sets nothing until its reading reaches or passes the value it sets, then follows it. Never read before, it catches only on the value |
-| What uncatches it | the program's start; what it sets changing (SHIFT or JOG MODE held, or a cool-down's end); a preset; an unlock; a drive's settings. After each it is caught only if it stands on the value |
-| Not caught | the screen shows the knob's own place, blinking (core's `src/scene/overlay.zig`; `screen.blink_frames`, 15 refreshes on and 15 off) |
-| A preset | sets brake and start together, not the lift; refused while locked. Core's `vinyl.presets`: IMMEDIATE 0 and 0, TURNTABLE 700 and 700, POWER OFF / SLOW ON 4,000 and 2,000 |
-| Locked | the knob sets nothing and publishes nothing; a turn still shows the overlay. Of the overlay only the lock takes a touch |
-| A hand's change | a turn that set a value (core's `Turned.moved`), a preset, the lock toggled, the jog display's mode touched: `State.changed` is counted, and the deck is sent each time that moved |
-
-### The overlay
-
-One a deck, `deck_controls.Deck.overlay` (core's `src/scene/overlay_times.zig`, `Times`: when it began to show,
-when it was last adjusted), moved by `Deck.shown`.
-
-| Event | Does |
-|---|---|
-| The knob turned past its dead band, locked or not (core's `Turned.seen`) | shows the overlay, or keeps it up |
-| A touch on the deck's block on its flank (`targets.opener`), at any time | the same |
-| A touch on the panel while it is whole | keeps it up; put down on a target, that target's action: a preset, or the lock |
-| `control.overlay_hide_ms` (1,500) after the last adjustment | it hides |
-
-### A touch's press
-
-Every report of a finger on the screen shows what it covers (the overlay kept up). What it
-hits (a preset, the lock, a tab, a row, a button) is done once a touch, at its press
-(`control/step.zig`, `Press`):
-
-| The press is made | At |
-|---|---|
-| at its `control.touch_settle`th (3) held report | the median of those reports, axis by axis |
-| `control.touch_settle_ms` (30) after its first report, on the tick, when fewer have come | its last report |
-| at its lift, when it is lifted before either | its last report |
-
-A resistive panel's first reports are its least sure: the driver reads the two axes one after
-the other, so a report can hold one axis of the new place and the other of the old (seen in the
-emulator through the kernel's own driver, `tests/machine/far/touch_test.zig`), and a finger
-spreads over tens of pixels while it settles, where a row is 40. A finger held still may give
-one report, since the input layer leaves out unchanged values: the time makes that press. Both
-numbers are first values, for physical validation (Proposed). After the press the
-finger moving presses nothing more until it is lifted and put down again.
-
-It grows and shrinks over `control.overlay_pop_ms` (150); its targets are live only while it
-is whole. The panel shows the brake, the start and the lift, the three presets, the lock,
-and BEAT with its fractions, which take no touch.
-
-### The TEMPO slider and TEMPO RESET
-
-Core's `tempo.ppm`, given the deck's slider's calibration (`control.sliders`) and
-`deck_controls.tempo_line`: within `control.tempo_hold` (96) readings of the slider's centre
-the tempo is exactly 0; either side a line to `control.tempo_range_ppm` (100,000) at the
-stop, held there past it. Towards the top is slower. Each slider has its own bottom, centre
-and top (`control.sliders`). The deck is sent `slider` when the reading asks
-another tempo, or as a level.
-
-TEMPO RESET pressed puts `tempo_reset` on the deck's ring, after SHIFT's own events in the
-order they happened: the deck goes by SHIFT as it holds it. What the deck does with the slider and the reset is [deck.md](deck.md), "The tempo".
-
-### What is kept in `deck.conf`
-
-Each deck's brake, start and lift times and its lock, and for the machine the jogs' display
-mode, the mixer's settings and QUANTIZE. The
-controls publish what they hold, and QUANTIZE as the left deck's report says it
-(`step.preferences`), at the start and after each change a hand makes, and again when that
-report's QUANTIZE moves after a hand's change. The QUANTIZE key's press is published when
-the deck has turned its own over, or `quantize_ticks` (2) of the thread's ticks after the
-press where its report has not moved. The disk
-thread writes it `preferences.write_after_ms` (5,000) after the last change, and at the stop.
-A drive's file is applied only while no hand has changed anything since the start
-(`State.changed` is 0): each time and the lock taken, the knob to catch up, and the display
-mode and the mixer's settings with them, and each deck sent QUANTIZE as `quantize_kept`.
-The tempo and its lock are not kept.
-
-## CUE and the loop keys: the controls' half
-
-What the deck and the engine do with each is [engine.md](engine.md) and
-[deck.md](deck.md), "Cues and loops".
-
-| Key | Read by | What the controls do |
-|---|---|---|
-| CUE | the deck: byte 5 of the jog's reply, an edge given by `jog/reply.zig`'s `Keys` | nothing. Its gating is the platter's machine; the only control state the deck needs with it is SHIFT, which it holds from its `shift` events |
-| LOOP IN, LOOP OUT, RELOOP/EXIT | the controls: the power controller's reply, LOOP IN byte 8 bit 0, LOOP OUT byte 8 bit 1, RELOOP byte 9 bit 0, the right deck's each the left's byte plus 12 (`links/control_map.zig`; candidates, read from the stock host's reading of the reply, not yet seen on the unit) | each press its event on that deck's ring: `loop_in`, `loop_out`, `reloop`, with nothing carried. The deck takes the press at the turn it reads it. LOOP IN and LOOP OUT going down and coming up also send `adjust` (IN's while LOOP IN is down, else OUT's), after the press's own event, and a found-down key sends it alone: on a looping deck the jog moves that end |
-| 4 BEAT, CALL, MEMORY, DELETE, the pads and their mode keys, QUANTIZE | the controls: the same reply's bytes 6 to 8, and the mixer's for QUANTIZE | "The pads and the rest of the cue and loop keys" |
-
-Rules:
-
-- A press is a change to down. A key found down at a link's first reply, or the first after lost replies, is a level, not a press: no press's event is sent. Let go sends none either, but for LOOP IN, LOOP OUT and 4 BEAT, which their deck holds: each sends its let-go (`loop_in_up`, `loop_out_up`, `four_beat_up`). One of the three found up is sent as its let-go too, at a link's first reply and after lost replies: the controls keep nothing of these keys, and a deck that holds no such key passes the let-go over.
-- Every press is sent. A loop key on an empty deck, OUT with no IN, RELOOP/EXIT with no loop: refused and counted by the deck, which alone knows its state.
-- SHIFT with LOOP IN (back to the loop's start) is the deck's to read, from SHIFT as it holds it: the same `loop_in` is sent.
-- LOOP IN held its time is a loop of four beats from the start it set: the deck's own hold, timed by the deck from the press it was sent ([deck.md](deck.md), "What a deck is sent, and what it reads"). The controls send the key down and up and time nothing.
-- IN ADJUST and OUT ADJUST (IN or OUT held while the jog turns) are the deck's, from the keys it holds ([deck.md](deck.md#cues-and-loops)); the controls send each key down and up.
-- The keys' lights (CUE, IN, OUT, RELOOP) follow the deck's report (a cue set, a loop held, a loop set and not held), not the presses: the links line's.
-- Stored points are core's `model.points`; the controls hold none.
-
-## The pads and the rest of the cue and loop keys
 
 What a deck does with each event is zlktr-core's `docs/spec/deck.md` (steps 39 to 43),
 felt, for physical verification; this is the controls' half: the bytes
-(`links/control_map.zig`), the pad modes and what is sent (`control/step.zig`). The bits are
+(`links/control_map.zig`), and what is sent (`control/step.zig`). The bits are
 candidates, each pressed twice on each deck at the charting sitting of 2026-11-23 in the stock
 host's order ([links.md](links.md), "The power controller"), the right deck's each the left's
 byte plus 12; the pads' and the mode
@@ -493,9 +371,9 @@ keys' lights are [links.md](links.md)'s.
 
 | Control | Where | The controls do |
 |---|---|---|
-| HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP (the pad mode keys) | byte 6, bits 0 to 3 | a press chooses the deck's pad mode, a state of the step (`State.keys[deck].mode`), one a deck, HOT CUE at a start. Nothing is sent the deck. The thread says each deck's mode, its SLIP, and QUANTIZE, in `Controls.Said` (`pads`, `slip`, `quantize`), which the screen's band shows ("Open"); SLIP and QUANTIZE are as the decks' reports say |
+| HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP (the pad mode keys) | byte 6, bits 0 to 3 | a press sends that deck `pad_mode` with the key's mode. The mode is the deck's own (core's `docs/spec/deck.md`, "The pads"), HOT CUE at a start, said in its report (`Report.pads`), which the screen's band shows. The controls keep nothing of it. The thread says each deck's SLIP, and QUANTIZE, in `Controls.Said` (`slip`, `quantize`), as the decks' reports say them |
 | SLIP | byte 9, bit 1 | a press sends that deck `slip`: the deck turns its own SLIP over, one a deck, off at every start and kept nowhere. The controls hold no SLIP: the thread reads each deck's from its report at its tick (`Controls.seeLevels`, `Report.slip_on`), for `Said.slip` and each frame of the deck's jog's display ([jog-display.md](jog-display.md)). What a deck does while it is on is core's `docs/spec/deck.md`, "Slip": a hand on the platter, a loop or a held hot cue's pad has the deck elsewhere while its motor's place goes on, and the deck is back there when they end |
-| The pads, 1 to 8 | byte 7, bits 0 to 7 | by the deck's pad mode, below |
+| The pads, 1 to 8 | byte 7, bits 0 to 7 | going down sends `pad`, coming up `pad_up`, each with the pad's number from 0 (the pad printed 1 is 0). What the pad does is the deck's mode's, below |
 | 4 BEAT | byte 8, bit 2 | going down sends `four_beat`, coming up `four_beat_up`. Held `deck.loop_hold_ms` (700) from a press on a deck that was not looping, the deck doubles the loop itself, once: eight beats; a deck that left that loop meanwhile doubles nothing, though it plays another |
 | LOOP IN held | byte 8, bit 0 | `loop_in` going down, `loop_in_up` coming up: held `deck.loop_hold_ms`, the deck makes its loop of four beats itself, once |
 | CUE/LOOP CALL, next and previous | byte 8, bits 4 and 5 | a press sends `loop_call`, next or previous |
@@ -503,36 +381,34 @@ keys' lights are [links.md](links.md)'s.
 | CUE/LOOP DELETE | byte 8, bit 7 | a press sends `loop_delete` |
 | QUANTIZE | the mixer's reply, byte 17 bit 7 (validated) | a press sends each deck `quantize`: each turns its own QUANTIZE over. A hand's change, as the lock's is. The controls hold no QUANTIZE: the thread reads the left deck's from its report at its tick (`Report.quantize`), for `Said.quantize` and for what is kept in `deck.conf` by the row `quantize` of core's settings table, on until the key says otherwise. A deck begins with the settings' default; each is sent `quantize_kept` when a drive's settings are applied, and with its levels after events were dropped, as the left deck's report then says it: a deck that lost a `quantize` agrees with the left again from there |
 
-| Pad mode | A pad pressed | A pad let go |
+| The deck's pad mode | A pad down | Its let-go |
 |---|---|---|
-| HOT CUE | `hot_cue`: the pad's number from 0 (the pad printed 1 is 0), and SHIFT as it stands | `hot_cue_up`: the pad's number |
-| BEAT LOOP | `beat_loop`: pads 1 to 8 are 1/4, 1/2, 1, 2, 4, 8, 16 and 32 beats, sent as the power of two (-2 to 5) | nothing |
-| SLIP LOOP | `slip_loop`: the BEAT LOOP pads' beats, sent the same way. The deck loops that long while the pad is down, whatever SLIP is, and its motor's place goes on | `slip_loop_up`: the same power; the deck is where its motor has gone on to |
-| BEAT JUMP | `beat_jump`: pads 1 to 8 are 1 back, 1 on, 2 back, 2 on, 4 back, 4 on, 8 back, 8 on, sent as the power of two (0 to 3) and the way | nothing |
+| HOT CUE | the hot cue of its number, with SHIFT as the deck holds it | the point's let-go |
+| BEAT LOOP | pads 1 to 8 are loops of 1/4, 1/2, 1, 2, 4, 8, 16 and 32 beats | nothing |
+| SLIP LOOP | the BEAT LOOP pads' beats. The deck loops that long while the pad is down, whatever SLIP is, and its motor's place goes on | the deck is where its motor has gone on to |
+| BEAT JUMP | pads 1 to 8 are 1 back, 1 on, 2 back, 2 on, 4 back, 4 on, 8 back, 8 on | nothing |
 
 Rules, beside those of the loop keys:
 
 - A pad found down at a link's first reply, or the first after lost replies, is a level:
-  nothing is sent, and its let-go sends `hot_cue_up` or `slip_loop_up` only if its press was
-  sent as a hot cue or a slip loop (`Keys.hot`, `Keys.slip`, a bit a pad). A pad whose press
-  was sent and that is found up after lost replies is let go then.
-- A mode changed while a pad is down lets that pad go first: its `hot_cue_up` or its
-  `slip_loop_up` is sent, in the pads' order, and its own let-go then sends nothing. The key
-  of the mode the deck is in changes no mode and lets no pad go.
+  no press is sent. A pad found up is sent as its let-go, as a loop key is: the controls
+  keep nothing of the pads, and a deck that does not hold the pad passes the let-go over.
+- A mode's key pressed while a pad is down: the deck lets go every pad it holds, itself,
+  before it takes the mode, and the pad's own let-go then finds nothing. The key of the mode
+  the deck is in is sent too, and the deck does nothing with it.
 - SLIP is the deck's own level, turned over by its event. It is not kept on a drive, and a
   load leaves it as it is.
 - A hold is the deck's: the controls send a key down and up and keep no time for it. The
   deck knows at the press whether it loops, so 4 BEAT's hold waits only on a deck that was
   not looping, and it is made only of the loop the deck still plays (core's
   `docs/spec/deck.md`, "Beat loops").
-- A command stays within 16 bytes (`engine/command.zig`); a pad's event carries a number, and
-  a jump's a flag with it.
+- A command stays within 16 bytes (`engine/command.zig`); a pad's event carries its number.
 - One reply can press several pads: each pad is a row of the map and a change of its own,
   told in the pads' order after the deck's pad mode key, and each is sent. Eight pads pressed
   in one reply are eight events on that deck's ring, which holds 64 and is emptied 16 a turn;
   what the ring has no room for is dropped as any event is. `Effects.max`, the
-  most one input leaves to be done, is 8: a pad mode key pressed with every pad of its deck
-  down as a hot cue.
+  most one input leaves to be done, is 8: a drive's settings, which send each deck its three
+  times and QUANTIZE as kept.
 - In standby each of these keys, pressed, wakes the machine and does nothing else.
 - The step's rules for these keys take the map's controls as they stand; they move to core
   with the step's vocabulary ("Open"), after the deck's model, and the hold with them: core's

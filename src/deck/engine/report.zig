@@ -82,6 +82,8 @@ pub const Report = struct {
     /// SLIP on and QUANTIZE on: the deck's own levels, turned over by their keys.
     slip_on: bool = false,
     quantize: bool = false,
+    /// What the deck's pads do: the deck's own, chosen by its pad mode keys.
+    pads: command.PadMode = .hot_cue,
     transport: deck.Transport,
     /// 1 when the deck's track missed frames in the last block, else 0.
     starved: u8,
@@ -206,6 +208,7 @@ pub fn of(d: *const deck.Deck, last: Last, device: Device, touch: bool) Report {
         .touch = touch,
         .slip_on = d.slip,
         .quantize = d.quantize,
+        .pads = d.pads,
         .transport = if (loaded) |playing| playing.transport else .stopped,
         .starved = last.starved,
         .phase = device.phase,
@@ -388,15 +391,13 @@ pub const TraceCommand = struct {
             .flag = switch (sent_) {
                 .shift, .quantize_kept => |on| on,
                 .loop_call => |way| way == .previous,
-                .beat_jump => |jump| jump.back,
                 else => false,
             },
             .value = switch (sent_) {
-                .hot_cue, .hot_cue_up => |n| n,
+                .pad, .pad_up => |n| n,
+                .pad_mode => |mode| @backingInt(mode),
                 .slider => |ppm| ppm,
                 .brake_ms, .start_ms, .lift_ms => |ms| ms,
-                .beat_loop, .slip_loop, .slip_loop_up => |exp| exp,
-                .beat_jump => |jump| jump.exp,
                 else => 0,
             },
         };

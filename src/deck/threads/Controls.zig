@@ -109,7 +109,6 @@ pub const Said = struct {
     /// The mixer's settings, as the step holds them: MIXER's rows.
     mixer: control_links.mixer_frame.Settings = .{},
     /// What each deck's pads send, its SLIP, and QUANTIZE: said on each deck's band.
-    pads: [board.decks]step.PadMode = @splat(.hot_cue),
     slip: [board.decks]bool = @splat(false),
     quantize: bool = false,
     /// Whether the touch screen's input device is open.
@@ -1008,7 +1007,6 @@ fn publish(self: *Controls) void {
     }
     const now: MonoNs = .from(os.sys.monotonicNs());
     for (&said.overlays, self.state.controls) |*o, d| o.* = .{ .vinyl = d.vinyl, .overlay = d.overlay, .knob = d.knob(now) };
-    for (&said.pads, self.state.keys) |*pads, keys| pads.* = keys.mode;
     said.slip = self.slip;
     self.shared.said.publish(&said);
 }

@@ -6,9 +6,9 @@ manages it, and every message is applied in the order it happened.
 The rule holds in part. Core's `Deck` owns the transport, playhead, cue,
 loop, tempo value and platter, and SHIFT, the loop key held, the vinyl
 times, SLIP and QUANTIZE, each changed only by an event on the deck's
-ring, applied in the order sent (step 1 of the remediation). The controls
-thread owns the pad modes. The deck holds its loop keys and times their
-holds (step 4). The deck thread owns the marks. A jog reply and a ring's event are
+ring, applied in the order sent (step 1 of the remediation). The deck holds
+its loop keys and times their holds (step 4) and owns its pad mode and the
+pads it holds (step 5). The deck thread owns the marks. A jog reply and a ring's event are
 applied by their times within a turn (step 3). The lights are
 worked out from a 10 ms sample of the deck's report.
 
@@ -58,7 +58,7 @@ level.
 | Slider tempo and its reading count | Controls (`control/deck_controls.zig`) | Surface copy | The deck's report (the value only) |
 | Tempo range | A controls constant, ±10%; a second constant limits the deck | Folded into the slider's value | The jog display sends a copied constant |
 | Brake, start, lift | Controls and preferences | Surface copy, narrowed from 32 to 16 bits | The controls' overlay |
-| Pad mode, pads held | Controls | Never: the controls translate a pad into a command by mode | The controls' copy |
+| Pad mode, pads held | Was the controls'. The deck's since step 5 | Was never: the controls translated a pad into a command by mode. The pads' and mode keys' own events since | Was the controls' copy. The deck's report since |
 | 4 BEAT and LOOP IN hold timers | Was the controls', due on the 10 ms tick. The deck's since step 4 | Was `loop_double`, `loop_in_held` commands. The keys' own events since | Nowhere |
 | "Is the deck looping" | Was a copy in the controls, read from the report each tick. Gone since step 4 | It decided what a held 4 BEAT means | n/a |
 | Hot cues, stored loops, edits | The deck thread's `Track` (`threads/deck.zig`): the model returns an edit and the thread must apply it before the next event | Passed into `next` | Points published by the thread |
@@ -149,6 +149,15 @@ gone. A `load` or an `unload` dropped is sent again at its lane's next word.
 A key's press dropped did nothing: the lost-press case is closed as a rule,
 since no held key outlives it and no level stays wrong. `fade` and `start`
 are dropped as any event is (step 10).
+
+Built: step 5. The pad mode is the deck's (Core's `Deck.pads`), said in
+its report, which the screen reads. The controls send a pad down, a pad up
+and a mode's key, and keep no mode and no record of which pads are down:
+their translation of a pad by mode, their let-gos made up at a mode change
+and `Controls.Said.pads` are gone, with Core's events `hot_cue`,
+`hot_cue_up`, `beat_loop`, `beat_jump`, `slip_loop` and `slip_loop_up`.
+The deck lets go the pads it holds when its mode changes. The replay reads
+the older traces' pad lines.
 
 Built: step 4. The deck holds LOOP IN and LOOP OUT from their press to
 their let-go, keeps 4 BEAT's hold while it waits, and times the holds from

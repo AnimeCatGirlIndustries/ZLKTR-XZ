@@ -184,6 +184,20 @@ const Replay = struct {
                     self.keyed(std.enums.fromInt(engine.command.Adjust, try num(i32, &w)) orelse return error.Overflow);
                     return;
                 }
+                // a pad's events of traces written while the controls chose what a pad sent:
+                // a press reads the track's marks, and a let-go is the pad's
+                if (older_pad.get(name)) |pad| {
+                    _ = w.next();
+                    _ = try num(u32, &w);
+                    _ = try flag(&w);
+                    const value = try num(i32, &w);
+                    switch (pad) {
+                        .press => self.following = true,
+                        .hot_up => self.apply(.{ .command = .{ .pad_up = std.math.cast(u8, value) orelse return error.Overflow } }),
+                        .slip_up => self.apply(.{ .command = .{ .pad_up = std.math.cast(u8, value + 2) orelse return error.Overflow } }),
+                    }
+                    return;
+                }
                 const in_held = std.mem.eql(u8, name, "loop_in_held");
                 if (in_held or std.mem.eql(u8, name, "loop_double")) {
                     try self.write(.{ .held = .{ .wake = self.wake, .four_beat = !in_held, .loop_in = in_held } });
@@ -201,7 +215,7 @@ const Replay = struct {
                     return;
                 }
                 // such a trace's TEMPO RESET, pad and 4 BEAT carry SHIFT as it was at the press
-                const carried = self.levelled and (which == .tempo_reset or which == .hot_cue or which == .four_beat) and shift != self.deck.shift;
+                const carried = self.levelled and (which == .tempo_reset or which == .four_beat) and shift != self.deck.shift;
                 if (carried) self.apply(.{ .command = .{ .shift = shift } });
                 self.apply(.{ .command = try sent(said) });
                 if (carried) self.apply(.{ .command = .{ .shift = !shift } });
@@ -341,6 +355,16 @@ const Replay = struct {
     }
 };
 
+/// The pad events an older trace names, by what the replay makes of each.
+const older_pad: std.StaticStringMap(enum { press, hot_up, slip_up }) = .initComptime(.{
+    .{ "hot_cue", .press },
+    .{ "beat_loop", .press },
+    .{ "slip_loop", .press },
+    .{ "beat_jump", .press },
+    .{ "hot_cue_up", .hot_up },
+    .{ "slip_loop_up", .slip_up },
+});
+
 /// A track with no marks: the trace holds none.
 const no_marks: engine.deck.Marks = .{};
 
@@ -348,9 +372,9 @@ const no_marks: engine.deck.Marks = .{};
 /// on, LOOP IN, LOOP OUT and RELOOP read the grid too.
 fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
     return switch (kind) {
-        .load, .unload, .tempo_reset, .fade, .start, .hot_cue_up, .slip_loop_up, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slider, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released => false,
+        .load, .unload, .tempo_reset, .fade, .start, .pad_up, .pad_mode, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slider, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released => false,
         .loop_in, .loop_out, .reloop => quantize,
-        .hot_cue, .beat_loop, .four_beat, .loop_store, .loop_call, .loop_delete, .beat_jump, .slip_loop => true,
+        .pad, .four_beat, .loop_store, .loop_call, .loop_delete => true,
     };
 }
 
@@ -358,17 +382,13 @@ fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
 fn sent(c: report.TraceCommand) !engine.Command {
     return switch (c.kind) {
         .load => .{ .load = .{ .of = a.loaded(0), .frames = c.frames } },
-        .hot_cue => .{ .hot_cue = std.math.cast(u8, c.value) orelse return error.Overflow },
-        .hot_cue_up => .{ .hot_cue_up = std.math.cast(u8, c.value) orelse return error.Overflow },
-        .beat_loop => .{ .beat_loop = std.math.cast(i8, c.value) orelse return error.Overflow },
-        .slip_loop => .{ .slip_loop = std.math.cast(i8, c.value) orelse return error.Overflow },
-        .slip_loop_up => .{ .slip_loop_up = std.math.cast(i8, c.value) orelse return error.Overflow },
+        inline .pad, .pad_up => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u8, c.value) orelse return error.Overflow),
+        .pad_mode => .{ .pad_mode = std.enums.fromInt(engine.command.PadMode, c.value) orelse return error.Overflow },
         .shift => .{ .shift = c.flag },
         .quantize_kept => .{ .quantize_kept = c.flag },
         .slider => .{ .slider = c.value },
         inline .brake_ms, .start_ms, .lift_ms => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u16, c.value) orelse return error.Overflow),
         .loop_call => .{ .loop_call = if (c.flag) .previous else .next },
-        .beat_jump => .{ .beat_jump = .{ .exp = std.math.cast(i8, c.value) orelse return error.Overflow, .back = c.flag } },
         inline .unload, .tempo_reset, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .fade, .start, .loop_in_up, .loop_out_up, .four_beat_up, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
     };
 }
@@ -447,6 +467,14 @@ test "a history as the program writes it: the loop keys are the deck's from thei
     try r.take("h 720 0 1", 3);
     try testing.expect(r.following);
     try r.take("c 800 loop_in_up 0 0 0", 4);
+    // a mode's key and a pad's let-go are applied; a pad's press reads the marks
+    try r.take("c 810 pad_mode 0 0 3", 5);
+    try testing.expectEqual(engine.command.PadMode.beat_jump, r.deck.pads);
+    r.following = false;
+    try r.take("c 820 pad_up 0 0 1", 6);
+    try testing.expect(!r.following);
+    try r.take("c 830 pad 0 0 1", 7);
+    try testing.expect(r.following);
     try testing.expectEqual(engine.command.Adjust.none, r.deck.keys.adjust());
     try testing.expect(std.mem.indexOf(u8, out.buffered(), "h 720 0 1\n") != null);
     try testing.expect(std.mem.indexOf(u8, out.buffered(), "c 800 loop_in_up 0 0 0\n") != null);
@@ -473,6 +501,13 @@ test "a history written while the controls timed the holds: its adjust lines set
     try testing.expect(r.following);
     try testing.expect(std.mem.indexOf(u8, out.buffered(), "h 720 0 1\n") != null);
     try testing.expect(std.mem.indexOf(u8, out.buffered(), "h 1700 1 0\n") != null);
+    // an older trace's pads: a press is followed from, a let-go is the pad's
+    r.following = false;
+    try r.take("c 1750 hot_cue_up 0 0 3", 8);
+    try r.take("c 1760 slip_loop_up 0 0 -2", 8);
+    try testing.expect(!r.following);
+    try r.take("c 1770 beat_jump 0 1 2", 8);
+    try testing.expect(r.following);
     // no line of the older kinds is written: the replay's trace is the program's of today
     try testing.expect(std.mem.indexOf(u8, out.buffered(), "adjust") == null);
     try testing.expectError(error.UnknownName, r.take("c 1800 loop_halve 0 0 0", 8));

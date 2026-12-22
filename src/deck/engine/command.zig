@@ -24,6 +24,8 @@ pub const Command = sent.Of(Loaded).Command;
 
 /// The loop's end the jog moves while its key is held (spec/deck.md, "IN and OUT ADJUST").
 pub const Adjust = sent.Adjust;
+/// What a deck's pads do, the deck's own (core's `sent.PadMode`).
+pub const PadMode = sent.PadMode;
 
 /// An event as it crosses to its deck: the command, and when what it says happened, in ns
 /// on the monotonic clock, the one a jog reply's time is on. A control's change has the

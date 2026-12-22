@@ -62,29 +62,12 @@ pub const State = struct {
     jog_display: jog_display.Mode = .simple,
     /// The mixer's settings, one for the machine: MIXER's rows, written in the mixer's frame.
     mixer: mixer_frame.Settings = .{},
-    /// Each deck's pads and their mode.
-    keys: [board.decks]Keys = @splat(.{}),
     menu: ?menus.Menu = null,
     last_tab: menus.Tab = .info,
     browser: ?targets.Browser = null,
     listing: disk.browser.View = .{},
     browse_count: ?u16 = null,
     pairing: ?net.pairing.Pairing = null,
-};
-
-/// What a deck's pads send, chosen by its pad mode keys.
-pub const PadMode = enum { hot_cue, beat_loop, slip_loop, beat_jump };
-
-/// A deck's pads, and its two keys whose hold has a meaning of its own.
-pub const Keys = struct {
-    /// HOT CUE at a start.
-    mode: PadMode = .hot_cue,
-    /// The pads that are down and whose press was sent as a hot cue's, a bit a pad from the
-    /// first: each is owed its let-go.
-    hot: u8 = 0,
-    /// The pads that are down and whose press was sent as a slip loop's: each is owed its
-    /// let-go.
-    slip: u8 = 0,
 };
 
 /// Where a touch presses: the median, axis by axis, of its first
@@ -170,21 +153,13 @@ pub const Effect = union(enum) {
     net: net.Request,
 };
 
-/// What one input leaves to be done: mostly one effect. The most is a pad mode key's, which
-/// lets go every pad of its deck that is down in the mode it leaves.
+/// What one input leaves to be done: mostly one effect. The most is a drive's settings read,
+/// which send every deck its three times and QUANTIZE as kept.
 pub const Effects = struct {
     list: [max]Effect = undefined,
     len: u8 = 0,
 
-    pub const max = control_map.pads;
-
-    comptime {
-        // the tick's most: each deck's two holds made, and a touch's press, which sends a
-        // deck its brake and start or asks one thing; a drive's settings send every deck its
-        // three times and QUANTIZE as kept
-        std.debug.assert(max >= 2 * board.decks + 2);
-        std.debug.assert(max >= 4 * board.decks);
-    }
+    pub const max = 4 * board.decks;
 
     pub fn slice(self: *const Effects) []const Effect {
         return self.list[0..self.len];
@@ -302,55 +277,22 @@ pub fn step(state: *State, input: Input) Effects {
                 .slip => |deck| if (!change.level and change.value != 0) {
                     effects.add(.{ .deck = .{ .deck = deck, .command = .slip } });
                 },
-                // A pad mode key pressed chooses what the deck's pads send. A pad that is
-                // down in the mode left is let go first: its hot cue's or its slip loop's
-                // let-go is sent, and its own let-go then sends nothing. The deck is sent
-                // nothing of the mode.
+                // A pad mode key pressed, a pad going down and a pad coming up are each the
+                // deck's event: what a pad does is the deck's mode's, and which pads it
+                // holds the deck's to know. A key or a pad found down is no press; a pad
+                // found up is its let-go, which a deck that does not hold it passes over.
                 .pad_mode => |key| if (!change.level and change.value != 0) {
-                    const k = &state.keys[@backingInt(key.deck)];
-                    const mode: PadMode = switch (key.key) {
+                    effects.add(.{ .deck = .{ .deck = key.deck, .command = .{ .pad_mode = switch (key.key) {
                         .hot_cue => .hot_cue,
                         .beat_loop => .beat_loop,
                         .slip_loop => .slip_loop,
                         .beat_jump => .beat_jump,
-                    };
-                    if (mode == k.mode) return effects;
-                    for (0..control_map.pads) |n| {
-                        if (k.hot >> @intCast(n) & 1 != 0) effects.add(.{ .deck = .{ .deck = key.deck, .command = .{ .hot_cue_up = @intCast(n) } } });
-                        if (k.slip >> @intCast(n) & 1 != 0) effects.add(.{ .deck = .{ .deck = key.deck, .command = .{ .slip_loop_up = beats(@intCast(n)) } } });
-                    }
-                    k.hot = 0;
-                    k.slip = 0;
-                    k.mode = mode;
+                    } } } });
                 },
-                // A pad pressed is its mode's event: a hot cue (the deck holds SHIFT), a loop
-                // of beats (the pads 1/4, 1/2, 1, 2, 4, 8, 16 and 32), a slip loop of the same
-                // beats, or a jump of beats (the pads 1 back, 1 on, 2 back, 2 on, 4 back, 4 on,
-                // 8 back, 8 on). Let go, it is the hot cue's or the slip loop's let-go when its
-                // press was sent as one, and else nothing: a pad found down sent no press.
                 .pad => |pad| {
-                    const k = &state.keys[@backingInt(pad.deck)];
-                    const bit = @as(u8, 1) << pad.n;
                     if (change.value == 0) {
-                        if (k.hot & bit != 0) {
-                            k.hot &= ~bit;
-                            effects.add(.{ .deck = .{ .deck = pad.deck, .command = .{ .hot_cue_up = pad.n } } });
-                        }
-                        if (k.slip & bit != 0) {
-                            k.slip &= ~bit;
-                            effects.add(.{ .deck = .{ .deck = pad.deck, .command = .{ .slip_loop_up = beats(pad.n) } } });
-                        }
-                    } else if (!change.level) {
-                        const command: engine.Command = switch (k.mode) {
-                            .hot_cue => .{ .hot_cue = pad.n },
-                            .beat_loop => .{ .beat_loop = beats(pad.n) },
-                            .slip_loop => .{ .slip_loop = beats(pad.n) },
-                            .beat_jump => .{ .beat_jump = .{ .exp = pad.n / 2, .back = pad.n % 2 == 0 } },
-                        };
-                        if (k.mode == .hot_cue) k.hot |= bit;
-                        if (k.mode == .slip_loop) k.slip |= bit;
-                        effects.add(.{ .deck = .{ .deck = pad.deck, .command = command } });
-                    }
+                        effects.add(.{ .deck = .{ .deck = pad.deck, .command = .{ .pad_up = pad.n } } });
+                    } else if (!change.level) effects.add(.{ .deck = .{ .deck = pad.deck, .command = .{ .pad = pad.n } } });
                 },
                 // 4 BEAT going down and coming up: what it does to a loop, with SHIFT or
                 // without, and what it makes held its time, are the deck's.
@@ -673,11 +615,6 @@ fn timesSent(effects: *Effects, deck: board.Deck, was: core.control.vinyl.Times,
     if (now.brake_ms != was.brake_ms) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .brake_ms = @intCast(now.brake_ms) } } });
     if (now.start_ms != was.start_ms) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .start_ms = @intCast(now.start_ms) } } });
     if (now.lift_ms != was.lift_ms) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .lift_ms = @intCast(now.lift_ms) } } });
-}
-
-/// The beats a pad's loop is long, as a power of two: the pads 1/4, 1/2, 1, 2, 4, 8, 16, 32.
-fn beats(pad: u3) i8 {
-    return @as(i8, pad) - 2;
 }
 
 /// The settings kept on a drive, as the disk thread is given them: what the controls hold,
@@ -1356,14 +1293,6 @@ test "a drive's settings that move both decks' times send each its own" {
     try testing.expectEqualSlices(Effect, &want, effects.slice());
 }
 
-test "the most an input does: a pad mode key pressed with every pad of its deck down as a hot cue, each let go" {
-    var state: State = .{};
-    for (0..control_map.pads) |n| _ = step(&state, changed(.{ .pad = .{ .deck = .right, .n = @intCast(n) } }, 1));
-    const effects = step(&state, changed(.{ .pad_mode = .{ .deck = .right, .key = .beat_jump } }, 1));
-    try testing.expectEqual(@as(usize, Effects.max), effects.slice().len);
-    for (effects.slice(), 0..) |effect, n| try testing.expectEqual(Effect{ .deck = .{ .deck = .right, .command = .{ .hot_cue_up = @intCast(n) } } }, effect);
-}
-
 test "no input leaves more to be done than an input may" {
     var read: disk.preferences.Preferences = .{};
     read.deck[0].brake_ms = 700;
@@ -1474,102 +1403,38 @@ fn modeKey(deck: board.Deck, key: control_map.PadKey.Key) control_map.Control {
     return .{ .pad_mode = .{ .deck = deck, .key = key } };
 }
 
-test "a deck's pads are hot cues at a start: a pad pressed is its hot cue, by its number from 0, after SHIFT's own event when SHIFT went down first; let go, its let-go; each deck its own" {
+test "a pad going down and coming up are each its deck's event by its number from 0, after SHIFT's own when SHIFT went down first; found down, nothing; found up, its let-go; each deck its own" {
     var state: State = .{};
-    try testing.expectEqual(PadMode.hot_cue, state.keys[0].mode);
-    try expectCommand(.left, .{ .hot_cue = 0 }, step(&state, changed(padOf(.left, 1), 1)));
-    try expectCommand(.left, .{ .hot_cue_up = 0 }, step(&state, changed(padOf(.left, 1), 0)));
+    try expectCommand(.left, .{ .pad = 0 }, step(&state, changed(padOf(.left, 1), 1)));
+    try expectCommand(.left, .{ .pad_up = 0 }, step(&state, changed(padOf(.left, 1), 0)));
     // SHIFT down, the pad, SHIFT up, the pad let go: four events, in that order
     try expectCommand(.left, .{ .shift = true }, step(&state, changedAt(.{ .shift = .left }, 1, 10)));
-    try expectCommand(.left, .{ .hot_cue = 7 }, step(&state, changedAt(padOf(.left, 8), 1, 20)));
+    try expectCommand(.left, .{ .pad = 7 }, step(&state, changedAt(padOf(.left, 8), 1, 20)));
     try expectCommand(.left, .{ .shift = false }, step(&state, changedAt(.{ .shift = .left }, 0, 30)));
-    try expectCommand(.left, .{ .hot_cue_up = 7 }, step(&state, changedAt(padOf(.left, 8), 0, 40)));
-    // the right deck's pad is the right deck's hot cue; the left's SHIFT is the left deck's
-    try expectCommand(.left, .{ .shift = true }, step(&state, changedAt(.{ .shift = .left }, 1, 60)));
-    try expectCommand(.right, .{ .hot_cue = 4 }, step(&state, changedAt(padOf(.right, 5), 1, 70)));
-    try expectCommand(.right, .{ .hot_cue_up = 4 }, step(&state, changedAt(padOf(.right, 5), 0, 80)));
-    // two pads down at once are each let go by its own number
-    try expectCommand(.right, .{ .hot_cue = 0 }, step(&state, changed(padOf(.right, 1), 1)));
-    try expectCommand(.right, .{ .hot_cue = 1 }, step(&state, changed(padOf(.right, 2), 1)));
-    try expectCommand(.right, .{ .hot_cue_up = 0 }, step(&state, changed(padOf(.right, 1), 0)));
-    try expectCommand(.right, .{ .hot_cue_up = 1 }, step(&state, changed(padOf(.right, 2), 0)));
+    try expectCommand(.left, .{ .pad_up = 7 }, step(&state, changedAt(padOf(.left, 8), 0, 40)));
+    try expectCommand(.right, .{ .pad = 4 }, step(&state, changedAt(padOf(.right, 5), 1, 70)));
+    try expectCommand(.right, .{ .pad_up = 4 }, step(&state, changedAt(padOf(.right, 5), 0, 80)));
+    // found down at a link's first reply, or after lost replies: no press; found up, the
+    // let-go, which a deck that does not hold the pad passes over
+    try expectNothing(step(&state, level(padOf(.left, 2), 1)));
+    try expectCommand(.left, .{ .pad_up = 1 }, step(&state, level(padOf(.left, 2), 0)));
+    try expectCommand(.left, .{ .pad_up = 1 }, step(&state, changed(padOf(.left, 2), 0)));
 }
 
-test "a pad found down at a link's first reply is a level: nothing is sent, nor at its let-go; a pad whose press was sent, found up after lost replies, is let go" {
+test "a pad mode key pressed is its deck's event, the mode the deck's own: no pad is let go here and nothing is kept of the mode; found down, or let go, nothing" {
     var state: State = .{};
-    try expectNothing(step(&state, level(padOf(.left, 2), 1)));
-    try expectNothing(step(&state, changed(padOf(.left, 2), 0)));
-    // up told as a level, never pressed: nothing
-    try expectNothing(step(&state, level(padOf(.left, 2), 0)));
-    // pressed and sent; replies lost; found still down: nothing, and its let-go is owed still
-    try expectCommand(.left, .{ .hot_cue = 1 }, step(&state, changed(padOf(.left, 2), 1)));
-    try expectNothing(step(&state, level(padOf(.left, 2), 1)));
-    try expectCommand(.left, .{ .hot_cue_up = 1 }, step(&state, changed(padOf(.left, 2), 0)));
-    // pressed and sent; replies lost, the let-go among them; found up: let go, once
-    _ = step(&state, changed(padOf(.left, 2), 1));
-    try expectCommand(.left, .{ .hot_cue_up = 1 }, step(&state, level(padOf(.left, 2), 0)));
-    try expectNothing(step(&state, level(padOf(.left, 2), 0)));
-}
-
-test "BEAT LOOP pressed makes its deck's pads loops of beats, 1/4 to 32, and a let-go nothing; the other deck's pads are hot cues still" {
-    var state: State = .{};
-    try expectNothing(step(&state, changed(modeKey(.left, .beat_loop), 1)));
+    const before = state;
+    try expectCommand(.left, .{ .pad = 0 }, step(&state, changed(padOf(.left, 1), 1)));
+    try expectCommand(.left, .{ .pad_mode = .beat_loop }, step(&state, changed(modeKey(.left, .beat_loop), 1)));
     try expectNothing(step(&state, changed(modeKey(.left, .beat_loop), 0)));
-    try testing.expectEqual(PadMode.beat_loop, state.keys[0].mode);
-    // pads 1 to 8: a quarter of a beat is two to the power -2, 32 beats two to the 5th
-    for ([_]i8{ -2, -1, 0, 1, 2, 3, 4, 5 }, 1..) |exp, printed| {
-        try expectCommand(.left, .{ .beat_loop = exp }, step(&state, changed(padOf(.left, @intCast(printed)), 1)));
-        try expectNothing(step(&state, changed(padOf(.left, @intCast(printed)), 0)));
-    }
-    try testing.expectEqual(PadMode.hot_cue, state.keys[1].mode);
-    try expectCommand(.right, .{ .hot_cue = 0 }, step(&state, changed(padOf(.right, 1), 1)));
-    // found down after lost replies, a pad is no press in this mode either
-    try expectNothing(step(&state, level(padOf(.left, 4), 1)));
-}
-
-test "BEAT JUMP pressed makes its deck's pads jumps of beats: 1 back, 1 on, 2 back, 2 on, 4 back, 4 on, 8 back, 8 on; a let-go nothing" {
-    var state: State = .{};
-    try expectNothing(step(&state, changed(modeKey(.right, .beat_jump), 1)));
-    const want = [_]struct { exp: i8, back: bool }{
-        .{ .exp = 0, .back = true }, .{ .exp = 0, .back = false },
-        .{ .exp = 1, .back = true }, .{ .exp = 1, .back = false },
-        .{ .exp = 2, .back = true }, .{ .exp = 2, .back = false },
-        .{ .exp = 3, .back = true }, .{ .exp = 3, .back = false },
-    };
-    for (want, 1..) |jump, printed| {
-        try expectCommand(.right, .{ .beat_jump = .{ .exp = jump.exp, .back = jump.back } }, step(&state, changed(padOf(.right, @intCast(printed)), 1)));
-        try expectNothing(step(&state, changed(padOf(.right, @intCast(printed)), 0)));
-    }
-    // HOT CUE pressed: hot cues again
-    try expectNothing(step(&state, changed(modeKey(.right, .hot_cue), 1)));
-    try expectCommand(.right, .{ .hot_cue = 5 }, step(&state, changed(padOf(.right, 6), 1)));
-}
-
-test "SLIP LOOP pressed makes its deck's pads slip loops of beats, 1/4 to 32: a pad pressed is its loop and, let go, its let-go, by the same beats; a pad mode key found down is a level and chooses nothing" {
-    var state: State = .{};
-    try expectNothing(step(&state, changed(modeKey(.left, .slip_loop), 1)));
-    try expectNothing(step(&state, changed(modeKey(.left, .slip_loop), 0)));
-    try testing.expectEqual(PadMode.slip_loop, state.keys[0].mode);
-    for ([_]i8{ -2, -1, 0, 1, 2, 3, 4, 5 }, 1..) |exp, printed| {
-        try expectCommand(.left, .{ .slip_loop = exp }, step(&state, changed(padOf(.left, @intCast(printed)), 1)));
-        try expectCommand(.left, .{ .slip_loop_up = exp }, step(&state, changed(padOf(.left, @intCast(printed)), 0)));
-    }
-    // two pads down at once are each let go by its own beats
-    try expectCommand(.left, .{ .slip_loop = 0 }, step(&state, changed(padOf(.left, 3), 1)));
-    try expectCommand(.left, .{ .slip_loop = -1 }, step(&state, changed(padOf(.left, 2), 1)));
-    try expectCommand(.left, .{ .slip_loop_up = 0 }, step(&state, changed(padOf(.left, 3), 0)));
-    try expectCommand(.left, .{ .slip_loop_up = -1 }, step(&state, changed(padOf(.left, 2), 0)));
-    // found down after lost replies, a pad is no press, and owes no let-go; one whose press
-    // was sent, found up after lost replies, is let go, once
-    try expectNothing(step(&state, level(padOf(.left, 4), 1)));
-    try expectNothing(step(&state, changed(padOf(.left, 4), 0)));
-    _ = step(&state, changed(padOf(.left, 4), 1));
-    try expectCommand(.left, .{ .slip_loop_up = 1 }, step(&state, level(padOf(.left, 4), 0)));
-    try expectNothing(step(&state, level(padOf(.left, 4), 0)));
-    // the other deck's pads are hot cues still
-    try testing.expectEqual(PadMode.hot_cue, state.keys[1].mode);
-    try expectNothing(step(&state, level(modeKey(.left, .beat_loop), 1)));
-    try testing.expectEqual(PadMode.slip_loop, state.keys[0].mode);
+    // pressed again it is sent again: the deck knows the mode it has
+    try expectCommand(.left, .{ .pad_mode = .beat_loop }, step(&state, changed(modeKey(.left, .beat_loop), 1)));
+    try expectCommand(.right, .{ .pad_mode = .slip_loop }, step(&state, changed(modeKey(.right, .slip_loop), 1)));
+    try expectCommand(.right, .{ .pad_mode = .beat_jump }, step(&state, changed(modeKey(.right, .beat_jump), 1)));
+    try expectCommand(.right, .{ .pad_mode = .hot_cue }, step(&state, changed(modeKey(.right, .hot_cue), 1)));
+    try expectNothing(step(&state, level(modeKey(.left, .slip_loop), 1)));
+    try expectNothing(step(&state, level(modeKey(.left, .slip_loop), 0)));
+    try testing.expectEqual(before, state);
 }
 
 test "SLIP pressed is its deck's event, the deck's own to turn over; found down, or let go, nothing; nothing to keep on a drive" {
@@ -1581,32 +1446,6 @@ test "SLIP pressed is its deck's event, the deck's own to turn over; found down,
     try testing.expectEqual(@as(u32, 0), state.changed);
     try expectCommand(.left, .slip, step(&state, changed(.{ .slip = .left }, 1)));
     try expectCommand(.right, .slip, step(&state, changed(.{ .slip = .right }, 1)));
-}
-
-test "a pad mode changed while pads are down lets them go first, in the pads' order, and their own let-go then sends nothing; the mode's own key lets none go" {
-    var state: State = .{};
-    _ = step(&state, changed(padOf(.left, 6), 1));
-    _ = step(&state, changed(padOf(.left, 2), 1));
-    // HOT CUE again: no mode changed, the pads stay down
-    try expectNothing(step(&state, changed(modeKey(.left, .hot_cue), 1)));
-    // the other deck's mode is nothing to them
-    try expectNothing(step(&state, changed(modeKey(.right, .beat_loop), 1)));
-    try expectCommands(.left, &.{ .{ .hot_cue_up = 1 }, .{ .hot_cue_up = 5 } }, step(&state, changed(modeKey(.left, .beat_loop), 1)));
-    try expectNothing(step(&state, changed(padOf(.left, 2), 0)));
-    try expectNothing(step(&state, changed(padOf(.left, 6), 0)));
-    // a pad down as a loop of beats owes no let-go when the mode changes back
-    try expectCommand(.left, .{ .beat_loop = 0 }, step(&state, changed(padOf(.left, 3), 1)));
-    try expectNothing(step(&state, changed(modeKey(.left, .hot_cue), 1)));
-    try expectNothing(step(&state, changed(padOf(.left, 3), 0)));
-    // pads down as slip loops are let go by their beats when the mode changes, and their own
-    // let-go then sends nothing
-    _ = step(&state, changed(modeKey(.left, .slip_loop), 1));
-    _ = step(&state, changed(padOf(.left, 5), 1));
-    _ = step(&state, changed(padOf(.left, 1), 1));
-    try expectNothing(step(&state, changed(modeKey(.left, .slip_loop), 1)));
-    try expectCommands(.left, &.{ .{ .slip_loop_up = -2 }, .{ .slip_loop_up = 2 } }, step(&state, changed(modeKey(.left, .beat_jump), 1)));
-    try expectNothing(step(&state, changed(padOf(.left, 1), 0)));
-    try expectNothing(step(&state, changed(padOf(.left, 5), 0)));
 }
 
 test "4 BEAT going down and coming up are each its event, after SHIFT's own when SHIFT went down first; found down, nothing; no tick makes anything of the key held" {

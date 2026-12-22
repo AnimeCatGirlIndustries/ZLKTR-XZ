@@ -404,6 +404,10 @@ fn looping(report: *const engine.Report) bool {
     return report.loop.state == .looping;
 }
 
+/// The BEAT LOOP and SLIP LOOP pads of one beat and of four, from 0.
+const one_beat_pad = 2;
+const four_beats_pad = 4;
+
 fn eightBeats(report: *const engine.Report) bool {
     return report.loop.state == .looping and report.loop.out - report.loop.in == 8 * beat_frames;
 }
@@ -474,9 +478,9 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     d.play();
     try d.until(playing, "that it was playing");
     try testing.expect(d.report.at.frame < cue_frame);
-    try d.send(.{ .hot_cue = cue_pad });
+    try d.send(.{ .pad = cue_pad });
     try d.until(atCue, "that it played from its hot cue, the cue point there");
-    try d.send(.{ .hot_cue_up = cue_pad });
+    try d.send(.{ .pad_up = cue_pad });
     far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
     far.soundTone(.left, judged_frames, heard(0));
@@ -485,9 +489,9 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     // the press and after the deck said the point, and the deck plays on
     d.look();
     const before = d.report.at.frame;
-    try d.send(.{ .hot_cue = set_pad });
+    try d.send(.{ .pad = set_pad });
     points = try awaitPoints(ready.loaded, padSet, "a point on the pad pressed");
-    try d.send(.{ .hot_cue_up = set_pad });
+    try d.send(.{ .pad_up = set_pad });
     far.sleepMs(20);
     d.look();
     try testing.expect(playing(&d.report));
@@ -526,7 +530,10 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
 
     // a loop of four beats (two to the power 2) from where the deck is: four of the grid's
     // beats long, said in beats, and the deck is inside it after more than its length
-    try d.send(.{ .beat_loop = 2 });
+    // BEAT LOOP's key, then its pad of four beats, down and up
+    try d.send(.{ .pad_mode = .beat_loop });
+    try d.send(.{ .pad = four_beats_pad });
+    try d.send(.{ .pad_up = four_beats_pad });
     try d.until(looping, "that it looped");
     const loop = d.report.loop;
     try testing.expectEqual(@as(u32, 4 * beat_frames), loop.out - loop.in);
@@ -537,7 +544,8 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try testing.expect(d.report.at.frame >= loop.in and d.report.at.frame < loop.out);
     try testing.expectEqual(loop, d.report.loop);
     // its length asked again: the loop is left, set still, and no beats are said
-    try d.send(.{ .beat_loop = 2 });
+    try d.send(.{ .pad = four_beats_pad });
+    try d.send(.{ .pad_up = four_beats_pad });
     try d.until(loopLeft, "that it had left its loop");
     _ = try awaitPoints(ready.loaded, noBeats, "no loop's beats");
 
@@ -551,9 +559,10 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     points = try awaitPoints(ready.loaded, noLoopKept, "the deck's stored loop deleted");
     try testing.expectEqual(file_loop, points.loops[0]);
 
-    // SHIFT with the pad: its point cleared, the file's kept
+    // HOT CUE's key, and SHIFT with the pad: its point cleared, the file's kept
+    try d.send(.{ .pad_mode = .hot_cue });
     try d.send(.{ .shift = true });
-    try d.send(.{ .hot_cue = set_pad });
+    try d.send(.{ .pad = set_pad });
     try d.send(.{ .shift = false });
     points = try awaitPoints(ready.loaded, padCleared, "the pad's point cleared");
     try testing.expect(fileCue(&points));
@@ -561,13 +570,14 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     // a slip loop of one beat (two to the power 0), as its pad sends it, SLIP off: the deck
     // loops, a beat of the grid's long, and says where its motor has gone on to underneath,
     // which passes the loop's end while the deck stays inside
-    try d.send(.{ .slip_loop = 0 });
+    try d.send(.{ .pad_mode = .slip_loop });
+    try d.send(.{ .pad = one_beat_pad });
     try d.until(slipPastLoop, "that it looped with its motor's place gone on past the loop's end");
     try testing.expectEqual(@as(u32, beat_frames), d.report.loop.out - d.report.loop.in);
     var under = d.report.slip.?;
     // the pad let go: the deck is where its motor had gone on to, or past it, playing on, its
     // loop left; heard at the tone's pitch
-    try d.send(.{ .slip_loop_up = 0 });
+    try d.send(.{ .pad_up = one_beat_pad });
     try d.until(slipOver, "that slip was over, the loop left");
     try testing.expect(d.report.at.frame >= under);
     far.soundTake(.left);
@@ -578,10 +588,11 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     // held: the deck plays from the point, ten seconds in, while its motor's place goes on;
     // let go, the deck is there again
     try d.send(.slip);
-    try d.send(.{ .hot_cue = cue_pad });
+    try d.send(.{ .pad_mode = .hot_cue });
+    try d.send(.{ .pad = cue_pad });
     try d.until(slipAtCue, "that it played from its hot cue with slip holding it away");
     under = d.report.slip.?;
-    try d.send(.{ .hot_cue_up = cue_pad });
+    try d.send(.{ .pad_up = cue_pad });
     try d.until(slipOver, "that slip was over");
     try testing.expect(d.report.at.frame >= under);
 

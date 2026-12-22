@@ -125,16 +125,15 @@ test "a line of the trace is its numbers, whole" {
     try testing.expectEqualStrings("r 5 1000 289 0 1 0 1 8\n", format(&buf, .{ .reply = .{ .ns = 5, .count = 1000, .period = 289, .down = false, .touch = true, .play = false, .cue = true, .wake = 8 } }));
     try testing.expectEqualStrings("l 6\n", format(&buf, .{ .lost = 6 }));
     try testing.expectEqualStrings("c 10 load 44100 0 0\n", format(&buf, .{ .command = .{ .wake = 10, .kind = .load, .frames = 44100, .flag = false } }));
-    try testing.expectEqualStrings("c 10 hot_cue 0 0 3\n", format(&buf, .{ .command = .of(10, .{ .hot_cue = 3 }) }));
+    try testing.expectEqualStrings("c 10 pad 0 0 3\n", format(&buf, .{ .command = .of(10, .{ .pad = 3 }) }));
     try testing.expectEqualStrings("c 10 shift 0 1 0\n", format(&buf, .{ .command = .of(10, .{ .shift = true }) }));
     try testing.expectEqualStrings("c 10 slider 0 0 -20000\n", format(&buf, .{ .command = .of(10, .{ .slider = -20000 }) }));
     try testing.expectEqualStrings("c 10 lift_ms 0 0 500\n", format(&buf, .{ .command = .of(10, .{ .lift_ms = 500 }) }));
     try testing.expectEqualStrings("c 10 loop_out_up 0 0 0\n", format(&buf, .{ .command = .of(10, .loop_out_up) }));
     try testing.expectEqualStrings("h 12 1 0\n", format(&buf, .{ .held = .{ .wake = 12, .four_beat = true, .loop_in = false } }));
     try testing.expectEqualStrings("c 10 quantize_kept 0 1 0\n", format(&buf, .{ .command = .of(10, .{ .quantize_kept = true }) }));
-    try testing.expectEqualStrings("c 10 beat_jump 0 1 -2\n", format(&buf, .{ .command = .of(10, .{ .beat_jump = .{ .exp = -2, .back = true } }) }));
-    try testing.expectEqualStrings("c 10 slip_loop 0 0 -1\n", format(&buf, .{ .command = .of(10, .{ .slip_loop = -1 }) }));
-    try testing.expectEqualStrings("c 10 slip_loop_up 0 0 3\n", format(&buf, .{ .command = .of(10, .{ .slip_loop_up = 3 }) }));
+    try testing.expectEqualStrings("c 10 pad_up 0 0 7\n", format(&buf, .{ .command = .of(10, .{ .pad_up = 7 }) }));
+    try testing.expectEqualStrings("c 10 pad_mode 0 0 2\n", format(&buf, .{ .command = .of(10, .{ .pad_mode = .slip_loop }) }));
     try testing.expectEqualStrings("s 11 1 -500 0 1 44100 30 looping 100 200 1 300 400 500 out 0 1\n", format(&buf, .{ .state = .{ .wake = 11, .playing = true, .tempo = -500, .locked = false, .caught = true, .frames = 44100, .cue = 30, .loop = .looping, .in = 100, .out = 200, .shift = true, .brake_ms = 300, .start_ms = 400, .lift_ms = 500, .adjust = .out, .quantize = true } }));
     try testing.expectEqualStrings("b 7 held 1 65536 4294967296 8 -2 3\n", format(&buf, .{ .block = .{ .wake = 7, .state = .held, .past_newest = true, .place = 65536, .speed = 1 << 32, .at = 8, .step = -2, .correction = 3 } }));
 }
