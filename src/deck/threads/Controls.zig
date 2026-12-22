@@ -225,6 +225,11 @@ const JogDisplay = struct {
     loop_since_ms: u64 = 0,
 };
 
+/// The ticks the settings wait for a deck's report after QUANTIZE's key: a deck turns
+/// several times a tick, so one is enough for a deck that runs, and a second allows a
+/// report read while it was written.
+const quantize_ticks = 2;
+
 /// The events a deck's ring had no room for, oldest first. Each happened once, so each is
 /// owed until its deck takes it, and goes before any event after it.
 const Owed = struct {
@@ -232,6 +237,9 @@ const Owed = struct {
     len: u8 = 0,
     /// That events are owed was said: said once until none are.
     said: bool = false,
+    /// An event was dropped past these: the deck is sent its levels afresh once there is
+    /// room for them all, after what is kept (`levelsAfresh`).
+    afresh: bool = false,
 
     /// As many as the ring takes, oldest first.
     fn flush(self: *Owed, ring: *engine.command.Ring) void {
@@ -240,6 +248,14 @@ const Owed = struct {
         std.mem.copyForwards(engine.Command, self.events[0 .. self.len - taken], self.events[taken..self.len]);
         self.len -= taken;
         if (self.len == 0) self.said = false;
+    }
+
+    /// The deck's levels sent afresh, once nothing is kept and the ring has room for all of
+    /// them: a dropped event may have been a level's, which nothing else sends again.
+    fn levelsAfresh(self: *Owed, ring: *engine.command.Ring, levels: step.Levels) void {
+        if (!self.afresh or self.len != 0 or engine.command.Ring.capacity - ring.len() < levels.len) return;
+        for (levels.slice()) |*level| std.debug.assert(ring.push(level));
+        self.afresh = false;
     }
 
     /// One more kept, after the rest; false when there is no room for it.
@@ -277,9 +293,12 @@ selection_read_ns: u64 = 0,
 decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
 /// Each deck's SLIP and the decks' QUANTIZE as their last reports said (`seeLevels`): what
 /// the screen and the jogs' displays show and what a drive is given to keep. QUANTIZE is as
-/// the settings have it until a deck reports.
+/// the settings have it until a deck reports: a deck begins with the same.
 slip: [board.decks]bool = @splat(false),
 quantize: bool = (loader.preferences.Preferences{}).quantize,
+/// Ticks left before the settings are kept after QUANTIZE's key, the deck not yet having
+/// said what it made of it; 0 when none is waited for.
+quantize_due: u8 = 0,
 /// Whether each deck is looping, as its last report said, for the step: what 4 BEAT's hold
 /// goes by. A report that cannot be read whole this time leaves it as it was.
 looping: [board.decks]bool = @splat(false),
@@ -357,8 +376,6 @@ fn run(self: *Controls, thread: *Thread) !void {
     self.viewJogs();
     self.publish();
     self.publishPreferences();
-    // QUANTIZE as the settings have it before a drive's file is read: each deck's own from here
-    for (std.enums.values(board.Deck)) |deck| self.send(deck, .{ .quantize_kept = self.quantize });
     thread.inPlace();
     log.info("started", .{});
 
@@ -554,16 +571,16 @@ fn takenByMachine(self: *Controls, change: control_map.Change) bool {
 /// reads becomes something done.
 pub fn feed(self: *Controls, input: step.Input) void {
     self.apply(step.step(&self.state, input));
-    if (self.state.changed != self.published_changed) self.publishPreferences();
+    if (self.state.changed != self.published_changed and self.quantize_due == 0) self.publishPreferences();
 }
 
-/// The settings kept on a drive, as the step holds them, published for the disk thread,
-/// and the thread woken to see them.
 /// Each deck's SLIP and the decks' QUANTIZE, as their reports say: the decks' own, shown and
-/// kept from here. QUANTIZE is the left deck's: its key is one for both. One a hand turned
-/// over is kept on a drive once the deck says it.
+/// kept from here. QUANTIZE is the left deck's: its key is one for both. After its key the
+/// settings are kept once the deck says what it made of it, or `quantize_ticks` ticks on if
+/// it has said nothing new (pressed twice, or its press lost).
 fn seeLevels(self: *Controls) void {
     var moved = false;
+    var quantize_moved = false;
     for (self.decks, &self.slip, std.enums.values(board.Deck)) |deck, *slip, which| {
         var report: engine.Report = undefined;
         if (deck.report.read(&report) == null) continue;
@@ -571,13 +588,22 @@ fn seeLevels(self: *Controls) void {
         slip.* = report.slip_on;
         if (which == .left and self.quantize != report.quantize) {
             self.quantize = report.quantize;
-            moved = true;
-            if (self.state.changed != 0) self.publishPreferences();
+            quantize_moved = true;
         }
     }
-    if (moved) self.publish();
+    if (quantize_moved) {
+        // what a hand has changed is kept as the deck now says it, whenever it says it
+        self.quantize_due = 0;
+        if (self.state.changed != 0) self.publishPreferences();
+    } else if (self.quantize_due != 0) {
+        self.quantize_due -= 1;
+        if (self.quantize_due == 0 and self.state.changed != self.published_changed) self.publishPreferences();
+    }
+    if (moved or quantize_moved) self.publish();
 }
 
+/// The settings kept on a drive, as the step holds them and the decks report, published
+/// for the disk thread, and the thread woken to see them.
 fn publishPreferences(self: *Controls) void {
     const held = step.preferences(&self.state, self.quantize);
     self.shared.preferences.publish(&held);
@@ -626,7 +652,10 @@ fn onTick(self: *Controls) void {
 /// last published it, and the decks as their reports say, each fed to the step; then what
 /// the machine sees, and what is owed the outputs.
 pub fn look(self: *Controls) void {
-    for (&self.owed, &self.decks) |*owed, d| owed.flush(d.commands);
+    for (&self.owed, &self.decks, std.enums.values(board.Deck)) |*owed, d, deck| {
+        owed.flush(d.commands);
+        owed.levelsAfresh(d.commands, step.levels(&self.state, deck, self.quantize));
+    }
     const page = self.disk.browser;
     if (self.browser_seen != page.generation()) {
         var read_page: loader.browser.View = undefined;
@@ -832,7 +861,11 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
 
 fn apply(self: *Controls, effects: step.Effects) void {
     for (effects.slice()) |effect| switch (effect) {
-        .deck => |to| self.send(to.deck, to.command),
+        .deck => |to| {
+            // QUANTIZE pressed: what is kept waits for the deck's word on it
+            if (to.command == .quantize) self.quantize_due = quantize_ticks;
+            self.send(to.deck, to.command);
+        },
         .disk => |request| self.ask(request),
         .net => |request| if (self.net) |n| {
             if (n.requests.push(&request)) {
@@ -922,15 +955,18 @@ fn readSelection(self: *Controls) void {
 
 /// An event onto its deck's ring, after any the ring had no room for before. One it has no
 /// room for is kept and sent again at each look, in order; one past what is kept is dropped
-/// and counted.
+/// and counted, said once until the deck has been sent its levels afresh, which it is as
+/// soon as there is room after what is kept.
 fn send(self: *Controls, deck: board.Deck, command: engine.Command) void {
     const ring = self.decks[@backingInt(deck)].commands;
     const owed = &self.owed[@backingInt(deck)];
     owed.flush(ring);
+    owed.levelsAfresh(ring, step.levels(&self.state, deck, self.quantize));
     if (owed.len == 0 and ring.push(&command)) return;
     if (!owed.keep(command)) {
         self.events_dropped +%= 1;
-        log.warn("the {t} deck's ring is full and {d} of its events are kept: one more dropped", .{ deck, owed.len });
+        if (!owed.afresh) log.warn("the {t} deck's ring is full and {d} of its events are kept: events are dropped and counted, and its levels sent afresh when there is room", .{ deck, owed.len });
+        owed.afresh = true;
         return;
     }
     if (!owed.said) log.warn("the {t} deck's ring is full: its events kept, sent again at each tick", .{deck});
@@ -995,7 +1031,7 @@ fn publish(self: *Controls) void {
         w.* = link.written;
     }
     const now: MonoNs = .from(os.sys.monotonicNs());
-    for (&said.overlays, self.state.surface) |*o, d| o.* = .{ .vinyl = d.vinyl, .overlay = d.overlay, .knob = d.knob(now) };
+    for (&said.overlays, self.state.controls) |*o, d| o.* = .{ .vinyl = d.vinyl, .overlay = d.overlay, .knob = d.knob(now) };
     for (&said.pads, self.state.keys) |*pads, keys| pads.* = keys.mode;
     said.slip = self.slip;
     self.shared.said.publish(&said);

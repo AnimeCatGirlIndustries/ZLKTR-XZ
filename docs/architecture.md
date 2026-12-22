@@ -109,7 +109,7 @@ meets a write gives nothing, so the reader tries again at its next turn. A **rin
 | From | To | What | Mechanism |
 |---|---|---|---|
 | a jog's link | its deck | each reply the driver hands over, with its time and number | the deck's own non-blocking read, up to 16 records a turn |
-| controls | a deck | events, applied in the order sent: `load`, `unload`, the keys' and the pads', and each change of SHIFT, the brake, start and lift times, the tempo the slider asks, SLIP and QUANTIZE | the deck's ring of 64; up to 16 taken a turn. An event a full ring refuses is kept, 16 a deck, and sent again in order; one past those is dropped and counted |
+| controls | a deck | events, applied in the order sent: `load`, `unload`, the keys' and the pads', and each change of SHIFT, the brake, start and lift times, the tempo the slider asks, SLIP and QUANTIZE | the deck's ring of 64; up to 16 taken a turn. An event a full ring refuses is kept, 16 a deck, and sent again in order; one past those is dropped and counted, and the deck is then sent its levels afresh |
 | a deck | any thread | its report: transport, tempo, playhead, platter, device clock, phase | published once a turn |
 | a deck | main | its counts; platter episodes; the trace | published; a ring of 16; a ring of 2,048. Read and drained at the beat |
 | controls | disk | `load`, `browse` | a ring of 8, then the disk thread's eventfd |

@@ -50,11 +50,15 @@ events"). A command holds no pointer. The program's stop is not a command: it is
 | `brake_ms`, `start_ms`, `lift_ms` | the brake's time, the start's, or the lift ramp's, in ms: each the time to change the speed by one | that time moved, one event a time. Until it is sent one the deck's is its row's default in core's settings table (`lift_ms` 100) |
 | `slip` | | SLIP pressed: the deck turns its own SLIP over. While it is on and a hand holds the platter, a loop plays or a hot cue's pad is held on a playing deck, the deck's motor's place goes on underneath and the deck is back there when they end (core's `docs/spec/deck.md`, "Slip") |
 | `quantize` | | QUANTIZE pressed, one key for both decks, sent to each: the deck turns its own QUANTIZE over. While it is on a point set is on the nearest beat and a jump is taken on the beat, where the track's grid has every beat's place (core's `docs/spec/deck.md`, "Quantize") |
-| `quantize_kept` | QUANTIZE as the settings have it | at the controls thread's start, and when a drive's settings are applied: the deck's QUANTIZE is set to it |
+| `quantize_kept` | QUANTIZE as the settings have it | when a drive's settings are applied, and with the levels sent afresh after an event was dropped: the deck's QUANTIZE is set to it. A deck begins with the settings' default (core's settings table, row `quantize`) |
 
-A deck that loses a `quantize` (its ring and the sender's kept events both full,
-[controls.md](controls.md), "What crosses between threads") differs from the other deck
-until a `quantize_kept` sets both.
+An event is dropped only when the deck's ring and the sender's kept events are both full
+([controls.md](controls.md), "What crosses between threads"). The sender then sends the
+deck every level afresh, once its kept events have gone and the ring has room: `shift`,
+`adjust`, the three times, `quantize_kept` as the left deck's report says QUANTIZE, and
+the slider's tempo where it has been read (`step.levels`). A dropped level, SHIFT let go
+or a `quantize` among them, is put right by that. A dropped key press stays lost, and SLIP
+is the deck's alone: a dropped `slip` is a press that did nothing.
 
 **The jog's link.** The deck's thread opens its jog's node read-only and reads up to
 `deck.jog.records_a_turn` (16) records a turn, never waiting. Each reply goes into the deck's

@@ -557,7 +557,7 @@ against these in turn; the first that takes it ends it.
 | The face: every printable character to U+00FF its own glyph, the box past it, the page as the file draws it | core's `src/scene/face.zig` | pure |
 | The blink, the refresh count, the largest frame fits | core's `src/scene/screen.zig` | pure |
 | INFO's values from their bytes | `src/deck/app/info.zig` | pure |
-| Touches and keys to the menu, browser, overlay | `src/deck/control/step.zig`, `surface.zig` | pure |
+| Touches and keys to the menu, browser, overlay | `src/deck/control/step.zig`, `deck_controls.zig` | pure |
 | The listing: paging, sorting, stale choices | `src/deck/disk/browser.zig` | pure |
 | The painter's quads, runs and ring; the stream; the card's commit and turn of buffers | beside each file of `src/deck/display/xdj_xz/` | pure |
 | The card found, its mode set | `tests/machine/display/card_test.zig` | machine |

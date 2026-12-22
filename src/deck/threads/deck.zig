@@ -48,6 +48,7 @@ const phase = @import("deck_phase.zig");
 const links = @import("../links/root.zig");
 const jog_reply = @import("../jog/reply.zig");
 const lane = @import("../disk/lane.zig");
+const preferences = @import("../disk/preferences.zig");
 const Loaded = @import("../arena/arena.zig").Loaded;
 const Tracker = @import("../jog/root.zig").Tracker;
 /// The platter's thresholds, the deck's jog's.
@@ -159,7 +160,8 @@ pub fn Of(comptime A: type) type {
 
         /// The thread's turns, until it is done or its device fails it.
         fn run(self: *Self, thread: *Thread, out: *Output, io: *linux.IoUring, jog: *Jog, opened: engine.report.Counts) Thread.Ended {
-            var deck: engine.Deck = .{};
+            // QUANTIZE as the settings have it before a drive's are read: the deck's own from here
+            var deck: engine.Deck = .{ .quantize = (preferences.Preferences{}).quantize };
             // the deck as the trace last said it
             var said_state: ?engine.report.TraceState = null;
             var watch: engine.report.Watch = .{};

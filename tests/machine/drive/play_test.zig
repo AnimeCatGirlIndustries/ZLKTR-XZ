@@ -456,6 +456,9 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     const ready = try awaitReady(shared, 41);
     try testing.expectEqual(@as(u32, track_frames), ready.frames);
     var d: Deck = .{};
+    // QUANTIZE off, where a deck begins with it on: a point is set where the deck is and a
+    // loop begins there, not on the grid's nearest beat
+    try d.send(.{ .quantize_kept = false });
     try d.send(.{ .load = .{ .of = ready.loaded, .frames = ready.frames } });
     var points = try awaitPoints(ready.loaded, fileCue, "the file's hot cue alone");
     // and the file's stored loop, from 20 s to 22 s, in its place, the first

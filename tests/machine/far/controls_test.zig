@@ -925,7 +925,7 @@ test "at the power controller's far end: JOG MODE held, the left knob turned pas
     // caught on the way down, and the lift is where the knob stands
     try powerRead(&running, &leftKeys(false, true, false, 600));
     try powerRead(&running, &leftKeys(false, true, false, 100));
-    const want = deck.core.control.catchup.value(deck.control.surface.knob_line, deck.core.control.Vinyl.curve(.lift), 100);
+    const want = deck.core.control.catchup.value(deck.control.deck_controls.knob_line, deck.core.control.Vinyl.curve(.lift), 100);
     try testing.expect(want < lift);
     try running.awaitLevels(.left, liftAt, @intCast(want));
     // the right deck was sent no lift: its own stands
@@ -1137,10 +1137,6 @@ test "at the power controller's far end: SLIP is its deck's event alone; once th
     }
 }
 
-fn quantizeKept(levels: Levels, want: i32) bool {
-    return levels.quantize_kept == (want != 0);
-}
-
 /// A report of a deck with no device yet, its SLIP and QUANTIZE as given: what the deck's
 /// thread would say after the key's event.
 fn reportWith(slip: bool, quantize: bool) engine.Report {
@@ -1158,8 +1154,8 @@ test "QUANTIZE at the mixer's far end is both decks' event; what the decks then 
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
-    // on at a start: each deck sent QUANTIZE as the settings have it before it is in place
-    for (std.enums.values(board.Deck)) |of| try running.awaitLevels(of, quantizeKept, 1);
+    // on at a start, as the settings have it and a deck begins: said for the screen
+    try awaitSaid(&running, saidQuantizeOn, "QUANTIZE on at a start");
     const row = try rowOf(.quantize);
     try press(&running, row, &eventSent, .left);
     for (std.enums.values(board.Deck)) |of| try testing.expectEqual(engine.Command.quantize, try nextEvent(&running, of));

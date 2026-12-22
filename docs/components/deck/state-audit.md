@@ -55,7 +55,7 @@ level.
 | SLIP on | Controls (`control/step.zig`, toggled there) | Surface copy | The controls' copy: the screen and the jog's light can show a state the deck has not applied |
 | QUANTIZE on | Controls, machine-wide, with preferences | Surface copy | The controls' copy |
 | SHIFT, loop key held | Controls | Surface copy, and a flag on three commands | Nowhere |
-| Slider tempo and its reading count | Controls (`control/surface.zig`) | Surface copy | The deck's report (the value only) |
+| Slider tempo and its reading count | Controls (`control/deck_controls.zig`) | Surface copy | The deck's report (the value only) |
 | Tempo range | A controls constant, ±10%; a second constant limits the deck | Folded into the slider's value | The jog display sends a copied constant |
 | Brake, start, lift | Controls and preferences | Surface copy, narrowed from 32 to 16 bits | The controls' overlay |
 | Pad mode, pads held | Controls | Never: the controls translate a pad into a command by mode | The controls' copy |
@@ -120,7 +120,7 @@ is one event in one ordered stream, and a reader gets one view.
 
 | Step | Change | Removes | Closes |
 |---|---|---|---|
-| 1 | One input stream a deck. `Surface` goes. SHIFT, a loop key down and up, the slider, each vinyl time, SLIP and QUANTIZE become events on the deck's ring, sent in the order the controls read them. The deck owns SLIP and QUANTIZE and turns them over itself. SHIFT comes off the three commands that carry it | Core `sent.Surface`, `next(.surface)`; here `control/surface.zig`'s published level, the trace's `u` line, the per-turn surface read | Finding 1 except the jog's order; SLIP, QUANTIZE, SHIFT in finding 2 |
+| 1 | One input stream a deck. `Surface` goes. SHIFT, a loop key down and up, the slider, each vinyl time, SLIP and QUANTIZE become events on the deck's ring, sent in the order the controls read them. The deck owns SLIP and QUANTIZE and turns them over itself. SHIFT comes off the three commands that carry it | Core `sent.Surface`, `next(.surface)`; here `control/deck_controls.zig`'s published level, the trace's `u` line, the per-turn surface read | Finding 1 except the jog's order; SLIP, QUANTIZE, SHIFT in finding 2 |
 | 2 | One overload rule: the sender's kept list goes; the ring is sized for the worst burst, a full ring drops the event and counts it, and the deck releases every held key when it is told events were lost | `Owed` | The lost-press case |
 | 3 | Jog replies and ring events merged by time inside the turn. Ring events carry the time the controls read them | — | The jog's order in finding 1 |
 | 4 | Key holds in the model: 4 BEAT and LOOP IN go down and up with times; the deck decides what a hold means from its own loop state | The controls' hold timers, `loop_double` and `loop_in_held` as sent commands, the `looping` copy | The stale-copy defects |
@@ -141,9 +141,10 @@ Built: step 1. A deck is sent events and nothing else
 | Finding 2 | SLIP and QUANTIZE are the deck's, shown and kept from its report; SHIFT and the loop key held reach the deck as events; the slider's reading count is gone | every other row. The vinyl times are still edited by the controls and narrowed to 16 bits in their events |
 | Finding 4 | Core's `Surface` and the trace's restatement of it | the rest |
 
-A limit step 1 leaves: a deck that loses a `quantize` event, its ring and the
-kept list both full, differs from the other deck; what is shown and kept
-follows the left deck (step 2).
+A limit step 1 leaves: with the ring and the kept list both full an event is
+dropped. The levels are sent the deck afresh once there is room, so SHIFT, the
+times, the slider and QUANTIZE come right; a key's press dropped stays lost
+(step 2).
 
 Step 2 changes the ring's contract and is specified with its
 limits in [deck-thread.md](spec/deck-thread.md) when built. Each step

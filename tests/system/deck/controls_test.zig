@@ -238,9 +238,47 @@ test "past the events kept for a deck whose ring is full, one more is dropped an
 
     while (made.sent(.right) != null) {}
     controls.look();
-    var got: u32 = 0;
-    while (made.sent(.right)) |command| : (got += 1) try testing.expectEqual(engine.Command.tempo_reset, command);
-    try testing.expectEqual(@as(u32, deck.config.control.owed_events), got);
+    for (0..deck.config.control.owed_events) |_| try testing.expectEqual(@as(?engine.Command, .tempo_reset), made.sent(.right));
+    // and after them the deck's levels afresh, as the controls hold them: what was dropped
+    // may have been one
+    for (deck.control.step.levels(&controls.state, .right, true).slice()) |level| try testing.expectEqual(@as(?engine.Command, level), made.sent(.right));
+    try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
+}
+
+test "a level's event dropped does not stay wrong: SHIFT let go with no room for its event is sent the deck afresh, with its other levels, once there is room" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    // SHIFT down and the slider read reach the deck; then its ring fills and its kept list
+    controls.feed(changed(.{ .shift = .left }, 1));
+    controls.feed(changed(.{ .tempo = .left }, 16354));
+    const filler: engine.Command = .unload;
+    while (made.rings[0].push(&filler)) {}
+    var presses: u32 = 0;
+    while (presses < deck.config.control.owed_events) : (presses += 1) {
+        controls.feed(changed(.{ .reloop = .left }, 1));
+        controls.feed(changed(.{ .reloop = .left }, 0));
+    }
+    try testing.expectEqual(@as(u32, 0), controls.events_dropped);
+    // SHIFT let go, LOOP OUT held and the slider moved: no room for any, each dropped
+    controls.feed(changed(.{ .shift = .left }, 0));
+    controls.feed(.{ .control = .{ .control = .{ .loop_out = .left }, .value = 1, .t_ns = 0, .level = true } });
+    controls.feed(changed(.{ .tempo = .left }, 17));
+    try testing.expectEqual(@as(u32, 3), controls.events_dropped);
+
+    // the deck takes what its ring held; the kept go first, then every level as it stands:
+    // SHIFT up, OUT held, the times, QUANTIZE as reported, the slider where it is
+    while (made.sent(.left) != null) {}
+    controls.look();
+    for (0..deck.config.control.owed_events) |_| try testing.expectEqual(@as(?engine.Command, .reloop), made.sent(.left));
+    const want = [_]engine.Command{ .{ .shift = false }, .{ .adjust = .out }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .slider = 100_000 } };
+    for (want) |level_sent| try testing.expectEqual(@as(?engine.Command, level_sent), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
+    // once, and the right deck was sent nothing
+    controls.look();
+    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
 }
 
 test "the settings kept on a drive: published, and the disk thread woken, at a hand's change and not at a level; a drive's file applied while no hand has changed anything, once" {
@@ -271,7 +309,7 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     try testing.expectEqual(@as(?engine.Command, .{ .start_ms = 700 }), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, .{ .quantize_kept = true }), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, .{ .quantize_kept = true }), made.sent(.right));
-    try testing.expect(controls.state.surface[1].vinyl.locked);
+    try testing.expect(controls.state.controls[1].vinyl.locked);
     // applying it is no hand's change: nothing published for the drive
     try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
     // read again at the next tick, the same generation: nothing more
@@ -291,5 +329,5 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     file.deck[0].brake_ms = 0;
     made.read.publish(&file);
     controls.look();
-    try testing.expectEqual(@as(u32, deck.config.control.vinyl_most_ms), controls.state.surface[0].vinyl.times.brake_ms);
+    try testing.expectEqual(@as(u32, deck.config.control.vinyl_most_ms), controls.state.controls[0].vinyl.times.brake_ms);
 }

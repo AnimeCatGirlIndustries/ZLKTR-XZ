@@ -172,7 +172,7 @@ const Replay = struct {
                 const frames = try num(u32, &w);
                 const shift = try flag(&w);
                 const value = if (w.peek() != null) try num(i32, &w) else 0;
-                const said: report.TraceCommand = .{ .wake = self.wake, .kind = which, .frames = frames, .shift = shift, .value = value };
+                const said: report.TraceCommand = .{ .wake = self.wake, .kind = which, .frames = frames, .flag = shift, .value = value };
                 try self.write(.{ .command = said });
                 if (readsMarks(which, self.deck.quantize)) {
                     self.following = true;
@@ -333,13 +333,13 @@ fn sent(c: report.TraceCommand) !engine.Command {
         .beat_loop => .{ .beat_loop = std.math.cast(i8, c.value) orelse return error.Overflow },
         .slip_loop => .{ .slip_loop = std.math.cast(i8, c.value) orelse return error.Overflow },
         .slip_loop_up => .{ .slip_loop_up = std.math.cast(i8, c.value) orelse return error.Overflow },
-        .shift => .{ .shift = c.shift },
-        .quantize_kept => .{ .quantize_kept = c.shift },
+        .shift => .{ .shift = c.flag },
+        .quantize_kept => .{ .quantize_kept = c.flag },
         .slider => .{ .slider = c.value },
         .adjust => .{ .adjust = std.enums.fromInt(engine.command.Adjust, c.value) orelse return error.Overflow },
         inline .brake_ms, .start_ms, .lift_ms => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u16, c.value) orelse return error.Overflow),
-        .loop_call => .{ .loop_call = if (c.shift) .previous else .next },
-        .beat_jump => .{ .beat_jump = .{ .exp = std.math.cast(i8, c.value) orelse return error.Overflow, .back = c.shift } },
+        .loop_call => .{ .loop_call = if (c.flag) .previous else .next },
+        .beat_jump => .{ .beat_jump = .{ .exp = std.math.cast(i8, c.value) orelse return error.Overflow, .back = c.flag } },
         inline .unload, .tempo_reset, .four_beat, .slip, .quantize, .loop_in, .loop_out, .reloop, .fade, .start, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
     };
 }
@@ -359,6 +359,7 @@ fn set(limits: *engine.platter.Limits, arg: []const u8) !void {
 
 /// The deck as an `s` line says it, while the replay follows the trace.
 fn adopt(deck: *engine.Deck, s: report.TraceState) void {
+    s.level(deck);
     deck.tempo.ppm = s.tempo;
     deck.tempo.locked = s.locked;
     deck.tempo.caught = s.caught;

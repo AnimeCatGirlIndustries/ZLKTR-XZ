@@ -361,7 +361,7 @@ pub const TraceCommand = struct {
     frames: u32,
     /// The command's one flag: SHIFT down; QUANTIZE as kept; CALL to the loop before; a jump
     /// of beats back. False for any other.
-    shift: bool,
+    flag: bool,
     /// The command's one number: a hot cue's, pressed or let go; a beat loop's, a slip
     /// loop's (pressed or let go) or a beat jump's power of two; the slider's parts a
     /// million; a vinyl time's ms; the loop's end held (`Adjust`'s number). 0 for any other.
@@ -376,7 +376,7 @@ pub const TraceCommand = struct {
                 .load => |load| load.frames,
                 else => 0,
             },
-            .shift = switch (sent_) {
+            .flag = switch (sent_) {
                 .shift, .quantize_kept => |on| on,
                 .loop_call => |way| way == .previous,
                 .beat_jump => |jump| jump.back,
@@ -445,6 +445,16 @@ pub const TraceState = struct {
             .slip = d.slip,
             .quantize = d.quantize,
         };
+    }
+
+    /// The levels this says, set on a deck: what a replay that begins at this line begins
+    /// with, so that the deck it makes says the same levels back.
+    pub fn level(self: TraceState, d: *deck.Deck) void {
+        d.shift = self.shift;
+        d.settings = .{ .brake_ms = self.brake_ms, .start_ms = self.start_ms, .lift_ms = self.lift_ms };
+        d.adjust = self.adjust;
+        d.slip = self.slip;
+        d.quantize = self.quantize;
     }
 
     /// Whether `other` says the same of the deck, whenever it was said.
@@ -752,6 +762,25 @@ test "a deck that missed frames says which stem; the counts take each cut by its
     const over = sent(sent(paused.deck, play).deck, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 9 } } });
     counts.cut(over.cut.?);
     try testing.expectEqual(Counts{ .starts = 2, .stops = 1, .replaced = 1, .ended = 1, .moved = 0, .at_greatest = 0, .starved = 2, .missing = 200 }, counts);
+}
+
+test "the report says the deck's own SLIP and QUANTIZE; a trace's state says the deck's levels, and a deck set to them says them back" {
+    var d: deck.Deck = .{};
+    try testing.expect(!of(&d, .{}, said, false).slip_on and !of(&d, .{}, said, false).quantize);
+    for ([_]command.Command{ .slip, .quantize, .{ .shift = true }, .{ .brake_ms = 300 }, .{ .start_ms = 400 }, .{ .lift_ms = 500 }, .{ .adjust = .out } }) |event| d = sent(d, .{ .command = event }).deck;
+    const r = of(&d, .{}, said, false);
+    try testing.expect(r.slip_on and r.quantize);
+    d = sent(d, .{ .command = .slip }).deck;
+    try testing.expect(!of(&d, .{}, said, false).slip_on and of(&d, .{}, said, false).quantize);
+
+    const state: TraceState = .of(7, &d);
+    try testing.expect(state.shift and !state.slip and state.quantize);
+    try testing.expectEqual(command.Adjust.out, state.adjust);
+    try testing.expectEqual([3]u16{ 300, 400, 500 }, .{ state.brake_ms, state.start_ms, state.lift_ms });
+    var fresh: deck.Deck = .{};
+    try testing.expect(!state.same(.of(7, &fresh)));
+    state.level(&fresh);
+    try testing.expect(state.same(.of(9, &fresh)));
 }
 
 test "a deck slip holds away says where its motor has gone on to, a whole frame; no other deck says a place; the deck put back there is a cut counted" {
