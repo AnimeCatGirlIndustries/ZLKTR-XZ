@@ -36,7 +36,7 @@ fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
 
 /// A deck's report as its thread publishes it once a block, at `phase`.
 /// A playing deck's lights, which stand still: PLAY, CUE, LOOP IN and LOOP OUT lit.
-const playing_lights = deck.control.jog_view.lightsOf(.playing, 0, null, .none, 0);
+const playing_lights = deck.control.jog_view.lightsAt(&.{ .lit = .playing }, 0);
 
 fn reportAt(phase: engine.report.Phase) engine.Report {
     return .{ .view = .{ .at = .{ .frame = 0 }, .of = null, .frames = 0, .tempo = 0, .transport = .stopped }, .clock = .{ .stream = 1, .edge_frames = 4096, .edge_ns = 1 }, .written = 0, .step = 0, .starved = 0, .phase = phase };
@@ -511,7 +511,7 @@ test "each jog is written its deck's display: the left, holding a track, the rec
         far.sent(.jog_l, &buf);
     }
     shown = .{};
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, deck.control.jog_view.lightsOf(.empty, 0, null, .none, 0), false, &buf);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, deck.control.jog_view.lightsAt(&.{}, 0), false, &buf);
     far.sent(.jog_r, &buf);
 }
 
@@ -1130,7 +1130,7 @@ test "at the power controller's far end: SLIP is its deck's event alone; once th
     const mode = (deck.control.step.State{}).jog_display;
     var buf: [links.of(.jog_l).write]u8 = undefined;
     for (0..frames) |k| {
-        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{} } }, .left, mode, deck.control.jog_view.lightsOf(.empty, 0, null, .none, 0), true, &buf);
+        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{} } }, .left, mode, deck.control.jog_view.lightsAt(&.{}, 0), true, &buf);
         far.sent(.jog_l, &buf);
     }
 }

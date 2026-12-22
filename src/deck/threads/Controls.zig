@@ -211,14 +211,10 @@ const JogDisplay = struct {
     points_seen: u32 = 0,
     /// The deck's lane is loading, as the disk thread last said.
     loading: bool = false,
-    /// What the jog's lights show, since when, and when a cue was last set or returned to:
-    /// the controls' clock, in milliseconds.
-    lit: jog_view.Lit = .empty,
-    lit_since_ms: u64 = 0,
-    marked_ms: ?u64 = null,
-    /// The deck's loop's state, as its report last said, and since when.
-    loop: engine.deck.LoopView.State = .none,
-    loop_since_ms: u64 = 0,
+    /// The deck as its report last said it, and its lights' state (core's): what they
+    /// show and since when, on the controls' clock, in milliseconds.
+    deck: engine.deck.View = .{},
+    lights: jog_view.DeckLights.State = .{},
     /// The deck's SLIP, as its report last said: its jog's light.
     slip: bool = false,
 };
@@ -704,24 +700,15 @@ fn viewJogs(self: *Controls) void {
             }
         }
         var report: engine.Report = undefined;
-        const was = jog_of.view;
         if (deck.report.read(&report) != null) {
             // another load's grid is not this track's
             const known = report.view.of != null and std.meta.eql(jog_of.grid_of, report.view.of);
             jog_of.view = jog_view.of(report, if (known) &jog_of.grid else null, now_ns);
             jog_of.slip = report.view.slip_on;
-            if (report.view.loop.state != jog_of.loop) {
-                jog_of.loop = report.view.loop.state;
-                jog_of.loop_since_ms = now_ms;
-            }
+            jog_of.deck = report.view;
         }
-        // the lights' state, when it began, and a cue marked
-        const lit = jog_view.litOf(jog_of.view, jog_of.loading);
-        if (jog_view.cueMarked(was, jog_of.lit, jog_of.view, lit)) jog_of.marked_ms = now_ms;
-        if (lit != jog_of.lit) {
-            jog_of.lit = lit;
-            jog_of.lit_since_ms = now_ms;
-        }
+        // the lights take the deck as it is seen at this tick, and its lane's loading
+        jog_of.lights = jog_of.lights.seen(&jog_of.deck, jog_of.loading, now_ms);
         jog_of.budget = config.control.jog_frames_a_tick;
         // the strip, made again only when the overview has moved and is whole
         const published = &self.disk.overviews[loader.lane.of(which)];
@@ -795,7 +782,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     }
     const mode = self.state.jog_display;
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
-    const lights = jog_view.lightsOf(jog_of.lit, now_ms -| jog_of.lit_since_ms, if (jog_of.marked_ms) |m| now_ms -| m else null, jog_of.loop, now_ms -| jog_of.loop_since_ms);
+    const lights = jog_view.lightsAt(&jog_of.lights, now_ms);
     var frame: [jog_display.frame_len]u8 = undefined;
     jog_display.frame(record, deck, mode, lights, jog_of.slip, &frame);
     if (self.dark) jog_display.darken(&frame);

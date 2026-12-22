@@ -150,6 +150,19 @@ A key's press dropped did nothing: the lost-press case is closed as a rule,
 since no held key outlives it and no level stays wrong. `fade` and `start`
 are dropped as any event is (step 10).
 
+Built: step 8, for the four lights the program writes (PLAY, CUE, LOOP IN
+and LOOP OUT, in the jog's byte 6). Their rules are Core's `deck.lights`:
+one state a deck, given the view at each tick, and one function of that
+state and a time. The controls' `Lit`, their five timing fields and the
+jog view's `litOf`, `lightsOf` and `cueMarked` are gone; the blink times
+stay in this program's configuration. A test runs 1,810 ticks of a deck's
+states through the rules as they were and through Core's and compares byte
+6 three times a tick: the same. One difference outside that sequence: a cue
+point moved by less than a millisecond now counts as moved, since Core
+compares frames where the jog view compared milliseconds. The patterns
+remain candidates: none has been looked at on the unit. The pads' and the
+other keys' lights are not built and wait for the chart sitting.
+
 Built: step 7. The report holds Core's `View` (`Deck.view`), the one
 definition of what a deck shows, holding only fields something reads; the thread adds its device's clock, the
 last block's step, the touch and its phase. The report's own loop type and

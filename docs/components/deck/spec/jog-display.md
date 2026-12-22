@@ -42,7 +42,7 @@ Offsets are of the frame in the link driver's byte order.
 | 1 to 3 | zero: no PC control, calibration or test number; no Jog light value | `header_1` | as captured |
 | 4 | the buttons' brightness less one, 2, in bits 0 to 3; the display mode in bits 4 and 5 (0 INFO, 1 SIMPLE, 2 ARTWORK) | `button_brightness_less_one`, `modeOf` | as captured; the mode named |
 | 5 | `22`: the display's brightness less one, 2, and the ring's brightness, 2 | `display_brightness_less_one`, `ring_brightness` | as captured |
-| 6 | the PLAY, CUE, LOOP IN and LOOP OUT lights: the deck's state in the stock program's patterns, and its loop's in those proposed for it ([links.md](links.md), "The patterns", "Proposed: the loop's lights"), as the controls thread gives them at the frame's making | `Lights`; `control/jog_view.zig`, `litOf`, `lightsOf` | named; the patterns candidate |
+| 6 | the PLAY, CUE, LOOP IN and LOOP OUT lights: the deck's state in the stock program's patterns, and its loop's in those proposed for it ([links.md](links.md), "The patterns", "Proposed: the loop's lights"), as the controls thread gives them at the frame's making | `Lights`; core's `deck.lights`, by `control/jog_view.zig`'s `lightsAt` | named; the patterns candidate |
 | 7 | `83`: the JogRing light, the Vinyl light, the RT display flag (the backlight's gate); `87` with the deck's SLIP on (bit 2) | `header7` | as captured; SLIP named, which the jog does not read |
 | 6, 7 at the stop's dark step | both `00`: the four lights, the ring and Vinyl lights and the backlight's gate off, the records unchanged. Byte 0 bit 7, the jog's one-way standby, is never sent: it is the kernel's, at the power-off ([machine.md](machine.md), "The stop") | `darken` | built; not seen at the unit |
 | 8 | `01 40`: the first record there, its length 64 | `record_head` | named |
@@ -185,7 +185,7 @@ controls thread's clock.
 |---|---|---|
 | `tempo`, parts a million | `View.tempo`: over 100, held to 16 bits | status 35 |
 | `of`, the load | `Track.loaded.id`; no load is `Track.empty` | status 21, 31, 72; and it starts the load's records |
-| `transport`, `at.frame`, `cue` | `playing` is `.playing`; `stopped` at the cue is `.cued`, elsewhere `.paused` | status 14; with the lane's loading, header 6 (`litOf`, `lightsOf`) |
+| `transport`, `at.frame`, `cue` | `playing` is `.playing`; `stopped` at the cue is `.cued`, elsewhere `.paused` | status 14; with the lane's loading, header 6 (core's `deck.lights`) |
 | `heardFrame` at the controls' clock: where the deck is heard, as the main screen draws it | `playhead`: milliseconds at `config.arena.rate` (44,100), held to the track; before its start, 0 | status 23 and 46 |
 | `frames` | `length`, milliseconds | status 27; the `3f` record's whole time |
 | `cue` | `cue`, milliseconds | status 37 to 39 (the loop's start, with no loop) and 43 to 45 |
@@ -218,9 +218,10 @@ controls thread's clock.
 A new load part way through anything starts the load's records again. A strip or a picture
 of another load than the view's is not sent. A record's number is one more than the last
 and wraps at 16 bits. Header byte 6 in every frame is the lights the controls thread gives
-`frame` for that moment: the deck's state (`jog_view.litOf`: no track, its lane loading,
-stopped at its cue, playing, stopped elsewhere), how long it has been in it, and how long
-since a cue was set or returned to (`jog_view.cueMarked`); each blink begins lit when its
+`frame` for that moment, from core's lights (`deck.lights`, its `State` kept a jog and
+given the deck's view and its lane's loading at each tick): what the deck shows (no track,
+its lane loading, stopped on its cue point, playing, stopped elsewhere), how long it has
+shown it, and how long since a cue was set or returned to; each blink begins lit when its
 state begins.
 
 ## Which thread writes, and when

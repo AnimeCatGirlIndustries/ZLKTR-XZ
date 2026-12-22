@@ -311,7 +311,7 @@ const display_brightness_less_one: u8 = 2;
 const ring_brightness: u8 = 2;
 
 /// Header byte 6 bits 0 to 3: the PLAY, CUE, LOOP IN and LOOP OUT lights, set from the deck's
-/// state by `control/jog_view.zig` (`lightsOf`) and given to `frame`.
+/// state by core's lights (`control/jog_view.zig`, `lightsAt`) and given to `frame`.
 pub const Lights = packed struct(u8) {
     play: bool = false,
     cue: bool = false,

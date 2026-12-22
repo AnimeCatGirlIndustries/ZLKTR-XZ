@@ -332,13 +332,18 @@ two decks' blinks are not in phase. Other blinks seen: USB1 at 0.25 s through a 
 rotary selector's light at about 0.12 s for 2 s after a setting is saved; LOAD 1 at about
 0.3 s while its track loads.
 
-Built for the jogs: each light shows these patterns from the deck's report (its transport,
-and whether it stands at its cue) and its lane (loading), worked out by
-`control/jog_view.zig` (`litOf`, `lightsOf`, `cueMarked`) and written in the jog's byte 6 by
-the controls thread with each frame. A blink begins lit when its state begins, so the two
+Built for the jogs: each light shows these patterns from the deck's report (its view: its
+transport, and whether it stands on its cue point) and its lane (loading), worked out by
+core's `deck.lights` (its spec, "A deck's lights", which carries each row's source as this
+table does) and written in the jog's byte 6 by the controls thread with each frame
+(`control/jog_view.zig`, `lightsAt`). The controls hold one light state a jog and no rule.
+`jog_view.zig` keeps the rules as they were here beside a test that runs one sequence of a
+deck's states through both and compares byte 6 at every tick; both go once the lights
+have been looked at on the unit. A blink begins lit when its state begins, so the two
 decks' blinks fall in phase only by chance, as the stock program's do not. The blink times
-are `config.control.lights`. "A cue just set or returned to" is the deck stopped at its cue
-from playing or from elsewhere, or the same track's cue moved.
+are `config.control.lights`, the one place they are written: core has no default. "A cue
+just set or returned to" is the deck stopped on its cue point from playing or from
+elsewhere, or the same track's cue point moved, by a frame or more.
 
 ### Proposed: the loop's lights
 
