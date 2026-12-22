@@ -31,16 +31,23 @@ plus 12 in the power controller's reply and plus 52 in its frame.
 
 ### Inputs
 
-Every key below was pressed twice on both decks in the charting sitting of
-2026-11-23 and matches the stock application 1.26's tables bit for bit,
-except where marked. The "never seen pressed" grades in
-`control_map.zig` and [links.md](spec/links.md) are wrong and are corrected.
+The key bits are read from the charting sitting of 2026-11-23 (the owner's
+unit, each key pressed twice on each deck in a spoken order, the links
+chart recording every changed byte). Re-read on 2026-12-21 by counting
+rising edges per bit: every bit of the power reply's bytes 6 to 11 and 18
+to 23 named below rose exactly twice, and bit 4 of bytes 10 and 22 never
+rose. The order of presses matches the stock application 1.26's tables bit
+for bit. The "never seen pressed" grades in `control_map.zig` and
+[links.md](spec/links.md) predate that reading and are corrected. The
+TEMPO slider reads larger at the top of its travel in the same sitting;
+that the top is slower is the panel's legend and is confirmed by ear in
+stage 7.
 
 | Control | Source | Deck 1 |
 |---|---|---|
 | PLAY, CUE | Jog reply | Bytes 4, 5 |
 | Jog touch, direction, count, period | Jog reply | 7 bit 0; 6; 8–9; 10–11 |
-| TEMPO slider | Power reply | 2–3, 14 bits, larger is slower |
+| TEMPO slider | Power reply | 2–3, 14 bits, larger at the top |
 | VINYL SPEED ADJUST | Power reply | 0–1, 10 bits |
 | HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP | Power reply | 6.0–6.3 |
 | Pads 1–8, one bit each | Power reply | 7.0–7.7 |
@@ -49,7 +56,7 @@ except where marked. The "never seen pressed" grades in
 | RELOOP/EXIT, SLIP, REVERSE, JOG MODE | Power reply | 9.0–9.3 |
 | MASTER, BEAT SYNC, MASTER TEMPO, TEMPO RESET | Power reply | 9.4–9.7 |
 | SEARCH forward, back; TRACK SEARCH forward, back | Power reply | 10.0–10.3 |
-| USB STOP | Power reply | 10.4, from the stock tables only |
+| USB STOP | Power reply | 10.4, from the stock tables only; not pressed in the sitting |
 | SHIFT | Power reply | 11.0 |
 | LOAD 1, LOAD 2, QUANTIZE | Mixer reply | 17.4, 17.5, 17.7 |
 
@@ -81,6 +88,11 @@ Each stage is proved on the emulator or natively before the next begins.
 `tools/test jog`, Core's tests and one machine area at a time are the
 routine checks. The whole suite runs once, at the release candidate.
 
+Stages 1 to 5 change Core's public surface. For each, Core lands first;
+then this program's and Desktop's `core.lock` move to it and both are
+tested (`tools/test xz` areas as above and `tools/test desktop`) before
+the umbrella pin moves. Core's development index links to this plan.
+
 ### 1. The deck engine in Core
 
 One function in Core makes a deck's turn: drain events, apply edits to the
@@ -98,10 +110,30 @@ report, points, counts, trace and light state.
 4. Delete this program's aliases of Core types, Core's test render and
    this program's test render. The jog replay calls the same turn.
 
+The turn runs on the audio path of every target, so Core states its
+contract and step 1 is accepted against it:
+
+| Rule | Contract |
+|---|---|
+| Budget | `turn_budget_us`, 1,000 µs a deck on the XDJ-XZ against a period of 2,902 µs (128 frames at 44.1 kHz). The budget is a target's number in its `config.zig`; the period follows from Core's block and rate constants |
+| Work | Bounded by the block's frames and the events drained, with a stated most events a turn. No allocation, lock, blocking call, logging or I/O |
+| Storage | The target owns the deck's state, block and source storage and passes them in. Core keeps no global |
+| Source | The fill never blocks. It returns the frames it had. Missing frames are played as silence and counted as a starved block, as now |
+| Overrun | A turn over budget is counted and its block is still delivered. The target decides what a repeat means |
+| Events | A full ring owes the event to the next turn; none is dropped silently |
+
 Check: the jog replay writes the same trace byte for byte before and
 after steps 1 and 2. Step 3 changes the trace's text; the replay's parser
 changes with it and the replayed blocks stay equal. `tools/test jog` and
-the `deck` and `far` machine areas pass.
+the `deck` and `far` machine areas pass. A test fills short and late and
+reads the starved count; a build check refuses an allocator in the turn.
+
+The replay proves the move kept behavior only for the motions its
+recording holds: two slow quarter turns, three touches and a let-go. Core's
+model tests cover the rest by construction, not by a hand. The base itself
+(Core's deck model, cues, loops, slip) has never run on the unit. One
+delivery of current main with `xs deck` before step 1 shows whether the
+base runs there at all; it needs no flash write.
 
 ### 2. Controls in Core
 
@@ -133,8 +165,12 @@ in Core. A machine case presses a pad on a deck whose track has marks.
    pitch while tempo moves. The key is bound when the stretcher renders.
 
 Check: model tests for each range and the slider's ends; the jog display
-record's field per range; a rendered tone's pitch under master tempo
-within a stated tolerance at each range.
+record's field per range. For master tempo: a rendered 1 kHz tone stays
+within 5 cents at every tempo of each range up to ±16%, and WIDE is
+refused or stated separately. The turn with stretching on both decks is
+measured in Core's 32-bit ARM test build and then on the unit against the
+1,000 µs budget before the key is bound; the emulator's timing does not
+count. A stretcher that cannot meet the budget does not land.
 
 ### 4. Lights from Core
 
@@ -178,9 +214,14 @@ library plan; this plan takes deck, jog, control, audio and tempo.
 | `read.pagesOf`, `layout.for_tests`, and `pub` on `catchup.reaches`, `Resampler.begins`, `Arena.beginOn`, `deck_phase.stop_blocks` | No caller outside tests |
 | Five deck tests here that repeat Core's model tests, with their duplicated hand helpers | Same behavior asserted twice |
 | Three block tests here that repeat Core's resampler tests | Same behavior asserted twice |
-| Tests that restate a compile-time size or field order | They assert the implementation |
+| Tests of an internal struct's size or field order: the deck's 232 bytes, the report's 96, the command's 12 and its field order, the phase's block count | They restate a compile-time assert of the implementation |
 | Core's `loop_halve`, or bind it | No consumer sends it |
 | The spec statements listed below | They contradict the code |
+
+A size or field order that is a wire, ioctl or file layout is a contract
+and its test stays, beside the layout in `src/board/`: the jog frame's
+header and records, the jog reply, the power frame, the link driver's
+record header and the trace's text that the replay parses.
 
 Tests kept are of three kinds: a unit test of one rule in Core, a fixture
 test replaying a recorded hand, and a machine case that drives a deck
