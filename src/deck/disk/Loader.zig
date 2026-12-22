@@ -928,16 +928,16 @@ pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engi
         const lane = &self.lane[l];
         if (lane.holds == .none) continue;
         // a playhead of another load is not this lane's
-        const of = report.of orelse continue;
+        const of = report.view.of orelse continue;
         if (@as(u32, @bitCast(of)) != @as(u32, @bitCast(lane.loaded))) continue;
-        if (lane.rows.follow(report.at.frame / detail.row_frames)) {
+        if (lane.rows.follow(report.view.at.frame / detail.row_frames)) {
             // what the window it left still owed is no row of this one's
             const window_first = lane.rows.first * detail.row_frames;
             lane.remake_from = if (window_first < lane.frames) window_first / page_frames else null;
             lane.rows_changed = true;
         }
-        lane.playhead_page = report.at.frame / page_frames;
-        lane.cue_page = report.cue / page_frames;
+        lane.playhead_page = report.view.at.frame / page_frames;
+        lane.cue_page = report.view.cue / page_frames;
         if (points[@backingInt(deck)]) |says| self.mark(lane, says);
         self.follow(l);
     }

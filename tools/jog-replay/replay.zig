@@ -321,7 +321,7 @@ const Replay = struct {
 
     fn apply(self: *Replay, event: engine.deck.Event) void {
         // the trace holds no marks and no event that reads them is replayed (`readsMarks`)
-        var no_marks: engine.deck.Marks = .{};
+        var no_marks: engine.deck.TrackMarks = .{};
         self.deck = engine.deck.next(self.deck, &no_marks, &self.jog, &self.limits, event, self.wake).deck;
     }
 

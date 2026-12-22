@@ -150,6 +150,16 @@ A key's press dropped did nothing: the lost-press case is closed as a rule,
 since no held key outlives it and no level stays wrong. `fade` and `start`
 are dropped as any event is (step 10).
 
+Built: step 7. The report holds Core's `View` (`Deck.view`), the one
+definition of what a deck shows; the thread adds its device's clock, the
+last block's step, the touch and its phase. The report's own loop type and
+its copies of the deck's fields are gone, as are the jog view's own on-cue
+rule (it disagreed with the deck's by a part of a frame), its loop state
+type, and the SLIP and QUANTIZE the controls republished for the screen.
+The report is 104 bytes, from 96. Still several types: the scene's and the
+jog display's records of a loop, a transport and a tempo, which are what
+those drawings and that wire take, made from the view in one place each.
+
 Built: step 6. The track's marks are the deck's: Core's `next` takes them
 to change, makes a point set or cleared and a loop kept in them, empties
 them at a load and an unload, and fills them from the file's marks when the

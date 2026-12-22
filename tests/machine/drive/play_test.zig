@@ -209,11 +209,11 @@ const Deck = struct {
         while (true) {
             far.sleepMs(2);
             self.look();
-            if (self.report.of != null and self.report.at.frame >= self.report.frames) {
+            if (self.report.view.of != null and self.report.view.at.frame >= self.report.view.frames) {
                 std.debug.print("the deck's track ran out before a clean run: its report is {any}\n", .{self.report});
                 return error.TestUnexpectedResult;
             }
-            if (self.report.clock.stream != stream or self.stalls() != stalled or self.report.phase != .running or !std.meta.eql(self.report.transport, transport) or self.report.written < from) {
+            if (self.report.clock.stream != stream or self.stalls() != stalled or self.report.phase != .running or !std.meta.eql(self.report.view.transport, transport) or self.report.written < from) {
                 stream = self.report.clock.stream;
                 from = self.report.written;
                 stalled = self.stalls();
@@ -252,17 +252,17 @@ fn awaitReady(shared: *deck.threads.Disk.Shared, request: u32) !lane.Track {
 }
 
 fn playing(report: *const engine.Report) bool {
-    return report.transport == .playing and report.step != 0 and report.phase == .running;
+    return report.view.transport == .playing and report.step != 0 and report.phase == .running;
 }
 
 fn stopped(report: *const engine.Report) bool {
-    return report.transport == .stopped and report.step == 0;
+    return report.view.transport == .stopped and report.step == 0;
 }
 
 /// Past the pages a track is ready on: what is played from here was loaded while the deck
 /// played.
 fn pastReady(report: *const engine.Report) bool {
-    return report.at.frame > (deck.config.load.ready_pages + 1) * 4096;
+    return report.view.at.frame > (deck.config.load.ready_pages + 1) * 4096;
 }
 
 /// A tenth of a second with no stall, and the half of it the far end judges.
@@ -332,7 +332,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     far.sleepMs(100);
     far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
-    try testing.expectEqual(@as(i32, 80_000), d.report.tempo);
+    try testing.expectEqual(@as(i32, 80_000), d.report.view.tempo);
     far.soundTone(.left, judged_frames, heard(80_000));
     // PLAY again: paused, silent
     d.play();
@@ -397,11 +397,11 @@ fn noLoopKept(points: *const engine.report.Points) bool {
 }
 
 fn atCue(report: *const engine.Report) bool {
-    return playing(report) and report.at.frame >= cue_frame and report.cue == cue_frame;
+    return playing(report) and report.view.at.frame >= cue_frame and report.view.cue == cue_frame;
 }
 
 fn looping(report: *const engine.Report) bool {
-    return report.loop.state == .looping;
+    return report.view.loop.state == .looping;
 }
 
 /// The BEAT LOOP and SLIP LOOP pads of one beat and of four, from 0.
@@ -409,34 +409,34 @@ const one_beat_pad = 2;
 const four_beats_pad = 4;
 
 fn padsLoops(report: *const engine.Report) bool {
-    return report.pads == .beat_loop;
+    return report.view.pads == .beat_loop;
 }
 
 fn eightBeats(report: *const engine.Report) bool {
-    return report.loop.state == .looping and report.loop.out - report.loop.in == 8 * beat_frames;
+    return report.view.loop.state == .looping and report.view.loop.out - report.view.loop.in == 8 * beat_frames;
 }
 
 fn loopLeft(report: *const engine.Report) bool {
-    return report.loop.state == .set;
+    return report.view.loop.state == .set;
 }
 
 /// Looping with slip holding the deck away, its motor's place underneath gone on past the
 /// loop's end while the deck is inside the loop.
 fn slipPastLoop(report: *const engine.Report) bool {
-    const under = report.slip orelse return false;
-    return report.loop.state == .looping and under >= report.loop.out and report.at.frame >= report.loop.in and report.at.frame < report.loop.out;
+    const under = report.view.slip orelse return false;
+    return report.view.loop.state == .looping and under >= report.view.loop.out and report.view.at.frame >= report.view.loop.in and report.view.at.frame < report.view.loop.out;
 }
 
 /// Playing with nothing holding the deck away, its loop left.
 fn slipOver(report: *const engine.Report) bool {
-    return playing(report) and report.slip == null and report.loop.state != .looping;
+    return playing(report) and report.view.slip == null and report.view.loop.state != .looping;
 }
 
 /// Held at its hot cue's point by slip: playing from there, behind where its motor has gone
 /// on to underneath.
 fn slipAtCue(report: *const engine.Report) bool {
-    const under = report.slip orelse return false;
-    return playing(report) and report.at.frame >= cue_frame and report.at.frame < under;
+    const under = report.view.slip orelse return false;
+    return playing(report) and report.view.at.frame >= cue_frame and report.view.at.frame < under;
 }
 
 test "a track with marks in its tag, loaded under a deck's thread: the deck says its file's hot cue once the tag is read; the cue's pad takes the playing deck there, heard; a pad with no point sets one where the deck is, and SHIFT with it clears it; 4 BEAT held its time is eight beats by the deck's own count; a loop of four beats is four of the grid's long and said so, and left by its length asked again; a slip loop's pad loops the deck while its motor's place goes on, and let go the deck is there, heard; with SLIP on a hot cue's pad held does the same" {
@@ -481,7 +481,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     // seconds in and plays on from it, the cue point moved there, heard at the tone's pitch
     d.play();
     try d.until(playing, "that it was playing");
-    try testing.expect(d.report.at.frame < cue_frame);
+    try testing.expect(d.report.view.at.frame < cue_frame);
     try d.send(.{ .pad = cue_pad });
     try d.until(atCue, "that it played from its hot cue, the cue point there");
     try d.send(.{ .pad_up = cue_pad });
@@ -492,14 +492,14 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     // a pad with no point: one is set where the deck is, between where it was seen before
     // the press and after the deck said the point, and the deck plays on
     d.look();
-    const before = d.report.at.frame;
+    const before = d.report.view.at.frame;
     try d.send(.{ .pad = set_pad });
     points = try awaitPoints(ready.loaded, padSet, "a point on the pad pressed");
     try d.send(.{ .pad_up = set_pad });
     far.sleepMs(20);
     d.look();
     try testing.expect(playing(&d.report));
-    try testing.expect(points.hot[set_pad].? >= before and points.hot[set_pad].? <= d.report.at.frame);
+    try testing.expect(points.hot[set_pad].? >= before and points.hot[set_pad].? <= d.report.view.at.frame);
     try testing.expectEqual(@as(?u32, cue_frame), points.hot[cue_pad]);
 
     // 4 BEAT down and held: four beats at the press and, held its time, eight. The hold is
@@ -507,7 +507,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     // stays; RELOOP/EXIT leaves it
     try d.send(.four_beat);
     try d.until(looping, "that it looped at 4 BEAT");
-    try testing.expectEqual(@as(u32, 4 * beat_frames), d.report.loop.out - d.report.loop.in);
+    try testing.expectEqual(@as(u32, 4 * beat_frames), d.report.view.loop.out - d.report.view.loop.in);
     try d.until(eightBeats, "that 4 BEAT held its time made eight beats");
     try d.send(.four_beat_up);
     far.sleepMs(50);
@@ -521,13 +521,13 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try d.until(looping, "that it looped at 4 BEAT let go at once");
     far.sleepMs(2 * deck.config.deck.loop_hold_ms);
     d.look();
-    try testing.expectEqual(@as(u32, 4 * beat_frames), d.report.loop.out - d.report.loop.in);
+    try testing.expectEqual(@as(u32, 4 * beat_frames), d.report.view.loop.out - d.report.view.loop.in);
     try d.send(.reloop);
     try d.until(loopLeft, "that it had left the loop");
     // LOOP IN down and held: a start at the press and, held its time, four beats from it
     try d.send(.loop_in);
     try d.until(looping, "that LOOP IN held its time made a loop");
-    try testing.expectEqual(@as(u32, 4 * beat_frames), d.report.loop.out - d.report.loop.in);
+    try testing.expectEqual(@as(u32, 4 * beat_frames), d.report.view.loop.out - d.report.view.loop.in);
     try d.send(.loop_in_up);
     try d.send(.reloop);
     try d.until(loopLeft, "that it had left LOOP IN's loop");
@@ -540,14 +540,14 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try d.send(.{ .pad = four_beats_pad });
     try d.send(.{ .pad_up = four_beats_pad });
     try d.until(looping, "that it looped");
-    const loop = d.report.loop;
+    const loop = d.report.view.loop;
     try testing.expectEqual(@as(u32, 4 * beat_frames), loop.out - loop.in);
     try testing.expect(loop.in >= points.hot[set_pad].?);
     _ = try awaitPoints(ready.loaded, fourBeats, "a loop of four beats");
     far.sleepMs(2500);
     try d.until(playing, "that it played on in its loop");
-    try testing.expect(d.report.at.frame >= loop.in and d.report.at.frame < loop.out);
-    try testing.expectEqual(loop, d.report.loop);
+    try testing.expect(d.report.view.at.frame >= loop.in and d.report.view.at.frame < loop.out);
+    try testing.expectEqual(loop, d.report.view.loop);
     // its length asked again: the loop is left, set still, and no beats are said
     try d.send(.{ .pad = four_beats_pad });
     try d.send(.{ .pad_up = four_beats_pad });
@@ -578,13 +578,13 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try d.send(.{ .pad_mode = .slip_loop });
     try d.send(.{ .pad = one_beat_pad });
     try d.until(slipPastLoop, "that it looped with its motor's place gone on past the loop's end");
-    try testing.expectEqual(@as(u32, beat_frames), d.report.loop.out - d.report.loop.in);
-    var under = d.report.slip.?;
+    try testing.expectEqual(@as(u32, beat_frames), d.report.view.loop.out - d.report.view.loop.in);
+    var under = d.report.view.slip.?;
     // the pad let go: the deck is where its motor had gone on to, or past it, playing on, its
     // loop left; heard at the tone's pitch
     try d.send(.{ .pad_up = one_beat_pad });
     try d.until(slipOver, "that slip was over, the loop left");
-    try testing.expect(d.report.at.frame >= under);
+    try testing.expect(d.report.view.at.frame >= under);
     far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
     far.soundTone(.left, judged_frames, heard(0));
@@ -596,10 +596,10 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try d.send(.{ .pad_mode = .hot_cue });
     try d.send(.{ .pad = cue_pad });
     try d.until(slipAtCue, "that it played from its hot cue with slip holding it away");
-    under = d.report.slip.?;
+    under = d.report.view.slip.?;
     try d.send(.{ .pad_up = cue_pad });
     try d.until(slipOver, "that slip was over");
-    try testing.expect(d.report.at.frame >= under);
+    try testing.expect(d.report.view.at.frame >= under);
 
     // two jumps to a hot cue and two returns by slip, nothing refused, and every frame played
     // was in the arena

@@ -42,7 +42,7 @@ var thread: Draw = undefined;
 
 /// A deck's report with this load, transport and tempo: what the case says a deck is.
 fn reported(loaded: ?Loaded, transport: engine.deck.Transport, tempo: i32) engine.Report {
-    return .{ .clock = std.mem.zeroes(@FieldType(engine.Report, "clock")), .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = loaded, .frames = 44_100, .tempo = tempo, .transport = transport, .starved = 0, .phase = .running };
+    return .{ .view = .{ .at = .{ .frame = 0 }, .of = loaded, .frames = 44_100, .tempo = tempo, .transport = transport }, .clock = std.mem.zeroes(@FieldType(engine.Report, "clock")), .written = 0, .step = 0, .starved = 0, .phase = .running };
 }
 
 /// The draw thread's frames given to the display since `from`, waited for until there are

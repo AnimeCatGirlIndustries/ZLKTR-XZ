@@ -78,7 +78,7 @@ thread hands them to every event and writes nothing in them itself.
 | When | The marks |
 |---|---|
 | a `load` or an `unload` is taken | emptied by the deck: no point, no grid |
-| the loader has published the lane's marks, read from the file's tags ([files.md](files.md), "A track's marks at a load"), and they are of the load the deck holds | the thread sends the deck the file's marks as an event (`Event.marks`), and the deck takes them, leaving each point it has set or cleared since the load as it left it (core's `Marks.fill`): the file's other points, and the grid. Once a load. They may come before the `load` command or long after it (a WAV's and an AIFF's tag lies after its audio): the thread looks at the published value's generation once a turn and copies it only when it has moved |
+| the loader has published the lane's marks, read from the file's tags ([files.md](files.md), "A track's marks at a load"), and they are of the load the deck holds | the thread sends the deck the file's marks as an event (`Event.marks`), and the deck takes them, leaving each point it has set or cleared since the load as it left it (core's `TrackMarks.fill`): the file's other points, and the grid. Once a load. They may come before the `load` command or long after it (a WAV's and an AIFF's tag lies after its audio): the thread looks at the published value's generation once a turn and copies it only when it has moved |
 | an event sets or clears a point, or keeps a loop | changed by the deck as it takes the event: nothing is written back to the file, and a point set on a deck lasts until its track is unloaded |
 
 ## A deck's state
@@ -257,22 +257,29 @@ and the deck plays on under its motor.
 
 ## What a deck says
 
-`report.Report`, 96 bytes, made once a turn by `report.of` and published in
-`Shared.report`; every other thread reads it in place.
+`report.Report`, 104 bytes, made once a turn by `report.of` and published in
+`Shared.report`; every other thread reads it in place. What it says of the deck is
+core's `View` (`Deck.view`, core's `docs/spec/deck.md`), 60 bytes: one definition of what
+a deck shows, which the screen, the jogs' displays, the controls, the loader and the trace
+read. No thread works out a deck's state from other fields: whether a stopped deck stands
+on its cue point is `view.on_cue`, the deck's own rule.
 
 | Field | Is |
 |---|---|
+| `view.of`, `view.frames` | the load the playhead is of, absent when the deck is empty; the track's length |
+| `view.at` | where the next block starts |
+| `view.transport`, `view.on_cue` | `stopped` or `playing`; stopped exactly on the cue point, the frame and no part of one |
+| `view.previewing`, `view.waiting`, `view.adjusting` | CUE or a pad sounds the deck while held; a jump waits for its beat; the loop's end the jog moves |
+| `view.cue` | the cue point, a whole frame of the load, 0 when the deck is empty: read by the disk thread, which keeps a streamed track's pages from it ([files.md](files.md), "A track longer than its lane's share") |
+| `view.loop` | the deck's loop (core's `LoopView`): its state, `none`, `started`, `set` or `looping`, and its `in` and `out`, whole frames of the load (a start alone has `in` only) |
+| `view.slip` | while slip holds the deck away, the whole frame its motor has gone on to underneath, where the deck returns to; null while nothing holds it away: shown by the jog's display as the slip time |
+| `view.tempo`, `view.locked`, `view.caught` | the deck's tempo, its lock, and whether the slider has caught it |
+| `view.slip_on`, `view.quantize`, `view.shift`, `view.pads` | the deck's levels: SLIP, QUANTIZE, SHIFT and what its pads do. The screen's band and the jog's frame read them here; the controls read the left deck's QUANTIZE to keep it on a drive ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
+| `view.platter` | the platter's state by name |
 | `clock` | `timing.Report`: the device's stream, and its last period's end in frames and in time |
 | `written` | frames written to the device in this stream, the last block included |
-| `at`, `step` | where the next block starts; the signed step the last block ended at, 0 after a turn that made none |
-| `cue` | the cue point, a whole frame of the load `of`, 0 when the deck is empty: read by the disk thread, which keeps a streamed track's pages from it ([files.md](files.md), "A track longer than its lane's share") |
-| `loop` | the deck's loop (`report.Loop`): its state, `none`, `started`, `set` or `looping`, and its `in` and `out`, whole frames of `of` (a start alone has `in` only): read by the jog's display (`jog_view`) |
-| `slip_on`, `quantize` | the deck's SLIP and QUANTIZE on: read by the controls thread, which shows them and keeps QUANTIZE on a drive ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
-| `slip` | while slip holds the deck away, the whole frame of `of` its motor has gone on to underneath, where the deck returns to; null while nothing holds it away: read by the jog's display, which shows it as the slip time |
-| `of`, `frames` | the load the playhead is of, absent when the deck is empty; the track's length |
-| `tempo` | the deck's tempo |
-| `touch` | the jog's touch as its latest reply had it: read by the controls thread, which a touch wakes from standby. The platter's state is in the deck's trace, not its report |
-| `transport` | `stopped` or `playing` |
+| `step` | the signed step the last block ended at, 0 after a turn that made none |
+| `touch` | the jog's touch as its latest reply had it: read by the controls thread, which a touch wakes from standby |
 | `starved` | a bit a stem that missed frames in the last block |
 | `phase` | what the thread is at with its device: `running`, `suspended`, `trying`, `fading`, `done`, `failed` |
 
@@ -393,7 +400,7 @@ heard, the block the arena gives at the model's step.
 | `src/deck/engine/command.zig` | a command is 12 bytes; the ring's capacity |
 | core's `src/deck/model.zig`, `src/deck/sent.zig` | the tempo and the commands: a tempo as a step, a load and an unload, PLAY as an edge of the jog's reply, the slider, the lock and TEMPO RESET, a tempo changed while playing and during a start. A block's step: an empty and a stopped deck, a track's end, the brake and the start in a line. The platter: a steady drag moves the step less than 0.5% a block, ten held turns through the wrap end within a count, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the correction's bounds, a flick past 8, a nudge, a scrub, a load in a spin. CUE, the loop and IN and OUT ADJUST. The names and the order of what is sent |
 | `src/deck/engine/deck.zig` | what is heard at the model's step: an empty and a stopped deck silent by the same call, a tempo of 0 gives the track's frames, a lane unloaded under a deck is silence and counted, a deck braked to nothing is still, a resting hand is silent, a platter stopped dead is silent from the first block that knows of it, PLAY under a held record is not heard, the block after CUE is silence |
-| `src/deck/engine/report.zig` | the report is 96 bytes; its loop; an empty and a playing deck's; a deck slip holds away; the stem that missed; the counts; an episode |
+| `src/deck/engine/report.zig` | the report is 104 bytes; an empty and a playing deck's; a deck slip holds away; the stem that missed; the counts; an episode |
 | `src/deck/app/trace.zig` | a line of the trace as text, a pad's and a jump of beats' among them |
 | `tests/machine/far/controls_test.zig`, `far-machine` | a pad, a pad mode key and each cue and loop key pressed at the links' far end, what the deck is sent ([controls.md](controls.md)) |
 | `tests/machine/deck/thread_test.zig`, `deck-machine` | a deck's thread on the card: silence, a track played at its pitch, the tempo, a pause, a suspended link, both decks |

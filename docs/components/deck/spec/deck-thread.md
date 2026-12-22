@@ -25,7 +25,7 @@ takes no lock and has one wait.
 | Its start | the device opened and prepared, the ring made, the jog's node tried, then it says it is in place. A device or a ring it cannot have is logged and ends it as failed |
 | `deck.Shared` | what every other thread reaches of a deck, placed once and never moved: the six below |
 | `Shared.commands` | a ring of `config.deck.command_ring` (64) `engine.Command`s ([deck.md](deck.md), "What a deck is sent, and what it reads"), pushed by the controls thread: all the controls send a deck, its levels among them (SHIFT, the loop's end the jog moves, the brake, start and lift times, the slider, QUANTIZE, SLIP) |
-| `Shared.report` | `engine.Report`, 96 bytes, published every turn; read by the controls, draw, disk and main threads. Its fields: [deck.md](deck.md#what-a-deck-says) |
+| `Shared.report` | `engine.Report`, 104 bytes, published every turn; read by the controls, draw, disk and main threads. Its fields: [deck.md](deck.md#what-a-deck-says) |
 | `Shared.points` | `engine.report.Points`: the load, each hot cue's frame, each stored loop's two ends and the beats of the loop that plays, published when it changes; read by the draw thread, by the controls thread for the hot cues a jog's display is written ([jog-display.md](jog-display.md)), and by the disk thread for the pages a streamed lane keeps round each ([The points](#the-points); [files.md](files.md), "A track longer than its lane's share") |
 | `Shared.counts` | `engine.report.Counts`, published; read by the main thread |
 | `Shared.episodes`, `Shared.trace` | rings of 16 `Episode`s and 2,048 `Trace` lines, popped by the main thread |

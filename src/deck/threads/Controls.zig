@@ -108,9 +108,6 @@ pub const Said = struct {
     jog_display: control_links.jog_display.Mode = .simple,
     /// The mixer's settings, as the step holds them: MIXER's rows.
     mixer: control_links.mixer_frame.Settings = .{},
-    /// Each deck's SLIP, and QUANTIZE: said on each deck's band.
-    slip: [board.decks]bool = @splat(false),
-    quantize: bool = false,
     /// Whether the touch screen's input device is open.
     touch: bool = false,
     /// The analogue outputs as last confirmed.
@@ -220,7 +217,9 @@ const JogDisplay = struct {
     lit_since_ms: u64 = 0,
     marked_ms: ?u64 = null,
     /// The deck's loop's state, as its report last said, and since when.
-    loop: jog_view.LoopState = .none,
+    loop: engine.deck.LoopView.State = .none,
+    /// The deck's SLIP, as its report last said: its jog's light.
+    slip: bool = false,
     loop_since_ms: u64 = 0,
 };
 
@@ -253,10 +252,9 @@ selection_read_ns: u64 = 0,
 /// the stream running in fact (the bit and frame clocks are the processor's; the SoC's port
 /// only answers them). A report that cannot be read whole this time leaves it as it was.
 decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
-/// Each deck's SLIP and the decks' QUANTIZE as their last reports said (`seeLevels`): what
-/// the screen and the jogs' displays show and what a drive is given to keep. QUANTIZE is as
-/// the settings have it until a deck reports: a deck begins with the same.
-slip: [board.decks]bool = @splat(false),
+/// The decks' QUANTIZE as the left deck's last report said (`seeLevels`): what a drive is
+/// given to keep. It is as the settings have it until a deck reports: a deck begins with
+/// the same.
 quantize: bool = (loader.preferences.Preferences{}).quantize,
 /// Ticks left before the settings are kept after QUANTIZE's key, the deck not yet having
 /// said what it made of it; 0 when none is waited for.
@@ -542,22 +540,16 @@ pub fn feed(self: *Controls, input: step.Input) void {
     if (self.state.changed != self.published_changed and self.quantize_due == 0) self.publishPreferences();
 }
 
-/// Each deck's SLIP and the decks' QUANTIZE, as their reports say: the decks' own, shown and
-/// kept from here. QUANTIZE is the left deck's: its key is one for both. After its key the
+/// The decks' QUANTIZE, as the left deck's report says: the deck's own, kept from here. The
+/// screen and the jogs read each deck's levels in its report. QUANTIZE is the left deck's: its key is one for both. After its key the
 /// settings are kept once the deck says what it made of it, or `quantize_ticks` ticks on if
 /// it has said nothing new (pressed twice, or its press lost).
 fn seeLevels(self: *Controls) void {
-    var moved = false;
     var quantize_moved = false;
-    for (self.decks, &self.slip, std.enums.values(board.Deck)) |deck, *slip, which| {
-        var report: engine.Report = undefined;
-        if (deck.report.read(&report) == null) continue;
-        if (slip.* != report.slip_on) moved = true;
-        slip.* = report.slip_on;
-        if (which == .left and self.quantize != report.quantize) {
-            self.quantize = report.quantize;
-            quantize_moved = true;
-        }
+    var report: engine.Report = undefined;
+    if (self.decks[@backingInt(board.Deck.left)].report.read(&report) != null and self.quantize != report.view.quantize) {
+        self.quantize = report.view.quantize;
+        quantize_moved = true;
     }
     if (quantize_moved) {
         // what a hand has changed is kept as the deck now says it, whenever it says it
@@ -567,7 +559,6 @@ fn seeLevels(self: *Controls) void {
         self.quantize_due -= 1;
         if (self.quantize_due == 0 and self.state.changed != self.published_changed) self.publishPreferences();
     }
-    if (moved or quantize_moved) self.publish();
 }
 
 /// The settings kept on a drive, as the step holds them and the decks report, published
@@ -654,7 +645,7 @@ pub fn look(self: *Controls) void {
             .phase = report.phase,
             .silent = report.step == 0,
             .clocked = report.clock.edge_frames > 0,
-            .playing = report.transport == .playing,
+            .playing = report.view.transport == .playing,
         };
     }
     self.seeLevels();
@@ -716,10 +707,11 @@ fn viewJogs(self: *Controls) void {
         const was = jog_of.view;
         if (deck.report.read(&report) != null) {
             // another load's grid is not this track's
-            const known = report.of != null and std.meta.eql(jog_of.grid_of, report.of);
+            const known = report.view.of != null and std.meta.eql(jog_of.grid_of, report.view.of);
             jog_of.view = jog_view.of(report, if (known) &jog_of.grid else null, now_ns);
-            if (report.loop.state != jog_of.loop) {
-                jog_of.loop = report.loop.state;
+            jog_of.slip = report.view.slip_on;
+            if (report.view.loop.state != jog_of.loop) {
+                jog_of.loop = report.view.loop.state;
                 jog_of.loop_since_ms = now_ms;
             }
         }
@@ -805,7 +797,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     const lights = jog_view.lightsOf(jog_of.lit, now_ms -| jog_of.lit_since_ms, if (jog_of.marked_ms) |m| now_ms -| m else null, jog_of.loop, now_ms -| jog_of.loop_since_ms);
     var frame: [jog_display.frame_len]u8 = undefined;
-    jog_display.frame(record, deck, mode, lights, self.slip[@backingInt(deck)], &frame);
+    jog_display.frame(record, deck, mode, lights, jog_of.slip, &frame);
     if (self.dark) jog_display.darken(&frame);
     switch (link.write(&frame)) {
         .wrote => {
@@ -992,7 +984,6 @@ fn publish(self: *Controls) void {
         .browser = self.state.browser,
         .jog_display = self.state.jog_display,
         .mixer = self.state.mixer,
-        .quantize = self.quantize,
         .outputs = if (self.owner.outputsOpen()) .up else .down,
         .machine = self.owner.state,
         .dark = self.dark,
@@ -1007,6 +998,5 @@ fn publish(self: *Controls) void {
     }
     const now: MonoNs = .from(os.sys.monotonicNs());
     for (&said.overlays, self.state.controls) |*o, d| o.* = .{ .vinyl = d.vinyl, .overlay = d.overlay, .knob = d.knob(now) };
-    said.slip = self.slip;
     self.shared.said.publish(&said);
 }

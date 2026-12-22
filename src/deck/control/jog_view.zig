@@ -55,25 +55,25 @@ const micro_bpm_a_hundredth = 10_000;
 /// when none is known of the report's load.
 pub fn of(report: engine.Report, grid: ?*const Grid, t_ns: u64) View {
     // a tempo is held to the deck's limit, 100%: in hundredths of a percent it fits
-    const tempo: i16 = @intCast(std.math.clamp(@divTrunc(report.tempo, ppm_a_hundredth), std.math.minInt(i16), std.math.maxInt(i16)));
-    const loaded = report.of orelse return .{ .tempo = tempo };
+    const tempo: i16 = @intCast(std.math.clamp(@divTrunc(report.view.tempo, ppm_a_hundredth), std.math.minInt(i16), std.math.maxInt(i16)));
+    const loaded = report.view.of orelse return .{ .tempo = tempo };
     // where it is heard: before the first frame is the start, past the end the end
-    const at = if (report.at.frame == Position.before_start.frame) 0 else report.heardFrame(t_ns);
+    const at = if (report.view.at.frame == Position.before_start.frame) 0 else report.heardFrame(t_ns);
     return .{ .tempo = tempo, .track = .{ .loaded = .{
         .id = @bitCast(loaded),
-        .transport = switch (report.transport) {
+        .transport = switch (report.view.transport) {
             .playing => .playing,
-            .stopped => if (report.at.frame == report.cue) .cued else .paused,
+            .stopped => if (report.view.on_cue) .cued else .paused,
         },
         .playhead = msOf(at),
-        .length = msOf(report.frames),
-        .cue = msOf(report.cue),
-        .loop = switch (report.loop.state) {
-            .set, .looping => .{ .start = msOf(report.loop.in), .end = msOf(report.loop.out) },
+        .length = msOf(report.view.frames),
+        .cue = msOf(report.view.cue),
+        .loop = switch (report.view.loop.state) {
+            .set, .looping => .{ .start = msOf(report.view.loop.in), .end = msOf(report.view.loop.out) },
             .none, .started => null,
         },
         .bpm = if (grid) |g| bpmOf(g, at) else null,
-        .slip = if (report.slip) |under| msOf(@min(under, report.frames)) else null,
+        .slip = if (report.view.slip) |under| msOf(@min(under, report.view.frames)) else null,
     } } };
 }
 
@@ -86,9 +86,6 @@ pub fn hotCuesOf(points: *const engine.report.Points) jog_display.HotCues {
 
 /// What a deck's lights show: its track, whether it plays, and where it stands.
 pub const Lit = enum { empty, loading, cued, playing, stopped };
-
-/// A deck's loop's state, as its report says it.
-pub const LoopState = std.meta.Tag(engine.deck.Loop);
 
 /// The deck's state for its lights: a lane loading is `loading` whatever the deck holds.
 pub fn litOf(view: View, loading: bool) Lit {
@@ -107,7 +104,7 @@ pub fn litOf(view: View, loading: bool) Lit {
 /// returned to (null when none was), with the deck's loop `loop_ms` into `loop`: each blink
 /// lit first. On a deck that holds a track, a loop started blinks LOOP IN, and a loop played
 /// round blinks LOOP IN and LOOP OUT together; else LOOP OUT is lit in every state.
-pub fn lightsOf(lit: Lit, in_ms: u64, marked_ms: ?u64, loop: LoopState, loop_ms: u64) Lights {
+pub fn lightsOf(lit: Lit, in_ms: u64, marked_ms: ?u64, loop: engine.deck.LoopView.State, loop_ms: u64) Lights {
     const c = config.control.lights;
     var lights: Lights = switch (lit) {
         .empty => .{ .loop_in = true, .loop_out = true },
@@ -177,18 +174,7 @@ pub fn stripOf(made: *const overview.Overview, out: *jog_display.Strip) bool {
 const testing = std.testing;
 
 fn reportOf(of_load: ?Loaded, at: u32, frames: u32, tempo: i32, transport: engine.deck.Transport) engine.Report {
-    return .{
-        .clock = .{},
-        .written = 0,
-        .at = .{ .frame = at },
-        .step = 0,
-        .of = of_load,
-        .frames = frames,
-        .tempo = tempo,
-        .transport = transport,
-        .starved = 0,
-        .phase = .running,
-    };
+    return .{ .view = .{ .at = .{ .frame = at }, .of = of_load, .frames = frames, .tempo = tempo, .transport = transport }, .clock = .{}, .written = 0, .step = 0, .starved = 0, .phase = .running };
 }
 
 test "an empty deck: no track, its tempo still shown, in hundredths of a percent" {
@@ -208,22 +194,23 @@ test "a loaded deck: its load as the view's number, the playhead, the length and
     try testing.expectEqual(@as(i16, -80), v.tempo);
     try testing.expectEqual(@as(?Ms, 0), l.cue);
     try testing.expectEqual(@as(?u16, null), l.bpm);
-    // stopped where its cue is: cued; stopped elsewhere: paused
+    // stopped on its cue point, as the deck says: cued; stopped elsewhere: paused
     var r = reportOf(load, 44_100, 44_100 * 60, 0, .stopped);
-    r.cue = 44_100;
+    r.view.cue = 44_100;
+    r.view.on_cue = true;
     try testing.expectEqual(jog_display.Transport.cued, of(r, null, 0).track.loaded.transport);
     try testing.expectEqual(@as(?Ms, 1000), of(r, null, 0).track.loaded.cue);
-    r.at = .{ .frame = 44_101 };
+    r.view.on_cue = false;
     try testing.expectEqual(jog_display.Transport.paused, of(r, null, 0).track.loaded.transport);
 }
 
 test "a deck slip holds away: the place its motor has gone on to, in milliseconds, held to the track; none while nothing holds it away" {
     var r = reportOf(.{ .lane = 0, .load = 3 }, 44_100, 44_100 * 60, 0, .playing);
     try testing.expectEqual(@as(?Ms, null), of(r, null, 0).track.loaded.slip);
-    r.slip = 44_100 * 5 + 441;
+    r.view.slip = 44_100 * 5 + 441;
     try testing.expectEqual(@as(?Ms, 5_010), of(r, null, 0).track.loaded.slip);
     try testing.expectEqual(@as(Ms, 1_000), of(r, null, 0).track.loaded.playhead);
-    r.slip = 44_100 * 61;
+    r.view.slip = 44_100 * 61;
     try testing.expectEqual(@as(?Ms, 60_000), of(r, null, 0).track.loaded.slip);
 }
 
@@ -244,11 +231,11 @@ test "a deck's hot cues for its jog: each one's frame in milliseconds, rounded d
 test "a deck's loop in milliseconds once it has both ends, set or looping; a start alone shows none" {
     var r = reportOf(.{ .lane = 0, .load = 3 }, 0, 44_100 * 60, 0, .playing);
     try testing.expectEqual(@as(?jog_display.Loop, null), of(r, null, 0).track.loaded.loop);
-    r.loop = .{ .state = .started, .in = 44_100 };
+    r.view.loop = .{ .state = .started, .in = 44_100 };
     try testing.expectEqual(@as(?jog_display.Loop, null), of(r, null, 0).track.loaded.loop);
-    r.loop = .{ .state = .looping, .in = 44_100, .out = 44_100 * 2 + 441 };
+    r.view.loop = .{ .state = .looping, .in = 44_100, .out = 44_100 * 2 + 441 };
     try testing.expectEqual(@as(?jog_display.Loop, .{ .start = 1_000, .end = 2_010 }), of(r, null, 0).track.loaded.loop);
-    r.loop.state = .set;
+    r.view.loop.state = .set;
     try testing.expectEqual(@as(?jog_display.Loop, .{ .start = 1_000, .end = 2_010 }), of(r, null, 0).track.loaded.loop);
 }
 
@@ -346,9 +333,9 @@ test "a playing deck's playhead is where it is heard: behind its next block by w
 test "a playhead run off either end is shown at that end" {
     const load: Loaded = .{ .lane = 0, .load = 1 };
     var r = reportOf(load, 0, 44_100, 0, .stopped);
-    r.at = Position.before_start;
+    r.view.at = Position.before_start;
     try testing.expectEqual(@as(Ms, 0), of(r, null, 0).track.loaded.playhead);
-    r.at = .{ .frame = 88_200 };
+    r.view.at = .{ .frame = 88_200 };
     try testing.expectEqual(@as(Ms, 1000), of(r, null, 0).track.loaded.playhead);
 }
 

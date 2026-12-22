@@ -211,11 +211,11 @@ const Running = struct {
         while (true) {
             far.sleepMs(2);
             self.look();
-            if (self.report.of != null and self.report.at.frame >= self.report.frames) {
+            if (self.report.view.of != null and self.report.view.at.frame >= self.report.view.frames) {
                 std.debug.print("the deck's track ran out before it wrote {d} frames with no stall: its report is {any}, its counts {any}\n", .{ frames, self.report, self.counts });
                 return error.TestUnexpectedResult;
             }
-            if (self.report.clock.stream != stream or self.stalls() != stalled or self.report.phase != .running or !std.meta.eql(self.report.transport, transport) or self.report.written < from) {
+            if (self.report.clock.stream != stream or self.stalls() != stalled or self.report.phase != .running or !std.meta.eql(self.report.view.transport, transport) or self.report.written < from) {
                 stream = self.report.clock.stream;
                 from = self.report.written;
                 stalled = self.stalls();
@@ -244,11 +244,11 @@ fn written(report: *const engine.Report) bool {
 }
 
 fn playing(report: *const engine.Report) bool {
-    return report.transport == .playing and report.step != 0 and report.phase == .running;
+    return report.view.transport == .playing and report.step != 0 and report.phase == .running;
 }
 
 fn stopped(report: *const engine.Report) bool {
-    return report.transport == .stopped and report.step == 0;
+    return report.view.transport == .stopped and report.step == 0;
 }
 
 fn suspended(report: *const engine.Report) bool {
@@ -284,8 +284,8 @@ test "an empty deck's thread writes its link silence, a block a period, and says
     try run.until(written, "that it had written a block");
     try run.cleanRun(clean_frames, .stopped);
     // an empty deck: no load, stopped, a step of nothing, and a device that runs
-    try testing.expectEqual(@as(?arena.Loaded, null), run.report.of);
-    try testing.expectEqual(engine.deck.Transport.stopped, run.report.transport);
+    try testing.expectEqual(@as(?arena.Loaded, null), run.report.view.of);
+    try testing.expectEqual(engine.deck.Transport.stopped, run.report.view.transport);
     try testing.expectEqual(@as(i64, 0), run.report.step);
     try testing.expectEqual(engine.report.Phase.running, run.report.phase);
     try testing.expect(run.report.clock.edge_frames <= run.report.written);
@@ -304,8 +304,8 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     try run.send(.{ .load = run.place() });
     run.play();
     try run.until(playing, "that it was playing");
-    try testing.expectEqual(@as(?arena.Loaded, run.cache.loaded(0)), run.report.of);
-    try testing.expectEqual(@as(u32, track_frames), run.report.frames);
+    try testing.expectEqual(@as(?arena.Loaded, run.cache.loaded(0)), run.report.view.of);
+    try testing.expectEqual(@as(u32, track_frames), run.report.view.frames);
     // at the track's own speed: 1 kHz, at its level
     far.soundTake(.left);
     try run.cleanRun(clean_frames, .playing);
@@ -317,7 +317,7 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     far.soundTake(.left);
     try run.cleanRun(clean_frames, .playing);
     try testing.expectEqual(engine.deck.stepOf(80_000), run.report.step);
-    try testing.expectEqual(@as(i32, 80_000), run.report.tempo);
+    try testing.expectEqual(@as(i32, 80_000), run.report.view.tempo);
     far.soundTone(.left, judged_frames, heard(80_000));
     // 8% down: 920 Hz
     run.tempo(-80_000);
@@ -328,16 +328,16 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     // PLAY again: paused, silent, the playhead where it was
     run.play();
     try run.until(stopped, "that it had stopped");
-    const paused_at = run.report.at;
+    const paused_at = run.report.view.at;
     far.sleepMs(100);
     far.soundTake(.left);
     try run.cleanRun(clean_frames, .stopped);
-    try testing.expectEqual(paused_at, run.report.at);
+    try testing.expectEqual(paused_at, run.report.view.at);
     far.soundSilence(.left, judged_frames);
     // and PLAY once more: on from there
     run.play();
     try run.until(playing, "that it was playing again");
-    try testing.expect(run.report.at.frame >= paused_at.frame);
+    try testing.expect(run.report.view.at.frame >= paused_at.frame);
     // every sample of it was resident, and each cut was counted by its kind
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, run.end());
     try testing.expectEqual(@as(u32, 2), run.counts.starts);
@@ -356,18 +356,18 @@ test "a link whose clock is held: the deck says it is suspended and holds its pl
     far.soundClock(.left, .stop);
     try run.until(suspended, "that its stream was suspended");
     // held: tried again and again, never running, and the deck's place does not move
-    const held_at = run.report.at;
+    const held_at = run.report.view.at;
     far.sleepMs(200);
     run.look();
     try testing.expect(run.report.phase == .suspended or run.report.phase == .trying);
-    try testing.expectEqual(held_at, run.report.at);
+    try testing.expectEqual(held_at, run.report.view.at);
     try testing.expect(run.counts.suspensions != 0);
     // the clock back: running, and the track goes on from where it was held
     far.soundClock(.left, .run);
     try run.until(running, "that it was running again");
     far.soundTake(.left);
     try run.cleanRun(clean_frames, .playing);
-    try testing.expect(run.report.at.frame > held_at.frame);
+    try testing.expect(run.report.view.at.frame > held_at.frame);
     far.soundTone(.left, judged_frames, heard(0));
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, run.end());
 }

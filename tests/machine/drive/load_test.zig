@@ -85,7 +85,7 @@ fn resident(arena: *Arena, of: deck.arena.Loaded, page: u32) bool {
 
 /// A deck's report as its thread publishes it: playing `of`, its playhead at `frame`.
 fn reportAt(of: deck.arena.Loaded, frames: u32, frame: u32) deck.engine.Report {
-    return .{ .clock = .{}, .written = 0, .at = .{ .frame = frame }, .step = 0, .of = of, .frames = frames, .tempo = 0, .transport = .stopped, .starved = 0, .phase = .running };
+    return .{ .view = .{ .at = .{ .frame = frame }, .of = of, .frames = frames, .tempo = 0, .transport = .stopped }, .clock = .{}, .written = 0, .step = 0, .starved = 0, .phase = .running };
 }
 
 const Rows = struct {

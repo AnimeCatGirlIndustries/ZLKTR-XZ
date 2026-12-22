@@ -57,34 +57,16 @@ pub const Device = struct {
 /// what is queued it is negative, and the place is past `at`. It is exact while the step
 /// and the transport hold, and a reader's own reckoning beyond that.
 pub const Report = struct {
+    /// The deck as Core says it (`Deck.view`): its track, its playhead, its transport, its
+    /// cue point and loop, its tempo and its levels. One definition, read by every thread
+    /// that shows the deck.
+    view: deck.View = .{},
     clock: timing.Report,
     written: u64,
-    /// The playhead: where the next block starts.
-    at: Position,
-    /// The cue point, a whole frame of the load `of`; 0 when the deck is empty.
-    cue: u32 = 0,
-    /// The deck's loop: its state and its ends, whole frames of the load `of`.
-    loop: Loop = .{},
-    /// While slip holds the deck away, the whole frame of the load its motor has gone on to
-    /// underneath, where the deck returns to; null while nothing holds it away.
-    slip: ?u32 = null,
     /// The signed step the last block was made at: 0 for a deck that is not playing.
     step: Step,
-    /// The load the playhead is of; absent when the deck is empty. It is the value the
-    /// disk thread publishes with the lane's facts: equal means the same load.
-    of: ?Loaded,
-    /// The track's length, in the arena's frames; 0 when the deck is empty.
-    frames: u32,
-    /// The deck's tempo, in parts a million, whatever the transport makes of the step.
-    tempo: i32,
     /// The jog's top touched, as its latest reply had it.
     touch: bool = false,
-    /// SLIP on and QUANTIZE on: the deck's own levels, turned over by their keys.
-    slip_on: bool = false,
-    quantize: bool = false,
-    /// What the deck's pads do: the deck's own, chosen by its pad mode keys.
-    pads: command.PadMode = .hot_cue,
-    transport: deck.Transport,
     /// 1 when the deck's track missed frames in the last block, else 0.
     starved: u8,
     phase: Phase,
@@ -95,19 +77,21 @@ pub const Report = struct {
     /// frame. Held to the track. A deck whose device has no edge yet is heard at its playhead.
     /// The screen and the jog's display show this place.
     pub fn heardFrame(report: *const Report, t_ns: u64) u32 {
-        if (report.clock.edge_ns == 0) return @min(report.at.frame, report.frames);
+        const view = &report.view;
+        if (report.clock.edge_ns == 0) return @min(view.at.frame, view.frames);
         const since: i128 = @divFloor((@as(i128, t_ns) - report.clock.edge_ns) * config.arena.rate, std.time.ns_per_s);
         const behind: i128 = @as(i128, report.written) - report.clock.edge_frames - since;
-        const at: i128 = @as(i128, report.at.frame) << 32 | report.at.part;
+        const at: i128 = @as(i128, view.at.frame) << 32 | view.at.part;
         const heard = at - behind * report.step;
         if (heard <= 0) return 0;
-        return @intCast(@min(heard >> 32, report.frames));
+        return @intCast(@min(heard >> 32, view.frames));
     }
 };
 
 comptime {
-    // one copy a block, read in place: three lines of the deck's cache
-    std.debug.assert(@sizeOf(Report) <= 96);
+    // one copy a block, read in place: four lines of the deck's cache. The view is Core's
+    // and says the deck whole, its held keys and its platter with it
+    std.debug.assert(@sizeOf(Report) <= 128);
 }
 
 /// What the deck's last block was, for its report: nothing, after a turn that made none.
@@ -119,23 +103,6 @@ pub const Last = struct {
 
     pub fn of(rendered: *const deck.Rendered) Last {
         return .{ .step = rendered.step, .starved = @intFromBool(rendered.made.missing != 0) };
-    }
-};
-
-/// A deck's loop as other threads and the trace see it: its state, and its ends in whole
-/// frames of the load (a started loop's start alone; both 0 with none).
-pub const Loop = struct {
-    state: std.meta.Tag(deck.Loop) = .none,
-    in: u32 = 0,
-    out: u32 = 0,
-
-    pub fn of(loop: deck.Loop) Loop {
-        return switch (loop) {
-            .none => .{},
-            .started => |start| .{ .state = .started, .in = start },
-            .set => |l| .{ .state = .set, .in = l.in, .out = l.out },
-            .looping => |l| .{ .state = .looping, .in = l.in, .out = l.out },
-        };
     }
 };
 
@@ -190,26 +157,12 @@ pub const Points = struct {
 
 /// The report of a deck as it stands after a turn, its jog's touch as its tracker has it.
 pub fn of(d: *const deck.Deck, last: Last, device: Device, touch: bool) Report {
-    const loaded: ?deck.Playing = switch (d.track) {
-        .empty => null,
-        .loaded => |playing| playing,
-    };
     return .{
+        .view = deck.view(d),
         .clock = device.clock,
         .written = device.written,
-        .at = if (loaded) |playing| playing.at else .{ .frame = 0 },
-        .cue = if (loaded) |playing| playing.cue else 0,
-        .loop = if (loaded) |playing| .of(playing.loop) else .{},
-        .slip = if (loaded) |playing| (if (playing.slip) |slip| slip.under.frame else null) else null,
         .step = last.step,
-        .of = if (loaded) |playing| playing.of else null,
-        .frames = if (loaded) |playing| playing.frames else 0,
-        .tempo = d.tempo.ppm,
         .touch = touch,
-        .slip_on = d.slip,
-        .quantize = d.quantize,
-        .pads = d.pads,
-        .transport = if (loaded) |playing| playing.transport else .stopped,
         .starved = last.starved,
         .phase = device.phase,
     };
@@ -430,29 +383,25 @@ pub const TraceState = struct {
 
     /// The deck's state as a trace says it.
     pub fn of(wake: u64, d: *const deck.Deck) TraceState {
-        const loaded: ?deck.Playing = switch (d.track) {
-            .empty => null,
-            .loaded => |playing| playing,
-        };
-        const loop: Loop = if (loaded) |playing| .of(playing.loop) else .{};
+        const v = deck.view(d);
         return .{
             .wake = wake,
-            .playing = if (loaded) |playing| playing.transport == .playing else false,
-            .tempo = d.tempo.ppm,
-            .locked = d.tempo.locked,
-            .caught = d.tempo.caught,
-            .frames = if (loaded) |playing| playing.frames else 0,
-            .cue = if (loaded) |playing| playing.cue else 0,
-            .loop = loop.state,
-            .in = loop.in,
-            .out = loop.out,
-            .shift = d.shift,
+            .playing = v.transport == .playing,
+            .tempo = v.tempo,
+            .locked = v.locked,
+            .caught = v.caught,
+            .frames = v.frames,
+            .cue = v.cue,
+            .loop = v.loop.state,
+            .in = v.loop.in,
+            .out = v.loop.out,
+            .shift = v.shift,
             .brake_ms = d.settings.brake_ms,
             .start_ms = d.settings.start_ms,
             .lift_ms = d.settings.lift_ms,
             .adjust = d.keys.adjust(),
-            .slip = d.slip,
-            .quantize = d.quantize,
+            .slip = v.slip_on,
+            .quantize = v.quantize,
         };
     }
 
@@ -610,7 +559,7 @@ const idle: Tracker = .{};
 const deck_limits = &@import("../jog/root.zig").limits;
 
 fn sent(d: deck.Deck, event: deck.Event) deck.Next {
-    var marks: deck.Marks = .{};
+    var marks: deck.TrackMarks = .{};
     return deck.next(d, &marks, &idle, deck_limits, event, 0);
 }
 
@@ -623,19 +572,9 @@ const said: Device = .{
     .phase = .running,
 };
 
-test "a report is 96 bytes" {
-    try testing.expectEqual(96, @sizeOf(Report));
-}
-
-test "the report's loop: its state, and its ends as the deck holds them; none on an empty deck" {
-    try testing.expectEqual(Loop{}, Loop.of(.none));
-    try testing.expectEqual(Loop{ .state = .started, .in = 5 }, Loop.of(.{ .started = 5 }));
-    try testing.expectEqual(Loop{ .state = .set, .in = 5, .out = 9 }, Loop.of(.{ .set = .{ .in = 5, .out = 9 } }));
-    try testing.expectEqual(Loop{ .state = .looping, .in = 5, .out = 9 }, Loop.of(.{ .looping = .{ .in = 5, .out = 9 } }));
-    var d = sent(.{}, .{ .command = .{ .load = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 3000 } } }).deck;
-    d.track.loaded.loop = .{ .looping = .{ .in = 100, .out = 200 } };
-    try testing.expectEqual(Loop{ .state = .looping, .in = 100, .out = 200 }, of(&d, .{}, said, false).loop);
-    try testing.expectEqual(Loop{}, of(&deck.Deck{}, .{}, said, false).loop);
+test "a report is 104 bytes: the deck's view, 60, and what its thread adds" {
+    try testing.expectEqual(60, @sizeOf(deck.View));
+    try testing.expectEqual(104, @sizeOf(Report));
 }
 
 test "a deck's points: none on an empty deck; its track's hot cues and stored loops by their numbers; the beats of the loop it plays, found once a loop, and none for a loop of no whole power of two of beats or with no grid" {
@@ -697,13 +636,13 @@ test "an empty deck's report: no load, no length, stopped, its tempo and the dev
     const r = deck.make(Small, &a, &out, tempo, deck.step(tempo, &idle, deck_limits, 0));
     const report = of(&r.deck, .of(&r), said, true);
     try testing.expect(report.touch);
-    try testing.expectEqual(@as(?Loaded, null), report.of);
-    try testing.expectEqual(@as(u32, 0), report.frames);
-    try testing.expectEqual(Position{ .frame = 0 }, report.at);
-    try testing.expectEqual(@as(u32, 0), report.cue);
+    try testing.expectEqual(@as(?Loaded, null), report.view.of);
+    try testing.expectEqual(@as(u32, 0), report.view.frames);
+    try testing.expectEqual(Position{ .frame = 0 }, report.view.at);
+    try testing.expectEqual(@as(u32, 0), report.view.cue);
     try testing.expectEqual(@as(Step, 0), report.step);
-    try testing.expectEqual(deck.Transport.stopped, report.transport);
-    try testing.expectEqual(@as(i32, -40_000), report.tempo);
+    try testing.expectEqual(deck.Transport.stopped, report.view.transport);
+    try testing.expectEqual(@as(i32, -40_000), report.view.tempo);
     try testing.expectEqual(said.clock, report.clock);
     try testing.expectEqual(@as(u64, 4608), report.written);
     try testing.expectEqual(Phase.running, report.phase);
@@ -723,28 +662,28 @@ test "a playing deck's report: its load, its length, where its next block starts
     var out: [block.block_frames][2]f32 = undefined;
     const r = deck.make(Small, &a, &out, d, deck.step(d, &idle, deck_limits, 0));
     const report = of(&r.deck, .of(&r), said, false);
-    try testing.expectEqual(@as(?Loaded, a.loaded(0)), report.of);
-    try testing.expectEqual(@as(u32, 3000), report.frames);
+    try testing.expectEqual(@as(?Loaded, a.loaded(0)), report.view.of);
+    try testing.expectEqual(@as(u32, 3000), report.view.frames);
     try testing.expectEqual(deck.stepOf(100_000), report.step);
-    try testing.expectEqual(r.made.at, report.at);
-    try testing.expectEqual(@as(u32, 140), report.at.frame);
+    try testing.expectEqual(r.made.at, report.view.at);
+    try testing.expectEqual(@as(u32, 140), report.view.at.frame);
     // a load's cue point is the track's first frame; stopped at 140.8 and CUE pressed, the
     // cue is marked at the whole frame nearest where the next block starts, 141, and the
     // report says it
-    try testing.expectEqual(@as(u32, 0), report.cue);
+    try testing.expectEqual(@as(u32, 0), report.view.cue);
     const marked = sent(sent(r.deck, play).deck, .{ .reply = .{ .pressed = .{ .cue = true }, .ns = 0 } }).deck;
-    try testing.expectEqual(@as(u32, 141), of(&marked, .of(&r), said, false).cue);
-    try testing.expectEqual(deck.Transport.playing, report.transport);
-    try testing.expectEqual(@as(i32, 100_000), report.tempo);
+    try testing.expectEqual(@as(u32, 141), of(&marked, .of(&r), said, false).view.cue);
+    try testing.expectEqual(deck.Transport.playing, report.view.transport);
+    try testing.expectEqual(@as(i32, 100_000), report.view.tempo);
     try testing.expectEqual(@as(u8, 0), report.starved);
     // stopped: the step is 0, the tempo still the deck's, the playhead kept
     const pressed = sent(r.deck, play).deck;
     const paused = deck.make(Small, &a, &out, pressed, deck.step(pressed, &idle, deck_limits, 0));
     const stopped = of(&paused.deck, .of(&paused), said, false);
     try testing.expectEqual(@as(Step, 0), stopped.step);
-    try testing.expectEqual(@as(i32, 100_000), stopped.tempo);
-    try testing.expectEqual(report.at, stopped.at);
-    try testing.expectEqual(deck.Transport.stopped, stopped.transport);
+    try testing.expectEqual(@as(i32, 100_000), stopped.view.tempo);
+    try testing.expectEqual(report.view.at, stopped.view.at);
+    try testing.expectEqual(deck.Transport.stopped, stopped.view.transport);
 }
 
 test "a deck that missed frames says which stem; the counts take each cut by its kind and what each block found" {
@@ -777,14 +716,14 @@ test "a deck that missed frames says which stem; the counts take each cut by its
 
 test "the report says the deck's own SLIP, QUANTIZE and pad mode; a trace's state says the deck's levels, and a deck set to them says them back" {
     var d: deck.Deck = .{};
-    try testing.expect(!of(&d, .{}, said, false).slip_on and !of(&d, .{}, said, false).quantize);
+    try testing.expect(!of(&d, .{}, said, false).view.slip_on and !of(&d, .{}, said, false).view.quantize);
     for ([_]command.Command{ .slip, .quantize, .{ .shift = true }, .{ .brake_ms = 300 }, .{ .start_ms = 400 }, .{ .lift_ms = 500 }, .loop_out }) |event| d = sent(d, .{ .command = event }).deck;
     const r = of(&d, .{}, said, false);
-    try testing.expect(r.slip_on and r.quantize);
-    try testing.expectEqual(command.PadMode.hot_cue, r.pads);
-    try testing.expectEqual(command.PadMode.beat_jump, of(&sent(d, .{ .command = .{ .pad_mode = .beat_jump } }).deck, .{}, said, false).pads);
+    try testing.expect(r.view.slip_on and r.view.quantize);
+    try testing.expectEqual(command.PadMode.hot_cue, r.view.pads);
+    try testing.expectEqual(command.PadMode.beat_jump, of(&sent(d, .{ .command = .{ .pad_mode = .beat_jump } }).deck, .{}, said, false).view.pads);
     d = sent(d, .{ .command = .slip }).deck;
-    try testing.expect(!of(&d, .{}, said, false).slip_on and of(&d, .{}, said, false).quantize);
+    try testing.expect(!of(&d, .{}, said, false).view.slip_on and of(&d, .{}, said, false).view.quantize);
 
     const state: TraceState = .of(7, &d);
     try testing.expect(state.shift and !state.slip and state.quantize);
@@ -801,10 +740,10 @@ test "a deck slip holds away says where its motor has gone on to, a whole frame;
     a.init(&memory);
     var d = sent(.{}, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 3000 } } }).deck;
     d = sent(d, play).deck;
-    try testing.expectEqual(@as(?u32, null), of(&d, .{}, said, false).slip);
+    try testing.expectEqual(@as(?u32, null), of(&d, .{}, said, false).view.slip);
     d.track.loaded.slip = .{ .under = .{ .frame = 512, .part = 1 << 31 }, .by = .{ .hand = true } };
-    try testing.expectEqual(@as(?u32, 512), of(&d, .{}, said, false).slip);
-    try testing.expectEqual(@as(?u32, null), of(&.{}, .{}, said, false).slip);
+    try testing.expectEqual(@as(?u32, 512), of(&d, .{}, said, false).view.slip);
+    try testing.expectEqual(@as(?u32, null), of(&.{}, .{}, said, false).view.slip);
     var counts: Counts = .{};
     counts.cut(.slip);
     try testing.expectEqual(Counts{ .slips = 1 }, counts);
@@ -852,9 +791,9 @@ test "a watched hold, then its spin: each said when it ends, with its length, it
 /// A deck playing at `step`, its next block at frame 10,000, 4,608 frames of its stream
 /// written, of which the device had taken 4,096 at the fifth second.
 fn moving(step: i64) Report {
-    var r: Report = .{ .clock = undefined, .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = .{ .lane = 0, .load = 1 }, .frames = 0, .tempo = 0, .transport = .playing, .starved = 0, .phase = .running };
-    r.at = .{ .frame = 10_000 };
-    r.frames = 44_100;
+    var r: Report = .{ .view = .{ .at = .{ .frame = 0 }, .of = .{ .lane = 0, .load = 1 }, .frames = 0, .tempo = 0, .transport = .playing }, .clock = undefined, .written = 0, .step = 0, .starved = 0, .phase = .running };
+    r.view.at = .{ .frame = 10_000 };
+    r.view.frames = 44_100;
     r.step = step;
     r.written = 4_608;
     r.clock = .{ .stream = 1, .edge_frames = 4_096, .edge_ns = 5 * std.time.ns_per_s };
@@ -882,7 +821,7 @@ test "a time ahead of what is queued is past the playhead; and the track holds i
     // a second on, held to the track's end; far behind, held to its start
     try testing.expectEqual(@as(u32, 44_100), moving(unit).heardFrame(6 * std.time.ns_per_s + 0));
     var near_start = moving(unit);
-    near_start.at = .{ .frame = 100 };
+    near_start.view.at = .{ .frame = 100 };
     try testing.expectEqual(@as(u32, 0), near_start.heardFrame(5 * std.time.ns_per_s));
     // no edge yet: at its playhead
     var fresh = moving(unit);

@@ -57,7 +57,7 @@ fn awaitOverview(shared: *Disk.Shared, l: u8, of: deck.arena.Loaded) !deck.wavef
 /// A deck's report as its thread publishes it: playing `of`, its playhead at page `page`
 /// and its cue point at page `cue`.
 fn reportAt(of: deck.arena.Loaded, frames: u32, page: u32, cue: u32) deck.engine.Report {
-    return .{ .clock = .{}, .written = 0, .at = .{ .frame = page * 4096 }, .cue = cue * 4096, .step = 0, .of = of, .frames = frames, .tempo = 0, .transport = .stopped, .starved = 0, .phase = .running };
+    return .{ .view = .{ .at = .{ .frame = page * 4096 }, .cue = cue * 4096, .of = of, .frames = frames, .tempo = 0, .transport = .stopped }, .clock = .{}, .written = 0, .step = 0, .starved = 0, .phase = .running };
 }
 
 /// Pages of the streamed case's track: more than a lane's share, so it is streamed.

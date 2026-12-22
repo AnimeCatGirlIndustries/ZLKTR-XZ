@@ -44,11 +44,18 @@ pub const Playing = model.Playing;
 pub const Transport = core.deck.model.Transport;
 /// A deck's loop: none, its start alone, set, or looping.
 pub const Loop = core.deck.model.Loop;
+/// The deck as it is shown and reported, and its loop there: Core's, the one definition.
+pub const View = model.View;
+pub const view = model.view;
+pub const LoopView = core.deck.model.LoopView;
 /// A change that is heard at once, with no slide: counted.
 pub const Cut = core.deck.model.Cut;
 /// A track's marks, its stored points and its beat grid in the arena's frames: what the
 /// deck's thread holds beside its deck and gives `next` to read.
 pub const Marks = core.deck.model.Marks;
+/// A deck's track's marks with what the deck has set or cleared since the load: what the
+/// deck's thread holds beside its deck and gives `next` to change.
+pub const TrackMarks = core.deck.model.TrackMarks;
 /// What a deck is given: an event off its ring, or a reply of its jog.
 pub const Event = model.Event;
 /// The deck after an event, and what the event was that is counted.
@@ -138,7 +145,7 @@ const idle: Tracker = .{};
 
 /// `next` for a track with no marks: each call's marks are its own.
 fn nextBare(deck: Deck, jog_: *const Tracker, platter_limits: *const platter.Limits, event: Event, wake_ns: u64) Next {
-    var no_marks: Marks = .{};
+    var no_marks: TrackMarks = .{};
     return next(deck, &no_marks, jog_, platter_limits, event, wake_ns);
 }
 

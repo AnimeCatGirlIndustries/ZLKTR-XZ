@@ -39,7 +39,7 @@ fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
 const playing_lights = deck.control.jog_view.lightsOf(.playing, 0, null, .none, 0);
 
 fn reportAt(phase: engine.report.Phase) engine.Report {
-    return .{ .clock = .{ .stream = 1, .edge_frames = 4096, .edge_ns = 1 }, .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = null, .frames = 0, .tempo = 0, .transport = .stopped, .starved = 0, .phase = phase };
+    return .{ .view = .{ .at = .{ .frame = 0 }, .of = null, .frames = 0, .tempo = 0, .transport = .stopped }, .clock = .{ .stream = 1, .edge_frames = 4096, .edge_ns = 1 }, .written = 0, .step = 0, .starved = 0, .phase = phase };
 }
 
 /// The levels a deck was last sent as events, null where none was.
@@ -472,11 +472,11 @@ test "each jog is written its deck's display: the left, holding a track, the rec
     // still: a stopped deck's blink in a frame cannot be told from here
     const load: deck.arena.Loaded = .{ .lane = 0, .load = 5 };
     var held = reportAt(.running);
-    held.of = load;
-    held.frames = 90 * deck.config.arena.rate;
-    held.at = .{ .frame = 2 * deck.config.arena.rate };
-    held.tempo = 25_000;
-    held.transport = .playing;
+    held.view.of = load;
+    held.view.frames = 90 * deck.config.arena.rate;
+    held.view.at = .{ .frame = 2 * deck.config.arena.rate };
+    held.view.tempo = 25_000;
+    held.view.transport = .playing;
     running.reports[@backingInt(board.Deck.left)].publish(&held);
     try running.begin();
     defer {
@@ -525,9 +525,9 @@ test "a deck whose track's marks hold a grid has its jog written its tempo, the 
     const before: deck.arena.Loaded = .{ .lane = deck.disk.lane.of(.right), .load = 3 };
     for ([_]deck.arena.Loaded{ left, right }, [_]board.Deck{ .left, .right }) |load, which| {
         var held = reportAt(.running);
-        held.of = load;
-        held.frames = 60 * deck.config.arena.rate;
-        held.transport = .playing;
+        held.view.of = load;
+        held.view.frames = 60 * deck.config.arena.rate;
+        held.view.transport = .playing;
         running.reports[@backingInt(which)].publish(&held);
     }
     const tempo = deck.core.units.beatFramesFromMicroBpm(deck.config.arena.rate, 128_000_000);
@@ -566,9 +566,9 @@ test "a deck that says hot cues has its jog written them: the track's whole time
     const before: deck.arena.Loaded = .{ .lane = deck.disk.lane.of(.right), .load = 3 };
     for ([_]deck.arena.Loaded{ left, right }, [_]board.Deck{ .left, .right }) |load, which| {
         var held = reportAt(.running);
-        held.of = load;
-        held.frames = 60 * deck.config.arena.rate;
-        held.transport = .playing;
+        held.view.of = load;
+        held.view.frames = 60 * deck.config.arena.rate;
+        held.view.transport = .playing;
         running.reports[@backingInt(which)].publish(&held);
     }
     var said: engine.report.Points = .{ .of = left };
@@ -619,10 +619,10 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
     // a rising line of peaks
     const load: deck.arena.Loaded = .{ .lane = 0, .load = 6 };
     var held = reportAt(.running);
-    held.of = load;
-    held.frames = 60 * deck.config.arena.rate;
+    held.view.of = load;
+    held.view.frames = 60 * deck.config.arena.rate;
     // playing, so that its lights stand still
-    held.transport = .playing;
+    held.view.transport = .playing;
     running.reports[@backingInt(board.Deck.left)].publish(&held);
     const Overview = deck.waveform.overview.Overview;
     var overview: Overview = .{ .of = load, .filled = deck.waveform.overview.columns };
@@ -661,10 +661,10 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     // end. The jog never decodes it; what is judged is that its bytes are what was sent
     const load: deck.arena.Loaded = .{ .lane = 0, .load = 7 };
     var held = reportAt(.running);
-    held.of = load;
-    held.frames = 30 * deck.config.arena.rate;
+    held.view.of = load;
+    held.view.frames = 30 * deck.config.arena.rate;
     // playing, so that its lights stand still
-    held.transport = .playing;
+    held.view.transport = .playing;
     running.reports[@backingInt(board.Deck.left)].publish(&held);
     const head = [_]u8{
         0xff, 0xd8, 0xff, 0xc0, 0x00, 17, 8, 0x00, 240,  0x00, 240,  3, 1,    0x22, 0,    2,    0x11, 1,    3,    0x11, 1,
@@ -1051,26 +1051,6 @@ test "at the power controller's far end: a pad going down and coming up are each
     try testing.expectEqual(@as(u32, 0), running.events[@backingInt(board.Deck.left)].len);
 }
 
-/// What the controls thread says of itself, waited for until it is as `is` says.
-fn awaitSaid(running: *Running, comptime is: fn (*const Controls.Said) bool, what: []const u8) !void {
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) {
-        var value: Controls.Said = undefined;
-        if (running.shared.said.read(&value) != null and is(&value)) return;
-        far.sleepMs(2);
-    }
-    std.debug.print("the controls thread never said {s}\n", .{what});
-    return error.TestUnexpectedResult;
-}
-
-fn saidQuantizeOff(said: *const Controls.Said) bool {
-    return !said.quantize;
-}
-
-fn saidQuantizeOn(said: *const Controls.Said) bool {
-    return said.quantize;
-}
-
 test "at the power controller's far end: 4 BEAT, LOOP IN and LOOP OUT are each its event going down and its let-go coming up, and no hold's time sends more; RELOOP/EXIT, CALL, MEMORY and DELETE each its event" {
     var running: Running = .{};
     try running.begin();
@@ -1111,11 +1091,7 @@ test "at the power controller's far end: 4 BEAT, LOOP IN and LOOP OUT are each i
     try testing.expect(running.quiet());
 }
 
-fn saidSlipLeft(said: *const Controls.Said) bool {
-    return std.meta.eql(said.slip, .{ true, false });
-}
-
-test "at the power controller's far end: SLIP is its deck's event alone; once the deck reports it on, it is said for the screen and its jog is written it; SLIP LOOP's key is its mode's event, and a pad after it the pad's own, down and up" {
+test "at the power controller's far end: SLIP is its deck's event alone; once the deck reports it on, its jog is written it; SLIP LOOP's key is its mode's event, and a pad after it the pad's own, down and up" {
     var running: Running = .{};
     try running.begin();
     defer {
@@ -1140,23 +1116,13 @@ test "at the power controller's far end: SLIP is its deck's event alone; once th
     try testing.expectEqual(engine.Command{ .pad_up = 2 }, try nextEvent(&running, .left));
     // the right deck was sent nothing
     try testing.expect(running.quiet());
-    // said for the screen: the left deck's SLIP on
-    try awaitSaid(&running, saidSlipLeft, "the left deck's SLIP on, the right's off");
-    // and the left jog's display is written SLIP on. The deck's report is of no track, so each
+    // the left jog's display is written SLIP on. The deck's report is of no track, so each
     // frame is the status of no track, its record's number the count of frames written
-    // before it on the link this thread opened: every frame from the count the thread said
-    // with SLIP on was made after it
-    var from: u32 = undefined;
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (true) {
-        const said = try running.said();
-        if (said.slip[@backingInt(board.Deck.left)]) {
-            from = said.written[@backingInt(links.Id.jog_l)];
-            break;
-        }
-        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
-        far.sleepMs(2);
-    }
+    // before it on the link this thread opened. The thread reads the report at each tick
+    // before it writes: two ticks' frames on from now, every frame was made after it read
+    // SLIP on
+    const from = (try running.said()).written[@backingInt(links.Id.jog_l)] + 2 * deck.config.control.jog_frames_a_tick;
+    try running.written(.jog_l, from);
     const frames = 3;
     try running.written(.jog_l, from + frames);
     const mode = (deck.control.step.State{}).jog_display;
@@ -1171,12 +1137,12 @@ test "at the power controller's far end: SLIP is its deck's event alone; once th
 /// thread would say after the key's event.
 fn reportWith(slip: bool, quantize: bool) engine.Report {
     var report = reportAt(.trying);
-    report.slip_on = slip;
-    report.quantize = quantize;
+    report.view.slip_on = slip;
+    report.view.quantize = quantize;
     return report;
 }
 
-test "QUANTIZE at the mixer's far end is both decks' event; what the decks then report is said for the screen and kept on a drive; pressed again, back" {
+test "QUANTIZE at the mixer's far end is both decks' event; what the decks then report is kept on a drive; pressed again, back" {
     var running: Running = .{};
     try running.begin();
     defer {
@@ -1184,8 +1150,6 @@ test "QUANTIZE at the mixer's far end is both decks' event; what the decks then 
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
-    // on at a start, as the settings have it and a deck begins: said for the screen
-    try awaitSaid(&running, saidQuantizeOn, "QUANTIZE on at a start");
     const row = try rowOf(.quantize);
     try press(&running, row, &eventSent, .left);
     for (std.enums.values(board.Deck)) |of| try testing.expectEqual(engine.Command.quantize, try nextEvent(&running, of));
@@ -1199,12 +1163,16 @@ test "QUANTIZE at the mixer's far end is both decks' event; what the decks then 
         if (os.sys.monotonicNs() >= kept_until) return error.TestUnexpectedResult;
         far.sleepMs(2);
     }
-    // and said for the screen, off; then on again
-    try awaitSaid(&running, saidQuantizeOff, "QUANTIZE off");
+    // then on again, kept the same
     try press(&running, row, &eventSent, .left);
     for (std.enums.values(board.Deck)) |of| try testing.expectEqual(engine.Command.quantize, try nextEvent(&running, of));
     for (&running.reports) |*report| report.publish(&reportWith(false, true));
-    try awaitSaid(&running, saidQuantizeOn, "QUANTIZE on");
+    while (true) {
+        var kept: deck.disk.preferences.Preferences = undefined;
+        if (running.shared.preferences.read(&kept) != null and kept.quantize) break;
+        if (os.sys.monotonicNs() >= kept_until) return error.TestUnexpectedResult;
+        far.sleepMs(2);
+    }
     // the key let go before the case ends
     far.reply(.mixer, replyWith(.mixer, null)[0..links.of(.mixer).read]);
     try testing.expect(running.quiet());

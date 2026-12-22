@@ -42,16 +42,15 @@ const InfoRow = menus.InfoRow;
 /// deck's thread publishes apart from its report: shown when they are of the report's load,
 /// and the beats while the report says the deck loops. Its grid is its file's, `file`, the
 /// lane's marks as the disk thread publishes them, which a deck takes and never changes:
-/// shown when they are of the report's load. What its pads do is its report's; `band` is what the controls
-/// say beside it. The name is read from `said` and the grid from `file`, which must stay as they are
+/// shown when they are of the report's load. What its pads do, its SLIP and its QUANTIZE are its report's. The name is read from `said` and the grid from `file`, which must stay as they are
 /// until the frame is built.
-pub fn deckView(report: *const engine.Report, said: *const lane.Said, points: *const engine.report.Points, file: *const lane.Marks, band: Band, overview_of: ?Loaded, detail_of: ?Loaded, lit_ns: u64) DeckView {
+pub fn deckView(report: *const engine.Report, said: *const lane.Said, points: *const engine.report.Points, file: *const lane.Marks, overview_of: ?Loaded, detail_of: ?Loaded, lit_ns: u64) DeckView {
     const next: scene.decks.Next = switch (said.asked) {
         .none => .none,
         .loading => |*l| .{ .loading = l.name.slice() },
         .refused => |r| .{ .refused = r.why },
     };
-    const loaded = report.of orelse return .{ .next = next };
+    const loaded = report.view.of orelse return .{ .next = next };
     const track: *const lane.Track = switch (said.held) {
         .ready, .gone => |*t| t,
         .none => return .{ .next = next },
@@ -62,38 +61,32 @@ pub fn deckView(report: *const engine.Report, said: *const lane.Said, points: *c
     return .{
         .next = next,
         .name = track.name.slice(),
-        .playing = switch (report.transport) {
+        .playing = switch (report.view.transport) {
             .playing => true,
             .stopped => false,
         },
-        .tempo_ppm = report.tempo,
+        .tempo_ppm = report.view.tempo,
         .overview = if (overview_of) |o| std.meta.eql(o, loaded) else false,
         .detail = if (detail_of) |o| std.meta.eql(o, loaded) else false,
         .at = report.heardFrame(lit_ns),
-        .cue = report.cue,
+        .cue = report.view.cue,
         .hot = if (marked) points.hot else @splat(null),
         .loops = if (marked) kept(&points.loops) else @splat(null),
         .grid = if (std.meta.eql(file.of, @as(?Loaded, loaded))) &file.marks.grid else null,
-        .pads = report.pads,
-        .quantize = band.quantize,
-        .slip = band.slip,
+        .pads = report.view.pads,
+        .quantize = report.view.quantize,
+        .slip = report.view.slip_on,
         .loop = .{
-            .state = switch (report.loop.state) {
+            .state = switch (report.view.loop.state) {
                 inline else => |state| @field(scene.decks.Loop.State, @tagName(state)),
             },
-            .in = report.loop.in,
-            .out = report.loop.out,
-            .beats = if (marked and report.loop.state == .looping) points.loop_beats else null,
+            .in = report.view.loop.in,
+            .out = report.view.loop.out,
+            .beats = if (marked and report.view.loop.state == .looping) points.loop_beats else null,
         },
-        .frames = report.frames,
+        .frames = report.view.frames,
     };
 }
-
-/// What the controls say for a deck's band: the deck's SLIP, and the machine's QUANTIZE.
-pub const Band = struct {
-    slip: bool,
-    quantize: bool,
-};
 
 /// A deck's stored loops as the scene takes them.
 fn kept(loops: *const [engine.report.Points.stored_loops]?engine.report.Points.Span) [scene.decks.stored_loops]?scene.decks.Span {
@@ -406,11 +399,9 @@ fn drive(state: *const volume.State, buf: []u8) Said {
 const testing = std.testing;
 
 /// SLIP and QUANTIZE off.
-const quiet: Band = .{ .slip = false, .quantize = false };
-
 /// A deck's report with this load, transport and tempo, and nothing else said: for the tests.
 fn reported(loaded: ?Loaded, transport: engine.deck.Transport, tempo: i32) engine.Report {
-    return .{ .clock = undefined, .written = 0, .at = .{ .frame = 0 }, .step = 0, .of = loaded, .frames = 0, .tempo = tempo, .transport = transport, .starved = 0, .phase = .running };
+    return .{ .view = .{ .at = .{ .frame = 0 }, .of = loaded, .frames = 0, .tempo = tempo, .transport = transport }, .clock = undefined, .written = 0, .step = 0, .starved = 0, .phase = .running };
 }
 
 fn held(loaded: Loaded, name: []const u8) lane.Track {
@@ -420,26 +411,26 @@ fn held(loaded: Loaded, name: []const u8) lane.Track {
 test "a deck is shown from its report and its lane: the lane's name, the report's transport and tempo" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     const said: lane.Said = .{ .held = .{ .ready = held(first, "tone.wav") } };
-    const playing_fast = deckView(&reported(first, .playing, 30_000), &said, &.{}, &.{}, quiet, null, null, 0);
+    const playing_fast = deckView(&reported(first, .playing, 30_000), &said, &.{}, &.{}, null, null, 0);
     try testing.expectEqualStrings("tone.wav", playing_fast.name);
     try testing.expect(playing_fast.playing);
     try testing.expectEqual(@as(i32, 30_000), playing_fast.tempo_ppm);
-    try testing.expect(!deckView(&reported(first, .stopped, 0), &said, &.{}, &.{}, quiet, null, null, 0).playing);
+    try testing.expect(!deckView(&reported(first, .stopped, 0), &said, &.{}, &.{}, null, null, 0).playing);
     // a track whose volume has left is still the deck's
-    try testing.expectEqualStrings("tone.wav", deckView(&reported(first, .stopped, 0), &.{ .held = .{ .gone = held(first, "tone.wav") } }, &.{}, &.{}, quiet, null, null, 0).name);
+    try testing.expectEqualStrings("tone.wav", deckView(&reported(first, .stopped, 0), &.{ .held = .{ .gone = held(first, "tone.wav") } }, &.{}, &.{}, null, null, 0).name);
 }
 
 test "a deck that holds nothing, or whose lane speaks of another load, shows no track" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     const next: Loaded = .{ .lane = 0, .load = 8 };
     // the deck is empty, whatever its lane says
-    try testing.expectEqual(DeckView{}, deckView(&reported(null, .stopped, 0), &.{ .held = .{ .ready = held(first, "tone.wav") } }, &.{}, &.{}, quiet, null, null, 0));
+    try testing.expectEqual(DeckView{}, deckView(&reported(null, .stopped, 0), &.{ .held = .{ .ready = held(first, "tone.wav") } }, &.{}, &.{}, null, null, 0));
     // the lane is ready with the next load while the deck still plays the one before
-    try testing.expectEqual(DeckView{}, deckView(&reported(first, .playing, 0), &.{ .held = .{ .ready = held(next, "other.wav") } }, &.{}, &.{}, quiet, null, null, 0));
+    try testing.expectEqual(DeckView{}, deckView(&reported(first, .playing, 0), &.{ .held = .{ .ready = held(next, "other.wav") } }, &.{}, &.{}, null, null, 0));
     // the lane has nothing to say of a track
-    try testing.expectEqual(DeckView{}, deckView(&reported(first, .playing, 0), &.{}, &.{}, &.{}, quiet, null, null, 0));
+    try testing.expectEqual(DeckView{}, deckView(&reported(first, .playing, 0), &.{}, &.{}, &.{}, null, null, 0));
     // a load asked and nothing held: no track, the load its next
-    const asked = deckView(&reported(first, .playing, 0), &.{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } }, &.{}, &.{}, quiet, null, null, 0);
+    const asked = deckView(&reported(first, .playing, 0), &.{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } }, &.{}, &.{}, null, null, 0);
     try testing.expectEqualStrings("", asked.name);
     try testing.expectEqualStrings("next.wav", asked.next.loading);
 }
@@ -449,14 +440,14 @@ test "a deck's overview is shown only when it is of the load the deck plays; the
     const next: Loaded = .{ .lane = 0, .load = 8 };
     const said: lane.Said = .{ .held = .{ .ready = held(first, "tone.wav") } };
     var report = reported(first, .playing, 0);
-    report.at = .{ .frame = 11_025 };
-    report.frames = 44_100;
-    const shown = deckView(&report, &said, &.{}, &.{}, quiet, first, null, 0);
+    report.view.at = .{ .frame = 11_025 };
+    report.view.frames = 44_100;
+    const shown = deckView(&report, &said, &.{}, &.{}, first, null, 0);
     try testing.expect(shown.overview);
     try testing.expectEqual(@as(u32, 11_025), shown.at);
     try testing.expectEqual(@as(u32, 44_100), shown.frames);
-    try testing.expect(!deckView(&report, &said, &.{}, &.{}, quiet, next, null, 0).overview);
-    try testing.expect(!deckView(&report, &said, &.{}, &.{}, quiet, null, null, 0).overview);
+    try testing.expect(!deckView(&report, &said, &.{}, &.{}, next, null, 0).overview);
+    try testing.expect(!deckView(&report, &said, &.{}, &.{}, null, null, 0).overview);
 }
 
 test "a deck's hot cues, its stored loops and the beats of the loop it plays are shown when the points are of the report's load, the beats only while the report says it loops" {
@@ -468,20 +459,20 @@ test "a deck's hot cues, its stored loops and the beats of the loop it plays are
     points.hot[5] = 22_050;
     points.loops[7] = .{ .in = 4_410, .out = 8_820 };
     var report = reported(first, .playing, 0);
-    report.loop = .{ .state = .looping, .in = 100, .out = 88_300 };
-    const shown = deckView(&report, &said, &points, &.{}, quiet, null, null, 0);
+    report.view.loop = .{ .state = .looping, .in = 100, .out = 88_300 };
+    const shown = deckView(&report, &said, &points, &.{}, null, null, 0);
     try testing.expectEqual(points.hot, shown.hot);
     try testing.expectEqual(@as(?scene.decks.Span, .{ .in = 4_410, .out = 8_820 }), shown.loops[7]);
     try testing.expectEqual(@as(?scene.decks.Span, null), shown.loops[0]);
     try testing.expectEqual(scene.decks.Loop{ .state = .looping, .in = 100, .out = 88_300, .beats = 2 }, shown.loop);
     // the loop left in the report before the points say so: no beats
-    report.loop.state = .set;
-    try testing.expectEqual(@as(?i8, null), deckView(&report, &said, &points, &.{}, quiet, null, null, 0).loop.beats);
+    report.view.loop.state = .set;
+    try testing.expectEqual(@as(?i8, null), deckView(&report, &said, &points, &.{}, null, null, 0).loop.beats);
     // another load's points, as while a track is replaced, and none: nothing of them shown
-    report.loop.state = .looping;
+    report.view.loop.state = .looping;
     points.of = next;
     for ([_]*const engine.report.Points{ &points, &.{} }) |other| {
-        const without = deckView(&report, &said, other, &.{}, quiet, null, null, 0);
+        const without = deckView(&report, &said, other, &.{}, null, null, 0);
         try testing.expectEqual(@as([engine.report.Points.hot_cues]?u32, @splat(null)), without.hot);
         try testing.expectEqual(@as([scene.decks.stored_loops]?scene.decks.Span, @splat(null)), without.loops);
         try testing.expectEqual(scene.decks.Loop{ .state = .looping, .in = 100, .out = 88_300 }, without.loop);
@@ -492,12 +483,12 @@ test "a lane's asked load is the deck's next, whether or not it holds a track" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     // nothing held, a file being loaded: an empty deck with its next named
     const loading_only: lane.Said = .{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } };
-    const empty = deckView(&reported(null, .stopped, 0), &loading_only, &.{}, &.{}, quiet, null, null, 0);
+    const empty = deckView(&reported(null, .stopped, 0), &loading_only, &.{}, &.{}, null, null, 0);
     try testing.expectEqualStrings("", empty.name);
     try testing.expectEqualStrings("next.wav", empty.next.loading);
     // a track held and playing, the next refused: the track as it was, and why
     const refused: lane.Said = .{ .held = .{ .ready = held(first, "tone.wav") }, .asked = .{ .refused = .{ .request = 3, .why = .unsupported_rate } } };
-    const held_on = deckView(&reported(first, .playing, 0), &refused, &.{}, &.{}, quiet, null, null, 0);
+    const held_on = deckView(&reported(first, .playing, 0), &refused, &.{}, &.{}, null, null, 0);
     try testing.expectEqualStrings("tone.wav", held_on.name);
     try testing.expectEqual(core.Refusal.unsupported_rate, held_on.next.refused);
 }
@@ -680,15 +671,17 @@ test "the browser's first page names each source and what it is; a folder's rows
     try testing.expectEqual(scene.browser.Kind.file, page.rows[1].kind);
 }
 
-test "a deck's grid is its lane's file's when the marks are of the report's load; what its pads do is its report's, its SLIP and QUANTIZE as the controls say" {
+test "a deck's grid is its lane's file's when the marks are of the report's load; what its pads do is its report's, its SLIP and its QUANTIZE too" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     const next: Loaded = .{ .lane = 0, .load = 8 };
     const said: lane.Said = .{ .held = .{ .ready = held(first, "tone.wav") } };
     var report = reported(first, .playing, 0);
-    report.pads = .slip_loop;
+    report.view.pads = .slip_loop;
+    report.view.slip_on = true;
+    report.view.quantize = true;
     var file: lane.Marks = .{ .of = first };
     file.marks.grid = .{ .tempo = core.units.beatFramesFromMicroBpm(44_100, 120_000_000) };
-    const shown = deckView(&report, &said, &.{}, &file, .{ .slip = true, .quantize = true }, null, null, 0);
+    const shown = deckView(&report, &said, &.{}, &file, null, null, 0);
     try testing.expectEqual(@as(?*const core.model.grid.Grid, &file.marks.grid), shown.grid);
     try testing.expectEqual(@as(?engine.command.PadMode, .slip_loop), shown.pads);
     try testing.expect(shown.quantize);
@@ -696,10 +689,10 @@ test "a deck's grid is its lane's file's when the marks are of the report's load
     // another load's marks, as while a track is replaced, and none: no grid
     file.of = next;
     for ([_]*const lane.Marks{ &file, &.{} }) |other| {
-        const without = deckView(&report, &said, &.{}, other, quiet, null, null, 0);
+        const without = deckView(&report, &said, &.{}, other, null, null, 0);
         try testing.expectEqual(@as(?*const core.model.grid.Grid, null), without.grid);
         try testing.expectEqual(@as(?engine.command.PadMode, .slip_loop), without.pads);
-        try testing.expect(!without.quantize);
-        try testing.expect(!without.slip);
+        try testing.expect(without.quantize);
+        try testing.expect(without.slip);
     }
 }

@@ -180,7 +180,7 @@ const Running = struct {
     /// The deck's playhead, in whole frames.
     fn at(self: *Running) i64 {
         self.look();
-        return self.report.at.frame;
+        return self.report.view.at.frame;
     }
 
     fn stop(self: *Running) void {
@@ -191,7 +191,7 @@ const Running = struct {
 };
 
 fn loaded(r: *const Running) bool {
-    return r.report.of != null and r.platter == .free and r.report.transport == .stopped;
+    return r.report.view.of != null and r.platter == .free and r.report.view.transport == .stopped;
 }
 
 fn held(r: *const Running) bool {
@@ -207,11 +207,11 @@ fn atRest(r: *const Running) bool {
 }
 
 fn playing(r: *const Running) bool {
-    return r.report.transport == .playing;
+    return r.report.view.transport == .playing;
 }
 
 fn stopped(r: *const Running) bool {
-    return r.report.transport == .stopped;
+    return r.report.view.transport == .stopped;
 }
 
 /// The frames `counts` of the platter take the track: a turn is `turn_frames`.
@@ -260,7 +260,7 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     const limit = os.sys.monotonicNs() + patience_ns;
     while (@abs(running.at() - want) > count_frames or !held(&running)) {
         if (os.sys.monotonicNs() > limit) {
-            std.debug.print("the held platter's place: the deck at {d}, the counts at {d}; its report {any}\n", .{ running.report.at.frame, want, running.report });
+            std.debug.print("the held platter's place: the deck at {d}, the counts at {d}; its report {any}\n", .{ running.report.view.at.frame, want, running.report });
             return error.TestUnexpectedResult;
         }
         far.sleepMs(2);
@@ -297,7 +297,7 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     try running.until(atRest, "the platter at rest after its let-go");
     const followed = anchor_place + deck.jog.Platter.framesOfPlace(counted * deck.jog.tracker.one);
     if (@abs(placeOf(&running.report) - followed) > deck.jog.Platter.count_frames) {
-        std.debug.print("at rest after the let-go, the deck at {d}, the counts at {d}: its report {any}\n", .{ running.report.at.frame, followed >> 32, running.report });
+        std.debug.print("at rest after the let-go, the deck at {d}, the counts at {d}: its report {any}\n", .{ running.report.view.at.frame, followed >> 32, running.report });
         return error.TestUnexpectedResult;
     }
     try testing.expect(running.counts.jog_replies >= 11);
@@ -342,7 +342,7 @@ const coasts = [_]Coast{
 
 /// Where the deck is, in 2^-32 of a frame.
 fn placeOf(r: *const engine.Report) i64 {
-    return @intCast(r.at.fixed());
+    return @intCast(r.view.at.fixed());
 }
 
 test "let go on a stopped deck, at several speeds either way and however its replies come, the deck ends where every count put the track, within one count" {
@@ -434,7 +434,7 @@ test "a platter under the hand stopped dead from 5.6 times the record's speed: t
         running.look();
         if (held(&running) and running.report.step == 0 and @abs(placeOf(&running.report) - want) <= deck.jog.Platter.count_frames) break;
         if (os.sys.monotonicNs() > limit) {
-            std.debug.print("stopped dead, not on its place within 500 ms: the deck at {d}, the counts at {d}: its report {any}\n", .{ running.report.at.frame, want >> 32, running.report });
+            std.debug.print("stopped dead, not on its place within 500 ms: the deck at {d}, the counts at {d}: its report {any}\n", .{ running.report.view.at.frame, want >> 32, running.report });
             return error.TestUnexpectedResult;
         }
         far.sleepMs(2);
@@ -511,27 +511,27 @@ test "PLAY in the jog's reply moves the transport: pressed, the deck plays; pres
 /// has it while the key is down, with CUE's cut counted and no start; well short of the
 /// track's end, so that it is the sound that is seen and not where it ran out.
 fn soundingFromCue(r: *const Running) bool {
-    return r.report.transport == .playing and r.report.step != 0 and r.report.at.frame > r.report.cue and r.report.at.frame < track_frames / 2 and r.counts.cues == 1 and r.counts.starts == 0;
+    return r.report.view.transport == .playing and r.report.step != 0 and r.report.view.at.frame > r.report.view.cue and r.report.view.at.frame < track_frames / 2 and r.counts.cues == 1 and r.counts.starts == 0;
 }
 
 fn onCue(r: *const Running) bool {
-    return r.report.transport == .stopped and r.report.step == 0 and r.report.at.frame == r.report.cue;
+    return r.report.view.transport == .stopped and r.report.step == 0 and r.report.view.at.frame == r.report.view.cue;
 }
 
 fn onCueFirstFrame(r: *const Running) bool {
-    return onCue(r) and r.report.cue == 0;
+    return onCue(r) and r.report.view.cue == 0;
 }
 
 fn onCueMoved(r: *const Running) bool {
-    return onCue(r) and r.report.cue != 0;
+    return onCue(r) and r.report.view.cue != 0;
 }
 
 fn stoppedOffCue(r: *const Running) bool {
-    return r.report.transport == .stopped and r.report.step == 0 and r.report.at.frame > r.report.cue;
+    return r.report.view.transport == .stopped and r.report.step == 0 and r.report.view.at.frame > r.report.view.cue;
 }
 
 fn playingPastCue(r: *const Running) bool {
-    return r.report.transport == .playing and r.report.at.frame > r.report.cue + deck.config.arena.rate / 10;
+    return r.report.view.transport == .playing and r.report.view.at.frame > r.report.view.cue + deck.config.arena.rate / 10;
 }
 
 test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from there while held and is back on it, stopped, when let go; stopped elsewhere it moves the cue point there; on a playing deck it goes back to the cue point and stops" {
@@ -576,7 +576,7 @@ test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from 
         far.sleepMs(30);
     }
     try running.until(onCueMoved, "its cue point where it stood");
-    try testing.expectEqual(stood, @as(i64, running.report.cue));
+    try testing.expectEqual(stood, @as(i64, running.report.view.cue));
 
     // playing again and past it, CUE takes the deck back to the cue point and stops it
     for ([_]bool{ true, false }) |down| {
@@ -588,7 +588,7 @@ test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from 
     platter.cue = true;
     platter.send(.jog_l);
     try running.until(onCueMoved, "back on the cue point it set, stopped");
-    try testing.expectEqual(stood, @as(i64, running.report.cue));
+    try testing.expectEqual(stood, @as(i64, running.report.view.cue));
     platter.cue = false;
     platter.send(.jog_l);
 }

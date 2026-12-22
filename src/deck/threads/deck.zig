@@ -366,15 +366,13 @@ fn jogLink(which: board.Deck) board.links.Id {
 
 /// The marks of the track a deck holds (spec/deck.md, "The track's marks"). They begin empty
 /// at a load; the file's, which the loader publishes once it has read the file's tags, are
-/// taken once and leave what the deck has set or cleared by then (core's `Marks.fill`).
+/// taken once and leave what the deck has set or cleared by then (core's `TrackMarks.fill`).
 /// They go with the track: nothing keeps a point set here past its unloading.
 const Track = struct {
-    marks: engine.deck.Marks = .{},
+    marks: engine.deck.TrackMarks = .{},
     /// The lane's marks as last read, and the generation they were read at.
     file: lane.Marks = .{},
     seen: ?u32 = null,
-    /// The load whose file's marks `marks` has taken.
-    filled: ?Loaded = null,
     /// The points last published, and the loop whose beats were last looked for.
     said: engine.report.Points = .{},
     beats: engine.report.Points.Beats = .{},
@@ -399,23 +397,21 @@ const Track = struct {
             .empty => return,
             .loaded => |playing| playing.of,
         };
-        if (self.filled == of or self.file.of != of) return;
+        if (self.marks.filled or self.file.of != of) return;
         applied(deck, counts, engine.deck.next(deck.*, &self.marks, tracker, platter_limits, .{ .marks = &self.file.marks }, woke));
-        self.filled = of;
         // the grid may be another: a loop's beats are looked for again
         self.beats = .{};
     }
 
-    /// Another track, or none: the deck has emptied its marks, and its file's are not yet
-    /// sent it.
+    /// Another track, or none: the deck has emptied its marks, its file's not yet taken
+    /// among them, and a loop's beats are looked for again.
     fn begin(self: *Track) void {
-        self.filled = null;
         self.beats = .{};
     }
 
     /// The deck's points published, when they are not as they were last published.
     fn say(self: *Track, deck: *const engine.Deck, published: *rt.Published(engine.report.Points)) void {
-        const points: engine.report.Points = .standing(deck, &self.marks, &self.beats);
+        const points: engine.report.Points = .standing(deck, &self.marks.marks, &self.beats);
         if (std.meta.eql(points, self.said)) return;
         published.publish(&points);
         self.said = points;
@@ -510,7 +506,7 @@ const Jog = struct {
 
     /// The record `peek` found, learnt: a reply into the tracker and its edges applied to
     /// the deck at `woke`; the link not answering, as `lost` has it.
-    fn take(self: *Jog, shared: *Shared, deck: *engine.Deck, marks: *engine.deck.Marks, woke: u64, counts: *engine.report.Counts) void {
+    fn take(self: *Jog, shared: *Shared, deck: *engine.Deck, marks: *engine.deck.TrackMarks, woke: u64, counts: *engine.report.Counts) void {
         const record = self.next.?;
         self.next = null;
         switch (record) {
@@ -561,7 +557,7 @@ const Jog = struct {
     const flags: linux.O = .{ .ACCMODE = .RDONLY, .NONBLOCK = true };
 
     /// The link not answering: the speed 0 and the touch let go, applied to the deck.
-    fn lost(self: *Jog, shared: *Shared, deck: *engine.Deck, marks: *engine.deck.Marks, woke: u64, counts: *engine.report.Counts) void {
+    fn lost(self: *Jog, shared: *Shared, deck: *engine.Deck, marks: *engine.deck.TrackMarks, woke: u64, counts: *engine.report.Counts) void {
         counts.jog_lost +%= 1;
         trace(shared, counts, .{ .lost = woke });
         const edges = self.tracker.lost(.from(woke));
@@ -612,28 +608,28 @@ test "a deck's track's marks: a point the deck set before its file's marks came 
 
     // the deck sets hot cue 0 where it stands, before the loader has said the file's marks
     applied(&deck, &counts, engine.deck.next(deck, &track.marks, &idle, limits, .{ .command = .{ .pad = 0 } }, 0));
-    try testing.expectEqual(@as(?u64, 0), track.marks.points.hotCue(0));
+    try testing.expectEqual(@as(?u64, 0), track.marks.marks.points.hotCue(0));
     track.fill(&deck, &counts, &idle, limits, 0);
-    try testing.expectEqual(@as(?Loaded, null), track.filled);
+    try testing.expect(!track.marks.filled);
 
     track.file = .{ .of = first };
     try track.file.marks.points.set(.{ .hot_cue = 0 }, 1_000, frames);
     try track.file.marks.points.set(.{ .hot_cue = 1 }, 2_000, frames);
     const before = counts;
     track.fill(&deck, &counts, &idle, limits, 0);
-    try testing.expectEqual(@as(?Loaded, first), track.filled);
-    try testing.expectEqual(@as(?u64, 0), track.marks.points.hotCue(0));
-    try testing.expectEqual(@as(?u64, 2_000), track.marks.points.hotCue(1));
+    try testing.expect(track.marks.filled);
+    try testing.expectEqual(@as(?u64, 0), track.marks.marks.points.hotCue(0));
+    try testing.expectEqual(@as(?u64, 2_000), track.marks.marks.points.hotCue(1));
     try testing.expectEqual(before, counts);
 
     // another load: the deck's marks are empty, and the first file's are none of its
     applied(&deck, &counts, engine.deck.next(deck, &track.marks, &idle, limits, .{ .command = .{ .load = .{ .of = second, .frames = frames } } }, 0));
     track.begin();
     track.fill(&deck, &counts, &idle, limits, 0);
-    try testing.expectEqual(engine.deck.Marks{}, track.marks);
-    try testing.expectEqual(@as(?Loaded, null), track.filled);
+    try testing.expectEqual(engine.deck.TrackMarks{}, track.marks);
+    try testing.expect(!track.marks.filled);
     // its own file's, when they come, are taken whole
     track.file.of = second;
     track.fill(&deck, &counts, &idle, limits, 0);
-    try testing.expectEqual(@as(?u64, 1_000), track.marks.points.hotCue(0));
+    try testing.expectEqual(@as(?u64, 1_000), track.marks.marks.points.hotCue(0));
 }

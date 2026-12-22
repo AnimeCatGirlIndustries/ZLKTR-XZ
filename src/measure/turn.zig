@@ -105,7 +105,7 @@ fn place(blocks: u32) u32 {
 fn bothPlaying() bool {
     for (&shared) |*s| {
         var report: engine.Report = undefined;
-        if (s.report.read(&report) == null or report.transport != .playing) return false;
+        if (s.report.read(&report) == null or report.view.transport != .playing) return false;
     }
     return true;
 }
