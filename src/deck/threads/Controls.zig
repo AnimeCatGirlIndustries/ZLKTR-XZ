@@ -230,43 +230,6 @@ const JogDisplay = struct {
 /// report read while it was written.
 const quantize_ticks = 2;
 
-/// The events a deck's ring had no room for, oldest first. Each happened once, so each is
-/// owed until its deck takes it, and goes before any event after it.
-const Owed = struct {
-    events: [config.control.owed_events]engine.Command = undefined,
-    len: u8 = 0,
-    /// That events are owed was said: said once until none are.
-    said: bool = false,
-    /// An event was dropped past these: the deck is sent its levels afresh once there is
-    /// room for them all, after what is kept (`levelsAfresh`).
-    afresh: bool = false,
-
-    /// As many as the ring takes, oldest first.
-    fn flush(self: *Owed, ring: *engine.command.Ring) void {
-        var taken: u8 = 0;
-        while (taken < self.len and ring.push(&self.events[taken])) taken += 1;
-        std.mem.copyForwards(engine.Command, self.events[0 .. self.len - taken], self.events[taken..self.len]);
-        self.len -= taken;
-        if (self.len == 0) self.said = false;
-    }
-
-    /// The deck's levels sent afresh, once nothing is kept and the ring has room for all of
-    /// them: a dropped event may have been a level's, which nothing else sends again.
-    fn levelsAfresh(self: *Owed, ring: *engine.command.Ring, levels: step.Levels) void {
-        if (!self.afresh or self.len != 0 or engine.command.Ring.capacity - ring.len() < levels.len) return;
-        for (levels.slice()) |*level| std.debug.assert(ring.push(level));
-        self.afresh = false;
-    }
-
-    /// One more kept, after the rest; false when there is no room for it.
-    fn keep(self: *Owed, command: engine.Command) bool {
-        if (self.len == self.events.len) return false;
-        self.events[self.len] = command;
-        self.len += 1;
-        return true;
-    }
-};
-
 shared: *Shared,
 decks: [board.decks]Deck,
 disk: Disk,
@@ -321,10 +284,12 @@ overview_read: waveform.Overview = .{},
 artwork_read: loader.lane.Artwork = .{},
 /// Where a lane's marks are read to, whole, before their grid is taken: about 3 KiB.
 marks_read: loader.lane.Marks = .{},
-/// Each deck's events its ring had no room for, sent again at each look.
-owed: [board.decks]Owed = @splat(.{}),
-/// Events dropped past those kept for a full ring, and requests a disk or network ring had
-/// no room for: published, and said at the beat.
+/// A deck whose ring had no room for an event, which was dropped: it is told so, and sent
+/// its levels as they stand, once its ring has room for them all (`recover`). Until then
+/// it is sent nothing more.
+lost: [board.decks]bool = @splat(false),
+/// Events a deck's full ring had no room for, and requests a disk or network ring had no
+/// room for: published, and said at the beat.
 events_dropped: u32 = 0,
 requests_dropped: u32 = 0,
 /// The step's count of a hand's changes when the settings were last published.
@@ -648,14 +613,11 @@ fn onTick(self: *Controls) void {
     self.publish();
 }
 
-/// What each deck's ring had no room for sent again; each deck's lane as the disk thread
+/// A deck that lost events told so once it has room; each deck's lane as the disk thread
 /// last published it, and the decks as their reports say, each fed to the step; then what
 /// the machine sees, and what is owed the outputs.
 pub fn look(self: *Controls) void {
-    for (&self.owed, &self.decks, std.enums.values(board.Deck)) |*owed, d, deck| {
-        owed.flush(d.commands);
-        owed.levelsAfresh(d.commands, step.levels(&self.state, deck, self.quantize));
-    }
+    for (std.enums.values(board.Deck)) |deck| self.recover(deck);
     const page = self.disk.browser;
     if (self.browser_seen != page.generation()) {
         var read_page: loader.browser.View = undefined;
@@ -953,24 +915,34 @@ fn readSelection(self: *Controls) void {
     _ = self.owner.next(.{ .selected = selected });
 }
 
-/// An event onto its deck's ring, after any the ring had no room for before. One it has no
-/// room for is kept and sent again at each look, in order; one past what is kept is dropped
-/// and counted, said once until the deck has been sent its levels afresh, which it is as
-/// soon as there is room after what is kept.
+/// An event onto its deck's ring. A ring with no room is a deck whose thread has not turned
+/// for at least four of its turns' worth of events (`deck.command_ring` over
+/// `deck.commands_a_turn`): the event is dropped and counted, said once, and every event
+/// after it until the deck has been told (`recover`). A load or an unload dropped is sent
+/// again at its lane's next word (`step.unsent`).
 fn send(self: *Controls, deck: board.Deck, command: engine.Command) void {
-    const ring = self.decks[@backingInt(deck)].commands;
-    const owed = &self.owed[@backingInt(deck)];
-    owed.flush(ring);
-    owed.levelsAfresh(ring, step.levels(&self.state, deck, self.quantize));
-    if (owed.len == 0 and ring.push(&command)) return;
-    if (!owed.keep(command)) {
-        self.events_dropped +%= 1;
-        if (!owed.afresh) log.warn("the {t} deck's ring is full and {d} of its events are kept: events are dropped and counted, and its levels sent afresh when there is room", .{ deck, owed.len });
-        owed.afresh = true;
-        return;
-    }
-    if (!owed.said) log.warn("the {t} deck's ring is full: its events kept, sent again at each tick", .{deck});
-    owed.said = true;
+    const d = @backingInt(deck);
+    self.recover(deck);
+    if (!self.lost[d] and self.decks[d].commands.push(&command)) return;
+    self.events_dropped +%= 1;
+    step.unsent(&self.state, deck, command);
+    if (!self.lost[d]) log.warn("the {t} deck's ring is full: its events are dropped and counted until it has room, and it is then told to let go what it holds and sent its levels", .{deck});
+    self.lost[d] = true;
+}
+
+/// A deck that lost events is told so once its ring has room for all of this: `released`,
+/// for a key's let-go may have been lost, then every level as it stands, for a level's
+/// change may have been.
+fn recover(self: *Controls, deck: board.Deck) void {
+    const d = @backingInt(deck);
+    if (!self.lost[d]) return;
+    const ring = self.decks[d].commands;
+    const levels = step.levels(&self.state, deck, self.quantize);
+    if (engine.command.Ring.capacity - ring.len() < 1 + levels.len) return;
+    const released: engine.Command = .released;
+    std.debug.assert(ring.push(&released));
+    for (levels.slice()) |*level| std.debug.assert(ring.push(level));
+    self.lost[d] = false;
 }
 
 /// A request onto the disk thread's ring, and the thread woken. One the ring has no room

@@ -184,7 +184,7 @@ test "a request the disk thread's ring has no room for is counted and wakes nobo
     try testing.expectEqual(@as(u64, deck.disk.request.waiting), os.sys.taken(made.disk_wake));
 }
 
-test "the events a deck's ring had no room for are sent at the next look, in the order they happened: the slider, a key and SHIFT alike" {
+test "an event a deck's ring has no room for is dropped and counted, and every one after it until the ring has room for the deck to be told: released, then its levels as they stand, once; then events go as before" {
     var made: Made = .{};
     try made.begin();
     defer made.end();
@@ -200,83 +200,58 @@ test "the events a deck's ring had no room for are sent at the next look, in the
     controls.feed(changed(.{ .tempo_reset = .left }, 0));
     controls.feed(changed(.{ .shift = .left }, 1));
     controls.feed(changed(.{ .tempo_reset = .left }, 1));
-    try testing.expectEqual(@as(u32, 0), controls.events_dropped);
+    controls.feed(changed(.{ .tempo_reset = .left }, 0));
+    try testing.expectEqual(@as(u32, 4), controls.events_dropped);
 
-    // a look with the ring still full sends nothing, and drops nothing
+    // a look with the ring still full sends nothing; nor does room for less than all the
+    // deck is to be told, and a key pressed then is dropped too
     controls.look();
     try testing.expectEqual(engine.command.Ring.capacity, made.rings[0].len());
-    try testing.expectEqual(@as(u32, 0), controls.events_dropped);
+    const levels = deck.control.step.levels(&controls.state, .left, true);
+    for (0..levels.len) |_| try testing.expectEqual(@as(?engine.Command, filler), made.sent(.left));
+    controls.look();
+    controls.feed(changed(.{ .tempo_reset = .left }, 1));
+    controls.feed(changed(.{ .tempo_reset = .left }, 0));
+    try testing.expectEqual(engine.command.Ring.capacity - levels.len, made.rings[0].len());
+    try testing.expectEqual(@as(u32, 5), controls.events_dropped);
 
-    // the deck's thread takes what its ring held; at the next look the four are sent, as they
-    // happened, and once
+    // the deck's thread takes what its ring held; at the next look it is told to let go
+    // what it holds, then every level: SHIFT down and the slider where it stands among them
     while (made.sent(.left) != null) {}
     controls.look();
-    try testing.expectEqual(@as(?engine.Command, .{ .slider = -100_000 }), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, .tempo_reset), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, .{ .shift = true }), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, .tempo_reset), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, .released), made.sent(.left));
+    const want = [_]engine.Command{ .{ .shift = true }, .{ .adjust = .none }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .slider = -100_000 } };
+    for (want) |level| try testing.expectEqual(@as(?engine.Command, level), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
+    // once; a key pressed after it is sent as ever, and nothing more is dropped
     controls.look();
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
-}
-
-test "past the events kept for a deck whose ring is full, one more is dropped and counted; the kept are still sent" {
-    var made: Made = .{};
-    try made.begin();
-    defer made.end();
-    const controls = &made.controls;
-    const filler: engine.Command = .unload;
-    while (made.rings[1].push(&filler)) {}
-
-    // TEMPO RESET pressed once more than is kept
-    var presses: u32 = 0;
-    while (presses < deck.config.control.owed_events + 1) : (presses += 1) {
-        controls.feed(changed(.{ .tempo_reset = .right }, 1));
-        controls.feed(changed(.{ .tempo_reset = .right }, 0));
-    }
-    try testing.expectEqual(@as(u32, 1), controls.events_dropped);
-
-    while (made.sent(.right) != null) {}
-    controls.look();
-    for (0..deck.config.control.owed_events) |_| try testing.expectEqual(@as(?engine.Command, .tempo_reset), made.sent(.right));
-    // and after them the deck's levels afresh, as the controls hold them: what was dropped
-    // may have been one
-    for (deck.control.step.levels(&controls.state, .right, true).slice()) |level| try testing.expectEqual(@as(?engine.Command, level), made.sent(.right));
+    controls.feed(changed(.{ .tempo_reset = .left }, 1));
+    try testing.expectEqual(@as(?engine.Command, .tempo_reset), made.sent(.left));
+    try testing.expectEqual(@as(u32, 5), controls.events_dropped);
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
 }
 
-test "a level's event dropped does not stay wrong: SHIFT let go with no room for its event is sent the deck afresh, with its other levels, once there is room" {
+test "a level's event dropped does not stay wrong: SHIFT let go, LOOP OUT held and the slider moved with no room for their events are sent the deck as they stand once there is room" {
     var made: Made = .{};
     try made.begin();
     defer made.end();
     const controls = &made.controls;
-    // SHIFT down and the slider read reach the deck; then its ring fills and its kept list
+    // SHIFT down and the slider read reach the deck; then its ring fills
     controls.feed(changed(.{ .shift = .left }, 1));
     controls.feed(changed(.{ .tempo = .left }, 16354));
     const filler: engine.Command = .unload;
     while (made.rings[0].push(&filler)) {}
-    var presses: u32 = 0;
-    while (presses < deck.config.control.owed_events) : (presses += 1) {
-        controls.feed(changed(.{ .reloop = .left }, 1));
-        controls.feed(changed(.{ .reloop = .left }, 0));
-    }
-    try testing.expectEqual(@as(u32, 0), controls.events_dropped);
     // SHIFT let go, LOOP OUT held and the slider moved: no room for any, each dropped
     controls.feed(changed(.{ .shift = .left }, 0));
     controls.feed(.{ .control = .{ .control = .{ .loop_out = .left }, .value = 1, .t_ns = 0, .level = true } });
     controls.feed(changed(.{ .tempo = .left }, 17));
     try testing.expectEqual(@as(u32, 3), controls.events_dropped);
 
-    // the deck takes what its ring held; the kept go first, then every level as it stands:
-    // SHIFT up, OUT held, the times, QUANTIZE as reported, the slider where it is
     while (made.sent(.left) != null) {}
     controls.look();
-    for (0..deck.config.control.owed_events) |_| try testing.expectEqual(@as(?engine.Command, .reloop), made.sent(.left));
-    const want = [_]engine.Command{ .{ .shift = false }, .{ .adjust = .out }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .slider = 100_000 } };
-    for (want) |level_sent| try testing.expectEqual(@as(?engine.Command, level_sent), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
-    // once, and the right deck was sent nothing
-    controls.look();
+    const want = [_]engine.Command{ .released, .{ .shift = false }, .{ .adjust = .out }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .slider = 100_000 } };
+    for (want) |told| try testing.expectEqual(@as(?engine.Command, told), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
 }

@@ -318,7 +318,7 @@ const no_marks: engine.deck.Marks = .{};
 /// on, LOOP IN, LOOP OUT and RELOOP read the grid too.
 fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
     return switch (kind) {
-        .load, .unload, .tempo_reset, .fade, .start, .hot_cue_up, .slip_loop_up, .shift, .adjust, .slider, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept => false,
+        .load, .unload, .tempo_reset, .fade, .start, .hot_cue_up, .slip_loop_up, .shift, .adjust, .slider, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released => false,
         .loop_in, .loop_out, .reloop => quantize,
         .hot_cue, .beat_loop, .four_beat, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_call, .loop_delete, .beat_jump, .slip_loop => true,
     };
@@ -340,7 +340,7 @@ fn sent(c: report.TraceCommand) !engine.Command {
         inline .brake_ms, .start_ms, .lift_ms => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u16, c.value) orelse return error.Overflow),
         .loop_call => .{ .loop_call = if (c.flag) .previous else .next },
         .beat_jump => .{ .beat_jump = .{ .exp = std.math.cast(i8, c.value) orelse return error.Overflow, .back = c.flag } },
-        inline .unload, .tempo_reset, .four_beat, .slip, .quantize, .loop_in, .loop_out, .reloop, .fade, .start, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
+        inline .unload, .tempo_reset, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .fade, .start, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
     };
 }
 

@@ -141,13 +141,16 @@ Built: step 1. A deck is sent events and nothing else
 | Finding 2 | SLIP and QUANTIZE are the deck's, shown and kept from its report; SHIFT and the loop key held reach the deck as events; the slider's reading count is gone | every other row. The vinyl times are still edited by the controls and narrowed to 16 bits in their events |
 | Finding 4 | Core's `Surface` and the trace's restatement of it | the rest |
 
-A limit step 1 leaves: with the ring and the kept list both full an event is
-dropped. The levels are sent the deck afresh once there is room, so SHIFT, the
-times, the slider and QUANTIZE come right; a key's press dropped stays lost
-(step 2).
+Built: step 2. One rule for a full ring ([deck.md](spec/deck.md), "A full
+ring"): the event is dropped and counted with every one after it, and once
+the ring has room the deck is sent `released` and every level as it stands.
+The controls keep no list beside the ring; `Owed` and `owed_events` are
+gone. A `load` or an `unload` dropped is sent again at its lane's next word.
+A key's press dropped did nothing: the lost-press case is closed as a rule,
+since no held key outlives it and no level stays wrong. `fade` and `start`
+are dropped as any event is (step 10).
 
-Step 2 changes the ring's contract and is specified with its
-limits in [deck-thread.md](spec/deck-thread.md) when built. Each step
+Each step
 lands in Core first, with both consumers' `core.lock` moved and tested.
 Each is checked on the emulator at the links' far end before the unit.
 

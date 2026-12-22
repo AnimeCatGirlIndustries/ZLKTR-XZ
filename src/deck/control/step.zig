@@ -42,7 +42,8 @@ pub const State = struct {
     /// Each deck's load as last asked of the disk thread: its number. Null until LOAD has
     /// been pressed for it.
     asked: [board.decks]?u32 = @splat(null),
-    /// The load each deck was last sent, by its number; null while the deck holds none.
+    /// The load each deck was last sent, by its number; null while the deck holds none;
+    /// `no_load` when a load or an unload sent it was dropped (`unsent`).
     holds: [board.decks]?u32 = @splat(null),
     /// Each deck's controls: SHIFT, the jog's top as reported, the settings, the slider, SLIP.
     controls: [board.decks]deck_controls.Deck = @splat(.{}),
@@ -704,6 +705,19 @@ pub fn levels(state: *const State, deck: board.Deck, quantize: bool) Levels {
     return out;
 }
 
+/// No load's number: the first asked is 1.
+pub const no_load: u32 = 0;
+
+/// An event its deck's ring had no room for, dropped. A load or an unload is sent again at
+/// the lane's next word: the deck is taken to hold a load that is no lane's, so a lane that
+/// is ready sends its load and a lane that holds nothing an unload.
+pub fn unsent(state: *State, deck: board.Deck, command: engine.Command) void {
+    switch (command) {
+        .load, .unload => state.holds[@backingInt(deck)] = no_load,
+        else => {},
+    }
+}
+
 /// Each of a deck's vinyl times that moved, sent it as its event.
 fn timesSent(effects: *Effects, deck: board.Deck, was: core.control.vinyl.Times, now: core.control.vinyl.Times) void {
     if (now.brake_ms != was.brake_ms) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .brake_ms = @intCast(now.brake_ms) } } });
@@ -1031,6 +1045,34 @@ test "a lane that says ready with the number asked sends its deck the load, once
     try expectNothing(step(&state, laneSaid(.left, .{ .held = .{ .ready = ready } })));
     try expectNothing(step(&state, laneSaid(.left, .{ .held = .{ .ready = ready } })));
     try testing.expectEqual(@as(?u32, null), state.holds[1]);
+}
+
+test "a load or an unload its deck's ring had no room for is sent again at the lane's next word; any other event dropped changes nothing" {
+    var state: State = .{};
+    browsing(&state);
+    _ = step(&state, changed(.{ .load = .left }, 1));
+    const ready = trackOf(.left, 1, 7, 441_000);
+    const load: engine.Command = .{ .load = .{ .of = ready.loaded, .frames = 441_000 } };
+    try expectCommand(.left, load, step(&state, laneSaid(.left, .{ .held = .{ .ready = ready } })));
+    // a key's event dropped: the load is not sent again
+    unsent(&state, .left, .reloop);
+    try expectNothing(step(&state, laneSaid(.left, .{ .held = .{ .ready = ready } })));
+    // the load dropped: sent again, once
+    unsent(&state, .left, load);
+    try expectCommand(.left, load, step(&state, laneSaid(.left, .{ .held = .{ .ready = ready } })));
+    try expectNothing(step(&state, laneSaid(.left, .{ .held = .{ .ready = ready } })));
+    // the lane lets go and the unload is dropped: sent again, once; the other deck nothing
+    try expectCommand(.left, .unload, step(&state, laneSaid(.left, .{})));
+    unsent(&state, .left, .unload);
+    try expectCommand(.left, .unload, step(&state, laneSaid(.left, .{})));
+    try expectNothing(step(&state, laneSaid(.left, .{})));
+    try testing.expectEqual(@as(?u32, null), state.holds[1]);
+    // an unload dropped and the lane ready with the next load by then: the load is sent
+    _ = step(&state, changed(.{ .load = .left }, 0));
+    _ = step(&state, changed(.{ .load = .left }, 1));
+    unsent(&state, .left, .unload);
+    const next = trackOf(.left, 2, 8, 1000);
+    try expectCommand(.left, .{ .load = .{ .of = next.loaded, .frames = 1000 } }, step(&state, laneSaid(.left, .{ .held = .{ .ready = next } })));
 }
 
 test "a lane that is ready for a load this function did not last ask sends nothing" {

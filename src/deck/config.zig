@@ -380,13 +380,6 @@ pub const control = struct {
     /// when SHIFT's cool-down ends: a control's change wakes the thread.
     pub const tick_ms = 10;
 
-    /// A choice: the events a deck's ring had no room for that the controls thread keeps,
-    /// each deck, to send again in order. A full ring is a deck's thread that has not turned
-    /// for at least four of its turns' worth (`deck.command_ring` over
-    /// `deck.commands_a_turn`); a hand makes at most a few presses in that time. One past
-    /// these is dropped and counted.
-    pub const owed_events = 16;
-
     /// A choice: how often the controls thread looks for the touch screen's input device
     /// while it is not open, in milliseconds: finding it reads the names of the kernel's
     /// input devices, too much to do at every tick.
