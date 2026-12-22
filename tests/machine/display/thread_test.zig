@@ -221,6 +221,8 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(270, 350, beat_ink);
     far.pixel(397, 350, beat_ink);
     far.pixel(270, 351, lane_ink);
+    // the picture is taken before anything more is published: it is asked for, not waited for
+    try step.caughtUp();
     // another load's points are not this track's: nothing of them is drawn
     marked.of = .{ .lane = left, .load = 2 };
     points[0].publish(&marked);
