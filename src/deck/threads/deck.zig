@@ -18,7 +18,8 @@
 //!      as its file had them, one copy when the loader has published them anew; up to
 //!      `config.deck.jog.records_a_turn` records read from its own jog's node, never
 //!      waiting, each into its tracker and its edges applied; up to
-//!      `config.deck.commands_a_turn` events taken from its ring and applied in order
+//!      `config.deck.commands_a_turn` events taken from its ring; each in its own order
+//!      and the two by their times, the earlier first
 //!   4  the deck's block made (`engine.deck.step`, then `engine.deck.make`) and turned into
 //!      the device's words
 //!   5  one write; after an underrun, one prepare and the same block written once more
@@ -216,17 +217,37 @@ pub fn Of(comptime A: type) type {
                 const marks = &self.track.marks;
                 self.track.read(self.file_marks);
                 self.track.fill(&deck);
-                jog.read(self.shared, &deck, marks, woke, &counts);
+                // the jog's records and the ring's events, each in its own order and the two
+                // by their times: the earlier of the next of each is applied, a record first
+                // when their times are one. At most the two budgets' sum of turns of this loop
+                jog.read_n = 0;
                 var taken: u32 = 0;
-                var sent: engine.Command = undefined;
-                while (taken < config.deck.commands_a_turn and self.shared.commands.pop(&sent)) : (taken += 1) {
-                    if (sent == .fade) fade_told = true;
-                    if (sent == .start) start_told = true;
-                    trace(self.shared, &counts, .{ .command = .of(woke, sent) });
-                    applied(&deck, marks, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .command = sent }, woke));
+                var event: ?engine.command.Sent = null;
+                while (true) {
+                    const record_ns = jog.peek(woke);
+                    if (event == null and taken < config.deck.commands_a_turn) {
+                        var popped: engine.command.Sent = undefined;
+                        if (self.shared.commands.pop(&popped)) {
+                            event = popped;
+                            taken += 1;
+                        }
+                    }
+                    const sent = switch (phase.learnt(record_ns, if (event) |e| e.ns else null)) {
+                        .nothing => break,
+                        .record => {
+                            jog.take(self.shared, &deck, marks, woke, &counts);
+                            continue;
+                        },
+                        .event => event.?,
+                    };
+                    event = null;
+                    if (sent.command == .fade) fade_told = true;
+                    if (sent.command == .start) start_told = true;
+                    trace(self.shared, &counts, .{ .command = .of(woke, sent.command) });
+                    applied(&deck, marks, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .command = sent.command }, woke));
                     // another track's marks are not this one's: the deck's own begin empty, and
                     // its file's are taken when the loader has said them
-                    if (sent == .load or sent == .unload) {
+                    if (sent.command == .load or sent.command == .unload) {
                         self.track.begin();
                         self.track.fill(&deck);
                     }
@@ -417,39 +438,75 @@ const Jog = struct {
     retry_ns: u64 = 0,
     /// Its open is on the ring.
     opening: bool = false,
+    /// The record read and not yet applied (`peek`, `take`), and the records read this turn.
+    next: ?Record = null,
+    read_n: u32 = 0,
 
-    /// Up to `records_a_turn` records read, never waiting: each reply into the tracker and
-    /// its edges applied to the deck at `woke`.
-    fn read(self: *Jog, shared: *Shared, deck: *engine.Deck, marks: *engine.deck.Marks, woke: u64, counts: *engine.report.Counts) void {
-        const fd = self.fd orelse return;
-        var read_n: u32 = 0;
-        while (read_n < config.deck.jog.records_a_turn) : (read_n += 1) {
+    /// What a read gave that the deck is to learn: a reply and the time and number the
+    /// driver gave it, or the link not answering, at the turn's wake.
+    const Record = union(enum) {
+        reply: struct { ns: u64, seq: u32, reply: jog_reply.Reply },
+        lost: u64,
+
+        fn ns(self: Record) u64 {
+            return switch (self) {
+                .reply => |r| r.ns,
+                .lost => |at| at,
+            };
+        }
+    };
+
+    /// The time of the next record the deck is to learn, read now when none waits, never
+    /// waiting; null when the node has no more or the turn has read `records_a_turn`.
+    fn peek(self: *Jog, woke: u64) ?u64 {
+        if (self.next) |record| return record.ns();
+        const fd = self.fd orelse return null;
+        while (self.read_n < config.deck.jog.records_a_turn) {
+            self.read_n += 1;
             switch (self.reader.next(fd)) {
                 .record => |record| switch (record) {
                     .frame => |frame| {
                         if (frame.bytes.len != jog_reply.len) continue;
-                        const reply = jog_reply.read(frame.bytes[0..jog_reply.len]);
-                        trace(shared, counts, .{ .reply = .{ .ns = frame.t_ns, .count = reply.count, .period = reply.period orelse 0, .down = reply.down, .touch = reply.touch, .play = reply.play, .cue = reply.cue, .wake = woke } });
-                        const edges = self.tracker.feed(reply.sample(), .from(frame.t_ns), frame.seq);
-                        const pressed = self.keys.feed(reply);
-                        counts.jog_replies +%= 1;
-                        counts.jog_gaps +%= @intFromBool(edges.gap);
-                        applied(deck, marks, counts, engine.deck.next(deck.*, marks, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = pressed, .ns = frame.t_ns } }, woke));
+                        self.next = .{ .reply = .{ .ns = frame.t_ns, .seq = frame.seq, .reply = jog_reply.read(frame.bytes[0..jog_reply.len]) } };
+                        return frame.t_ns;
                     },
                     .state => |said| switch (said.now) {
                         .answering => {},
-                        .not_answering => self.lost(shared, deck, marks, woke, counts),
+                        .not_answering => {
+                            self.next = .{ .lost = woke };
+                            return woke;
+                        },
                     },
                 },
                 .skipped => {},
-                .nothing => return,
+                .nothing => return null,
                 .gone => {
                     self.close();
                     self.retry_ns = woke + config.deck.jog.reopen_ms * std.time.ns_per_ms;
-                    self.lost(shared, deck, marks, woke, counts);
-                    return;
+                    self.next = .{ .lost = woke };
+                    return woke;
                 },
             }
+        }
+        return null;
+    }
+
+    /// The record `peek` found, learnt: a reply into the tracker and its edges applied to
+    /// the deck at `woke`; the link not answering, as `lost` has it.
+    fn take(self: *Jog, shared: *Shared, deck: *engine.Deck, marks: *engine.deck.Marks, woke: u64, counts: *engine.report.Counts) void {
+        const record = self.next.?;
+        self.next = null;
+        switch (record) {
+            .reply => |r| {
+                const reply = r.reply;
+                trace(shared, counts, .{ .reply = .{ .ns = r.ns, .count = reply.count, .period = reply.period orelse 0, .down = reply.down, .touch = reply.touch, .play = reply.play, .cue = reply.cue, .wake = woke } });
+                const edges = self.tracker.feed(reply.sample(), .from(r.ns), r.seq);
+                const pressed = self.keys.feed(reply);
+                counts.jog_replies +%= 1;
+                counts.jog_gaps +%= @intFromBool(edges.gap);
+                applied(deck, marks, counts, engine.deck.next(deck.*, marks, &self.tracker, limits, .{ .reply = .{ .edges = edges, .pressed = pressed, .ns = r.ns } }, woke));
+            },
+            .lost => self.lost(shared, deck, marks, woke, counts),
         }
     }
 

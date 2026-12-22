@@ -25,12 +25,27 @@ pub const Command = sent.Of(Loaded).Command;
 /// The loop's end the jog moves while its key is held (spec/deck.md, "IN and OUT ADJUST").
 pub const Adjust = sent.Adjust;
 
-/// The ring a deck's commands come by: pushed by the one thread that sends, popped by the
+/// An event as it crosses to its deck: the command, and when what it says happened, in ns
+/// on the monotonic clock, the one a jog reply's time is on. A control's change has the
+/// time the driver gave the record it came in; what the sender makes itself, the time it
+/// made it. The deck's thread applies its ring's events and its jog's replies by these
+/// times (spec/deck.md, "The deck's thread's turn").
+pub const Sent = struct {
+    ns: u64,
+    command: Command,
+
+    pub fn at(ns: u64, command: Command) Sent {
+        return .{ .ns = ns, .command = command };
+    }
+};
+
+/// The ring a deck's events come by: pushed by the one thread that sends, popped by the
 /// deck's thread. A push it has no room for is refused, and counting it is the sender's.
-pub const Ring = rt.Ring(Command, .{ .capacity = config.deck.command_ring, .element_bytes = @sizeOf(Command) });
+pub const Ring = rt.Ring(Sent, .{ .capacity = config.deck.command_ring, .element_bytes = @sizeOf(Sent) });
 
 comptime {
     std.debug.assert(@sizeOf(Command) <= 16);
+    std.debug.assert(@sizeOf(Sent) <= 24);
 }
 
 test "a command is 12 bytes, and a ring of them holds the configuration's count" {

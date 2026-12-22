@@ -140,10 +140,10 @@ fn reading(blocks: u32, frames: u32, ppm: i32, what: []const u8) bool {
         }
         const lane: u8 = @backingInt(which);
         const load: engine.Command = .{ .load = .{ .of = cache.loaded(lane), .frames = frames } };
-        std.debug.assert(s.commands.push(&load));
+        std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), load)));
         // its stream begun: the program's owner of the machine's state does it there
-        std.debug.assert(s.commands.push(&.start));
-        std.debug.assert(s.commands.push(&.{ .slider = ppm }));
+        std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), .start)));
+        std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), .{ .slider = ppm })));
     }
     // each jog written its display's first frame, as the controls thread writes it in the
     // program: a jog takes its platter's inputs only while it is written frames (xz-linux,

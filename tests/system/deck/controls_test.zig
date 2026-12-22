@@ -48,8 +48,8 @@ pub const Made = struct {
 
     /// The next command on a deck's ring, or null when it holds none.
     fn sent(self: *Made, of: board.Deck) ?engine.Command {
-        var command: engine.Command = undefined;
-        return if (self.rings[@backingInt(of)].pop(&command)) command else null;
+        var event: engine.command.Sent = undefined;
+        return if (self.rings[@backingInt(of)].pop(&event)) event.command else null;
     }
 };
 
@@ -190,7 +190,7 @@ test "an event a deck's ring has no room for is dropped and counted, and every o
     defer made.end();
     const controls = &made.controls;
     // the left deck's ring is full: its thread has not run
-    const filler: engine.Command = .unload;
+    const filler: engine.command.Sent = .at(0, .unload);
     while (made.rings[0].push(&filler)) {}
 
     // the left slider to its top stop, a tenth slower; then TEMPO RESET, SHIFT down and
@@ -208,7 +208,7 @@ test "an event a deck's ring has no room for is dropped and counted, and every o
     controls.look();
     try testing.expectEqual(engine.command.Ring.capacity, made.rings[0].len());
     const levels = deck.control.step.levels(&controls.state, .left, true);
-    for (0..levels.len) |_| try testing.expectEqual(@as(?engine.Command, filler), made.sent(.left));
+    for (0..levels.len) |_| try testing.expectEqual(@as(?engine.Command, filler.command), made.sent(.left));
     controls.look();
     controls.feed(changed(.{ .tempo_reset = .left }, 1));
     controls.feed(changed(.{ .tempo_reset = .left }, 0));
@@ -240,7 +240,7 @@ test "a level's event dropped does not stay wrong: SHIFT let go, LOOP OUT held a
     // SHIFT down and the slider read reach the deck; then its ring fills
     controls.feed(changed(.{ .shift = .left }, 1));
     controls.feed(changed(.{ .tempo = .left }, 16354));
-    const filler: engine.Command = .unload;
+    const filler: engine.command.Sent = .at(0, .unload);
     while (made.rings[0].push(&filler)) {}
     // SHIFT let go, LOOP OUT held and the slider moved: no room for any, each dropped
     controls.feed(changed(.{ .shift = .left }, 0));

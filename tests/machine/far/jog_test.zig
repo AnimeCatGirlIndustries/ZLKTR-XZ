@@ -66,14 +66,14 @@ const Running = struct {
     fn begin(self: *Running, brake_ms: u16, count: u16) !void {
         self.cache.init(&memory);
         self.thread.init(.left, &self.shared, &self.cache, &self.marks);
-        std.debug.assert(self.shared.commands.push(&.{ .brake_ms = brake_ms }));
+        std.debug.assert(self.shared.commands.push(&.at(os.sys.monotonicNs(), .{ .brake_ms = brake_ms })));
         try self.show();
         (jog_far.Platter{ .count = count }).send(.jog_l);
         try self.thread.start();
         self.going = true;
         try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
         // its stream begun, as the owner of the machine's state begins it in the program
-        try testing.expect(self.shared.commands.push(&.start));
+        try testing.expect(self.shared.commands.push(&.at(os.sys.monotonicNs(), .start)));
         // every page placed, silence: what the disk thread does for a track
         const silence: [page_frames][2]i32 = @splat(.{ 0, 0 });
         try testing.expectEqual(arena.Deck.Reserved.reserved, self.cache.reserve(0, pages));
@@ -83,7 +83,7 @@ const Running = struct {
             std.debug.assert(self.cache.publish(ticket) == .done);
         }
         try self.readAt(count);
-        try testing.expect(self.shared.commands.push(&.{ .load = .{ .of = self.cache.loaded(0), .frames = track_frames } }));
+        try testing.expect(self.shared.commands.push(&.at(os.sys.monotonicNs(), .{ .load = .{ .of = self.cache.loaded(0), .frames = track_frames } })));
         try self.until(loaded, "its track loaded");
     }
 

@@ -235,12 +235,18 @@ and a block made at rest.
 
 ## The deck's thread's turn
 
-What the deck learns each turn, in this order, each with a bound that is a count
+What the deck learns each turn, each with a bound that is a count
 (`threads/deck.zig`; the whole turn is [deck-thread.md](deck-thread.md)'s): up to
 `deck.jog.records_a_turn` (16) records from the jog's node, each reply into the tracker and
-its edges into `next`; up to
-`deck.commands_a_turn` (16) commands from the ring into `next`, in the order sent. A reply
-is applied before the turn's commands whichever happened first: an event carries no time. Then the block is made at the
+its edges into `next`; and up to
+`deck.commands_a_turn` (16) events from the ring into `next`. Each of the two comes in its
+own order, and the two are learnt by their times: an event carries the time what it says
+happened (`engine.command.Sent.ns`: the driver's time of the record its control changed
+in, on the monotonic clock a reply's time is on; the sender's clock for what it makes
+itself), and the earlier of the next record and the next event is applied first, a record
+first when their times are one (`deck_phase.learnt`). So SHIFT pressed and the jog turned
+within one turn are applied as they happened. An event that reaches the ring a turn after
+a reply of a later time is applied after it: a turn undoes nothing. Then the block is made at the
 turn's wake. What `next` applied stands; the deck `make` returns is kept only when the
 device took the block.
 

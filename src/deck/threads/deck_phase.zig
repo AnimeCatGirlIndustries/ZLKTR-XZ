@@ -130,7 +130,48 @@ pub fn after(state: State, said: Output.Said, edge: bool) State {
     };
 }
 
+/// What a deck learns next of the two it learns from: its jog's next record and its ring's
+/// next event, each given by its time in ns on the monotonic clock, null when there is none.
+pub const Learnt = enum { nothing, record, event };
+
+/// The earlier of the two is learnt first; a record first when their times are one, for the
+/// driver gave it that time and the event's sender read its control no sooner. Each of the
+/// two comes in its own order, so what a deck learns in a turn is in the order it happened.
+pub fn learnt(record_ns: ?u64, event_ns: ?u64) Learnt {
+    const record = record_ns orelse return if (event_ns == null) .nothing else .event;
+    const event = event_ns orelse return .record;
+    return if (record <= event) .record else .event;
+}
+
 const testing = std.testing;
+
+test "a deck learns its jog's records and its ring's events by their times: the earlier first, a record first at one time, either alone, nothing when there is neither" {
+    try testing.expectEqual(Learnt.nothing, learnt(null, null));
+    try testing.expectEqual(Learnt.record, learnt(5, null));
+    try testing.expectEqual(Learnt.event, learnt(null, 5));
+    try testing.expectEqual(Learnt.record, learnt(5, 6));
+    try testing.expectEqual(Learnt.event, learnt(6, 5));
+    try testing.expectEqual(Learnt.record, learnt(5, 5));
+    // SHIFT down at 10, the jog turned at 11 and 12, SHIFT up at 13, a turn at 14: as they
+    // happened, whichever the thread read first
+    const records = [_]u64{ 11, 12, 14 };
+    const events = [_]u64{ 10, 13 };
+    var r: usize = 0;
+    var e: usize = 0;
+    var order: [5]u64 = undefined;
+    for (&order) |*at| switch (learnt(if (r < records.len) records[r] else null, if (e < events.len) events[e] else null)) {
+        .record => {
+            at.* = records[r];
+            r += 1;
+        },
+        .event => {
+            at.* = events[e];
+            e += 1;
+        },
+        .nothing => unreachable,
+    };
+    try testing.expectEqual([_]u64{ 10, 11, 12, 13, 14 }, order);
+}
 
 test "a stop is the fade's blocks and the device's buffer of silence" {
     try testing.expectEqual(@as(u16, config.audio.fade_blocks + config.audio.periods), stop_blocks);

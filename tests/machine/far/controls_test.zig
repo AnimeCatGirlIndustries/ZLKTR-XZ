@@ -112,8 +112,8 @@ const Running = struct {
     /// in its order, for the case to read.
     fn take(self: *Running) void {
         for (&self.rings, &self.levels, &self.events) |*ring, *levels, *events| {
-            var command: engine.Command = undefined;
-            while (ring.pop(&command)) switch (command) {
+            var event: engine.command.Sent = undefined;
+            while (ring.pop(&event)) switch (event.command) {
                 .slider => |ppm| levels.slider = ppm,
                 .quantize_kept => |on| levels.quantize_kept = on,
                 .shift => |down| levels.shift = down,
@@ -122,7 +122,7 @@ const Running = struct {
                 .start_ms => |ms| levels.start_ms = ms,
                 .lift_ms => |ms| levels.lift_ms = ms,
                 else => {
-                    events.list[events.len] = command;
+                    events.list[events.len] = event.command;
                     events.len += 1;
                 },
             };

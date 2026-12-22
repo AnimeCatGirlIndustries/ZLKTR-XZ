@@ -535,7 +535,14 @@ fn takenByMachine(self: *Controls, change: control_map.Change) bool {
 /// One input to the step, and what it says carried out: the one way anything this thread
 /// reads becomes something done.
 pub fn feed(self: *Controls, input: step.Input) void {
-    self.apply(step.step(&self.state, input));
+    // what an input makes a deck's event of happened when the input did: a control's change
+    // and a touch at the time they were read at, the rest now
+    const ns = switch (input) {
+        .control => |change| change.t_ns,
+        .touch => |t| t.t_ns,
+        .lane, .decks, .preferences, .listing, .pairing, .browse_refused => os.sys.monotonicNs(),
+    };
+    self.apply(step.step(&self.state, input), ns);
     if (self.state.changed != self.published_changed and self.quantize_due == 0) self.publishPreferences();
 }
 
@@ -821,12 +828,12 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     }
 }
 
-fn apply(self: *Controls, effects: step.Effects) void {
+fn apply(self: *Controls, effects: step.Effects, ns: u64) void {
     for (effects.slice()) |effect| switch (effect) {
         .deck => |to| {
             // QUANTIZE pressed: what is kept waits for the deck's word on it
             if (to.command == .quantize) self.quantize_due = quantize_ticks;
-            self.send(to.deck, to.command);
+            self.send(to.deck, .at(ns, to.command));
         },
         .disk => |request| self.ask(request),
         .net => |request| if (self.net) |n| {
@@ -854,8 +861,8 @@ fn runMachine(self: *Controls, event: machine.Event) void {
             if (self.writeMixer()) self.runMachine(.{ .taken = frame });
         },
         .outputs => |open| self.outputs(open),
-        .fade => for (std.enums.values(board.Deck)) |deck| self.send(deck, .fade),
-        .start => for (std.enums.values(board.Deck)) |deck| self.send(deck, .start),
+        .fade => for (std.enums.values(board.Deck)) |deck| self.send(deck, .at(os.sys.monotonicNs(), .fade)),
+        .start => for (std.enums.values(board.Deck)) |deck| self.send(deck, .at(os.sys.monotonicNs(), .start)),
         .dark => {
             self.dark = true;
             for (&self.jogs) |*j| j.dark_written = false;
@@ -920,12 +927,12 @@ fn readSelection(self: *Controls) void {
 /// `deck.commands_a_turn`): the event is dropped and counted, said once, and every event
 /// after it until the deck has been told (`recover`). A load or an unload dropped is sent
 /// again at its lane's next word (`step.unsent`).
-fn send(self: *Controls, deck: board.Deck, command: engine.Command) void {
+fn send(self: *Controls, deck: board.Deck, event: engine.command.Sent) void {
     const d = @backingInt(deck);
     self.recover(deck);
-    if (!self.lost[d] and self.decks[d].commands.push(&command)) return;
+    if (!self.lost[d] and self.decks[d].commands.push(&event)) return;
     self.events_dropped +%= 1;
-    step.unsent(&self.state, deck, command);
+    step.unsent(&self.state, deck, event.command);
     if (!self.lost[d]) log.warn("the {t} deck's ring is full: its events are dropped and counted until it has room, and it is then told to let go what it holds and sent its levels", .{deck});
     self.lost[d] = true;
 }
@@ -939,9 +946,10 @@ fn recover(self: *Controls, deck: board.Deck) void {
     const ring = self.decks[d].commands;
     const levels = step.levels(&self.state, deck, self.quantize);
     if (engine.command.Ring.capacity - ring.len() < 1 + levels.len) return;
-    const released: engine.Command = .released;
-    std.debug.assert(ring.push(&released));
-    for (levels.slice()) |*level| std.debug.assert(ring.push(level));
+    // told now: after every event the deck has been sent
+    const now = os.sys.monotonicNs();
+    std.debug.assert(ring.push(&.at(now, .released)));
+    for (levels.slice()) |level| std.debug.assert(ring.push(&.at(now, level)));
     self.lost[d] = false;
 }
 

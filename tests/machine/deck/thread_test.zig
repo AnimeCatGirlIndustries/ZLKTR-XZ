@@ -111,7 +111,7 @@ const Running = struct {
         self.started = true;
         try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
         // its stream begun, as the owner of the machine's state begins it in the program
-        try testing.expect(self.shared.commands.push(&.start));
+        try testing.expect(self.shared.commands.push(&.at(os.sys.monotonicNs(), .start)));
     }
 
     /// What the disk thread does for a track: every page of a 1 kHz tone placed in lane 0.
@@ -151,7 +151,7 @@ const Running = struct {
     }
 
     fn send(self: *Running, command: engine.Command) !void {
-        try testing.expect(self.shared.commands.push(&command));
+        try testing.expect(self.shared.commands.push(&.at(os.sys.monotonicNs(), command)));
     }
 
     /// PLAY pressed at the deck's jog.
@@ -161,7 +161,7 @@ const Running = struct {
 
     /// The tempo slider read at `ppm`, sent as the controls send it.
     fn tempo(self: *Running, ppm: i32) void {
-        std.debug.assert(self.shared.commands.push(&.{ .slider = ppm }));
+        std.debug.assert(self.shared.commands.push(&.at(os.sys.monotonicNs(), .{ .slider = ppm })));
     }
 
     /// The deck's report and counts as they now stand: a read that met a write keeps the

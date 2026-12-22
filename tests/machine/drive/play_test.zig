@@ -168,7 +168,7 @@ const Deck = struct {
     }
 
     fn send(_: *Deck, command: engine.Command) !void {
-        try testing.expect(decks[0].commands.push(&command));
+        try testing.expect(decks[0].commands.push(&.at(os.sys.monotonicNs(), command)));
     }
 
     /// PLAY pressed at the left deck's jog.
@@ -178,7 +178,7 @@ const Deck = struct {
 
     /// The tempo slider read at `ppm`, sent as the controls send it.
     fn tempo(_: *Deck, ppm: i32) void {
-        std.debug.assert(decks[0].commands.push(&.{ .slider = ppm }));
+        std.debug.assert(decks[0].commands.push(&.at(os.sys.monotonicNs(), .{ .slider = ppm })));
     }
 
     fn until(self: *Deck, comptime is: fn (*const engine.Report) bool, what: []const u8) !void {
@@ -299,7 +299,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     try testing.expectEqual(deck.Thread.Placed.in_place, left.thread.awaitInPlace(5 * std.time.ns_per_s));
     const shared = &running.shared;
     // its stream begun, as the owner of the machine's state begins it in the program
-    try testing.expect(decks[0].commands.push(&.start));
+    try testing.expect(decks[0].commands.push(&.at(os.sys.monotonicNs(), .start)));
 
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
@@ -442,7 +442,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     defer if (deck_going) left.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, left.thread.awaitInPlace(5 * std.time.ns_per_s));
     const shared = &running.shared;
-    try testing.expect(decks[0].commands.push(&.start));
+    try testing.expect(decks[0].commands.push(&.at(os.sys.monotonicNs(), .start)));
 
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);

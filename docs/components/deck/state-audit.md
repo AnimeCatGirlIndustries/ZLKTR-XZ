@@ -8,8 +8,8 @@ loop, tempo value and platter, and SHIFT, the loop key held, the vinyl
 times, SLIP and QUANTIZE, each changed only by an event on the deck's
 ring, applied in the order sent (step 1 of the remediation). The controls
 thread owns the pad modes, the hold timers and a copy of whether a deck
-loops. The deck thread owns the marks. A jog reply is applied before the
-ring's events of its turn, and an event carries no time. The lights are
+loops. The deck thread owns the marks. A jog reply and a ring's event are
+applied by their times within a turn (step 3). The lights are
 worked out from a 10 ms sample of the deck's report.
 
 Read at XZ `92acd57` and Core `b428cf0`: the findings say the code as it
@@ -149,6 +149,15 @@ gone. A `load` or an `unload` dropped is sent again at its lane's next word.
 A key's press dropped did nothing: the lost-press case is closed as a rule,
 since no held key outlives it and no level stays wrong. `fade` and `start`
 are dropped as any event is (step 10).
+
+Built: step 3. Each event on a deck's ring carries the time what it says
+happened: the driver's time of the record a control changed in, on the clock
+a jog reply's time is on. A deck's turn learns its jog's records and its
+ring's events by those times, the earlier first
+([deck.md](spec/deck.md), "The deck's thread's turn"). SHIFT pressed and the
+jog turned inside one turn are applied as they happened. The limit that
+stands: an event its sender delivers a turn after a jog reply of a later
+time is applied after that reply; nothing a turn has applied is undone.
 
 Each step
 lands in Core first, with both consumers' `core.lock` moved and tested.
