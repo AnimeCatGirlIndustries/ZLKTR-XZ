@@ -33,7 +33,6 @@ const Backlight = @import("../display/root.zig").xdj_xz.Backlight;
 const Controls = @import("Controls.zig");
 const screen_model = @import("screen_model.zig");
 const menus = @import("../control/menu.zig");
-const step = @import("../control/step.zig");
 const info = @import("../app/info.zig");
 const links = @import("../links/root.zig");
 const Outgoing = @import("../net/outgoing.zig").Outgoing;
@@ -153,7 +152,7 @@ connection: Outgoing = .{},
 jog_display: links.jog_display.Mode = .simple,
 /// The mixer's settings, as the controls thread last said them: MIXER's rows.
 mixer: links.mixer_frame.Settings = .{},
-/// What each deck's pads send, its SLIP, and QUANTIZE, as the controls thread last said them:
+/// Each deck's SLIP, and QUANTIZE, as the controls thread last said them:
 /// on each deck's band.
 slip: [board.decks]bool = @splat(false),
 quantize: bool = false,
@@ -302,7 +301,7 @@ fn run(self: *Draw, thread: *Thread) !void {
 fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]draw.wave.Source) void {
     // each deck is drawn where it will be heard when its playhead's row is lit
     const lit_ns = self.display.litNs(@intCast(scene.decks.playhead_y)) orelse os.sys.monotonicNs();
-    // each deck's overlay and pads and the settings menu, as the controls thread last said them
+    // each deck's overlay and the settings menu, as the controls thread last said them
     self.readControls();
     var decks: [board.decks]scene.decks.DeckView = undefined;
     for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, &self.points, &self.points_seen, self.decks, self.slip) |which, *shown, *report, *said, *points, *points_seen, deck, slip| {
@@ -366,7 +365,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     self.dropped +%= list.dropped;
 }
 
-/// Each deck's overlay and pads, the menu, the browser and the panel's light, as the controls
+/// Each deck's overlay, the menu, the browser and the panel's light, as the controls
 /// thread last said them; the light put out or lit again when its word changes.
 fn readControls(self: *Draw) void {
     var controls: Controls.Said = undefined;

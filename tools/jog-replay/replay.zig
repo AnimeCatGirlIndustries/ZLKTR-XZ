@@ -25,7 +25,10 @@
 //! read as 0. A trace written while the controls published a deck its levels has `u` lines
 //! (`u WAKE SHIFT BRAKE START LIFT ADJUST SLIDER READINGS [QUANTIZE [SLIP]]`) and no levels
 //! on its `s` lines: each `u` line is applied as the events that set what it changed, and
-//! SHIFT on its TEMPO RESET, pad and 4 BEAT lines is as the line says.
+//! SHIFT on its TEMPO RESET and 4 BEAT lines is as the line says. A trace written while the
+//! controls chose what a pad sent has `hot_cue`, `beat_loop`, `slip_loop` and `beat_jump`
+//! lines: each is followed from and not written to the replay's own trace, and a
+//! `hot_cue_up` or `slip_loop_up` is applied as the pad's let-go.
 //!
 //! A block line of its wake alone (`b WAKE`, as `chart_trace.py` writes) asks for a block and
 //! checks nothing. A loaded deck taken from an `s` line before any block says where it is
@@ -185,7 +188,9 @@ const Replay = struct {
                     return;
                 }
                 // a pad's events of traces written while the controls chose what a pad sent:
-                // a press reads the track's marks, and a let-go is the pad's
+                // a press reads the track's marks, and a let-go is the pad's. The press is
+                // not written to the replay's trace, which has no line for it: a pad's line
+                // of today is read by the deck's mode, which such a trace does not say
                 if (older_pad.get(name)) |pad| {
                     _ = w.next();
                     _ = try num(u32, &w);
@@ -214,7 +219,7 @@ const Replay = struct {
                     self.following = true;
                     return;
                 }
-                // such a trace's TEMPO RESET, pad and 4 BEAT carry SHIFT as it was at the press
+                // such a trace's TEMPO RESET and 4 BEAT carry SHIFT as it was at the press
                 const carried = self.levelled and (which == .tempo_reset or which == .four_beat) and shift != self.deck.shift;
                 if (carried) self.apply(.{ .command = .{ .shift = shift } });
                 self.apply(.{ .command = try sent(said) });

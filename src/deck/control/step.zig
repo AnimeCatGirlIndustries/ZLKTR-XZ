@@ -153,6 +153,11 @@ pub const Effect = union(enum) {
     net: net.Request,
 };
 
+comptime {
+    // the pads the power controller's reply has are the deck's
+    std.debug.assert(control_map.pads == engine.command.pads);
+}
+
 /// What one input leaves to be done: mostly one effect. The most is a drive's settings read,
 /// which send every deck its three times and QUANTIZE as kept.
 pub const Effects = struct {

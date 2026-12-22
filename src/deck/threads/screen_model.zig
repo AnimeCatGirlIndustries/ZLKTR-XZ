@@ -27,7 +27,6 @@ const scene = @import("../screen.zig").scene;
 
 const targets = scene.targets;
 const menus = @import("../control/menu.zig");
-const step = @import("../control/step.zig");
 const DeckView = scene.decks.DeckView;
 const Row = scene.menu.Row;
 const InfoRow = menus.InfoRow;
@@ -43,10 +42,10 @@ const InfoRow = menus.InfoRow;
 /// deck's thread publishes apart from its report: shown when they are of the report's load,
 /// and the beats while the report says the deck loops. Its grid is its file's, `file`, the
 /// lane's marks as the disk thread publishes them, which a deck takes and never changes:
-/// shown when they are of the report's load. `pads` is what the controls say of the deck's
-/// pads. The name is read from `said` and the grid from `file`, which must stay as they are
+/// shown when they are of the report's load. What its pads do is its report's; `band` is what the controls
+/// say beside it. The name is read from `said` and the grid from `file`, which must stay as they are
 /// until the frame is built.
-pub fn deckView(report: *const engine.Report, said: *const lane.Said, points: *const engine.report.Points, file: *const lane.Marks, pads: Pads, overview_of: ?Loaded, detail_of: ?Loaded, lit_ns: u64) DeckView {
+pub fn deckView(report: *const engine.Report, said: *const lane.Said, points: *const engine.report.Points, file: *const lane.Marks, band: Band, overview_of: ?Loaded, detail_of: ?Loaded, lit_ns: u64) DeckView {
     const next: scene.decks.Next = switch (said.asked) {
         .none => .none,
         .loading => |*l| .{ .loading = l.name.slice() },
@@ -75,11 +74,9 @@ pub fn deckView(report: *const engine.Report, said: *const lane.Said, points: *c
         .hot = if (marked) points.hot else @splat(null),
         .loops = if (marked) kept(&points.loops) else @splat(null),
         .grid = if (std.meta.eql(file.of, @as(?Loaded, loaded))) &file.marks.grid else null,
-        .pads = switch (report.pads) {
-            inline else => |mode| @field(scene.decks.Pads, @tagName(mode)),
-        },
-        .quantize = pads.quantize,
-        .slip = pads.slip,
+        .pads = report.pads,
+        .quantize = band.quantize,
+        .slip = band.slip,
         .loop = .{
             .state = switch (report.loop.state) {
                 inline else => |state| @field(scene.decks.Loop.State, @tagName(state)),
@@ -92,9 +89,8 @@ pub fn deckView(report: *const engine.Report, said: *const lane.Said, points: *c
     };
 }
 
-/// What the controls say beside a deck's pads: the deck's SLIP, and the machine's QUANTIZE.
-/// What the pads do is the deck's own, in its report.
-pub const Pads = struct {
+/// What the controls say for a deck's band: the deck's SLIP, and the machine's QUANTIZE.
+pub const Band = struct {
     slip: bool,
     quantize: bool,
 };
@@ -409,8 +405,8 @@ fn drive(state: *const volume.State, buf: []u8) Said {
 
 const testing = std.testing;
 
-/// Pads that send hot cues, SLIP and QUANTIZE off.
-const quiet: Pads = .{ .slip = false, .quantize = false };
+/// SLIP and QUANTIZE off.
+const quiet: Band = .{ .slip = false, .quantize = false };
 
 /// A deck's report with this load, transport and tempo, and nothing else said: for the tests.
 fn reported(loaded: ?Loaded, transport: engine.deck.Transport, tempo: i32) engine.Report {
@@ -694,7 +690,7 @@ test "a deck's grid is its lane's file's when the marks are of the report's load
     file.marks.grid = .{ .tempo = core.units.beatFramesFromMicroBpm(44_100, 120_000_000) };
     const shown = deckView(&report, &said, &.{}, &file, .{ .slip = true, .quantize = true }, null, null, 0);
     try testing.expectEqual(@as(?*const core.model.grid.Grid, &file.marks.grid), shown.grid);
-    try testing.expectEqual(@as(?scene.decks.Pads, .slip_loop), shown.pads);
+    try testing.expectEqual(@as(?engine.command.PadMode, .slip_loop), shown.pads);
     try testing.expect(shown.quantize);
     try testing.expect(shown.slip);
     // another load's marks, as while a track is replaced, and none: no grid
@@ -702,7 +698,7 @@ test "a deck's grid is its lane's file's when the marks are of the report's load
     for ([_]*const lane.Marks{ &file, &.{} }) |other| {
         const without = deckView(&report, &said, &.{}, other, quiet, null, null, 0);
         try testing.expectEqual(@as(?*const core.model.grid.Grid, null), without.grid);
-        try testing.expectEqual(@as(?scene.decks.Pads, .slip_loop), without.pads);
+        try testing.expectEqual(@as(?engine.command.PadMode, .slip_loop), without.pads);
         try testing.expect(!without.quantize);
         try testing.expect(!without.slip);
     }

@@ -108,7 +108,7 @@ pub const Said = struct {
     jog_display: control_links.jog_display.Mode = .simple,
     /// The mixer's settings, as the step holds them: MIXER's rows.
     mixer: control_links.mixer_frame.Settings = .{},
-    /// What each deck's pads send, its SLIP, and QUANTIZE: said on each deck's band.
+    /// Each deck's SLIP, and QUANTIZE: said on each deck's band.
     slip: [board.decks]bool = @splat(false),
     quantize: bool = false,
     /// Whether the touch screen's input device is open.

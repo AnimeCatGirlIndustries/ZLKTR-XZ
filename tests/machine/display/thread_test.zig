@@ -127,7 +127,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // stroke, its third row, is all eight
     far.pixel(122, 4, label);
     far.pixel(129, 4, label);
-    // at the line's right end what the deck's pads send, as the controls say it, dim: HOT
+    // at the line's right end what the deck's pads do, as its report says it, dim: HOT
     // CUE, seven characters ending two pixels from the band's edge, its H's two stems lit
     // on its third row and the band's ink between them
     far.pixel(342, 4, 0x686868);

@@ -1009,7 +1009,7 @@ fn nextEvent(running: *Running, of: board.Deck) !engine.Command {
     return error.TestUnexpectedResult;
 }
 
-test "at the power controller's far end: a pad is its deck's hot cue and, let go, its let-go; after BEAT LOOP a loop of beats, after BEAT JUMP a jump; the right deck's pad is the right deck's" {
+test "at the power controller's far end: a pad going down and coming up are each its deck's event by its number, and a pad mode key its mode's; the right deck's pad is the right deck's" {
     var running: Running = .{};
     try running.begin();
     defer {
@@ -1038,8 +1038,7 @@ test "at the power controller's far end: a pad is its deck's hot cue and, let go
     try testing.expectEqual(engine.Command{ .pad = 2 }, try nextEvent(&running, .left));
     try powerKey(&running, null);
     try testing.expectEqual(engine.Command{ .pad_up = 2 }, try nextEvent(&running, .left));
-    // BEAT JUMP, then the same pad: two beats back. It is the next event: the loop's pad let
-    // go sent none
+    // BEAT JUMP's key: its mode's event
     try powerKey(&running, .{ .pad_mode = .{ .deck = .left, .key = .beat_jump } });
     try testing.expectEqual(engine.Command{ .pad_mode = .beat_jump }, try nextEvent(&running, .left));
     try powerKey(&running, null);
@@ -1112,11 +1111,11 @@ test "at the power controller's far end: 4 BEAT, LOOP IN and LOOP OUT are each i
     try testing.expect(running.quiet());
 }
 
-fn saidSlipLeftAndSlipLoops(said: *const Controls.Said) bool {
+fn saidSlipLeft(said: *const Controls.Said) bool {
     return std.meta.eql(said.slip, .{ true, false });
 }
 
-test "at the power controller's far end: SLIP is its deck's event alone; once the deck reports it on, it is said for the screen and its jog is written it; after SLIP LOOP a pad is a slip loop of its beats and, let go, its let-go" {
+test "at the power controller's far end: SLIP is its deck's event alone; once the deck reports it on, it is said for the screen and its jog is written it; SLIP LOOP's key is its mode's event, and a pad after it the pad's own, down and up" {
     var running: Running = .{};
     try running.begin();
     defer {
@@ -1141,8 +1140,8 @@ test "at the power controller's far end: SLIP is its deck's event alone; once th
     try testing.expectEqual(engine.Command{ .pad_up = 2 }, try nextEvent(&running, .left));
     // the right deck was sent nothing
     try testing.expect(running.quiet());
-    // said for the screen: the left deck's SLIP on and its pads slip loops
-    try awaitSaid(&running, saidSlipLeftAndSlipLoops, "the left deck's SLIP on and its pads slip loops, the right's off and hot cues");
+    // said for the screen: the left deck's SLIP on
+    try awaitSaid(&running, saidSlipLeft, "the left deck's SLIP on, the right's off");
     // and the left jog's display is written SLIP on. The deck's report is of no track, so each
     // frame is the status of no track, its record's number the count of frames written
     // before it on the link this thread opened: every frame from the count the thread said

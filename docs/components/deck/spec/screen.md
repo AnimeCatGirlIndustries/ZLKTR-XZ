@@ -204,7 +204,7 @@ the same load) has, in its band:
 | Line | y | Text | Driven by |
 |---:|---:|---|---|
 | 1 | 2 | the track's name, from x + 2, cut to 276 pixels (34 characters) less what the pads' words take and a space: 26 characters beside `HOT CUE`, 22 beside `Q BEAT LOOP` | the lane's `Track.name` |
-| 1 | 2 | what the deck's pads do, as its report says (`Report.pads`), dim, ending 2 pixels from the band's right edge: `HOT CUE`, `BEAT LOOP`, `SLIP LOOP` or `BEAT JUMP`; before it `Q` while QUANTIZE is on, and before that `S` while the deck's SLIP is, a space between each (`decks.padsText`). The pads are dark under this program until their lights are charted ([links.md](links.md)): this says what a press will do | `Controls.Said`: `pads`, `slip`, `quantize` |
+| 1 | 2 | what the deck's pads do, as its report says (`Report.pads`), dim, ending 2 pixels from the band's right edge: `HOT CUE`, `BEAT LOOP`, `SLIP LOOP` or `BEAT JUMP`; before it `Q` while QUANTIZE is on, and before that `S` while the deck's SLIP is, a space between each (`decks.padsText`). The pads are dark under this program until their lights are charted ([links.md](links.md)): this says what a press will do | the deck's `Report.pads`; `Controls.Said`: `slip`, `quantize` |
 | 2 | 20 | `PLAY` or `PAUSE`, at the left | the report's `transport` |
 | 2 | 20 | the tempo, ending 2 pixels from the band's right edge: signed percent to two places, `+0.00%` at none, held to 99.99 | the report's `tempo`, parts a million |
 | 3 | 38 | the next track: while it loads, `LOADING` and its name, dim, on the blink; refused, why, in `chosen`. With neither, where the cue point is: `CUE 1:23.45`, minutes and seconds to the hundredth into the track (`decks.cueText`); while the deck loops, the loop's length in its place: `LOOP 2.00 S` (`decks.loopText`) | the lane's `Said.asked`; the report's `cue` and `loop` |
@@ -564,7 +564,7 @@ against these in turn; the first that takes it ends it.
 | A stream submitted, flipped, shown | `tests/machine/display/frame_test.zig` | machine |
 | The display whole with the scene's frame | `tests/machine/display/display_test.zig` | machine |
 | The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
-| The draw thread: the picture follows what is published (decks, what a deck's pads send, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box); in standby the ground, then no frame until woken; the panel's rate, by the display's flips over its frames | `tests/machine/display/thread_test.zig` | machine |
+| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box); in standby the ground, then no frame until woken; the panel's rate, by the display's flips over its frames | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |
 | A finger on a flank block through the controls thread and the draw thread to the panel on the picture | `tests/machine/display/touch_picture_test.zig` | machine |
@@ -606,7 +606,7 @@ Review the proposed layouts at panel size. Validate timing and contrast on hardw
 | The flank block's six lines | "The flank block" |
 | The menu's tabs, rows and their sizes; INFO's wording | "The settings menu" |
 | The pairing box: seven-segment figures, its lines, CANCEL | "The pairing box" |
-| The hot cues' and the beats' inks, a stored loop's and a beat's covers, the fewest rows between drawn beats, what the pads send and the tempo in beats a minute on the band | "Cues and loops" |
+| The hot cues' and the beats' inks, a stored loop's and a beat's covers, the fewest rows between drawn beats, what the pads do and the tempo in beats a minute on the band | "Cues and loops" |
 
 ### The mixer's settings
 

@@ -774,12 +774,14 @@ test "a deck that missed frames says which stem; the counts take each cut by its
     try testing.expectEqual(Counts{ .starts = 2, .stops = 1, .replaced = 1, .ended = 1, .moved = 0, .at_greatest = 0, .starved = 2, .missing = 200 }, counts);
 }
 
-test "the report says the deck's own SLIP and QUANTIZE; a trace's state says the deck's levels, and a deck set to them says them back" {
+test "the report says the deck's own SLIP, QUANTIZE and pad mode; a trace's state says the deck's levels, and a deck set to them says them back" {
     var d: deck.Deck = .{};
     try testing.expect(!of(&d, .{}, said, false).slip_on and !of(&d, .{}, said, false).quantize);
     for ([_]command.Command{ .slip, .quantize, .{ .shift = true }, .{ .brake_ms = 300 }, .{ .start_ms = 400 }, .{ .lift_ms = 500 }, .loop_out }) |event| d = sent(d, .{ .command = event }).deck;
     const r = of(&d, .{}, said, false);
     try testing.expect(r.slip_on and r.quantize);
+    try testing.expectEqual(command.PadMode.hot_cue, r.pads);
+    try testing.expectEqual(command.PadMode.beat_jump, of(&sent(d, .{ .command = .{ .pad_mode = .beat_jump } }).deck, .{}, said, false).pads);
     d = sent(d, .{ .command = .slip }).deck;
     try testing.expect(!of(&d, .{}, said, false).slip_on and of(&d, .{}, said, false).quantize);
 

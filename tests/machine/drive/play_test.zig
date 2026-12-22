@@ -408,6 +408,10 @@ fn looping(report: *const engine.Report) bool {
 const one_beat_pad = 2;
 const four_beats_pad = 4;
 
+fn padsLoops(report: *const engine.Report) bool {
+    return report.pads == .beat_loop;
+}
+
 fn eightBeats(report: *const engine.Report) bool {
     return report.loop.state == .looping and report.loop.out - report.loop.in == 8 * beat_frames;
 }
@@ -532,6 +536,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     // beats long, said in beats, and the deck is inside it after more than its length
     // BEAT LOOP's key, then its pad of four beats, down and up
     try d.send(.{ .pad_mode = .beat_loop });
+    try d.until(padsLoops, "that its report said its pads loops of beats");
     try d.send(.{ .pad = four_beats_pad });
     try d.send(.{ .pad_up = four_beats_pad });
     try d.until(looping, "that it looped");
