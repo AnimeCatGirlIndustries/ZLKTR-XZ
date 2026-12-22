@@ -46,15 +46,15 @@ written in Zig and runs on Linux only.
 ## Building and testing
 
 You need Zig 0.17.1 and a checkout of
-[ZLKTR-Core](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core). The build takes the
-core library at the commit `core.lock` names, out of that checkout's repository; it looks
-for a directory `zlktr-core` beside this one (inside the
-[ZLKTR](https://github.com/AnimeCatGirlIndustries/ZLKTR) umbrella or a worktree of it, the
-umbrella's), or where `-Dzlktr-core=PATH` says.
+[ZLKTR-Core](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core). Core is a Zig package
+at `../zlktr-core`, as the [ZLKTR](https://github.com/AnimeCatGirlIndustries/ZLKTR)
+umbrella and its worktrees lay it out, and its own `build.zig` makes its modules. The
+build compiles that checkout as it stands. `core.lock` names the Core commit this tree
+was tested with; the umbrella's pin and the checks on GitHub use that commit.
 
 For local iteration start with the affected boundary. `test-jog` runs natively
 every pure module between a jog's reply and what its deck plays and shows:
-Core's tracker, platter, deck model and control at `core.lock`, and this
+Core's tracker, platter, deck model and control, and this
 program's reply, display records, jog view and deck. No container, emulator,
 flash image or device is involved. Change tracker and platter behavior in Core.
 

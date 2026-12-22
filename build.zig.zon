@@ -3,8 +3,10 @@
     .version = "0.0.0",
     .fingerprint = 0x8b25a770d9f2a40b, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.1",
-    // zlktr-core is not listed: zbuild/core.zig finds its checkout
-    .dependencies = .{},
+    // Core's checkout beside this one: a submodule of the umbrella, at the umbrella's pin.
+    .dependencies = .{
+        .zlktr_core = .{ .path = "../zlktr-core" },
+    },
     .paths = .{
         "build.zig",
         "build.zig.zon",

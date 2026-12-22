@@ -29,16 +29,17 @@ pub fn config(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
 }
 
 /// The build's version as a Zig file: the commit the tree was built from, to twelve places,
-/// whether its tracked files had changes from it, and the commit of zlktr-core it was built
-/// with (`core.lock`), to twelve places. Read from git at every build, not at
+/// the commit of zlktr-core it was built with, to twelve places, read from core's checkout
+/// and so what was compiled, and whether the tracked files of either had changes. Read
+/// from git at every build, not at
 /// configuration, which Zig keeps while build.zig and the options are unchanged: the step
 /// runs each time and its file is the same, and nothing is compiled again, until the commit
 /// or the changes move. Outside a git tree the build stops.
 pub fn version(b: *std.Build) std.Build.LazyPath {
     const script =
         \\commit=$(git rev-parse --short=12 HEAD) || exit 1
-        \\if git diff --quiet HEAD --; then changed=false; else changed=true; fi
-        \\core=$(head -c 12 core.lock)
+        \\core=$(git -C ../zlktr-core rev-parse --short=12 HEAD) || exit 1
+        \\if git diff --quiet HEAD -- && git -C ../zlktr-core diff --quiet HEAD --; then changed=false; else changed=true; fi
         \\printf '//! The build'"'"'s version, written by the build (zbuild/program.zig, `version`).\n'
         \\printf 'pub const commit = "%s";\npub const changed = %s;\npub const core = "%s";\n' "$commit" "$changed" "$core"
     ;
