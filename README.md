@@ -50,7 +50,12 @@ You need Zig 0.17.1 and a checkout of
 at `../zlktr-core`, as the [ZLKTR](https://github.com/AnimeCatGirlIndustries/ZLKTR)
 umbrella and its worktrees lay it out, and its own `build.zig` makes its modules. The
 build compiles that checkout as it stands. `core.lock` names the Core commit this tree
-was tested with; the umbrella's pin and the checks on GitHub use that commit.
+was tested with; the umbrella's pin and the checks on GitHub use that commit. A build
+says in one line when the core beside it is another commit or has changes, and the steps
+that make an image for a unit (`root`, `recovery-root`, `system-volume`) refuse until it is
+the locked one, or `-Dcore-unpinned` is passed for a trial. Work in a worktree of the
+umbrella with `zlktr-core` initialised: a worktree of this repository alone has no core
+beside it and does not build.
 
 For local iteration start with the affected boundary. `test-jog` runs natively
 every pure module between a jog's reply and what its deck plays and shows:

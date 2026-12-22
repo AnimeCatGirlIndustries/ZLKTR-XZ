@@ -69,6 +69,7 @@ const std = @import("std");
 const target = @import("zbuild/target.zig");
 const program = @import("zbuild/program.zig");
 const core = @import("zbuild/core.zig");
+const pin = @import("zbuild/pin.zig");
 const tests = @import("zbuild/tests.zig");
 const container = @import("zbuild/container.zig");
 const emulator = @import("zbuild/emulator.zig");
@@ -86,6 +87,13 @@ pub fn build(b: *std.Build) void {
     const filters = b.option([]const []const u8, "test-filter", "Run only the tests whose names hold this text") orelse &.{};
 
     const check = b.step("check", "Compile every program and every test for the host and the deck");
+
+    // ---- core against core.lock (zbuild/pin.zig): said in a line where a build is to try
+    // something, required where an image for a unit is made
+    const core_unpinned = b.option(bool, "core-unpinned", "Make an image for a unit of a core other than core.lock names (a trial)") orelse false;
+    const core_noted = pin.check(b, .note);
+    const core_pinned = if (core_unpinned) core_noted else pin.check(b, .require);
+    check.dependOn(core_noted);
 
     // ---- what the programs are made of: one module per target, shared by every build
     const host_os = program.os(b, host, host_optimize);
@@ -113,6 +121,7 @@ pub fn build(b: *std.Build) void {
     check.dependOn(&deck_release.step);
 
     const install_deck = b.step("deck", "Install the deck program's test and release builds");
+    install_deck.dependOn(core_noted);
     install_deck.dependOn(&b.addInstallArtifact(deck_test_build, .{}).step);
     install_deck.dependOn(&b.addInstallArtifact(deck_release, .{
         .dest_dir = .{ .override = .{ .custom = "release/bin" } },
@@ -146,6 +155,7 @@ pub fn build(b: *std.Build) void {
     // Core's cases are chosen by its namespaces' names, about 150 of them: a summary with far
     // fewer means core renamed one.
     const jog_tests = b.step("test-jog", "Run native jog tests: core's tracker, platter and deck model, the reply, display and deck");
+    jog_tests.dependOn(core_noted);
     const native_board = program.board(b, native, .ReleaseSafe);
     const native_config = program.config(b, native_core);
     const native_os = program.os(b, native, .ReleaseSafe);
@@ -206,6 +216,7 @@ pub fn build(b: *std.Build) void {
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
     const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .zlktr_core = host_core, .deck = host_library, .supervisor = host_supervisor, .recovery = host_recovery, .far = program.far(b, host_os, host_board), .links_chart = host_chart }, filters, .host);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
+    all.dependOn(core_noted);
     const all_compile = b.step("test-compile", "Compile the pure and the system tests for the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
         if (!kind.onHost()) continue;
@@ -255,10 +266,10 @@ pub fn build(b: *std.Build) void {
     // ---- the root images with the owner's keys (zbuild/root.zig): only when asked for.
     // The utility root, and the system volume made from it (zbuild/system.zig)
     const roots = root.owner(b);
-    system.steps(b, root.steps(b, roots, root.utility(b, deck_supervisor_installed, deck_release)));
+    system.steps(b, root.steps(b, roots, root.utility(b, deck_supervisor_installed, deck_release), core_pinned), core_pinned);
 
     // ---- the recovery root (zbuild/recovery.zig): only when asked for
-    _ = root.steps(b, roots, recovery.description(b, recovery_parts));
+    _ = root.steps(b, roots, recovery.description(b, recovery_parts), core_pinned);
 
     // ---- the emulator's stick image (zbuild/stick.zig): only when asked for
     stick.steps(b);

@@ -303,14 +303,15 @@ pub const Made = struct {
 };
 
 /// The description's two steps, `<step>` and `<step>-publish`, for its image with the
-/// owner's keys.
-pub fn steps(b: *std.Build, with: Owner, d: Root) Made {
+/// owner's keys. `pinned` is what must hold before either is made (zbuild/pin.zig).
+pub fn steps(b: *std.Build, with: Owner, d: Root, pinned: *std.Build.Step) Made {
     const made = image(b, d, with.keys);
 
     // the manifest, written every time: it names the commit, which is not an input of the image
     const manifest = b.addRunArtifact(with.tool);
     manifest.has_side_effects = true;
     manifest.stdio = .inherit;
+    manifest.step.dependOn(pinned);
     manifest.addArgs(&.{ "manifest", d.kind, d.step });
     manifest.addFileArg(made);
     manifest.addFileArg(with.keys);

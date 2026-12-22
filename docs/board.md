@@ -39,3 +39,9 @@ Use [the test matrix](../AGENTS.md#test-selection) and [integration procedure](l
 Check reproducible package inputs, bounded storage use and the pinned emulator
 and kernel when changing image generation. Report release, emulator and hardware
 coverage separately. No host result qualifies a flash operation.
+
+## Build
+
+| Area | Implemented | Next decision or check |
+|---|---|---|
+| Finding other projects | Core is a Zig package at `../zlktr-core`. The emulator, kernel and services projects are found by `zbuild/sibling.zig` from Git's directories. | Two lookups remain. Give the other projects one stated path, then remove `sibling.zig`'s layout search. |
