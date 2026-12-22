@@ -106,11 +106,9 @@ pub const Loop = struct {
 
     pub const End = struct {
         action: Stop.Action,
-        /// Whether the action signals, and which kind: every running process is asked to
-        /// stop (`term`), and at the deadline every one still running is ended (`kill`).
-        signal: ?services.Signal = null,
-        /// The processes signalled, and what each is sent: asked as its service says
-        /// (`Service.asked_by`), ended by SIGKILL.
+        /// The processes signalled, and what each is sent. `tell` asks every running
+        /// process to stop as its service says (`Service.asked_by`); `kill`, at the
+        /// deadline, ends every one still running. No other action signals: `n_pids` is 0.
         pids: [max_supervised]u32 = undefined,
         signals: [max_supervised]services.Signal = undefined,
         n_pids: usize = 0,
@@ -134,7 +132,6 @@ pub const Loop = struct {
                     .power_off => report.say("USR2: the program is told to stop, then the machine powers off", .{}),
                     .restart => report.say("TERM: the program is told to stop, then the machine restarts", .{}),
                 }
-                out.signal = .term;
                 for (l.items[0..l.n]) |*it| switch (it.state) {
                     .running => |pid| {
                         out.pids[out.n_pids] = pid;
@@ -151,7 +148,6 @@ pub const Loop = struct {
             },
             .kill => {
                 report.say("what still ran at the deadline is ended: the program and every service", .{});
-                out.signal = .kill;
                 for (l.items[0..l.n]) |it| switch (it.state) {
                     .running => |pid| {
                         out.pids[out.n_pids] = pid;
@@ -351,7 +347,6 @@ test "the power switch off: every running process is told once; when the program
     const deck = m.pidOf("deck");
     const told = m.turn(t0 + 5 * s, t0 + 5 * s, &.{}, true);
     try testing.expectEqual(Stop.Action.tell, told.end.action);
-    try testing.expectEqual(@as(?services.Signal, .term), told.end.signal);
     try testing.expectEqual(@as(usize, 3), told.end.n_pids);
     try testing.expect(m.said("the power switch is off: the program is told to stop"));
     // the stop's deadline is what the loop next waits for by the clock, inside a kick period
@@ -359,7 +354,7 @@ test "the power switch off: every running process is told once; when the program
     // a service exits meanwhile: it stays down, and the heartbeat no longer gates the kick
     const waiting = m.turn(t0 + 6 * s, t0 + 5 * s, &.{.{ .pid = m.pidOf("udhcpc"), .how = .{ .exited = 0 } }}, true);
     try testing.expectEqual(Stop.Action.none, waiting.end.action);
-    try testing.expect(waiting.end.signal == null);
+    try testing.expect(waiting.end.n_pids == 0);
     try testing.expect(m.loop.items[0].state == .stopped);
     for (0..m.loop.n) |i| try testing.expect(!waiting.begin.due[i]);
     // long past the heartbeat's limit, and still kicked
@@ -376,7 +371,7 @@ test "the power switch off: every running process is told once; when the program
     const off = n.turn(t0 + 8 * s, t0 + 5 * s, n.allExited(&exits), false);
     try testing.expectEqual(Stop.Action{ .finish = .power_off }, off.end.action);
     try testing.expect(n.said("stopped: the kernel is asked to power off"));
-    try testing.expect(off.end.signal == null);
+    try testing.expect(off.end.n_pids == 0);
     for (0..n.loop.n) |i| try testing.expect(!off.begin.due[i]);
 }
 
@@ -392,7 +387,7 @@ test "what does not exit is ended at the deadline, the program and every service
     try testing.expectEqual(Stop.Action.none, late.end.action);
     const ended = m.turn(t0 + 13 * s, t0 + 1 * s, &.{}, true);
     try testing.expectEqual(Stop.Action.kill, ended.end.action);
-    try testing.expectEqual(@as(?services.Signal, .kill), ended.end.signal);
+    try testing.expectEqual(Stop.Action.kill, ended.end.action);
     try testing.expectEqual(@as(usize, 3), ended.end.n_pids);
     try testing.expect(std.mem.indexOfScalar(u32, ended.end.pids[0..ended.end.n_pids], deck) != null);
     try testing.expect(m.said("what still ran at the deadline is ended: the program and every service"));
@@ -413,7 +408,7 @@ test "the stop asks each process as its service says: the serial shell by SIGHUP
         try testing.expectEqual(if (pid == shell) services.Signal.hup else services.Signal.term, sig);
     }
     const ended = m.turn(t0 + 17 * s, t0 + 5 * s, &.{}, true);
-    try testing.expectEqual(@as(?services.Signal, .kill), ended.end.signal);
+    try testing.expectEqual(Stop.Action.kill, ended.end.action);
     for (ended.end.signals[0..ended.end.n_pids]) |sig| try testing.expectEqual(services.Signal.kill, sig);
 }
 
@@ -422,7 +417,7 @@ test "with the power switch on nothing is signalled and nothing stops" {
     for (0..5) |i| {
         const t = m.turn((100 + 2 * i) * s, (100 + 2 * i) * s, &.{}, false);
         try testing.expectEqual(Stop.Action.none, t.end.action);
-        try testing.expect(t.end.signal == null and t.begin.kick);
+        try testing.expect(t.end.n_pids == 0 and t.begin.kick);
     }
     try testing.expectEqual(@as(usize, 0), m.report.n_lines);
 }
@@ -462,7 +457,7 @@ test "the power switch already off at the first turn: everything is started, the
     const first = m.turn(100 * s, null, &.{}, true);
     for (0..m.loop.n) |i| try testing.expect(first.begin.due[i]);
     try testing.expectEqual(Stop.Action.tell, first.end.action);
-    try testing.expectEqual(@as(?services.Signal, .term), first.end.signal);
+    try testing.expectEqual(Stop.Action.tell, first.end.action);
     try testing.expectEqual(@as(usize, 3), first.end.n_pids);
     try testing.expect(m.said("the power switch is off: the program is told to stop"));
     const next = m.turn(100 * s + 100 * ms, null, &.{}, true);
@@ -480,7 +475,6 @@ test "TERM: every running process is told once, their exits the restart; USR2 or
     m.signaled = .restart;
     const told = m.turn(t0 + 5 * s, t0 + 5 * s, &.{}, false);
     try testing.expectEqual(Stop.Action.tell, told.end.action);
-    try testing.expectEqual(@as(?services.Signal, .term), told.end.signal);
     try testing.expectEqual(@as(usize, 3), told.end.n_pids);
     try testing.expect(m.said("TERM: the program is told to stop, then the machine restarts"));
     // nothing is started again while it stops

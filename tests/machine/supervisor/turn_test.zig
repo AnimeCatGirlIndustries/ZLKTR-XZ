@@ -58,7 +58,7 @@ const Held = struct {
 
     fn end(self: *Held) void {
         if (self.taken) return;
-        turn.signal(&.{self.pid}, .kill);
+        turn.signal(&.{self.pid}, &.{.kill});
         _ = self.ended();
     }
 };
@@ -125,7 +125,7 @@ test "a program is started in its service's cgroup, named for its file, and is t
 
     // told to stop once it is ready to be, it ends with status 0: a stop that was asked for
     try testing.expect(beats());
-    turn.signal(&.{first.pid}, .term);
+    turn.signal(&.{first.pid}, &.{.term});
     const stopped = first.ended() orelse return error.NotEnded;
     try testing.expectEqual(os.process.Ended.How{ .exited = 0 }, stopped.how);
 
@@ -133,7 +133,7 @@ test "a program is started in its service's cgroup, named for its file, and is t
     var again: Held = .{ .pid = turn.spawn(deck, program, &.{}).? };
     defer again.end();
     try testing.expect(becomes(again.pid, "deck"));
-    turn.signal(&.{again.pid}, .kill);
+    turn.signal(&.{again.pid}, &.{.kill});
     try testing.expectEqual(os.process.Ended.How{ .killed = 9 }, (again.ended() orelse return error.NotEnded).how);
 }
 

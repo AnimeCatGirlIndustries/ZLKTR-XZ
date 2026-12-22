@@ -98,9 +98,9 @@ pub fn switchOff(level: [:0]const u8) bool {
     return std.mem.startsWith(u8, kernel.readText(level, &buf), "off");
 }
 
-/// Send each of these processes the signal.
-pub fn signal(pids: []const u32, sig: services.Signal) void {
-    for (pids) |pid| _ = os.process.signal(pid, switch (sig) {
+/// Send each of these processes its signal.
+pub fn signal(pids: []const u32, signals: []const services.Signal) void {
+    for (pids, signals) |pid, sig| _ = os.process.signal(pid, switch (sig) {
         .term => .TERM,
         .hup => .HUP,
         .kill => .KILL,
