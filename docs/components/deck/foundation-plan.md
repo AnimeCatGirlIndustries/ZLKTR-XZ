@@ -7,9 +7,11 @@ to that boundary, binds every deck control and light of the XDJ-XZ to it,
 and removes what the move leaves unused. Cue, loop and further deck
 functions are then built once, in Core.
 
-Status: proposed. Work is verified on the emulator first. A release
-candidate is then run on the unit. On acceptance the state below moves to
-[the board](../../board.md) and the specs.
+Status: the direction is agreed. The deck and tempo data model in Core is
+still to be walked through with the owner, and nothing of stage 1's deck
+state or stage 3 is built before that. Work is verified on the emulator
+first. A release candidate is then run on the unit. The state below moves
+to [the board](../../board.md) and the specs as each stage lands.
 
 ## Where the deck stands
 
