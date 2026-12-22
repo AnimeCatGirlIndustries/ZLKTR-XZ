@@ -220,7 +220,7 @@ pub fn Of(comptime A: type) type {
                 // the jog's records and the ring's events, each in its own order and the two
                 // by their times: the earlier of the next of each is applied, a record first
                 // when their times are one. At most the two budgets' sum of turns of this loop
-                jog.read_n = 0;
+                jog.turn();
                 var taken: u32 = 0;
                 var event: ?engine.command.Sent = null;
                 while (true) {
@@ -438,9 +438,19 @@ const Jog = struct {
     retry_ns: u64 = 0,
     /// Its open is on the ring.
     opening: bool = false,
-    /// The record read and not yet applied (`peek`, `take`), and the records read this turn.
+    /// The record read and not yet applied (`peek`, `take`); the records read this turn; and
+    /// that the node said it had no more this turn: it is not read again until the next, so
+    /// a turn with no reply waiting makes one read, and a record that arrives within a turn
+    /// is the next turn's.
     next: ?Record = null,
     read_n: u32 = 0,
+    dry: bool = false,
+
+    /// A turn begins: its reads are counted from here.
+    fn turn(self: *Jog) void {
+        self.read_n = 0;
+        self.dry = false;
+    }
 
     /// What a read gave that the deck is to learn: a reply and the time and number the
     /// driver gave it, or the link not answering, at the turn's wake.
@@ -457,11 +467,12 @@ const Jog = struct {
     };
 
     /// The time of the next record the deck is to learn, read now when none waits, never
-    /// waiting; null when the node has no more or the turn has read `records_a_turn`.
+    /// waiting; null when the node has said it has no more this turn or the turn has read
+    /// `records_a_turn`.
     fn peek(self: *Jog, woke: u64) ?u64 {
         if (self.next) |record| return record.ns();
         const fd = self.fd orelse return null;
-        while (self.read_n < config.deck.jog.records_a_turn) {
+        while (!self.dry and self.read_n < config.deck.jog.records_a_turn) {
             self.read_n += 1;
             switch (self.reader.next(fd)) {
                 .record => |record| switch (record) {
@@ -479,7 +490,7 @@ const Jog = struct {
                     },
                 },
                 .skipped => {},
-                .nothing => return null,
+                .nothing => self.dry = true,
                 .gone => {
                     self.close();
                     self.retry_ns = woke + config.deck.jog.reopen_ms * std.time.ns_per_ms;

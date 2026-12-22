@@ -158,6 +158,12 @@ ring's events by those times, the earlier first
 jog turned inside one turn are applied as they happened. The limit that
 stands: an event its sender delivers a turn after a jog reply of a later
 time is applied after that reply; nothing a turn has applied is undone.
+The order is tested as a pure function (`deck_phase.learnt`) and the
+machine cases are its regression: no case forces a record and an event into
+one turn of the emulator's machine, which would be a race. The turn's cost
+is not measured: the measuring program's times mean nothing on the emulator
+and it has not been run on the unit with this change. Its reads of the jog
+are as before, one in a turn with no reply waiting.
 
 Each step
 lands in Core first, with both consumers' `core.lock` moved and tested.
