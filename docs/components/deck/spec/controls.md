@@ -473,11 +473,11 @@ What the deck and the engine do with each is [engine.md](engine.md) and
 
 Rules:
 
-- A press is a change to down. A key found down at a link's first reply, or the first after lost replies, is a level, not a press: no press's event is sent. Let go sends none either; for LOOP IN and LOOP OUT it sends `adjust`, as a found-down key does.
+- A press is a change to down. A key found down at a link's first reply, or the first after lost replies, is a level, not a press: no press's event is sent. Let go sends none either, but for LOOP IN, LOOP OUT and 4 BEAT, which their deck holds: each sends its let-go (`loop_in_up`, `loop_out_up`, `four_beat_up`). One of the three found up is sent as its let-go too, at a link's first reply and after lost replies: the controls keep nothing of these keys, and a deck that holds no such key passes the let-go over.
 - Every press is sent. A loop key on an empty deck, OUT with no IN, RELOOP/EXIT with no loop: refused and counted by the deck, which alone knows its state.
 - SHIFT with LOOP IN (back to the loop's start) is the deck's to read, from SHIFT as it holds it: the same `loop_in` is sent.
-- LOOP IN held its time is one event more, `loop_in_held`: a loop of four beats from the start it set ("The pads and the rest of the cue and loop keys").
-- IN ADJUST and OUT ADJUST (IN or OUT held while the jog turns) are the deck's, from `adjust` as it was sent ([deck.md](deck.md#cues-and-loops)); the controls give only which key is held.
+- LOOP IN held its time is a loop of four beats from the start it set: the deck's own hold, timed by the deck from the press it was sent ([deck.md](deck.md), "What a deck is sent, and what it reads"). The controls send the key down and up and time nothing.
+- IN ADJUST and OUT ADJUST (IN or OUT held while the jog turns) are the deck's, from the keys it holds ([deck.md](deck.md#cues-and-loops)); the controls send each key down and up.
 - The keys' lights (CUE, IN, OUT, RELOOP) follow the deck's report (a cue set, a loop held, a loop set and not held), not the presses: the links line's.
 - Stored points are core's `model.points`; the controls hold none.
 
@@ -496,8 +496,8 @@ keys' lights are [links.md](links.md)'s.
 | HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP (the pad mode keys) | byte 6, bits 0 to 3 | a press chooses the deck's pad mode, a state of the step (`State.keys[deck].mode`), one a deck, HOT CUE at a start. Nothing is sent the deck. The thread says each deck's mode, its SLIP, and QUANTIZE, in `Controls.Said` (`pads`, `slip`, `quantize`), which the screen's band shows ("Open"); SLIP and QUANTIZE are as the decks' reports say |
 | SLIP | byte 9, bit 1 | a press sends that deck `slip`: the deck turns its own SLIP over, one a deck, off at every start and kept nowhere. The controls hold no SLIP: the thread reads each deck's from its report at its tick (`Controls.seeLevels`, `Report.slip_on`), for `Said.slip` and each frame of the deck's jog's display ([jog-display.md](jog-display.md)). What a deck does while it is on is core's `docs/spec/deck.md`, "Slip": a hand on the platter, a loop or a held hot cue's pad has the deck elsewhere while its motor's place goes on, and the deck is back there when they end |
 | The pads, 1 to 8 | byte 7, bits 0 to 7 | by the deck's pad mode, below |
-| 4 BEAT | byte 8, bit 2 | a press sends `four_beat`; held `control.loop_hold_ms` (700) from a press on a deck that was not looping, `loop_double` once: eight beats |
-| LOOP IN held | byte 8, bit 0 | beside its press's `loop_in`: held `control.loop_hold_ms`, `loop_in_held` once |
+| 4 BEAT | byte 8, bit 2 | going down sends `four_beat`, coming up `four_beat_up`. Held `deck.loop_hold_ms` (700) from a press on a deck that was not looping, the deck doubles the loop itself, once: eight beats; a deck that left the loop meanwhile doubles nothing |
+| LOOP IN held | byte 8, bit 0 | `loop_in` going down, `loop_in_up` coming up: held `deck.loop_hold_ms`, the deck makes its loop of four beats itself, once |
 | CUE/LOOP CALL, next and previous | byte 8, bits 4 and 5 | a press sends `loop_call`, next or previous |
 | CUE/LOOP MEMORY | byte 8, bit 6 | a press sends `loop_store` |
 | CUE/LOOP DELETE | byte 8, bit 7 | a press sends `loop_delete` |
@@ -521,15 +521,10 @@ Rules, beside those of the loop keys:
   of the mode the deck is in changes no mode and lets no pad go.
 - SLIP is the deck's own level, turned over by its event. It is not kept on a drive, and a
   load leaves it as it is.
-- A hold (`step.zig`, `Held`) is the step's: the press's time is kept, and the tick
-  (`control.tick_ms`) that finds the key still down `control.loop_hold_ms` after it sends
-  what the key is held for, once. Let go before that tick, nothing more is sent; a key found
-  down has no press and no hold. It is the one time here, and what it gates is a second
-  meaning of the same press, not a wait for a state.
-- 4 BEAT's hold is begun only on a deck that was not looping at the press: on a looping deck
-  the press has doubled or halved the loop already. Whether a deck loops is its report's
-  loop, read by the thread on its tick and given the step with the time (`Input.decks`): the
-  deck as the tick before the press found it.
+- A hold is the deck's: the controls send a key down and up and keep no time for it. The
+  deck knows at the press whether it loops, so 4 BEAT's hold waits only on a deck that was
+  not looping, and it is made only of the loop the deck still plays (core's
+  `docs/spec/deck.md`, "Beat loops").
 - A command stays within 16 bytes (`engine/command.zig`); a pad's event carries a number, and
   a jump's a flag with it.
 - One reply can press several pads: each pad is a row of the map and a change of its own,
@@ -717,7 +712,7 @@ Unbuilt, or a stand-in:
 - The outputs' settle and what the outputs call does are the machine's ([machine.md](machine.md)).
 - A deck's pad mode, its SLIP and QUANTIZE are shown on the screen's band alone ([screen.md](screen.md), "The ground, the side columns and the bands"), SLIP also in the jog's frame: the pads', the mode keys', SLIP's, 4 BEAT's, CALL's, MEMORY's and DELETE's lights and QUANTIZE's are not driven ([links.md](links.md), "Proposed: the pads' and the keys' lights").
 - SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for physical verification with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open). REVERSE is read by no row: reverse is not built.
-- `control.loop_hold_ms` (700) is a first value, never tried at the unit.
+- `deck.loop_hold_ms` (700) is a first value, never tried at the unit.
 - CDJ mode does not exist.
 - Check BEAT and beat fraction controls with and without a tagged grid.
 - A preset chosen uncatches the knob, so a turn changes nothing until the knob reaches the preset's value. Asked for instead: a turn updates the time. Pickup behavior remains open.

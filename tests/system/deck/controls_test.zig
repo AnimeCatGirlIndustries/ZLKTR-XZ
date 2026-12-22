@@ -220,7 +220,7 @@ test "an event a deck's ring has no room for is dropped and counted, and every o
     while (made.sent(.left) != null) {}
     controls.look();
     try testing.expectEqual(@as(?engine.Command, .released), made.sent(.left));
-    const want = [_]engine.Command{ .{ .shift = true }, .{ .adjust = .none }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .slider = -100_000 } };
+    const want = [_]engine.Command{ .{ .shift = true }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .slider = -100_000 } };
     for (want) |level| try testing.expectEqual(@as(?engine.Command, level), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
     // once; a key pressed after it is sent as ever, and nothing more is dropped
@@ -232,7 +232,7 @@ test "an event a deck's ring has no room for is dropped and counted, and every o
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
 }
 
-test "a level's event dropped does not stay wrong: SHIFT let go, LOOP OUT held and the slider moved with no room for their events are sent the deck as they stand once there is room" {
+test "a level's event dropped does not stay wrong: SHIFT let go and the slider moved with no room for their events are sent the deck as they stand once there is room" {
     var made: Made = .{};
     try made.begin();
     defer made.end();
@@ -242,15 +242,14 @@ test "a level's event dropped does not stay wrong: SHIFT let go, LOOP OUT held a
     controls.feed(changed(.{ .tempo = .left }, 16354));
     const filler: engine.command.Sent = .at(0, .unload);
     while (made.rings[0].push(&filler)) {}
-    // SHIFT let go, LOOP OUT held and the slider moved: no room for any, each dropped
+    // SHIFT let go and the slider moved: no room for either, each dropped
     controls.feed(changed(.{ .shift = .left }, 0));
-    controls.feed(.{ .control = .{ .control = .{ .loop_out = .left }, .value = 1, .t_ns = 0, .level = true } });
     controls.feed(changed(.{ .tempo = .left }, 17));
-    try testing.expectEqual(@as(u32, 3), controls.events_dropped);
+    try testing.expectEqual(@as(u32, 2), controls.events_dropped);
 
     while (made.sent(.left) != null) {}
     controls.look();
-    const want = [_]engine.Command{ .released, .{ .shift = false }, .{ .adjust = .out }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .slider = 100_000 } };
+    const want = [_]engine.Command{ .released, .{ .shift = false }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .slider = 100_000 } };
     for (want) |told| try testing.expectEqual(@as(?engine.Command, told), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));

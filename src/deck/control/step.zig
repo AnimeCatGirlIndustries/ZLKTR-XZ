@@ -62,11 +62,8 @@ pub const State = struct {
     jog_display: jog_display.Mode = .simple,
     /// The mixer's settings, one for the machine: MIXER's rows, written in the mixer's frame.
     mixer: mixer_frame.Settings = .{},
-    /// Each deck's pads, their mode, and its keys that are held for a second meaning.
+    /// Each deck's pads and their mode.
     keys: [board.decks]Keys = @splat(.{}),
-    /// Whether each deck is looping, as its report said at the last tick: what 4 BEAT's hold
-    /// goes by, at its press.
-    looping: [board.decks]bool = @splat(false),
     menu: ?menus.Menu = null,
     last_tab: menus.Tab = .info,
     browser: ?targets.Browser = null,
@@ -88,30 +85,6 @@ pub const Keys = struct {
     /// The pads that are down and whose press was sent as a slip loop's: each is owed its
     /// let-go.
     slip: u8 = 0,
-    /// 4 BEAT, held since its press on a deck that was not looping: eight beats.
-    four_beat: Held = .idle,
-    /// LOOP IN, held since its press: a loop of four beats from the start it set.
-    loop_in: Held = .idle,
-};
-
-/// A key's hold: what it is held for is sent once, when the tick finds it down
-/// `config.control.loop_hold_ms` after its press.
-pub const Held = union(enum) {
-    /// Nothing to come: the key up, found down, or its hold sent.
-    idle,
-    /// Pressed at this time, on the monotonic clock, and down since.
-    since: u64,
-
-    /// Whether the hold is made at `now_ns`: once, and nothing more comes of this press.
-    fn due(self: *Held, now_ns: u64) bool {
-        const since = switch (self.*) {
-            .idle => return false,
-            .since => |t| t,
-        };
-        if (now_ns -| since < config.control.loop_hold_ms * std.time.ns_per_ms) return false;
-        self.* = .idle;
-        return true;
-    }
 };
 
 /// Where a touch presses: the median, axis by axis, of its first
@@ -174,8 +147,8 @@ pub const Input = union(enum) {
     /// same state told again changes nothing.
     lane: struct { deck: board.Deck, said: disk.lane.Said },
     /// The thread's tick: how long it is since the kernel's start (the monotonic clock, the
-    /// one a reply's time is on), and whether each deck is looping, as its report last said.
-    decks: struct { since_start_ms: u64, looping: [board.decks]bool },
+    /// one a reply's time is on).
+    decks: struct { since_start_ms: u64 },
     /// The touch screen: a finger at a pixel of the panel, or lifted, and when it was read
     /// (the monotonic clock).
     touch: struct { at: ?touch.Point, t_ns: u64 },
@@ -307,30 +280,20 @@ pub fn step(state: *State, input: Input) Effects {
                 .tempo_reset => |deck| {
                     if (!change.level and change.value != 0) effects.add(.{ .deck = .{ .deck = deck, .command = .tempo_reset } });
                 },
-                // The loop keys: each press an event on its deck's ring. What it does, and whether it
-                // is refused, is the deck's, which alone knows its loop and holds SHIFT as
-                // it was sent. IN and OUT going down and coming up are events too: on a looping
-                // deck the jog moves that end while one is held (IN and OUT ADJUST).
-                // LOOP IN held on past `loop_hold_ms` is one event more, sent on the tick.
+                // The loop keys: each going down and coming up is an event on its deck's ring.
+                // What a press does, whether it is refused, what a key held its time makes
+                // and which end of a loop the jog moves while one is down are the deck's,
+                // which alone knows its loop and holds its keys and SHIFT. A key found down
+                // is no press.
                 .loop_in => |deck| {
-                    const held = &state.keys[@backingInt(deck)].loop_in;
                     if (change.value == 0) {
-                        held.* = .idle;
-                    } else if (!change.level) {
-                        effects.add(.{ .deck = .{ .deck = deck, .command = .loop_in } });
-                        held.* = .{ .since = change.t_ns };
-                    }
-                    const d = &state.controls[@backingInt(deck)];
-                    const was = d.adjust();
-                    d.loop_in = change.value != 0;
-                    if (d.adjust() != was) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .adjust = d.adjust() } } });
+                        effects.add(.{ .deck = .{ .deck = deck, .command = .loop_in_up } });
+                    } else if (!change.level) effects.add(.{ .deck = .{ .deck = deck, .command = .loop_in } });
                 },
                 .loop_out => |deck| {
-                    if (!change.level and change.value != 0) effects.add(.{ .deck = .{ .deck = deck, .command = .loop_out } });
-                    const d = &state.controls[@backingInt(deck)];
-                    const was = d.adjust();
-                    d.loop_out = change.value != 0;
-                    if (d.adjust() != was) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .adjust = d.adjust() } } });
+                    if (change.value == 0) {
+                        effects.add(.{ .deck = .{ .deck = deck, .command = .loop_out_up } });
+                    } else if (!change.level) effects.add(.{ .deck = .{ .deck = deck, .command = .loop_out } });
                 },
                 .reloop => |deck| if (!change.level and change.value != 0) {
                     effects.add(.{ .deck = .{ .deck = deck, .command = .reloop } });
@@ -389,18 +352,12 @@ pub fn step(state: *State, input: Input) Effects {
                         effects.add(.{ .deck = .{ .deck = pad.deck, .command = command } });
                     }
                 },
-                // 4 BEAT pressed: what it does to a loop, with SHIFT or without, is the
-                // deck's. Held on past `loop_hold_ms` from a press on a deck that was not
-                // looping, it is the loop doubled, sent on the tick: eight beats.
+                // 4 BEAT going down and coming up: what it does to a loop, with SHIFT or
+                // without, and what it makes held its time, are the deck's.
                 .four_beat => |deck| {
-                    const d = @backingInt(deck);
-                    const held = &state.keys[d].four_beat;
                     if (change.value == 0) {
-                        held.* = .idle;
-                    } else if (!change.level) {
-                        effects.add(.{ .deck = .{ .deck = deck, .command = .four_beat } });
-                        held.* = if (state.looping[d]) .idle else .{ .since = change.t_ns };
-                    }
+                        effects.add(.{ .deck = .{ .deck = deck, .command = .four_beat_up } });
+                    } else if (!change.level) effects.add(.{ .deck = .{ .deck = deck, .command = .four_beat } });
                 },
                 // CALL, MEMORY and DELETE: each press its event, the stored loops the deck's.
                 .call_next => |deck| if (!change.level and change.value != 0) {
@@ -463,12 +420,6 @@ pub fn step(state: *State, input: Input) Effects {
             // no level the deck is given.
             const now_ns = decks.since_start_ms * std.time.ns_per_ms;
             for (&state.controls) |*d| d.follow(.from(now_ns));
-            state.looping = decks.looping;
-            // a key held its time: what it is held for, once
-            for (&state.keys, std.enums.values(board.Deck)) |*k, deck| {
-                if (k.four_beat.due(now_ns)) effects.add(.{ .deck = .{ .deck = deck, .command = .loop_double } });
-                if (k.loop_in.due(now_ns)) effects.add(.{ .deck = .{ .deck = deck, .command = .loop_in_held } });
-            }
             // a finger held still past the settling time: its press made where it rests
             if (state.press.due(now_ns)) |at| touched(state, at, true, now_ns, &effects);
         },
@@ -676,7 +627,7 @@ pub const Levels = struct {
     list: [most]engine.Command = undefined,
     len: u8 = 0,
 
-    pub const most = 7;
+    pub const most = 6;
 
     pub fn slice(self: *const Levels) []const engine.Command {
         return self.list[0..self.len];
@@ -689,7 +640,6 @@ pub fn levels(state: *const State, deck: board.Deck, quantize: bool) Levels {
     var out: Levels = .{};
     for ([_]engine.Command{
         .{ .shift = d.down() },
-        .{ .adjust = d.adjust() },
         .{ .brake_ms = @intCast(t.brake_ms) },
         .{ .start_ms = @intCast(t.start_ms) },
         .{ .lift_ms = @intCast(t.lift_ms) },
@@ -756,14 +706,9 @@ fn changedAt(control: control_map.Control, value: u16, ms: u64) Input {
     return .{ .control = .{ .control = control, .value = value, .t_ns = ms * std.time.ns_per_ms, .level = false } };
 }
 
-/// The thread's tick at `ms`, neither deck looping.
+/// The thread's tick at `ms`.
 fn tickAt(ms: u64) Input {
-    return .{ .decks = .{ .since_start_ms = ms, .looping = @splat(false) } };
-}
-
-/// The thread's tick at `ms`, each deck looping or not as its report says.
-fn tickLooping(ms: u64, looping: [board.decks]bool) Input {
-    return .{ .decks = .{ .since_start_ms = ms, .looping = looping } };
+    return .{ .decks = .{ .since_start_ms = ms } };
 }
 
 /// A knob's change told at `ms` milliseconds.
@@ -1425,7 +1370,7 @@ test "no input leaves more to be done than an input may" {
     read.deck[1].lift_ms = 700;
     const inputs = [_]Input{
         level(.{ .tempo = .left }, 0),                                      changed(.{ .tempo = .right }, 16383),
-        changed(.browse, 1),                                                tickLooping(1 << 40, .{ true, false }),
+        changed(.browse, 1),                                                tickAt(1 << 40),
         changed(.{ .load = .left }, 1),                                     laneSaid(.left, .{ .held = .{ .ready = trackOf(.left, 1, 1, 10) } }),
         laneSaid(.left, .{}),                                               changed(.{ .shift = .left }, 1),
         changedAt(.{ .shift = .right }, 0, 1),                              changed(.{ .jog_mode = .right }, 1),
@@ -1446,36 +1391,23 @@ test "no input leaves more to be done than an input may" {
     }
 }
 
-test "LOOP IN, LOOP OUT and RELOOP/EXIT pressed are each its event on that deck's ring, SHIFT or not; let go, or found down after a gap, no event" {
+test "LOOP IN and LOOP OUT going down and coming up are each its event on that deck's ring, SHIFT or not, and RELOOP/EXIT pressed is its; found down after a gap, no press; no tick makes anything of a key held" {
     var state: State = .{};
-    try expectCommands(.left, &.{ .loop_in, .{ .adjust = .in } }, step(&state, changed(.{ .loop_in = .left }, 1)));
-    try expectCommand(.left, .{ .adjust = .none }, step(&state, changed(.{ .loop_in = .left }, 0)));
-    try expectCommands(.left, &.{ .loop_out, .{ .adjust = .out } }, step(&state, changed(.{ .loop_out = .left }, 1)));
-    try expectCommand(.left, .{ .adjust = .none }, step(&state, changed(.{ .loop_out = .left }, 0)));
+    try expectCommand(.left, .loop_in, step(&state, changed(.{ .loop_in = .left }, 1)));
+    // held however long: the hold is the deck's to time
+    try expectNothing(step(&state, tickAt(1 << 30)));
+    try expectCommand(.left, .loop_in_up, step(&state, changed(.{ .loop_in = .left }, 0)));
+    try expectCommand(.left, .loop_out, step(&state, changed(.{ .loop_out = .left }, 1)));
+    try expectCommand(.left, .loop_out_up, step(&state, changed(.{ .loop_out = .left }, 0)));
     try expectCommand(.right, .reloop, step(&state, changed(.{ .reloop = .right }, 1)));
     // SHIFT with IN is the same event: the deck holds SHIFT, sent it before
     try expectCommand(.left, .{ .shift = true }, step(&state, changed(.{ .shift = .left }, 1)));
-    try expectCommands(.left, &.{ .loop_in, .{ .adjust = .in } }, step(&state, changed(.{ .loop_in = .left }, 1)));
-    // found down after a gap: no press, but the deck is sent the key is held
-    try expectCommand(.right, .{ .adjust = .out }, step(&state, level(.{ .loop_out = .right }, 1)));
+    try expectCommand(.left, .loop_in, step(&state, changed(.{ .loop_in = .left }, 1)));
+    // found down after a gap: no press; found up, its let-go, which a deck that holds no key
+    // makes nothing of
     try expectNothing(step(&state, level(.{ .loop_out = .right }, 1)));
+    try expectCommand(.right, .loop_out_up, step(&state, level(.{ .loop_out = .right }, 0)));
     try expectNothing(step(&state, level(.{ .reloop = .left }, 1)));
-}
-
-test "LOOP IN or LOOP OUT held is the end the deck's jog moves: IN's while it is down, else OUT's" {
-    var state: State = .{};
-    try testing.expectEqual(engine.command.Adjust.none, state.controls[0].adjust());
-    _ = step(&state, changed(.{ .loop_out = .left }, 1));
-    try testing.expectEqual(engine.command.Adjust.out, state.controls[0].adjust());
-    // IN down as well: IN's; IN let go, OUT's again
-    _ = step(&state, changed(.{ .loop_in = .left }, 1));
-    try testing.expectEqual(engine.command.Adjust.in, state.controls[0].adjust());
-    _ = step(&state, changed(.{ .loop_in = .left }, 0));
-    try testing.expectEqual(engine.command.Adjust.out, state.controls[0].adjust());
-    _ = step(&state, changed(.{ .loop_out = .left }, 0));
-    try testing.expectEqual(engine.command.Adjust.none, state.controls[0].adjust());
-    // the other deck's keys are untouched
-    try testing.expectEqual(engine.command.Adjust.none, state.controls[1].adjust());
 }
 
 test "a touch presses at the median of its first reports, once: a half-read first report is outvoted, a held finger's wandering after it presses nothing" {
@@ -1677,79 +1609,15 @@ test "a pad mode changed while pads are down lets them go first, in the pads' or
     try expectNothing(step(&state, changed(padOf(.left, 5), 0)));
 }
 
-test "4 BEAT pressed is its event, after SHIFT's own when SHIFT went down first; found down, or let go, nothing" {
+test "4 BEAT going down and coming up are each its event, after SHIFT's own when SHIFT went down first; found down, nothing; no tick makes anything of the key held" {
     var state: State = .{};
     try expectCommand(.left, .four_beat, step(&state, changedAt(.{ .four_beat = .left }, 1, 10)));
-    try expectNothing(step(&state, changedAt(.{ .four_beat = .left }, 0, 20)));
+    try expectNothing(step(&state, tickAt(10 + 10 * config.deck.loop_hold_ms)));
+    try expectCommand(.left, .four_beat_up, step(&state, changedAt(.{ .four_beat = .left }, 0, 20)));
     try expectCommand(.right, .{ .shift = true }, step(&state, changedAt(.{ .shift = .right }, 1, 30)));
     try expectCommand(.right, .four_beat, step(&state, changedAt(.{ .four_beat = .right }, 1, 40)));
-    try expectNothing(step(&state, level(.{ .four_beat = .left }, 1)));
     var found: State = .{};
     try expectNothing(step(&found, level(.{ .four_beat = .left }, 1)));
-    // found down and held on: no press was sent, so no hold comes of it
-    try expectNothing(step(&found, tickAt(10 * config.control.loop_hold_ms)));
-}
-
-test "4 BEAT held its time on a deck that was not looping at the press is the loop doubled, once, on the tick; let go before, or pressed on a looping deck, nothing more" {
-    const hold = config.control.loop_hold_ms;
-    var state: State = .{};
-    _ = step(&state, tickAt(900));
-    _ = step(&state, changedAt(.{ .four_beat = .left }, 1, 1_000));
-    // the deck loops from the press: that is the press's own doing, not the deck at the press
-    try expectNothing(step(&state, tickLooping(1_000 + hold - 1, .{ true, false })));
-    try expectCommand(.left, .loop_double, step(&state, tickLooping(1_000 + hold, .{ true, false })));
-    try expectNothing(step(&state, tickLooping(1_010 + hold, .{ true, false })));
-    try expectNothing(step(&state, changedAt(.{ .four_beat = .left }, 0, 1_020 + hold)));
-    try expectNothing(step(&state, tickLooping(1_030 + hold, .{ true, false })));
-
-    // pressed on the deck now looping: the press alone, however long it is held
-    _ = step(&state, changedAt(.{ .four_beat = .left }, 1, 5_000));
-    try expectNothing(step(&state, tickLooping(5_000 + 2 * hold, .{ true, false })));
-    _ = step(&state, changedAt(.{ .four_beat = .left }, 0, 5_000 + 2 * hold));
-
-    // the right deck, not looping: let go a millisecond short of the time, nothing; pressed
-    // again, the time runs from the new press
-    _ = step(&state, changedAt(.{ .four_beat = .right }, 1, 8_000));
-    _ = step(&state, changedAt(.{ .four_beat = .right }, 0, 8_000 + hold - 1));
-    try expectNothing(step(&state, tickLooping(8_000 + hold, .{ true, false })));
-    _ = step(&state, changedAt(.{ .four_beat = .right }, 1, 9_000));
-    try expectNothing(step(&state, tickLooping(8_000 + 2 * hold - 1, .{ true, false })));
-    // found still down after lost replies: the hold goes on from its press
-    try expectNothing(step(&state, level(.{ .four_beat = .right }, 1)));
-    try expectCommand(.right, .loop_double, step(&state, tickLooping(9_000 + hold, .{ true, true })));
-    try expectNothing(step(&state, tickLooping(9_000 + 2 * hold, .{ true, true })));
-}
-
-test "LOOP IN held its time is one event more, once, on the tick, beside its press; let go before, or found down, it is not" {
-    const hold = config.control.loop_hold_ms;
-    var state: State = .{};
-    try expectCommands(.right, &.{ .loop_in, .{ .adjust = .in } }, step(&state, changedAt(.{ .loop_in = .right }, 1, 2_000)));
-    try expectNothing(step(&state, tickAt(2_000 + hold - 1)));
-    try expectCommand(.right, .loop_in_held, step(&state, tickAt(2_000 + hold)));
-    try expectNothing(step(&state, tickAt(2_000 + 2 * hold)));
-    // let go: the jog's ADJUST ends
-    try expectCommand(.right, .{ .adjust = .none }, step(&state, changedAt(.{ .loop_in = .right }, 0, 2_000 + 3 * hold)));
-    // a press let go early
-    _ = step(&state, changedAt(.{ .loop_in = .right }, 1, 6_000));
-    _ = step(&state, changedAt(.{ .loop_in = .right }, 0, 6_000 + hold - 1));
-    try expectNothing(step(&state, tickAt(6_000 + hold)));
-    // found down at a link's first reply: held, for ADJUST alone, however long
-    try expectCommand(.left, .{ .adjust = .in }, step(&state, level(.{ .loop_in = .left }, 1)));
-    try expectNothing(step(&state, tickAt(60_000)));
-}
-
-test "both decks' 4 BEAT and LOOP IN held their time are each deck's two events on one tick" {
-    var state: State = .{};
-    for (std.enums.values(board.Deck)) |deck| {
-        _ = step(&state, changedAt(.{ .four_beat = deck }, 1, 100));
-        _ = step(&state, changedAt(.{ .loop_in = deck }, 1, 100));
-    }
-    const effects = step(&state, tickAt(100 + config.control.loop_hold_ms));
-    try testing.expectEqual(@as(usize, 4), effects.slice().len);
-    try testing.expectEqual(Effect{ .deck = .{ .deck = .left, .command = .loop_double } }, effects.slice()[0]);
-    try testing.expectEqual(Effect{ .deck = .{ .deck = .left, .command = .loop_in_held } }, effects.slice()[1]);
-    try testing.expectEqual(Effect{ .deck = .{ .deck = .right, .command = .loop_double } }, effects.slice()[2]);
-    try testing.expectEqual(Effect{ .deck = .{ .deck = .right, .command = .loop_in_held } }, effects.slice()[3]);
 }
 
 test "CALL next and previous, MEMORY and DELETE pressed are each its event on that deck's ring; let go, or found down, nothing" {

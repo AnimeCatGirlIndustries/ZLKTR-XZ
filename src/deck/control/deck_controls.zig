@@ -65,9 +65,6 @@ pub const Deck = struct {
     /// The TEMPO slider's reading as the tempo it asks, parts a million; null before it
     /// was read. Kept to send the deck a reading only when it asks another tempo.
     slider: ?i32 = null,
-    /// LOOP IN and LOOP OUT down: the deck moves that end of a loop with the jog while it is.
-    loop_in: bool = false,
-    loop_out: bool = false,
 
     /// Whether SHIFT is down now: what the deck is sent. The cool-down is not down.
     pub fn down(self: Deck) bool {
@@ -112,13 +109,6 @@ pub const Deck = struct {
         if (!level) if (last) |s| if (s == ppm) return false;
         self.slider = ppm;
         return true;
-    }
-
-    /// The loop's end the deck's jog moves: IN's while LOOP IN is down, else OUT's.
-    pub fn adjust(self: Deck) command.Adjust {
-        if (self.loop_in) return .in;
-        if (self.loop_out) return .out;
-        return .none;
     }
 };
 

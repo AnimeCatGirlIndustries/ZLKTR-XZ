@@ -157,7 +157,7 @@ const Replay = struct {
                 if (start_ms != self.deck.settings.start_ms) try self.level(.{ .start_ms = start_ms });
                 if (lift_ms != self.deck.settings.lift_ms) try self.level(.{ .lift_ms = lift_ms });
                 if (shift != self.deck.shift) try self.level(.{ .shift = shift });
-                if (adjust != self.deck.adjust) try self.level(.{ .adjust = adjust });
+                if (adjust != self.deck.keys.adjust()) self.keyed(adjust);
                 if (quantize != self.deck.quantize) try self.level(.{ .quantize_kept = quantize });
                 if (slip != self.deck.slip) try self.level(.slip);
                 if (!std.mem.eql(u8, ppm, "-")) {
@@ -166,8 +166,29 @@ const Replay = struct {
                     self.readings = n;
                 }
             },
+            // a key the deck held its time: what it made reads the track's grid
+            'h' => {
+                self.wake = try num(u64, &w);
+                try self.write(.{ .held = .{ .wake = self.wake, .four_beat = try flag(&w), .loop_in = try flag(&w) } });
+                self.following = true;
+            },
             'c' => {
                 self.wake = try num(u64, &w);
+                // two events of traces written while the controls timed a hold and said
+                // which loop key was down: the key held, and IN's hold
+                const name = w.peek() orelse return error.Short;
+                if (std.mem.eql(u8, name, "adjust")) {
+                    _ = w.next();
+                    _ = try num(u32, &w);
+                    _ = try flag(&w);
+                    self.keyed(std.enums.fromInt(engine.command.Adjust, try num(i32, &w)) orelse return error.Overflow);
+                    return;
+                }
+                if (std.mem.eql(u8, name, "loop_in_held")) {
+                    try self.write(.{ .held = .{ .wake = self.wake, .four_beat = false, .loop_in = true } });
+                    self.following = true;
+                    return;
+                }
                 const which = try tag(std.meta.Tag(engine.Command), &w);
                 const frames = try num(u32, &w);
                 const shift = try flag(&w);
@@ -270,6 +291,14 @@ const Replay = struct {
         self.apply(.{ .command = sent_ });
     }
 
+    /// The loop key the deck holds down, as an older trace says it: set, and the deck told
+    /// an event that changes nothing else, so that the jog is the loop's or the platter's.
+    fn keyed(self: *Replay, adjust: engine.command.Adjust) void {
+        self.deck.keys.loop_in = adjust == .in;
+        self.deck.keys.loop_out = adjust == .out;
+        self.apply(.{ .command = .{ .shift = self.deck.shift } });
+    }
+
     fn apply(self: *Replay, event: engine.deck.Event) void {
         self.deck = engine.deck.next(self.deck, &no_marks, &self.jog, &self.limits, event, self.wake).deck;
     }
@@ -318,9 +347,9 @@ const no_marks: engine.deck.Marks = .{};
 /// on, LOOP IN, LOOP OUT and RELOOP read the grid too.
 fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
     return switch (kind) {
-        .load, .unload, .tempo_reset, .fade, .start, .hot_cue_up, .slip_loop_up, .shift, .adjust, .slider, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released => false,
+        .load, .unload, .tempo_reset, .fade, .start, .hot_cue_up, .slip_loop_up, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slider, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released => false,
         .loop_in, .loop_out, .reloop => quantize,
-        .hot_cue, .beat_loop, .four_beat, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_call, .loop_delete, .beat_jump, .slip_loop => true,
+        .hot_cue, .beat_loop, .four_beat, .loop_halve, .loop_double, .loop_store, .loop_call, .loop_delete, .beat_jump, .slip_loop => true,
     };
 }
 
@@ -336,11 +365,10 @@ fn sent(c: report.TraceCommand) !engine.Command {
         .shift => .{ .shift = c.flag },
         .quantize_kept => .{ .quantize_kept = c.flag },
         .slider => .{ .slider = c.value },
-        .adjust => .{ .adjust = std.enums.fromInt(engine.command.Adjust, c.value) orelse return error.Overflow },
         inline .brake_ms, .start_ms, .lift_ms => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u16, c.value) orelse return error.Overflow),
         .loop_call => .{ .loop_call = if (c.flag) .previous else .next },
         .beat_jump => .{ .beat_jump = .{ .exp = std.math.cast(i8, c.value) orelse return error.Overflow, .back = c.flag } },
-        inline .unload, .tempo_reset, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .fade, .start, .loop_in_held, .loop_halve, .loop_double, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
+        inline .unload, .tempo_reset, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .fade, .start, .loop_in_up, .loop_out_up, .four_beat_up, .loop_halve, .loop_double, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
     };
 }
 

@@ -252,6 +252,14 @@ pub fn Of(comptime A: type) type {
                         self.track.fill(&deck);
                     }
                 }
+                // a key the deck holds for its time: the wake alone, and what it made of it
+                if (deck.keys.waiting()) {
+                    const was = deck.keys;
+                    applied(&deck, marks, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .wake, woke));
+                    const four_beat = was.four_beat_waits and !deck.keys.four_beat_waits;
+                    const loop_in = was.loop_in_waits and !deck.keys.loop_in_waits;
+                    if (four_beat or loop_in) trace(self.shared, &counts, .{ .held = .{ .wake = woke, .four_beat = four_beat, .loop_in = loop_in } });
+                }
                 stateTraced(self.shared, &counts, &said_state, woke, &deck);
                 // the platter's episode, when what was learnt ended one
                 const t = woke -| config.deck.jog.look_back_ms * std.time.ns_per_ms;

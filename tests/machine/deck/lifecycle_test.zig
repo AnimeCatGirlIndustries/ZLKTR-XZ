@@ -143,7 +143,7 @@ test "asked by its file, the running program writes each deck's trace into /run 
         return error.TestUnexpectedResult;
     }
     // the blocks the decks made are in it
-    var buf: [256]u8 = undefined;
+    var buf: [1024]u8 = undefined;
     const text = switch (os.sys.readFile("/run/deck-1.trace", &buf)) {
         .whole, .too_long => buf[0..],
         .err => return error.TestUnexpectedResult,

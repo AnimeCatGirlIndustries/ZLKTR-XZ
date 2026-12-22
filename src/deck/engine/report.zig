@@ -336,6 +336,15 @@ pub const Trace = union(enum) {
     block: TraceBlock,
     command: TraceCommand,
     state: TraceState,
+    /// A key held its time at this wake: what the deck made of its own hold (`Event.wake`).
+    held: TraceHeld,
+};
+
+/// The holds a turn's wake made: 4 BEAT's, LOOP IN's, or both.
+pub const TraceHeld = struct {
+    wake: u64,
+    four_beat: bool,
+    loop_in: bool,
 };
 
 pub const TraceReply = struct {
@@ -386,7 +395,6 @@ pub const TraceCommand = struct {
                 .hot_cue, .hot_cue_up => |n| n,
                 .slider => |ppm| ppm,
                 .brake_ms, .start_ms, .lift_ms => |ms| ms,
-                .adjust => |end| @backingInt(end),
                 .beat_loop, .slip_loop, .slip_loop_up => |exp| exp,
                 .beat_jump => |jump| jump.exp,
                 else => 0,
@@ -441,7 +449,7 @@ pub const TraceState = struct {
             .brake_ms = d.settings.brake_ms,
             .start_ms = d.settings.start_ms,
             .lift_ms = d.settings.lift_ms,
-            .adjust = d.adjust,
+            .adjust = d.keys.adjust(),
             .slip = d.slip,
             .quantize = d.quantize,
         };
@@ -452,7 +460,8 @@ pub const TraceState = struct {
     pub fn level(self: TraceState, d: *deck.Deck) void {
         d.shift = self.shift;
         d.settings = .{ .brake_ms = self.brake_ms, .start_ms = self.start_ms, .lift_ms = self.lift_ms };
-        d.adjust = self.adjust;
+        d.keys.loop_in = self.adjust == .in;
+        d.keys.loop_out = self.adjust == .out;
         d.slip = self.slip;
         d.quantize = self.quantize;
     }
@@ -767,7 +776,7 @@ test "a deck that missed frames says which stem; the counts take each cut by its
 test "the report says the deck's own SLIP and QUANTIZE; a trace's state says the deck's levels, and a deck set to them says them back" {
     var d: deck.Deck = .{};
     try testing.expect(!of(&d, .{}, said, false).slip_on and !of(&d, .{}, said, false).quantize);
-    for ([_]command.Command{ .slip, .quantize, .{ .shift = true }, .{ .brake_ms = 300 }, .{ .start_ms = 400 }, .{ .lift_ms = 500 }, .{ .adjust = .out } }) |event| d = sent(d, .{ .command = event }).deck;
+    for ([_]command.Command{ .slip, .quantize, .{ .shift = true }, .{ .brake_ms = 300 }, .{ .start_ms = 400 }, .{ .lift_ms = 500 }, .loop_out }) |event| d = sent(d, .{ .command = event }).deck;
     const r = of(&d, .{}, said, false);
     try testing.expect(r.slip_on and r.quantize);
     d = sent(d, .{ .command = .slip }).deck;

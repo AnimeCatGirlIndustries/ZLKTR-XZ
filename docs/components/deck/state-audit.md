@@ -7,8 +7,8 @@ The rule holds in part. Core's `Deck` owns the transport, playhead, cue,
 loop, tempo value and platter, and SHIFT, the loop key held, the vinyl
 times, SLIP and QUANTIZE, each changed only by an event on the deck's
 ring, applied in the order sent (step 1 of the remediation). The controls
-thread owns the pad modes, the hold timers and a copy of whether a deck
-loops. The deck thread owns the marks. A jog reply and a ring's event are
+thread owns the pad modes. The deck holds its loop keys and times their
+holds (step 4). The deck thread owns the marks. A jog reply and a ring's event are
 applied by their times within a turn (step 3). The lights are
 worked out from a 10 ms sample of the deck's report.
 
@@ -149,6 +149,17 @@ gone. A `load` or an `unload` dropped is sent again at its lane's next word.
 A key's press dropped did nothing: the lost-press case is closed as a rule,
 since no held key outlives it and no level stays wrong. `fade` and `start`
 are dropped as any event is (step 10).
+
+Built: step 4. The deck holds LOOP IN, LOOP OUT and 4 BEAT from their
+press to their let-go and times the holds from its turns' wakes (Core's
+`Deck.keys` and `Event.wake`). The controls' `Held` timers, their copy of
+whether a deck loops, the `adjust` and `loop_in_held` events and the
+`loop_double` sent from a timer are gone. Both stale-copy cases are closed:
+the deck knows at the press whether it loops, and a hold doubles only the
+loop the deck still plays. Core keeps `loop_halve` and `loop_double` as
+events for a program with keys for them; this one sends neither. The trace
+says a hold the deck made (`h`), and a replay follows the trace's blocks
+from there, as after any event that reads the grid.
 
 Built: step 3. Each event on a deck's ring carries the time what it says
 happened: the driver's time of the record a control changed in, on the clock

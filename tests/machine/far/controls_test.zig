@@ -47,7 +47,6 @@ const Levels = struct {
     slider: ?i32 = null,
     quantize_kept: ?bool = null,
     shift: ?bool = null,
-    adjust: ?engine.command.Adjust = null,
     brake_ms: ?u16 = null,
     start_ms: ?u16 = null,
     lift_ms: ?u16 = null,
@@ -57,6 +56,26 @@ const Levels = struct {
 const Events = struct {
     list: [2 * engine.command.Ring.capacity]engine.Command = undefined,
     len: u32 = 0,
+    /// LOOP IN, LOOP OUT and 4 BEAT as their events left them. A key found up is sent as its
+    /// let-go, at a link's first reply too; a deck that holds no such key passes it over,
+    /// and so does this.
+    down: [3]bool = @splat(false),
+
+    /// Whether a key's event is one a deck would pass over: the let-go of a key not down.
+    fn passedOver(self: *Events, command: engine.Command) bool {
+        const key: usize, const goes_down = switch (command) {
+            .loop_in => .{ 0, true },
+            .loop_in_up => .{ 0, false },
+            .loop_out => .{ 1, true },
+            .loop_out_up => .{ 1, false },
+            .four_beat => .{ 2, true },
+            .four_beat_up => .{ 2, false },
+            else => return false,
+        };
+        const was = self.down[key];
+        self.down[key] = goes_down;
+        return !goes_down and !was;
+    }
 
     fn first(self: *Events) ?engine.Command {
         if (self.len == 0) return null;
@@ -117,11 +136,10 @@ const Running = struct {
                 .slider => |ppm| levels.slider = ppm,
                 .quantize_kept => |on| levels.quantize_kept = on,
                 .shift => |down| levels.shift = down,
-                .adjust => |end| levels.adjust = end,
                 .brake_ms => |ms| levels.brake_ms = ms,
                 .start_ms => |ms| levels.start_ms = ms,
                 .lift_ms => |ms| levels.lift_ms = ms,
-                else => {
+                else => if (!events.passedOver(event.command)) {
                     events.list[events.len] = event.command;
                     events.len += 1;
                 },
@@ -1052,17 +1070,17 @@ test "at the power controller's far end: 4 BEAT is its event and, held on a deck
         running.shared.deinit();
         os.sys.close(running.disk_wake);
     }
-    // no deck has published a report: neither is looping. 4 BEAT pressed as a change
-    // (`press`) and kept down: its event, then, its time held, the loop doubled
+    // 4 BEAT pressed as a change (`press`) and let go: its two events, and nothing between
+    // them however long it is down, for the hold is the deck's to time
     try press(&running, try rowOf(.{ .four_beat = .left }), &eventSent, .left);
     try testing.expectEqual(engine.Command.four_beat, try nextEvent(&running, .left));
-    try testing.expectEqual(engine.Command.loop_double, try nextEvent(&running, .left));
     try powerKey(&running, null);
-    // LOOP IN pressed and kept down: its event, then the held one
+    try testing.expectEqual(engine.Command.four_beat_up, try nextEvent(&running, .left));
+    // LOOP IN down and up: its two
     try powerKey(&running, .{ .loop_in = .left });
     try testing.expectEqual(engine.Command.loop_in, try nextEvent(&running, .left));
-    try testing.expectEqual(engine.Command.loop_in_held, try nextEvent(&running, .left));
     try powerKey(&running, null);
+    try testing.expectEqual(engine.Command.loop_in_up, try nextEvent(&running, .left));
     // LOOP OUT, RELOOP/EXIT, CALL next and previous, MEMORY and DELETE, on the right deck:
     // bits of bytes 20 and 21
     const keys = [_]struct { deck.links.control_map.Control, engine.Command }{
@@ -1077,6 +1095,8 @@ test "at the power controller's far end: 4 BEAT is its event and, held on a deck
         try powerKey(&running, key[0]);
         try testing.expectEqual(key[1], try nextEvent(&running, .right));
         try powerKey(&running, null);
+        // LOOP OUT is held by its deck: its let-go is an event too
+        if (key[1] == .loop_out) try testing.expectEqual(engine.Command.loop_out_up, try nextEvent(&running, .right));
     }
     // nothing else reached either ring
     try testing.expect(running.quiet());

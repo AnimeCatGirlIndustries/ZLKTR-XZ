@@ -40,12 +40,13 @@ events"). A command holds no pointer. The program's stop is not a command: it is
 | `tempo_reset` | | TEMPO RESET pressed. What it does goes by SHIFT as the deck holds it |
 | `loop_in`, `loop_out`, `reloop` | | LOOP IN, LOOP OUT, RELOOP/EXIT pressed ("Cues and loops") |
 | `hot_cue`, `hot_cue_up` | the hot cue's number from 0 | a pad pressed and let go in the HOT CUE pad mode ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
-| `beat_loop`, `four_beat`, `loop_in_held`, `loop_halve`, `loop_double` | a loop's length as a power of two of beats; `four_beat`, `loop_in_held`, `loop_halve` and `loop_double` nothing | a BEAT LOOP pad, 4 BEAT, LOOP IN held past the hold time |
+| `beat_loop`, `four_beat`, `loop_halve`, `loop_double` | a loop's length as a power of two of beats; `four_beat`, `loop_halve` and `loop_double` nothing | a BEAT LOOP pad; 4 BEAT going down. Nothing here sends `loop_halve` or `loop_double`: they are core's, for a program with keys of its own for them |
+| `loop_in_up`, `loop_out_up`, `four_beat_up` | | LOOP IN, LOOP OUT or 4 BEAT came up. The deck holds each of the three keys from its press to this (core's `docs/spec/deck.md`, "Beat loops"): it times 4 BEAT's and LOOP IN's holds itself, `deck.loop_hold_ms` (700) from the wake of the turn that learnt the press to the wake of the turn that finds it due, so a hold is made within one turn of its time (2.9 ms while the stream runs), and reads from the keys which end of a looping deck's loop the jog moves ("IN and OUT ADJUST") |
 | `loop_store`, `loop_call`, `loop_delete` | CALL's way, next or previous | MEMORY, CALL, DELETE |
 | `beat_jump` | a length as a power of two of beats, and on or back | a BEAT JUMP pad |
 | `slip_loop`, `slip_loop_up` | a loop's length as a power of two of beats | a SLIP LOOP pad pressed and let go |
 | `shift` | SHIFT down or up | SHIFT went down or came up, with no cool-down: the jog scrubs only while the deck holds it down, and TEMPO RESET, a hot cue's pad, 4 BEAT and LOOP IN go by it |
-| `adjust` | `none`, `in` or `out`: LOOP IN held, else LOOP OUT held | LOOP IN or LOOP OUT went down or came up; at a press, after the key's own `loop_in` or `loop_out`. On a looping deck the jog moves that end of the loop while it is held ("IN and OUT ADJUST") |
+
 | `slider` | the tempo the TEMPO slider asks, in parts a million | a reading that asks another tempo, or a reading as a level. Every one is a new reading to the tempo's rule |
 | `brake_ms`, `start_ms`, `lift_ms` | the brake's time, the start's, or the lift ramp's, in ms: each the time to change the speed by one | that time moved, one event a time. Until it is sent one the deck's is its row's default in core's settings table (`lift_ms` 100) |
 | `slip` | | SLIP pressed: the deck turns its own SLIP over. While it is on and a hand holds the platter, a loop plays or a hot cue's pad is held on a playing deck, the deck's motor's place goes on underneath and the deck is back there when they end (core's `docs/spec/deck.md`, "Slip") |
@@ -56,7 +57,7 @@ events"). A command holds no pointer. The program's stop is not a command: it is
 and so is every event after it until the ring has room for the deck to be told
 ([controls.md](controls.md), "What crosses between threads"). It is then sent `released`,
 by which it lets go every pad it took as held (a let-go may have been dropped), and every
-level as it stands: `shift`, `adjust`, the three times, `quantize_kept` as the left deck's
+level as it stands: `shift`, the three times, `quantize_kept` as the left deck's
 report says QUANTIZE, and the slider's tempo where it has been read (`step.levels`). A
 `load` or an `unload` dropped is sent again at its lane's next word (`step.unsent`). A
 key's press dropped is a press that did nothing, a `slip` or a `quantize` among them; a
@@ -91,7 +92,7 @@ track's marks are held beside it, not in it. Others read the report.
 | `tempo` | `ppm`, the deck's one tempo in parts a million; `locked`; `caught`, whether the slider writes it; `slider`, the last reading seen |
 | `settings` | `brake_ms`, `start_ms`, `lift_ms`, each set by its event |
 | `shift` | SHIFT held, set by `shift` |
-| `adjust` | LOOP IN or LOOP OUT held, set by `adjust` |
+| `keys` | LOOP IN and LOOP OUT down, and the holds of LOOP IN and 4 BEAT that wait their time (`Keys`): the deck's own, set by the keys' events going down and coming up, let go by `released` |
 | `quantize`, `slip` | QUANTIZE and SLIP on: turned over by `quantize` and `slip`; QUANTIZE set by `quantize_kept` |
 | `platter` | the platter's state, a union: `free`, `nudge`, `held`, `spin`, `scrub`, each with what it keeps ([controls.md](controls.md), "The states") |
 | `track` | `empty`, or `loaded`: the track's load of its lane (`arena.Loaded`), its length, `at` (where the next block starts), `transport` (`stopped` or `playing`), `motor`, `step` (the step the last block ended at), `slid`, `made_as` (the platter's state the last block was made in) |
@@ -120,7 +121,7 @@ What every input does in every platter state is the gating table of
 | PLAY pressed, a playing deck | stops, the playhead kept: the motor goes to nothing over the brake's time | `stop`, when the brake's time is 0 and the platter is Free or Nudge |
 | PLAY pressed, an empty deck | nothing | |
 | `tempo_reset` | the tempo's rule, below | |
-| `shift`, `adjust`, a vinyl time | the deck's field set, from the next block; SHIFT let go ends a scrub | |
+| `shift`, a vinyl time | the deck's field set, from the next block; SHIFT let go ends a scrub | |
 | `slider` | a new reading: the tempo's rule, below | |
 | `slip`, `quantize`, `quantize_kept` | the deck's SLIP or QUANTIZE turned over, or QUANTIZE set | |
 | a reply's touch edge | `platter.touched` | |
@@ -344,8 +345,8 @@ within the track (`here`).
 | `reloop` | looping | leaves the loop and plays on; the loop is `set` | |
 | `reloop` | a loop `set` | to its start, looping | `reloop` |
 | `reloop` | nothing set; empty | refused | |
-| `adjust` `in` or `out` | looping | that end moved by the jog (below); the platter has nothing of the jog, and the tracker keeps the touch | `reloop` when an end moved back past the deck sends it to the start |
-| `adjust` `none`, or the deck no longer loops | an end being moved | the jog the platter's again, as a scrub's end gives it (`platter.resumed`): held where the deck is if touched, else Free and coasting | |
+| LOOP IN or LOOP OUT down (`Keys.adjust`) | looping | that end moved by the jog (below); the platter has nothing of the jog, and the tracker keeps the touch | `reloop` when an end moved back past the deck sends it to the start |
+| both keys up, or the deck no longer loops | an end being moved | the jog the platter's again, as a scrub's end gives it (`platter.resumed`): held where the deck is if touched, else Free and coasting | |
 | `load`, `unload` | | the cue point the track's first frame, no loop, no preview | |
 
 A CUE let go is also the link not answering while CUE was down (`Tracker.lost`). A refused

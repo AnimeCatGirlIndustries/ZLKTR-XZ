@@ -111,6 +111,7 @@ pub fn format(buf: []u8, line: engine.report.Trace) []const u8 {
     return switch (line) {
         .reply => |r| std.fmt.bufPrint(buf, "r {d} {d} {d} {d} {d} {d} {d} {d}\n", .{ r.ns, r.count, r.period, @intFromBool(r.down), @intFromBool(r.touch), @intFromBool(r.play), @intFromBool(r.cue), r.wake }),
         .lost => |wake| std.fmt.bufPrint(buf, "l {d}\n", .{wake}),
+        .held => |h| std.fmt.bufPrint(buf, "h {d} {d} {d}\n", .{ h.wake, @intFromBool(h.four_beat), @intFromBool(h.loop_in) }),
         .command => |c| std.fmt.bufPrint(buf, "c {d} {t} {d} {d} {d}\n", .{ c.wake, c.kind, c.frames, @intFromBool(c.flag), c.value }),
         .state => |d| std.fmt.bufPrint(buf, "s {d} {d} {d} {d} {d} {d} {d} {t} {d} {d} {d} {d} {d} {d} {t} {d} {d}\n", .{ d.wake, @intFromBool(d.playing), d.tempo, @intFromBool(d.locked), @intFromBool(d.caught), d.frames, d.cue, d.loop, d.in, d.out, @intFromBool(d.shift), d.brake_ms, d.start_ms, d.lift_ms, d.adjust, @intFromBool(d.slip), @intFromBool(d.quantize) }),
         .block => |b| std.fmt.bufPrint(buf, "b {d} {t} {d} {d} {d} {d} {d} {d}\n", .{ b.wake, b.state, @intFromBool(b.past_newest), b.place, b.speed, b.at, b.step, b.correction }),
@@ -128,7 +129,8 @@ test "a line of the trace is its numbers, whole" {
     try testing.expectEqualStrings("c 10 shift 0 1 0\n", format(&buf, .{ .command = .of(10, .{ .shift = true }) }));
     try testing.expectEqualStrings("c 10 slider 0 0 -20000\n", format(&buf, .{ .command = .of(10, .{ .slider = -20000 }) }));
     try testing.expectEqualStrings("c 10 lift_ms 0 0 500\n", format(&buf, .{ .command = .of(10, .{ .lift_ms = 500 }) }));
-    try testing.expectEqualStrings("c 10 adjust 0 0 2\n", format(&buf, .{ .command = .of(10, .{ .adjust = .out }) }));
+    try testing.expectEqualStrings("c 10 loop_out_up 0 0 0\n", format(&buf, .{ .command = .of(10, .loop_out_up) }));
+    try testing.expectEqualStrings("h 12 1 0\n", format(&buf, .{ .held = .{ .wake = 12, .four_beat = true, .loop_in = false } }));
     try testing.expectEqualStrings("c 10 quantize_kept 0 1 0\n", format(&buf, .{ .command = .of(10, .{ .quantize_kept = true }) }));
     try testing.expectEqualStrings("c 10 beat_jump 0 1 -2\n", format(&buf, .{ .command = .of(10, .{ .beat_jump = .{ .exp = -2, .back = true } }) }));
     try testing.expectEqualStrings("c 10 slip_loop 0 0 -1\n", format(&buf, .{ .command = .of(10, .{ .slip_loop = -1 }) }));

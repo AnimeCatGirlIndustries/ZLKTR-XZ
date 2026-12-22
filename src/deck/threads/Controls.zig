@@ -262,9 +262,6 @@ quantize: bool = (loader.preferences.Preferences{}).quantize,
 /// Ticks left before the settings are kept after QUANTIZE's key, the deck not yet having
 /// said what it made of it; 0 when none is waited for.
 quantize_due: u8 = 0,
-/// Whether each deck is looping, as its last report said, for the step: what 4 BEAT's hold
-/// goes by. A report that cannot be read whole this time leaves it as it was.
-looping: [board.decks]bool = @splat(false),
 /// The screen and the jogs' displays dark, as the owner last said: the stop.
 dark: bool = false,
 /// Each deck's SHIFT held, as the power controller's reply last had it: what makes the
@@ -651,7 +648,7 @@ pub fn look(self: *Controls) void {
         self.read_seen = generation;
         self.feed(.{ .preferences = kept });
     };
-    for (self.decks, &self.decks_seen, &self.looping) |deck, *seen, *looping| {
+    for (self.decks, &self.decks_seen) |deck, *seen| {
         var report: engine.Report = undefined;
         if (deck.report.read(&report) == null) continue;
         seen.* = .{
@@ -660,11 +657,10 @@ pub fn look(self: *Controls) void {
             .clocked = report.clock.edge_frames > 0,
             .playing = report.transport == .playing,
         };
-        looping.* = report.loop.state == .looping;
     }
     self.seeLevels();
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
-    self.feed(.{ .decks = .{ .since_start_ms = now_ms, .looping = self.looping } });
+    self.feed(.{ .decks = .{ .since_start_ms = now_ms } });
     const power = &self.links[@backingInt(board.links.Id.power)];
     // what the driver holds of the outputs call: the frame carried, and the release asked
     const held = if (power.isOpen()) power.outputsState() else null;

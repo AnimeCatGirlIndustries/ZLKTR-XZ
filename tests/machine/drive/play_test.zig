@@ -404,6 +404,10 @@ fn looping(report: *const engine.Report) bool {
     return report.loop.state == .looping;
 }
 
+fn eightBeats(report: *const engine.Report) bool {
+    return report.loop.state == .looping and report.loop.out - report.loop.in == 8 * beat_frames;
+}
+
 fn loopLeft(report: *const engine.Report) bool {
     return report.loop.state == .set;
 }
@@ -427,7 +431,7 @@ fn slipAtCue(report: *const engine.Report) bool {
     return playing(report) and report.at.frame >= cue_frame and report.at.frame < under;
 }
 
-test "a track with marks in its tag, loaded under a deck's thread: the deck says its file's hot cue once the tag is read; the cue's pad takes the playing deck there, heard; a pad with no point sets one where the deck is, and SHIFT with it clears it; a loop of four beats is four of the grid's long and said so, and left by its length asked again; a slip loop's pad loops the deck while its motor's place goes on, and let go the deck is there, heard; with SLIP on a hot cue's pad held does the same" {
+test "a track with marks in its tag, loaded under a deck's thread: the deck says its file's hot cue once the tag is read; the cue's pad takes the playing deck there, heard; a pad with no point sets one where the deck is, and SHIFT with it clears it; 4 BEAT held its time is eight beats by the deck's own count; a loop of four beats is four of the grid's long and said so, and left by its length asked again; a slip loop's pad loops the deck while its motor's place goes on, and let go the deck is there, heard; with SLIP on a hot cue's pad held does the same" {
     decks = @splat(.{});
     var running: bench.Running = undefined;
     try running.beginWith(.{ .decks = &decks });
@@ -489,6 +493,20 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try testing.expect(playing(&d.report));
     try testing.expect(points.hot[set_pad].? >= before and points.hot[set_pad].? <= d.report.at.frame);
     try testing.expectEqual(@as(?u32, cue_frame), points.hot[cue_pad]);
+
+    // 4 BEAT down and held: four beats at the press and, held its time, eight. The hold is
+    // the deck's own, timed from its turns' wakes: nothing more is sent it. Let go, the loop
+    // stays; RELOOP/EXIT leaves it
+    try d.send(.four_beat);
+    try d.until(looping, "that it looped at 4 BEAT");
+    try testing.expectEqual(@as(u32, 4 * beat_frames), d.report.loop.out - d.report.loop.in);
+    try d.until(eightBeats, "that 4 BEAT held its time made eight beats");
+    try d.send(.four_beat_up);
+    far.sleepMs(50);
+    d.look();
+    try testing.expect(eightBeats(&d.report));
+    try d.send(.reloop);
+    try d.until(loopLeft, "that it had left 4 BEAT's loop");
 
     // a loop of four beats (two to the power 2) from where the deck is: four of the grid's
     // beats long, said in beats, and the deck is inside it after more than its length
