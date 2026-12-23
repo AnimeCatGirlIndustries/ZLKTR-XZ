@@ -169,9 +169,9 @@ const Replay = struct {
                     self.readings = n;
                 }
             },
-            // a key the deck held its time: what it made reads the track's grid
             // the thread's phase: no input of a deck
             'p' => {},
+            // a key the deck held its time: what it made reads the track's grid
             'h' => {
                 self.wake = try num(u64, &w);
                 try self.write(.{ .held = .{ .wake = self.wake, .four_beat = try flag(&w), .loop_in = try flag(&w) } });
