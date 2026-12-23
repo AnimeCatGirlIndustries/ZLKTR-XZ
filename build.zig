@@ -90,7 +90,7 @@ pub fn build(b: *std.Build) void {
     // ---- core is the commit build.zig.zon names, or with --fork a checkout: an image for a
     // unit is refused of a fork (zbuild/core.zig)
     const core_unpinned = b.option(bool, "core-unpinned", "Make an image for a unit of a forked core (a trial)") orelse false;
-    const core_pinned = core.requirePinned(b, core_unpinned);
+    const core_refused = core.refused(b, core_unpinned);
 
     // ---- what the programs are made of: one module per target, shared by every build
     const host_os = program.os(b, host, host_optimize);
@@ -262,10 +262,10 @@ pub fn build(b: *std.Build) void {
     // ---- the root images with the owner's keys (zbuild/root.zig): only when asked for.
     // The utility root, and the system volume made from it (zbuild/system.zig)
     const roots = root.owner(b);
-    system.steps(b, root.steps(b, roots, root.utility(b, deck_supervisor_installed, deck_release), core_pinned), core_pinned);
+    system.steps(b, root.steps(b, roots, root.utility(b, deck_supervisor_installed, deck_release), core_refused), core_refused);
 
     // ---- the recovery root (zbuild/recovery.zig): only when asked for
-    _ = root.steps(b, roots, recovery.description(b, recovery_parts), core_pinned);
+    _ = root.steps(b, roots, recovery.description(b, recovery_parts), core_refused);
 
     // ---- the emulator's stick image (zbuild/stick.zig): only when asked for
     stick.steps(b);

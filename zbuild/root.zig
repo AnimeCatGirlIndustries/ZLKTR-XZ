@@ -303,15 +303,15 @@ pub const Made = struct {
 };
 
 /// The description's two steps, `<step>` and `<step>-publish`, for its image with the
-/// owner's keys. `pinned`, where there is one, must hold before either is made (zbuild/core.zig).
-pub fn steps(b: *std.Build, with: Owner, d: Root, pinned: ?*std.Build.Step) Made {
+/// owner's keys. Where the build is `refused` (zbuild/core.zig) each step is that refusal
+/// alone, and nothing of the image is made.
+pub fn steps(b: *std.Build, with: Owner, d: Root, refused: ?*std.Build.Step) Made {
     const made = image(b, d, with.keys);
 
     // the manifest, written every time: it names the commit, which is not an input of the image
     const manifest = b.addRunArtifact(with.tool);
     manifest.has_side_effects = true;
     manifest.stdio = .inherit;
-    if (pinned) |step| manifest.step.dependOn(step);
     manifest.addArgs(&.{ "manifest", d.kind, d.step });
     manifest.addFileArg(made);
     manifest.addFileArg(with.keys);
@@ -325,7 +325,7 @@ pub fn steps(b: *std.Build, with: Owner, d: Root, pinned: ?*std.Build.Step) Made
     for (d.tools) |t| manifest.addArg(b.fmt("--tool={s}={s}={s}", .{ t.command, t.path, t.package orelse "" }));
     if (d.kernel_variant) |variant| manifest.addArg(b.fmt("--kernel-variant={s}", .{variant}));
     const install = b.addInstallDirectory(.{ .source_dir = out, .install_dir = .prefix, .install_subdir = d.installed(b) });
-    b.step(d.step, b.fmt("Make the {s} root image (needs Docker and the SSH keys' file; the network for a pinned package not in the store)", .{d.kind})).dependOn(&install.step);
+    b.step(d.step, b.fmt("Make the {s} root image (needs Docker and the SSH keys' file; the network for a pinned package not in the store)", .{d.kind})).dependOn(refused orelse &install.step);
 
     const publish = b.addRunArtifact(with.tool);
     publish.has_side_effects = true;
@@ -334,7 +334,7 @@ pub fn steps(b: *std.Build, with: Owner, d: Root, pinned: ?*std.Build.Step) Made
     publish.addDirectoryArg(out);
     publish.addArgs(&.{ image_name, with.store });
     publish.step.dependOn(&install.step);
-    b.step(b.fmt("{s}-publish", .{d.step}), b.fmt("Make the {s} root image and copy it to the root store, under its SHA-256", .{d.kind})).dependOn(&publish.step);
+    b.step(b.fmt("{s}-publish", .{d.step}), b.fmt("Make the {s} root image and copy it to the root store, under its SHA-256", .{d.kind})).dependOn(refused orelse &publish.step);
     return .{ .tool = with.tool, .described = out, .store = with.store };
 }
 

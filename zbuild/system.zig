@@ -163,14 +163,13 @@ fn sortedDirs(b: *std.Build) *std.Build.Step.Compile {
 
 /// The steps `system-volume` and `system-volume-publish`, for the volume made from the root
 /// image with the owner's keys.
-pub fn steps(b: *std.Build, made: root.Made, pinned: ?*std.Build.Step) void {
+pub fn steps(b: *std.Build, made: root.Made, refused: ?*std.Build.Step) void {
     const file_system = image(b, made.described.path(b, root.image_name));
 
     // the manifest, written every time: it names the commit, which is not an input of the image
     const manifest = b.addRunArtifact(made.tool);
     manifest.has_side_effects = true;
     manifest.stdio = .inherit;
-    if (pinned) |step| manifest.step.dependOn(step);
     manifest.addArg("volume");
     manifest.addFileArg(file_system);
     manifest.addDirectoryArg(made.described);
@@ -181,7 +180,7 @@ pub fn steps(b: *std.Build, made: root.Made, pinned: ?*std.Build.Step) void {
     for (mount_points) |path| manifest.addArg(b.fmt("--directory={s}", .{path}));
     for (nodes) |node| manifest.addArg(b.fmt("--node={s}", .{node.line(b)}));
     const install = b.addInstallDirectory(.{ .source_dir = out, .install_dir = .prefix, .install_subdir = installed });
-    b.step("system-volume", "Make the system volume, the root on the unit's flash (needs Docker and the SSH keys' file; the network for a pinned package not in the store)").dependOn(&install.step);
+    b.step("system-volume", "Make the system volume, the root on the unit's flash (needs Docker and the SSH keys' file; the network for a pinned package not in the store)").dependOn(refused orelse &install.step);
 
     const publish = b.addRunArtifact(made.tool);
     publish.has_side_effects = true;
@@ -190,7 +189,7 @@ pub fn steps(b: *std.Build, made: root.Made, pinned: ?*std.Build.Step) void {
     publish.addDirectoryArg(out);
     publish.addArgs(&.{ image_name, made.store });
     publish.step.dependOn(&install.step);
-    b.step("system-volume-publish", "Make the system volume and copy it to the root store, under its SHA-256").dependOn(&publish.step);
+    b.step("system-volume-publish", "Make the system volume and copy it to the root store, under its SHA-256").dependOn(refused orelse &publish.step);
 }
 
 /// The tests of the flash layout's numbers and of what is worked out from them: run on the

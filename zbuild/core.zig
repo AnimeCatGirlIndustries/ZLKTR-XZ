@@ -6,7 +6,12 @@
 //! for twice with the same pair, the build gives the same modules.
 //!
 //! `zig build --fork=DIRECTORY` compiles a checkout of core in the commit's place, to try a
-//! change in both. What is made for a unit is refused of a fork (`requirePinned`).
+//! change in both. What is made for a unit is refused of a fork (`refused`).
+//!
+//! Zig checks a package against its hash when it fetches it, and not again: the copy under
+//! `zig-pkg/` is taken as fetched, and the commit in the URL is read only by `zig fetch`.
+//! The commit moves by `zig fetch --save` alone; a build from a clean checkout, as the
+//! checks on GitHub are, is what shows a commit and a hash that do not agree.
 const std = @import("std");
 
 const named: struct { url: []const u8, hash: []const u8 } = blk: {
@@ -17,18 +22,24 @@ const named: struct { url: []const u8, hash: []const u8 } = blk: {
 /// The commit of core build.zig.zon names: the text after `#` in its URL.
 pub const commit: []const u8 = named.url[std.mem.indexOfScalar(u8, named.url, '#').? + 1 ..];
 
-/// The directory of the core given with `--fork`, or null where the build compiles the
-/// commit. A fetched package's directory is named by its hash; a fork's is not.
-pub fn fork(b: *std.Build) ?[]const u8 {
-    const directory = b.dependency("zlktr_core", .{}).builder.root.root_dir.path orelse ".";
-    return if (std.mem.endsWith(u8, directory, named.hash)) null else directory;
+/// The core given with `--fork`, or null where the build compiles the commit. The fetched
+/// package is the directory `zig-pkg/HASH` of this build; any other is a fork.
+pub fn fork(b: *std.Build) ?*std.Build.Dependency {
+    const io = b.graph.io;
+    const dependency = b.dependency("zlktr_core", .{});
+    var fetched_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    var given_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const fetched = fetched_buffer[0 .. b.root.root_dir.handle.realPathFile(io, b.pathJoin(&.{ "zig-pkg", named.hash }), &fetched_buffer) catch return dependency];
+    const given = given_buffer[0 .. dependency.builder.root.root_dir.handle.realPath(io, &given_buffer) catch return dependency];
+    return if (std.mem.eql(u8, given, fetched)) null else dependency;
 }
 
-/// What must hold before something for a unit is made: null where it does, a step that
-/// fails where the core is a fork and `trial` is not given.
-pub fn requirePinned(b: *std.Build, trial: bool) ?*std.Build.Step {
-    const directory = fork(b) orelse return null;
+/// Where core is a fork and `trial` is not given: the step that says so and fails, which a
+/// step that makes something for a unit is then made of alone. Null otherwise.
+pub fn refused(b: *std.Build, trial: bool) ?*std.Build.Step {
+    const forked = fork(b) orelse return null;
     if (trial) return null;
+    const directory = forked.builder.root.root_dir.path orelse ".";
     return &b.addFail(b.fmt("refused: this step makes an image for a unit, and core is the fork at {s}, not commit {s} of build.zig.zon. Build without --fork, or pass -Dcore-unpinned for a trial; the build's version names the core it was made of", .{ directory, commit })).step;
 }
 

@@ -38,18 +38,21 @@ pub fn config(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
 pub fn version(b: *std.Build) std.Build.LazyPath {
     const script =
         \\core=$0
-        \\fork=$1
         \\commit=$(git rev-parse --short=12 HEAD) || exit 1
         \\changed=false
         \\git diff --quiet HEAD -- || changed=true
-        \\if [ -n "$fork" ]; then
-        \\    core=$(git -C "$fork" rev-parse --short=12 HEAD) || exit 1
-        \\    git -C "$fork" diff --quiet HEAD -- || changed=true
+        \\if [ "$#" -gt 0 ]; then
+        \\    prefix=$(git -C "$1" rev-parse --show-prefix) || exit 1
+        \\    [ -z "$prefix" ] || { echo "the forked core at $1 is not a git checkout of its own" >&2; exit 1; }
+        \\    core=$(git -C "$1" rev-parse --short=12 HEAD) || exit 1
+        \\    git -C "$1" diff --quiet HEAD -- || changed=true
         \\fi
         \\printf '//! The build'"'"'s version, written by the build (zbuild/program.zig, `version`).\n'
         \\printf 'pub const commit = "%s";\npub const changed = %s;\npub const core = "%s";\n' "$commit" "$changed" "$core"
     ;
-    const run = b.addSystemCommand(&.{ "sh", "-euc", script, core.commit[0..12], core.fork(b) orelse "" });
+    const run = b.addSystemCommand(&.{ "sh", "-euc", script, core.commit[0..12] });
+    // the fork's directory as the build knows it, wherever the build was started from
+    if (core.fork(b)) |forked| run.addDirectoryArg(forked.path("."));
     run.setCwd(b.path("."));
     run.has_side_effects = true;
     return run.captureStdOut(.{ .basename = "build_version.zig" });

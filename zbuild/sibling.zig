@@ -1,5 +1,5 @@
-//! Where the projects beside this one are: the kernel's, the emulator's, the shared
-//! library's, the controller's. A build finds them from git's common directory, which is
+//! Where the projects beside this one are: the kernel's, the emulator's, the
+//! controller's. A build finds them from git's common directory, which is
 //! the same from a checkout and from every worktree of it under `.claude/worktrees/`. Three
 //! layouts:
 //!
