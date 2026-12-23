@@ -331,8 +331,8 @@ pub const TraceCommand = struct {
     /// of beats back. False for any other.
     flag: bool,
     /// The command's one number: a hot cue's, pressed or let go; a beat loop's, a slip
-    /// loop's (pressed or let go) or a beat jump's power of two; the slider's parts a
-    /// million; a vinyl time's ms; the loop's end held (`Adjust`'s number). 0 for any other.
+    /// loop's (pressed or let go) or a beat jump's power of two; the slider's place, parts
+    /// a million of its travel; a vinyl time's ms; the loop's end held (`Adjust`'s number). 0 for any other.
     value: i32 = 0,
 
     /// A command as the trace says it, taken at the wake `wake`.
@@ -352,7 +352,8 @@ pub const TraceCommand = struct {
             .value = switch (sent_) {
                 .pad, .pad_up => |n| n,
                 .pad_mode => |mode| @backingInt(mode),
-                .slider => |ppm| ppm,
+                .slide => |place| place,
+                .tempo_range_kept => |range| range,
                 .brake_ms, .start_ms, .lift_ms => |ms| ms,
                 else => 0,
             },
@@ -575,8 +576,8 @@ const said: Device = .{
     .phase = .running,
 };
 
-test "a report is 104 bytes: the deck's view, 56, and what its thread adds" {
-    try testing.expectEqual(56, @sizeOf(deck.View));
+test "a report is 104 bytes: the deck's view, 60, and what its thread adds" {
+    try testing.expectEqual(60, @sizeOf(deck.View));
     try testing.expectEqual(104, @sizeOf(Report));
 }
 
@@ -635,7 +636,7 @@ test "an empty deck's report: no load, no length, stopped, its tempo and the dev
     var a: Small = undefined;
     a.init(&memory);
     var out: [block.block_frames][2]f32 = undefined;
-    const tempo = sent(.{}, .{ .command = .{ .slider = -40_000 } }).deck;
+    const tempo = sent(.{}, .{ .command = .{ .slide = -400_000 } }).deck;
     const r = deck.make(Small, &a, &out, tempo, deck.step(tempo, &idle, deck_limits, 0));
     const report = of(&r.deck, .of(&r), said, true);
     try testing.expect(report.touch);
@@ -660,7 +661,7 @@ test "a playing deck's report: its load, its length, where its next block starts
     sample.store(a.bytes(ticket).?, &@as([256][2]i32, @splat(.{ 0, 0 })));
     std.debug.assert(a.publish(ticket) == .done);
     var d = sent(.{}, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 3000 } } }).deck;
-    d = sent(d, .{ .command = .{ .slider = 100_000 } }).deck;
+    d = sent(d, .{ .command = .{ .slide = 1_000_000 } }).deck;
     d = sent(d, play).deck;
     var out: [block.block_frames][2]f32 = undefined;
     const r = deck.make(Small, &a, &out, d, deck.step(d, &idle, deck_limits, 0));

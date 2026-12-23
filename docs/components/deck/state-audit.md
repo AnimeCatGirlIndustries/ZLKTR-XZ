@@ -150,6 +150,19 @@ A key's press dropped did nothing: the lost-press case is closed as a rule,
 since no held key outlives it and no level stays wrong. `fade` and `start`
 were dropped as any event was, until step 10 took them off the ring.
 
+Built: step 9, the range. The tempo's range is the deck's: one of Core's
+ranges (the settings row `tempo.range`: 8, 10 and 50 parts a hundred, a deck
+beginning at 10, the owner's choice), each deck its own, changed by TEMPO
+RANGE's event alone. The slider's event is where the slider stands, and the
+deck makes it a tempo over its range; a change of range moves a tempo the
+slider writes at once. The controls' range constant and the jog display's
+copied byte are gone: the display's range and what a drive keeps are read
+from the deck's report ([deck.md](spec/deck.md), "The tempo"). Not built:
+master tempo, which needs a resampler that holds pitch; the key is known and
+bound to nothing. The screen draws no range. Checked on the emulator at the
+links' far end; the key's row and what the jog draws for 8 and 50 are not
+seen at the unit.
+
 Built: step 10, in part. `fade` and `start` are no longer cases of Core's
 `Command` and do not ride the deck's ring: the owner of the machine's state
 sets them in one atomic byte of the deck thread's shared state, which the

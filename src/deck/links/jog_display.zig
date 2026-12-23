@@ -79,8 +79,14 @@ pub const View = struct {
     /// slider and TEMPO RESET move, not the slider's reading. The stock
     /// program sends it with no track loaded too.
     tempo: i16 = 0,
+    /// The deck's tempo range, as the display can say it.
+    range: Range = .ten,
     track: Track = .empty,
 };
+
+/// The tempo ranges a jog's display can say, as status byte 16 holds them: 6, 10 and 16
+/// parts a hundred, and WIDE (100).
+pub const Range = enum(u3) { six = 1, ten = 2, sixteen = 3, wide = 4 };
 
 /// The hot cues a jog's list holds: the eight entries of a `3f`.
 pub const hot_cues = 8;
@@ -346,14 +352,10 @@ const second_head = [2]u8{ 0x01, 0xc0 };
 /// Status byte 15: on air (bit 1, the mixer's on-air flag blinking every 500 ms), auto cue
 /// (bit 2), the remaining-time mode (bit 3), the jog touched (bit 4). Auto cue set, as at rest.
 const status_15: u8 = 0x04;
-/// Status byte 16: master tempo (bit 2) and the tempo range (bits 4 to 6: 6, 10, 16, 100 %
-/// as 1 to 4). copied: as the load capture had them, the left deck at 100 % and the right at
-/// 10 % with master tempo on; the decks' own are not sent yet.
-fn status16(deck: board.Deck) u8 {
-    return switch (deck) {
-        .left => 0x40,
-        .right => 0x24,
-    };
+/// Status byte 16: master tempo (bit 2) and the tempo range (bits 4 to 6, a `Range`). Master
+/// tempo is never set: no deck keeps a track's pitch as its tempo moves.
+fn status16(range: Range) u8 {
+    return @as(u8, @backingInt(range)) << 4;
 }
 /// Status byte 17: vinyl mode (bits 0, 1), the deck's SLIP on (bit 3), synced (bits 4, 5),
 /// the master's colour mode (bits 6, 7; `01` not the master). Vinyl mode 1 and not the master.
@@ -467,10 +469,10 @@ fn heard(bpm: u16, tempo: i16) u32 {
 }
 
 /// The status record's fields, bytes 14 to 75 of the frame.
-fn writeStatus(r: *[frame_len]u8, deck: board.Deck, view: View, slip: bool) void {
+fn writeStatus(r: *[frame_len]u8, view: View, slip: bool) void {
     r[14] = transportOf(view.track);
     r[15] = status_15;
-    r[16] = status16(deck);
+    r[16] = status16(view.range);
     r[17] = status17(slip);
     r[18] = status_18;
     r[21] = status21(view.track);
@@ -559,7 +561,7 @@ pub fn frame(record: Record, deck: board.Deck, mode: Mode, lights: Lights, slip:
     out[12] = sideOf(deck);
     out[13] = kindOf(record.body);
     switch (record.body) {
-        .status => |view| writeStatus(out, deck, view, slip),
+        .status => |view| writeStatus(out, view, slip),
         .cue_points, .memory_hot_cues, .artwork_clear => writeOneFragment(out),
         .hot_cues => |list| {
             writeOneFragment(out);
@@ -779,7 +781,8 @@ const witness = hex("0000000012220f8301406db710210c044041010000fe8000008c000513c
 
 test "the captured status frame is rebuilt from its view, but for the byte copied that moves and the driver's counter and check" {
     var out: [frame_len]u8 = undefined;
-    const view: View = .{ .tempo = 0, .track = .{ .loaded = .{
+    // the capture's deck was at its widest range, master tempo off
+    const view: View = .{ .tempo = 0, .range = .wide, .track = .{ .loaded = .{
         .id = 1,
         .transport = .cued,
         .playhead = 140,
@@ -825,6 +828,14 @@ fn statusOf(view: View, deck: board.Deck) [frame_len]u8 {
     const lights: Lights = if (view.track == .loaded) held_lights else .{ .loop_in = true, .loop_out = true };
     frame(.{ .number = 7, .held = view.track == .loaded, .body = .{ .status = view } }, deck, .info, lights, false, &out);
     return out;
+}
+
+test "status byte 16 is the deck's tempo range in bits 4 to 6, and master tempo's bit never set" {
+    for ([_]struct { Range, u8 }{ .{ .six, 0x10 }, .{ .ten, 0x20 }, .{ .sixteen, 0x30 }, .{ .wide, 0x40 } }) |r| {
+        for (std.enums.values(board.Deck)) |deck| try testing.expectEqual(r[1], statusOf(.{ .range = r[0] }, deck)[16]);
+    }
+    // a view that says nothing of the range: 10
+    try testing.expectEqual(@as(u8, 0x20), statusOf(.{}, .left)[16]);
 }
 
 test "no track: the transport 08, no length, every position none, no tempo; the slider's offset still sent" {

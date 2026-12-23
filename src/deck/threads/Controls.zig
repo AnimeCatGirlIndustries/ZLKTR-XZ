@@ -220,10 +220,10 @@ const JogDisplay = struct {
     lights: jog_view.DeckLights.State = .{},
 };
 
-/// The ticks the settings wait for a deck's report after QUANTIZE's key: a deck turns
-/// several times a tick, so one is enough for a deck that runs, and a second allows a
-/// report read while it was written.
-const quantize_ticks = 2;
+/// The ticks the settings wait for a deck's report after QUANTIZE's key or TEMPO RANGE's: a
+/// deck turns several times a tick, so one is enough for a deck that runs, and a second
+/// allows a report read while it was written.
+const kept_ticks = 2;
 
 shared: *Shared,
 decks: [board.decks]Deck,
@@ -249,13 +249,13 @@ selection_read_ns: u64 = 0,
 /// the stream running in fact (the bit and frame clocks are the processor's; the SoC's port
 /// only answers them). A report that cannot be read whole this time leaves it as it was.
 decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
-/// The decks' QUANTIZE as the left deck's last report said (`seeLevels`): what a drive is
-/// given to keep. It is as the settings have it until a deck reports: a deck begins with
-/// the same.
-quantize: bool = (loader.preferences.Preferences{}).quantize,
-/// Ticks left before the settings are kept after QUANTIZE's key, the deck not yet having
-/// said what it made of it; 0 when none is waited for.
-quantize_due: u8 = 0,
+/// The decks' QUANTIZE as the left deck's last report said, and each deck's tempo range as
+/// its own did (`seeLevels`): what a drive is given to keep. It is as the settings have it
+/// until a deck reports: a deck begins with the same.
+kept: step.Kept = .{},
+/// Ticks left before the settings are kept after QUANTIZE's key or TEMPO RANGE's, the deck
+/// not yet having said what it made of it; 0 when none is waited for.
+kept_due: u8 = 0,
 /// The screen and the jogs' displays dark, as the owner last said: the stop.
 dark: bool = false,
 /// Each deck's SHIFT held, as the power controller's reply last had it: what makes the
@@ -534,34 +534,43 @@ pub fn feed(self: *Controls, input: step.Input) void {
         .lane, .decks, .preferences, .listing, .pairing, .browse_refused => os.sys.monotonicNs(),
     };
     self.apply(step.step(&self.state, input), ns);
-    if (self.state.changed != self.published_changed and self.quantize_due == 0) self.publishPreferences();
+    if (self.state.changed != self.published_changed and self.kept_due == 0) self.publishPreferences();
 }
 
-/// The decks' QUANTIZE, as the left deck's report says: the deck's own, kept from here. The
-/// screen and the jogs read each deck's levels in its report. QUANTIZE is the left deck's: its key is one for both. After its key the
-/// settings are kept once the deck says what it made of it, or `quantize_ticks` ticks on if
-/// it has said nothing new (pressed twice, or its press lost).
+/// What the decks hold that a drive keeps, as their reports say: the decks' own, kept from
+/// here. QUANTIZE is the left deck's, its key one for both; a tempo range is each deck's.
+/// The screen and the jogs read each deck's levels in its report. After either key the
+/// settings are kept once the deck says what it made of it, or `kept_ticks` ticks on if it
+/// has said nothing new (QUANTIZE pressed twice, TEMPO RANGE gone all the way round, or a
+/// press lost).
 fn seeLevels(self: *Controls) void {
-    var quantize_moved = false;
+    var moved = false;
     var report: engine.Report = undefined;
-    if (self.decks[@backingInt(board.Deck.left)].report.read(&report) != null and self.quantize != report.view.quantize) {
-        self.quantize = report.view.quantize;
-        quantize_moved = true;
+    for (&self.decks, &self.kept.tempo_range, std.enums.values(board.Deck)) |*of, *range, deck| {
+        if (of.report.read(&report) == null) continue;
+        if (deck == .left and self.kept.quantize != report.view.quantize) {
+            self.kept.quantize = report.view.quantize;
+            moved = true;
+        }
+        if (range.* != report.view.range) {
+            range.* = report.view.range;
+            moved = true;
+        }
     }
-    if (quantize_moved) {
+    if (moved) {
         // what a hand has changed is kept as the deck now says it, whenever it says it
-        self.quantize_due = 0;
+        self.kept_due = 0;
         if (self.state.changed != 0) self.publishPreferences();
-    } else if (self.quantize_due != 0) {
-        self.quantize_due -= 1;
-        if (self.quantize_due == 0 and self.state.changed != self.published_changed) self.publishPreferences();
+    } else if (self.kept_due != 0) {
+        self.kept_due -= 1;
+        if (self.kept_due == 0 and self.state.changed != self.published_changed) self.publishPreferences();
     }
 }
 
 /// The settings kept on a drive, as the step holds them and the decks report, published
 /// for the disk thread, and the thread woken to see them.
 fn publishPreferences(self: *Controls) void {
-    const held = step.preferences(&self.state, self.quantize);
+    const held = step.preferences(&self.state, self.kept);
     self.shared.preferences.publish(&held);
     self.published_changed = self.state.changed;
     os.sys.signal(self.disk.wake);
@@ -805,8 +814,8 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
 fn apply(self: *Controls, effects: step.Effects, ns: u64) void {
     for (effects.slice()) |effect| switch (effect) {
         .deck => |to| {
-            // QUANTIZE pressed: what is kept waits for the deck's word on it
-            if (to.command == .quantize) self.quantize_due = quantize_ticks;
+            // QUANTIZE or TEMPO RANGE pressed: what is kept waits for the deck's word on it
+            if (to.command == .quantize or to.command == .tempo_range) self.kept_due = kept_ticks;
             self.send(to.deck, .at(ns, to.command));
         },
         .disk => |request| self.ask(request),
@@ -918,7 +927,7 @@ fn recover(self: *Controls, deck: board.Deck) void {
     const d = @backingInt(deck);
     if (!self.lost[d]) return;
     const ring = self.decks[d].commands;
-    const levels = step.levels(&self.state, deck, self.quantize);
+    const levels = step.levels(&self.state, deck, self.kept);
     if (engine.command.Ring.capacity - ring.len() < 1 + levels.len) return;
     // told now: after every event the deck has been sent
     const now = os.sys.monotonicNs();

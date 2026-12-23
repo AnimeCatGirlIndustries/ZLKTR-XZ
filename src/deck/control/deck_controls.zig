@@ -34,18 +34,9 @@ pub const knob_line: control.catchup.Line = .{
 /// SHIFT's and JOG MODE's cool-down, as core's `Hold` takes it.
 pub const cool_down_ns: u64 = config.control.shift_cool_down_ms * std.time.ns_per_ms;
 
-/// The TEMPO sliders' line, as core's `tempo.ppm` takes it with a slider's calibration
-/// (`config.control.sliders`).
-pub const tempo_line: control.tempo.Line = .{
-    .hold = config.control.tempo_hold,
-    .range_ppm = config.control.tempo_range_ppm,
-};
-
 comptime {
     // a slider a deck, by the deck's number
     std.debug.assert(config.control.sliders.len == board.decks);
-    // what a slider can ask is inside what a deck holds any tempo to
-    std.debug.assert(config.control.tempo_range_ppm <= config.deck.tempo_limit_ppm);
     // each slider has room either side of its hold
     const hold: i32 = config.control.tempo_hold;
     for (config.control.sliders) |s| std.debug.assert(@as(i32, s.bottom) < @as(i32, s.centre) - hold and @as(i32, s.centre) + hold < @as(i32, s.top));
@@ -62,8 +53,9 @@ pub const Deck = struct {
     vinyl: Vinyl = .{},
     /// When the deck's overlay last began to show and was last adjusted: the screen's.
     overlay: overlay_times.Times = .{},
-    /// The TEMPO slider's reading as the tempo it asks, parts a million; null before it
-    /// was read. Kept to send the deck a reading only when it asks another tempo.
+    /// Where the TEMPO slider stood when its deck was last sent it, parts a million of its
+    /// travel; null before it was read. Kept to send the deck a reading only when the
+    /// slider stands elsewhere.
     slider: ?i32 = null,
 
     /// Whether SHIFT is down now: what the deck is sent. The cool-down is not down.
@@ -101,13 +93,13 @@ pub const Deck = struct {
     }
 
     /// The slider read as asking `ppm`; a level is where it stands. Whether the deck is to
-    /// be given it: when it asks another tempo, or as a level (a link's first reply, or the
+    /// be given it: when it stands elsewhere, or as a level (a link's first reply, or the
     /// first after a gap). A slider's readings wander at rest, and most of that is the same
-    /// tempo, which the deck has.
-    pub fn slide(self: *Deck, ppm: i32, level: bool) bool {
+    /// place, which the deck has.
+    pub fn slide(self: *Deck, place: i32, level: bool) bool {
         const last = self.slider;
-        if (!level) if (last) |s| if (s == ppm) return false;
-        self.slider = ppm;
+        if (!level) if (last) |s| if (s == place) return false;
+        self.slider = place;
         return true;
     }
 };

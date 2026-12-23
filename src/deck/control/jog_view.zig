@@ -52,13 +52,18 @@ const micro_bpm_a_hundredth = 10_000;
 /// The view of the deck `report` describes, its playhead where the deck is heard at `t_ns`
 /// (`engine.Report.heardFrame`, as the main screen draws it); `grid` its track's grid, null
 /// when none is known of the report's load.
+/// What the jog's display says for each of a deck's ranges, by the range's place
+/// (`config.deck.tempo_ranges_jog`).
+const ranges_said: [core.control.tempo.ranges_ppm.len]jog_display.Range = config.deck.tempo_ranges_jog;
+
 pub fn of(report: engine.Report, grid: ?*const Grid, t_ns: u64) View {
     // a tempo is held to the deck's limit, 100%: in hundredths of a percent it fits
     const tempo: i16 = @intCast(std.math.clamp(@divTrunc(report.view.tempo, ppm_a_hundredth), std.math.minInt(i16), std.math.maxInt(i16)));
-    const loaded = report.view.of orelse return .{ .tempo = tempo };
+    const range = ranges_said[report.view.range];
+    const loaded = report.view.of orelse return .{ .tempo = tempo, .range = range };
     // where it is heard: before the first frame is the start, past the end the end
     const at = if (report.view.at.frame == Position.before_start.frame) 0 else report.heardFrame(t_ns);
-    return .{ .tempo = tempo, .track = .{ .loaded = .{
+    return .{ .tempo = tempo, .range = range, .track = .{ .loaded = .{
         .id = @bitCast(loaded),
         .transport = switch (report.view.transport) {
             .playing => .playing,
@@ -134,6 +139,21 @@ test "an empty deck: no track, its tempo still shown, in hundredths of a percent
     const v = of(reportOf(null, 0, 0, 25_000, .stopped), null, 0);
     try testing.expectEqual(@as(i16, 250), v.tempo);
     try testing.expect(v.track == .empty);
+}
+
+test "a deck's tempo range as its jog says it: 8 as 6, 10 as 10, 50 as WIDE, with a track or none" {
+    const said = [_]jog_display.Range{ .six, .ten, .wide };
+    try testing.expectEqualSlices(u32, &.{ 80_000, 100_000, 500_000 }, &core.control.tempo.ranges_ppm);
+    for (said, 0..) |range, place| {
+        var report = reportOf(null, 0, 0, 0, .stopped);
+        report.view.range = @intCast(place);
+        try testing.expectEqual(range, of(report, null, 0).range);
+        report = reportOf(.{ .lane = 0, .load = 1 }, 0, 44_100, 0, .playing);
+        report.view.range = @intCast(place);
+        try testing.expectEqual(range, of(report, null, 0).range);
+    }
+    // a deck that has said nothing of its range is at 10
+    try testing.expectEqual(jog_display.Range.ten, of(reportOf(null, 0, 0, 0, .stopped), null, 0).range);
 }
 
 test "a loaded deck: its load as the view's number, the playhead, the length and the cue in milliseconds, its transport" {

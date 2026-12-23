@@ -391,6 +391,7 @@ codec, which writes only what is not the table's default (a file of the defaults
 | `mixer.eq_curve` | one for the machine: `equalizer`, `isolator` | `equalizer` |
 | `mixer.master_eq` | one for the machine: `master_out`, `master_out_and_booth` | `master_out` |
 | `mixer.peak_limiter` | one for the machine | on |
+| `tempo.range` | a deck's: its tempo range, `8`, `10` or `50`, as TEMPO RANGE last left it ([deck.md](deck.md), "The tempo") | `10` |
 | `quantize` | one for the machine: QUANTIZE, as its key last left it ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") | on |
 
 A value both decks share is one line; one they do not is a line a deck

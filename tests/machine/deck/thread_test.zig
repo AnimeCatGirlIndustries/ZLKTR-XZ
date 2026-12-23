@@ -159,9 +159,10 @@ const Running = struct {
         pressPlay(jogOf(self.which));
     }
 
-    /// The tempo slider read at `ppm`, sent as the controls send it.
+    /// The tempo slider read where it asks `ppm` over the range a deck begins at, a tenth,
+    /// sent as the controls send it.
     fn tempo(self: *Running, ppm: i32) void {
-        std.debug.assert(self.shared.commands.push(&.at(os.sys.monotonicNs(), .{ .slider = ppm })));
+        std.debug.assert(self.shared.commands.push(&.at(os.sys.monotonicNs(), .{ .slide = ppm * 10 })));
     }
 
     /// The deck's report and counts as they now stand: a read that met a write keeps the

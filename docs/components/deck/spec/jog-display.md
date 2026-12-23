@@ -103,7 +103,7 @@ Two encodings of a time:
 |---:|---:|---|---|---|---|
 | 14 | 1 | `08` | `0c` at the cue, `08` playing, `0a` paused; bit 0 set while slip holds the deck away, which opens 46 to 49 to the jog | `transportOf`, `Loaded.slip` | named |
 | 15 | 1 | `04`: auto cue | the same | `status_15` | as captured; on air, the time mode and the touch not sent |
-| 16 | 1 | master tempo and the tempo range: `40` left, `24` right | the same | `status16` | as captured: the decks' own are not sent |
+| 16 | 1 | the deck's tempo range in bits 4 to 6: `10` 6%, `20` 10%, `30` 16%, `40` WIDE; master tempo's bit 2 never set | the same | `status16`, `Range` | the range named, the deck's own (8% said as 6%, 50% as WIDE: `config.deck.tempo_ranges_jog`, a choice not seen at the unit); master tempo not built |
 | 17 | 1 | `41`: vinyl mode, not the master; `49` with the deck's SLIP on (bit 3) | the same | `status17` | as captured; SLIP named |
 | 18 | 1 | `01` | the same | `status_18` | as captured; the jog does not read it |
 | 21 | 1 | `5e` | `de`; `fe` with a BPM | `status21` | named: the BPM valid (bit 5) and the times valid (bit 7) from the view; bit 4 set, as in every capture |
@@ -313,8 +313,10 @@ sample.
 - The strip is sent once a load, when the overview is whole: it is not sent again as the
   overview grows, and every column has one colour.
 - A picture of any other form than the one `pictureFits` takes is not shown.
-- The status fields sent as captured (tempo range, master tempo, vinyl mode, the track's
-  number, the key) are the capture's values, not the deck's.
+- The status fields sent as captured (vinyl mode, the track's number, the key) are the
+  capture's values, not the deck's.
+- The jog's display has no 8% and no 50% range: a deck at 8% is said as 6% and one at 50%
+  as WIDE. What the display draws for either, and for the codes 0 and 5 to 7, is not seen.
 - No capture holds a time past a minute.
 - What each mode draws on the jog is not stated anywhere in the code.
 - No test steps the mode by a touch (`step.zig`, the `.jog_display` case), and no machine

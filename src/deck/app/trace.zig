@@ -129,7 +129,7 @@ test "a line of the trace is its numbers, whole" {
     try testing.expectEqualStrings("c 10 load 44100 0 0\n", format(&buf, .{ .command = .{ .wake = 10, .kind = .load, .frames = 44100, .flag = false } }));
     try testing.expectEqualStrings("c 10 pad 0 0 3\n", format(&buf, .{ .command = .of(10, .{ .pad = 3 }) }));
     try testing.expectEqualStrings("c 10 shift 0 1 0\n", format(&buf, .{ .command = .of(10, .{ .shift = true }) }));
-    try testing.expectEqualStrings("c 10 slider 0 0 -20000\n", format(&buf, .{ .command = .of(10, .{ .slider = -20000 }) }));
+    try testing.expectEqualStrings("c 10 slide 0 0 -200000\n", format(&buf, .{ .command = .of(10, .{ .slide = -200000 }) }));
     try testing.expectEqualStrings("c 10 lift_ms 0 0 500\n", format(&buf, .{ .command = .of(10, .{ .lift_ms = 500 }) }));
     try testing.expectEqualStrings("c 10 loop_out_up 0 0 0\n", format(&buf, .{ .command = .of(10, .loop_out_up) }));
     try testing.expectEqualStrings("h 12 1 0\n", format(&buf, .{ .held = .{ .wake = 12, .four_beat = true, .loop_in = false } }));

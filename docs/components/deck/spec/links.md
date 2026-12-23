@@ -120,7 +120,7 @@ no stream of bad records holds a turn.
 | 8, `0x40`, `0x80` | `memory`, `delete` left | CUE/LOOP MEMORY and DELETE, 1 while down | as 6 |
 | 9, `0x01` | `reloop` left | RELOOP/EXIT, 1 while down | as 6 |
 | 9, `0x02` | `slip` left | SLIP, 1 while down | as 6 |
-| 8, `0x08` | known, bound to nothing | TEMPO RANGE, 1 while down | as 6 |
+| 8, `0x08` | `tempo_range` left | TEMPO RANGE, 1 while down | as 6 |
 | 9, `0x04`, `0x10`, `0x20`, `0x40` | known, bound to nothing | REVERSE, MASTER, BEAT SYNC and MASTER TEMPO, 1 while down | as 6 |
 | 10, `0x01`, `0x02` | known, bound to nothing | SEARCH forward and back, 1 while down | as 6 |
 | 10, `0x04`, `0x08` | known, bound to nothing | TRACK SEARCH forward and back, 1 while down | as 6 |

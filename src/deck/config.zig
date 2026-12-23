@@ -225,9 +225,14 @@ pub const deck = struct {
 
     /// A choice: the greatest tempo either way, in parts a million of the track's own
     /// speed. A tempo is held to it before it is made a step, so that arithmetic has a
-    /// bound whatever was sent; at it a deck is stopped, or at twice its speed. The TEMPO
-    /// slider asks a tenth of it (`control.tempo_range_ppm`, the stock unit's range).
+    /// bound whatever was sent; at it a deck is stopped, or at twice its speed.
     pub const tempo_limit_ppm = 1_000_000;
+
+    /// A choice: what the jog's display says for each of a deck's tempo ranges (core's
+    /// `control.tempo.ranges_ppm`: 8, 10 and 50 parts a hundred), of the four it can say
+    /// (`links/jog_display.zig`'s `Range`: 6, 10, 16 parts a hundred and WIDE). It has no 8
+    /// and no 50: 8 is said as 6, the nearest below, and 50 as WIDE. Not seen at the unit.
+    pub const tempo_ranges_jog = .{ .six, .ten, .wide };
 
     /// How long 4 BEAT or LOOP IN is held before it is its held meaning, in milliseconds
     /// (4 BEAT held on a deck that was not looping, eight beats; LOOP IN held, a loop of four
@@ -350,10 +355,6 @@ pub const control = struct {
     /// speed. The slider's detent, wide enough for the spread its readings have at rest
     /// (the left's ran over 137).
     pub const tempo_hold = 96;
-
-    /// A choice: how far a slider moves a deck's speed each side, in parts a million: a
-    /// tenth, the stock unit's middle setting.
-    pub const tempo_range_ppm = 100_000;
 
     /// How long after SHIFT is let go a knob or the jog still takes its shifted meaning, in
     /// milliseconds: a hand leaving SHIFT a moment before the knob does not set what the

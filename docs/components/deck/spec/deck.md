@@ -46,7 +46,9 @@ events"). A command holds no pointer. The program's stop is not a command: it is
 | `loop_store`, `loop_call`, `loop_delete` | CALL's way, next or previous | MEMORY, CALL, DELETE |
 | `shift` | SHIFT down or up | SHIFT went down or came up, with no cool-down: the jog scrubs only while the deck holds it down, and TEMPO RESET, a hot cue's pad, 4 BEAT and LOOP IN go by it |
 
-| `slider` | the tempo the TEMPO slider asks, in parts a million | a reading that asks another tempo, or a reading as a level. Every one is a new reading to the tempo's rule |
+| `slide` | where the TEMPO slider stands, in parts a million of its travel from its centre to a stop, faster above 0 (core's `control.tempo.place`) | a reading that stands elsewhere, or a reading as a level. Every one is a new reading to the tempo's rule; the deck makes it a tempo over its range |
+| `tempo_range` | | TEMPO RANGE pressed: the deck takes its next range ("The tempo") |
+| `tempo_range_kept` | the deck's tempo range as the settings have it, its place in core's `control.tempo.ranges_ppm` | when a drive's settings are applied, and with the levels sent after events were dropped: the deck's range is set to it |
 | `brake_ms`, `start_ms`, `lift_ms` | the brake's time, the start's, or the lift ramp's, in ms: each the time to change the speed by one | that time moved, one event a time. Until it is sent one the deck's is its row's default in core's settings table (`lift_ms` 100) |
 | `slip` | | SLIP pressed: the deck turns its own SLIP over. While it is on and a hand holds the platter, a loop plays or a hot cue's pad is held on a playing deck, the deck's motor's place goes on underneath and the deck is back there when they end (core's `docs/spec/deck.md`, "Slip") |
 | `quantize` | | QUANTIZE pressed, one key for both decks, sent to each: the deck turns its own QUANTIZE over. While it is on a point set is on the nearest beat and a jump is taken on the beat, where the track's grid has every beat's place (core's `docs/spec/deck.md`, "Quantize") |
@@ -57,7 +59,8 @@ and so is every event after it until the ring has room for the deck to be told
 ([controls.md](controls.md), "What crosses between threads"). It is then sent `released`,
 by which it lets go every pad it took as held (a let-go may have been dropped), and every
 level as it stands: `shift`, the three times, `quantize_kept` as the left deck's
-report says QUANTIZE, and the slider's tempo where it has been read (`step.levels`). A
+report says QUANTIZE, `tempo_range_kept` as the deck's own report says its range, and
+the slider's place where it has been read (`step.levels`). A
 `load` or an `unload` dropped is sent again at its lane's next word (`step.unsent`). A
 key's press dropped is a press that did nothing, a `slip` or a `quantize` among them; a
 deck that lost a `quantize` agrees with the left deck again at the `quantize_kept`. A ring
@@ -105,7 +108,7 @@ track's marks are held beside it, not in it. Others read the report.
 
 | Part | Is |
 |---|---|
-| `tempo` | `ppm`, the deck's one tempo in parts a million; `locked`; `caught`, whether the slider writes it; `slider`, the last reading seen |
+| `tempo` | `ppm`, the deck's one tempo in parts a million; `range`, its range's place in core's `control.tempo.ranges_ppm`; `locked`; `caught`, whether the slider writes it; `slider`, the last place seen |
 | `settings` | `brake_ms`, `start_ms`, `lift_ms`, each set by its event |
 | `shift` | SHIFT held, set by `shift` |
 | `keys` | LOOP IN and LOOP OUT down, and the holds of LOOP IN and 4 BEAT that wait their time (`Keys`): the deck's own, set by the keys' events going down and coming up, let go by `released` |
@@ -138,7 +141,7 @@ What every input does in every platter state is the gating table of
 | PLAY pressed, an empty deck | nothing | |
 | `tempo_reset` | the tempo's rule, below | |
 | `shift`, a vinyl time | the deck's field set, from the next block; SHIFT let go ends a scrub | |
-| `slider` | a new reading: the tempo's rule, below | |
+| `slide`, `tempo_range`, `tempo_range_kept` | a new reading, or the range changed: the tempo's rule, below | |
 | `slip`, `quantize`, `quantize_kept` | the deck's SLIP or QUANTIZE turned over, or QUANTIZE set | |
 | a reply's touch edge | `platter.touched` | |
 | a reply's counts moved | `platter.turned` | `jump`, for each block a scrub moved the playhead |
@@ -154,13 +157,22 @@ stop with a time is no cut: the speed comes and goes in a line.
 
 | Event | Unlocked | Locked |
 |---|---|---|
-| A new slider reading, caught | the tempo is the slider's | nothing |
-| A new slider reading, not caught | nothing, until a reading is on the tempo or the last reading and this one are either side of it; then caught, and the tempo is the slider's | nothing |
+| A new slider reading, caught | the tempo is what the slider asks over the deck's range: its share of the range | nothing |
+| A new slider reading, not caught | nothing, until what a reading asks is on the tempo or the last reading and this one ask either side of it; then caught, and the tempo is the slider's | nothing |
+| `tempo_range`, or `tempo_range_kept` | the range is the next (or the one kept); caught and the slider read, the tempo is at once what the slider asks over it; else the tempo stays | the range changes; the tempo stays |
 | `tempo_reset`, SHIFT not down | the tempo is 0; not caught | unlocked; the tempo stays; not caught |
 | `tempo_reset`, SHIFT down | locked | unlocked; the tempo stays; not caught |
 
 A deck starts at a tempo of 0, unlocked and caught, so the slider's first reading is its
 tempo. A touch never locks the tempo.
+
+**The range is the deck's.** Its ranges are core's `control.tempo.ranges_ppm`, the options
+of the settings row `tempo.range`: 8, 10 and 50 parts a hundred at the slider's stop, a
+deck beginning at 10 (the owner's choice). TEMPO RANGE takes the next, the first after the
+last, each deck its own. The controls send where the slider stands and hold no range; the
+jog's display and what a drive keeps read the range from the deck's report
+(`view.range`). Core's `docs/spec/deck.md`, "The tempo's range", has the rule. Master
+tempo is not built: a deck's speed and pitch move together over every range.
 
 **A change of the tempo is at once** (`setTempo`): a playing motor that is at the old
 tempo's step is at the new one from the next block, an exact step; a start or a brake goes on
@@ -169,7 +181,8 @@ to the new step at its own rate.
 **A tempo as a step** (`stepOf`): `unit + unit × tempo / 1,000,000`, in whole numbers, the
 tempo held to `deck.tempo_limit_ppm` (1,000,000) either way first. A tempo of 0 is exactly
 the track's own step, at which the block is the track's frames with no filter. At the limit
-a deck is stopped, or at twice its speed.
+a deck is stopped, or at twice its speed; the widest range a slider asks over is half of
+it, so a slider's deck is between half and one and a half times its speed.
 
 ## A block of a deck
 
@@ -276,7 +289,7 @@ and the deck plays on under its motor.
 
 `report.Report`, 104 bytes, made once a turn by `report.of` and published in
 `Shared.report`; every other thread reads it in place. What it says of the deck is
-core's `View` (`Deck.view`, core's `docs/spec/deck.md`), 56 bytes: one definition of what
+core's `View` (`Deck.view`, core's `docs/spec/deck.md`), 60 bytes: one definition of what
 a deck shows, which the screen, the jogs' displays, the controls, the loader and the trace
 read. No thread works out a deck's state from other fields: whether a stopped deck stands
 on its cue point is `view.on_cue`, the deck's own rule.
@@ -290,6 +303,7 @@ on its cue point is `view.on_cue`, the deck's own rule.
 | `view.loop` | the deck's loop (core's `LoopView`): its state, `none`, `started`, `set` or `looping`, and its `in` and `out`, whole frames of the load (a start alone has `in` only) |
 | `view.slip` | while slip holds the deck away, the whole frame its motor has gone on to underneath, where the deck returns to; null while nothing holds it away: shown by the jog's display as the slip time |
 | `view.tempo`, `view.locked`, `view.caught` | the deck's tempo, its lock, and whether the slider has caught it; the lock and the catch are read by the trace's state line |
+| `view.range` | the tempo's range, its place in core's `control.tempo.ranges_ppm`: read by the jog's display (status byte 16) and by the controls for what a drive keeps |
 | `view.slip_on`, `view.quantize`, `view.shift`, `view.pads` | the deck's levels: SLIP, QUANTIZE, SHIFT and what its pads do. The screen's band and the jog's frame read SLIP, QUANTIZE and the pads here, and the trace's state line SHIFT; the controls read the left deck's QUANTIZE to keep it on a drive ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
 | `clock` | `timing.Report`: the device's stream, and its last period's end in frames and in time |
 | `written` | frames written to the device in this stream, the last block included |

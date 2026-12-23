@@ -63,13 +63,20 @@ var threads: [board.decks]DeckThread = undefined;
 /// The tracks' marks, as the loader would publish them: none is.
 var marks: [board.decks]deck.core.rt.Published(deck.disk.lane.Marks) = @splat(.{});
 
-/// The tempos a reading is made at, in parts a million, with what each is for.
-const tempos = [_]struct { ppm: i32, what: []const u8 }{
-    .{ .ppm = 0, .what = "its own speed, a copy of the track's frames" },
-    .{ .ppm = 80_000, .what = "+8%, the sinc engine between frames" },
-    .{ .ppm = -80_000, .what = "-8%" },
-    .{ .ppm = 1_000_000, .what = "twice its speed, the tempo's limit" },
+/// The tempos a reading is made at, as a deck is brought to each: TEMPO RANGE pressed
+/// `ranges` times from the range a deck begins at, a tenth, then the slider at `slider`,
+/// parts a million of its travel; with what each is for.
+const tempos = [_]struct { ranges: u8 = 0, slider: i32, what: []const u8 }{
+    .{ .slider = 0, .what = "its own speed, a copy of the track's frames" },
+    .{ .slider = 800_000, .what = "+8%, the sinc engine between frames" },
+    .{ .slider = -800_000, .what = "-8%" },
+    .{ .ranges = 1, .slider = 1_000_000, .what = "+50%, the widest range's stop: the fastest a slider asks" },
 };
+comptime {
+    // the last reading is at the widest range: one press on from where a deck begins
+    const tempo = deck.core.control.tempo;
+    std.debug.assert(tempo.ranges_ppm[tempo.next(tempo.range_default)] == std.mem.max(u32, &tempo.ranges_ppm));
+}
 
 /// How long a thread of this program's may take to come into place: a deck's, its device
 /// opened and prepared; the block's readings', placed as a deck's.
@@ -117,13 +124,13 @@ pub fn run(asked: u32) bool {
     const frames = place(blocks);
     log.info("turn: both decks' threads as the program runs them, on the card, {d} periods of {d} frames; a tone in an arena of this program's own, {d} frames a deck; {d} turns a reading{s}", .{ config.audio.periods, engine.block.block_frames, frames, blocks, if (asked > blocks) ", the most a reading takes" else "" });
     var whole = true;
-    for (tempos) |tempo| whole = reading(blocks, frames, tempo.ppm, tempo.what) and whole;
+    for (tempos) |tempo| whole = reading(blocks, frames, tempo.ranges, tempo.slider, tempo.what) and whole;
     return whole;
 }
 
 /// One reading: both decks' threads started, sent the track, the tempo and PLAY, `blocks`
 /// turns of each waited for, stopped; each deck's counts said.
-fn reading(blocks: u32, frames: u32, ppm: i32, what: []const u8) bool {
+fn reading(blocks: u32, frames: u32, ranges: u8, slider: i32, what: []const u8) bool {
     var started: usize = 0;
     defer for (threads[0..started]) |*t| t.stop();
     for (std.enums.values(board.Deck), &threads, &shared, &marks) |which, *t, *s, *m| {
@@ -143,7 +150,8 @@ fn reading(blocks: u32, frames: u32, ppm: i32, what: []const u8) bool {
         std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), load)));
         // its stream begun: the program's owner of the machine's state does it there
         s.told.start();
-        std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), .{ .slider = ppm })));
+        for (0..ranges) |_| std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), .tempo_range)));
+        std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), .{ .slide = slider })));
     }
     // each jog written its display's first frame, as the controls thread writes it in the
     // program: a jog takes its platter's inputs only while it is written frames (xz-linux,

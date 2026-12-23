@@ -54,6 +54,9 @@ pub const Preferences = struct {
     mixer: mixer_frame.Settings = .{},
     /// QUANTIZE, as its key last left it: on until the key says otherwise.
     quantize: bool = true,
+    /// Each deck's tempo range, as TEMPO RANGE last left it: its place in core's
+    /// `control.tempo.ranges_ppm`.
+    tempo_range: [board.decks]u8 = @splat(core.control.tempo.range_default),
 
     /// As the table's values.
     pub fn values(self: *const Preferences) Table.Values {
@@ -74,6 +77,7 @@ pub const Preferences = struct {
         out.set(row.master_eq, null, @backingInt(m.master_eq));
         out.set(row.peak_limiter, null, @intFromBool(m.peak_limiter));
         out.set(row.quantize, null, @intFromBool(self.quantize));
+        for (self.tempo_range, 0..) |range, i| out.set(row.tempo_range, i, range);
         return out;
     }
 
@@ -98,6 +102,8 @@ pub const Preferences = struct {
             .peak_limiter = from.v[row.peak_limiter][0] != 0,
         };
         out.quantize = from.v[row.quantize][0] != 0;
+        // the table takes no index past its options, which are core's ranges
+        for (&out.tempo_range, 0..) |*range, i| range.* = @intCast(from.v[row.tempo_range][i]);
         return out;
     }
 };
@@ -113,6 +119,7 @@ const row = struct {
     const master_eq = Table.find("mixer.master_eq").?;
     const peak_limiter = Table.find("mixer.peak_limiter").?;
     const quantize = Table.find("quantize").?;
+    const tempo_range = Table.find(core.control.tempo.range_name).?;
 };
 
 /// A mixer setting's row is one for the machine, a choice whose options are `E`'s values in
@@ -150,6 +157,8 @@ comptime {
     // QUANTIZE: one for the machine, on or off, its default the field's
     std.debug.assert(Table.rows[row.quantize].kind == .boolean and Table.rows[row.quantize].scope == .one);
     std.debug.assert(Table.rows[row.quantize].default == @intFromBool((Preferences{}).quantize));
+    // a deck's tempo range: each deck's own, a choice of core's ranges
+    std.debug.assert(Table.rows[row.tempo_range].scope == .deck and Table.rows[row.tempo_range].kind.choice.len == core.control.tempo.ranges_ppm.len);
 }
 
 /// What came of a job, for the log; a file read is also for the controller.
@@ -712,4 +721,19 @@ test "QUANTIZE is one line for the machine; on, the default, writes nothing; off
     try testing.expect(!Preferences.of(&back).quantize);
     try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse("quantize = on\n", .drive, &defaults, &back));
     try testing.expect(Preferences.of(&back).quantize);
+}
+
+test "a deck's tempo range is its own line; 10, the default, writes nothing; each deck's is read back as its range's place" {
+    const defaults = Table.Values.defaults();
+    var out: [core.config_file.max_bytes]u8 = undefined;
+    var p: Preferences = .{};
+    try testing.expectEqual([board.decks]u8{ 1, 1 }, p.tempo_range);
+    p.tempo_range = .{ 2, 0 };
+    const values = p.values();
+    const text = Codec.write(&values, &defaults, &out).?;
+    try testing.expectEqualStrings("deck1.tempo.range = 50\ndeck2.tempo.range = 8\n", text);
+    var back: Table.Values = undefined;
+    try testing.expectEqual(core.config_file.Result{ .loaded = 2 }, Codec.parse(text, .drive, &defaults, &back));
+    try testing.expectEqual(p.tempo_range, Preferences.of(&back).tempo_range);
+    for (Preferences.of(&back).tempo_range, [_]u32{ 500_000, 80_000 }) |range, ppm| try testing.expectEqual(ppm, core.control.tempo.ranges_ppm[range]);
 }

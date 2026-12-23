@@ -165,7 +165,7 @@ const Replay = struct {
                 if (slip != self.deck.slip) try self.level(.slip);
                 if (!std.mem.eql(u8, ppm, "-")) {
                     const n = try std.fmt.parseInt(u32, readings, 10);
-                    if (self.readings != n) try self.level(.{ .slider = try std.fmt.parseInt(i32, ppm, 10) });
+                    if (self.readings != n) try self.level(.{ .slide = older_place * try std.fmt.parseInt(i32, ppm, 10) });
                     self.readings = n;
                 }
             },
@@ -208,6 +208,15 @@ const Replay = struct {
                 // a deck's thread's stream begun and faded, of traces written while they rode
                 // the deck's ring: no event of a deck, which they never changed
                 if (std.mem.eql(u8, name, "fade") or std.mem.eql(u8, name, "start")) return;
+                // a trace written while the slider's event was the tempo it asked over the one
+                // range there was: the place that asks it over the range a deck begins at
+                if (std.mem.eql(u8, name, "slider")) {
+                    _ = w.next();
+                    _ = try num(u32, &w);
+                    _ = try flag(&w);
+                    try self.level(.{ .slide = older_place * try num(i32, &w) });
+                    return;
+                }
                 const in_held = std.mem.eql(u8, name, "loop_in_held");
                 if (in_held or std.mem.eql(u8, name, "loop_double")) {
                     try self.write(.{ .held = .{ .wake = self.wake, .four_beat = !in_held, .loop_in = in_held } });
@@ -377,11 +386,19 @@ const older_pad: std.StaticStringMap(enum { press, hot_up, slip_up }) = .initCom
     .{ "slip_loop_up", .slip_up },
 });
 
+/// What an older trace's slider tempo, parts a million over the one range there was (a
+/// tenth), is times as a place: parts a million of the slider's travel.
+const older_place = @divExact(deck_lib.core.control.tempo.travel, 100_000);
+comptime {
+    // the range such a trace's slider asked over is the one a deck begins at
+    std.debug.assert(deck_lib.core.control.tempo.ranges_ppm[deck_lib.core.control.tempo.range_default] == 100_000);
+}
+
 /// Whether a command reads the track's marks, which the trace does not hold. With QUANTIZE
 /// on, LOOP IN, LOOP OUT and RELOOP read the grid too.
 fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
     return switch (kind) {
-        .load, .unload, .tempo_reset, .pad_up, .pad_mode, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slider, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released => false,
+        .load, .unload, .tempo_reset, .pad_up, .pad_mode, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slide, .tempo_range, .tempo_range_kept, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released => false,
         .loop_in, .loop_out, .reloop => quantize,
         .pad, .four_beat, .loop_store, .loop_call, .loop_delete => true,
     };
@@ -395,10 +412,11 @@ fn sent(c: report.TraceCommand) !engine.Command {
         .pad_mode => .{ .pad_mode = std.enums.fromInt(engine.command.PadMode, c.value) orelse return error.Overflow },
         .shift => .{ .shift = c.flag },
         .quantize_kept => .{ .quantize_kept = c.flag },
-        .slider => .{ .slider = c.value },
+        .slide => .{ .slide = c.value },
+        .tempo_range_kept => .{ .tempo_range_kept = std.math.cast(u8, c.value) orelse return error.Overflow },
         inline .brake_ms, .start_ms, .lift_ms => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u16, c.value) orelse return error.Overflow),
         .loop_call => .{ .loop_call = if (c.flag) .previous else .next },
-        inline .unload, .tempo_reset, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .loop_in_up, .loop_out_up, .four_beat_up, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
+        inline .unload, .tempo_reset, .tempo_range, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .loop_in_up, .loop_out_up, .four_beat_up, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
     };
 }
 
@@ -517,6 +535,16 @@ test "a history written while the controls timed the holds: its adjust lines set
     try testing.expect(!r.following);
     try r.take("c 1770 beat_jump 0 1 2", 8);
     try testing.expect(r.following);
+    // an older trace's slider, the tempo it asked over the one range there was: the place
+    // that asks it over the range a deck begins at; and this program's, a place
+    try r.take("c 1760 slider 0 0 -40000", 8);
+    try testing.expectEqual(@as(i32, -40_000), r.deck.tempo.ppm);
+    try r.take("c 1765 slide 0 0 250000", 8);
+    try testing.expectEqual(@as(i32, 25_000), r.deck.tempo.ppm);
+    try r.take("c 1770 tempo_range 0 0 0", 8);
+    try testing.expectEqual(@as(i32, 125_000), r.deck.tempo.ppm);
+    try r.take("c 1775 tempo_range_kept 0 0 1", 8);
+    try testing.expectEqual(@as(i32, 25_000), r.deck.tempo.ppm);
     // an older trace's thread's start and fade, which rode the ring, and the thread's phase
     // of today: passed over
     const deck_before = r.deck;

@@ -10,8 +10,8 @@ functions are then built once, in Core.
 Status: the direction is agreed. The [deck state audit](state-audit.md)
 found the deck's state held in several places and its inputs applied out
 of order; its remediation steps 1 to 5 come before stage 1 here. The
-tempo range and master tempo of stage 3 are still to be walked through
-with the owner. Work is verified on the emulator
+tempo range of stage 3 is built with the owner's ranges, 8, 10 and 50 parts
+a hundred; its master tempo is not. Work is verified on the emulator
 first. A release candidate is then run on the unit. The state below moves
 to [the board](../../board.md) and the specs as each stage lands.
 
@@ -22,8 +22,8 @@ to [the board](../../board.md) and the specs as each stage lands.
 | Deck model | Core's: `next`, `stepOf`, `step`, `after`, pure. The block is left to the program |
 | Block, report, points, counts, trace | This program's `engine/` and `threads/deck.zig`. About 1,900 portable lines here. The turn is composed four times: the deck thread, the jog replay, Core's test render and this program's test render |
 | Transport | PLAY and CUE reach the model only inside a jog reply. A target without a jog has no transport |
-| Tempo | Range fixed at ±10% in `config.zig`. No range selection or master tempo anywhere. The jog display's range field is a copied constant |
-| Controls | Ten deck keys have no row in `control_map.zig`: TEMPO RANGE, REVERSE, MASTER, BEAT SYNC, MASTER TEMPO, SEARCH and TRACK SEARCH both ways, USB STOP |
+| Tempo | The deck holds its range, one of three, shown by the jog display and kept in settings. No master tempo anywhere |
+| Controls | Nine deck keys have no row in `control_map.zig`: REVERSE, MASTER, BEAT SYNC, MASTER TEMPO, SEARCH and TRACK SEARCH both ways, USB STOP |
 | Lights | Only the jog's four key lights are driven. The power controller's light block is never written, so the pads, pad mode keys and deck keys show stock's last frame whatever the deck does |
 | Desktop | No playback: no audio output, deck, decoder or tempo. It shares Core's network and listing modules only |
 | Unit | Runs deck build `8a878cf`, before Core's deck model, cues, loops and slip |
@@ -157,13 +157,13 @@ in Core. A machine case presses a pad on a deck whose track has marks.
 
 ### 3. Tempo range and master tempo in Core
 
-1. Core's constants name the ranges: ±6%, ±10%, ±16% and WIDE (±100%).
+1. Built. Core's settings table names the ranges: ±8%, ±10% and ±50%.
    The deck's tempo holds its range. The slider reaches the model as a
    position and Core scales it, so every target shares the mapping.
    TEMPO RANGE cycles the range. The range persists in settings.
-2. The jog status record's range field (byte 16 bits 6–4, 1 to 4) and the
-   screen's tempo text take the deck's range. The text's limit of 99.99%
-   is raised for WIDE.
+2. Built for the jog: the status record's range field (byte 16 bits 6–4,
+   1 to 4) takes the deck's range. The screen draws no range; its tempo
+   text holds every range.
 3. Master tempo is a deck state, a command, a light and the jog status
    bit, with a time-stretching resampler in Core's audio path that holds
    pitch while tempo moves. The key is bound when the stretcher renders.

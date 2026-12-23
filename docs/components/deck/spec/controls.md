@@ -407,8 +407,8 @@ Rules, beside those of the loop keys:
   told in the pads' order after the deck's pad mode key, and each is sent. Eight pads pressed
   in one reply are eight events on that deck's ring, which holds 64 and is emptied 16 a turn;
   what the ring has no room for is dropped as any event is. `Effects.max`, the
-  most one input leaves to be done, is 8: a drive's settings, which send each deck its three
-  times and QUANTIZE as kept.
+  most one input leaves to be done, is 10: a drive's settings, which send each deck its three
+  times, and QUANTIZE and its tempo range as kept.
 - In standby each of these keys, pressed, wakes the machine and does nothing else.
 - The step's rules for these keys take the map's controls as they stand; they move to core
   with the step's vocabulary ("Open"), after the deck's model, and the hold with them: core's
@@ -611,6 +611,7 @@ Never measured on the unit:
 - First guesses, all under `deck.jog`: `look_back_ms` (2), `release_ms` (25), `hand_speed_ppm` (250,000), `grab_drop_ppm` and `grab_window_ms` (25% in 20 ms), `rest_after_ms` (10), `cadence_most_ms` (10).
 - `deck.jog.hold_band` (24) is untuned. Under a resting touch the first 24 counts of a slow move are silent, then caught up at the correction's floor: on real data about 330 ms of hand movement.
 - `control.knob_dead_band` (8) and the lift's default (100, core's settings table) are unmeasured. Which stop of the knob reads 0 is not recorded.
+- TEMPO RANGE (byte 8 bit 3, the right deck's byte 20) sends its deck `tempo_range` at a press: a hand's change. The controls hold no range: the thread reads each deck's from its report at its tick (`Controls.seeLevels`, `Report.view.range`) for what is kept in `deck.conf` by the row `tempo.range` of core's settings table, each deck's own, and a drive's kept range is sent its deck as `tempo_range_kept`. The key's row is the stock host's table's, not pressed at a sitting.
 - Which way a TEMPO slider is faster on the stock unit is unconfirmed; the top is taken as slower. The sliders' readings (`control.sliders`) are one unit's.
 - The presets' values (core's `vinyl.presets`) are untuned.
 

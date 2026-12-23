@@ -159,12 +159,12 @@ comptime {
 }
 
 /// What one input leaves to be done: mostly one effect. The most is a drive's settings read,
-/// which send every deck its three times and QUANTIZE as kept.
+/// which send every deck its three times, and QUANTIZE and its tempo range as kept.
 pub const Effects = struct {
     list: [max]Effect = undefined,
     len: u8 = 0,
 
-    pub const max = 4 * board.decks;
+    pub const max = 5 * board.decks;
 
     pub fn slice(self: *const Effects) []const Effect {
         return self.list[0..self.len];
@@ -183,12 +183,19 @@ pub fn step(state: *State, input: Input) Effects {
         .control => |change| {
             const now: MonoNs = .from(change.t_ns);
             switch (change.control) {
-                // A slider is where it stands: the tempo it asks goes to the deck, which
-                // decides whether it moves the tempo (locked, or not yet caught).
+                // A slider is where it stands: its place goes to the deck, which makes it a
+                // tempo over its range and decides whether it moves the tempo (locked, or
+                // not yet caught).
                 .tempo => |deck| {
                     const d = &state.controls[@backingInt(deck)];
-                    const ppm = core.control.tempo.ppm(config.control.sliders[@backingInt(deck)], deck_controls.tempo_line, change.value);
-                    if (d.slide(ppm, change.level)) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .slider = ppm } } });
+                    const place = core.control.tempo.place(config.control.sliders[@backingInt(deck)], config.control.tempo_hold, change.value);
+                    if (d.slide(place, change.level)) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .slide = place } } });
+                },
+                // TEMPO RANGE pressed: the deck takes its next range. A hand's change, kept on
+                // a drive from what the deck reports.
+                .tempo_range => |deck| if (!change.level and change.value != 0) {
+                    state.changed +%= 1;
+                    effects.add(.{ .deck = .{ .deck = deck, .command = .tempo_range } });
                 },
                 // LOAD pressed with the browser open asks the disk thread to load the file
                 // chosen on the page shown into the deck's lane, under the next number; on a
@@ -399,7 +406,7 @@ pub fn step(state: *State, input: Input) Effects {
         // A drive's settings, applied only if no hand has changed anything since the start
         // (else what is held stands, and the disk thread writes it over the file): each
         // deck's times and lock, the knob catching up to them; the jogs' display, the mixer's
-        // settings and QUANTIZE. Not a hand's change.
+        // settings, QUANTIZE and each deck's tempo range. Not a hand's change.
         .preferences => |read| {
             if (state.changed != 0) return effects;
             state.jog_display = read.jog_display;
@@ -409,6 +416,7 @@ pub fn step(state: *State, input: Input) Effects {
                 d.vinyl.apply(kept);
                 timesSent(&effects, deck, was, d.vinyl.times);
                 effects.add(.{ .deck = .{ .deck = deck, .command = .{ .quantize_kept = read.quantize } } });
+                effects.add(.{ .deck = .{ .deck = deck, .command = .{ .tempo_range_kept = read.tempo_range[@backingInt(deck)] } } });
             }
         },
     }
@@ -566,22 +574,31 @@ fn askBrowse(state: *State, effects: *Effects, action: disk.browser.Action) void
     state.browser.?.pending = true;
 }
 
+/// What the decks hold that a drive keeps, as their reports last said it: QUANTIZE, the
+/// left deck's for both, and each deck's tempo range. Before a deck reports it is as the
+/// settings have it, which a deck begins with.
+pub const Kept = struct {
+    quantize: bool = (disk.preferences.Preferences{}).quantize,
+    tempo_range: [board.decks]u8 = (disk.preferences.Preferences{}).tempo_range,
+};
+
 /// A deck's levels as the controls hold them, each as the event that sets it: what a deck
-/// that lost an event is sent afresh, so that none it lost stays wrong. `quantize` is the
-/// decks' own as last reported, set on a deck that may have missed its key. The slider is
+/// that lost an event is sent afresh, so that none it lost stays wrong. `kept` is the
+/// decks' own QUANTIZE and tempo ranges as last reported, set on a deck that may have
+/// missed its key. The slider is
 /// among them once it has been read. A key's press that was lost stays lost.
 pub const Levels = struct {
     list: [most]engine.Command = undefined,
     len: u8 = 0,
 
-    pub const most = 6;
+    pub const most = 7;
 
     pub fn slice(self: *const Levels) []const engine.Command {
         return self.list[0..self.len];
     }
 };
 
-pub fn levels(state: *const State, deck: board.Deck, quantize: bool) Levels {
+pub fn levels(state: *const State, deck: board.Deck, kept: Kept) Levels {
     const d = state.controls[@backingInt(deck)];
     const t = d.vinyl.times;
     var out: Levels = .{};
@@ -590,13 +607,14 @@ pub fn levels(state: *const State, deck: board.Deck, quantize: bool) Levels {
         .{ .brake_ms = @intCast(t.brake_ms) },
         .{ .start_ms = @intCast(t.start_ms) },
         .{ .lift_ms = @intCast(t.lift_ms) },
-        .{ .quantize_kept = quantize },
+        .{ .quantize_kept = kept.quantize },
+        .{ .tempo_range_kept = kept.tempo_range[@backingInt(deck)] },
     }) |command| {
         out.list[out.len] = command;
         out.len += 1;
     }
-    if (d.slider) |ppm| {
-        out.list[out.len] = .{ .slider = ppm };
+    if (d.slider) |place| {
+        out.list[out.len] = .{ .slide = place };
         out.len += 1;
     }
     return out;
@@ -623,10 +641,10 @@ fn timesSent(effects: *Effects, deck: board.Deck, was: core.control.vinyl.Times,
 }
 
 /// The settings kept on a drive, as the disk thread is given them: what the controls hold,
-/// and `quantize`, the decks' own as their report says it.
-pub fn preferences(state: *const State, quantize: bool) disk.preferences.Preferences {
-    var out: disk.preferences.Preferences = .{ .jog_display = state.jog_display, .mixer = state.mixer, .quantize = quantize };
-    for (&out.deck, state.controls) |*kept, d| kept.* = d.vinyl.kept();
+/// and `kept`, the decks' own as their reports say it.
+pub fn preferences(state: *const State, kept: Kept) disk.preferences.Preferences {
+    var out: disk.preferences.Preferences = .{ .jog_display = state.jog_display, .mixer = state.mixer, .quantize = kept.quantize, .tempo_range = kept.tempo_range };
+    for (&out.deck, state.controls) |*vinyl, d| vinyl.* = d.vinyl.kept();
     return out;
 }
 
@@ -673,23 +691,37 @@ fn expectCommands(deck: board.Deck, commands: []const engine.Command, effects: E
     for (commands, effects.slice()) |command, effect| try testing.expectEqual(Effect{ .deck = .{ .deck = deck, .command = command } }, effect);
 }
 
-test "a TEMPO slider moved gives its deck the tempo its reading asks, and the other deck nothing" {
+test "a TEMPO slider moved gives its deck where it stands, and the other deck nothing" {
     var state: State = .{};
-    // the left slider at its top stop: a tenth slower
-    try expectCommand(.left, .{ .slider = -100_000 }, step(&state, changed(.{ .tempo = .left }, 16354)));
-    // the right slider at its bottom stop: a tenth faster
-    try expectCommand(.right, .{ .slider = 100_000 }, step(&state, changed(.{ .tempo = .right }, 15)));
+    // the left slider at its top stop: the whole of its travel, slower
+    try expectCommand(.left, .{ .slide = -1_000_000 }, step(&state, changed(.{ .tempo = .left }, 16354)));
+    // the right slider at its bottom stop: the whole of its travel, faster
+    try expectCommand(.right, .{ .slide = 1_000_000 }, step(&state, changed(.{ .tempo = .right }, 15)));
 }
 
-test "a slider at rest in its centre asks the track's own speed, once: its wandering there gives nothing more; a level is given again" {
+test "TEMPO RANGE is sent its deck at a press, a hand's change kept as the decks report their ranges; found down after a gap, and let go, are nothing" {
     var state: State = .{};
-    try expectCommand(.left, .{ .slider = 0 }, step(&state, level(.{ .tempo = .left }, 8130)));
+    try expectCommand(.left, .tempo_range, step(&state, changedAt(.{ .tempo_range = .left }, 1, 10)));
+    try testing.expectEqual(@as(u32, 1), state.changed);
+    try testing.expectEqual([2]u8{ 2, 0 }, preferences(&state, .{ .tempo_range = .{ 2, 0 } }).tempo_range);
+    // a drive's file after the press is not applied
+    try expectNothing(step(&state, .{ .preferences = .{ .tempo_range = .{ 0, 0 } } }));
+    try expectNothing(step(&state, changedAt(.{ .tempo_range = .left }, 0, 20)));
+    try expectCommand(.right, .tempo_range, step(&state, changedAt(.{ .tempo_range = .right }, 1, 30)));
+    try expectNothing(step(&state, level(.{ .tempo_range = .left }, 1)));
+    try expectNothing(step(&state, changed(.{ .tempo_range = .left }, 0)));
+    try expectCommand(.left, .tempo_range, step(&state, changed(.{ .tempo_range = .left }, 1)));
+}
+
+test "a slider at rest in its centre is at 0, the track's own speed, once: its wandering there gives nothing more; a level is given again" {
+    var state: State = .{};
+    try expectCommand(.left, .{ .slide = 0 }, step(&state, level(.{ .tempo = .left }, 8130)));
     for ([_]u16{ 8131, 8128, 8140, 8100, 8130 }) |reading| try expectNothing(step(&state, changed(.{ .tempo = .left }, reading)));
     // the link's replies were lost and it answers again: the slider has not moved, and is
     // where it stands
-    try expectCommand(.left, .{ .slider = 0 }, step(&state, level(.{ .tempo = .left }, 8130)));
-    // out of the hold it is another tempo
-    try expectCommand(.left, .{ .slider = core.control.tempo.ppm(config.control.sliders[0], deck_controls.tempo_line, 8130 + 97) }, step(&state, changed(.{ .tempo = .left }, 8130 + 97)));
+    try expectCommand(.left, .{ .slide = 0 }, step(&state, level(.{ .tempo = .left }, 8130)));
+    // out of the hold it is another place
+    try expectCommand(.left, .{ .slide = -123 }, step(&state, changed(.{ .tempo = .left }, 8130 + 97)));
 }
 
 test "JOG MODE pressed gives the deck nothing: held it only turns the brake knob to the lift" {
@@ -1215,7 +1247,7 @@ test "a hand's change is counted: a knob's turn that sets a value, a preset, the
     _ = tap(&state, touchOn(.right, .power, whole + 3));
     _ = step(&state, lifted(whole + 3));
     try testing.expectEqual(@as(u32, 4), state.changed);
-    try testing.expectEqual(core.control.vinyl.Kept{ .brake_ms = 4_000, .start_ms = 2_000, .lift_ms = (core.control.vinyl.Times{}).lift_ms, .locked = false }, preferences(&state, true).deck[1]);
+    try testing.expectEqual(core.control.vinyl.Kept{ .brake_ms = 4_000, .start_ms = 2_000, .lift_ms = (core.control.vinyl.Times{}).lift_ms, .locked = false }, preferences(&state, .{}).deck[1]);
 }
 
 test "a touch on MIXER's row steps that setting to its next value, round to its first, and is a hand's change kept on a drive; a drive's mixer settings are applied as the rest" {
@@ -1240,7 +1272,7 @@ test "a touch on MIXER's row steps that setting to its next value, round to its 
         _ = step(&state, lifted(6 * std.time.ns_per_s));
     }
     try testing.expectEqual(mixer_frame.Settings{ .peak_limiter = false, .booth_attenuator = .minus6db }, state.mixer);
-    try testing.expectEqual(state.mixer, preferences(&state, true).mixer);
+    try testing.expectEqual(state.mixer, preferences(&state, .{}).mixer);
     // a drive's, before any hand's change, applied
     var fresh: State = .{};
     var read: disk.preferences.Preferences = .{};
@@ -1256,22 +1288,25 @@ test "a drive's settings are applied while no hand has changed anything: each de
     read.deck[0] = .{ .brake_ms = 1_000, .start_ms = 500, .lift_ms = 300, .locked = true };
     read.deck[1] = (core.control.Vinyl{}).kept();
     read.jog_display = .artwork;
+    read.tempo_range = .{ 0, 2 };
     // the right deck's times are its own already: only the left is sent its three; each is
-    // sent QUANTIZE as it was kept
+    // sent QUANTIZE and its own tempo range as they were kept
     const applied = step(&state, .{ .preferences = read });
     const want = [_]Effect{
         .{ .deck = .{ .deck = .left, .command = .{ .brake_ms = 1_000 } } },
         .{ .deck = .{ .deck = .left, .command = .{ .start_ms = 500 } } },
         .{ .deck = .{ .deck = .left, .command = .{ .lift_ms = 300 } } },
         .{ .deck = .{ .deck = .left, .command = .{ .quantize_kept = true } } },
+        .{ .deck = .{ .deck = .left, .command = .{ .tempo_range_kept = 0 } } },
         .{ .deck = .{ .deck = .right, .command = .{ .quantize_kept = true } } },
+        .{ .deck = .{ .deck = .right, .command = .{ .tempo_range_kept = 2 } } },
     };
     try testing.expectEqualSlices(Effect, &want, applied.slice());
     try testing.expect(state.controls[0].vinyl.locked);
     try testing.expect(!state.controls[0].vinyl.knob.caught);
     try testing.expectEqual(@as(u32, 0), state.changed);
     try testing.expectEqual(jog_display.Mode.artwork, state.jog_display);
-    try testing.expectEqual(read, preferences(&state, read.quantize));
+    try testing.expectEqual(read, preferences(&state, .{ .quantize = read.quantize, .tempo_range = read.tempo_range }));
     // a hand's change on the right deck; then another drive's file: not applied to either
     _ = step(&state, level(.{ .vinyl_speed = .right }, 0));
     _ = step(&state, knobAt(.right, 100, 5_000));
@@ -1283,6 +1318,19 @@ test "a drive's settings are applied while no hand has changed anything: each de
     try testing.expectEqual(jog_display.Mode.artwork, state.jog_display);
 }
 
+test "a drive's settings that move every time of both decks are the most one input leaves: every effect has its place" {
+    var state: State = .{};
+    var read: disk.preferences.Preferences = .{};
+    for (&read.deck) |*kept| kept.* = .{ .brake_ms = 700, .start_ms = 900, .lift_ms = 300, .locked = false };
+    read.tempo_range = .{ 2, 0 };
+    const effects = step(&state, .{ .preferences = read });
+    try testing.expectEqual(@as(usize, Effects.max), effects.slice().len);
+    for (std.enums.values(board.Deck), [_]u8{ 2, 0 }, 0..) |deck, range, d| {
+        const want = [_]engine.Command{ .{ .brake_ms = 700 }, .{ .start_ms = 900 }, .{ .lift_ms = 300 }, .{ .quantize_kept = true }, .{ .tempo_range_kept = range } };
+        for (want, effects.slice()[d * want.len ..][0..want.len]) |command, effect| try testing.expectEqual(Effect{ .deck = .{ .deck = deck, .command = command } }, effect);
+    }
+}
+
 test "a drive's settings that move both decks' times send each its own" {
     var state: State = .{};
     var read: disk.preferences.Preferences = .{};
@@ -1292,8 +1340,10 @@ test "a drive's settings that move both decks' times send each its own" {
     const want = [_]Effect{
         .{ .deck = .{ .deck = .left, .command = .{ .brake_ms = 700 } } },
         .{ .deck = .{ .deck = .left, .command = .{ .quantize_kept = true } } },
+        .{ .deck = .{ .deck = .left, .command = .{ .tempo_range_kept = 1 } } },
         .{ .deck = .{ .deck = .right, .command = .{ .start_ms = 700 } } },
         .{ .deck = .{ .deck = .right, .command = .{ .quantize_kept = true } } },
+        .{ .deck = .{ .deck = .right, .command = .{ .tempo_range_kept = 1 } } },
     };
     try testing.expectEqualSlices(Effect, &want, effects.slice());
 }
@@ -1492,15 +1542,20 @@ test "QUANTIZE pressed is each deck's event, the decks' own to turn over, and a 
     try testing.expectEqualSlices(Effect, &.{ .{ .deck = .{ .deck = .left, .command = .quantize } }, .{ .deck = .{ .deck = .right, .command = .quantize } } }, pressed.slice());
     try testing.expectEqual(@as(u32, 1), state.changed);
     try expectNothing(step(&state, changed(.quantize, 0)));
-    try testing.expect(!preferences(&state, false).quantize);
-    try testing.expect(preferences(&state, true).quantize);
+    try testing.expect(!preferences(&state, .{ .quantize = false }).quantize);
+    try testing.expect(preferences(&state, .{ .quantize = true }).quantize);
 }
 
 test "a drive's QUANTIZE is sent both decks as kept while no hand has changed anything; after the key's press, not" {
     var state: State = .{};
     var read: disk.preferences.Preferences = .{};
     read.quantize = false;
-    const want = [_]Effect{ .{ .deck = .{ .deck = .left, .command = .{ .quantize_kept = false } } }, .{ .deck = .{ .deck = .right, .command = .{ .quantize_kept = false } } } };
+    const want = [_]Effect{
+        .{ .deck = .{ .deck = .left, .command = .{ .quantize_kept = false } } },
+        .{ .deck = .{ .deck = .left, .command = .{ .tempo_range_kept = 1 } } },
+        .{ .deck = .{ .deck = .right, .command = .{ .quantize_kept = false } } },
+        .{ .deck = .{ .deck = .right, .command = .{ .tempo_range_kept = 1 } } },
+    };
     try testing.expectEqualSlices(Effect, &want, step(&state, .{ .preferences = read }).slice());
     // the key pressed: a hand's change; a drive's file after it is not applied
     _ = step(&state, changed(.quantize, 1));

@@ -176,9 +176,10 @@ const Deck = struct {
         pressPlay(.jog_l);
     }
 
-    /// The tempo slider read at `ppm`, sent as the controls send it.
+    /// The tempo slider read where it asks `ppm` over the range a deck begins at, a tenth,
+    /// sent as the controls send it.
     fn tempo(_: *Deck, ppm: i32) void {
-        std.debug.assert(decks[0].commands.push(&.at(os.sys.monotonicNs(), .{ .slider = ppm })));
+        std.debug.assert(decks[0].commands.push(&.at(os.sys.monotonicNs(), .{ .slide = ppm * 10 })));
     }
 
     fn until(self: *Deck, comptime is: fn (*const engine.Report) bool, what: []const u8) !void {

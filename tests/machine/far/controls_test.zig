@@ -151,7 +151,7 @@ const Running = struct {
         for (&self.rings, &self.levels, &self.events) |*ring, *levels, *events| {
             var event: engine.command.Sent = undefined;
             while (ring.pop(&event)) switch (event.command) {
-                .slider => |ppm| levels.slider = ppm,
+                .slide => |place| levels.slider = place,
                 .quantize_kept => |on| levels.quantize_kept = on,
                 .shift => |down| levels.shift = down,
                 .brake_ms => |ms| levels.brake_ms = ms,
@@ -242,7 +242,7 @@ const Running = struct {
     }
 };
 
-test "the controls thread: a slider moved at the power controller's far end is the tempo its deck is sent, and no other deck; the outputs come up as soon as the decks are running and silent, and go down at the stop" {
+test "the controls thread: a slider moved at the power controller's far end is where it stands, sent its deck and no other; the outputs come up as soon as the decks are running and silent, and go down at the stop" {
     var running: Running = .{};
     try running.begin();
     // a failure below must not leave the thread running on this case's stack
@@ -250,13 +250,14 @@ test "the controls thread: a slider moved at the power controller's far end is t
     errdefer if (!stopped) running.stop();
 
     // The left slider at its top stop (16,354), the right at rest in its centre (7,678):
-    // the left deck asked a tenth slower, the right the track's own speed
+    // the left deck sent the whole of its travel, slower; the right 0, the track's own speed
     far.reply(.power, &sliders(16354, 7678));
-    try running.awaitLevels(.left, sliderAt, -100_000);
+    try running.awaitLevels(.left, sliderAt, -1_000_000);
     try running.awaitLevels(.right, sliderAt, 0);
-    // The left slider to its bottom stop (17): a tenth faster, to the left deck alone
+    // The left slider to its bottom stop (17): the whole of its travel, faster, to the left
+    // deck alone
     far.reply(.power, &sliders(17, 7678));
-    try running.awaitLevels(.left, sliderAt, 100_000);
+    try running.awaitLevels(.left, sliderAt, 1_000_000);
     far.sleepMs(50);
     // nothing but the levels reached either ring, and the right deck's slider is as it was
     try testing.expect(running.quiet());
@@ -384,7 +385,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => bound += 1,
-            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .slip, .vinyl_speed, .standby => {},
+            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .tempo_range, .loop_in, .loop_out, .reloop, .slip, .vinyl_speed, .standby => {},
             .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize => {},
         }
     }
@@ -416,7 +417,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => |of| try press(&running, row, &loadAsked, of),
-            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .loop_in, .loop_out, .reloop, .slip, .vinyl_speed, .standby => {},
+            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .tempo_range, .loop_in, .loop_out, .reloop, .slip, .vinyl_speed, .standby => {},
             .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize => {},
         }
     }
@@ -1140,6 +1141,50 @@ test "at the power controller's far end: SLIP is its deck's event alone; once th
     for (0..frames) |k| {
         deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{} } }, .left, mode, deck.control.jog_view.lightsAt(&.{}, 0), true, &buf);
         far.sent(.jog_l, &buf);
+    }
+}
+
+test "at the power controller's far end: TEMPO RANGE is its deck's event alone; once the deck reports its next range it is kept on a drive, and its jog is written it" {
+    var running: Running = .{};
+    try running.begin();
+    defer {
+        running.stop();
+        running.shared.deinit();
+        os.sys.close(running.disk_wake);
+    }
+    // the right deck's TEMPO RANGE, pressed as a change (`press`): its event, the range the
+    // deck's own to change; let go, nothing
+    try press(&running, try rowOf(.{ .tempo_range = .right }), &eventSent, .right);
+    try testing.expectEqual(engine.Command.tempo_range, try nextEvent(&running, .right));
+    try powerKey(&running, null);
+    // the deck's report then says the next range, the widest
+    const tempo = deck.core.control.tempo;
+    var report = reportAt(.trying);
+    report.view.range = tempo.next(tempo.range_default);
+    try testing.expectEqual(@as(u32, 500_000), tempo.ranges_ppm[report.view.range]);
+    running.reports[@backingInt(board.Deck.right)].publish(&report);
+    // the left deck was sent nothing, and the right nothing more
+    try testing.expect(running.quiet());
+    // a hand's change, published for the disk thread as the deck reports it: the right
+    // deck's range the widest, the left's as it began
+    const kept_until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (true) {
+        var kept: deck.disk.preferences.Preferences = undefined;
+        if (running.shared.preferences.read(&kept) != null and std.mem.eql(u8, &kept.tempo_range, &.{ tempo.range_default, report.view.range })) break;
+        if (os.sys.monotonicNs() >= kept_until) return error.TestUnexpectedResult;
+        far.sleepMs(2);
+    }
+    // the right jog's display is written WIDE, two ticks' frames on from the count read
+    // now, as SLIP's case waits: every frame from there is of a tick that read the report
+    const from = (try running.said()).written[@backingInt(links.Id.jog_r)] + 2 * deck.config.control.jog_frames_a_tick;
+    try running.written(.jog_r, from);
+    const frames = 3;
+    try running.written(.jog_r, from + frames);
+    const mode = (deck.control.step.State{}).jog_display;
+    var buf: [links.of(.jog_r).write]u8 = undefined;
+    for (0..frames) |k| {
+        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{ .range = .wide } } }, .right, mode, deck.control.jog_view.lightsAt(&.{}, 0), false, &buf);
+        far.sent(.jog_r, &buf);
     }
 }
 
