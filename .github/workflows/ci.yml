@@ -122,7 +122,8 @@ jobs:
     timeout-minutes: 90
     env:
       ZLKTR_SERVICES_DIR: ${{ github.workspace }}/zlktr-services
-      # the controller's store, where the emulator's lease is kept: a run's own
+      # the controller's store, where the emulator's lease is kept: a run's own, which the
+      # run makes before its first lease (the lease's command is given a store that is there)
       XS_STORE: ${{ github.workspace }}/xs-store
       ZLKTR_HOLDER: origin's checks, run ${{ github.run_id }}
     defaults:
@@ -202,7 +203,6 @@ jobs:
           grep -q "\"commit\": \"$commit\"" "$store/build/qemu/build.json"
           (cd "$store" && uv sync --quiet)
           "$store/.venv/bin/zlktr-emu" --help > /dev/null
-      # the run makes its own store: the lease's command refuses one that is not there
       - name: The lease
         run: mkdir -p "$XS_STORE" && (cd "$GITHUB_WORKSPACE/zlktr-services" && uv sync --quiet) && "$GITHUB_WORKSPACE/zlktr-services/.venv/bin/xs" lease status emulator
       - name: The containers' image
