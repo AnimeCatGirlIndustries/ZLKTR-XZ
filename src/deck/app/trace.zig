@@ -112,6 +112,7 @@ pub fn format(buf: []u8, line: engine.report.Trace) []const u8 {
         .reply => |r| std.fmt.bufPrint(buf, "r {d} {d} {d} {d} {d} {d} {d} {d}\n", .{ r.ns, r.count, r.period, @intFromBool(r.down), @intFromBool(r.touch), @intFromBool(r.play), @intFromBool(r.cue), r.wake }),
         .lost => |wake| std.fmt.bufPrint(buf, "l {d}\n", .{wake}),
         .held => |h| std.fmt.bufPrint(buf, "h {d} {d} {d}\n", .{ h.wake, @intFromBool(h.four_beat), @intFromBool(h.loop_in) }),
+        .phase => |p| std.fmt.bufPrint(buf, "p {d} {t}\n", .{ p.wake, p.phase }),
         .command => |c| std.fmt.bufPrint(buf, "c {d} {t} {d} {d} {d}\n", .{ c.wake, c.kind, c.frames, @intFromBool(c.flag), c.value }),
         .state => |d| std.fmt.bufPrint(buf, "s {d} {d} {d} {d} {d} {d} {d} {t} {d} {d} {d} {d} {d} {d} {t} {d} {d}\n", .{ d.wake, @intFromBool(d.playing), d.tempo, @intFromBool(d.locked), @intFromBool(d.caught), d.frames, d.cue, d.loop, d.in, d.out, @intFromBool(d.shift), d.brake_ms, d.start_ms, d.lift_ms, d.adjust, @intFromBool(d.slip), @intFromBool(d.quantize) }),
         .block => |b| std.fmt.bufPrint(buf, "b {d} {t} {d} {d} {d} {d} {d} {d}\n", .{ b.wake, b.state, @intFromBool(b.past_newest), b.place, b.speed, b.at, b.step, b.correction }),
@@ -124,6 +125,7 @@ test "a line of the trace is its numbers, whole" {
     var buf: [160]u8 = undefined;
     try testing.expectEqualStrings("r 5 1000 289 0 1 0 1 8\n", format(&buf, .{ .reply = .{ .ns = 5, .count = 1000, .period = 289, .down = false, .touch = true, .play = false, .cue = true, .wake = 8 } }));
     try testing.expectEqualStrings("l 6\n", format(&buf, .{ .lost = 6 }));
+    try testing.expectEqualStrings("p 7 fading\n", format(&buf, .{ .phase = .{ .wake = 7, .phase = .fading } }));
     try testing.expectEqualStrings("c 10 load 44100 0 0\n", format(&buf, .{ .command = .{ .wake = 10, .kind = .load, .frames = 44100, .flag = false } }));
     try testing.expectEqualStrings("c 10 pad 0 0 3\n", format(&buf, .{ .command = .of(10, .{ .pad = 3 }) }));
     try testing.expectEqualStrings("c 10 shift 0 1 0\n", format(&buf, .{ .command = .of(10, .{ .shift = true }) }));

@@ -170,6 +170,8 @@ const Replay = struct {
                 }
             },
             // a key the deck held its time: what it made reads the track's grid
+            // the thread's phase: no input of a deck
+            'p' => {},
             'h' => {
                 self.wake = try num(u64, &w);
                 try self.write(.{ .held = .{ .wake = self.wake, .four_beat = try flag(&w), .loop_in = try flag(&w) } });
@@ -515,8 +517,10 @@ test "a history written while the controls timed the holds: its adjust lines set
     try testing.expect(!r.following);
     try r.take("c 1770 beat_jump 0 1 2", 8);
     try testing.expect(r.following);
-    // an older trace's thread's start and fade, which rode the ring: passed over
+    // an older trace's thread's start and fade, which rode the ring, and the thread's phase
+    // of today: passed over
     const deck_before = r.deck;
+    try r.take("p 1775 running", 8);
     try r.take("c 1780 start 0 0 0", 8);
     try r.take("c 1790 fade 0 0 0", 8);
     try testing.expectEqual(deck_before, r.deck);

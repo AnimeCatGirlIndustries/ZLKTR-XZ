@@ -288,6 +288,15 @@ pub const Trace = union(enum) {
     state: TraceState,
     /// A key held its time at this wake: what the deck made of its own hold (`Event.wake`).
     held: TraceHeld,
+    /// The thread's phase became this at this wake: its stream begun, its fade, its end, a
+    /// suspension's steps. What the thread was told is not on the deck's ring, so this is
+    /// where a trace says when it took it.
+    phase: TracePhase,
+};
+
+pub const TracePhase = struct {
+    wake: u64,
+    phase: Phase,
 };
 
 /// The holds a turn's wake made: 4 BEAT's, LOOP IN's, or both.

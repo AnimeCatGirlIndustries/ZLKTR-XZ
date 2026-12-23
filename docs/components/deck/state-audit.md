@@ -154,7 +154,8 @@ Built: step 10, in part. `fade` and `start` are no longer cases of Core's
 `Command` and do not ride the deck's ring: the owner of the machine's state
 sets them in one atomic byte of the deck thread's shared state, which the
 thread reads once a turn, so a full ring cannot drop a stop. The machine's
-re-telling of `fade` at every tick is gone with its reason. Not built: PLAY
+re-telling of `fade` at every tick is gone with its reason. The trace says
+the thread's phase at each change, in place of the two command lines. Not built: PLAY
 and CUE as events from any source. They reach the deck in its jog's reply
 only, and no other sender exists yet; an event joins with its first sender.
 

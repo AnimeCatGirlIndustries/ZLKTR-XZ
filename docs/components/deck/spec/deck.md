@@ -78,7 +78,8 @@ any time and the fade's blocks, each quieter, are made from the deck as they lea
 thread not heard (opened, suspended or trying) ends at the turn that reads the fade,
 after that turn's learning and with its last report; a heard one ends when its fade is
 written. Events still on a ring when its thread ends are not applied: the deck's sound is
-over, and nothing reads the deck after its last report.
+over, and nothing reads the deck after its last report. The trace says when the thread
+took either: a line at each change of its phase ([deck-thread.md](deck-thread.md), `p`).
 
 **The jog's link.** The deck's thread opens its jog's node read-only and reads up to
 `deck.jog.records_a_turn` (16) records a turn, never waiting. Each reply goes into the deck's

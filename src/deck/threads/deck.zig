@@ -172,6 +172,7 @@ pub fn Of(comptime A: type) type {
             // the stream not begun until the owner of the machine's state, or whatever runs the
             // deck with no owner, tells it (`Shared.told`)
             var state: phase.State = .opened;
+            var said_phase: ?engine.report.Phase = null;
             var counts = opened;
             var published = counts;
             var clock: timing.Report = .{};
@@ -213,6 +214,7 @@ pub fn Of(comptime A: type) type {
                 const told = self.shared.told.read();
                 const now, const does = phase.turn(state, told.fade or thread.stopAsked(), told.start);
                 state = now;
+                phaseTraced(self.shared, &counts, &said_phase, woke, state);
 
                 // 3: what the deck learns: its track's marks, its jog's replies, its ring
                 const marks = &self.track.marks;
@@ -308,6 +310,7 @@ pub fn Of(comptime A: type) type {
                     .failed => |e| after = .{ .failed = e },
                 }
                 state = phase.after(state, after, edge);
+                phaseTraced(self.shared, &counts, &said_phase, woke, state);
 
                 // 7: what the deck says
                 self.shared.report.publish(&engine.report.of(&deck, last, .{ .clock = clock, .written = out.written, .phase = state }, jog.tracker.touch));
@@ -339,6 +342,15 @@ pub const TraceRing = rt.Ring(engine.report.Trace, .{ .capacity = config.deck.tr
 /// A line onto the trace's ring; one that finds it full is counted.
 fn trace(shared: *Shared, counts: *engine.report.Counts, line: engine.report.Trace) void {
     if (!shared.trace.push(&line)) counts.trace_dropped +%= 1;
+}
+
+/// The thread's phase onto the trace's ring when it is not the phase last said: once at the
+/// thread's first turn, then at each change.
+fn phaseTraced(shared: *Shared, counts: *engine.report.Counts, said: *?engine.report.Phase, wake: u64, state: phase.State) void {
+    const now = std.meta.activeTag(state);
+    if (said.* == now) return;
+    said.* = now;
+    trace(shared, counts, .{ .phase = .{ .wake = wake, .phase = now } });
 }
 
 /// The deck onto the trace's ring when the trace last said otherwise.
@@ -631,4 +643,32 @@ test "a deck's track's marks: a point the deck set before its file's marks came 
     track.file.of = second;
     track.fill(&deck, &counts, &idle, limits, 0);
     try testing.expectEqual(@as(?u64, 1_000), track.marks.marks.points.hotCue(0));
+}
+
+test "the thread's phase is traced once at its first turn and at each change, with the turn's wake; a turn in the same phase says nothing" {
+    const S = struct {
+        var shared: Shared = .{};
+    };
+    var counts: engine.report.Counts = .{};
+    var said: ?engine.report.Phase = null;
+    phaseTraced(&S.shared, &counts, &said, 100, .opened);
+    phaseTraced(&S.shared, &counts, &said, 200, .opened);
+    phaseTraced(&S.shared, &counts, &said, 300, .running);
+    phaseTraced(&S.shared, &counts, &said, 400, .{ .fading = 3 });
+    phaseTraced(&S.shared, &counts, &said, 500, .{ .fading = 2 });
+    phaseTraced(&S.shared, &counts, &said, 600, .done);
+    const expected = [_]engine.report.TracePhase{
+        .{ .wake = 100, .phase = .opened },
+        .{ .wake = 300, .phase = .running },
+        .{ .wake = 400, .phase = .fading },
+        .{ .wake = 600, .phase = .done },
+    };
+    for (expected) |want| {
+        var line: engine.report.Trace = undefined;
+        try std.testing.expect(S.shared.trace.pop(&line));
+        try std.testing.expectEqual(want, line.phase);
+    }
+    var none: engine.report.Trace = undefined;
+    try std.testing.expect(!S.shared.trace.pop(&none));
+    try std.testing.expectEqual(@as(u32, 0), counts.trace_dropped);
 }
