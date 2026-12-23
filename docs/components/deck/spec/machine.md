@@ -61,9 +61,10 @@ The backlight: at the draw thread's first frame a level of 0, which a stop of th
 The streams are begun by the owner. A deck's thread opens its device and its jog and is
 `opened`: it writes nothing, so its stream has not begun, and it reads its jog
 and its ring and publishes its report. Once the mixer holds its frame (gone out, or held
-`none` by the selection) the owner tells every deck `start` (`engine.Command.start`), again
-at each tick while a deck is still `opened`, so a command its ring had no room for is not
-lost. Each then writes silence, and the streams part above waits for them to run silent. A
+`none` by the selection) the owner tells every deck's thread to begin its stream
+(`deck_phase.Told`, outside the deck's ring: [deck.md](deck.md), "What a deck's thread is
+told outside its ring"), again at each tick while a deck is still `opened`: it keeps no
+word of having told, and what a thread is told stays told. Each then writes silence, and the streams part above waits for them to run silent. A
 stop while a deck is `opened` tells it to fade, which ends it unheard. The jogs' displays
 are written from the start: they carry no sound.
 
@@ -71,7 +72,7 @@ are written from the start: they carry no sound.
 
 | | Step | Done when | Line |
 |---|---|---|---|
-| 1 | every deck told to fade (`engine.Command.fade` in its ring): its last blocks, each quieter, then the device's buffer of silence (`threads/deck_phase.zig`). Told again at each tick while a deck has not begun its fade, so a command its ring had no room for is not lost | every deck's report says `done` or `failed`; a deck that never published is not waited for | `stopping: every deck told to fade`, then `stopping: every deck's fade done` |
+| 1 | every deck's thread told to fade (`deck_phase.Told`, outside the deck's ring, so a full ring does not lose it), once: its last blocks, each quieter, then the device's buffer of silence (`threads/deck_phase.zig`) | every deck's report says `done` or `failed`; a deck that never published is not waited for | `stopping: every deck told to fade`, then `stopping: every deck's fade done` |
 | 2 | the screen and the jogs' displays dark: the owner says `dark`. The draw thread puts the backlight out (its level kept, then 0, `display/xdj_xz/Backlight.zig`), draws the ground alone, and says the panel dark once that frame is shown and nothing is drawn after it (`Draw.Said.dark`); the controls thread writes each jog its display's frame darkened (`links/jog_display.zig`, `darken`). What the program gave them last is what they show after it: the driver repeats a jog's last frame, and the backlight keeps its level | the draw thread says the panel dark, or never showed a frame (none runs), and every jog whose node is open has had a dark frame taken by the driver. Not ready 1 s after the stop began: said once, and waited for | `stopping: the screen and the jogs' displays dark` |
 | 3 | the outputs call with "muted": the wound-down frame, which darkens the power controller's lights and closes nothing. Asked again at each tick until it is taken. With the outputs never opened, or no power controller's node, there is nothing to darken | the call made | `off: the wound-down frame taken: …` |
 

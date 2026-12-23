@@ -17,6 +17,8 @@ const Controls = deck.threads.Controls;
 /// The thread's value with what it is handed, as the program's start will hand it.
 pub const Made = struct {
     rings: [board.decks]engine.command.Ring = @splat(.{}),
+    /// What each deck's thread would be told of its stream.
+    told: [board.decks]deck.threads.deck_phase.Told = @splat(.{}),
     reports: [board.decks]rt.Published(engine.Report) = @splat(.{}),
     points: [board.decks]rt.Published(engine.report.Points) = @splat(.{}),
     requests: deck.disk.request.Ring = .{},
@@ -37,7 +39,7 @@ pub const Made = struct {
         try self.shared.init();
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
-        for (&decks, &self.rings, &self.reports, &self.points) |*d, *ring, *report, *points| d.* = .{ .commands = ring, .report = report, .points = points };
+        for (&decks, &self.rings, &self.told, &self.reports, &self.points) |*d, *ring, *told, *report, *points| d.* = .{ .commands = ring, .told = told, .report = report, .points = points };
         self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .marks = &self.marks, .browser = &self.browser }, &self.screen);
     }
 

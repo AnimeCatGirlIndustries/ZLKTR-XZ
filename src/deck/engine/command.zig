@@ -16,10 +16,9 @@ const Loaded = @import("../arena/arena.zig").Loaded;
 /// The ring's events: each happened once (spec/deck.md, "What a deck is sent"). A load is a
 /// track the disk thread has made ready: the load of its lane, which the deck reads the arena
 /// by, and the track's length in the arena's frames. PLAY is the deck's own, from its jog's
-/// reply; the slider, the brake, start and lift, SHIFT, SLIP and QUANTIZE are events. `fade` and
-/// `start` are the deck's thread's (`threads/deck_phase.zig`): the owner of the machine's
-/// state sends them, and whatever runs a deck with no owner (a test, a measuring program)
-/// sends `start`; the deck's state is unchanged by either.
+/// reply; the slider, the brake, start and lift, SHIFT, SLIP and QUANTIZE are events. What
+/// begins and ends the deck's thread's stream is no event: the thread is told it apart
+/// (`threads/deck_phase.zig`, `Told`).
 pub const Command = sent.Of(Loaded).Command;
 
 /// The loop's end the jog moves while its key is held (spec/deck.md, "IN and OUT ADJUST").

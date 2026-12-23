@@ -45,6 +45,7 @@ const overlay = @import("../screen.zig").scene.overlay;
 const jog_view = @import("../control/jog_view.zig");
 const waveform = @import("../waveform/overview.zig");
 const machine = @import("../machine/root.zig");
+const deck_phase = @import("deck_phase.zig");
 const Draw = @import("Draw.zig");
 const touch_input = control_links.touch;
 const TouchDevice = control_links.TouchDevice;
@@ -66,6 +67,8 @@ pub const name = "deck-controls";
 /// on, the report it reads, and the deck's points, whose hot cues its jog is written.
 pub const Deck = struct {
     commands: *engine.command.Ring,
+    /// Its thread told to begin its stream and to fade it out.
+    told: *deck_phase.Told,
     report: *rt.Published(engine.Report),
     points: *rt.Published(engine.report.Points),
 };
@@ -832,8 +835,8 @@ fn runMachine(self: *Controls, event: machine.Event) void {
             if (self.writeMixer()) self.runMachine(.{ .taken = frame });
         },
         .outputs => |open| self.outputs(open),
-        .fade => for (std.enums.values(board.Deck)) |deck| self.send(deck, .at(os.sys.monotonicNs(), .fade)),
-        .start => for (std.enums.values(board.Deck)) |deck| self.send(deck, .at(os.sys.monotonicNs(), .start)),
+        .fade => for (self.decks) |deck| deck.told.fade(),
+        .start => for (self.decks) |deck| deck.told.start(),
         .dark => {
             self.dark = true;
             for (&self.jogs) |*j| j.dark_written = false;

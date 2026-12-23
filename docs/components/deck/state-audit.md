@@ -64,7 +64,7 @@ level.
 | Hot cues, stored loops, edits | Was the deck thread's `Track`: the model returned an edit and the thread had to apply it before the next event. The deck's since step 6: `next` changes the marks | Passed into `next` | Points published by the thread |
 | Tracker and PLAY/CUE key levels | The deck thread's `Jog`, passed beside the deck | Passed into `next` | The report (touch only) |
 | Lights and their blink start times | Controls (`threads/Controls.zig`, `control/jog_view.zig`) | n/a | Recomputed from tick samples |
-| Stream fade and start | The thread, carried as `fade` and `start` in Core's `Command`, which the model ignores | n/a | n/a |
+| Stream fade and start | The thread. Were carried as `fade` and `start` in Core's `Command`, which the model ignored; told outside the ring since step 10 | n/a | n/a |
 | Load and unload timing | Controls (`asked`, `holds`) | Commands | n/a |
 
 Defects that follow:
@@ -148,7 +148,15 @@ The controls keep no list beside the ring; `Owed` and `owed_events` are
 gone. A `load` or an `unload` dropped is sent again at its lane's next word.
 A key's press dropped did nothing: the lost-press case is closed as a rule,
 since no held key outlives it and no level stays wrong. `fade` and `start`
-are dropped as any event is (step 10).
+were dropped as any event was, until step 10 took them off the ring.
+
+Built: step 10, in part. `fade` and `start` are no longer cases of Core's
+`Command` and do not ride the deck's ring: the owner of the machine's state
+sets them in one atomic byte of the deck thread's shared state, which the
+thread reads once a turn, so a full ring cannot drop a stop. The machine's
+re-telling of `fade` at every tick is gone with its reason. Not built: PLAY
+and CUE as events from any source. They reach the deck in its jog's reply
+only, and no other sender exists yet; an event joins with its first sender.
 
 Built: step 8, for the four lights the program writes (PLAY, CUE, LOOP IN
 and LOOP OUT, in the jog's byte 6). Their rules are Core's `deck.lights`:

@@ -91,12 +91,6 @@ pub const DeckSeen = struct {
         return self.phase == .running and self.silent and self.clocked;
     }
 
-    /// Still to be told to fade: heard, or getting its clock back.
-    fn unfaded(self: DeckSeen) bool {
-        const at = self.phase orelse return false;
-        return at == .running or at == .suspended or at == .trying or at == .opened;
-    }
-
     /// Its device open and its stream not begun: to be told to start.
     fn waiting(self: DeckSeen) bool {
         return self.phase == .opened;
@@ -382,7 +376,8 @@ pub const Machine = struct {
         var streams_ready = true;
         for (seen.decks) |deck| streams_ready = streams_ready and deck.ready();
         // the streams begun once the mixer holds its frame: told at each tick while a deck has
-        // not left `opened`, so a command its ring had no room for is not lost
+        // not left `opened`. The owner keeps no word of having told it: what a deck's thread
+        // is told stays told, and telling it again changes nothing
         var waiting = false;
         for (seen.decks) |deck| waiting = waiting or deck.waiting();
         if (mixer_ready and waiting) effects.add(.start);
@@ -428,16 +423,10 @@ pub const Machine = struct {
         const now = seen.now_ms;
         switch (self.stop_step) {
             .fade => {
-                // told again at each tick while a deck has not begun its fade: a command its
-                // ring had no room for is not lost
+                // told once, at the stop's asking: what a deck's thread is told stays told
                 var faded = true;
-                var untold = false;
-                for (seen.decks) |deck| {
-                    faded = faded and deck.done();
-                    untold = untold or deck.unfaded();
-                }
+                for (seen.decks) |deck| faded = faded and deck.done();
                 if (!faded) {
-                    if (untold) effects.add(.fade);
                     if (!self.fade_waiting_said and now -| self.stop_ms >= config.machine.say_waiting_after_ms) {
                         self.fade_waiting_said = true;
                         effects.add(.{ .say = .{ .what = .decks_waiting, .ms = now -| self.stop_ms } });
@@ -786,7 +775,8 @@ test "the streams begun by the owner: no deck told to start before the mixer's f
 
 test "a stop while the decks are opened tells them to fade, which ends each unheard" {
     var m: Machine = .{};
-    _ = m.next(.{ .stop_asked = 0 });
+    try testing.expect(has(m.next(.{ .stop_asked = 0 }), .fade));
+    // told once: an opened deck seen after it is not told again
     const opened: [board.decks]DeckSeen = @splat(.{ .phase = .opened });
-    try testing.expect(has(m.next(.{ .seen = .{ .now_ms = 10, .decks = opened } }), .fade));
+    try testing.expect(!has(m.next(.{ .seen = .{ .now_ms = 10, .decks = opened } }), .fade));
 }

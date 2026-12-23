@@ -64,6 +64,22 @@ deck that lost a `quantize` agrees with the left deck again at the `quantize_kep
 of 64 emptied 16 a turn is full only when the deck's thread has not turned for four turns'
 worth of events.
 
+**What a deck's thread is told outside its ring.** One thing: its stream begun, and
+faded out (`Shared.told`, `deck_phase.Told`: two bits of one atomic byte, set by the owner
+of the machine's state and read by the thread once a turn, at the turn's start). They are
+the program's thread's and no event of a deck: core's model has no case for them. They are
+not on the ring because a full ring drops events, and a stop must not be dropped. Each
+stays told once told. Order against the ring does not matter for either. `start` changes
+no deck: an opened thread learns its ring's events every turn whether or not its stream
+has begun, so an event sent before or after `start` is applied the same. `fade` set while
+events wait on the ring: the thread goes on learning its ring every turn, the turn that
+reads the fade and each turn of the fade among them, so those events are applied as at
+any time and the fade's blocks, each quieter, are made from the deck as they leave it. A
+thread not heard (opened, suspended or trying) ends at the turn that reads the fade,
+after that turn's learning and with its last report; a heard one ends when its fade is
+written. Events still on a ring when its thread ends are not applied: the deck's sound is
+over, and nothing reads the deck after its last report.
+
 **The jog's link.** The deck's thread opens its jog's node read-only and reads up to
 `deck.jog.records_a_turn` (16) records a turn, never waiting. Each reply goes into the deck's
 jog tracker as its sample, and the tracker's edges (the touch, the counts moved) with the

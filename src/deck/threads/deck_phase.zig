@@ -59,6 +59,34 @@ pub fn waits(state: State) Waits {
     };
 }
 
+/// What a deck's thread is told of its stream by the owner of the machine's state, or by
+/// whatever runs a deck with no owner (a test, a measuring program): to begin it, and to
+/// fade it out and end. Neither is an event of the deck: they are one word the teller
+/// sets and the thread reads once a turn, so a full ring loses neither, and each stays
+/// told.
+pub const Told = struct {
+    bits: std.atomic.Value(u8) = .init(0),
+
+    const start_bit: u8 = 1;
+    const fade_bit: u8 = 2;
+
+    /// The stream is to begin: an opened thread writes from its next turn.
+    pub fn start(self: *Told) void {
+        _ = self.bits.fetchOr(start_bit, .release);
+    }
+
+    /// The sound is to fade to silence and the thread to end.
+    pub fn fade(self: *Told) void {
+        _ = self.bits.fetchOr(fade_bit, .release);
+    }
+
+    /// What has been told so far.
+    pub fn read(self: *const Told) struct { start: bool, fade: bool } {
+        const bits = self.bits.load(.acquire);
+        return .{ .start = bits & start_bit != 0, .fade = bits & fade_bit != 0 };
+    }
+};
+
 /// What a turn does.
 pub const Turn = union(enum) {
     /// The deck's block is made and written, at a level that moves from `from` to `to`.
@@ -284,4 +312,35 @@ test "a hold is told the wake only by a turn that emptied the ring: an event lef
     try std.testing.expect(holdTold(true, 0));
     try std.testing.expect(!holdTold(true, 1));
     try std.testing.expect(!holdTold(false, 0));
+}
+
+test "told before the thread's first read: start told while it is opened begins its stream at its first turn, and not before it is told; fade told with it, or alone, ends an unheard thread; fade told a running one fades it" {
+    var told: Told = .{};
+    // nothing told: an opened thread only learns
+    var read = told.read();
+    try std.testing.expectEqual(State.opened, turn(.opened, read.fade, read.start)[0]);
+    // start set before any read of it: the first turn that reads it runs
+    told.start();
+    read = told.read();
+    try std.testing.expectEqual(State.running, turn(.opened, read.fade, read.start)[0]);
+    // fade set before that same first read: the fade wins, and the thread is done unheard
+    told.fade();
+    read = told.read();
+    try std.testing.expectEqual(State.done, turn(.opened, read.fade, read.start)[0]);
+    try std.testing.expect(turn(.running, read.fade, read.start)[0] == .fading);
+    // fade alone, never started
+    var only: Told = .{};
+    only.fade();
+    read = only.read();
+    try std.testing.expectEqual(State.done, turn(.opened, read.fade, read.start)[0]);
+}
+
+test "what a thread is told stays told, each apart; nothing told at first" {
+    var told: Told = .{};
+    try std.testing.expectEqual(@as(@TypeOf(told.read()), .{ .start = false, .fade = false }), told.read());
+    told.start();
+    try std.testing.expect(told.read().start and !told.read().fade);
+    told.fade();
+    told.fade();
+    try std.testing.expect(told.read().start and told.read().fade);
 }

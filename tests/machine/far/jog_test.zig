@@ -73,7 +73,7 @@ const Running = struct {
         self.going = true;
         try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
         // its stream begun, as the owner of the machine's state begins it in the program
-        try testing.expect(self.shared.commands.push(&.at(os.sys.monotonicNs(), .start)));
+        self.shared.told.start();
         // every page placed, silence: what the disk thread does for a track
         const silence: [page_frames][2]i32 = @splat(.{ 0, 0 });
         try testing.expectEqual(arena.Deck.Reserved.reserved, self.cache.reserve(0, pages));
@@ -691,8 +691,8 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     try powerAtRest();
     var controls: Controls = undefined;
     controls.init(&shared, .{
-        .{ .commands = &running.shared.commands, .report = &running.shared.report, .points = &running.shared.points },
-        .{ .commands = &other.commands, .report = &other.report, .points = &other.points },
+        .{ .commands = &running.shared.commands, .told = &running.shared.told, .report = &running.shared.report, .points = &running.shared.points },
+        .{ .commands = &other.commands, .told = &other.told, .report = &other.report, .points = &other.points },
     }, .{ .requests = &disk.requests, .wake = disk_wake, .lanes = &disk.lanes, .read = &disk.read, .overviews = &disk.overviews, .artworks = &disk.artworks, .marks = &disk.marks, .browser = &disk.browser }, &screen);
     try controls.start();
     defer controls.stop();

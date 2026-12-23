@@ -299,7 +299,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     try testing.expectEqual(deck.Thread.Placed.in_place, left.thread.awaitInPlace(5 * std.time.ns_per_s));
     const shared = &running.shared;
     // its stream begun, as the owner of the machine's state begins it in the program
-    try testing.expect(decks[0].commands.push(&.at(os.sys.monotonicNs(), .start)));
+    decks[0].told.start();
 
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
@@ -454,7 +454,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     defer if (deck_going) left.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, left.thread.awaitInPlace(5 * std.time.ns_per_s));
     const shared = &running.shared;
-    try testing.expect(decks[0].commands.push(&.at(os.sys.monotonicNs(), .start)));
+    decks[0].told.start();
 
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);

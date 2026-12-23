@@ -114,6 +114,8 @@ fn liftAt(levels: Levels, want: i32) bool {
 /// disk thread's ring, its wake and its lanes' states.
 const Running = struct {
     rings: [board.decks]engine.command.Ring = @splat(.{}),
+    /// What each deck's thread would be told of its stream.
+    told: [board.decks]deck.threads.deck_phase.Told = @splat(.{}),
     levels: [board.decks]Levels = @splat(.{}),
     events: [board.decks]Events = @splat(.{}),
     reports: [board.decks]rt.Published(engine.Report) = @splat(.{}),
@@ -136,7 +138,7 @@ const Running = struct {
         try self.shared.init();
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
-        for (&decks, &self.rings, &self.reports, &self.points) |*d, *ring, *report, *points| d.* = .{ .commands = ring, .report = report, .points = points };
+        for (&decks, &self.rings, &self.told, &self.reports, &self.points) |*d, *ring, *told, *report, *points| d.* = .{ .commands = ring, .told = told, .report = report, .points = points };
         self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .marks = &self.marks, .browser = &self.browser }, &self.screen);
         try self.controls.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.controls.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -282,20 +284,26 @@ test "the controls thread: a slider moved at the power controller's far end is t
     for (&running.reports) |*report| report.publish(&reportAt(.running));
     try running.awaitOutputs(.up, 3_000);
 
-    // A stop: the owner tells each deck to fade, once; with each saying it is done, the
-    // outputs are taken down and the thread ends
+    // A stop: the owner tells each deck's thread to fade; with each saying it is done, the
+    // outputs are taken down and the thread ends. The right deck's ring is full when the
+    // stop comes, as a deck's is whose thread has not turned: it is told all the same, for
+    // the fade is told outside the ring
+    const full = &running.rings[@backingInt(board.Deck.right)];
+    var filled: u32 = 0;
+    while (full.push(&.at(os.sys.monotonicNs(), .{ .shift = false }))) filled += 1;
+    try testing.expect(filled != 0 and full.len() == engine.command.Ring.capacity);
     for (&running.reports) |*report| report.publish(&reportAt(.done));
     running.stop();
     stopped = true;
     const last = try running.said();
     try testing.expectEqual(deck.threads.Controls.Outputs.down, last.outputs);
     try testing.expectEqual(@as(u32, 0), last.events_dropped);
-    // each deck told to fade once, and nothing else
+    // each deck's thread told to fade, the one whose ring was full among them, and no
+    // event sent a deck by the stop: the full ring holds what filled it and no more
+    for (&running.told) |*told| try testing.expect(told.read().fade and !told.read().start);
+    try testing.expectEqual(engine.command.Ring.capacity, full.len());
     running.take();
-    for (&running.events) |*events| {
-        try testing.expectEqual(@as(?engine.Command, .fade), events.first());
-        try testing.expectEqual(@as(u32, 0), events.len);
-    }
+    for (&running.events) |*events| try testing.expectEqual(@as(u32, 0), events.len);
     // no control here asks the disk thread anything: no row of the map is LOAD yet
     try testing.expectEqual(@as(u32, 0), running.requests.len());
     running.shared.deinit();

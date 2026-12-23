@@ -203,6 +203,9 @@ const Replay = struct {
                     }
                     return;
                 }
+                // a deck's thread's stream begun and faded, of traces written while they rode
+                // the deck's ring: no event of a deck, which they never changed
+                if (std.mem.eql(u8, name, "fade") or std.mem.eql(u8, name, "start")) return;
                 const in_held = std.mem.eql(u8, name, "loop_in_held");
                 if (in_held or std.mem.eql(u8, name, "loop_double")) {
                     try self.write(.{ .held = .{ .wake = self.wake, .four_beat = !in_held, .loop_in = in_held } });
@@ -376,7 +379,7 @@ const older_pad: std.StaticStringMap(enum { press, hot_up, slip_up }) = .initCom
 /// on, LOOP IN, LOOP OUT and RELOOP read the grid too.
 fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
     return switch (kind) {
-        .load, .unload, .tempo_reset, .fade, .start, .pad_up, .pad_mode, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slider, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released => false,
+        .load, .unload, .tempo_reset, .pad_up, .pad_mode, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slider, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released => false,
         .loop_in, .loop_out, .reloop => quantize,
         .pad, .four_beat, .loop_store, .loop_call, .loop_delete => true,
     };
@@ -393,7 +396,7 @@ fn sent(c: report.TraceCommand) !engine.Command {
         .slider => .{ .slider = c.value },
         inline .brake_ms, .start_ms, .lift_ms => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u16, c.value) orelse return error.Overflow),
         .loop_call => .{ .loop_call = if (c.flag) .previous else .next },
-        inline .unload, .tempo_reset, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .fade, .start, .loop_in_up, .loop_out_up, .four_beat_up, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
+        inline .unload, .tempo_reset, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .loop_in_up, .loop_out_up, .four_beat_up, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
     };
 }
 
@@ -512,6 +515,12 @@ test "a history written while the controls timed the holds: its adjust lines set
     try testing.expect(!r.following);
     try r.take("c 1770 beat_jump 0 1 2", 8);
     try testing.expect(r.following);
+    // an older trace's thread's start and fade, which rode the ring: passed over
+    const deck_before = r.deck;
+    try r.take("c 1780 start 0 0 0", 8);
+    try r.take("c 1790 fade 0 0 0", 8);
+    try testing.expectEqual(deck_before, r.deck);
+    try testing.expect(std.mem.indexOf(u8, out.buffered(), "start 0") == null and std.mem.indexOf(u8, out.buffered(), "fade") == null);
     // no line of the older kinds is written: the replay's trace is the program's of today
     try testing.expect(std.mem.indexOf(u8, out.buffered(), "adjust") == null);
     try testing.expectError(error.UnknownName, r.take("c 1800 loop_halve 0 0 0", 8));

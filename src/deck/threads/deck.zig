@@ -72,6 +72,9 @@ pub fn name(which: board.Deck) []const u8 {
 pub const Shared = struct {
     /// What the deck is sent: pushed by the one thread that sends, popped by the deck's.
     commands: engine.command.Ring = .{},
+    /// Its stream begun, and faded out: told by the owner of the machine's state, read by
+    /// the deck's thread once a turn.
+    told: phase.Told = .{},
     /// What the deck says of itself, once a turn: read by any thread, one attempt.
     report: rt.Published(engine.Report) = .{},
     /// What the deck says of its track's marks, its hot cues and its loop's beats:
@@ -167,11 +170,8 @@ pub fn Of(comptime A: type) type {
             var said_state: ?engine.report.TraceState = null;
             var watch: engine.report.Watch = .{};
             // the stream not begun until the owner of the machine's state, or whatever runs the
-            // deck with no owner, sends `start`
+            // deck with no owner, tells it (`Shared.told`)
             var state: phase.State = .opened;
-            // told to fade by the owner of the machine's state, by a command in its ring
-            var fade_told = false;
-            var start_told = false;
             var counts = opened;
             var published = counts;
             var clock: timing.Report = .{};
@@ -210,7 +210,8 @@ pub fn Of(comptime A: type) type {
                 // 2: the turn the phase names
                 const woke = os.sys.monotonicNs();
                 woke_before = woke;
-                const now, const does = phase.turn(state, fade_told or thread.stopAsked(), start_told);
+                const told = self.shared.told.read();
+                const now, const does = phase.turn(state, told.fade or thread.stopAsked(), told.start);
                 state = now;
 
                 // 3: what the deck learns: its track's marks, its jog's replies, its ring
@@ -241,8 +242,6 @@ pub fn Of(comptime A: type) type {
                         .event => event.?,
                     };
                     event = null;
-                    if (sent.command == .fade) fade_told = true;
-                    if (sent.command == .start) start_told = true;
                     trace(self.shared, &counts, .{ .command = .of(woke, sent.command) });
                     applied(&deck, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .command = sent.command }, woke));
                     // another track's marks are not this one's: the deck's own begin empty, and

@@ -142,7 +142,7 @@ fn reading(blocks: u32, frames: u32, ppm: i32, what: []const u8) bool {
         const load: engine.Command = .{ .load = .{ .of = cache.loaded(lane), .frames = frames } };
         std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), load)));
         // its stream begun: the program's owner of the machine's state does it there
-        std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), .start)));
+        s.told.start();
         std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), .{ .slider = ppm })));
     }
     // each jog written its display's first frame, as the controls thread writes it in the
