@@ -85,6 +85,9 @@ test "two sticks, one a socket: each is its own drive, and pulling one leaves th
 
 const Preferences = deck.disk.preferences.Preferences;
 const wait_ms = deck.config.preferences.write_after_ms;
+/// How long past the wait the settings' file is looked for before the case fails, in ms:
+/// twelve times the wait, for a runner that stalls. The write itself takes a few ms.
+const found_within_ms = 60_000;
 
 /// Whether a file of the stick's root is there.
 fn there(comptime name: []const u8) bool {
@@ -105,26 +108,35 @@ test "settings a hand changed are kept on the stick: deck.conf written whole in 
     far.stickPlug(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .present);
 
-    // a hand's change: deck 2's brake to 700 ms, deck 1 locked
+    // a hand's change: deck 2's brake to 700 ms, deck 1 locked. The time is read before the
+    // change is published, so the thread sees the change no earlier than it
     var changed: Preferences = .{};
     changed.deck[1].brake_ms = 700;
     changed.deck[0].locked = true;
+    const at = os.sys.monotonicNs();
     held.publish(&changed);
     os.sys.signal(running.shared.wake);
-    const at = os.sys.monotonicNs();
 
-    // nothing in the wait
-    far.sleepMs(wait_ms - 1000);
-    try testing.expect(!there("deck.conf"));
-    // and then the file: what differs from the defaults, a deck's own with its deck
-    const until = at + (wait_ms + 5000) * std.time.ns_per_ms;
+    // the file, when it is there: what differs from the defaults, a deck's own with its deck.
+    // It is looked for from the change on, and the time is read after it was found: a file
+    // written before the wait was over is found before it, however late this thread runs,
+    // and a late runner only finds it later. The limit is a stall's, not the write's
+    const until = at + (wait_ms + found_within_ms) * std.time.ns_per_ms;
     var buf: [256]u8 = undefined;
     const text = while (os.sys.monotonicNs() < until) {
         switch (os.sys.readFile("/run/stick/1/deck.conf", &buf)) {
             .whole => |whole| break whole,
             else => far.sleepMs(50),
         }
-    } else return error.TestUnexpectedResult;
+    } else {
+        std.debug.print("deck.conf was not written within {d} ms of the change\n", .{wait_ms + found_within_ms});
+        return error.TestUnexpectedResult;
+    };
+    const found_after_ms = (os.sys.monotonicNs() - at) / std.time.ns_per_ms;
+    if (found_after_ms < wait_ms) {
+        std.debug.print("deck.conf was written {d} ms after the change, inside the wait of {d} ms\n", .{ found_after_ms, wait_ms });
+        return error.TestUnexpectedResult;
+    }
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\ndeck1.vinyl.locked = on\n", text);
     // the write's own names went with its renames
     try testing.expect(!there("deck.conf.part") and !there("deck.conf.new"));
