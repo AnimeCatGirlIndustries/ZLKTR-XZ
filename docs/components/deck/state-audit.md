@@ -155,7 +155,7 @@ and LOOP OUT, in the jog's byte 6). Their rules are Core's `deck.lights`:
 one state a deck, given the view at each tick, and one function of that
 state and a time. The controls' `Lit`, their five timing fields and the
 jog view's `litOf`, `lightsOf` and `cueMarked` are gone; the blink times
-stay in this program's configuration. A test runs 2,020 ticks of a deck's
+stay in this program's configuration. A test runs 2,910 ticks of a deck's
 states through the rules as they were and through Core's and compares byte
 6 three times a tick: the same. One difference outside that sequence: a cue
 point moved by less than a millisecond now counts as moved, since Core

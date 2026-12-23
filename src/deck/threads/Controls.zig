@@ -215,8 +215,6 @@ const JogDisplay = struct {
     /// show and since when, on the controls' clock, in milliseconds.
     deck: engine.deck.View = .{},
     lights: jog_view.DeckLights.State = .{},
-    /// The deck's SLIP, as its report last said: its jog's light.
-    slip: bool = false,
 };
 
 /// The ticks the settings wait for a deck's report after QUANTIZE's key: a deck turns
@@ -704,7 +702,6 @@ fn viewJogs(self: *Controls) void {
             // another load's grid is not this track's
             const known = report.view.of != null and std.meta.eql(jog_of.grid_of, report.view.of);
             jog_of.view = jog_view.of(report, if (known) &jog_of.grid else null, now_ns);
-            jog_of.slip = report.view.slip_on;
             jog_of.deck = report.view;
         }
         // the lights take the deck as it is seen at this tick, and its lane's loading
@@ -784,7 +781,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     const lights = jog_view.lightsAt(&jog_of.lights, now_ms);
     var frame: [jog_display.frame_len]u8 = undefined;
-    jog_display.frame(record, deck, mode, lights, jog_of.slip, &frame);
+    jog_display.frame(record, deck, mode, lights, jog_of.deck.slip_on, &frame);
     if (self.dark) jog_display.darken(&frame);
     switch (link.write(&frame)) {
         .wrote => {

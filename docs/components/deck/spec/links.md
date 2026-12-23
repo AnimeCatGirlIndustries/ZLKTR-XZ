@@ -349,13 +349,13 @@ elsewhere, or the same track's cue point moved, by a frame or more.
 
 Built, for physical verification: no capture has a loop played, so these are a
 choice, not the stock program's. On a deck that holds a track, from its report's loop
-(`report.loop.state`), each blink begun lit when the loop's state begins:
+(`Report.view.loop.state`), each blink begun lit when the loop's state begins:
 
 | The loop | LOOP IN (bit 2) | LOOP OUT (bit 3) |
 |---|---|---|
 | none, or set and not played round | as the patterns above | on |
-| started: IN set, OUT not yet | blinking, 0.3 s (`loop_in_ms`) | on |
-| played round | blinking, 0.5 s (`looping_ms`) | blinking with LOOP IN |
+| started: IN set, OUT not yet | blinking, `loop_in_ms` | on |
+| played round | blinking, `looping_ms` | blinking with LOOP IN |
 
 An empty or loading deck's lights are as above, whatever its loop. PLAY and CUE are as
 above in every case.

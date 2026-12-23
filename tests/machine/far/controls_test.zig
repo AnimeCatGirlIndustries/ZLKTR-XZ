@@ -36,7 +36,7 @@ fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
 
 /// A deck's report as its thread publishes it once a block, at `phase`.
 /// A playing deck's lights, which stand still: PLAY, CUE, LOOP IN and LOOP OUT lit.
-const playing_lights = deck.control.jog_view.lightsAt(&.{ .lit = .playing }, 0);
+const playing_lights = deck.control.jog_view.lightsAt(&(deck.control.jog_view.DeckLights.State{}).seen(&.{ .of = .{ .lane = 0, .load = 1 }, .transport = .playing }, false, 0), 0);
 
 fn reportAt(phase: engine.report.Phase) engine.Report {
     return .{ .view = .{ .at = .{ .frame = 0 }, .of = null, .frames = 0, .tempo = 0, .transport = .stopped }, .clock = .{ .stream = 1, .edge_frames = 4096, .edge_ns = 1 }, .written = 0, .step = 0, .starved = 0, .phase = phase };
