@@ -164,6 +164,13 @@ bound to nothing. The screen draws no range. Checked on the emulator at the
 links' far end; the key's row and what the jog draws for 8 and 50 are not
 seen at the unit.
 
+Open, QUANTIZE after an overflow: a deck that lost events is sent
+`quantize_kept` as the left deck last reported it. A press that toggled the
+left deck while the right deck's ring was full, with the levels sent before
+the controls read the left deck's new report, leaves the right deck at the
+old value, and the next press keeps the two apart. The tempo's range does
+not share this: no deck is sent its own range back.
+
 Built: step 10, in part. `fade` and `start` are no longer cases of Core's
 `Command` and do not ride the deck's ring: the owner of the machine's state
 sets them in one atomic byte of the deck thread's shared state, which the

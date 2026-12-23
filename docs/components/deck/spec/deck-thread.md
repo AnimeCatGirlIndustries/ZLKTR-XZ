@@ -167,8 +167,8 @@ run the platter's state machine, or push a trace.
 | twice its speed (the tempo's limit) | 319 / 320 us | 396 / 451 us | 0 | 0 |
 
 The program's fourth reading is at +50%, the widest range's stop and the fastest a
-slider asks; it has not been read on the unit. Twice the speed is the tempo's limit,
-which bounds it.
+slider asks; it has not been read on the unit, and no reading says how its turn
+compares with the row above.
 
 ## How it is checked
 
