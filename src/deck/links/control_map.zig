@@ -498,6 +498,20 @@ test "the browse encoder and QUANTIZE are told; a byte the map knows and binds t
     try testing.expectEqual(@as(u32, 1), d.uncharted);
 }
 
+test "TEMPO RANGE is byte 8 bit 3 on the left deck and byte 20 bit 3 on the right: each its own deck's key, down and up" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    var f = reply(.power, &.{});
+    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &f }, &out);
+    f = reply(.power, &.{.{ 8, 0x08 }});
+    try testing.expectEqualSlices(Change, &.{.{ .control = .{ .tempo_range = .left }, .value = 1, .t_ns = 1, .level = false }}, d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &f }, &out));
+    f = reply(.power, &.{.{ 20, 0x08 }});
+    try testing.expectEqualSlices(Change, &.{
+        .{ .control = .{ .tempo_range = .left }, .value = 0, .t_ns = 2, .level = false },
+        .{ .control = .{ .tempo_range = .right }, .value = 1, .t_ns = 2, .level = false },
+    }, d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &f }, &out));
+}
+
 test "a deck key with no function yet is known: REVERSE, MASTER, BEAT SYNC, MASTER TEMPO, SEARCH, TRACK SEARCH and USB STOP change nothing and are not uncharted" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
@@ -661,8 +675,8 @@ test "every row lies inside its link's checked bytes and no two rows of a link r
             try testing.expect(apart or bits_apart);
         }
     }
-    // the power controller's fifty-three: each deck's slider, SHIFT, JOG MODE, TEMPO RESET,
-    // LOOP IN, LOOP OUT, RELOOP, SLIP and knob, its four pad mode keys, its eight pads, 4 BEAT,
+    // the power controller's fifty-five: each deck's slider, SHIFT, JOG MODE, TEMPO RESET,
+    // TEMPO RANGE, LOOP IN, LOOP OUT, RELOOP, SLIP and knob, its four pad mode keys, its eight pads, 4 BEAT,
     // CALL next and previous, MEMORY and DELETE, and the standby key
     try testing.expectEqual(@as(usize, 55), max_changes);
 }

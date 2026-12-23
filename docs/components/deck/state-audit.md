@@ -55,8 +55,8 @@ level.
 | SLIP on | Controls (`control/step.zig`, toggled there) | Surface copy | The controls' copy: the screen and the jog's light can show a state the deck has not applied |
 | QUANTIZE on | Controls, machine-wide, with preferences | Surface copy | The controls' copy |
 | SHIFT, loop key held | Controls | Surface copy, and a flag on three commands | Nowhere |
-| Slider tempo and its reading count | Controls (`control/deck_controls.zig`) | Surface copy | The deck's report (the value only) |
-| Tempo range | A controls constant, ±10%; a second constant limits the deck | Folded into the slider's value | The jog display sends a copied constant |
+| Slider tempo and its reading count | Was the controls' (`control/deck_controls.zig`), as a tempo. The slider's event is its place since step 9, and the tempo the deck's alone | Was a surface copy. The slider's own event since step 1 | The deck's report |
+| Tempo range | Was a controls constant, ±10%. The deck's since step 9 | Was folded into the slider's value. TEMPO RANGE's own event since | Was a copied constant on the jog display. The deck's report since |
 | Brake, start, lift | Controls and preferences | Surface copy, narrowed from 32 to 16 bits | The controls' overlay |
 | Pad mode, pads held | Was the controls'. The deck's since step 5 | Was never: the controls translated a pad into a command by mode. The pads' and mode keys' own events since | Was the controls' copy. The deck's report since |
 | 4 BEAT and LOOP IN hold timers | Was the controls', due on the 10 ms tick. The deck's since step 4 | Was `loop_double`, `loop_in_held` commands. The keys' own events since | Nowhere |
@@ -155,9 +155,10 @@ ranges (the settings row `tempo.range`: 8, 10 and 50 parts a hundred, a deck
 beginning at 10, the owner's choice), each deck its own, changed by TEMPO
 RANGE's event alone. The slider's event is where the slider stands, and the
 deck makes it a tempo over its range; a change of range moves a tempo the
-slider writes at once. The controls' range constant and the jog display's
-copied byte are gone: the display's range and what a drive keeps are read
-from the deck's report ([deck.md](spec/deck.md), "The tempo"). Not built:
+slider writes at once. The controls hold no range and the jog display copies
+none: the display's range and what a drive keeps are read from the deck's
+report, and a deck is never sent its own range back
+([deck.md](spec/deck.md), "The tempo"). Not built:
 master tempo, which needs a resampler that holds pitch; the key is known and
 bound to nothing. The screen draws no range. Checked on the emulator at the
 links' far end; the key's row and what the jog draws for 8 and 50 are not

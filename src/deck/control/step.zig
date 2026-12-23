@@ -45,6 +45,9 @@ pub const State = struct {
     /// The load each deck was last sent, by its number; null while the deck holds none;
     /// `no_load` when a load or an unload sent it was dropped (`unsent`).
     holds: [board.decks]?u32 = @splat(null),
+    /// A drive's kept tempo range a deck was sent whose event was dropped (`unsent`): sent
+    /// again with the deck's levels, unless its key is pressed first. Null, nothing.
+    owed_range: [board.decks]?u8 = @splat(null),
     /// Each deck's controls: SHIFT, the jog's top as reported, the settings, the slider, SLIP.
     controls: [board.decks]deck_controls.Deck = @splat(.{}),
     /// A finger on the touch screen, as its last report said.
@@ -195,6 +198,8 @@ pub fn step(state: *State, input: Input) Effects {
                 // a drive from what the deck reports.
                 .tempo_range => |deck| if (!change.level and change.value != 0) {
                     state.changed +%= 1;
+                    // the key's is the later word: a drive's range not yet sent is not owed
+                    state.owed_range[@backingInt(deck)] = null;
                     effects.add(.{ .deck = .{ .deck = deck, .command = .tempo_range } });
                 },
                 // LOAD pressed with the browser open asks the disk thread to load the file
@@ -583,9 +588,10 @@ pub const Kept = struct {
 };
 
 /// A deck's levels as the controls hold them, each as the event that sets it: what a deck
-/// that lost an event is sent afresh, so that none it lost stays wrong. `kept` is the
-/// decks' own QUANTIZE and tempo ranges as last reported, set on a deck that may have
-/// missed its key. The slider is
+/// that lost an event is sent afresh, so that none it lost stays wrong. `quantize` is the
+/// decks' own as the left deck last reported it, one key's for both, set on a deck that may
+/// have missed the key. A tempo range is each deck's own, and no deck is sent its own back:
+/// only a drive's kept range whose event was dropped (`State.owed_range`). The slider is
 /// among them once it has been read. A key's press that was lost stays lost.
 pub const Levels = struct {
     list: [most]engine.Command = undefined,
@@ -598,7 +604,7 @@ pub const Levels = struct {
     }
 };
 
-pub fn levels(state: *const State, deck: board.Deck, kept: Kept) Levels {
+pub fn levels(state: *const State, deck: board.Deck, quantize: bool) Levels {
     const d = state.controls[@backingInt(deck)];
     const t = d.vinyl.times;
     var out: Levels = .{};
@@ -607,10 +613,13 @@ pub fn levels(state: *const State, deck: board.Deck, kept: Kept) Levels {
         .{ .brake_ms = @intCast(t.brake_ms) },
         .{ .start_ms = @intCast(t.start_ms) },
         .{ .lift_ms = @intCast(t.lift_ms) },
-        .{ .quantize_kept = kept.quantize },
-        .{ .tempo_range_kept = kept.tempo_range[@backingInt(deck)] },
+        .{ .quantize_kept = quantize },
     }) |command| {
         out.list[out.len] = command;
+        out.len += 1;
+    }
+    if (state.owed_range[@backingInt(deck)]) |range| {
+        out.list[out.len] = .{ .tempo_range_kept = range };
         out.len += 1;
     }
     if (d.slider) |place| {
@@ -625,12 +634,19 @@ pub const no_load: u32 = 0;
 
 /// An event its deck's ring had no room for, dropped. A load or an unload is sent again at
 /// the lane's next word: the deck is taken to hold a load that is no lane's, so a lane that
-/// is ready sends its load and a lane that holds nothing an unload.
+/// is ready sends its load and a lane that holds nothing an unload. A drive's kept tempo
+/// range is owed the deck, and sent with its levels.
 pub fn unsent(state: *State, deck: board.Deck, command: engine.Command) void {
     switch (command) {
         .load, .unload => state.holds[@backingInt(deck)] = no_load,
+        .tempo_range_kept => |range| state.owed_range[@backingInt(deck)] = range,
         else => {},
     }
+}
+
+/// A deck's levels (`levels`) are on its ring: no drive's range is owed it.
+pub fn levelsSent(state: *State, deck: board.Deck) void {
+    state.owed_range[@backingInt(deck)] = null;
 }
 
 /// Each of a deck's vinyl times that moved, sent it as its event.

@@ -209,7 +209,7 @@ test "an event a deck's ring has no room for is dropped and counted, and every o
     // deck is to be told, and a key pressed then is dropped too
     controls.look();
     try testing.expectEqual(engine.command.Ring.capacity, made.rings[0].len());
-    const levels = deck.control.step.levels(&controls.state, .left, .{});
+    const levels = deck.control.step.levels(&controls.state, .left, true);
     for (0..levels.len) |_| try testing.expectEqual(@as(?engine.Command, filler.command), made.sent(.left));
     controls.look();
     controls.feed(changed(.{ .tempo_reset = .left }, 1));
@@ -222,7 +222,7 @@ test "an event a deck's ring has no room for is dropped and counted, and every o
     while (made.sent(.left) != null) {}
     controls.look();
     try testing.expectEqual(@as(?engine.Command, .released), made.sent(.left));
-    const want = [_]engine.Command{ .{ .shift = true }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .tempo_range_kept = 1 }, .{ .slide = -1_000_000 } };
+    const want = [_]engine.Command{ .{ .shift = true }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .slide = -1_000_000 } };
     for (want) |level| try testing.expectEqual(@as(?engine.Command, level), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
     // once; a key pressed after it is sent as ever, and nothing more is dropped
@@ -251,7 +251,7 @@ test "a level's event dropped does not stay wrong: SHIFT let go and the slider m
 
     while (made.sent(.left) != null) {}
     controls.look();
-    const want = [_]engine.Command{ .released, .{ .shift = false }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .tempo_range_kept = 1 }, .{ .slide = 1_000_000 } };
+    const want = [_]engine.Command{ .released, .{ .shift = false }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .slide = 1_000_000 } };
     for (want) |told| try testing.expectEqual(@as(?engine.Command, told), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
@@ -310,4 +310,110 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     made.read.publish(&file);
     controls.look();
     try testing.expectEqual(@as(u32, deck.config.control.vinyl_most_ms), controls.state.controls[0].vinyl.times.brake_ms);
+}
+
+/// A deck's report with its tempo range as given, and nothing else of note.
+fn reportOf(range: u8) engine.Report {
+    var report: engine.Report = .{ .view = .{ .at = .{ .frame = 0 }, .of = null, .frames = 0, .tempo = 0, .transport = .stopped }, .clock = .{}, .written = 0, .step = 0, .starved = 0, .phase = .running };
+    report.view.range = range;
+    return report;
+}
+
+test "TEMPO RANGE's press that took its ring's last place is not undone by what the deck is told after an overflow: no range is among its levels" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    // the left ring full but for one place; TEMPO RANGE takes it, and the key after it is dropped
+    const filler: engine.command.Sent = .at(0, .unload);
+    for (0..engine.command.Ring.capacity - 1) |_| try testing.expect(made.rings[0].push(&filler));
+    controls.feed(changed(.{ .tempo_range = .left }, 1));
+    controls.feed(changed(.{ .tempo_reset = .left }, 1));
+    try testing.expectEqual(@as(u32, 1), controls.events_dropped);
+    // the deck takes what its ring held, the press last
+    for (0..engine.command.Ring.capacity - 1) |_| try testing.expectEqual(@as(?engine.Command, filler.command), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, .tempo_range), made.sent(.left));
+    // and is told to let go and sent its levels: nothing of its range, which is its own
+    controls.look();
+    const want = [_]engine.Command{ .released, .{ .shift = false }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true } };
+    for (want) |told| try testing.expectEqual(@as(?engine.Command, told), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
+}
+
+test "a drive's kept tempo range dropped by a full ring is owed the deck: sent with its levels once there is room, once, and not after its key was pressed" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    const filler: engine.command.Sent = .at(0, .unload);
+    while (made.rings[1].push(&filler)) {}
+    // a drive's file: the right deck's range the widest. The left deck is sent its own; the
+    // right deck's ring has no room for its events
+    var file: deck.disk.preferences.Preferences = .{};
+    file.tempo_range[1] = 2;
+    made.read.publish(&file);
+    controls.look();
+    try testing.expectEqual(@as(?engine.Command, .{ .quantize_kept = true }), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, .{ .tempo_range_kept = 1 }), made.sent(.left));
+    try testing.expectEqual(@as(u32, 2), controls.events_dropped);
+    // room: released, its levels, and the range it is owed; then nothing more of it
+    while (made.sent(.right) != null) {}
+    controls.look();
+    const want = [_]engine.Command{ .released, .{ .shift = false }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .tempo_range_kept = 2 } };
+    for (want) |told| try testing.expectEqual(@as(?engine.Command, told), made.sent(.right));
+    try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
+    try testing.expectEqual(@as(?u8, null), controls.state.owed_range[1]);
+
+    // again, with TEMPO RANGE pressed while the range is owed: the key's is the later word,
+    // dropped as it is, and the drive's range is not sent after it
+    var again: Made = .{};
+    try again.begin();
+    defer again.end();
+    while (again.rings[1].push(&filler)) {}
+    again.read.publish(&file);
+    again.controls.look();
+    again.controls.feed(changed(.{ .tempo_range = .right }, 1));
+    while (again.sent(.right) != null) {}
+    again.controls.look();
+    const kept = [_]engine.Command{ .released, .{ .shift = false }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true } };
+    for (kept) |told| try testing.expectEqual(@as(?engine.Command, told), again.sent(.right));
+    try testing.expectEqual(@as(?engine.Command, null), again.sent(.right));
+}
+
+test "TEMPO RANGE's change is kept as its deck reports it, the left deck's and the right's each its own; gone all the way round, what is held is kept after the wait" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    var held: deck.disk.preferences.Preferences = undefined;
+    // each deck reports the range it begins at: nothing is published
+    for (&made.reports) |*report| report.publish(&reportOf(1));
+    controls.look();
+    try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
+    // the left deck's key: nothing is kept until the deck says what it made of it
+    controls.feed(changed(.{ .tempo_range = .left }, 1));
+    try testing.expectEqual(@as(?engine.Command, .tempo_range), made.sent(.left));
+    try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
+    made.reports[0].publish(&reportOf(2));
+    controls.look();
+    try testing.expect(made.shared.preferences.read(&held) != null);
+    try testing.expectEqual([board.decks]u8{ 2, 1 }, held.tempo_range);
+    // the right deck's, its own
+    controls.feed(changed(.{ .tempo_range = .right }, 0));
+    controls.feed(changed(.{ .tempo_range = .right }, 1));
+    made.reports[1].publish(&reportOf(0));
+    controls.look();
+    try testing.expect(made.shared.preferences.read(&held) != null);
+    try testing.expectEqual([board.decks]u8{ 2, 0 }, held.tempo_range);
+    // a press the deck reports nothing new of (its range gone all the way round between two
+    // looks): kept as it is held once the wait is over, and not before
+    const before = made.shared.preferences.generation();
+    controls.feed(changed(.{ .tempo_range = .left }, 0));
+    controls.feed(changed(.{ .tempo_range = .left }, 1));
+    controls.look();
+    try testing.expectEqual(before, made.shared.preferences.generation());
+    controls.look();
+    try testing.expect(made.shared.preferences.generation() != before);
+    try testing.expect(made.shared.preferences.read(&held) != null);
+    try testing.expectEqual([board.decks]u8{ 2, 0 }, held.tempo_range);
 }

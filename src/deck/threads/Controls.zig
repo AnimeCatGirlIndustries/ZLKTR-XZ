@@ -922,17 +922,20 @@ fn send(self: *Controls, deck: board.Deck, event: engine.command.Sent) void {
 
 /// A deck that lost events is told so once its ring has room for all of this: `released`,
 /// for a key's let-go may have been lost, then every level as it stands, for a level's
-/// change may have been.
+/// change may have been, and a drive's kept tempo range that was dropped. A tempo range is
+/// its deck's own and is not among the levels: a press of its key that was dropped did
+/// nothing, and one that was sent is not undone.
 fn recover(self: *Controls, deck: board.Deck) void {
     const d = @backingInt(deck);
     if (!self.lost[d]) return;
     const ring = self.decks[d].commands;
-    const levels = step.levels(&self.state, deck, self.kept);
+    const levels = step.levels(&self.state, deck, self.kept.quantize);
     if (engine.command.Ring.capacity - ring.len() < 1 + levels.len) return;
     // told now: after every event the deck has been sent
     const now = os.sys.monotonicNs();
     std.debug.assert(ring.push(&.at(now, .released)));
     for (levels.slice()) |level| std.debug.assert(ring.push(&.at(now, level)));
+    step.levelsSent(&self.state, deck);
     self.lost[d] = false;
 }
 

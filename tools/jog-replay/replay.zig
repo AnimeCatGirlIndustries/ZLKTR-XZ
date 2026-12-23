@@ -165,7 +165,7 @@ const Replay = struct {
                 if (slip != self.deck.slip) try self.level(.slip);
                 if (!std.mem.eql(u8, ppm, "-")) {
                     const n = try std.fmt.parseInt(u32, readings, 10);
-                    if (self.readings != n) try self.level(.{ .slide = older_place * try std.fmt.parseInt(i32, ppm, 10) });
+                    if (self.readings != n) try self.level(.{ .slide = try std.math.mul(i32, older_place, try std.fmt.parseInt(i32, ppm, 10)) });
                     self.readings = n;
                 }
             },
@@ -214,7 +214,7 @@ const Replay = struct {
                     _ = w.next();
                     _ = try num(u32, &w);
                     _ = try flag(&w);
-                    try self.level(.{ .slide = older_place * try num(i32, &w) });
+                    try self.level(.{ .slide = try std.math.mul(i32, older_place, try num(i32, &w)) });
                     return;
                 }
                 const in_held = std.mem.eql(u8, name, "loop_in_held");
@@ -539,6 +539,7 @@ test "a history written while the controls timed the holds: its adjust lines set
     // that asks it over the range a deck begins at; and this program's, a place
     try r.take("c 1760 slider 0 0 -40000", 8);
     try testing.expectEqual(@as(i32, -40_000), r.deck.tempo.ppm);
+    try testing.expectError(error.Overflow, r.take("c 1762 slider 0 0 300000000", 8));
     try r.take("c 1765 slide 0 0 250000", 8);
     try testing.expectEqual(@as(i32, 25_000), r.deck.tempo.ppm);
     try r.take("c 1770 tempo_range 0 0 0", 8);

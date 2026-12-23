@@ -170,7 +170,7 @@ in Core. A machine case presses a pad on a deck whose track has marks.
 
 Check: model tests for each range and the slider's ends; the jog display
 record's field per range. For master tempo: a rendered 1 kHz tone stays
-within 5 cents at every tempo of each range up to ±16%, and WIDE is
+within 5 cents at every tempo of the ±8% and ±10% ranges, and ±50% is
 refused or stated separately. The turn with stretching on both decks is
 measured in Core's 32-bit ARM test build and then on the unit against the
 1,000 µs budget before the key is bound; the emulator's timing does not

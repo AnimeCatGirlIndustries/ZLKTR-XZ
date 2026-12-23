@@ -49,13 +49,13 @@ fn bpmOf(grid: *const Grid, at: u32) ?u16 {
 /// Millionths of a beat a minute in a hundredth of one.
 const micro_bpm_a_hundredth = 10_000;
 
-/// The view of the deck `report` describes, its playhead where the deck is heard at `t_ns`
-/// (`engine.Report.heardFrame`, as the main screen draws it); `grid` its track's grid, null
-/// when none is known of the report's load.
 /// What the jog's display says for each of a deck's ranges, by the range's place
 /// (`config.deck.tempo_ranges_jog`).
 const ranges_said: [core.control.tempo.ranges_ppm.len]jog_display.Range = config.deck.tempo_ranges_jog;
 
+/// The view of the deck `report` describes, its playhead where the deck is heard at `t_ns`
+/// (`engine.Report.heardFrame`, as the main screen draws it); `grid` its track's grid, null
+/// when none is known of the report's load.
 pub fn of(report: engine.Report, grid: ?*const Grid, t_ns: u64) View {
     // a tempo is held to the deck's limit, 100%: in hundredths of a percent it fits
     const tempo: i16 = @intCast(std.math.clamp(@divTrunc(report.view.tempo, ppm_a_hundredth), std.math.minInt(i16), std.math.maxInt(i16)));

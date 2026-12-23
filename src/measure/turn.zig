@@ -32,7 +32,7 @@ pub const turns_most = 20_000;
 const margin_pages = 8;
 
 /// The arena: the deck's pages, a lane a deck, each lane's track as long as a reading of
-/// `turns_most` at twice its speed walks and `margin_pages` more: 60 MiB, locked with the
+/// `turns_most` at twice its speed, the tempo's limit, walks and `margin_pages` more: 60 MiB, locked with the
 /// rest of the program.
 const pages = board.decks * ((std.math.divCeil(u32, turns_most * config.audio.block_frames * 2, config.arena.page_frames) catch unreachable) + margin_pages);
 const Cache = arena.Arena(.{

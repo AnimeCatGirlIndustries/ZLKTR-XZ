@@ -48,7 +48,7 @@ events"). A command holds no pointer. The program's stop is not a command: it is
 
 | `slide` | where the TEMPO slider stands, in parts a million of its travel from its centre to a stop, faster above 0 (core's `control.tempo.place`) | a reading that stands elsewhere, or a reading as a level. Every one is a new reading to the tempo's rule; the deck makes it a tempo over its range |
 | `tempo_range` | | TEMPO RANGE pressed: the deck takes its next range ("The tempo") |
-| `tempo_range_kept` | the deck's tempo range as the settings have it, its place in core's `control.tempo.ranges_ppm` | when a drive's settings are applied, and with the levels sent after events were dropped: the deck's range is set to it |
+| `tempo_range_kept` | the deck's tempo range as the settings have it, its place in core's `control.tempo.ranges_ppm` | when a drive's settings are applied; one dropped then is sent with the deck's levels once its ring has room, unless TEMPO RANGE was pressed meanwhile: the deck's range is set to it |
 | `brake_ms`, `start_ms`, `lift_ms` | the brake's time, the start's, or the lift ramp's, in ms: each the time to change the speed by one | that time moved, one event a time. Until it is sent one the deck's is its row's default in core's settings table (`lift_ms` 100) |
 | `slip` | | SLIP pressed: the deck turns its own SLIP over. While it is on and a hand holds the platter, a loop plays or a hot cue's pad is held on a playing deck, the deck's motor's place goes on underneath and the deck is back there when they end (core's `docs/spec/deck.md`, "Slip") |
 | `quantize` | | QUANTIZE pressed, one key for both decks, sent to each: the deck turns its own QUANTIZE over. While it is on a point set is on the nearest beat and a jump is taken on the beat, where the track's grid has every beat's place (core's `docs/spec/deck.md`, "Quantize") |
@@ -59,8 +59,10 @@ and so is every event after it until the ring has room for the deck to be told
 ([controls.md](controls.md), "What crosses between threads"). It is then sent `released`,
 by which it lets go every pad it took as held (a let-go may have been dropped), and every
 level as it stands: `shift`, the three times, `quantize_kept` as the left deck's
-report says QUANTIZE, `tempo_range_kept` as the deck's own report says its range, and
-the slider's place where it has been read (`step.levels`). A
+report says QUANTIZE, the slider's place where it has been read, and a drive's kept
+tempo range whose `tempo_range_kept` was dropped (`step.levels`). A deck is never sent its
+own range back: the range is the deck's, so a TEMPO RANGE press that reached it stands and
+one that was dropped did nothing. A
 `load` or an `unload` dropped is sent again at its lane's next word (`step.unsent`). A
 key's press dropped is a press that did nothing, a `slip` or a `quantize` among them; a
 deck that lost a `quantize` agrees with the left deck again at the `quantize_kept`. A ring
@@ -159,7 +161,7 @@ stop with a time is no cut: the speed comes and goes in a line.
 |---|---|---|
 | A new slider reading, caught | the tempo is what the slider asks over the deck's range: its share of the range | nothing |
 | A new slider reading, not caught | nothing, until what a reading asks is on the tempo or the last reading and this one ask either side of it; then caught, and the tempo is the slider's | nothing |
-| `tempo_range`, or `tempo_range_kept` | the range is the next (or the one kept); caught and the slider read, the tempo is at once what the slider asks over it; else the tempo stays | the range changes; the tempo stays |
+| `tempo_range`, or `tempo_range_kept` | the range is the next (or the one kept); caught and the slider read, the tempo is at once what the slider asks over it; not caught, the slider catches the tempo if what it asks over the new range is on it or past it, as a reading does; else the tempo stays | the range changes; the tempo stays |
 | `tempo_reset`, SHIFT not down | the tempo is 0; not caught | unlocked; the tempo stays; not caught |
 | `tempo_reset`, SHIFT down | locked | unlocked; the tempo stays; not caught |
 
