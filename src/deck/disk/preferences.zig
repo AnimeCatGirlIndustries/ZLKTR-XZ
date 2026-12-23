@@ -201,8 +201,9 @@ pub const Keeper = struct {
     stopping: bool = false,
     /// A drive is to be ejected: what is owed is written now, without the wait.
     hurried: bool = false,
-    /// `next` last held a write back for what no word will end: the wait after a change, or
-    /// its drive read for a load. The thread looks again on its tick.
+    /// `next` last held a write back for what no word will end (the wait after a change, or
+    /// its drive read for a load), or an op was answered since `next` last looked. The
+    /// thread looks again on its tick.
     held_back: bool = false,
     /// The file's bytes, read or to be written; one more than the file's most, to tell a
     /// file too long.
@@ -333,6 +334,9 @@ pub const Keeper = struct {
     pub fn done(self: *Keeper, result: files.Done) ?Ended {
         const j = if (self.job) |*j| j else return null;
         j.flying = false;
+        // an op answered: looked at again, for a job that ends here may leave a write to
+        // begin, and an op refused as it was asked is answered after this turn's look
+        self.held_back = true;
         const ended: Ended = switch (j.work) {
             .reading => |*r| ended: {
                 r.done(result);
@@ -516,8 +520,10 @@ test "the start's value writes nothing; a change is written whole to USB 1 the w
     try testing.expectEqual(io.volumeOf(.usb_1), op.open.volume);
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 1500\n", k.job.?.work.writing.machine.bytes);
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 28 } }, try through(&k, op, 75 * sec, both, &noFile));
-    try testing.expect(!k.waiting());
+    // the write done: one more look, which finds nothing owed, and no tick after it
+    try testing.expect(k.waiting());
     try testing.expectEqual(@as(?files.Op, null), k.next(120 * sec, both, none));
+    try testing.expect(!k.waiting());
 }
 
 test "a change in the wait starts it again; settings changed back to what the drive holds are not written" {
@@ -569,6 +575,15 @@ test "a write is not begun while its drive is read for a load; one that fails is
     try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
     // a write that failed waits for the next change, which wakes the thread: no tick
     try testing.expect(!k.waiting());
+    // a drive that comes with a write owed and the wait over, its file's first op refused as
+    // it was asked: the look that asked it is behind, and the next begins the write
+    var late: Keeper = .{};
+    late.heard(&.{}, 1, 0);
+    late.heard(&brake(700), 2, 10 * sec);
+    try testing.expect(late.next(60 * sec, usb_1_only, none) != null);
+    _ = late.done(.{ .failed = .no_space });
+    try testing.expect(late.job == null and late.waiting());
+    try testing.expect(late.next(60 * sec, usb_1_only, none) != null);
     k.heard(&brake(800), 3, 61 * sec);
     try testing.expect(k.next(66 * sec, usb_1_only, none) != null);
 }
