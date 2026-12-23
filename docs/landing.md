@@ -9,7 +9,7 @@ use the umbrella's worktree procedure. Keep the component branch in its own clon
    Commit by path and push the branch. Keep proposals separate from release work.
 3. Verify CI against the exact revision. Resolve conflicts on the branch and
    recheck affected behavior. Published dependencies must be available before
-   consumers reference them, including the Core commit in `core.lock`.
+   consumers reference them, including the Core commit in `build.zig.zon`.
 4. Record the integrated revision in the umbrella and run the workspace checks.
    Report the commit, checks performed and unresolved validation.
 

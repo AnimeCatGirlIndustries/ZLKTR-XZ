@@ -398,7 +398,7 @@ touches a socket, a ring, a thread or the unit's files stays.
 
 Order: discovery first (done; it gives the desktop what it lacks, finding a deck), then
 `Pairs` (done), then the tree's first piece with core's own step for the tree's files. Each moves
-with its tests, and the deck imports it when `core.lock` reaches it, deleting its own.
+with its tests, and the deck imports it when `build.zig.zon` names a Core commit that has it, deleting its own.
 
 ## Tests
 
@@ -422,7 +422,7 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | | |
 |---|---|
 | The seal's cost on the unit | A sealed session has crossed between the unit and the desktop's application: it paired and sent files (reported without a capture). Its cost a message on the unit's processor is not read |
-| A deck and a desktop of different cores cannot talk | The seal has no unsealed mode and pairing's records changed with it: a far end built with a core before the seal is refused by name (`unsupported_version`, or the opening's `version`). Both ends are built with the core `core.lock` names, or a later one |
+| A deck and a desktop of different cores cannot talk | The seal has no unsealed mode and pairing's records changed with it: a far end built with a core before the seal is refused by name (`unsupported_version`, or the opening's `version`). Both ends are built with a core that has the seal: each names its core commit in `build.zig.zon` |
 | The opening's deadline is not run by a test | No test gives a far end that takes the connection and says nothing; `net.open_within_ms` is a first value, read on no link |
 | The secret the IPv6 addresses are made from has no source yet | Use RFC 7217 addresses. The secret is written before the interface comes up and is the same at every start: where it comes from is not designed. Until it is written the kernel makes the addresses from the Ethernet address, so the deck gives discovery no IPv6 address before then |
 | A pulled or moved cable is not seen | The Ethernet's carrier is always up: the FEC's link is fixed to the board's switch, so the kernel never says the link changed (the board, Network). A peer heard before stays until its records run out (120 s), and a network changed under the deck is seen only when its IPv4 address or its route changes. The switch's port 6 is the USB-B port's USB-to-LAN chip, so a computer on USB-B is on the deck's network and is found as one on the Ethernet is |

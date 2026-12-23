@@ -12,8 +12,8 @@ Preserve other checkouts, unpublished work, recovery data and shared stores.
 - Write a failing test for the behavior first. Make the smallest working change,
   then simplify it. Keep one production path. Remove obsolete implementations and
   keep test helpers in tests. Generate small fixtures from named fields.
-- Keep portable models, DSP, drawing and protocols in Core. Import the exact
-  revision in `core.lock`. Keep device facts in `src/board/`, deck constants and
+- Keep portable models, DSP, drawing and protocols in Core. `build.zig.zon`
+  names the exact Core commit. Keep device facts in `src/board/`, deck constants and
   their units in `src/deck/config.zig` and OS calls in `src/os/`.
 - The audio thread has a fixed block deadline. Bound work per turn, preallocate
   memory and keep blocking operations, logging and storage off that path. Use

@@ -455,7 +455,7 @@ The build, in two parts.
    session (`mixer.mic_to_booth`, a boolean, on; `mixer.talkover_mode`, `advanced` or
    `normal`; `mixer.talkover_level`, four choices, the second by default; `mixer.headphones`,
    `mono_split` or `stereo`, the second by default; `mixer.usb_output_level`, four choices,
-   the first by default), and `core.lock` moves in the commit that adopts them. The controls
+   the first by default), and `build.zig.zon` takes that Core commit in the commit that adopts them. The controls
    line is told the rows, since it moves `control/settings.zig`'s meaning into core.
    `mixer_frame.Settings` gains the five fields, their enums in core's options' order, and
    `of` writes byte 4 bits 3 to 5 and byte 7 bits 0 to 3; its tests hold that the defaults

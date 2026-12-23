@@ -233,7 +233,7 @@ and it has not been run on the unit with this change. Its reads of the jog
 are as before, one in a turn with no reply waiting.
 
 Each step
-lands in Core first, with both consumers' `core.lock` moved and tested.
+lands in Core first; each consumer then takes that commit in its `build.zig.zon` and is tested.
 Each is checked on the emulator at the links' far end before the unit.
 
 Steps 6 to 10 are stages 1 to 4 of the

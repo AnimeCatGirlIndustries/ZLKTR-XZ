@@ -10,7 +10,7 @@
 # in the system's temporary directory and says where, says how it compares with TRACE,
 # and prints trace_summary.py's summary of it. The exit status is the replay's: 1 when a
 # block or a state differs. Run from anywhere in a checkout: the replay is the build's
-# (`zig build jog-replay`), made with core at core.lock as every program is.
+# (`zig build jog-replay`), made with the core build.zig.zon names, as every program is.
 set -euo pipefail
 trace=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 shift

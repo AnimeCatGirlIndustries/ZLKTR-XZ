@@ -41,8 +41,8 @@ as data is zlktr-core's `scene`, made once at the deck's layout in `src/deck/scr
 `config`; the program's side of the screen, what it says of the program's state, is
 `threads/screen_model.zig`.
 
-The shared library, ZLKTR-Core, is imported as `zlktr_core`. It is a Zig package at
-`../zlktr-core`, built by Core's own `build.zig` (`zbuild/core.zig`). The deck program imports these parts of
+The shared library, ZLKTR-Core, is imported as `zlktr_core`. It is a Zig package at the
+commit `build.zig.zon` names, built by Core's own `build.zig` (`zbuild/core.zig`). The deck program imports these parts of
 it today:
 
 | Core module | Used for | Where |
@@ -386,8 +386,8 @@ checks on.
 `zbuild/flash.zig` holds the flash layout once: pages of 2 KiB, erase blocks of 128 KiB, one
 UBI partition from 25 MiB to 255 MiB, and its volumes `system` (64 MiB), `config` (8 MiB)
 and `data` (the rest). The numbers are ZLKTR-Linux's. Images are packaged, and written to a
-unit, by ZLKTR-Services. Two locks pin what is outside this repository: `core.lock` is the
-commit of ZLKTR-Core this tree was tested with, and `kernel.lock` is the key and commit of the
+unit, by ZLKTR-Services. Two records pin what is outside this repository: `build.zig.zon`
+names the commit of ZLKTR-Core this tree builds with, and `kernel.lock` is the key and commit of the
 ZLKTR-Linux build the emulator's test machine boots. Every Alpine package an image, the stick
 or the reference encoders take is pinned by version and SHA-256 (`zbuild/apk.zig`), and its
 file, once fetched, is kept by SHA-256 in a store on the build machine (`build/apk` beside the

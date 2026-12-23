@@ -86,7 +86,7 @@ differs, and summarizes its own trace as `trace_summary.py` does. A trace does n
 track's marks, so a command that reads them (a pad, a loop of beats, a stored loop, a jump
 of beats; LOOP IN, LOOP OUT and RELOOP with QUANTIZE on) is not replayed: the replay follows
 the trace again from it, to the next block both make with the platter free. The replay is the build's,
-`zig build jog-replay -- TRACE [THRESHOLD=VALUE ...]`, made with core at `core.lock` and
+`zig build jog-replay -- TRACE [THRESHOLD=VALUE ...]`, made with core at the commit in `build.zig.zon` and
 compiled with every build; `run.sh` runs it from anywhere in a checkout and writes its trace
 to the system's temporary directory.
 

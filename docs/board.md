@@ -49,5 +49,5 @@ coverage separately. No host result qualifies a flash operation.
 
 | Area | Implemented | Next decision or check |
 |---|---|---|
-| Finding other projects | Core is a Zig package at `../zlktr-core`. The emulator, kernel and services projects are found by `zbuild/sibling.zig` from Git's directories. | Two lookups remain. Give the other projects one stated path, then remove `sibling.zig`'s layout search. |
-| Core against `core.lock` | A build notes a Core that is another commit or has changes. `root`, `recovery-root` and `system-volume` refuse it without `-Dcore-unpinned`. | A deck binary delivered with `xs deck` is not refused when Core is off the lock. Add a named delivery step that refuses. The refusal has not been seen through a root image build. The next one shows it. |
+| Finding other projects | Core is a Zig package fetched at the commit in `build.zig.zon`. The emulator, kernel and services projects are found by `zbuild/sibling.zig` from Git's directories. | Give the other projects one stated path, then remove `sibling.zig`'s layout search. |
+| A forked Core | `zig build --fork=DIRECTORY` builds against a Core checkout. `root`, `recovery-root` and `system-volume` refuse it without `-Dcore-unpinned`. | A deck binary built with a fork and delivered with `xs deck` is not refused. Add a named delivery step that refuses. |

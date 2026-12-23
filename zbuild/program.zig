@@ -29,21 +29,27 @@ pub fn config(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
 }
 
 /// The build's version as a Zig file: the commit the tree was built from, to twelve places,
-/// the commit of zlktr-core it was built with, to twelve places, read from core's checkout
-/// and so what was compiled, and whether the tracked files of either had changes. Read
-/// from git at every build, not at
+/// the commit of zlktr-core it was built with, to twelve places, and whether tracked files
+/// had changes. Core's commit is the one build.zig.zon names; of a fork (zbuild/core.zig) it
+/// is the fork's commit, and the fork's changes count. Read from git at every build, not at
 /// configuration, which Zig keeps while build.zig and the options are unchanged: the step
 /// runs each time and its file is the same, and nothing is compiled again, until the commit
 /// or the changes move. Outside a git tree the build stops.
 pub fn version(b: *std.Build) std.Build.LazyPath {
     const script =
+        \\core=$0
+        \\fork=$1
         \\commit=$(git rev-parse --short=12 HEAD) || exit 1
-        \\core=$(git -C ../zlktr-core rev-parse --short=12 HEAD) || exit 1
-        \\if git diff --quiet HEAD -- && git -C ../zlktr-core diff --quiet HEAD --; then changed=false; else changed=true; fi
+        \\changed=false
+        \\git diff --quiet HEAD -- || changed=true
+        \\if [ -n "$fork" ]; then
+        \\    core=$(git -C "$fork" rev-parse --short=12 HEAD) || exit 1
+        \\    git -C "$fork" diff --quiet HEAD -- || changed=true
+        \\fi
         \\printf '//! The build'"'"'s version, written by the build (zbuild/program.zig, `version`).\n'
         \\printf 'pub const commit = "%s";\npub const changed = %s;\npub const core = "%s";\n' "$commit" "$changed" "$core"
     ;
-    const run = b.addSystemCommand(&.{ "sh", "-euc", script });
+    const run = b.addSystemCommand(&.{ "sh", "-euc", script, core.commit[0..12], core.fork(b) orelse "" });
     run.setCwd(b.path("."));
     run.has_side_effects = true;
     return run.captureStdOut(.{ .basename = "build_version.zig" });

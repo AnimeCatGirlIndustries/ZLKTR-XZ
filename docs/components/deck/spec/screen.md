@@ -42,7 +42,7 @@ is in [net.md](net.md).
 ## The drawing library
 
 zlktr-core's `draw` (`zlktr_core.draw`; core's `docs/spec/draw.md`, plan step 35), taken at
-the commit `core.lock` names: a frame as a list of commands (`fill`, `glyphs`, `wave_whole`,
+the commit `build.zig.zon` names: a frame as a list of commands (`fill`, `glyphs`, `wave_whole`,
 `wave_up`; operation 4 retired) in an ink, a palette's index, at a cover of 255; text placed
 from UTF-8 against a face; the waveform's arithmetic; a frame's pacing; and what a display
 is (its limits, what it says of a frame shown). What it is and does is said there, once.
@@ -424,7 +424,7 @@ A value that could not be had is dim.
 | Row | Label | Value | From |
 |---:|---|---|---|
 | 0 | `VERSIONS` | heading | |
-| 1 | `BUILD` | the commit, then `CORE` and the first seven places of zlktr-core's commit it was built with (`core.lock`), then ` CHANGED` for a build from changed files | the build (`build_version`) |
+| 1 | `BUILD` | the commit, then `CORE` and the first seven places of zlktr-core's commit it was built with (`build.zig.zon`'s, or a fork's), then ` CHANGED` for a build from changed files | the build (`build_version`) |
 | 2 | `KERNEL` | the release, or `--` | `uname` |
 | 3 | `BOOT LOADER` | the version, then our build of it when the tree names one; `--` | `/proc/device-tree/chosen/u-boot,version`, `.../zlktr,u-boot-build` (a loader from its build 36ecbea7) |
 | 4 | `HARDWARE` | heading | |
@@ -578,7 +578,7 @@ The areas are `deck` (the pure suites), `display`, and `far`.
 |---|---|
 | Move or size a part | its entry in `config.screen`, or its place in `targets.zig` when a touch reads it |
 | Add a touch target | its box and hit-test in `targets.zig`, its drawing in the scene, its action in `step.zig` |
-| Add a view | in Core: a part of core's `scene` with `build` and `worst`, its place in `screen.build` and in `screen.List`'s sums; then `core.lock` moved to it here |
+| Add a view | in Core: a part of core's `scene` with `build` and `worst`, its place in `screen.build` and in `screen.List`'s sums; then `build.zig.zon` moved to it here |
 | Add a row to a tab | the tab's enum in `control/menu.zig`, its label and value in `threads/screen_model.zig`, what a touch on it does in `menu.menuHit` |
 | Add an INFO value | a field of `info.Status`, its read in `lifecycle.gather`, its row |
 | Add an ink | `palette.zig`: the number and its colour, in step |

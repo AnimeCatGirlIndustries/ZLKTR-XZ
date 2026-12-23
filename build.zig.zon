@@ -3,9 +3,13 @@
     .version = "0.0.0",
     .fingerprint = 0x8b25a770d9f2a40b, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.1",
-    // Core's checkout beside this one: a submodule of the umbrella, at the umbrella's pin.
+    // Core at one commit, fetched and checked against its hash. To take another:
+    // zig fetch --save=zlktr_core git+https://github.com/AnimeCatGirlIndustries/ZLKTR-Core#COMMIT
     .dependencies = .{
-        .zlktr_core = .{ .path = "../zlktr-core" },
+        .zlktr_core = .{
+            .url = "git+https://github.com/AnimeCatGirlIndustries/ZLKTR-Core#dfcca8f382151cd391f7ca2fb094bc9fe78ed2cc",
+            .hash = "zlktr_core-0.0.0-fb14OHSbvABSxQ1Bo11DNMBrkHIm8Akoxz9cVVbpfvYU",
+        },
     },
     .paths = .{
         "build.zig",

@@ -31,7 +31,8 @@ written in Zig and runs on Linux only.
 | `tests/` | tests that need a kernel (`system/`), the emulated machine (`machine/`, `emulator/`), or reference encoders' files (`encoded/`); tests that need neither sit beside their code |
 | `zbuild/`, `build.zig`, `tools/` | the build and its host tools |
 | `image/` | what the root images hold beside the programs |
-| `core.lock`, `kernel.lock`, `emulator.lock` | the commit of the shared library and the kernel build this tree is built and tested with, and the emulator's release the checks on GitHub test it on |
+| `build.zig.zon` | the commit of the shared library this tree builds with, and its hash |
+| `kernel.lock`, `emulator.lock` | the kernel build this tree is built and tested with, and the emulator's release the checks on GitHub test it on |
 
 ## What to read
 
@@ -45,17 +46,18 @@ written in Zig and runs on Linux only.
 
 ## Building and testing
 
-You need Zig 0.17.1 and a checkout of
-[ZLKTR-Core](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core). Core is a Zig package
-at `../zlktr-core`, as the [ZLKTR](https://github.com/AnimeCatGirlIndustries/ZLKTR)
-umbrella and its worktrees lay it out, and its own `build.zig` makes its modules. The
-build compiles that checkout as it stands. `core.lock` names the Core commit this tree
-was tested with; the umbrella's pin and the checks on GitHub use that commit. A build
-says in one line when the core beside it is another commit or has changes, and the steps
-that make an image for a unit (`root`, `recovery-root`, `system-volume`) refuse until it is
-the locked one, or `-Dcore-unpinned` is passed for a trial. Work in a worktree of the
-umbrella with `zlktr-core` initialised: a worktree of this repository alone has no core
-beside it and does not build.
+You need Zig 0.17.1.
+[ZLKTR-Core](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core) is a Zig package and
+its own `build.zig` makes its modules. `build.zig.zon` names the one Core commit this tree
+builds with, and its hash; the first build fetches it. To take another Core commit:
+
+```sh
+zig fetch --save=zlktr_core git+https://github.com/AnimeCatGirlIndustries/ZLKTR-Core#COMMIT
+```
+
+To build against a Core checkout while changing both, pass `--fork=../zlktr-core` to
+`zig build`. The steps that make an image for a unit (`root`, `recovery-root`,
+`system-volume`) refuse a forked Core unless `-Dcore-unpinned` is passed for a trial.
 
 For local iteration start with the affected boundary. `test-jog` runs natively
 every pure module between a jog's reply and what its deck plays and shows:

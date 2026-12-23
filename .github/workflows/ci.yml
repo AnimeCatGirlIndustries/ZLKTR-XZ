@@ -13,9 +13,9 @@
 # encoders' are built for that processor (zbuild/container.zig, zbuild/stick.zig), and so is
 # the emulator's release.
 #
-# The projects are checked out side by side, where the build looks for them
-# (zbuild/sibling.zig): zlktr-core at the commit core.lock names, which the build compiles
-# as a package (build.zig.zon).
+# The projects the machine tests need are checked out side by side, where the build looks for
+# them (zbuild/sibling.zig). zlktr-core is not one: the build fetches it at the commit
+# build.zig.zon names.
 name: ci
 
 on:
@@ -45,15 +45,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: zlktr-xz
-      - name: The commit of zlktr-core this tree was tested with
-        id: core
-        run: echo "commit=$(cat core.lock)" >> "$GITHUB_OUTPUT"
-      - name: zlktr-core, beside it, at that commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AnimeCatGirlIndustries/ZLKTR-Core
-          path: zlktr-core
-          ref: ${{ steps.core.outputs.commit }}
       - name: Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
@@ -142,15 +133,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: zlktr-xz
-      - name: The commit of zlktr-core this tree was tested with
-        id: core
-        run: echo "commit=$(cat core.lock)" >> "$GITHUB_OUTPUT"
-      - name: zlktr-core, beside it, at that commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AnimeCatGirlIndustries/ZLKTR-Core
-          path: zlktr-core
-          ref: ${{ steps.core.outputs.commit }}
       # the kernel project's command alone: its builds come from its releases
       - name: The kernel's command
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

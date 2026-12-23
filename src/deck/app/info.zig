@@ -39,7 +39,7 @@ pub const Versions = struct {
     /// The commit the program was built from, and whether its tracked files had changes.
     build: Text,
     changed: bool,
-    /// The commit of zlktr-core it was built with, `core.lock`'s.
+    /// The commit of zlktr-core it was built with: build.zig.zon's, or a fork's.
     core: Text = .{},
     /// The kernel's release, as `uname` gives it.
     kernel: Text,

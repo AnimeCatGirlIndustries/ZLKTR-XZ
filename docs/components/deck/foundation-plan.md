@@ -93,7 +93,7 @@ Each stage is proved on the emulator or natively before the next begins.
 routine checks. The whole suite runs once, at the release candidate.
 
 Stages 1 to 5 change Core's public surface. For each, Core lands first;
-then this program's and Desktop's `core.lock` move to it and both are
+then this program and Desktop each take that commit in `build.zig.zon` and are
 tested (`tools/test xz` areas as above and `tools/test desktop`) before
 the umbrella pin moves. Core's development index links to this plan.
 
