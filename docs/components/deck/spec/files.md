@@ -133,7 +133,7 @@ cannot start or ends by itself the program ends with status 7. It is the arena's
 | The kernel's device events | a block device added to, changed in or removed from a socket (`board.usb.socketOf`) |
 | `Shared.wake` | a request pushed, a peer found by the network thread, the stop |
 | `Mounter.answered` | the helper's answers |
-| A tick of `config.disk.tick_ms` (20) | armed only while something is owed that no completion brings: the stop, a helper request or a list with no room, a check's next op, a leaving drive's files, an op in flight, a lane that holds or loads a track, a settings job or its wait, the navigator reading, a peer being reached |
+| A tick of `config.disk.tick_ms` (20) | armed only while something is owed that no completion brings: the stop, a helper request or a list with no room, a check's next op, a leaving drive's files, an op in flight, a lane that holds or loads a track, a settings job, or a settings write its last look held back for the wait or for a load's read of its drive (`Keeper.waiting`: what that look decided, with no second reading of the clock), the navigator reading, a peer being reached |
 | A zero timeout | while the loader has a page or a row it could make now (`Loader.busy`) |
 | The peer's retry deadline, its connect | the connection below |
 

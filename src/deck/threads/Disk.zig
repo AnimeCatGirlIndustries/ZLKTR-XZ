@@ -284,7 +284,7 @@ fn run(self: *Disk, thread: *Thread) !void {
         // with something owed that no completion will bring, an op in flight whose deadline
         // nothing else marks, or a track in hand whose deck's playhead moves without a
         // word, looked at again shortly
-        if (!armed.tick and (stop_by != null or self.owes() or all.soonest() != null or self.loader.holding() or self.keeper.waiting(os.sys.monotonicNs()))) {
+        if (!armed.tick and (stop_by != null or self.owes() or all.soonest() != null or self.loader.holding() or self.keeper.waiting())) {
             _ = try io.timeout(@backingInt(Tag.tick), &tick, 0, 0);
             armed.tick = true;
         }

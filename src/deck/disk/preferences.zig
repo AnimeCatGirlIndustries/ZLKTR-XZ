@@ -201,6 +201,9 @@ pub const Keeper = struct {
     stopping: bool = false,
     /// A drive is to be ejected: what is owed is written now, without the wait.
     hurried: bool = false,
+    /// `next` last held a write back for what no word will end: the wait after a change, or
+    /// its drive read for a load. The thread looks again on its tick.
+    held_back: bool = false,
     /// The file's bytes, read or to be written; one more than the file's most, to tell a
     /// file too long.
     buffer: [core.config_file.max_bytes + 1]u8 = undefined,
@@ -244,15 +247,18 @@ pub const Keeper = struct {
         return !std.meta.eql(on, self.held);
     }
 
-    /// Whether the thread is to look again on its tick: a job is in hand, or a write waits
-    /// out the time after a change.
-    pub fn waiting(self: *const Keeper, now_ns: u64) bool {
-        return self.job != null or (self.owed() and now_ns < self.changed_ns + wait_ns);
+    /// Whether the thread is to look again on its tick: a job is in hand, or `next` held a
+    /// write back that nothing will wake the thread for. It is what `next` last decided, by
+    /// the time `next` was given: a second reading of the clock here could find the wait
+    /// over that `next` found running, and leave the write with no tick to begin it.
+    pub fn waiting(self: *const Keeper) bool {
+        return self.job != null or self.held_back;
     }
 
     /// The op to ask now, if any: `present` is each socket's drive being present, `reading`
     /// its being read for a load.
     pub fn next(self: *Keeper, now_ns: u64, present: [sockets]bool, reading: [sockets]bool) ?files.Op {
+        self.held_back = false;
         for (present, &self.looked) |there, *looked| {
             if (!there) looked.* = false;
         }
@@ -272,7 +278,10 @@ pub const Keeper = struct {
             return self.job.?.next();
         };
         if (!self.owed()) return null;
-        if (!self.stopping and !self.hurried and now_ns < self.changed_ns + wait_ns) return null;
+        if (!self.stopping and !self.hurried and now_ns < self.changed_ns + wait_ns) {
+            self.held_back = true;
+            return null;
+        }
         // a drive with no file: the first present
         const d = self.drive orelse first: {
             const socket = for (std.enums.values(Socket)) |socket| {
@@ -281,7 +290,11 @@ pub const Keeper = struct {
             self.drive = socket;
             break :first socket;
         };
-        if (self.failed_on == d or (!self.stopping and reading[@backingInt(d)])) return null;
+        if (self.failed_on == d) return null;
+        if (!self.stopping and reading[@backingInt(d)]) {
+            self.held_back = true;
+            return null;
+        }
         const values = self.held.values();
         const defaults: Table.Values = .defaults();
         // the table's lines, a deck each at most, are far under the file's most
@@ -490,18 +503,20 @@ test "the start's value writes nothing; a change is written whole to USB 1 the w
     var k: Keeper = .{};
     k.heard(&brake(700), 1, 0);
     try noneHaveFiles(&k, 0, both);
-    try testing.expect(!k.waiting(0));
     try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, both, none));
+    try testing.expect(!k.waiting());
 
+    // the wait is ticked out: held back a nanosecond short of it, the thread looks again
+    // whatever its clock reads after, and the look at the wait's end begins the write
     k.heard(&brake(1500), 2, 70 * sec);
-    try testing.expect(k.waiting(70 * sec));
-    try testing.expectEqual(@as(?files.Op, null), k.next(74 * sec, both, none));
+    try testing.expectEqual(@as(?files.Op, null), k.next(75 * sec - 1, both, none));
+    try testing.expect(k.waiting());
     const op = k.next(75 * sec, both, none).?;
     try testing.expectEqualStrings("deck.conf.part", op.open.path);
     try testing.expectEqual(io.volumeOf(.usb_1), op.open.volume);
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 1500\n", k.job.?.work.writing.machine.bytes);
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 28 } }, try through(&k, op, 75 * sec, both, &noFile));
-    try testing.expect(!k.waiting(76 * sec));
+    try testing.expect(!k.waiting());
     try testing.expectEqual(@as(?files.Op, null), k.next(120 * sec, both, none));
 }
 
@@ -518,8 +533,8 @@ test "a change in the wait starts it again; settings changed back to what the dr
     // turned away and back: the drive holds it already
     k.heard(&brake(300), 4, 20 * sec);
     k.heard(&brake(200), 5, 21 * sec);
-    try testing.expect(!k.waiting(21 * sec));
     try testing.expectEqual(@as(?files.Op, null), k.next(30 * sec, both, none));
+    try testing.expect(!k.waiting());
 }
 
 test "with no drive nothing is written; a drive that comes later is looked at, then written at once; pulled, the next drive is looked at and written without another change" {
@@ -528,7 +543,7 @@ test "with no drive nothing is written; a drive that comes later is looked at, t
     k.heard(&brake(700), 2, 10 * sec);
     try testing.expectEqual(@as(?files.Op, null), k.next(20 * sec, none, none));
     // the wait is not ticked out with nowhere to write: the drive's coming wakes the thread
-    try testing.expect(!k.waiting(20 * sec));
+    try testing.expect(!k.waiting());
     try noneHaveFiles(&k, 30 * sec, usb_2_only);
     const op = k.next(30 * sec, usb_2_only, none).?;
     try testing.expectEqual(io.volumeOf(.usb_2), op.open.volume);
@@ -547,9 +562,13 @@ test "a write is not begun while its drive is read for a load; one that fails is
     try noneHaveFiles(&k, 0, usb_1_only);
     k.heard(&brake(700), 2, 10 * sec);
     try testing.expectEqual(@as(?files.Op, null), k.next(15 * sec, usb_1_only, .{ true, false }));
+    // held back by the load's read, which ends with no word to this: looked at on the tick
+    try testing.expect(k.waiting());
     const op = k.next(16 * sec, usb_1_only, none).?;
     try testing.expectEqual(Ended{ .failed = .{ .socket = .usb_1, .why = .no_space } }, try through(&k, op, 16 * sec, usb_1_only, &full));
     try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
+    // a write that failed waits for the next change, which wakes the thread: no tick
+    try testing.expect(!k.waiting());
     k.heard(&brake(800), 3, 61 * sec);
     try testing.expect(k.next(66 * sec, usb_1_only, none) != null);
 }

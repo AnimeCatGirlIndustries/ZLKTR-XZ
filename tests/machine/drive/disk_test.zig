@@ -86,8 +86,9 @@ test "two sticks, one a socket: each is its own drive, and pulling one leaves th
 const Preferences = deck.disk.preferences.Preferences;
 const wait_ms = deck.config.preferences.write_after_ms;
 /// How long past the wait the settings' file is looked for before the case fails, in ms:
-/// twelve times the wait, for a runner that stalls. The write itself takes a few ms.
-const found_within_ms = 60_000;
+/// six times the wait, for a runner that stalls, and inside the area's own time. The write
+/// itself takes a few ms.
+const found_within_ms = 30_000;
 
 /// Whether a file of the stick's root is there.
 fn there(comptime name: []const u8) bool {
@@ -109,7 +110,8 @@ test "settings a hand changed are kept on the stick: deck.conf written whole in 
     _ = try awaitState(&running.shared, .usb_1, .present);
 
     // a hand's change: deck 2's brake to 700 ms, deck 1 locked. The time is read before the
-    // change is published, so the thread sees the change no earlier than it
+    // change is published, so the thread's wait begins no earlier than it, but for a thread stopped
+    // between its own reading of the clock and its look at what is published
     var changed: Preferences = .{};
     changed.deck[1].brake_ms = 700;
     changed.deck[0].locked = true;
