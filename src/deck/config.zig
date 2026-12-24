@@ -206,16 +206,17 @@ pub const deck = struct {
     pub const commands_a_turn = 16;
 
     /// A choice: the wait of a turn while a deck is `opened`, its stream not begun, in
-    /// milliseconds: it reads its jog then, and a jog unheld sends about 1,700 replies a second,
+    /// milliseconds: it reads its jog then, and a jog unheld sends 1,550 to 1,700 replies a second,
     /// under `jog.records_a_turn` (16) in this time, so its node's queue does not back up.
     pub const opened_wait_ms = 5;
 
     /// A deck's trace (src/deck/app/trace.zig): every jog reply and every block, pushed by
     /// the deck's thread and kept by the main thread, written to /run when asked.
     pub const trace = struct {
-        /// A choice: the lines a deck's ring holds between two beats. A reply comes about a
-        /// millisecond while the jog turns and a block every 2.9 ms: about 1,350 in a second's
-        /// beat, with room to spare. A power of two.
+        /// A choice: the lines a deck's ring holds between two beats. While the jog
+        /// turns a reply comes every 0.6 to 1 ms and a block every 2.9 ms: 1,350 to 2,050 in
+        /// a second's beat, the most with a jog at its 1,700 a second; a full ring drops the
+        /// lines past it. A power of two.
         pub const ring = 2048;
         /// A choice: the lines of a deck's history the main thread keeps, the oldest replaced:
         /// about four seconds of a turning jog.
@@ -286,8 +287,8 @@ pub const deck = struct {
         pub const reopen_ms = 1_000;
 
         /// A choice: how far behind the turn's wake the platter is read, in milliseconds,
-        /// so that the time nearly always falls between two replies, about 1 ms apart while
-        /// it moves (spec/controls.md, "The look-back"). Set at the sitting from the deck's
+        /// so that the time nearly always falls between two replies, 0.6 to 1 ms apart
+        /// while it moves (spec/controls.md, "The look-back"). Set at the sitting from the deck's
         /// count of times it fell past the newest reply.
         pub const look_back_ms = 2;
 

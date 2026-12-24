@@ -58,7 +58,7 @@ The kernel's link driver is xz-linux's (`drivers/misc/mculink/`; its spec
 | One reader a node | a second open for reading is refused (`EBUSY`). Writers are not counted: one thread reads a node while another writes it, on one file or two |
 | What goes out | zeros on every transfer until the first write since the driver bound; then the frame last written, on every transfer, until the next write, across every close and open |
 | When a write is taken | only while no frame written before it waits to go out: the node is writable (`EPOLLOUT`) exactly then, and a non-blocking write is otherwise refused with `EAGAIN` |
-| Pacing | `power` is polled every 2 ms from the driver's binding. `mixer` and the jogs exchange once each time their microcontroller asserts its ready line, with no least gap: measured on the unit with the deck up and the jogs still, 2,231 transfers a second on `mixer` and 1,547 and 1,549 on the jogs. Based on analysis of the stock firmware, neither microcontroller has a timer or a least period on its line (it is taken away at a frame's last byte and given again when the next reply is armed), and the stock host paced each of these links at 1 ms, start to start (997.6 to 997.7 transfers a second, measured from stock). The deck needs no more than stock's rate ([controls.md](controls.md), "What the hardware gives"). A write starts no exchange |
+| Pacing | `power` is polled every 2 ms from the driver's binding. `mixer` and the jogs exchange once each time their microcontroller asserts its ready line, with no least gap: measured on the unit with the deck up and the jogs still, 2,231 transfers a second on `mixer` and 1,547 and 1,549 on the jogs. Based on analysis of the stock firmware, neither microcontroller has a timer or a least period on its line (it is taken away at a frame's last byte and given again when the next reply is armed), and the stock host paced each of these links at 1 ms, start to start (997.6 to 997.7 transfers a second, measured from stock). The deck needs no more than stock's rate ([controls.md](controls.md), "The jog's reply"). A write starts no exchange |
 | What is read | a reply only when it differs from the last delivered, once after every open, and once after the device answers again. A reader needs to write nothing to be answered |
 | A node that goes | its driver unbound: a read gives `ENODEV` or nothing, a write `ENODEV`, a poll `EPOLLHUP` |
 | The check | CRC-16/X-25 (reflected `0x8408`, initial and final XOR `0xffff`), big endian, over every byte but the last four of a frame or reply; the last two are zero. The driver stamps it on every frame it sends to the mixer and the jogs, whatever the program wrote there, and drops a reply that fails it |
@@ -80,7 +80,7 @@ nanoseconds, its number, the payload's length, the kind), then the payload (`rec
 | Kind | Payload | Means |
 |---|---|---|
 | 0, a frame | the reply, the link's read length, its check included | the device's reply, numbered: a gap in the numbers is replies the reader was too slow for |
-| 1, a state | 4 bytes: answering or not, why, two zeros | `answering`, or `not_answering` with a reason: 2 the transfer failed. Reason 1, a ready line that did not come, is retired in the driver and never sent: a microcontroller whose line stays away is at rest, the written frame keeps waiting and the node is not writable until it goes |
+| 1, a state | 4 bytes: answering or not, why, two zeros | `answering`, or `not_answering` with a reason: 2 the transfer failed. Reason 1 is reserved and not sent: a ready line that stays away produces no record, the written frame keeps waiting and the node is not writable until it goes. The program still decodes 1 under its former name (`record.Reason.ready_timeout`, and its test) and takes any `not_answering` as the link lost |
 
 Anything else is `malformed`; a kind not known is passed over and counted `unknown`.
 
@@ -429,8 +429,8 @@ Proposed, not built: the players' and the beat records written with what each de
 once BEAT FX or the mixer's sync needs them. Until then they stay as at rest. To settle
 before they are: based on analysis of the stock firmware, the mixer hands a flagged beat
 record to its quantize task on every frame whose counter moved, and the driver moves the
-counter on every transfer of the frame last written, so a flagged record would be handed
-over again at the link's rate. The flag has to go out on one transfer only.
+counter on every transfer while a file is open for writing on the node, as the deck's
+is, so a flagged record would be handed over again at the link's rate. The flag has to go out on one transfer only.
 
 ### Proposed: the rest of the mixer's settings
 

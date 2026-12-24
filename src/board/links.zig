@@ -26,7 +26,7 @@ pub const count = std.enums.values(Id).len;
 pub const Pacing = enum {
     /// Every 2 ms from binding, whatever the device does.
     polled,
-    /// While the device asserts its ready line, at least 1 ms apart.
+    /// Once each time the device asserts its ready line: the driver adds no least gap.
     gated,
 };
 

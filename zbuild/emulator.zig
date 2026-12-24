@@ -782,7 +782,7 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
 /// How long the emulator holds the mixer's and the jogs' ready lines after each frame, in
 /// microseconds: the option `-Dlink-hold-us`, 20,000 by default. On the unit those
 /// microcontrollers answer continuously, some 2,200 exchanges a second on the mixer's link
-/// and 1,700 on each jog's, and the emulator's models do the same when not held. The kernel's
+/// and 1,550 to 1,700 on each jog's, and the emulator's models do the same when not held. The kernel's
 /// work for them then runs under emulation: on one of origin's 4-core runners the machine does
 /// its other work at about half its speed and binaries meet their budgets; on an 8-core
 /// development machine it costs about a tenth (the emulator's project's measure, its
