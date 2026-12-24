@@ -6,7 +6,13 @@
 //! for twice with the same pair, the build gives the same modules.
 //!
 //! `zig build --fork=DIRECTORY` compiles a checkout of core in the commit's place, to try a
-//! change in both. What is made for a unit is refused of a fork (`refused`).
+//! change in both. What is made for a unit is refused of a fork (`refused`, `pinned`).
+//!
+//! A fork is given from this component's root. Zig 0.17.1 keeps a fork's place as an
+//! earlier build spelt it and gives that again to a build started in another directory,
+//! which then compiles whatever lies there. So where core is, and whether it is a fork, is
+//! found when a step is made (`located`), from the directory the build compiles, and a
+//! build with a fork started anywhere but the root stops and says so.
 //!
 //! Zig checks a package against its hash when it fetches it, and not again: the copy under
 //! `zig-pkg/` is taken as fetched, and the commit in the URL is read only by `zig fetch`.
@@ -22,8 +28,51 @@ const named: struct { url: []const u8, hash: []const u8 } = blk: {
 /// The commit of core build.zig.zon names: the text after `#` in its URL.
 pub const commit: []const u8 = named.url[std.mem.indexOfScalar(u8, named.url, '#').? + 1 ..];
 
-/// The core given with `--fork`, or null where the build compiles the commit. The fetched
-/// package is the directory `zig-pkg/HASH` of this build; any other is a fork.
+/// Shell for a step given `locate`'s three arguments: sets `root`, this component's
+/// directory, `core_dir`, the directory of the core the build compiles, and `forked`, each
+/// in whole. It stops where core is not there, and where a fork was given to a build
+/// started outside the root.
+pub const located =
+    \\root=$(cd "$1" && pwd -P) || exit 1
+    \\core_dir=$(cd "$2" 2>/dev/null && pwd -P) || { echo "error: the core this build was given is not at $2 from $PWD. Give --fork from the component's root, $root: Zig 0.17.1 keeps a fork's place as an earlier build spelt it" >&2; exit 1; }
+    \\forked=true
+    \\[ "$core_dir" != "$root/zig-pkg/$3" ] || forked=false
+    \\if $forked && [ "$(pwd -P)" != "$root" ]; then
+    \\    echo "error: a forked core is given from the component's root, $root, and this build was started in $PWD: Zig 0.17.1 keeps a fork's place as an earlier build spelt it, so the core compiled here is $core_dir whatever --fork named" >&2
+    \\    exit 1
+    \\fi
+    \\
+;
+
+/// The three arguments `located` reads, for a step run where the build was started.
+pub fn locate(b: *std.Build, run: *std.Build.Step.Run) void {
+    run.addDirectoryArg(b.path("."));
+    run.addDirectoryArg(b.dependency("zlktr_core", .{}).path("."));
+    run.addArg(named.hash);
+}
+
+/// A step that fails, each time it is made, unless the core compiled is the fetched commit:
+/// what a unit's image is written and published after, whatever configuration Zig kept.
+pub fn pinned(b: *std.Build) *std.Build.Step {
+    const run = b.addSystemCommand(&.{
+        "sh",   "-euc",
+        located ++
+            \\if $forked; then
+            \\    echo "refused: this step makes an image for a unit, and core is the fork at $core_dir, not commit $0 of build.zig.zon. Build without --fork, or pass -Dcore-unpinned for a trial" >&2
+            \\    exit 1
+            \\fi
+        ,
+        commit,
+    });
+    locate(b, run);
+    run.setName("core is the commit build.zig.zon names");
+    run.has_side_effects = true;
+    return &run.step;
+}
+
+/// The core given with `--fork`, or null where the build compiles the commit, as the
+/// configuration has it. The fetched package is the directory `zig-pkg/HASH` of this
+/// build; any other is a fork.
 pub fn fork(b: *std.Build) ?*std.Build.Dependency {
     const io = b.graph.io;
     const dependency = b.dependency("zlktr_core", .{});
@@ -35,7 +84,9 @@ pub fn fork(b: *std.Build) ?*std.Build.Dependency {
 }
 
 /// Where core is a fork and `trial` is not given: the step that says so and fails, which a
-/// step that makes something for a unit is then made of alone. Null otherwise.
+/// step that makes something for a unit is then made of alone, so that nothing of the image
+/// is begun. Null otherwise. `pinned` holds the same where the configuration is not to be
+/// believed.
 pub fn refused(b: *std.Build, trial: bool) ?*std.Build.Step {
     const forked = fork(b) orelse return null;
     if (trial) return null;

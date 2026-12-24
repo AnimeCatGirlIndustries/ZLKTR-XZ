@@ -31,29 +31,28 @@ pub fn config(b: *std.Build, core_module: *std.Build.Module) *std.Build.Module {
 /// The build's version as a Zig file: the commit the tree was built from, to twelve places,
 /// the commit of zlktr-core it was built with, to twelve places, and whether tracked files
 /// had changes. Core's commit is the one build.zig.zon names; of a fork (zbuild/core.zig) it
-/// is the fork's commit, and the fork's changes count. Read from git at every build, not at
+/// is the fork's commit, and the fork's changes count. Which it is is found from the
+/// directory the build compiles, at every build. Read from git at every build, not at
 /// configuration, which Zig keeps while build.zig and the options are unchanged: the step
 /// runs each time and its file is the same, and nothing is compiled again, until the commit
 /// or the changes move. Outside a git tree the build stops.
 pub fn version(b: *std.Build) std.Build.LazyPath {
     const script =
         \\core=$0
-        \\commit=$(git rev-parse --short=12 HEAD) || exit 1
+        \\commit=$(git -C "$root" rev-parse --short=12 HEAD) || exit 1
         \\changed=false
-        \\git diff --quiet HEAD -- || changed=true
-        \\if [ "$#" -gt 0 ]; then
-        \\    prefix=$(git -C "$1" rev-parse --show-prefix) || exit 1
-        \\    [ -z "$prefix" ] || { echo "the forked core at $1 is not a git checkout of its own" >&2; exit 1; }
-        \\    core=$(git -C "$1" rev-parse --short=12 HEAD) || exit 1
-        \\    git -C "$1" diff --quiet HEAD -- || changed=true
+        \\git -C "$root" diff --quiet HEAD -- || changed=true
+        \\if $forked; then
+        \\    prefix=$(git -C "$core_dir" rev-parse --show-prefix) || exit 1
+        \\    [ -z "$prefix" ] || { echo "the forked core at $core_dir is not a git checkout of its own" >&2; exit 1; }
+        \\    core=$(git -C "$core_dir" rev-parse --short=12 HEAD) || exit 1
+        \\    git -C "$core_dir" diff --quiet HEAD -- || changed=true
         \\fi
         \\printf '//! The build'"'"'s version, written by the build (zbuild/program.zig, `version`).\n'
         \\printf 'pub const commit = "%s";\npub const changed = %s;\npub const core = "%s";\n' "$commit" "$changed" "$core"
     ;
-    const run = b.addSystemCommand(&.{ "sh", "-euc", script, core.commit[0..12] });
-    // the fork's directory as the build knows it, wherever the build was started from
-    if (core.fork(b)) |forked| run.addDirectoryArg(forked.path("."));
-    run.setCwd(b.path("."));
+    const run = b.addSystemCommand(&.{ "sh", "-euc", core.located ++ script, core.commit[0..12] });
+    core.locate(b, run);
     run.has_side_effects = true;
     return run.captureStdOut(.{ .basename = "build_version.zig" });
 }

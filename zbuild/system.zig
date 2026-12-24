@@ -163,13 +163,14 @@ fn sortedDirs(b: *std.Build) *std.Build.Step.Compile {
 
 /// The steps `system-volume` and `system-volume-publish`, for the volume made from the root
 /// image with the owner's keys.
-pub fn steps(b: *std.Build, made: root.Made, refused: ?*std.Build.Step) void {
+pub fn steps(b: *std.Build, made: root.Made, refused: ?*std.Build.Step, pinned: ?*std.Build.Step) void {
     const file_system = image(b, made.described.path(b, root.image_name));
 
     // the manifest, written every time: it names the commit, which is not an input of the image
     const manifest = b.addRunArtifact(made.tool);
     manifest.has_side_effects = true;
     manifest.stdio = .inherit;
+    if (pinned) |step| manifest.step.dependOn(step);
     manifest.addArg("volume");
     manifest.addFileArg(file_system);
     manifest.addDirectoryArg(made.described);
