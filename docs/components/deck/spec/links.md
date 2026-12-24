@@ -80,7 +80,7 @@ nanoseconds, its number, the payload's length, the kind), then the payload (`rec
 | Kind | Payload | Means |
 |---|---|---|
 | 0, a frame | the reply, the link's read length, its check included | the device's reply, numbered: a gap in the numbers is replies the reader was too slow for |
-| 1, a state | 4 bytes: answering or not, why, two zeros | `answering`, or `not_answering` with a reason: 1 its ready line did not come (a written frame waited longer than the driver allows, 500 ms), 2 the transfer failed |
+| 1, a state | 4 bytes: answering or not, why, two zeros | `answering`, or `not_answering` with a reason: 2 the transfer failed. Reason 1, a ready line that did not come, is retired in the driver and never sent: a microcontroller whose line stays away is at rest, the written frame keeps waiting and the node is not writable until it goes |
 
 Anything else is `malformed`; a kind not known is passed over and counted `unknown`.
 
@@ -426,7 +426,11 @@ thread writes again whenever one changes: one write, which the driver then repea
 of the frame stays copied. Not seen at the unit under this program.
 
 Proposed, not built: the players' and the beat records written with what each deck reports
-once BEAT FX or the mixer's sync needs them. Until then they stay as at rest.
+once BEAT FX or the mixer's sync needs them. Until then they stay as at rest. To settle
+before they are: based on analysis of the stock firmware, the mixer hands a flagged beat
+record to its quantize task on every frame whose counter moved, and the driver moves the
+counter on every transfer of the frame last written, so a flagged record would be handed
+over again at the link's rate. The flag has to go out on one transfer only.
 
 ### Proposed: the rest of the mixer's settings
 
