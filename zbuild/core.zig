@@ -30,12 +30,17 @@ pub const commit: []const u8 = named.url[std.mem.indexOfScalar(u8, named.url, '#
 
 /// Shell for a step given `locate`'s three arguments: sets `root`, this component's
 /// directory, `core_dir`, the directory of the core the build compiles, and `forked`, each
-/// in whole. It stops where core is not there, and where a fork was given to a build
-/// started outside the root or told its build file by name: the build finds build.zig in
-/// the directory it was started in exactly when it gives the root as `./.`.
+/// in whole. It stops where core is not there, and where `--fork` was given to a build
+/// started outside the root or told its build file by name. The build finds build.zig in
+/// the directory it was started in exactly when it gives the root as `./.`; any other
+/// build gives the fetched package's place whole, and a `--fork`'s as it was spelt.
 pub const located =
     \\root=$(cd "$1" && pwd -P) || exit 1
-    \\core_dir=$(cd "$2" 2>/dev/null && pwd -P) || { echo "error: the core this build was given is not at $2 from $PWD. Zig 0.17.1 keeps a fork's place as an earlier build spelt it: give --fork from the component's root, $root, and if this build was given none, remove $root/.zig-cache/c, where a build with --fork started elsewhere left its configuration" >&2; exit 1; }
+    \\case $2 in
+    \\/*) ;;
+    \\*) [ "$1" = ./. ] || { echo "error: --fork is given to a plain zig build in the component's root, $root; this build was started in $PWD with the root given as $1 and core as $2. Zig 0.17.1 keeps a fork's place as an earlier build spelt it. If this build was given no --fork, remove $root/.zig-cache, where an earlier one left its configuration" >&2; exit 1; } ;;
+    \\esac
+    \\core_dir=$(cd "$2" 2>/dev/null && pwd -P) || { echo "error: the core this build was given is not at $2 from $PWD. Zig 0.17.1 keeps a fork's place as an earlier build spelt it: give --fork from the component's root, $root, and if this build was given none, remove $root/.zig-cache, where a build with --fork started elsewhere left its configuration" >&2; exit 1; }
     \\forked=true
     \\[ "$core_dir" != "$root/zig-pkg/$3" ] || forked=false
     \\if $forked && { [ "$(pwd -P)" != "$root" ] || [ "$1" != ./. ]; }; then
