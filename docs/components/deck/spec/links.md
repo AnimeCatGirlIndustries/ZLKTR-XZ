@@ -80,7 +80,7 @@ nanoseconds, its number, the payload's length, the kind), then the payload (`rec
 | Kind | Payload | Means |
 |---|---|---|
 | 0, a frame | the reply, the link's read length, its check included | the device's reply, numbered: a gap in the numbers is replies the reader was too slow for |
-| 1, a state | 4 bytes: answering or not, why, two zeros | `answering`, or `not_answering` with a reason: 2 the transfer failed. Reason 1 is reserved and not sent: a ready line that stays away produces no record, the written frame keeps waiting and the node is not writable until it goes. The program still decodes 1 under its former name (`record.Reason.ready_timeout`, and its test) and takes any `not_answering` as the link lost |
+| 1, a state | 4 bytes: answering or not, why, two zeros | `answering`, or `not_answering` with a reason: 2 the transfer failed. Reason 1 is reserved and not sent: a ready line that stays away produces no record, the written frame keeps waiting and the node is not writable until it goes. The program still decodes 1 under its former name (`record.Reason.ready_timeout`, and its test) and a deck takes any `not_answering` on its jog as the link lost |
 
 Anything else is `malformed`; a kind not known is passed over and counted `unknown`.
 
@@ -533,7 +533,7 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
 | Test | Shows |
 |---|---|
 | `record.zig`, `control_map.zig`, `mixer_frame.zig`, `hex.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every row told alone when its bytes change, no two rows on one bit, a reply off the unit witnessing the sliders; the mixer's frame as recorded, held to its names, its counter and check left zero for the driver; the touch decoder and the line |
-| `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the outputs call, one reader, a write-only open beside a reader, a frame waiting on a device that never asks, a node unbound and bound again |
+| `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the outputs call, one reader, a write-only open beside a reader, the mixer's first frame taken and answered, a node unbound and bound again |
 | `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |
 | `tests/machine/far/chart_test.zig` (`far`) | the charting probe's lines |

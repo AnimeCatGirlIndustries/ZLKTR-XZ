@@ -4,8 +4,8 @@
 //! written them.
 //!
 //! What is shown is the node's contract as the program meets it: what an open is told, a
-//! device at rest, the frame written at an open, the one reader, the outputs call, a frame
-//! that waits for a device that never asks, a node that goes and comes back. What a reply
+//! device at rest, the frame written at an open, the one reader, the outputs call, a node
+//! that goes and comes back. What a reply
 //! holds is not shown here: nothing on this machine is a microcontroller.
 //!
 //! The cases share one machine with what ran before them (the supervisor's cases start the
@@ -25,8 +25,7 @@ const Link = deck.links.Link;
 const Reader = deck.links.Reader;
 const State = deck.links.record.State;
 
-/// Long enough to see that a link is silent: ten of a polled link's exchanges (2 ms each), and
-/// twenty or more of a gated link's (a millisecond apart or less).
+/// Long enough to see that a polled link is silent: ten of its exchanges (2 ms each).
 const quiet_ms = 20;
 
 fn sleepMs(ms: u64) void {

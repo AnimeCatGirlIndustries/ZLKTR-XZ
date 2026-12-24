@@ -215,11 +215,11 @@ pub const deck = struct {
     pub const trace = struct {
         /// A choice: the lines a deck's ring holds between two beats. While the jog
         /// turns a reply comes every 0.6 to 1 ms and a block every 2.9 ms: 1,350 to 2,050 in
-        /// a second's beat, the most with a jog at its 1,700 a second; a full ring drops the
-        /// lines past it. A power of two.
+        /// a second's beat. At a jog's 1,700 a second that is the ring itself, with three
+        /// lines to spare: a beat that comes late then drops the lines past it. A power of two.
         pub const ring = 2048;
         /// A choice: the lines of a deck's history the main thread keeps, the oldest replaced:
-        /// about four seconds of a turning jog.
+        /// four to six seconds of a turning jog.
         pub const kept = 8192;
         /// The file whose being there asks for the traces, and where each deck's is written
         /// (`{s}` its name).

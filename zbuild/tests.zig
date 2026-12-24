@@ -103,7 +103,7 @@ pub const Spec = struct {
 // 42; deck 1,949 to 4,200 (the sinc tests' arithmetic under emulation); supervisor 105 to
 // 111; os-system 121 to 146; os-machine 57 to 59; supervisor-machine 2,246 to 2,344 (it waits
 // for a program's restarts), and half a second more for the program's beat it waits out;
-// links-machine 615 to 630 (a case that waits 500 ms to see no record come is in it); far-machine 163 to 169
+// links-machine 615 to 630; far-machine 163 to 169
 // (and it waits on the runner, which looks at the console every 10 ms); os-watchdog 3,029 to
 // 3,039 (it sits out the watchdog's hand-back). The deck program's life, which waits out one of its beats, is
 // deck-machine's since it starts the decks' threads on the card.
