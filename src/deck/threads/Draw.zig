@@ -83,7 +83,39 @@ pub const Said = struct {
     /// The panel dark, as the controls thread's `dark` asks: the backlight out and the ground
     /// alone on the panel, no frame given after it. Cleared when the panel is lit again.
     dark: bool = false,
+
+    /// Whether this is to be logged, `logged` being what the log last said: a count of
+    /// trouble moved, a longest time grew, or the reads missed since then are
+    /// `config.display.missed_said`. A missed read alone is expected and harmless, so one
+    /// is not a line.
+    pub fn toSay(now: Said, logged: Said) bool {
+        return now.repeated != logged.repeated or now.late != logged.late or now.dropped != logged.dropped or
+            !std.meta.eql(now.times, logged.times) or now.missed -% logged.missed >= config.display.missed_said;
+    }
 };
+
+test "the draw line: a count of trouble or a longer time is said at once, reads missed only once they are many" {
+    const logged: Said = .{ .frames = 100, .missed = 9 };
+    var now = logged;
+    now.frames = 700;
+    try std.testing.expect(!now.toSay(logged));
+    now.missed = 10;
+    try std.testing.expect(!now.toSay(logged));
+    now.missed = 9 + config.display.missed_said - 1;
+    try std.testing.expect(!now.toSay(logged));
+    now.missed += 1;
+    try std.testing.expect(now.toSay(logged));
+    // the count wraps
+    try std.testing.expect((Said{ .missed = config.display.missed_said - 2 }).toSay(.{ .missed = std.math.maxInt(u32) - 1 }));
+    inline for (.{ "repeated", "late", "dropped" }) |count| {
+        var moved = logged;
+        @field(moved, count) += 1;
+        try std.testing.expect(moved.toSay(logged));
+    }
+    var longer = logged;
+    longer.times.paint_us += 1;
+    try std.testing.expect(longer.toSay(logged));
+}
 
 /// What the thread is handed of INFO: the versions, read before it starts and never changed,
 /// and the status the main thread publishes at each beat.

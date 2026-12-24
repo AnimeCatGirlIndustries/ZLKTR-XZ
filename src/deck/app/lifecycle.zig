@@ -526,9 +526,6 @@ fn gather(g: *Gathered) void {
     status_shared.publish(status);
 }
 
-/// Say what the draw thread has counted and timed, when a count of trouble or a longest time
-/// has moved since it was last said: quiet once the frames go as they should. The longest
-/// times are what the unit's readings of the frame are taken from.
 /// Say what the controls thread has dropped, when it has moved since it was last said: the
 /// events past those kept for a full ring, the requests a ring had no room for; with the
 /// replies so far with a change no row of the map reads, which moves with any unbound key
@@ -541,12 +538,14 @@ fn sayControls(last: *Controls.Said) void {
     log.info("controls: events dropped {d}, requests dropped {d}, replies with an uncharted change {d}", .{ now.events_dropped, now.requests_dropped, now.uncharted });
 }
 
+/// Say what the draw thread has counted and timed, when a count of trouble or a longest time
+/// has moved since it was last said, or its reads missed are many (`Draw.Said.toSay`): quiet
+/// once the frames go as they should. The longest times are what the unit's readings of the
+/// frame are taken from.
 fn sayDrawn(last: *Draw.Said) void {
     var now: Draw.Said = undefined;
     if (draw_shared.said.read(&now) == null) return;
-    const moved = now.repeated != last.repeated or now.late != last.late or
-        now.missed != last.missed or now.dropped != last.dropped or !std.meta.eql(now.times, last.times);
-    if (!moved) return;
+    if (!now.toSay(last.*)) return;
     last.* = now;
     log.info("draw: frames {d}, refreshes repeated {d}, periods late {d}, reads missed {d}, commands dropped {d}; the longest: painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us, waveform rows written in a frame {d}", .{
         now.frames,         now.repeated,        now.late,            now.missed,         now.dropped,
