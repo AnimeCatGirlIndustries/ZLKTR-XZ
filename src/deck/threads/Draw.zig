@@ -86,11 +86,11 @@ pub const Said = struct {
 
     /// Whether this is to be logged, `logged` being what the log last said: a count of
     /// trouble moved, a longest time grew, or the reads missed since then are
-    /// `config.display.missed_said`. A missed read alone is expected and harmless, so one
+    /// `config.heartbeat.draw_missed_said`. A missed read alone is expected and harmless, so one
     /// is not a line.
     pub fn toSay(now: Said, logged: Said) bool {
         return now.repeated != logged.repeated or now.late != logged.late or now.dropped != logged.dropped or
-            !std.meta.eql(now.times, logged.times) or now.missed -% logged.missed >= config.display.missed_said;
+            !std.meta.eql(now.times, logged.times) or now.missed -% logged.missed >= config.heartbeat.draw_missed_said;
     }
 };
 
@@ -101,12 +101,12 @@ test "the draw line: a count of trouble or a longer time is said at once, reads 
     try std.testing.expect(!now.toSay(logged));
     now.missed = 10;
     try std.testing.expect(!now.toSay(logged));
-    now.missed = 9 + config.display.missed_said - 1;
+    now.missed = 9 + config.heartbeat.draw_missed_said - 1;
     try std.testing.expect(!now.toSay(logged));
     now.missed += 1;
     try std.testing.expect(now.toSay(logged));
     // the count wraps
-    try std.testing.expect((Said{ .missed = config.display.missed_said - 2 }).toSay(.{ .missed = std.math.maxInt(u32) - 1 }));
+    try std.testing.expect((Said{ .missed = config.heartbeat.draw_missed_said - 2 }).toSay(.{ .missed = std.math.maxInt(u32) - 1 }));
     inline for (.{ "repeated", "late", "dropped" }) |count| {
         var moved = logged;
         @field(moved, count) += 1;

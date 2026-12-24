@@ -128,9 +128,10 @@ time (`engine.Report.heardFrame`, which the jog's display shows too), not at its
 The thread publishes `Draw.Said`: `frames`, `repeated`, `late`, `dropped`,
 `missed`, the longest `times` of a frame's parts, and `refresh_us`. The program logs it
 as one `draw:` line when `repeated`, `late` or `dropped` moved or a longest time grew, and
-for `missed` alone only once 64 more are counted (`config.display.missed_said`): a read
-that meets a write is expected, one every 10 to 90 s measured on the unit, and a line
-for each filled the kernel's log.
+for `missed` alone only once 64 more are counted since the last line
+(`config.heartbeat.draw_missed_said`): a read that meets a write is expected, one every
+10 to 90 s measured on the unit. So the log's `reads missed` may be up to 63 behind the
+count, at the program's end too; INFO does not show it.
 
 It keeps the panel's rate: a frame given at each frame's end, so the display takes a flip
 at nearly every one. The display area's case holds it to that on the emulator, by the

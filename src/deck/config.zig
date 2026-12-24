@@ -10,6 +10,12 @@ pub const heartbeat = struct {
     /// stops kicking the watchdog when the beat is 10 s old (src/supervisor/plan.zig,
     /// `heartbeat_limit_s`): ten beats may be missed before it does.
     pub const period_ms = 1000;
+    /// A choice: how many of the draw thread's reads that met a write are said in one line
+    /// of the log. A read meets a write now and then by design (a deck's report is written
+    /// every turn and read every frame; the last frame's value is drawn): measured on the
+    /// unit, one every 10 to 90 s, which alone is no line. A fault that misses every frame
+    /// is said within about two seconds: 64 frames, then the beat.
+    pub const draw_missed_said = 64;
 };
 
 /// The panel: its pixels (the stock device tree's LDB-WVGA mode).
@@ -111,12 +117,6 @@ pub const screen = struct {
 
 /// The display's card, as the program asks the kernel for it.
 pub const display = struct {
-    /// A choice: how many reads that met a write are said in one line of the log. A read
-    /// meets a write now and then by design (a deck's report is written every turn and read
-    /// every frame; the last frame's value is drawn): measured on the unit, one every 10 to
-    /// 90 s. Said one at a time, those lines pushed everything else out of the kernel's log
-    /// within half an hour. A fault that misses every frame is said within about a second.
-    pub const missed_said = 64;
     /// The name of the kernel's driver of the card with the panel: a card is found by it,
     /// never by its number, since the graphics cores' card and the panel's register in no
     /// fixed order (the kernel `kernel.lock` names).
