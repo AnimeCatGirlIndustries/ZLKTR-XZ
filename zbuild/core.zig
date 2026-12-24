@@ -31,14 +31,15 @@ pub const commit: []const u8 = named.url[std.mem.indexOfScalar(u8, named.url, '#
 /// Shell for a step given `locate`'s three arguments: sets `root`, this component's
 /// directory, `core_dir`, the directory of the core the build compiles, and `forked`, each
 /// in whole. It stops where core is not there, and where a fork was given to a build
-/// started outside the root.
+/// started outside the root or told its build file by name: the build finds build.zig in
+/// the directory it was started in exactly when it gives the root as `./.`.
 pub const located =
     \\root=$(cd "$1" && pwd -P) || exit 1
-    \\core_dir=$(cd "$2" 2>/dev/null && pwd -P) || { echo "error: the core this build was given is not at $2 from $PWD. Give --fork from the component's root, $root: Zig 0.17.1 keeps a fork's place as an earlier build spelt it" >&2; exit 1; }
+    \\core_dir=$(cd "$2" 2>/dev/null && pwd -P) || { echo "error: the core this build was given is not at $2 from $PWD. Zig 0.17.1 keeps a fork's place as an earlier build spelt it: give --fork from the component's root, $root, and if this build was given none, remove $root/.zig-cache/c, where a build with --fork started elsewhere left its configuration" >&2; exit 1; }
     \\forked=true
     \\[ "$core_dir" != "$root/zig-pkg/$3" ] || forked=false
-    \\if $forked && [ "$(pwd -P)" != "$root" ]; then
-    \\    echo "error: a forked core is given from the component's root, $root, and this build was started in $PWD: Zig 0.17.1 keeps a fork's place as an earlier build spelt it, so the core compiled here is $core_dir whatever --fork named" >&2
+    \\if $forked && { [ "$(pwd -P)" != "$root" ] || [ "$1" != ./. ]; }; then
+    \\    echo "error: a forked core is given to a plain zig build in the component's root, $root; this build was started in $PWD with the root given as $1. Zig 0.17.1 keeps a fork's place as an earlier build spelt it, so the core compiled here is $core_dir whatever --fork named" >&2
     \\    exit 1
     \\fi
     \\

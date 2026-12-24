@@ -57,8 +57,8 @@ zig fetch --save=zlktr_core git+https://github.com/AnimeCatGirlIndustries/ZLKTR-
 
 To build against a Core checkout while changing both, pass `--fork=../zlktr-core` to
 `zig build`, from this component's root. Zig 0.17.1 keeps a fork's place as an earlier
-build spelt it, so a build with a fork started in another directory would compile
-whatever lies there: it stops and says so. The steps that make an image for a unit
+build spelt it, so a build of a program with a fork started in another directory, or
+given `--build-file`, would compile whatever lies there: it stops and says so. The steps that make an image for a unit
 (`root`, `recovery-root`, `system-volume`) refuse a forked Core unless `-Dcore-unpinned`
 is passed for a trial.
 
