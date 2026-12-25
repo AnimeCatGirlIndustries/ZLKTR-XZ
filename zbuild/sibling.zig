@@ -18,8 +18,9 @@
 //! The rule is core's (zlktr-core's docs/design.md, "Builds"). The runs lie in `.run/` in
 //! the directory that holds the folder at the top, the umbrella or the standalone projects'
 //! directory, so every layout reaches the same. The stores lie in the machine's one shared
-//! build directory, which every project reads from `ZLKTR_BUILD_DIR`, or
-//! from `-Dbuild-dir=PATH`.
+//! build directory: `-Dbuild-dir=PATH`, else the environment's `ZLKTR_BUILD_DIR`, else, in the
+//! umbrella and its worktrees, the umbrella's `git config zlktr.build`. It is named, never
+//! defaulted: a build directory of one checkout's own holds outputs no other checkout sees.
 const std = @import("std");
 
 /// Where the layout puts this project, found once a build.
@@ -34,6 +35,9 @@ const Found = struct {
     /// The directory that holds the folder at the top: the umbrella's parent, or the
     /// standalone projects' directory itself.
     holder: []const u8,
+    /// The umbrella, from its own checkout and from a worktree of it: where the machine's
+    /// settings are kept. None for standalone projects.
+    settings: ?[]const u8,
 };
 var found: ?Found = null;
 
@@ -72,16 +76,60 @@ pub fn store(b: *std.Build, name: []const u8) []const u8 {
 
 var build_dir: ?[]const u8 = null;
 
-/// The machine's shared build directory: `-Dbuild-dir`, by default the environment's
-/// `ZLKTR_BUILD_DIR`. Zig keeps a build's configuration while its options are unchanged, so
-/// the variable is read when the configuration is made; another directory is given by the
-/// option.
+/// The machine's shared build directory, for a step that passes it on (the kernel's `xzk`
+/// reads it from its environment and nowhere else).
+pub fn buildDirectory(b: *std.Build) []const u8 {
+    return buildDir(b);
+}
+
+/// How the build directory is named, in order: the option, the environment, the umbrella's
+/// setting. Never a default.
+const Named = union(enum) {
+    /// An absolute path, and what named it.
+    path: struct { at: []const u8, by: []const u8 },
+    /// A name that is not an absolute path, and what gave it.
+    relative: struct { name: []const u8, by: []const u8 },
+    /// Nothing names one.
+    none,
+};
+
+fn named(option: ?[]const u8, environment: ?[]const u8, setting: ?[]const u8) Named {
+    const sources = [_]struct { value: ?[]const u8, by: []const u8 }{
+        .{ .value = option, .by = "-Dbuild-dir" },
+        .{ .value = environment, .by = "ZLKTR_BUILD_DIR in the environment" },
+        .{ .value = setting, .by = "the umbrella's git config zlktr.build" },
+    };
+    for (sources) |source| {
+        const value = source.value orelse continue;
+        if (value.len == 0) continue;
+        if (!std.fs.path.isAbsolute(value)) return .{ .relative = .{ .name = value, .by = source.by } };
+        return .{ .path = .{ .at = value, .by = source.by } };
+    }
+    return .none;
+}
+
+/// Zig keeps a build's configuration while its options are unchanged, so the environment
+/// and the umbrella's setting are read when the configuration is made; another directory
+/// is given by the option. With no umbrella (the projects side by side, as the checks on
+/// GitHub have them) it is the option or the environment only.
 fn buildDir(b: *std.Build) []const u8 {
     return build_dir orelse asked: {
-        const path = b.option([]const u8, "build-dir", "The machine's shared build directory, where the stores lie (default: the environment's ZLKTR_BUILD_DIR)") orelse
-            b.graph.environ_map.get("ZLKTR_BUILD_DIR") orelse
-            b.pathJoin(&.{ layout(b).umbrella orelse layout(b).projects, "build" });
-        build_dir = b.pathResolve(&.{path});
+        const option = b.option([]const u8, "build-dir", "The machine's shared build directory, where the stores lie (default: the environment's ZLKTR_BUILD_DIR, then the umbrella's git config zlktr.build)");
+        const setting: ?[]const u8 = if (layout(b).settings) |umbrella|
+            std.mem.trimEnd(u8, b.run(&.{ "git", "-C", umbrella, "config", "--default", "", "--get", "zlktr.build" }), "\n")
+        else
+            null;
+        const names = "-Dbuild-dir=/absolute/build, ZLKTR_BUILD_DIR in the environment, or git config zlktr.build /absolute/build in the umbrella";
+        switch (named(option, b.graph.environ_map.get("ZLKTR_BUILD_DIR"), setting)) {
+            .none => std.debug.panic("no build directory is named: {s}", .{names}),
+            .relative => |given| std.debug.panic("{s} names {s}, which is not an absolute directory", .{ given.by, given.name }),
+            .path => |given| {
+                const there = b.run(&.{ "sh", "-c", "if [ -d \"$0\" ]; then echo yes; else echo no; fi", given.at });
+                if (!std.mem.startsWith(u8, there, "yes"))
+                    std.debug.panic("{s} names {s}, which is not a directory (the umbrella's tools/prepare-machine makes it on a new host)", .{ given.by, given.at });
+                build_dir = b.pathResolve(&.{given.at});
+            },
+        }
         break :asked build_dir.?;
     };
 }
@@ -99,7 +147,8 @@ fn layout(b: *std.Build) Found {
             .umbrella = at.top,
             .main = main,
             .holder = at.holder,
-        } else .{ .projects = at.top, .umbrella = null, .main = main, .holder = at.holder };
+            .settings = at.top,
+        } else .{ .projects = at.top, .umbrella = null, .main = main, .holder = at.holder, .settings = if (at.umbrella) at.top else null };
         break :asked found.?;
     };
 }
@@ -123,6 +172,8 @@ const Place = struct {
     /// For a worktree of the umbrella, where git keeps it: the projects lie in its
     /// checkout. Else they lie in `top`.
     worktree: ?[]const u8,
+    /// `top` is the umbrella (its own checkout or a worktree of it), not standalone projects.
+    umbrella: bool,
 };
 
 fn of(common: []const u8) ?Place {
@@ -131,17 +182,17 @@ fn of(common: []const u8) ?Place {
         const name = common[at + modules.len ..];
         if (std.mem.endsWith(u8, keeper, repository)) {
             const umbrella = keeper[0 .. keeper.len - repository.len];
-            return .{ .top = umbrella, .name = name, .holder = std.fs.path.dirname(umbrella) orelse return null, .worktree = null };
+            return .{ .top = umbrella, .name = name, .holder = std.fs.path.dirname(umbrella) orelse return null, .worktree = null, .umbrella = true };
         }
         if (std.mem.lastIndexOf(u8, keeper, worktrees)) |before| {
             const umbrella = keeper[0..before];
             if (std.mem.indexOfScalar(u8, keeper[before + worktrees.len ..], '/') == null)
-                return .{ .top = umbrella, .name = name, .holder = std.fs.path.dirname(umbrella) orelse return null, .worktree = keeper };
+                return .{ .top = umbrella, .name = name, .holder = std.fs.path.dirname(umbrella) orelse return null, .worktree = keeper, .umbrella = true };
         }
     }
     const main = std.fs.path.dirname(common) orelse return null;
     const projects = std.fs.path.dirname(main) orelse return null;
-    return .{ .top = projects, .name = std.fs.path.basename(main), .holder = projects, .worktree = null };
+    return .{ .top = projects, .name = std.fs.path.basename(main), .holder = projects, .worktree = null, .umbrella = false };
 }
 
 test "the umbrella: the projects lie in it, and the runs beside it" {
@@ -170,4 +221,26 @@ test "standalone: the projects lie beside the main checkout, whatever its path h
     const odd = of("/work/modules/zlktr-xz/.git").?;
     try std.testing.expectEqualStrings("/work/modules", odd.top);
     try std.testing.expectEqualStrings("zlktr-xz", odd.name);
+}
+
+test "the build directory: the option, then the environment, then the umbrella's setting, never a default" {
+    const t = std.testing;
+    try t.expectEqualStrings("/o", named("/o", "/e", "/s").path.at);
+    try t.expectEqualStrings("-Dbuild-dir", named("/o", "/e", "/s").path.by);
+    try t.expectEqualStrings("/e", named(null, "/e", "/s").path.at);
+    try t.expectEqualStrings("/s", named(null, null, "/s").path.at);
+    try t.expectEqualStrings("the umbrella's git config zlktr.build", named(null, "", "/s").path.by);
+    try t.expectEqual(Named.none, named(null, null, null));
+    try t.expectEqual(Named.none, named(null, "", ""));
+    // standalone projects have no setting: the option or the environment only
+    try t.expectEqual(Named.none, named(null, null, null));
+    // a name that is not absolute is refused where it was given, not passed over for the next
+    try t.expectEqualStrings("build", named(null, "build", "/s").relative.name);
+    try t.expectEqualStrings("ZLKTR_BUILD_DIR in the environment", named(null, "build", "/s").relative.by);
+}
+
+test "the machine's settings are the umbrella's, from its checkout and its worktrees, and no standalone project's" {
+    try std.testing.expect(of("/work/ZLKTR/.git/modules/zlktr-xz").?.umbrella);
+    try std.testing.expect(of("/work/ZLKTR/.git/worktrees/cues/modules/zlktr-xz").?.umbrella);
+    try std.testing.expect(!of("/work/zlktr-xz/.git").?.umbrella);
 }

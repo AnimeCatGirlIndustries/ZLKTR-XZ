@@ -81,8 +81,15 @@ zig build            # compiles every program and every test, for the host and f
 zig build test       # the tests that need no machine, in Linux containers, the pure ones for the deck's processor too (needs Docker)
 ```
 
-The shared build directory defaults to `build/` alongside the component
-directories. Override with `ZLKTR_BUILD_DIR` or `-Dbuild-dir=PATH`. Set
+The machine's shared build directory is named, never defaulted:
+`-Dbuild-dir=PATH`, else `ZLKTR_BUILD_DIR` in the environment, else, in the
+umbrella and its worktrees, the umbrella's `git config zlktr.build`. The build
+refuses when nothing names one, when the name is not an absolute path and when
+the directory is not there (the umbrella's `tools/prepare-machine` makes it on
+a new host). Zig keeps a build's configuration while its options are unchanged,
+so the environment and the setting are read when the configuration is made;
+give another directory by the option. The machine tests' commands are given
+the same directory as `ZLKTR_BUILD_DIR`. Set
 `ZLKTR_SERVICES_DIR` to use another Services checkout. Use one shared
 `XS_STORE` for leases across worktrees. Pass absolute paths for shared stores.
 

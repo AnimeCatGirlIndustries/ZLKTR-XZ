@@ -11,12 +11,12 @@ xs lease status
 
 This project agrees to rows 4 to 6 of the umbrella's contract for kernel work
 in a worktree (`../DEVELOPMENT.md`, "Kernel work in a worktree"), which is
-proposed and not built. What changes here: row 4 takes the default build
-directory out of `zbuild/sibling.zig`; row 5's refusal is the umbrella's
-`tools/test` areas'; row 6 changes no download of this project, whose image
-build already reads its pinned packages from the store first (`zbuild/apk.zig`).
-Until they are built, the build directory's default in [README.md](../README.md)
-holds, and a Services environment that is not synced fails in the run.
+proposed. Row 4 is built here: `zbuild/sibling.zig` has no default build
+directory, and the rule is in [README.md](../README.md). Row 5's refusal is the
+umbrella's `tools/test` areas'; until it is built, a Services environment that
+is not synced fails in the run. Row 6 changes no download of this project, whose
+image build already reads its pinned packages from the store first
+(`zbuild/apk.zig`).
 
 ## The emulator
 

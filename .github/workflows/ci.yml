@@ -55,9 +55,10 @@ jobs:
       - name: The build's cache, inside the checkout
         run: echo "ZIG_LOCAL_CACHE_DIR=$GITHUB_WORKSPACE/zlktr-xz/.zig-cache" >> "$GITHUB_ENV"
       # the machine's shared build directory, which every project reads by this one name
-      # (zbuild/sibling.zig): build/ beside the projects' directory
+      # (zbuild/sibling.zig) and which the build refuses when it is not there: build/ beside
+      # the projects' directory, made here
       - name: The shared build directory
-        run: echo "ZLKTR_BUILD_DIR=$(dirname "$GITHUB_WORKSPACE")/build" >> "$GITHUB_ENV"
+        run: mkdir -p "$(dirname "$GITHUB_WORKSPACE")/build" && echo "ZLKTR_BUILD_DIR=$(dirname "$GITHUB_WORKSPACE")/build" >> "$GITHUB_ENV"
       # the pinned Alpine packages' files, kept from run to run in the store the build looks
       # in before Alpine's mirror, which drops a pinned file once Alpine publishes its
       # successor (zbuild/apk.zig): apk in the shared build directory. Keyed by the
@@ -161,9 +162,10 @@ jobs:
       - name: The build's cache, inside the checkout
         run: echo "ZIG_LOCAL_CACHE_DIR=$GITHUB_WORKSPACE/zlktr-xz/.zig-cache" >> "$GITHUB_ENV"
       # the machine's shared build directory, which every project reads by this one name
-      # (zbuild/sibling.zig): build/ beside the projects' directory
+      # (zbuild/sibling.zig) and which the build refuses when it is not there: build/ beside
+      # the projects' directory, made here
       - name: The shared build directory
-        run: echo "ZLKTR_BUILD_DIR=$(dirname "$GITHUB_WORKSPACE")/build" >> "$GITHUB_ENV"
+        run: mkdir -p "$(dirname "$GITHUB_WORKSPACE")/build" && echo "ZLKTR_BUILD_DIR=$(dirname "$GITHUB_WORKSPACE")/build" >> "$GITHUB_ENV"
       # the pinned Alpine packages' files, kept from run to run in the store the build looks
       # in before Alpine's mirror, which drops a pinned file once Alpine publishes its
       # successor (zbuild/apk.zig): apk in the shared build directory. Keyed by the
