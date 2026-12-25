@@ -47,6 +47,7 @@ right and middle buttons, X, Y and a wheel).
 | The clock | each node set to the monotonic clock, so an event's time is on the clock a link's reply is stamped by |
 | A wake | at most `config.control.input_events_a_wake` (proposed 16) events a keyboard's node |
 | A pointer | its node is read whenever it has events, so the kernel's queue does not fill. Motion is summed and sent as one `motion` no more often than once in Core's `constants.ui.motion_ms` (proposed 16); a button or the wheel goes at once, after the motion summed before it. At most 63 motion steps and publications a second from a device that reports 1,000 |
+| A wheel | the kernel reports a notch twice in one report: `REL_WHEEL` 1 and `REL_WHEEL_HI_RES` 120 (seen on the emulator). The notch count is taken and the finer count passed over, so a notch is one `wheel` |
 | Key codes | Linux key codes to `ui.Key` by one table in `os/`; a character by a US layout until a setting names another |
 | Repeats | the kernel's repeat is passed with its flag; the step drops it for a key bound to a deck's control |
 | A loss | `SYN_DROPPED`: the node's key and button levels are read again and sent as levels; a pointer's motion lost with it is gone and is not made up. A lost uevent: the class is scanned again |
