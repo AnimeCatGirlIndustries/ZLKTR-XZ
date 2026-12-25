@@ -20,12 +20,15 @@ For local validation use the direct build commands in [README.md](../README.md).
 
 The lock is shared across umbrella worktrees. Python 3 acquires a kernel lock
 before checking for local edits. Set `ZLKTR_LAND_TIMEOUT` in seconds to change
-the 60 second wait, or use zero to fail immediately. Exit 75 reports contention. The landing's own
-machine tests are run by the build directly, and anything but a pass stops it: a start
-that was not run or is void ([unit.md](unit.md#the-emulator)) is run again before landing.
+the 60 second wait, or use zero to fail immediately. Exit 75 reports contention
+for that lock.
 Use `lsof` on the reported path to check holders. Keep the lock file in place
 even if the recorded PID has exited. The kernel releases it on the last close.
 Run `python3 tools/test-land-lock` to check contention and crash recovery locally.
+
+The machine tests a landing adds are run by the build directly, and anything but a pass
+stops the landing: a start that was not run or is void ([unit.md](unit.md#the-emulator))
+is run again before landing.
 
 ## Proposed: one landing command
 
