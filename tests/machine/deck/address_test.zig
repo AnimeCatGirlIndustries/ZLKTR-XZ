@@ -1,7 +1,8 @@
 //! The deck's IPv4 address as its address changes under it, on the emulator's machine: what
 //! INFO shows and discovery announces is the address the mDNS group's route leaves from
-//! (`os.net.find`), and the kernel says each change of an address and of a route to a watch
-//! (`os.net.watch`). The case sets the board's Ethernet interface by rtnetlink to each state
+//! (`os.net.find`), and the kernel says each change to a watch (`os.net.watch`): every
+//! route's change is heard by itself, an address's with the routes the kernel makes for it.
+//! The case sets the board's Ethernet interface by rtnetlink to each state
 //! the image's scripts leave it in (image/net/zcip.script, udhcpc.script), in both orders: a
 //! link-local address and then a lease, the lease lost, and a lease that was there before the
 //! link-local address. It runs neither script: that they leave these states, in the unit's
@@ -131,12 +132,17 @@ const Wire = struct {
         return r.send(self.fd);
     }
 
+    /// The route to the group taken away.
+    fn groupGone(self: Wire) !linux.E {
+        var r: Request = .begin(rtm_delroute, 0, RouteBody{ .dst_bits = multicast_bits });
+        r.attribute(rta_dst, multicast);
+        r.attribute(rta_oif, @bitCast(self.index));
+        return r.send(self.fd);
+    }
+
     /// Every address and the route this case may have left: what is not there is no fault.
     fn clear(self: Wire) void {
-        var route: Request = .begin(rtm_delroute, 0, RouteBody{ .dst_bits = multicast_bits });
-        route.attribute(rta_dst, multicast);
-        route.attribute(rta_oif, @bitCast(self.index));
-        _ = route.send(self.fd) catch {};
+        _ = self.groupGone() catch {};
         _ = self.address(rtm_deladdr, leased, leased_bits, rt_scope_universe) catch {};
         _ = self.address(rtm_deladdr, link_local, link_local_bits, rt_scope_link) catch {};
     }
@@ -147,7 +153,11 @@ fn isUp(name: [:0]const u8) !bool {
     var buf: [16]u8 = undefined;
     var path: [64]u8 = undefined;
     const flags_path = try std.fmt.bufPrintSentinel(&path, "/sys/class/net/{s}/flags", .{name}, 0);
-    const flags = std.mem.trimEnd(u8, os.sys.readFile(flags_path, &buf).whole, "\n");
+    const flags = switch (os.sys.readFile(flags_path, &buf)) {
+        .whole => |bytes| std.mem.trimEnd(u8, bytes, "\n"),
+        .too_long, .err => return error.NoFlags,
+    };
+    if (flags.len < 3) return error.NoFlags;
     return try std.fmt.parseInt(u32, flags[2..], 16) & 1 != 0;
 }
 
@@ -176,7 +186,8 @@ fn shown() !?[4]u8 {
 }
 
 /// The kernel said the network changed since the watch was last emptied; then emptied. Asked
-/// after an address's change and again after the route's, so that each is heard by itself.
+/// after an address's change and again after the route's, so that the route's is heard by
+/// itself.
 fn heard(watch: i32) !void {
     try testing.expect(os.sys.poll(watch, linux.POLL.IN, heard_within_ms));
     var buf: [4096]u8 = undefined;
@@ -243,7 +254,9 @@ test "the deck's address follows the group's route: link-local, then the lease, 
     try testing.expectEqual(linux.E.SUCCESS, try wire.group(leased));
     try testing.expectEqual(@as(?[4]u8, leased), try shown());
 
-    // left as it was found: no address, no route to the group
-    wire.clear();
+    // left as it was found: the route and both addresses taken away, each of them there
+    try testing.expectEqual(linux.E.SUCCESS, try wire.groupGone());
+    try testing.expectEqual(linux.E.SUCCESS, try wire.address(rtm_deladdr, leased, leased_bits, rt_scope_universe));
+    try testing.expectEqual(linux.E.SUCCESS, try wire.address(rtm_deladdr, link_local, link_local_bits, rt_scope_link));
     try testing.expectEqual(@as(?[4]u8, null), try shown());
 }
