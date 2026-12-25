@@ -58,9 +58,11 @@ start's report (`load_start`, `load_end`, `load_limit`, a line each) and in a pa
 admitted the run on is in the lease's journal. A timed start is void when a time the runner
 guards ran out (a binary ended at its budget, the start's limit, the wait for the first
 program), no binary ended with a finding of its own, and `load_end` is over the limit: the time was not the machine's own, so it is
-reported as void, its directory kept, and it is run again. Anything else that fails has
-failed whatever the load, a time a test itself asserts included, since the runner cannot tell
-such a case from another: under a load over the limit it is run again by whoever reads it.
+reported as void, its directory kept, and it is run again. A start with no such time run
+out has failed whatever the load, a time a test itself asserts included, since the runner
+cannot tell such a case from another: under a load over the limit it is run again by whoever
+reads it. In a start that is void, what else it found beside the time and the binaries (a
+wrong picture, a line the console may not hold) is printed and counts when it is run again.
 
 Not run and void are the runner's status 75, with a last line that says nothing was a
 failure. `zig build` reports the step as failed with its own status, so a caller that is to
