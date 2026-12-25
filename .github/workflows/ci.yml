@@ -70,22 +70,23 @@ jobs:
           path: ${{ env.APK_STORE }}
           key: apk-${{ github.job }}-${{ hashFiles('zlktr-xz/zbuild/apk.zig', 'zlktr-xz/zbuild/root.zig', 'zlktr-xz/zbuild/recovery.zig', 'zlktr-xz/zbuild/system.zig', 'zlktr-xz/zbuild/stick.zig', 'zlktr-xz/zbuild/encoded.zig') }}
           restore-keys: apk-${{ github.job }}-
-      # the tests' steps each start a container, several at once; the image is fetched once
-      # here, tried again when the registry does not answer, so that none of them fetches it
+      # the tests' steps each start a container, several at once; each image is fetched once
+      # here, for the processor it is run as (zbuild/container.zig's and zbuild/root.zig's), tried again when the registry does not answer, so that none of them fetches it
       - name: The containers' image
         run: |
-          for image in \
-            "$(sed -n 's/^pub const image = "\(.*\)";/\1/p' zbuild/container.zig)" \
-            "$(sed -n 's/^ *pub const container = "\(.*\)";/\1/p' zbuild/root.zig)"
-          do
-            test -n "$image"
+          {
+            sed -n 's/.*\.platform = "\(linux\/arm[^"]*\)", \.image = "\(.*\)" }.*/\1 \2/p' zbuild/container.zig
+            sed -n 's/^ *pub const container = "\(.*\)";/linux\/arm64 \1/p' zbuild/root.zig
+          } > "$RUNNER_TEMP/images"
+          test "$(wc -l < "$RUNNER_TEMP/images")" -eq 3
+          while read -r platform image; do
             for attempt in 1 2 3 4 5; do
-              docker pull --quiet --platform linux/arm64 "$image" && continue 2
+              docker pull --quiet --platform "$platform" "$image" && continue 2
               sleep $((attempt * 10))
             done
             echo "the registry did not give $image" >&2
             exit 1
-          done
+          done < "$RUNNER_TEMP/images"
       - name: Format
         run: zig build fmt
       - name: Build
@@ -99,7 +100,8 @@ jobs:
       # again. A package installed is not proof of a handler registered
       - name: The deck's processor in a container
         run: |
-          image=alpine@sha256:b85f3f905a8354927a036d3d08a3dfd2f88719431290c88d5ab15f14b299451a  # zbuild/container.zig, linux/arm/v7
+          image=$(sed -n 's/.*\.platform = "linux\/arm\/v7", \.image = "\(.*\)" }.*/\1/p' zbuild/container.zig)
+          test -n "$image"
           binfmt=tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           for attempt in 1 2 3 4 5; do
             docker run --rm --platform linux/arm/v7 "$image" true > /dev/null 2>&1 && exit 0
@@ -208,18 +210,19 @@ jobs:
         run: mkdir -p "$XS_STORE" && (cd "$GITHUB_WORKSPACE/zlktr-services" && uv sync --quiet) && "$GITHUB_WORKSPACE/zlktr-services/.venv/bin/xs" lease status emulator
       - name: The containers' image
         run: |
-          for image in \
-            "$(sed -n 's/^pub const image = "\(.*\)";/\1/p' zbuild/container.zig)" \
-            "$(sed -n 's/^ *pub const container = "\(.*\)";/\1/p' zbuild/root.zig)"
-          do
-            test -n "$image"
+          {
+            sed -n 's/.*\.platform = "\(linux\/arm[^"]*\)", \.image = "\(.*\)" }.*/\1 \2/p' zbuild/container.zig
+            sed -n 's/^ *pub const container = "\(.*\)";/linux\/arm64 \1/p' zbuild/root.zig
+          } > "$RUNNER_TEMP/images"
+          test "$(wc -l < "$RUNNER_TEMP/images")" -eq 3
+          while read -r platform image; do
             for attempt in 1 2 3 4 5; do
-              docker pull --quiet --platform linux/arm64 "$image" && continue 2
+              docker pull --quiet --platform "$platform" "$image" && continue 2
               sleep $((attempt * 10))
             done
             echo "the registry did not give $image" >&2
             exit 1
-          done
+          done < "$RUNNER_TEMP/images"
       - name: The machine tests
         run: zig build test-deck
       # a start that failed keeps its run directory: the machine's log and its console's

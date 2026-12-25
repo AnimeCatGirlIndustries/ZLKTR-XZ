@@ -14,7 +14,7 @@ const std = @import("std");
 /// zbuild/root.zig's `alpine.container` is): Docker 29's own image store keeps one processor
 /// under a digest and refuses a second ("cannot overwrite digest"), so a host that runs the
 /// 64-bit tests and then the deck's could not use the index for both. The checks on GitHub
-/// name the deck's digest too (.github/workflows/ci.yml).
+/// read these lines (.github/workflows/ci.yml): a line each, in this form.
 pub fn image(platform: []const u8) []const u8 {
     const digests = [_]struct { platform: []const u8, image: []const u8 }{
         .{ .platform = "linux/arm64", .image = "alpine@sha256:e77b401c86e6d0651b12ca45dea812bdf6ffca3b6e16662b7c116180e56ec9f7" },
