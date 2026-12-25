@@ -6,4 +6,5 @@ test {
     _ = @import("thread_test.zig");
     _ = @import("lifecycle_test.zig");
     _ = @import("info_test.zig");
+    _ = @import("address_test.zig");
 }
