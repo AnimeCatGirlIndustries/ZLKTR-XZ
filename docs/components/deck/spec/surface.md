@@ -114,7 +114,7 @@ messages, the model and the settings; its outputs are bytes, written when they c
 
 | Setting | Reaches |
 |---|---|
-| `display.brightness`, 1 to 10 | the backlight, which takes every value from 0 to 248: ten steps of equal ratio from 10 to 248, in `board/`, as fractions of the backlight's `max_brightness` read at the start, so a tree that gives the driver finer steps (the output has about 1,318 at its 50 kHz) changes no code here |
+| `display.brightness`, 1 to 1,000 | the backlight: mapped in `board/` onto the driver's `max_brightness`, read at the start, by a curve and from a lowest value that the backlight trial on the unit gives. The output has about 1,318 counts at its 50 kHz; the tree gives the driver 249 today |
 | `jog.brightness`, 1 to 5 | each jog's header 5, high four bits: the level less one |
 | `lights.brightness` | the decks' controller's level field; each jog's header 4 low four bits and its ring; the mixer's frame's two bits. Not the twelve LED-class lights: each is a plain output pin, on or off |
 
