@@ -11,6 +11,9 @@ The [deck foundation plan](components/deck/foundation-plan.md) orders the
 unit checks below that precede further cue, loop and deck work. The
 [deck state audit](components/deck/state-audit.md) lists where a deck's
 state is held outside the deck and the steps that end it; they come first.
+The [control surface](components/deck/spec/surface.md) is proposed: a keyboard
+and a pointer, one writer of every light and level, and a frame only when
+something changed, in the order of ZLKTR-Core's `docs/ui-plan.md`.
 
 | Area | Implemented | Next decision or check |
 |---|---|---|
