@@ -42,6 +42,13 @@ What the emulator is not: the links' microcontrollers are a test's own frames at
 the GPU executes 2D only, audio has no clock master, and timing means nothing. See
 `../xz-emu/docs/spec/parity.md`.
 
+Proposed, and agreed to for this project (the umbrella's DEVELOPMENT.md, "Kernel work in a
+worktree", rows 4 to 6): a build and an area refuse when no build directory is named,
+making none inside a checkout; an area that takes a lease runs the worktree's own `xs` and
+refuses, naming the command that syncs it, when that is not ready; a pinned download is
+read from the build store by its hash before the network, as the root image's packages
+are (`zbuild/apk.zig`).
+
 ## The unit
 
 Physical trials, power cycles, deployment and flash writes require separate

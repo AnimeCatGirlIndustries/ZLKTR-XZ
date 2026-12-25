@@ -18,6 +18,13 @@ rebases, runs integration checks, pushes to main and prunes caches. Its
 `--area AREA` option adds machine tests. Use it only for an intended landing.
 For local validation use the direct build commands in [README.md](../README.md).
 
+Proposed, and agreed to for this project: the umbrella's DEVELOPMENT.md, "Kernel work in
+a worktree", row 7, makes steps 3 and 4 one command around `tools/land`. It lands only a
+commit whose checks on that commit are green, by fast-forward; refuses a Core commit in
+`build.zig.zon` that is not on Core's main; writes the pin on the tree of the umbrella's
+remote tip, never from a worktree's index and never moving another component's pin back;
+and runs the pin check against the remotes. Until it is built, the steps above are done by hand.
+
 The lock is shared across umbrella worktrees. Python 3 acquires a kernel lock
 before checking for local edits. Set `ZLKTR_LAND_TIMEOUT` in seconds to change
 the 60 second wait, or use zero to fail immediately. Exit 75 reports contention.
