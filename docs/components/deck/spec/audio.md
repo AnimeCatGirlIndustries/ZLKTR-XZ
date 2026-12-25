@@ -51,7 +51,7 @@ held to full scale.
 
 | | |
 |---|---|
-| Scale | a sample times 2^23, to the nearest word: the arena's scale, so a block that is a track's own samples reaches the device as the file's 24 bits |
+| Scale | a sample times 2^23, to the nearest word, a half away from 0: zlktr-core's `audio.sample.wordOf`, the scale and rule a page is stored by, so a block that is a track's own samples reaches the device as the file's 24 bits |
 | Beyond full scale | held to the greatest or the least word, and counted. A sample of exactly 1.0 is one word past the greatest, and is held and counted |
 | Not a number | silence, and counted with the clips |
 | The level | moves in a straight line from `from` at the block's first frame towards `to`, which the next block's first frame has. 1 and 1 on every block but those of a deck's fade at the program's stop ([deck-thread.md](deck-thread.md#the-phase)) |

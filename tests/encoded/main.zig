@@ -189,7 +189,7 @@ fn mp3(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, tone: tone
     }
     const decoded = try throughLoader(arena, name, bytes, header) orelse return false;
     const tone_full: f32 = @floatFromInt((@as(i64, 1) << @intCast(tone.bits - 1)));
-    const full: f32 = @floatFromInt(1 << 23);
+    const full = deck.arena.sample.full_scale;
     // away from the first and the last frame, where the encoder's window meets silence
     const from = 1152;
     const to = info.frames - 1152;

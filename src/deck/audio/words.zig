@@ -1,7 +1,8 @@
 //! A deck's block as its device takes it: each sample, an `f32` where 1.0 is full scale,
 //! as a 32-bit word holding 24 bits (the card's one format, S24_LE). Pure.
 //!
-//! The scale is the arena's (`arena/sample.zig`): a 24-bit sample over 2^23. So a track
+//! The scale and the rounding are zlktr-core's (`audio.sample`, named by
+//! `arena/sample.zig`): a 24-bit sample over 2^23, the nearest word, a half away from 0. So a track
 //! played as it was recorded, whose block is the file's own samples, goes to the device as
 //! those samples, bit for bit.
 //!
