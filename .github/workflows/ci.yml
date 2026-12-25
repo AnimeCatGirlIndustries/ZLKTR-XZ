@@ -71,7 +71,9 @@ jobs:
           key: apk-${{ github.job }}-${{ hashFiles('zlktr-xz/zbuild/apk.zig', 'zlktr-xz/zbuild/root.zig', 'zlktr-xz/zbuild/recovery.zig', 'zlktr-xz/zbuild/system.zig', 'zlktr-xz/zbuild/stick.zig', 'zlktr-xz/zbuild/encoded.zig') }}
           restore-keys: apk-${{ github.job }}-
       # the tests' steps each start a container, several at once; each image is fetched once
-      # here, for the processor it is run as (zbuild/container.zig's and zbuild/root.zig's), tried again when the registry does not answer, so that none of them fetches it
+      # here, for the processor it is run as (zbuild/container.zig's and zbuild/root.zig's),
+      # tried again when the registry does not answer, so that none of them fetches it. The
+      # one image named in this file is the QEMU registration's, which no build uses
       - name: The containers' image
         run: |
           {
