@@ -17,7 +17,7 @@ change to a file both use before it lands.
 |---|---|
 | One thread runs the interface | the controls thread is the only caller of `ui.step` and the only writer of what it publishes |
 | Every source is an event | a device is read when its node is readable, a frame written when its node is writable, a device found by its uevent. No timer asks whether something changed |
-| A timer is for a deadline | one timer on the controls thread, armed to the nearest thing due (a hold, an overlay's end, the cursor's hiding, a pointer's next read), and not armed when nothing is. A save is timed by the settings' keeper, on the disk thread |
+| A timer is for a deadline | one timer on the controls thread, armed to the nearest thing due (a hold, an overlay's end, the cursor's hiding, a pointer's summed motion), and not armed when nothing is. A save is timed by the settings' keeper, on the disk thread |
 | A frame is written when its content changed | to a controller, an LED or the backlight. The driver repeats the standing frame at every transfer by itself |
 | Bounded | fixed storage placed before the threads start; a stated most of records a wake; a full ring counted and answered by the levels sent afresh |
 
@@ -36,7 +36,7 @@ change to a file both use before it lands.
 ### Keyboards and pointers
 
 The kernel builds the generic HID and event drivers, so a USB keyboard or pointer is an
-event node with no driver of this program's. Read on the unit with a keyboard with a pointer on a hub: the one device made four nodes
+event node with no driver of this program's. Read on the unit (2026-12-24, kernel key 5673a1b1) with a keyboard with a pointer on a hub: the one device made four nodes
 (a keyboard with LEDs and repeat; system control; consumer control; a pointer with left,
 right and middle buttons, X, Y and a wheel).
 
@@ -46,10 +46,10 @@ right and middle buttons, X, Y and a wheel).
 | How many | at most `config.control.input_devices` (proposed 8) nodes open; one more is counted and left |
 | The clock | each node set to the monotonic clock, so an event's time is on the clock a link's reply is stamped by |
 | A wake | at most `config.control.input_events_a_wake` (proposed 16) events a keyboard's node |
-| A pointer | read no more often than once in Core's `constants.ui.motion_ms` (proposed 16): after a read its node is not waited on until that time has passed, and what waited is summed to one `motion`. At most 63 steps and publications a second from a device that reports 1,000 |
+| A pointer | its node is read whenever it has events, so the kernel's queue does not fill. Motion is summed and sent as one `motion` no more often than once in Core's `constants.ui.motion_ms` (proposed 16); a button or the wheel goes at once, after the motion summed before it. At most 63 motion steps and publications a second from a device that reports 1,000 |
 | Key codes | Linux key codes to `ui.Key` by one table in `os/`; a character by a US layout until a setting names another |
 | Repeats | the kernel's repeat is passed with its flag; the step drops it for a key bound to a deck's control |
-| A loss | `SYN_DROPPED`: the node's key levels are read again and sent as levels. A lost uevent: the class is scanned again |
+| A loss | `SYN_DROPPED`: the node's key and button levels are read again and sent as levels; a pointer's motion lost with it is gone and is not made up. A lost uevent: the class is scanned again |
 | Gone | the node closed, its held keys released, `ui.Input.device` sent when the last keyboard or pointer goes |
 | Not opened | a node with no mapped key and no relative X and Y. A system or consumer control node is opened only if the key table maps one of its keys; today it maps none |
 
@@ -91,7 +91,7 @@ Each reviews the other's change to a file both use before it lands.
 | A frame | is built and painted when the card's frame event comes and what is drawn would differ from the last frame: the model's generation moved; a deck's view, compared with the one last drawn, differs; a deck is moving (it plays or is scrubbed), so its lane is placed anew; a waveform's generation moved; a blink's edge is due. A deck's report alone is no cause: a deck publishes every turn |
 | Nothing changed | a vertical-blank event is asked in place of a frame, so the thread stays on the display's clock and paints nothing |
 | Stop and dark | the thread's eventfd; no timer while dark |
-| Liveness | judged at the program's one-second beat from the count of frames and blanks: none in `config.display.lost_ms` (proposed 2,000, today's limit) ends the program with the display's status |
+| Liveness | judged at the program's one-second beat from the count of frames and blanks: none in `config.display.lost_ms` (proposed 2,000; today's limit is 2,079) ends the program with the display's status |
 | The card | opened non-blocking; an error on it is the display lost |
 | Cost | the paint's and the commit's largest a beat, reset each beat, with the frames painted and skipped |
 | The cursor and the focus's mark | draw commands at the list's end, from the model |
@@ -114,7 +114,7 @@ messages, the model and the settings; its outputs are bytes, written when they c
 
 | Setting | Reaches |
 |---|---|
-| `display.brightness`, 1 to 6 | the backlight: 10, 20, 42, 89, 159, 248 of 248 |
+| `display.brightness`, 1 to 6 | the backlight: 10, 20, 42, 89, 159, 248 of 248, the six the board's service documents mark; the device tree gives the driver the ends only |
 | `jog.brightness`, 1 to 5 | each jog's header 5, high four bits: the level less one |
 | `lights.brightness` | the decks' controller's level field; each jog's header 4 low four bits and its ring; the mixer's frame's two bits. Not the twelve LED-class lights: each is a plain output pin, on or off |
 
@@ -151,7 +151,9 @@ artwork or a waveform relies on. A write that says whether it replaces or follow
 of the kernel project (its task `mculink.write-replace`), not worked around here. The
 driver's queue is not emptied at an open, against the third need: its task
 `mculink.open-queue`. Each record carries its stamp, so until that is fixed a reader can
-pass over a record older than its own open.
+pass over a record older than its own open. Both tasks, with `mculink.light-level` and
+`mculink.node-names`, are recorded at the kernel project's `ed23ff3e`, later than the kernel
+this tree pins.
 
 ## Names
 
