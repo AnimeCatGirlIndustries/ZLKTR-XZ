@@ -38,8 +38,24 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 | `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `display`, `recovery`, `boot`, `restart`, `root` |
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
+| `-Dtimed=false` | the starts are not timed runs (they are by default): for a host with nothing else on it, as `origin`'s runners are |
 | `-Dlink-hold-us=MICROSECONDS` | how long the emulator holds the mixer's and the jogs' ready lines after each frame: 20,000 by default, which `origin`'s 4-core runners need; `0` runs those links at the unit's rate, which an 8-core machine carries |
 | `-Dzlktr-emu=PATH` | a checkout of the emulator to start in place of the build `emulator.lock` names: for a build its project has not tagged |
+
+Every start is a timed run: each binary is ended at a budget and each first program's start at
+a limit, both measured on a quiet host. The runner asks the emulator for one
+(`zlktr-emu direct --timed`), which the lease gives alone and only once the host's 1-minute
+load is under its limit and any wide build has stopped; the limit and the lease's wait are
+ZLKTR-Services' and are read with `xs lease load --json`, never restated here. A host that
+does not become quiet in that wait gives status 75 and nothing run, as a held emulator does.
+Each start's report holds the host's load as its machine started and as it was done
+(`load_start`, `load_end`) with the limit (`load_limit`), and a pass line holds both
+readings. A timed start that fails with `load_end` over the limit is void: its times were
+not the machine's own, whatever failed, so it is reported as void with status 75 and is run
+again. Not measured: how far under the limit the deck's slowest binaries keep their budgets;
+on 2026-12-25 the drive area's first binary ran past its 200 s budget three times when the
+load ended at 11.8 to 12.5 with a second machine beside it, and the area passed in 351.7 s
+and 413.2 s when it ended at 5.2 and 7.0.
 
 A failure names its kind. A finding (a status, a signal, a timeout, a line never said, a
 panic) is ours and is not retried. A machine that was not there to test (the emulator did

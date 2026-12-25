@@ -227,8 +227,10 @@ jobs:
             echo "the registry did not give $image" >&2
             exit 1
           done < "$RUNNER_TEMP/images"
+      # not timed runs: a runner has nothing else on it, and the lease's load limit is for a
+      # host shared with builds and other machines
       - name: The machine tests
-        run: zig build test-deck
+        run: zig build test-deck -Dtimed=false
       # a start that failed keeps its run directory: the machine's log and its console's
       - name: Keep the failed starts' logs
         if: failure()

@@ -779,6 +779,7 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
         run.addFileArg(ram_root);
     }
     run.addArgs(&.{ "--wait", b.fmt("{d}", .{wait}) });
+    run.addArgs(&.{ "--timed", if (timed(b)) "yes" else "no" });
     run.addArgs(&.{ "--limit", b.fmt("{d}", .{limit_s}) });
     run.addArgs(&.{ "--covers", covers });
 }
@@ -802,6 +803,25 @@ fn linkHoldUs(b: *std.Build) u32 {
         link_hold_asked = true;
     }
     return link_hold_us;
+}
+
+/// Whether the starts are timed runs: the option `-Dtimed`, true by default. Every start
+/// asserts a time (each binary is ended at a budget measured on a quiet host, each first
+/// program's start at a limit), so each asks the emulator's lease for a timed run: the
+/// emulator alone, and only once the host is quiet, with nothing run and status 75 when it
+/// does not become so (ZLKTR-Services' lease section has the limit and the wait). A start
+/// that fails on a host over that limit at its end is void, status 75 too, and is run again.
+/// `-Dtimed=false` is for a host with nothing else on it and no build to stop, as origin's
+/// runners are: the starts then take one place of the lease and are never asked the load.
+var timed_asked = false;
+var timed_runs = true;
+
+fn timed(b: *std.Build) bool {
+    if (!timed_asked) {
+        timed_runs = b.option(bool, "timed", "Start test-deck's machines as timed runs: the emulator alone, on a quiet host, a failure under load void (true; false on a host with nothing else on it)") orelse true;
+        timed_asked = true;
+    }
+    return timed_runs;
 }
 
 /// Another build of the emulator than the one `emulator.lock` names, when one is asked for:

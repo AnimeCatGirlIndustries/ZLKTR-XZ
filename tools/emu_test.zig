@@ -143,11 +143,18 @@
 //! that a machine or a host that falls over is seen and counted and never hidden by the
 //! second try. Twice running, the status is 69. Everything else is a finding and is never
 //! tried again: no place of the lease within
-//! the wait (exit status 75, with the holders' line), a machine that did not start, a kernel panic, a machine that
+//! the wait (exit status 75, with the holders' line; for a `--timed yes` start also a host the
+//! lease did not find quiet within its own wait, with the lease's line), a machine that did not start, a kernel panic, a machine that
 //! reset and started again, a run directory whose path is too long for the machine's sockets,
 //! the time limit, a binary with no result or another status, a
 //! TEXT the console never held, a machine left on, a marked line that is malformed, a frame a
 //! link was to be sent and was not. The machine is stopped on every way out.
+//!
+//! A `--timed yes` start asks the emulator for a timed run and adds the lease's wait for a
+//! quiet host to its own wait for a machine. Every start's report holds the host's load as
+//! the machine started and as it was done and the lease's limit (`load_start`, `load_end`,
+//! `load_limit`, by `xs lease load --json`; left out where that gives no reading). A timed
+//! start that fails with the end reading over the limit is void, status 75: not a finding.
 //!
 //! Everything read of the console is read of it put back together (`Mended`): the console
 //! is one wire the kernel and the programs both write, and a kernel line that falls inside
@@ -224,6 +231,44 @@ const ssh_failed_status = 255;
 /// rest of the line is the holders.
 const lease_waits = "waiting for emulator: ";
 
+/// The checkout whose `.venv/bin/xs` is the lease's command (the environment's
+/// ZLKTR_SERVICES_DIR, which the emulator's own command reads too). Set as the program starts.
+var services_dir: ?[]const u8 = null;
+
+/// What the lease says of this host, by `xs lease load --json`: the 1-minute load now, the
+/// load a timed run starts under (`limit`), and the longest the lease holds the emulator for
+/// a timed run while the host is not yet quiet, in seconds (`wait`). The figures are the
+/// lease's own and are never restated here.
+const Host = struct {
+    load: f64,
+    limit: f64,
+    wait: u32,
+
+    /// Of the lease's document; null for anything else, which is no reading.
+    fn of(document: []const u8) ?Host {
+        var space: [2048]u8 = undefined;
+        var fixed: std.heap.FixedBufferAllocator = .init(&space);
+        const read = std.json.parseFromSliceLeaky(struct { load: f64, limit: f64, processors: u32, wait: u32 }, fixed.allocator(), document, .{ .ignore_unknown_fields = true }) catch return null;
+        return .{ .load = read.load, .limit = read.limit, .wait = read.wait };
+    }
+
+    /// Asked of the lease's command now; null when there is no such command, it does not
+    /// know the question (a checkout from before it did) or it could not read the load.
+    fn now(arena: std.mem.Allocator, io: Io) ?Host {
+        const xs = std.fs.path.join(arena, &.{ services_dir orelse return null, ".venv", "bin", "xs" }) catch return null;
+        const said = std.process.run(arena, io, .{ .argv = &.{ xs, "lease", "load", "--json" } }) catch return null;
+        if (!said.term.success()) return null;
+        return of(said.stdout);
+    }
+};
+
+/// Whether a start that failed says nothing of what it tested: a timed start on a host whose
+/// load at the run's end was over the lease's limit. Its times were not the machine's own, so
+/// it is to be run again and is never counted as a failure.
+fn isVoid(timed: bool, load_end: ?f64, limit: ?f64) bool {
+    return timed and (load_end orelse return false) > (limit orelse return false);
+}
+
 const Args = struct {
     lock: []const u8 = "",
     /// The variant of the kernel build the start boots.
@@ -252,6 +297,10 @@ const Args = struct {
     /// part has begun.
     first_program: []const u8 = first_program,
     wait: u32 = 0,
+    /// A start whose cases assert a time: the emulator is asked for a timed run, which the
+    /// lease gives alone and only on a quiet host, and a failure on a host over the lease's
+    /// limit at the run's end is void.
+    timed: bool = false,
     /// Seconds the machine may take from its start to the last thing it is to say.
     limit: u32 = 0,
     /// What this start is of all there is to run, for its pass line.
@@ -312,6 +361,7 @@ pub fn main(init: std.process.Init) !u8 {
     const io = init.io;
     const starts = try parse(arena, try init.minimal.args.toSlice(arena));
     const holder = init.environ_map.get("ZLKTR_HOLDER") orelse "nobody named";
+    services_dir = init.environ_map.get("ZLKTR_SERVICES_DIR");
     // a start with a finding, one whose machine was not there twice, and one refused its
     // place: in that order of rank
     var failed = false;
@@ -360,7 +410,8 @@ pub fn main(init: std.process.Init) !u8 {
             const fell = if (first_fell.len == 0) "" else try std.fmt.allocPrint(arena, "; after one start that fell over: {s}", .{first_fell});
             // said every time it happens, so that how often the console breaks a line is seen
             const after = if (facts.mended == 0) fell else try std.fmt.allocPrint(arena, "{s}; {d} of the console's lines had a kernel line inside and were put back together", .{ fell, facts.mended });
-            std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], args.variant, facts.emulator, after });
+            const load = if (facts.load_start != null and facts.load_end != null) try std.fmt.allocPrint(arena, "; load {d:.2} to {d:.2}", .{ facts.load_start.?, facts.load_end.? }) else "";
+            std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s}{s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], args.variant, facts.emulator, load, after });
             for (facts.measured) |m| std.debug.print("test-deck: {s}\n", .{m});
             continue;
         }
@@ -372,7 +423,13 @@ pub fn main(init: std.process.Init) !u8 {
                 fell_over = true;
                 std.debug.print("test-deck: the machine was not there to test twice running; nothing of ours ran. Both directories are kept, and {s}/{s} has a line for each\n", .{ args.runs, fell_over_log });
             },
-            else => failed = true,
+            else => if (isVoid(args.timed, facts.load_end, facts.load_limit)) {
+                // not run, as a refused start is not: the status is the lease's refusal
+                refused = true;
+                std.debug.print("test-deck: void, not a failure ({s}): the host's load was {d:.2} at the run's end, over the {d:.2} a timed run is to have, so its times were not the machine's own; run it again\n", .{ args.covers, facts.load_end.?, facts.load_limit.? });
+            } else {
+                failed = true;
+            },
         }
     }
     return if (failed) 1 else if (fell_over) fell_over_status else if (refused) refused_status else 0;
@@ -449,6 +506,11 @@ const Facts = struct {
     emulator: []const u8 = "",
     lease_wait_ms: i96 = 0,
     machine_ms: i96 = 0,
+    /// The host's 1-minute load as the machine started and as it was done, and the lease's
+    /// limit for a timed run; null where the lease's command gave no reading.
+    load_start: ?f64 = null,
+    load_end: ?f64 = null,
+    load_limit: ?f64 = null,
     run_dir: []const u8 = "",
     /// How many of the programs' lines on the console had a kernel line taken out of them
     /// (`Mended`).
@@ -522,6 +584,13 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     const log = try cwd.createFile(io, machine_log, .{});
     defer log.close(io);
     const wait_text = try std.fmt.allocPrint(arena, "{d}", .{args.wait});
+    // a timed start: the lease takes the emulator alone and then waits, holding it, for a
+    // quiet host. How long it may is the lease's to say, and is added to this program's own
+    // wait for a machine
+    const quiet_wait: u32 = if (!args.timed) 0 else if (Host.now(arena, io)) |host| host.wait else {
+        try say.print("test-deck: a timed start needs the lease's word on this host, and `xs lease load --json` gave none: ZLKTR_SERVICES_DIR is to name a ZLKTR-Services checkout whose environment is made and whose xs has that command\n", .{});
+        return 1;
+    };
     const asked = Io.Timestamp.now(io, .awake);
     if (args.nand_blank != 0) try blankChip(io, args.nand, args.nand_blank);
     var direct: std.ArrayList([]const u8) = .empty;
@@ -539,6 +608,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // a start a test may ask a picture of keeps the graphics cores' logs, so that what the
     // 3D core's stand-in refused is there to be read by whoever reads the failure
     if (args.picture) try direct.append(arena, "--gpu-logs");
+    if (args.timed) try direct.append(arena, "--timed");
     var machine = try std.process.spawn(io, .{
         .argv = direct.items,
         .stdin = .ignore,
@@ -561,7 +631,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
 
     // until the machine starts: it queues for its place first, which is said here as soon as
     // the lease's command says it, and at the wait's end it is refused
-    const start_limit: i96 = (@as(i96, args.wait) + start_seconds) * std.time.ns_per_s;
+    const start_limit: i96 = (@as(i96, args.wait) + quiet_wait + start_seconds) * std.time.ns_per_s;
     var queued = false;
     while (true) {
         if (cwd.access(io, console_path, .{})) |_| break else |_| {}
@@ -573,7 +643,10 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         if (waiter.gone.load(.acquire)) {
             if (waiter.status == refused_status) {
                 refused = true;
-                if (args.wait == 0)
+                if (args.timed)
+                    // the lease's own line says which: the places held, a host not quiet in time, or a build not stopped
+                    try say.print("test-deck: the lease gave no emulator for a timed start (it waits {d} s for a place and {d} s more for a quiet host), and nothing was run:\n{s}", .{ args.wait, quiet_wait, said })
+                else if (args.wait == 0)
                     try say.print("test-deck: no place of the emulator's lease is free, and -Demulator-wait=0 is to be refused at once:\n{s}", .{said})
                 else
                     try say.print("test-deck: no place of the emulator's lease came free in {d} s:\n{s}", .{ args.wait, said });
@@ -601,6 +674,11 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         return 1;
     };
     try say.print("lease wait {d} ms\nemulator build {s}\n", .{ facts.lease_wait_ms, facts.emulator });
+    if (Host.now(arena, io)) |host| {
+        facts.load_start = host.load;
+        facts.load_limit = host.limit;
+        try say.print("load_start {d:.2}\nload_limit {d:.2}\n", .{ host.load, host.limit });
+    }
 
     // the far end of each link; the power controller's with the switch on from the start
     var far: [links.count]FarEnd = undefined;
@@ -831,6 +909,10 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     if (facts.mended != 0) try say.print("{d} of the console's lines had a kernel line inside and were put back together\n", .{facts.mended});
     facts.machine_ms = @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
     try say.print("machine ran {d} ms\n", .{facts.machine_ms});
+    if (Host.now(arena, io)) |host| {
+        facts.load_end = host.load;
+        try say.print("load_end {d:.2}\n", .{host.load});
+    }
 
     passed = switch (args.ends) {
         .shutdown => outcome == .off,
@@ -2406,6 +2488,8 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             ssh.items[ssh.items.len - 1].says = value;
         } else if (std.mem.eql(u8, arg, "--wait")) {
             args.wait = try std.fmt.parseInt(u32, value, 10);
+        } else if (std.mem.eql(u8, arg, "--timed")) {
+            args.timed = if (std.mem.eql(u8, value, "yes")) true else if (std.mem.eql(u8, value, "no")) false else return error.Usage;
         } else if (std.mem.eql(u8, arg, "--limit")) {
             args.limit = try std.fmt.parseInt(u32, value, 10);
         } else return error.Usage;
@@ -2673,6 +2757,46 @@ test "what a first program is to say is found in order, each after the one befor
     // what is only to be there is found wherever it is, before what is in order or after
     try testing.expect(missingOf(console, &.{ "standin: started", "restart in 500 ms" }, &.{"cannot run ip"}) == null);
     try testing.expectEqualStrings("no such line", missingOf(console, &.{"cannot run ip"}, &.{"no such line"}).?);
+}
+
+test "a timed start is asked for by name, and a start that does not say is not timed" {
+    var area: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer area.deinit();
+    const arena = area.allocator();
+    const start = [_][]const u8{"emu_test"} ++ common ++ [_][]const u8{ "--covers", "c", "--area", "boot", "--says", "a" };
+    try testing.expect(!(try parse(arena, &start))[0].timed);
+    try testing.expect((try parse(arena, &(start ++ [_][]const u8{ "--timed", "yes" })))[0].timed);
+    try testing.expect(!(try parse(arena, &(start ++ [_][]const u8{ "--timed", "no" })))[0].timed);
+    try testing.expectError(error.Usage, parse(arena, &(start ++ [_][]const u8{ "--timed", "maybe" })));
+}
+
+test "the host's load, the timed runs' limit and the lease's wait for a quiet host are read of the lease's own document" {
+    const quiet = Host.of(
+        \\{
+        \\  "limit": 8.0,
+        \\  "load": 6.87,
+        \\  "processors": 8,
+        \\  "wait": 120
+        \\}
+        \\
+    ).?;
+    try testing.expectEqual(@as(f64, 6.87), quiet.load);
+    try testing.expectEqual(@as(f64, 8.0), quiet.limit);
+    try testing.expectEqual(@as(u32, 120), quiet.wait);
+    // anything else is no reading: never a limit of nothing
+    try testing.expect(Host.of("") == null);
+    try testing.expect(Host.of("usage: xs lease ...") == null);
+    try testing.expect(Host.of("{\"load\": 1.0, \"processors\": 8, \"wait\": 120}") == null);
+    try testing.expect(Host.of("{\"limit\": 8.0, \"load\": \"high\", \"processors\": 8, \"wait\": 120}") == null);
+}
+
+test "a timed start that failed on a host over the limit at its end is void; one under it, one not timed and one with no reading have failed" {
+    try testing.expect(isVoid(true, 8.01, 8.0));
+    try testing.expect(!isVoid(true, 8.0, 8.0));
+    try testing.expect(!isVoid(true, 5.2, 8.0));
+    try testing.expect(!isVoid(false, 12.0, 8.0));
+    try testing.expect(!isVoid(true, null, 8.0));
+    try testing.expect(!isVoid(true, 12.0, null));
 }
 
 test "the lease's wait is its command's own line, whole, with the holders after its first words" {
