@@ -770,6 +770,7 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
     // the kernel's xzk, which the runner asks for the kernel's files, reads the build
     // directory from its environment and nowhere else: the one this build was given
     run.setEnvironmentVariable("ZLKTR_BUILD_DIR", sibling.buildDirectory(b));
+    sibling.needs(b, &run.step, sibling.buildDirectory(b));
     run.addArgs(&.{ "--link-hold-us", b.fmt("{d}", .{linkHoldUs(b)}) });
     run.addArgs(&.{ "--runs", sibling.runs(b) });
     // a start with none boots its root from the emulator's NAND

@@ -335,6 +335,7 @@ pub fn steps(b: *std.Build, with: Owner, d: Root, refused: ?*std.Build.Step, pin
     publish.addArg("publish");
     publish.addDirectoryArg(out);
     publish.addArgs(&.{ image_name, with.store });
+    sibling.needs(b, &publish.step, with.store);
     publish.step.dependOn(&install.step);
     b.step(b.fmt("{s}-publish", .{d.step}), b.fmt("Make the {s} root image and copy it to the root store, under its SHA-256", .{d.kind})).dependOn(refused orelse &publish.step);
     return .{ .tool = with.tool, .described = out, .store = with.store };

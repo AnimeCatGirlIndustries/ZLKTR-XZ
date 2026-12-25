@@ -60,6 +60,7 @@ pub fn fetch(b: *std.Build, p: Package, arch: []const u8) std.Build.LazyPath {
     const file = p.file(b);
     const run = b.addRunArtifact(t);
     run.setName(b.fmt("the pinned {s} for {s}", .{ file, arch }));
+    sibling.needs(b, &run.step, store(b));
     run.addArgs(&.{ store(b), p.sha256, b.fmt("{s}/{s}/{t}/{s}/{s}", .{ mirror, release, p.repository, arch, file }) });
     return run.addOutputFileArg(file);
 }

@@ -62,6 +62,7 @@ const flash = @import("flash.zig");
 const root = @import("root.zig");
 const stick = @import("stick.zig");
 const apk = @import("apk.zig");
+const sibling = @import("sibling.zig");
 
 /// The UBI tools: mtd-utils' `mkfs.ubifs`, and the libraries it loads that the container
 /// does not have. Alpine's packages for the processor the stick's tools run as
@@ -189,6 +190,7 @@ pub fn steps(b: *std.Build, made: root.Made, refused: ?*std.Build.Step, pinned: 
     publish.addArg("publish");
     publish.addDirectoryArg(out);
     publish.addArgs(&.{ image_name, made.store });
+    sibling.needs(b, &publish.step, made.store);
     publish.step.dependOn(&install.step);
     b.step("system-volume-publish", "Make the system volume and copy it to the root store, under its SHA-256").dependOn(refused orelse &publish.step);
 }

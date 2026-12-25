@@ -84,11 +84,14 @@ zig build test       # the tests that need no machine, in Linux containers, the 
 The machine's shared build directory is named, never defaulted:
 `-Dbuild-dir=PATH`, else `ZLKTR_BUILD_DIR` in the environment, else, in the
 umbrella and its worktrees, the umbrella's `git config zlktr.build`. The build
-refuses when nothing names one, when the name is not an absolute path and when
-the directory is not there (the umbrella's `tools/prepare-machine` makes it on
-a new host). Zig keeps a build's configuration while its options are unchanged,
-so the environment and the setting are read when the configuration is made;
-give another directory by the option. The machine tests' commands are given
+A step that reads a store (the pinned packages, a root's publishing, the
+machine tests) is refused when nothing names one, when the name is not an
+absolute path and when the directory is not there (the umbrella's
+`tools/prepare-machine` makes it on a new host); the format's check, the
+compiling and the tests on this machine need none, so a lone clone runs them.
+Zig keeps a build's configuration while its options are unchanged, so the
+environment and the setting are read, and the directory looked for, when the
+configuration is made; give another directory by the option. The machine tests' commands are given
 the same directory as `ZLKTR_BUILD_DIR`. Set
 `ZLKTR_SERVICES_DIR` to use another Services checkout. Use one shared
 `XS_STORE` for leases across worktrees. Pass absolute paths for shared stores.

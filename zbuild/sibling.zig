@@ -21,6 +21,7 @@
 //! build directory: `-Dbuild-dir=PATH`, else the environment's `ZLKTR_BUILD_DIR`, else, in the
 //! umbrella and its worktrees, the umbrella's `git config zlktr.build`. It is named, never
 //! defaulted: a build directory of one checkout's own holds outputs no other checkout sees.
+//! A step that reads a store is refused when none is named; the others need none.
 const std = @import("std");
 
 /// Where the layout puts this project, found once a build.
@@ -69,18 +70,35 @@ pub fn runs(b: *std.Build) []const u8 {
     return b.pathJoin(&.{ layout(b).holder, ".run", "zlktr-xz" });
 }
 
-/// The store named `name` (`root`, `apk`, `emulator`) in the shared build directory.
+/// The store named `name` (`root`, `apk`, `emulator`) in the shared build directory. A step
+/// given it is held to the directory's being named: `needs`.
 pub fn store(b: *std.Build, name: []const u8) []const u8 {
-    return b.pathJoin(&.{ buildDir(b), name });
+    return b.pathJoin(&.{ buildDirectory(b), name });
 }
-
-var build_dir: ?[]const u8 = null;
 
 /// The machine's shared build directory, for a step that passes it on (the kernel's `xzk`
-/// reads it from its environment and nowhere else).
+/// reads it from its environment and nowhere else). Where none is named it is a path that
+/// is nowhere, and the steps that were given it are refused: `needs`.
 pub fn buildDirectory(b: *std.Build) []const u8 {
-    return buildDir(b);
+    return (asked(b)).at;
 }
+
+/// Holds `step`, which was given `path`, to the build directory's being named: where `path`
+/// lies in the directory and none is named, the step is refused with the reason. The steps
+/// that read no store (the format's check, the compiling, the tests on this machine) run
+/// in a lone clone with nothing named.
+pub fn needs(b: *std.Build, step: *std.Build.Step, path: []const u8) void {
+    const dir = asked(b);
+    const refusal = dir.refusal orelse return;
+    if (std.mem.startsWith(u8, path, nowhere)) step.dependOn(refusal);
+}
+
+/// What stands for the build directory where none is named: no step reads it, `needs`
+/// refusing each that would.
+const nowhere = "/no-build-directory-is-named";
+
+const Dir = struct { at: []const u8, refusal: ?*std.Build.Step };
+var build_dir: ?Dir = null;
 
 /// How the build directory is named, in order: the option, the environment, the umbrella's
 /// setting. Never a default.
@@ -89,11 +107,16 @@ const Named = union(enum) {
     path: struct { at: []const u8, by: []const u8 },
     /// A name that is not an absolute path, and what gave it.
     relative: struct { name: []const u8, by: []const u8 },
+    /// The option, given empty.
+    empty,
     /// Nothing names one.
     none,
 };
 
 fn named(option: ?[]const u8, environment: ?[]const u8, setting: ?[]const u8) Named {
+    // what a person typed and left empty is refused where it was given; an empty
+    // environment value or setting is passed over, as one that is not there
+    if (option) |value| if (value.len == 0) return .empty;
     const sources = [_]struct { value: ?[]const u8, by: []const u8 }{
         .{ .value = option, .by = "-Dbuild-dir" },
         .{ .value = environment, .by = "ZLKTR_BUILD_DIR in the environment" },
@@ -109,28 +132,36 @@ fn named(option: ?[]const u8, environment: ?[]const u8, setting: ?[]const u8) Na
 }
 
 /// Zig keeps a build's configuration while its options are unchanged, so the environment
-/// and the umbrella's setting are read when the configuration is made; another directory
-/// is given by the option. With no umbrella (the projects side by side, as the checks on
-/// GitHub have them) it is the option or the environment only.
-fn buildDir(b: *std.Build) []const u8 {
-    return build_dir orelse asked: {
+/// and the umbrella's setting are read, and the directory looked for, when the
+/// configuration is made; another directory is given by the option. With no umbrella (the
+/// projects side by side, a lone clone, the checks on GitHub) it is the option or the
+/// environment only.
+fn asked(b: *std.Build) Dir {
+    return build_dir orelse found: {
         const option = b.option([]const u8, "build-dir", "The machine's shared build directory, where the stores lie (default: the environment's ZLKTR_BUILD_DIR, then the umbrella's git config zlktr.build)");
-        const setting: ?[]const u8 = if (layout(b).settings) |umbrella|
-            std.mem.trimEnd(u8, b.run(&.{ "git", "-C", umbrella, "config", "--default", "", "--get", "zlktr.build" }), "\n")
+        const umbrella = layout(b).settings;
+        const setting: ?[]const u8 = if (umbrella) |at|
+            std.mem.trimEnd(u8, b.run(&.{ "git", "-C", at, "config", "--default", "", "--get", "zlktr.build" }), "\n")
         else
             null;
-        const names = "-Dbuild-dir=/absolute/build, ZLKTR_BUILD_DIR in the environment, or git config zlktr.build /absolute/build in the umbrella";
-        switch (named(option, b.graph.environ_map.get("ZLKTR_BUILD_DIR"), setting)) {
-            .none => std.debug.panic("no build directory is named: {s}", .{names}),
-            .relative => |given| std.debug.panic("{s} names {s}, which is not an absolute directory", .{ given.by, given.name }),
-            .path => |given| {
+        const names = if (umbrella != null)
+            "-Dbuild-dir=/absolute/build, ZLKTR_BUILD_DIR in the environment, or git config zlktr.build /absolute/build in the umbrella"
+        else
+            "-Dbuild-dir=/absolute/build, or ZLKTR_BUILD_DIR in the environment";
+        const refused: ?[]const u8 = switch (named(option, b.graph.environ_map.get("ZLKTR_BUILD_DIR"), setting)) {
+            .none => b.fmt("refused: this step reads the machine's build directory and none is named: {s}", .{names}),
+            .empty => b.fmt("refused: -Dbuild-dir is given empty: {s}", .{names}),
+            .relative => |given| b.fmt("refused: {s} names {s}, which is not an absolute directory", .{ given.by, given.name }),
+            .path => |given| is: {
                 const there = b.run(&.{ "sh", "-c", "if [ -d \"$0\" ]; then echo yes; else echo no; fi", given.at });
                 if (!std.mem.startsWith(u8, there, "yes"))
-                    std.debug.panic("{s} names {s}, which is not a directory (the umbrella's tools/prepare-machine makes it on a new host)", .{ given.by, given.at });
-                build_dir = b.pathResolve(&.{given.at});
+                    break :is b.fmt("refused: {s} names {s}, which is not a directory (the umbrella's tools/prepare-machine makes it on a new host)", .{ given.by, given.at });
+                build_dir = .{ .at = b.pathResolve(&.{given.at}), .refusal = null };
+                break :is null;
             },
-        }
-        break :asked build_dir.?;
+        };
+        if (refused) |reason| build_dir = .{ .at = nowhere, .refusal = &b.addFail(reason).step };
+        break :found build_dir.?;
     };
 }
 
@@ -230,10 +261,11 @@ test "the build directory: the option, then the environment, then the umbrella's
     try t.expectEqualStrings("/e", named(null, "/e", "/s").path.at);
     try t.expectEqualStrings("/s", named(null, null, "/s").path.at);
     try t.expectEqualStrings("the umbrella's git config zlktr.build", named(null, "", "/s").path.by);
-    try t.expectEqual(Named.none, named(null, null, null));
-    try t.expectEqual(Named.none, named(null, "", ""));
     // standalone projects have no setting: the option or the environment only
     try t.expectEqual(Named.none, named(null, null, null));
+    try t.expectEqual(Named.none, named(null, "", ""));
+    // the option given empty is refused where it was given
+    try t.expectEqual(Named.empty, named("", "/e", "/s"));
     // a name that is not absolute is refused where it was given, not passed over for the next
     try t.expectEqualStrings("build", named(null, "build", "/s").relative.name);
     try t.expectEqualStrings("ZLKTR_BUILD_DIR in the environment", named(null, "build", "/s").relative.by);
