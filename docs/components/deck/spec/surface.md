@@ -4,11 +4,12 @@
 (`docs/spec/ui.md` in ZLKTR-Core): the devices that make its inputs, the thread that runs
 its step, the display that shows its model and the lights and levels it writes. The
 findings it answers are in Core's `docs/ui-audit.md` and the order of work in Core's
-`docs/ui-plan.md`. It replaces the proposal on `wip/surface-api-plan`.
+`docs/ui-plan.md`. It replaces an earlier, unlanded surface proposal.
 
 The files `threads/Controls.zig`, `control/step.zig`, `links/control_map.zig`,
-`threads/Draw.zig` and `threads/screen_model.zig` are also the deck's work's. No step here
-edits them before the split below is agreed in writing with that work.
+`threads/Draw.zig` and `threads/screen_model.zig` are also the deck's work's. Whose each
+part is, is in the table under "The controls thread"; each line of work reviews the other's
+change to a file both use before it lands.
 
 ## The contract
 
@@ -16,7 +17,7 @@ edits them before the split below is agreed in writing with that work.
 |---|---|
 | One thread runs the interface | the controls thread is the only caller of `ui.step` and the only writer of what it publishes |
 | Every source is an event | a device is read when its node is readable, a frame written when its node is writable, a device found by its uevent. No timer asks whether something changed |
-| A timer is for a deadline | one timer, armed to the nearest thing due (a hold, an overlay's end, the cursor's hiding, a save), and not armed when nothing is |
+| A timer is for a deadline | one timer on the controls thread, armed to the nearest thing due (a hold, an overlay's end, the cursor's hiding, a pointer's next read), and not armed when nothing is. A save is timed by the settings' keeper, on the disk thread |
 | A frame is written when its content changed | to a controller, an LED or the backlight. The driver repeats the standing frame at every transfer by itself |
 | Bounded | fixed storage placed before the threads start; a stated most of records a wake; a full ring counted and answered by the levels sent afresh |
 
@@ -28,28 +29,29 @@ edits them before the split below is agreed in writing with that work.
 | The mixer's reply (the browse encoder, LOAD, the mixer's keys) | `/dev/mcu-mixer` | the same | the same |
 | A jog's reply | `/dev/mcu-jog-l`, `-r` | its deck's thread, each audio turn | the deck's own; not the interface's |
 | The touch panel | the input node named by `config.control.touch` | the controls thread | `ui.Input.touch`, after the panel's settling |
-| A keyboard | every input node with key codes of a keyboard | the controls thread | `ui.Input.key`, `text`, and `action` through `ui.keys` |
+| A keyboard | every input node with a key code the key table maps | the controls thread | `ui.Input.key` and `text`; the step binds them |
 | A pointing device | every input node with relative axes | the controls thread | `ui.Input.motion`, `button`, `wheel` |
 | Devices coming and going | a uevent socket of the controls thread's own, input and link nodes | the controls thread | a node opened or closed; `ui.Input.device` |
 
 ### Keyboards and pointers
 
 The kernel builds the generic HID and event drivers, so a USB keyboard or pointer is an
-event node with no driver of this program's. Based on a reading of the unit with a
-keyboard with a pointer on a hub: one such device made four nodes (keys with LEDs and
-repeat; system control; consumer control; a pointer with keys and relative axes).
+event node with no driver of this program's. Read on the unit with a keyboard with a pointer on a hub: the one device made four nodes
+(a keyboard with LEDs and repeat; system control; consumer control; a pointer with left,
+right and middle buttons, X, Y and a wheel).
 
 | Rule | |
 |---|---|
-| Found | by capability, never by name or number: at start one scan of the input class, then by uevent. A node is a keyboard if it has `EV_KEY` with letter keys, a pointer if it has `EV_REL` with X and Y |
+| Found | by capability, never by name or number: at start one scan of the input class, then by uevent. A node is opened as a keyboard if it has `EV_KEY` with at least one code the key table maps, as a pointer if it has `EV_REL` with X and Y; a node may be both. The touch panel is the one node found by name, and the power switch's node, whose one key the table does not map, is left to the supervisor |
 | How many | at most `config.control.input_devices` (proposed 8) nodes open; one more is counted and left |
 | The clock | each node set to the monotonic clock, so an event's time is on the clock a link's reply is stamped by |
-| A wake | at most `config.control.input_events_a_wake` events a node; motion summed to one input |
+| A wake | at most `config.control.input_events_a_wake` (proposed 16) events a keyboard's node |
+| A pointer | read no more often than once in Core's `constants.ui.motion_ms` (proposed 16): after a read its node is not waited on until that time has passed, and what waited is summed to one `motion`. At most 63 steps and publications a second from a device that reports 1,000 |
 | Key codes | Linux key codes to `ui.Key` by one table in `os/`; a character by a US layout until a setting names another |
-| Repeats | the kernel's repeat is passed for an interface key and dropped for a key bound to a deck's control |
+| Repeats | the kernel's repeat is passed with its flag; the step drops it for a key bound to a deck's control |
 | A loss | `SYN_DROPPED`: the node's key levels are read again and sent as levels. A lost uevent: the class is scanned again |
 | Gone | the node closed, its held keys released, `ui.Input.device` sent when the last keyboard or pointer goes |
-| Not taken | system and consumer control keys are read as keys; a node with neither capability is not opened |
+| Not opened | a node with no mapped key and no relative X and Y. A system or consumer control node is opened only if the key table maps one of its keys; today it maps none |
 
 ## The controls thread
 
@@ -63,17 +65,33 @@ One thread, one wait, four values each with one turn.
 | The lights | every light and level: see below | a deck's light message; a setting; a blink's next edge |
 
 What it publishes: the model, when it changed; the status (link counts, losses, the
-machine's state) at its own beat. What it is sent: each deck's messages (a row it took, a
-light's transition), the listing's summary, the pairing, the store's state.
+machine's state) at its own beat. What it is sent: the listing's summary, the pairing, the
+store's state, and each deck's messages.
+
+| A deck's messages | |
+|---|---|
+| The ring | one a deck, written by the deck's thread, read by the controls thread: the mirror of the ring down. 32 elements |
+| An element | the turn's time and one of: QUANTIZE as the deck took it, its tempo range, its four lights with the time they change, its phase, an event it refused and why |
+| Full | the deck drops, counts and marks the loss; the controls thread then reads the deck's report, where every level stands whole |
+| The report | read once a wake. The ring is transitions with their times, the report the levels; neither needs the other to be right |
+
+The element is the deck's, defined in Core beside what a deck is sent.
+
+| Whose | Files |
+|---|---|
+| The surface's | the links' readers and the decoder's mechanism, the touch and input nodes, the thread's wait and timer, the machine, the jogs' output's sender, `ui.Model` and its step, the lights' value in the thread |
+| The deck's | the deck's controls' half of the step and its holds, the map's rows that name a deck's keys, the jog's view until it is Core's, the lights' rule, the deck's messages |
+
+Each reviews the other's change to a file both use before it lands.
 
 ## The display
 
 | Rule | |
 |---|---|
-| A frame | is built and painted when the card's page-flip event comes and the model's, a deck's or a waveform's generation moved since the last frame |
+| A frame | is built and painted when the card's frame event comes and what is drawn would differ from the last frame: the model's generation moved; a deck's view, compared with the one last drawn, differs; a deck is moving (it plays or is scrubbed), so its lane is placed anew; a waveform's generation moved; a blink's edge is due. A deck's report alone is no cause: a deck publishes every turn |
 | Nothing changed | a vertical-blank event is asked in place of a frame, so the thread stays on the display's clock and paints nothing |
 | Stop and dark | the thread's eventfd; no timer while dark |
-| Liveness | judged at the program's one-second beat from the count of frames and blanks: none in `config.display.lost_ms` ends the program with the display's status |
+| Liveness | judged at the program's one-second beat from the count of frames and blanks: none in `config.display.lost_ms` (proposed 2,000, today's limit) ends the program with the display's status |
 | The card | opened non-blocking; an error on it is the display lost |
 | Cost | the paint's and the commit's largest a beat, reset each beat, with the frames painted and skipped |
 | The cursor and the focus's mark | draw commands at the list's end, from the model |
@@ -98,7 +116,7 @@ messages, the model and the settings; its outputs are bytes, written when they c
 |---|---|
 | `display.brightness`, 1 to 6 | the backlight: 10, 20, 42, 89, 159, 248 of 248 |
 | `jog.brightness`, 1 to 5 | each jog's header 5, high four bits: the level less one |
-| `lights.brightness` | the decks' controller's level field; each jog's header 4 low four bits and its ring; the mixer's frame's two bits |
+| `lights.brightness` | the decks' controller's level field; each jog's header 4 low four bits and its ring; the mixer's frame's two bits. Not the twelve LED-class lights: each is a plain output pin, on or off |
 
 Based on the firmware's analysis: a jog's key lights are full at two values of their field
 and half at every other; its ring is off, dim or bright; its display has five levels and
@@ -113,24 +131,33 @@ Never written: the decks' controller's frame byte 111 other than its standby req
 
 ## What the interface needs of the links
 
+Based on the firmware's analysis a jog discards a display frame whose sequence equals the
+last, so a frame written only when its content changed costs the jog nothing; a fragment
+owed still goes.
+
 Stated here once; the links' pacing is the kernel project's
 (`xz/docs/mculink/spec/README.md`, "The gated links' pacing").
 
 | Need | Bound |
 |---|---|
-| A control's change reaches the controls thread | within one audio turn, 2.9 ms, of the transfer that carried it |
+| A control's change reaches the controls thread | within one audio turn, 2.9 ms, of the transfer that carried it. Proposed: the thread is of the default class and its delay is not measured |
 | Order | as the controller reported; a gap said by the record's sequence |
 | After a gap or an open | every level as it stands, once |
 | A written frame | the last one written is the one that stands; a frame not yet sent may be replaced |
 
-The last is not what the driver does for the mixer and the jogs today: a write is refused
-while one waits. It is asked of the kernel project, not worked around here.
+The last is not what the driver does for the mixer and the jogs today: each written frame
+goes out once, in order, and a write is refused while one waits, which a paced send of
+artwork or a waveform relies on. A write that says whether it replaces or follows is asked
+of the kernel project (its task `mculink.write-replace`), not worked around here. The
+driver's queue is not emptied at an open, against the third need: its task
+`mculink.open-queue`. Each record carries its stamp, so until that is fixed a reader can
+pass over a record older than its own open.
 
 ## Names
 
 | Now | Proposed | Why |
 |---|---|---|
-| the power controller, `mcu-power`, `Id.power` | the decks' controller, `mcu-decks` | by the firmware's analysis it scans both decks' keys, pads and sliders and lights both decks, besides the supply and the mute |
+| the power controller, `mcu-power`, `Id.power` | `mcu-erp`, described as the decks' and power controller; or `mcu-decks` | by the firmware's analysis it scans both decks' keys, pads and sliders and lights both decks, and it switches the supply, holds the resets, times the mute and takes the standby request. The schematic's nets are `ERP_`, and the emulator's model is already named so; `decks` says the larger part and hides the supply |
 | `outputs`, `Outputs`, `Said.outputs` | mute release | the call sets the one bit that asks it |
 | `os/power.zig` | `os/reboot.zig` | the kernel's reboot call; unrelated to the controller |
 | `board.links.power_second_key_byte` | `standby_key_byte` | the key it is |
@@ -155,10 +182,10 @@ projects, with the kernel key that adds the lights' level.
 
 | Gap | What closes it |
 |---|---|
-| The pointer's buttons and wheel, and a second device on the same hub that is bound and has no input node | the unit: each node's capability bits |
+| A second device on the owner's hub is bound by the HID driver and makes no input node | whether it matters: what the device is |
 | Which byte of a deck's light block is which light; what each value of the level field looks like | a sitting, each set alone |
-| The lights' level is not in the driver's call | the kernel project |
-| A vertical-blank event without a flip from this display's driver | the emulator, then the unit |
+| The lights' level is not in the driver's call, and what each of its four values lights is not read from the firmware: only the running frame's value is known | the kernel project's task `mculink.light-level`; a sitting |
+| A vertical-blank event without a flip: available by the display driver's source, not run | the emulator, if its display model raises the end-of-frame interrupt; then the unit |
 | The rate a playing deck's jog display needs | the display looked at on the unit at lower rates |
 | The emulator plugs no keyboard or pointer | the emulator's launcher |
 | A deck key's delay through a thread of the default class | the deck's trace, which holds the driver's stamp and the wake |
