@@ -571,7 +571,7 @@ against these in turn; the first that takes it ends it.
 | The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
 | The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box); in standby the ground, then no frame until woken; the panel's rate, by the display's flips over its frames | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
-| INFO's address as the interface's addresses change: none, link-local, then a lease, the lease lost, and a lease that came before the link-local address; the kernel's word of each change heard by a watch | `tests/machine/deck/address_test.zig` | machine |
+| INFO's address as the interface's addresses change: none, link-local, then a lease, the lease lost, and a lease that came before the link-local address; the kernel's word of each address's and each route's change heard by a watch. The interface is set by rtnetlink to the states the image's scripts leave; the scripts themselves are asked of the root image's start | `tests/machine/deck/address_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |
 | A finger on a flank block through the controls thread and the draw thread to the panel on the picture | `tests/machine/display/touch_picture_test.zig` | machine |
 | The browser's and pairing's requests reach their rings | `tests/system/deck/controls_test.zig` | system |

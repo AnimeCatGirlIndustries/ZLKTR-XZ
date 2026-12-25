@@ -1,11 +1,14 @@
 //! The deck's IPv4 address as its address changes under it, on the emulator's machine: what
 //! INFO shows and discovery announces is the address the mDNS group's route leaves from
-//! (`os.net.find`), and the kernel says each change to a watch (`os.net.watch`). The case
-//! does to the board's Ethernet interface what the image's scripts do (image/net/
-//! zcip.script, udhcpc.script), in both orders: a link-local address and then a lease, the
-//! lease lost, and a lease that was there before the link-local address. The tests' start
-//! runs no supervisor and no client, so the interface is the case's to set; it leaves the
-//! interface with no IPv4 address and no route to the group, as it found it.
+//! (`os.net.find`), and the kernel says each change of an address and of a route to a watch
+//! (`os.net.watch`). The case sets the board's Ethernet interface by rtnetlink to each state
+//! the image's scripts leave it in (image/net/zcip.script, udhcpc.script), in both orders: a
+//! link-local address and then a lease, the lease lost, and a lease that was there before the
+//! link-local address. It runs neither script: that they leave these states, in the unit's
+//! order, is asked of the root image's start (zbuild/emulator.zig, `root_asks`). The tests'
+//! start runs no supervisor and no client, so the interface is the case's to set; at its end
+//! the interface has no IPv4 address and no route to the group, and is down again if it was.
+//! A case ended at its budget leaves what it had set.
 //! The addresses are documentation's and the link-local range's: no host's is written here.
 const std = @import("std");
 const os = @import("os");
@@ -38,6 +41,7 @@ const nlmsg_error = 2;
 const nlm_request = 0x01;
 const nlm_ack = 0x04;
 const nlm_replace = 0x100;
+const nlm_excl = 0x200;
 const nlm_create = 0x400;
 const ifa_address = 1;
 const ifa_local = 2;
@@ -110,8 +114,9 @@ const Wire = struct {
         return .{ .fd = @intCast(rc), .index = @intCast(index) };
     }
 
+    /// `ip -4 addr add ADDRESS/BITS dev IF`, or its `del`.
     fn address(self: Wire, kind: u16, addr: [4]u8, bits: u8, scope: u8) !linux.E {
-        var r: Request = .begin(kind, if (kind == rtm_newaddr) nlm_create | nlm_replace else 0, AddressBody{ .prefix = bits, .scope = scope, .index = self.index });
+        var r: Request = .begin(kind, if (kind == rtm_newaddr) nlm_create | nlm_excl else 0, AddressBody{ .prefix = bits, .scope = scope, .index = self.index });
         r.attribute(ifa_local, addr);
         r.attribute(ifa_address, addr);
         return r.send(self.fd);
@@ -137,6 +142,27 @@ const Wire = struct {
     }
 };
 
+/// Whether the interface is up, and it taken down: what `os.net.bringUp` is undone by.
+fn isUp(name: [:0]const u8) !bool {
+    var buf: [16]u8 = undefined;
+    var path: [64]u8 = undefined;
+    const flags_path = try std.fmt.bufPrintSentinel(&path, "/sys/class/net/{s}/flags", .{name}, 0);
+    const flags = std.mem.trimEnd(u8, os.sys.readFile(flags_path, &buf).whole, "\n");
+    return try std.fmt.parseInt(u32, flags[2..], 16) & 1 != 0;
+}
+
+fn takeDown(name: [:0]const u8) void {
+    const rc = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
+    if (os.sys.failed(rc)) return;
+    const fd: i32 = @intCast(rc);
+    defer os.sys.close(fd);
+    var request = std.mem.zeroes(linux.ifreq);
+    @memcpy(request.ifrn.name[0..name.len], name);
+    if (os.sys.ioctl(fd, linux.SIOCGIFFLAGS, @intFromPtr(&request)) != .SUCCESS) return;
+    request.ifru.flags.UP = false;
+    _ = os.sys.ioctl(fd, linux.SIOCSIFFLAGS, @intFromPtr(&request));
+}
+
 /// The deck's address as INFO shows it and as discovery finds it: the two are one question.
 fn shown() !?[4]u8 {
     const found = switch (os.net.find(.{ .drivers = &board.ethernet_drivers }, mdns.group, mdns.port)) {
@@ -149,7 +175,8 @@ fn shown() !?[4]u8 {
     return found.address;
 }
 
-/// The kernel said the network changed since the watch was last emptied; then emptied.
+/// The kernel said the network changed since the watch was last emptied; then emptied. Asked
+/// after an address's change and again after the route's, so that each is heard by itself.
 fn heard(watch: i32) !void {
     try testing.expect(os.sys.poll(watch, linux.POLL.IN, heard_within_ms));
     var buf: [4096]u8 = undefined;
@@ -161,7 +188,9 @@ test "the deck's address follows the group's route: link-local, then the lease, 
         .found => |found| found,
         .none, .failed => return error.NoInterface,
     };
+    const was_up = try isUp(found.name());
     try testing.expectEqual(linux.E.SUCCESS, os.net.bringUp(found.name()));
+    defer if (!was_up) takeDown(found.name());
     const wire: Wire = try .open(found.index);
     defer os.sys.close(wire.fd);
     wire.clear();
@@ -177,6 +206,7 @@ test "the deck's address follows the group's route: link-local, then the lease, 
 
     // zcip claims its address, with no lease: the group leaves from it
     try testing.expectEqual(linux.E.SUCCESS, try wire.address(rtm_newaddr, link_local, link_local_bits, rt_scope_link));
+    try heard(watch);
     try testing.expectEqual(linux.E.SUCCESS, try wire.group(null));
     try heard(watch);
     try testing.expectEqual(@as(?[4]u8, link_local), try shown());
@@ -184,27 +214,36 @@ test "the deck's address follows the group's route: link-local, then the lease, 
     // the lease comes after it, the unit's order: the group leaves from the lease, and the
     // link-local address stands beside it
     try testing.expectEqual(linux.E.SUCCESS, try wire.address(rtm_newaddr, leased, leased_bits, rt_scope_universe));
+    try heard(watch);
     try testing.expectEqual(linux.E.SUCCESS, try wire.group(leased));
     try heard(watch);
     try testing.expectEqual(@as(?[4]u8, leased), try shown());
 
-    // the lease is lost: its address goes, and the group leaves from the link-local one again
+    // the lease is lost: its address goes, the kernel takes the route that left from it, and
+    // the script's route leaves from the link-local address again
     try testing.expectEqual(linux.E.SUCCESS, try wire.address(rtm_deladdr, leased, leased_bits, rt_scope_universe));
+    try heard(watch);
     try testing.expectEqual(linux.E.SUCCESS, try wire.group(null));
     try heard(watch);
     try testing.expectEqual(@as(?[4]u8, link_local), try shown());
 
-    // the other order: nothing, then a lease, then zcip's address beside it, which leaves
-    // the group on the lease
+    // the other order: nothing, then a lease, then zcip's address beside it, whose script
+    // writes the route again as it was (which the kernel says nothing of): the group stays
+    // on the lease
     wire.clear();
     try heard(watch);
     try testing.expectEqual(@as(?[4]u8, null), try shown());
     try testing.expectEqual(linux.E.SUCCESS, try wire.address(rtm_newaddr, leased, leased_bits, rt_scope_universe));
+    try heard(watch);
     try testing.expectEqual(linux.E.SUCCESS, try wire.group(leased));
     try heard(watch);
     try testing.expectEqual(@as(?[4]u8, leased), try shown());
     try testing.expectEqual(linux.E.SUCCESS, try wire.address(rtm_newaddr, link_local, link_local_bits, rt_scope_link));
-    try testing.expectEqual(linux.E.SUCCESS, try wire.group(leased));
     try heard(watch);
+    try testing.expectEqual(linux.E.SUCCESS, try wire.group(leased));
     try testing.expectEqual(@as(?[4]u8, leased), try shown());
+
+    // left as it was found: no address, no route to the group
+    wire.clear();
+    try testing.expectEqual(@as(?[4]u8, null), try shown());
 }
