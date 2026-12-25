@@ -9,6 +9,15 @@ xs() { "${ZLKTR_SERVICES_DIR:-../zlktr-services}/.venv/bin/xs" "$@"; }
 xs lease status
 ```
 
+This project agrees to rows 4 to 6 of the umbrella's contract for kernel work
+in a worktree (`../DEVELOPMENT.md`, "Kernel work in a worktree"), which is
+proposed and not built. What changes here: row 4 takes the default build
+directory out of `zbuild/sibling.zig`; row 5's refusal is the umbrella's
+`tools/test` areas'; row 6 changes no download of this project, whose image
+build already reads its pinned packages from the store first (`zbuild/apk.zig`).
+Until they are built, the build directory's default in [README.md](../README.md)
+holds, and a Services environment that is not synced fails in the run.
+
 ## The emulator
 
 `zig build test-deck` starts the kernel named by `kernel.lock` on the emulator's 32-bit machine,
@@ -41,13 +50,6 @@ host's load (`uptime`) is above 12 says nothing; run it again when the host is q
 What the emulator is not: the links' microcontrollers are a test's own frames at a socket,
 the GPU executes 2D only, audio has no clock master, and timing means nothing. See
 `../xz-emu/docs/spec/parity.md`.
-
-Proposed, and agreed to for this project (the umbrella's DEVELOPMENT.md, "Kernel work in a
-worktree", rows 4 to 6): a build and an area refuse when no build directory is named,
-making none inside a checkout; an area that takes a lease runs the worktree's own `xs` and
-refuses, naming the command that syncs it, when that is not ready; a pinned download is
-read from the build store by its hash before the network, as the root image's packages
-are (`zbuild/apk.zig`).
 
 ## The unit
 
