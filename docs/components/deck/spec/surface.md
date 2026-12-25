@@ -59,7 +59,7 @@ One thread, one wait, four values each with one turn.
 
 | Value | Owns | Wakes on |
 |---|---|---|
-| The surface | the links' readers, the touch and input nodes, the decoder, `ui.Model` and the deck controls' state; `ui.step` | a node readable; the timer |
+| The surface | the links' readers, the touch and input nodes, the decoder and `ui.Model`; `ui.step`, and the calls that drive the deck's controls' step, whose state is the deck's | a node readable; the timer |
 | The machine | start, the mute's release, stop, standby | the decks' controller's node writable, while it waits |
 | The jogs' output | each jog's frame: its face from the deck's view and the model's settings | a view changed or a fragment owed, then the node writable |
 | The lights | every light and level: see below | a deck's light message; a setting; a blink's next edge |
@@ -70,7 +70,7 @@ store's state, and each deck's messages.
 
 | A deck's messages | |
 |---|---|
-| The ring | one a deck, written by the deck's thread, read by the controls thread: the mirror of the ring down. 32 elements |
+| The ring | one a deck, written by the deck's thread, read by the controls thread: the mirror of the ring down. 32 elements, each a `Notice`, Core's, defined beside the deck's command |
 | An element | the turn's time and one of: QUANTIZE as the deck took it, its tempo range, its four lights with the time they change, its phase, an event it refused and why |
 | Full | the deck drops, counts and marks the loss; the controls thread then reads the deck's report, where every level stands whole |
 | The report | read once a wake. The ring is transitions with their times, the report the levels; neither needs the other to be right |
