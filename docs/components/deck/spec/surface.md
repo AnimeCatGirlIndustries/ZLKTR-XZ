@@ -114,7 +114,7 @@ messages, the model and the settings; its outputs are bytes, written when they c
 
 | Setting | Reaches |
 |---|---|
-| `display.brightness`, 1 to 6 | the backlight: 10, 20, 42, 89, 159, 248 of 248, the six the board's service documents mark; the device tree gives the driver the ends only |
+| `display.brightness`, 1 to 10 | the backlight, which takes every value from 0 to 248: ten steps of equal ratio from 10 to 248, in `board/` |
 | `jog.brightness`, 1 to 5 | each jog's header 5, high four bits: the level less one |
 | `lights.brightness` | the decks' controller's level field; each jog's header 4 low four bits and its ring; the mixer's frame's two bits. Not the twelve LED-class lights: each is a plain output pin, on or off |
 
