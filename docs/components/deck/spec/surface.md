@@ -119,6 +119,7 @@ messages, the model and the settings; its outputs are bytes, written when they c
 | `display.brightness`, 1 to 1,000 | the backlight: mapped in `board/` onto the driver's `max_brightness`, read at the start, by a curve and from a lowest value that the backlight trial on the unit gives. The output has about 1,318 counts at its 50 kHz; the tree gives the driver 249 today |
 | `jog.brightness`, 1 to 5 | each jog's header 5, high four bits: the level less one |
 | `lights.brightness` | the decks' controller's level field; each jog's header 4 low four bits and its ring; the mixer's frame's two bits. Not the twelve LED-class lights: each is a plain output pin, on or off |
+| At a start | the program sets every level from the settings in force: the driver puts its state back to unheld, the level with it, when the last writer closes, so no level outlives the program and none needs to |
 
 Based on the firmware's analysis: a jog's key lights are full at two values of their field
 and half at every other; its ring is off, dim or bright; its display has five levels and
