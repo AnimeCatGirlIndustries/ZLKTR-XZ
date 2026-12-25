@@ -7,9 +7,23 @@
 //! emulator's machine does.
 const std = @import("std");
 
-/// The image the tests run in. They are static binaries: it gives a kernel's view and a
-/// shell, nothing they link.
-pub const image = "alpine:3.21";
+/// The image the tests run in, by its digest, so a run meets the same bytes on every machine
+/// and day: Alpine 3.21 for one processor. The tests are static binaries: it gives them a
+/// kernel's view and a shell, nothing they link. Each processor's image is named by its own
+/// digest and not by the digest of the index that holds them all (which is what
+/// zbuild/root.zig's `alpine.container` is): Docker 29's own image store keeps one processor
+/// under a digest and refuses a second ("cannot overwrite digest"), so a host that runs the
+/// 64-bit tests and then the deck's could not use the index for both. The checks on GitHub
+/// name the deck's digest too (.github/workflows/ci.yml).
+pub fn image(platform: []const u8) []const u8 {
+    const digests = [_]struct { platform: []const u8, image: []const u8 }{
+        .{ .platform = "linux/arm64", .image = "alpine@sha256:e77b401c86e6d0651b12ca45dea812bdf6ffca3b6e16662b7c116180e56ec9f7" },
+        .{ .platform = "linux/amd64", .image = "alpine@sha256:2d8a11041a92082ba21e364dec73559ce44f1de69b60fa68315f6d3774e59117" },
+        .{ .platform = "linux/arm/v7", .image = "alpine@sha256:b85f3f905a8354927a036d3d08a3dfd2f88719431290c88d5ab15f14b299451a" },
+    };
+    for (digests) |d| if (std.mem.eql(u8, d.platform, platform)) return d.image;
+    @panic("the test container has no image for that processor");
+}
 
 /// The longest one test binary may run, in seconds: a test that hangs fails.
 pub const limit_seconds = 120;
@@ -33,7 +47,7 @@ pub fn run(b: *std.Build, target: std.Build.ResolvedTarget, tests: []const *std.
         "SYS_NICE",           "--cap-add", "NET_ADMIN",
         "--network",          "none",      "--security-opt",
         "seccomp=unconfined", "--volume",  b.fmt("{s}:{s}:ro", .{ checkout, checkout }),
-        "--workdir",          checkout,    image,
+        "--workdir",          checkout,    image(platform),
         "sh",                 "-c",        each,
         "sh",
     });
@@ -56,7 +70,7 @@ pub fn runProgram(b: *std.Build, target: std.Build.ResolvedTarget, program: *std
         "docker",                                     "run",       "--rm",
         "--platform",                                 platform,    "--volume",
         b.fmt("{s}:{s}:ro", .{ checkout, checkout }), "--workdir", checkout,
-        image,                                        "timeout",   b.fmt("{d}", .{limit_seconds}),
+        image(platform),                              "timeout",   b.fmt("{d}", .{limit_seconds}),
     });
     container.addArtifactArg(program);
     container.addDirectoryArg(dir);
