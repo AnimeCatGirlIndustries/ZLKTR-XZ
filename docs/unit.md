@@ -52,12 +52,12 @@ anything is made. While the lease holds the emulator for a quiet host the runner
 the lease's line; a host that does not become quiet in the lease's wait is not run, as with a
 held emulator.
 
-The host's load as a machine started and as it was done, with the limit, is in a failed
+The host's load as a machine started and once it was stopped, with the limit, is in a failed
 start's report (`load_start`, `load_end`, `load_limit`, a line each) and in a pass's line.
 `load_start` is the runner's own reading as the machine appears; the reading the lease
 admitted the run on is in the lease's journal. A timed start is void when a time the runner
 guards ran out (a binary ended at its budget, the start's limit, the wait for the first
-program) and `load_end` is over the limit: the time was not the machine's own, so it is
+program), no binary ended with a finding of its own, and `load_end` is over the limit: the time was not the machine's own, so it is
 reported as void, its directory kept, and it is run again. Anything else that fails has
 failed whatever the load, a time a test itself asserts included, since the runner cannot tell
 such a case from another: under a load over the limit it is run again by whoever reads it.
@@ -68,8 +68,7 @@ tell 75 from a failure reads that line.
 
 Not measured: the load one machine alone leaves at its end, so whether a binary that spins
 to its budget on an otherwise quiet host can itself carry the reading over the limit and be
-called void each time; the limit is 1 a processor and a machine has four of this host's
-eight. Nor how far under the limit the slowest binaries keep their budgets. Read on the
+called void each time; a machine has four of this host's eight processors. Nor how far under the limit the slowest binaries keep their budgets. Read on the
 owner's workstation (8 processors) on 2026-12-25, XZ 104e55d (the three failures and the
 351.7 s pass) and ab79a3c (the 413.2 s pass), emulator v20261222-1, not timed runs, a second machine and a container host beside them: the drive
 area's first binary ran past its 200 s budget three times when the load ended at 11.8 to

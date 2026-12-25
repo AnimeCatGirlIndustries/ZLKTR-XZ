@@ -214,6 +214,9 @@ const refused_status = 75;
 /// A machine that was not there to test, twice running (sysexits' EX_UNAVAILABLE).
 const fell_over_status = 69;
 
+/// How a binary the console says nothing of is said to have ended.
+const no_result = "no result on the console";
+
 /// Within this program only, a start that fell over and is void (`isVoid`): never its status.
 const void_status = 254;
 
@@ -271,8 +274,8 @@ const Host = struct {
 
 /// Whether a start that did not pass says nothing of what it tested: a timed start that ran
 /// out of a time this program guards (a binary's budget, the start's limit, the wait for its
-/// first program) on a host whose load at the run's end was over the lease's limit. Its times
-/// were not the machine's own, so it is to be run again and is never counted as a failure.
+/// first program) and found nothing else, on a host whose load once the machine was stopped
+/// was over the lease's limit. Its times were not the machine's own, so it is to be run again and is never counted as a failure.
 /// Anything else that failed has failed, whatever the load: docs/unit.md has the rule whole.
 fn isVoid(timed: bool, timed_out: bool, load_end: ?f64, limit: ?f64) bool {
     return timed and timed_out and (load_end orelse return false) > (limit orelse return false);
@@ -400,7 +403,7 @@ pub fn main(init: std.process.Init) !u8 {
                 facts.load_limit = host.limit;
                 try say.print("load_end {d:.2}\nload_limit {d:.2}\n", .{ host.load, host.limit });
             };
-            if (status == fell_over_status and isVoid(args.timed, facts.timed_out, facts.load_end, facts.load_limit)) break void_status;
+            if (status == fell_over_status and isVoid(args.timed, facts.timed_out and !facts.found, facts.load_end, facts.load_limit)) break void_status;
             if (status != fell_over_status) break status;
             // seen and counted, whichever try it was
             fellOver(arena, io, args, &facts, holder) catch |e| std.debug.print("test-deck: {s} could not be added to ({t})\n", .{ fell_over_log, e });
@@ -440,7 +443,7 @@ pub fn main(init: std.process.Init) !u8 {
                 fell_over = true;
                 std.debug.print("test-deck: the machine was not there to test twice running; nothing of ours ran. Both directories are kept, and {s}/{s} has a line for each\n", .{ args.runs, fell_over_log });
             },
-            else => if (status == void_status or isVoid(args.timed, facts.timed_out, facts.load_end, facts.load_limit)) {
+            else => if (status == void_status or isVoid(args.timed, facts.timed_out and !facts.found, facts.load_end, facts.load_limit)) {
                 // counted with the refused: neither says anything of what was to be tested
                 refused = true;
                 std.debug.print("test-deck: void, not a failure ({s}): a time ran out on a host whose load was {d:.2} at the run's end, over the {d:.2} a timed run is to have, so the time was not the machine's own; its directory is kept ({s}); run it again\n", .{ args.covers, facts.load_end.?, facts.load_limit.?, facts.run_dir });
@@ -532,6 +535,8 @@ const Facts = struct {
     /// A time this program guards ran out: a binary's budget, the start's limit, or the wait
     /// for the first program.
     timed_out: bool = false,
+    /// A binary ended with a finding of its own, not at its budget.
+    found: bool = false,
     run_dir: []const u8 = "",
     /// How many of the programs' lines on the console had a kernel line taken out of them
     /// (`Mended`).
@@ -704,8 +709,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     try say.print("lease wait {d} ms\nemulator build {s}\n", .{ facts.lease_wait_ms, facts.emulator });
     if (Host.now(arena, io)) |host| {
         facts.load_start = host.load;
-        facts.load_limit = host.limit;
-        try say.print("load_start {d:.2}\nload_limit {d:.2}\n", .{ host.load, host.limit });
+        try say.print("load_start {d:.2}\n", .{host.load});
     }
 
     // the far end of each link; the power controller's with the switch on from the start
@@ -1028,7 +1032,13 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             passed = false;
             binary_failed = true;
             // ended at its budget by the tests' init, which says so in its result
-            if (std.mem.startsWith(u8, result.how, "timeout=")) facts.timed_out = true;
+            if (std.mem.startsWith(u8, result.how, "timeout=")) {
+                facts.timed_out = true;
+            } else if (!std.mem.eql(u8, result.how, no_result)) {
+                // another status or a signal; a binary with no result came after one that
+                // took the machine's time and says nothing by itself
+                facts.found = true;
+            }
             try say.print("{s}: FAILED ({s})\n{s}\n", .{ name, result.how, result.output });
             try say.print("test-deck: to run {s} again alone: {s}\n", .{ name, try again(arena, &.{area}, failedCase(result.output)) });
         }
@@ -2236,7 +2246,7 @@ fn resultOf(console: []const u8, name: []const u8) Result {
         before = line_end;
         from = line_end;
     }
-    return .{ .passed = false, .how = "no result on the console", .output = console[before..] };
+    return .{ .passed = false, .how = no_result, .output = console[before..] };
 }
 
 /// The rest of the first line of `text` that begins with `prefix`, when a whole such line is

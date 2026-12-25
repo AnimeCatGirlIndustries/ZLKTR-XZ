@@ -104,7 +104,7 @@ names ([ZLKTR-Linux](https://github.com/AnimeCatGirlIndustries/ZLKTR-Linux)), fe
 that project's command in `xz-linux` beside this one; and the lease's command
 ([ZLKTR-Services](https://github.com/AnimeCatGirlIndustries/ZLKTR-Services)) in
 `zlktr-services`, which keeps its leases in the store `XS_STORE` names. `.github/workflows/ci.yml` is the whole of it, step by step. The emulator's own command
-takes the emulator's lease for each start (one of its two places there, where the starts are not timed runs), and `ZLKTR_HOLDER` names who holds it.
+takes the emulator's lease for each start (one of its two places on origin's runners, where the starts are not timed runs), and `ZLKTR_HOLDER` names who holds it.
 
 ```sh
 ZLKTR_HOLDER='<who you are>' zig build test-deck                     # every start
