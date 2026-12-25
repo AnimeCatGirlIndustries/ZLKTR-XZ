@@ -321,7 +321,7 @@ zlktr-core's `audio.parse` reads the header, through the load window as a source
 | | |
 |---|---|
 | Rates taken | `config.arena.file_rates`: 44,100, 48,000, 88,200 and 96,000 Hz, and MPEG's lower rates (32,000, and MPEG-2's and 2.5's 24,000, 22,050, 16,000, 12,000, 11,025 and 8,000), for an MP3 or any other file |
-| What a page holds | 44,100 Hz (`config.arena.rate`), 24-bit, stereo (`arena/sample.zig`). A 16-bit sample is handed over times 256; an MP3's float is rounded to 24 bits |
+| What a page holds | 44,100 Hz (`config.arena.rate`), 24-bit, stereo (`arena/sample.zig`). A 16-bit sample is handed over times 256; an MP3's float is made a 24-bit word by zlktr-core's `audio.sample.wordOf`, as a converted chunk's is |
 | At 44,100 Hz | the file's frames stored as they are |
 | At another rate (core's `audio.convert`) | converted once: 32 blocks of 128 frames through the sinc engine's `resample`, each block from its own exact place in the file, worked by whole-number division from its frame number, so pages made in any order meet exactly at their edges |
 | A sample beyond full scale | held to it and counted; the count is logged with the load |
@@ -461,7 +461,7 @@ machine tests; `-Dtest-area=deck` the pure and system tests at 32 bits.
 | Each page resumed from its point gives the first pass's frames exactly (FLAC, MP3); an MP3 frame whose reservoir is not whole is silence of its length | `tests/encoded/main.zig`; zlktr-core's `src/mp3.zig` |
 | The peer: reached, a chosen file loaded, stale and unloadable choices, a load let go giving up its read so the next begins at once, a wrong server, retries; and the network thread and the disk thread running together, a desktop found on the mDNS group and its file loaded | `tests/machine/drive/peer_test.zig` |
 | The navigator's first page of sources, a drive's root and the peer's `lib`, `up` to the first page, a source leaving, hidden names, pages, staleness, borrowed paths and volumes | `disk/browser.zig` |
-| What a page needs and how it is made | zlktr-core's `src/audio/convert.zig`; a page's frames to 24 bits, `arena/sample.zig` |
+| What a page needs and how it is made | zlktr-core's `src/audio/convert.zig`; a float to a 24-bit word, zlktr-core's `src/audio/sample.zig`; a page's bytes, `arena/sample.zig` |
 | Each container's header and what it refuses; a picture found | zlktr-core's `src/audio/`, its vectors |
 | A WAV's or an AIFF's frames unpacked; a FLAC frame's header checking itself; MP3 frames decoded | zlktr-core's `src/audio/pcm.zig`, `src/audio/flac.zig`, `src/mp3.zig` |
 | The loader's decoding against the reference encoders' files, each page's frames had as the loader has them (FLAC 1.4.3 exact at 24-bit scale; LAME 3.100 within 0.02 of full scale), every frame of the file some page's | `tests/encoded/main.zig` |
