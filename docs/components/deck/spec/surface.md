@@ -72,6 +72,7 @@ store's state, and each deck's messages.
 |---|---|
 | The ring | one a deck, written by the deck's thread, read by the controls thread: the mirror of the ring down. 32 elements, each a `Notice`, Core's, defined beside the deck's command |
 | An element | the turn's time and one of: QUANTIZE as the deck took it, its tempo range, its four lights with the time they change, its phase, an event it refused and why |
+| A refusal | a press the deck's state refuses (a loop key with no beat grid, a pad with no point, an empty deck) comes with Core's reason. The controls thread counts it by reason, a count a reason a deck in the status, and sends the step `ui.Input.refused` with the deck and the reason; the model marks that deck's panel with the reason for `constants.ui.refusal_ms` (proposed 1,000). No line is logged a press. Today one count a deck says how many and not why: 495 on one deck of the unit after about 2 h 40 min of use |
 | Full | the deck drops, counts and marks the loss; the controls thread then reads the deck's report, where every level stands whole |
 | The report | read once a wake. The ring is transitions with their times, the report the levels; neither needs the other to be right |
 
