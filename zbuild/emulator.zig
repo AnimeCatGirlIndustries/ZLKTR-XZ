@@ -805,14 +805,10 @@ fn linkHoldUs(b: *std.Build) u32 {
     return link_hold_us;
 }
 
-/// Whether the starts are timed runs: the option `-Dtimed`, true by default. Every start
-/// asserts a time (each binary is ended at a budget measured on a quiet host, each first
-/// program's start at a limit), so each asks the emulator's lease for a timed run: the
-/// emulator alone, and only once the host is quiet, with nothing run and status 75 when it
-/// does not become so (ZLKTR-Services' lease section has the limit and the wait). A start
-/// that fails on a host over that limit at its end is void, status 75 too, and is run again.
-/// `-Dtimed=false` is for a host with nothing else on it and no build to stop, as origin's
-/// runners are: the starts then take one place of the lease and are never asked the load.
+/// Whether the starts are timed runs: the option `-Dtimed`, true by default (docs/unit.md,
+/// "The emulator", says what a timed run is and what is void). `-Dtimed=false` is for a host
+/// with nothing else on it and no build to stop, as origin's runners are: the starts then
+/// take one place of the lease and the load is only recorded.
 var timed_asked = false;
 var timed_runs = true;
 

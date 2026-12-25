@@ -23,7 +23,7 @@ image build already reads its pinned packages from the store first
 `zig build test-deck` starts the kernel named by `kernel.lock` on the emulator's 32-bit machine,
 the build of the emulator `emulator.lock` names (out of `$ZLKTR_BUILD_DIR/emulator/TAG`,
 where the emulator's project keeps each tagged build),
-taking one of the `emulator` lease's two places for the run. The whole set is six starts:
+holding the `emulator` lease for the run: both of its places, as a timed run (below), or one of the two with `-Dtimed=false`. The whole set is six starts:
 every test binary; the boot (the supervisor as the first program, with the deck program, to
 its switch-off); the restart by the switch; the restart by SIGTERM; the root image; and the
 recovery root image, on the kernel's `recovery` variant, the others being on its `utility`
@@ -46,22 +46,39 @@ Every start is a timed run: each binary is ended at a budget and each first prog
 a limit, both measured on a quiet host. The runner asks the emulator for one
 (`zlktr-emu direct --timed`), which the lease gives alone and only once the host's 1-minute
 load is under its limit and any wide build has stopped; the limit and the lease's wait are
-ZLKTR-Services' and are read with `xs lease load --json`, never restated here. A host that
-does not become quiet in that wait gives status 75 and nothing run, as a held emulator does.
-Each start's report holds the host's load as its machine started and as it was done
-(`load_start`, `load_end`) with the limit (`load_limit`), and a pass line holds both
-readings. A timed start that fails with `load_end` over the limit is void: its times were
-not the machine's own, whatever failed, so it is reported as void with status 75 and is run
-again. Not measured: how far under the limit the deck's slowest binaries keep their budgets;
-on 2026-12-25 the drive area's first binary ran past its 200 s budget three times when the
-load ended at 11.8 to 12.5 with a second machine beside it, and the area passed in 351.7 s
-and 413.2 s when it ended at 5.2 and 7.0.
+ZLKTR-Services' and are read with `xs lease load --json`, never restated here. A setup whose
+`xs` gives no such reading cannot make a timed start, and that is a failure, said before
+anything is made. While the lease holds the emulator for a quiet host the runner says so with
+the lease's line; a host that does not become quiet in the lease's wait is not run, as with a
+held emulator.
+
+The host's load as a machine started and as it was done, with the limit, is in a failed
+start's report (`load_start`, `load_end`, `load_limit`, a line each) and in a pass's line.
+`load_start` is the runner's own reading as the machine appears; the reading the lease
+admitted the run on is in the lease's journal. A timed start is void when a time the runner
+guards ran out (a binary ended at its budget, the start's limit, the wait for the first
+program) and `load_end` is over the limit: the time was not the machine's own, so it is
+reported as void, its directory kept, and it is run again. Anything else that fails has
+failed whatever the load, a time a test itself asserts included, since the runner cannot tell
+such a case from another: under a load over the limit it is run again by whoever reads it.
+
+Not run and void are the runner's status 75, with a last line that says nothing was a
+failure. `zig build` reports the step as failed with its own status, so a caller that is to
+tell 75 from a failure reads that line.
+
+Not measured: the load one machine alone leaves at its end, so whether a binary that spins
+to its budget on an otherwise quiet host can itself carry the reading over the limit and be
+called void each time; the limit is 1 a processor and a machine has four of this host's
+eight. Nor how far under the limit the slowest binaries keep their budgets. Read on the
+owner's workstation (8 processors) on 2026-12-25, XZ 104e55d (the three failures and the
+351.7 s pass) and ab79a3c (the 413.2 s pass), emulator v20261222-1, not timed runs, a second machine and a container host beside them: the drive
+area's first binary ran past its 200 s budget three times when the load ended at 11.8 to
+12.5, and the area passed in 351.7 s and 413.2 s when it ended at 5.2 and 7.0.
 
 A failure names its kind. A finding (a status, a signal, a timeout, a line never said, a
 panic) is ours and is not retried. A machine that was not there to test (the emulator did
 not start, a far end could not be reached) is started once more and logged in
-`<projects>/.run/zlktr-xz/fell-over.log`; twice running is status 69. A budget met while the
-host's load (`uptime`) is above 12 says nothing; run it again when the host is quiet.
+`<projects>/.run/zlktr-xz/fell-over.log`; twice running is status 69.
 
 What the emulator is not: the links' microcontrollers are a test's own frames at a socket,
 the GPU executes 2D only, audio has no clock master, and timing means nothing. See

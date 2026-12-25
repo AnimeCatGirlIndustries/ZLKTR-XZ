@@ -414,7 +414,7 @@ Both run on the host, in a Linux container. A machine test (`tests/machine/<area
 the whole machine and runs on the emulator only. The catalog is `zbuild/tests.zig`: 19 test
 binaries. `zig build test` also runs the build tools' own tests and checks the decoders
 against files made by reference encoders. `zig build test-deck` runs on ZLKTR-Emulation's
-32-bit machine, taking one of two places of a lease. The whole set is six starts of the
+32-bit machine under the emulator's lease, each start a timed run ([unit.md](unit.md#the-emulator)). The whole set is six starts of the
 machine, one after another:
 
 1. The tests: every test binary, run by an init that ends any still running at its budget.
