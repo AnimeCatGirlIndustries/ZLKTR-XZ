@@ -363,7 +363,7 @@ waits `control.stop_within_ms` (500) for the decks before the outputs go down wi
 | `changed` | the changes a hand has made to what is kept on a drive | below |
 | `jog_display` | what the jogs' displays show | a setting of the menu's, kept on a drive |
 
-What a deck does with each event is zlktr-core's `docs/spec/deck.md` (steps 39 to 43),
+What a deck does with each event is zlktr-core's `docs/spec/deck.md`,
 felt, for physical verification; this is the controls' half: the bytes
 (`links/control_map.zig`), and what is sent (`control/step.zig`). The bits are
 candidates, each pressed twice on each deck at the charting sitting of 2026-11-23 in the stock
