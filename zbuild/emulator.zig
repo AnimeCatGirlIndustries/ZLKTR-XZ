@@ -543,9 +543,11 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     if (packed_count != 0) {
         // the machine may take its boot and every binary's budget, and no more
         start(b, run, &groups, utility, tests_initramfs, s.wait, boot_s + budgets_s, scope(b, s, whole, false));
+        var sticks = false;
+        for (std.enums.values(catalog.Area)) |area| sticks = sticks or (area.sticks() and s.areas.contains(area));
         // the stick a drive's cases ask the runner for, and what checks it afterwards: made
         // only when those cases are run, since making it needs Docker and the network
-        if (s.areas.contains(.drive)) {
+        if (sticks) {
             const tools_package = stick.package(b);
             run.addArg("--stick");
             run.addFileArg(stick.image(b, tools_package));
@@ -556,7 +558,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         // the far end of the sound path, which the deck's device's cases ask the runner for,
         // and the drive's case of a track loaded from a stick and played; a start with it
         // and no take asked captures nothing
-        if (s.areas.contains(.deck) or s.areas.contains(.drive)) {
+        if (s.areas.contains(.deck) or sticks) {
             run.addArgs(&.{ "--sound", "yes" });
         }
         // the machine's picture, which the display's cases ask the runner for

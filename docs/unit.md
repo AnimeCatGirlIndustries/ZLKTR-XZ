@@ -23,11 +23,15 @@ image build already reads its pinned packages from the store first
 `zig build test-deck` starts the kernel named by `kernel.lock` on the emulator's 32-bit machine,
 the build of the emulator `emulator.lock` names (out of `$ZLKTR_BUILD_DIR/emulator/TAG`,
 where the emulator's project keeps each tagged build),
-holding the `emulator` lease for the run: both of its places, as a timed run (below), or one of the two with `-Dtimed=false`. The whole set is six starts:
+holding the `emulator` lease for the run: both of its places, as a timed run (below), or one of the two with `-Dtimed=false`. The whole set is ten starts:
 every test binary; the boot (the supervisor as the first program, with the deck program, to
-its switch-off); the restart by the switch; the restart by SIGTERM; the root image; and the
-recovery root image, on the kernel's `recovery` variant, the others being on its `utility`
-variant. The recovery's start asks the machine over SSH for what the controller's software
+its switch-off) and the boot with a program that hangs; the restart by the switch, standby
+and the key's start, and the restart by SIGTERM; the root image; the recovery root image, on
+the kernel's `recovery` variant; and the release's two, its volumes laid out on the
+`recovery` variant and its boot on the `release` variant. The others are on the `utility`
+variant. An area named alone is its own start or starts: `drive`, `files` and `stream` are
+one binary each, so a change to storage is checked by the one that covers it and the three
+run together only in the whole set. The recovery's start asks the machine over SSH for what the controller's software
 relies on in recovery, writes one erase block of the emulator's blank chip with
 `mtd-block-write` and reads it back, has `recovery-reboot` restart the machine, and turns
 it off at its switch once it is back ([recovery](components/recovery/spec/README.md),
@@ -35,7 +39,7 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 
 | Option | Does |
 |---|---|
-| `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `display`, `recovery`, `boot`, `restart`, `root` |
+| `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `files`, `stream`, `display`, `recovery`, `boot`, `restart`, `root`, `release` |
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
 | `-Dtimed=false` | the starts are not timed runs (they are by default): for a host with nothing else on it, as `origin`'s runners are |

@@ -310,8 +310,9 @@ const Args = struct {
     first_program: []const u8 = first_program,
     wait: u32 = 0,
     /// A start whose cases assert a time: the emulator is asked for a timed run, which the
-    /// lease gives alone and only on a quiet host, and a failure on a host over the lease's
-    /// limit at the run's end is void.
+    /// lease gives alone and only on a quiet host. A guarded time run out (a binary's budget,
+    /// the start's limit, the power-off, the first program not starting) with no binary's own
+    /// finding, on a host over the lease's limit at the run's end, is void.
     timed: bool = false,
     /// Seconds the machine may take from its start to the last thing it is to say.
     limit: u32 = 0,

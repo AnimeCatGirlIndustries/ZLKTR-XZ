@@ -38,7 +38,7 @@ flash. Run Core's own tests for tracker, platter and model changes.
 | Audio or deck scheduling | `deck` |
 | Link driver interaction and controls | `links`, `far` |
 | Rendering and display deadlines | `display` |
-| Storage and drive events | `drive` |
+| Storage and drive events | `drive` (a track's load and play), `files` (volumes, peers), `stream` (a track past its window): the one that covers the change |
 | Network thread | `deck` and the relevant system cases |
 | Supervisor | `supervisor`, `boot`, and `restart` for stop behavior |
 | Root generation or recovery | `root` or `recovery` as affected |

@@ -44,8 +44,11 @@ pub const Kind = enum {
 /// utility root image, `release` from the system volume on the emulator's NAND as the release
 /// kernel's root. `recovery` is a binary, the pure tests of the recovery image's tools, and a
 /// start of its own as well: the recovery root image on the kernel's recovery variant
-/// (zbuild/recovery.zig). `drive` is the one area whose binary needs a stick: the tests'
-/// start is given the stick's image when it is among the areas run (zbuild/stick.zig).
+/// (zbuild/recovery.zig). `drive`, `files` and `stream` are the areas whose binaries need a
+/// stick, one binary each so that each is a start of a few minutes named by what changed
+/// (the load and play of a track, the file layer's volumes, a track streamed past its
+/// window): the tests' start is given the stick's image when one of them is among the areas
+/// run (zbuild/stick.zig).
 pub const Area = enum {
     os,
     board,
@@ -54,6 +57,8 @@ pub const Area = enum {
     links,
     far,
     drive,
+    files,
+    stream,
     display,
     recovery,
     boot,
@@ -67,6 +72,11 @@ pub const Area = enum {
         var set: std.EnumSet(Area) = .empty;
         for (names) |name| set.insert(std.meta.stringToEnum(Area, name) orelse return null);
         return set;
+    }
+
+    /// Whether the area's binary plugs a stick: its start is given the stick's image.
+    pub fn sticks(area: Area) bool {
+        return area == .drive or area == .files or area == .stream;
     }
 
     /// Every area's name, for a message: "os, board, ...".
@@ -170,14 +180,14 @@ pub const specs = [_]Spec{
     // Run alone, each with the machine's own start, the stick's three cases took 83 s and the peer's five about
     // 70 s, with the host's load near 40; no reading on a quiet host. So the budget is
     // drive-machine's own
-    .{ .name = "files-machine", .kind = .machine, .area = .drive, .budget_s = 200, .root = .{ .file = .{ .path = "tests/machine/drive/files_root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    .{ .name = "files-machine", .kind = .machine, .area = .files, .budget_s = 200, .root = .{ .file = .{ .path = "tests/machine/drive/files_root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a track longer than a lane's share, streamed: its first pass makes 12,000 pages, then
     // refills move its window. Run alone, with the machine's own start, it took 138 s on a
     // quiet host (load 4, the links unheld) on the emulator's build before 5f32fc3, about
     // 95 s of it the case; on 5f32fc3 the first pass alone took 165 s here (load 12), and
     // the binary met 200 s: a binary of its own, so drive-machine keeps its room, its budget
     // twice what was measured
-    .{ .name = "stream-machine", .kind = .machine, .area = .drive, .budget_s = 450, .root = .{ .file = .{ .path = "tests/machine/drive/stream_test.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    .{ .name = "stream-machine", .kind = .machine, .area = .stream, .budget_s = 450, .root = .{ .file = .{ .path = "tests/machine/drive/stream_test.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // the measuring program started as it is run on the unit, told to read 40 blocks a
     // reading, and held to its whole run: a binary of its own, since its time is the
     // program's and not a test's. With it the area's binaries took 11.9 s where the
