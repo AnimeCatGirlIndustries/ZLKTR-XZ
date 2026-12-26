@@ -9,6 +9,10 @@
 #
 # Each --area runs that area's machine tests on the emulator (AGENTS.md says which a change
 # needs; ZLKTR_HOLDER must name the session). A change to documents alone runs no check.
+# The builds are capped: in an umbrella with a lease store they run in the machine's build
+# place through the umbrella's tools/wide at the figure it gives (ZLKTR_HOLDER names the
+# session; a place held by another wide build ends 75, a refusal of tools/wide 64, nothing
+# landed either way), elsewhere with -j at half the host's processors. docs/landing.md.
 #
 # ZLKTR_LAND_AS_IS=1 (the umbrella's tools/land sets it: it has read the checks of the very
 # commit) lands the branch only as it is: where main has moved so that the rebase would make
@@ -88,13 +92,45 @@ fi
 
 changed=$(git diff --name-only main...HEAD)
 if /usr/bin/grep -qvE '(^docs/|\.md$)' <<< "$changed"; then
+    # the builds start as many compilers as the host has processors unless told: in an
+    # umbrella with a lease store they run in the machine's build place at the figure the
+    # umbrella's tools/wide gives (its DEVELOPMENT.md, row 9), else at half the processors
+    umbrella=$(dirname "$main_checkout")
+    wide=
+    if [ -x "$umbrella/tools/wide" ] && { [ -n "${XS_STORE:-}" ] || git -C "$umbrella" config --get zlktr.store > /dev/null 2>&1; }; then
+        wide=$umbrella/tools/wide
+        [ -n "${ZLKTR_HOLDER:-}" ] || { echo "land: set ZLKTR_HOLDER to your session: the checks run in the machine's build place (the umbrella's tools/wide); nothing was built or landed" >&2; exit 64; }
+    fi
+    half=$(( $(getconf _NPROCESSORS_ONLN) / 2 ))
+    [ "$half" -ge 1 ] || half=1
     echo "land: checks: zig build fmt, zig build, zig build test${areas[*]:+, test-deck ${areas[*]}}"
-    zig build fmt
-    zig build
-    zig build test
+    if [ -n "$wide" ]; then
+        # one hold of the build place for every check. The inner shell reads the figure
+        # (single quotes), and says it began: a status with nothing begun is tools/wide's own
+        began=$(mktemp)
+        status=0
+        "$wide" sh -c 'echo began > "$1" && zig build fmt && zig build -j"$ZLKTR_BUILD_JOBS" && zig build -j"$ZLKTR_BUILD_JOBS" test' sh "$began" || status=$?
+        if [ -s "$began" ]; then begun=1; else begun=; fi
+        rm -f "$began"
+        if [ "$status" -ne 0 ] && [ -z "$begun" ]; then
+            if [ "$status" -eq 75 ]; then
+                echo "land: the build place is held by another wide build: nothing was landed; land again" >&2
+                exit 75
+            fi
+            echo "land: the umbrella's tools/wide refused to start the checks (its reason is above): nothing was built or landed" >&2
+            exit 64
+        fi
+        [ "$status" -eq 0 ] || exit "$status"
+    else
+        zig build fmt
+        zig build "-j$half"
+        zig build "-j$half" test
+    fi
     if [ ${#areas[@]} -gt 0 ]; then
         : "${ZLKTR_HOLDER:?land: set ZLKTR_HOLDER to your session for the emulator}"
-        zig build test-deck "${areas[@]/#/-Dtest-area=}"
+        # not in the build place: the run holds the emulator itself, and beside a held place
+        # the cap is 2
+        zig build "-j$([ -n "$wide" ] && echo 2 || echo "$half")" test-deck "${areas[@]/#/-Dtest-area=}"
     fi
 else
     echo "land: documents only; no check run"

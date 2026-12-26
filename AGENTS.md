@@ -29,9 +29,10 @@ Preserve other checkouts, unpublished work, recovery data and shared stores.
 ## Test selection
 
 Start with the smallest relevant suite in [README.md](README.md). Run
-`zig build fmt` and check affected builds. Use `zig build test` for broad Linux
-integration. A jog parser or display frame test needs neither a machine nor
-flash. Run Core's own tests for tracker, platter and model changes.
+`zig build fmt` and check affected builds. In an umbrella, run builds and tests
+capped, in its build place ([integration](docs/landing.md)). Use `zig build test`
+for broad Linux integration. A jog parser or display frame test needs neither a
+machine nor flash. Run Core's own tests for tracker, platter and model changes.
 
 | Boundary changed | Additional check |
 |---|---|

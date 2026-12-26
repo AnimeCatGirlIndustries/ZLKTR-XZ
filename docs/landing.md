@@ -26,6 +26,32 @@ Use `lsof` on the reported path to check holders. Keep the lock file in place
 even if the recorded PID has exited. The kernel releases it on the last close.
 Run `python3 tools/test-land-lock` to check contention and crash recovery locally.
 
+The checks' builds are capped, since `zig build` and `zig build test` each start as
+many compilers as the host has processors (the ARM test roots, seven at once). In an
+umbrella with a lease store, `tools/land` runs the format's check, `zig build` and
+`zig build test` in one hold of the machine's build place, through the umbrella's
+`tools/wide`, with `-j` at the figure it gives (`ZLKTR_BUILD_JOBS`: half the
+processors alone, 2 beside a held emulator place or the unit; its rule is the
+umbrella's `DEVELOPMENT.md`, "Kernel work in a worktree", row 9). So there:
+
+- `ZLKTR_HOLDER` names the session for every landing that builds. Unset, the landing
+  is refused by name before anything is built (exit 64).
+- A build place held by another wide build ends the landing with 75, nothing landed:
+  land again. The landing does not wait for it, since it holds the landing lock.
+- Anything else `tools/wide` refuses before it starts (no synced Services, no build
+  directory named) ends 64 with its reason above the landing's line.
+- The checks stand still while a timed run holds the emulator and go on after it,
+  inside the landing lock.
+
+In a clone with no umbrella, or an umbrella with no store named, the builds take
+`-j` at half the host's processors. An `--area` run is not in the build place: it
+holds the emulator itself, and builds with `-j2` in such an umbrella, half the
+processors elsewhere. A session's own `zig build`, `zig build test` and
+`zig build check` go the same way: `../tools/wide sh -c 'zig build -j"$ZLKTR_BUILD_JOBS" test'`
+from this checkout in an umbrella (the single quotes leave the figure to the inner
+shell), or the umbrella's `tools/test xz`. Run `python3 tools/test-land-checks` to
+check the cap and the refusals locally.
+
 The machine tests a landing adds are run by the build directly, and anything but a pass
 stops the landing: a start that was not run or is void ([unit.md](unit.md#the-emulator))
 is run again before landing.
