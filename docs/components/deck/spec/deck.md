@@ -353,7 +353,7 @@ the place is past `at`. Exact while the step and the transport hold.
 A deck's cue point and its loop, in the model's state; what is felt is
 [engine.md](engine.md#cues-and-loops). Hot cues, loops of beats, QUANTIZE, the stored loops
 the jump of beats and slip are the model's too, and what a deck does with each is written
-once, in core's `docs/spec/deck.md` (its steps 39 to 43), with the tests beside the model.
+once, in core's `docs/spec/deck.md`, with the tests beside the model.
 Here they are the commands above, the track's marks, a cut counted as
 `Counts.hot_cues` or, for a deck put back where its motor had gone on to, `Counts.slips`,
 and a jump that waited for its beat counted at the block that took it (`Rendered.taken`).
