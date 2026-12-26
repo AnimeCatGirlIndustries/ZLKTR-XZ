@@ -43,6 +43,7 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
 | `-Dtimed=false` | the starts are not timed runs (they are by default): for a host with nothing else on it, as `origin`'s runners are |
+| `-Dcounted=true` | the starts are on the emulator's counted clock (below), not timed runs: one lease place each, whatever the host's load |
 | `-Dlink-hold-us=MICROSECONDS` | how long the emulator holds the mixer's and the jogs' ready lines after each frame: 20,000 by default, which `origin`'s 4-core runners need; `0` runs those links at the unit's rate, which an 8-core machine carries |
 | `-Dzlktr-emu=PATH` | a checkout of the emulator to start in place of the build `emulator.lock` names: for a build its project has not tagged |
 
@@ -67,6 +68,25 @@ out has failed whatever the load, a time a test itself asserts included, since t
 cannot tell such a case from another: under a load over the limit it is run again by whoever
 reads it. In a start that is void, what else it found beside the time and the binaries (a
 wrong picture, a line the console may not hold) is printed and counts when it is run again.
+
+With `-Dcounted=true` the runner asks the emulator for a machine on its counted clock
+(`zlktr-emu direct --counted`): the guest's clock comes from the instructions it runs, so the
+times a binary measures are the machine's own under any host load, and the start is not a
+timed run and is never void. The runner reads that clock from the monitor (`/machine`,
+`clock-ns`) once a second of host time and counts the start's limit and the wait for the
+power-off on it. The reading is never ahead of the machine, so a guard cannot run out early.
+A machine whose clock has stopped is ended once the host's clock passes 20 times the limit.
+A pass's line carries the machine's clock at its end and at the reading in which its first
+program was first seen started.
+
+A counted boot costs the machine's clock far more than a boot costs the host's: 21 to 41 s
+to the first program, against about 4 s of a quiet host's time, so a counted start's limit
+holds 80 s for the boot where another holds 30. Read on the owner's workstation on
+2026-12-26, XZ e7931ee with the counted guards, emulator v20261226-1 at its shift of 1, the
+utility kernel, other sessions' machines beside it: the whole set passed in 990 s of the
+host's time on one lease place, its ten starts ending at 24.7 to 231.7 s of the machine's
+clock, the longest the 20 test binaries' start. Not measured: why the same boot reads 26 s in
+one start and 40 s in another, and the storage areas alone.
 
 Not run and void are the runner's status 75, with a last line that says nothing was a
 failure. `zig build` reports the step as failed with its own status, so a caller that is to

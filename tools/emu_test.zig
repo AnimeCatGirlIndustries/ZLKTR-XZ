@@ -204,6 +204,49 @@ const start_seconds = 60;
 /// own way from one to the other can be seconds on a busy host.
 const off_seconds = 30;
 
+/// How many times a guarded time a counted machine may take of the host's time before it is
+/// called stopped: a counted machine runs several times slower than the host's clock (its
+/// four processors on one host thread, two nanoseconds an instruction), and a host bound on
+/// it means hung, never slow.
+const stopped_factor = 20;
+
+/// A time this program guards (the start's limit, the wait for the power-off), on the clock
+/// the machine is started on. A machine on the host's clock is judged by the host's time. A
+/// counted machine is judged by its own clock as last read over the monitor (`clock-ns`,
+/// which is never ahead of the machine, so the guard is never early), and by the host's time
+/// only at `stopped_factor` times the limit, for a machine whose clock no longer moves or
+/// whose monitor no longer answers.
+const Guard = struct {
+    counted: bool,
+
+    /// Whether `limit_s` has run out: `host_ns` of the host's time and, for a counted
+    /// machine, `machine_ns` of its own (null when its clock could not be read) since the
+    /// guarded time began.
+    fn out(guard: Guard, limit_s: u64, host_ns: u64, machine_ns: ?u64) bool {
+        const limit_ns = limit_s * std.time.ns_per_s;
+        if (!guard.counted) return host_ns > limit_ns;
+        if (machine_ns) |ns| if (ns > limit_ns) return true;
+        return host_ns > limit_ns * stopped_factor;
+    }
+};
+
+test "a guarded time is the host's on a machine on the host's clock, and the machine's own on a counted one, where the host's is only a bound for a machine that has stopped" {
+    const s = std.time.ns_per_s;
+    const host: Guard = .{ .counted = false };
+    try testing.expect(!host.out(30, 30 * s, null));
+    try testing.expect(host.out(30, 30 * s + 1, null));
+    // the machine's clock is not asked of a machine on the host's
+    try testing.expect(!host.out(30, 29 * s, 90 * s));
+    const counted: Guard = .{ .counted = true };
+    // slow in the host's time, inside its own: not out
+    try testing.expect(!counted.out(30, 200 * s, 29 * s));
+    try testing.expect(counted.out(30, 200 * s, 30 * s + 1));
+    // its clock unread or standing: the host's bound alone
+    try testing.expect(!counted.out(30, 30 * s * stopped_factor, null));
+    try testing.expect(counted.out(30, 30 * s * stopped_factor + 1, null));
+    try testing.expect(counted.out(30, 30 * s * stopped_factor + 1, 5 * s));
+}
+
 /// What a run directory's path must be shorter than, in bytes: the emulator names the
 /// machine's sockets inside it, and a socket's path is at most 104. The emulator's own rule.
 const run_dir_limit = 80;
@@ -314,6 +357,10 @@ const Args = struct {
     /// the start's limit, the power-off, the first program not starting) with no binary's own
     /// finding, on a host over the lease's limit at the run's end, is void.
     timed: bool = false,
+    /// A start on the emulator's counted clock (`--counted`): the guest's clock moves by the
+    /// instructions it runs, not with the host, so the times this program guards are counted on
+    /// the machine's clock (`Guard`), and a busy host cannot run one out.
+    counted: bool = false,
     /// Seconds the machine may take from its start to the last thing it is to say.
     limit: u32 = 0,
     /// What this start is of all there is to run, for its pass line.
@@ -432,7 +479,9 @@ pub fn main(init: std.process.Init) !u8 {
             // said every time it happens, so that how often the console breaks a line is seen
             const after = if (facts.mended == 0) fell else try std.fmt.allocPrint(arena, "{s}; {d} of the console's lines had a kernel line inside and were put back together", .{ fell, facts.mended });
             const load = if (facts.load_start != null and facts.load_end != null) try std.fmt.allocPrint(arena, "; load_start {d:.2}, load_end {d:.2}, load_limit {d:.2}", .{ facts.load_start.?, facts.load_end.?, facts.load_limit.? }) else "";
-            std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s}{s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], args.variant, facts.emulator, load, after });
+            const first = if (facts.first_ms) |ms| try std.fmt.allocPrint(arena, ", its first program by {d} ms", .{ms}) else "";
+            const clock = if (facts.clock_ms) |ms| try std.fmt.allocPrint(arena, "; the machine's clock {d} ms{s}", .{ ms, first }) else "";
+            std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s}{s}{s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], args.variant, facts.emulator, load, clock, after });
             for (facts.measured) |m| std.debug.print("test-deck: {s}\n", .{m});
             continue;
         }
@@ -528,6 +577,10 @@ const Facts = struct {
     emulator: []const u8 = "",
     lease_wait_ms: i96 = 0,
     machine_ms: i96 = 0,
+    /// A counted machine's own clock as the run was done and as its first program was seen
+    /// started, in milliseconds; null on the host's clock.
+    clock_ms: ?u64 = null,
+    first_ms: ?u64 = null,
     /// The host's 1-minute load as the machine started and as it was done, and the lease's
     /// limit for a timed run; null where the lease's command gave no reading.
     load_start: ?f64 = null,
@@ -638,6 +691,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // 3D core's stand-in refused is there to be read by whoever reads the failure
     if (args.picture) try direct.append(arena, "--gpu-logs");
     if (args.timed) try direct.append(arena, "--timed");
+    if (args.counted) try direct.append(arena, "--counted");
     var machine = try std.process.spawn(io, .{
         .argv = direct.items,
         .stdin = .ignore,
@@ -737,6 +791,15 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     defer console_log.close(io);
     var console: []const u8 = "";
     var done_at: ?Io.Timestamp = null;
+    // a counted machine's own clock, read over the monitor once a second of the host's time:
+    // what the guarded times are counted on (`Guard`)
+    const guard: Guard = .{ .counted = args.counted };
+    var machine_ns: ?u64 = null;
+    var machine_read: ?Io.Timestamp = null;
+    var done_machine_ns: ?u64 = null;
+    // the machine's clock as its first program was seen started, to the second it is read at:
+    // what a counted start's boot costs of its own time
+    var first_ns: ?u64 = null;
     // how far the console has been looked through for what a test asks of the far ends,
     // the frames a test said a link must have been sent, and a marked line that could not be
     // read
@@ -926,12 +989,22 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                     .woken => {},
                     .rest, .shift => break .off,
                 };
-                if (done_at == null) done_at = Io.Timestamp.now(io, .awake);
-                if (done_at.?.untilNow(io, .awake).nanoseconds > off_seconds * std.time.ns_per_s) break .no_end;
+                if (done_at == null) {
+                    done_at = Io.Timestamp.now(io, .awake);
+                    done_machine_ns = machine_ns;
+                }
+                const since_done: ?u64 = if (machine_ns != null and done_machine_ns != null) machine_ns.? -| done_machine_ns.? else null;
+                if (guard.out(off_seconds, @intCast(done_at.?.untilNow(io, .awake).nanoseconds), since_done)) break .no_end;
             }
         }
         if (waiter.gone.load(.acquire)) break .gone;
-        if (started.untilNow(io, .awake).nanoseconds > @as(i96, args.limit) * std.time.ns_per_s) break .limit;
+        if (guard.counted and (machine_read == null or machine_read.?.untilNow(io, .awake).nanoseconds >= std.time.ns_per_s)) {
+            machine_read = Io.Timestamp.now(io, .awake);
+            // a monitor that does not answer leaves the last reading: the host's bound stands
+            machine_ns = Qmp.ask(arena, io, monitor, u64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine\",\"property\":\"clock-ns\"}}") catch machine_ns;
+        }
+        if (first_ns == null and machine_ns != null and std.mem.indexOf(u8, console, args.first_program) != null) first_ns = machine_ns;
+        if (guard.out(args.limit, @intCast(started.untilNow(io, .awake).nanoseconds), machine_ns)) break .limit;
         try io.sleep(.fromMilliseconds(look_ms), .awake);
     };
     // the machine is done: what the console held back of a last line is taken in
@@ -942,6 +1015,14 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     if (facts.mended != 0) try say.print("{d} of the console's lines had a kernel line inside and were put back together\n", .{facts.mended});
     facts.machine_ms = @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
     try say.print("machine ran {d} ms\n", .{facts.machine_ms});
+    if (machine_ns) |ns| {
+        facts.clock_ms = ns / std.time.ns_per_ms;
+        try say.print("machine's clock {d} ms\n", .{facts.clock_ms.?});
+    }
+    if (first_ns) |ns| {
+        facts.first_ms = ns / std.time.ns_per_ms;
+        try say.print("first program by {d} ms of the machine's clock\n", .{facts.first_ms.?});
+    }
 
     passed = switch (args.ends) {
         .shutdown => outcome == .off,
@@ -2538,6 +2619,8 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.wait = try std.fmt.parseInt(u32, value, 10);
         } else if (std.mem.eql(u8, arg, "--timed")) {
             args.timed = if (std.mem.eql(u8, value, "yes")) true else if (std.mem.eql(u8, value, "no")) false else return error.Usage;
+        } else if (std.mem.eql(u8, arg, "--counted")) {
+            args.counted = if (std.mem.eql(u8, value, "yes")) true else if (std.mem.eql(u8, value, "no")) false else return error.Usage;
         } else if (std.mem.eql(u8, arg, "--limit")) {
             args.limit = try std.fmt.parseInt(u32, value, 10);
         } else return error.Usage;

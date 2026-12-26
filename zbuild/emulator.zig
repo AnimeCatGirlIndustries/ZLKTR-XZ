@@ -472,6 +472,12 @@ const recovery_s = 180;
 /// Seconds the machine may take to boot to its first program: about 4 on a quiet host, and
 /// several times that when both of the lease's places are busy.
 const boot_s = 30;
+/// The same on the emulator's counted clock, where each instruction the guest runs costs
+/// its clock and the kernel's unpacking of itself and of its root is most of it: 26 s of the
+/// machine's clock to the first program with the smallest of the tests' roots and 40 s with
+/// the largest, read on emulator v20261226-1. Twice the larger: the guard means a start that
+/// hung, never a slow one.
+const boot_counted_s = 80;
 
 /// Seconds a start whose first program is the supervisor may take to the last line it is to
 /// say: the boot, the supervisor's two restarts of a service (1.5 s) and, for the restart, the
@@ -783,8 +789,10 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
         run.addFileArg(ram_root);
     }
     run.addArgs(&.{ "--wait", b.fmt("{d}", .{wait}) });
-    run.addArgs(&.{ "--timed", if (timed(b)) "yes" else "no" });
-    run.addArgs(&.{ "--limit", b.fmt("{d}", .{limit_s}) });
+    run.addArgs(&.{ "--timed", if (timed(b) and !counted(b)) "yes" else "no" });
+    run.addArgs(&.{ "--counted", if (counted(b)) "yes" else "no" });
+    // every start's limit holds one boot: a counted start's holds the counted boot in its place
+    run.addArgs(&.{ "--limit", b.fmt("{d}", .{if (counted(b)) limit_s + (boot_counted_s - boot_s) else limit_s}) });
     run.addArgs(&.{ "--covers", covers });
 }
 
@@ -815,6 +823,20 @@ fn linkHoldUs(b: *std.Build) u32 {
 /// take one place of the lease and the load is only recorded.
 var timed_asked = false;
 var timed_runs = true;
+
+/// Whether the starts are on the emulator's counted clock: the option `-Dcounted`, false by
+/// default (docs/unit.md, "The emulator"). A counted start is not a timed run: its times are
+/// the machine's own, whatever the host's load, so it takes one place of the lease.
+var counted_asked = false;
+var counted_runs = false;
+
+fn counted(b: *std.Build) bool {
+    if (!counted_asked) {
+        counted_runs = b.option(bool, "counted", "Start test-deck's machines on the emulator's counted clock: the guest's clock from the instructions it runs, the guarded times counted on it (false)") orelse false;
+        counted_asked = true;
+    }
+    return counted_runs;
+}
 
 fn timed(b: *std.Build) bool {
     if (!timed_asked) {
