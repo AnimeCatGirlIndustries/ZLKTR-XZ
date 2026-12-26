@@ -314,7 +314,7 @@ One a deck, in its side column, drawn in every frame (`targets.opener`, `overlay
 | Place | x 8, y 60, 104 by 112 | x 688, y 60, 104 by 112 |
 
 It is a `cell` with six lines of text: `BRAKE`, its time, `START`, its time, `LIFT`, its
-time, as in force. A time is seconds to two places (`0.70 S`) or `INSTANT` at 0
+time, as last set: a deck's instant start, which makes its start take no time, is not shown here. A time is seconds to two places (`0.70 S`) or `INSTANT` at 0
 (`overlay.valueText`). While the deck's settings are locked the `background` ink is laid
 over it at `config.screen.overlay_dark` (176). A touch anywhere on it shows the deck's
 panel or keeps it up, locked or not.

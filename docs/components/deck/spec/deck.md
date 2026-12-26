@@ -50,7 +50,7 @@ events"). A command holds no pointer. The program's stop is not a command: it is
 | `tempo_range` | | TEMPO RANGE pressed: the deck takes its next range ("The tempo") |
 | `tempo_range_kept` | the deck's tempo range as the settings have it, its place in core's `control.tempo.ranges_ppm` | when a drive's settings are applied; one dropped then is sent with the deck's levels once its ring has room, unless TEMPO RANGE was pressed meanwhile: the deck's range is set to it |
 | `brake_ms`, `start_ms`, `lift_ms` | the brake's time, the start's, or the lift ramp's, in ms: each the time to change the speed by one | that time moved, one event a time. Until it is sent one the deck's is its row's default in core's settings table (`lift_ms` 100) |
-| `slip` | | SLIP pressed: the deck turns its own SLIP over. While it is on and a hand holds the platter, a loop plays or a hot cue's pad is held on a playing deck, the deck's motor's place goes on underneath and the deck is back there when they end (core's `docs/spec/deck.md`, "Slip") |
+| `slip` | | SLIP pressed: the deck turns its own SLIP over, or with its SHIFT down its instant start, SLIP standing. While SLIP is on and a hand holds the platter, a loop plays or a hot cue's pad is held on a playing deck, the deck's motor's place goes on underneath and the deck is back there when they end (core's `docs/spec/deck.md`, "Slip") |
 | `reverse`, `reverse_up` | | REV pressed and let go. With SHIFT up, as the deck holds it, the press turns the deck's direction over and the let-go does nothing; with SHIFT down on a playing deck the press begins a censor, which the let-go ends; REV found up after a gap in the replies is its let-go too (core's `docs/spec/deck.md`, "Reverse" and "Censor"). The SHIFT that decides is the level the step sent this deck in its own stream of commands (`shift`), so the press is read against the SHIFT that stood when it was sent; `Deck.shift` is the deck's copy of that level and nothing else writes it. After an overflow the step sends the level again with `released`, which ends a censor |
 | `search`, `search_up` | the key's way, forward or back | a SEARCH key went down or came up. The deck holds it and times it: let go before 330 ms it is a tap, four beats on a playing deck (two seconds with no grid), 1/150 s on a paused one, which leaves the loop the deck plays where it is, 20 s with SHIFT as the deck holds it at the let-go; held longer it scans, heard 133 ms then skipped 6.57 s forward or 7.03 s back, to the track's ends, until it is let go (core's `docs/spec/deck.md`, "Search") |
 | `quantize` | | QUANTIZE pressed, one key for both decks, sent to each: the deck turns its own QUANTIZE over. While it is on a point set is on the nearest beat and a jump is taken on the beat, where the track's grid has every beat's place (core's `docs/spec/deck.md`, "Quantize") |
@@ -116,7 +116,7 @@ track's marks are held beside it, not in it. Others read the report.
 | `settings` | `brake_ms`, `start_ms`, `lift_ms`, each set by its event |
 | `shift` | SHIFT held, set by `shift` |
 | `holds` | what is held down or stands for a time, one slot each (`Holds`): CUE's preview, the hand, a loop or a pad that has the deck away in slip, LOOP IN and LOOP OUT down, the holds of LOOP IN and 4 BEAT that wait their time, a censor, and each SEARCH key down with its time or, scanning, its count of blocks heard since its last skip. The deck's own, set by the keys' events going down and coming up, let go by `released` (core's `docs/spec/deck.md`, "Holds") |
-| `quantize`, `slip`, `reverse` | QUANTIZE, SLIP and the direction: turned over by `quantize`, `slip` and `reverse`; QUANTIZE set by `quantize_kept`. A load makes the direction forward |
+| `quantize`, `slip`, `reverse`, `instant` | QUANTIZE, SLIP, the direction and instant start: turned over by `quantize`, `slip`, `reverse` and `slip` with SHIFT down; QUANTIZE set by `quantize_kept`. A load makes the direction forward and keeps instant start |
 | `platter` | the platter's state, a union: `free`, `nudge`, `held`, `spin`, `scrub`, each with what it keeps ([controls.md](controls.md), "The states") |
 | `track` | `empty`, or `loaded`: the track's load of its lane (`arena.Loaded`), its length, `at` (where the next block starts), `transport` (`stopped` or `playing`), `motor`, `step` (the step the last block ended at), `slid`, `made_as` (the platter's state the last block was made in) |
 
@@ -146,8 +146,8 @@ What every input does in every platter state is the gating table of
 | `tempo_reset` | the tempo's rule, below | |
 | `shift`, a vinyl time | the deck's field set, from the next block; SHIFT let go ends a scrub | |
 | `slide`, `tempo_range`, `tempo_range_kept` | a new reading, or the range changed: the tempo's rule, below | |
-| `slip`, `quantize`, `quantize_kept` | the deck's SLIP or QUANTIZE turned over, or QUANTIZE set | |
-| `reverse`, SHIFT up | the direction turned over: the motor goes through rest, down over the brake's time and up over the start's | |
+| `slip`, `quantize`, `quantize_kept` | the deck's SLIP (its instant start with SHIFT down) or QUANTIZE turned over, or QUANTIZE set | |
+| `reverse`, SHIFT up | the direction turned over: the motor goes through rest, down over the brake's time and up over the start's, which is none with instant start on | |
 | `reverse`, SHIFT down, a playing deck | a censor begun: the deck is heard the other way from its motor while the motor's place goes on underneath; `reverse_up`, `released` or PLAY ends it and the deck is at that place | `slip`, at its end |
 | a reply's touch edge | `platter.touched` | |
 | a reply's counts moved | `platter.turned` | `jump`, for each block a scrub moved the playhead |
@@ -310,7 +310,7 @@ on its cue point is `view.on_cue`, the deck's own rule.
 | `view.slip` | while slip holds the deck away, the whole frame its motor has gone on to underneath, where the deck returns to; null while nothing holds it away: shown by the jog's display as the slip time |
 | `view.tempo`, `view.locked`, `view.caught` | the deck's tempo, its lock, and whether the slider has caught it; the lock and the catch are read by the trace's state line |
 | `view.range` | the tempo's range, its place in core's `control.tempo.ranges_ppm`: read by the jog's display (status byte 16) and by the controls for what a drive keeps |
-| `view.slip_on`, `view.quantize`, `view.shift`, `view.pads` | the deck's levels: SLIP, QUANTIZE, SHIFT and what its pads do. The screen's band and the jog's frame read SLIP, QUANTIZE and the pads here, and the trace's state line SHIFT; the controls read the left deck's QUANTIZE to keep it on a drive ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
+| `view.slip_on`, `view.instant`, `view.quantize`, `view.shift`, `view.pads` | the deck's levels: SLIP, instant start (read by nothing yet), QUANTIZE, SHIFT and what its pads do. The screen's band and the jog's frame read SLIP, QUANTIZE and the pads here, and the trace's state line SHIFT; the controls read the left deck's QUANTIZE to keep it on a drive ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
 | `clock` | `timing.Report`: the device's stream, and its last period's end in frames and in time |
 | `written` | frames written to the device in this stream, the last block included |
 | `step` | the signed step the last block ended at, 0 after a turn that made none |

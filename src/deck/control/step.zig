@@ -290,7 +290,8 @@ pub fn step(state: *State, input: Input) Effects {
                 .reloop => |deck| if (!change.level and change.value != 0) {
                     effects.add(.{ .deck = .{ .deck = deck, .command = .reloop } });
                 },
-                // SLIP pressed: the deck's own level, which it turns over.
+                // SLIP pressed: the deck's own level, which it turns over; with its SHIFT
+                // down the deck turns its instant start.
                 .slip => |deck| if (!change.level and change.value != 0) {
                     effects.add(.{ .deck = .{ .deck = deck, .command = .slip } });
                 },
