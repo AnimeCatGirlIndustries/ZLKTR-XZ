@@ -1,7 +1,8 @@
 //! The decoders against the reference encoders' own output: each named tone (tools/tones.zig)
 //! as the pinned encoders made it (zbuild/encoded.zig), its frames had as the loader has
 //! them (`disk.Decoding`, core's `audio.decoding`, each page's in turn as `disk.Convert`
-//! names them, the whole file held), and every sample of both channels compared with the tone's own. A FLAC is
+//! names them, the whole file held), and every sample of both channels compared with the
+//! tone's own. A FLAC is
 //! lossless: every sample is the same, at 24-bit scale. An MP3 is not: its length is the
 //! tone's exactly (the encoder's delay and padding taken off, as the loader takes them),
 //! every sample within `mp3_band` of the tone's, which a start misplaced by one sample would
