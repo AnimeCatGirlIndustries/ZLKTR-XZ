@@ -263,23 +263,24 @@ const Guard = struct {
 /// holds for this question alone: the program's other questions of the monitor (the power's
 /// state once the machine is done, a stick, the sound, the picture) wait for their answers
 /// without a limit. A reading is never ahead of the machine, and is behind it by up to the
-/// emulator's 100 ms while the guest runs.
+/// emulator's 100 ms while the guest runs and to its next timer while it idles.
 const Clock = struct {
     /// How many readings there have been, the last, and when the last was asked for.
     count: u32 = 0,
     ns: u64 = 0,
     asked: ?Io.Timestamp = null,
+    /// Seconds of the host's time the monitor has for the connection and for each of its
+    /// answers to a question.
+    answer_s: u31 = 5,
 
     /// Milliseconds of the host's time between one question and the next.
     const every_ms = 500;
-    /// Seconds of the host's time the monitor has for each of its answers to a question.
-    const answer_s = 5;
 
     /// Ask again if the last question is `every_ms` old.
     fn look(self: *Clock, arena: std.mem.Allocator, io: Io, monitor: []const u8) void {
         if (self.asked) |at| if (at.untilNow(io, .awake).nanoseconds < every_ms * std.time.ns_per_ms) return;
         self.asked = Io.Timestamp.now(io, .awake);
-        self.ns = Qmp.askWithin(arena, monitor, u64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine\",\"property\":\"clock-ns\"}}", answer_s) catch return;
+        self.ns = Qmp.askWithin(arena, monitor, u64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine\",\"property\":\"clock-ns\"}}", self.answer_s) catch return;
         self.count += 1;
     }
 
@@ -3092,7 +3093,7 @@ test "a monitor that takes the connection and never answers costs the clock's qu
     // comes back, none with a reading
     var asked: u32 = 0;
     while (asked < 8) : (asked += 1) try testing.expect(std.meta.isError(Qmp.askWithin(arena, socket, u64, "{}", 1)));
-    var clock: Clock = .{};
+    var clock: Clock = .{ .answer_s = 1 };
     clock.look(arena, io, socket);
     try testing.expectEqual(null, clock.reading());
 }

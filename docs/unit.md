@@ -71,8 +71,10 @@ wrong picture, a line the console may not hold) is printed and counts when it is
 
 With `-Dcounted=true` the runner asks the emulator for a machine on its counted clock
 (`zlktr-emu direct --counted`): the guest's clock comes from the instructions it runs, so a
-time a binary measures between two of its own steps is the machine's own under any host
-load. The start is not a timed run and is never void. What stays on the host's clock: the
+time a binary measures between two of its own steps is on the machine's clock under any
+host load. It is the same from run to run only for work that leaves the other processors
+idle: where they spin waiting for one, the clock is charged their turns, and how long a
+turn lasts moves with the host (the boot, below). The start is not a timed run and is never void. What stays on the host's clock: the
 far ends, SSH and the boot server, which wake an idle guest by it, and each graphics core's
 work, so how long the guest waits for a core's event still moves with the host's load.
 
@@ -82,7 +84,7 @@ answer given 5 s of the host's time, and counts three times on it: the start's
 limit, the wait for the power-off and the wait for the SSH server. A reading is never ahead
 of the machine and the power-off's wait is counted from a reading asked after the machine
 was done, so no guard runs out early by more than a reading is behind the machine (100 ms
-while the guest runs). A machine whose clock stands (in standby, halted) or whose monitor
+while the guest runs, to its next timer while it idles). A machine whose clock stands (in standby, halted) or whose monitor
 does not answer the clock's question is ended once the host's clock passes 20 times the
 limit; the runner's other questions of the monitor wait for their answers without a limit,
 and the line that says a time ran out names the clock it ran out on. An SSH connection is
@@ -99,8 +101,12 @@ reached `/init` at 15.3 s of the kernel's own time and the other at 38.1 s, alik
 until 1.6 s and alike again after `/init`. The time goes in the kernel's two passes at the
 end of its boot that set its memory's permissions with the other processors held spinning:
 a counted machine charges its clock every processor's instructions, the spinning ones'
-too, a turn at a time, and how long a turn lasts differs (the kernel project's measurement
-on this emulator; a question of the monitor ends a turn, the runner's included). Read on the owner's workstation on 2026-12-26,
+too, a turn at a time, and a turn ends at the next timer or at something of the host's (a
+question of the monitor, the runner's included). Read by the kernel project on its own
+test machine, the same kernel and emulator, 2026-12-26: from the last driver's line to
+`/init`, 0.14 s on the host's clock and 22.9, 36.8 and 36.9 s over three counted boots, with
+one processor flushing mappings and the other three spinning in 136 of 160 samples of the
+processors taken in those two windows. Read on the owner's workstation on 2026-12-26,
 XZ e7931ee with the counted guards, emulator v20261226-1 at its shift of 1, the utility
 kernel, other machines on the host for part of it: the whole set passed in 1,110 s of the
 host's time on one lease place, its ten starts ending at 27.6 to 234.9 s of the machine's
