@@ -254,11 +254,11 @@ pub fn Of(comptime A: type) type {
                     }
                 }
                 // a key the deck holds for its time: the wake alone, and what it made of it
-                if (phase.holdTold(deck.keys.waiting(), self.shared.commands.len())) {
-                    const was = deck.keys;
+                if (phase.holdTold(deck.holds.waiting(), self.shared.commands.len())) {
+                    const was = deck.holds;
                     applied(&deck, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .wake, woke));
-                    const four_beat = was.four_beat_waits and !deck.keys.four_beat_waits;
-                    const loop_in = was.loop_in_waits and !deck.keys.loop_in_waits;
+                    const four_beat = was.of(.four_beat).flag and !deck.holds.of(.four_beat).flag;
+                    const loop_in = was.of(.loop_in).flag and !deck.holds.of(.loop_in).flag;
                     if (four_beat or loop_in) trace(self.shared, &counts, .{ .held = .{ .wake = woke, .four_beat = four_beat, .loop_in = loop_in } });
                 }
                 stateTraced(self.shared, &counts, &said_state, woke, &deck);

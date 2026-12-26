@@ -227,7 +227,7 @@ the older traces' pad lines.
 Built: step 4. The deck holds LOOP IN and LOOP OUT from their press to
 their let-go, keeps 4 BEAT's hold while it waits, and times the holds from
 its turns' wakes (Core's
-`Deck.keys` and `Event.wake`). The controls' `Held` timers, their copy of
+`Deck.holds` and `Event.wake`). The controls' `Held` timers, their copy of
 whether a deck loops, the `adjust` and `loop_in_held` events and the
 `loop_double` sent from a timer are gone. Both stale-copy cases are closed:
 the deck knows at the press whether it loops, and a hold is of the loop

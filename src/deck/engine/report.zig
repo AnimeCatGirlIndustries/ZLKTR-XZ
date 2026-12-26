@@ -403,7 +403,7 @@ pub const TraceState = struct {
             .brake_ms = d.settings.brake_ms,
             .start_ms = d.settings.start_ms,
             .lift_ms = d.settings.lift_ms,
-            .adjust = d.keys.adjust(),
+            .adjust = d.holds.adjust(),
             .slip = v.slip_on,
             .quantize = v.quantize,
         };
@@ -414,8 +414,13 @@ pub const TraceState = struct {
     pub fn level(self: TraceState, d: *deck.Deck) void {
         d.shift = self.shift;
         d.settings = .{ .brake_ms = self.brake_ms, .start_ms = self.start_ms, .lift_ms = self.lift_ms };
-        d.keys.loop_in = self.adjust == .in;
-        d.keys.loop_out = self.adjust == .out;
+        // a key that is down already keeps what it holds: only a change is made
+        if ((self.adjust == .in) != d.holds.on(.loop_in)) {
+            if (self.adjust == .in) d.holds.begin(.loop_in, .down) else d.holds.end(.loop_in);
+        }
+        if ((self.adjust == .out) != d.holds.on(.loop_out)) {
+            if (self.adjust == .out) d.holds.begin(.loop_out, .down) else d.holds.end(.loop_out);
+        }
         d.slip = self.slip;
         d.quantize = self.quantize;
     }
@@ -745,7 +750,7 @@ test "a deck slip holds away says where its motor has gone on to, a whole frame;
     var d = sent(.{}, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 3000 } } }).deck;
     d = sent(d, play).deck;
     try testing.expectEqual(@as(?u32, null), of(&d, .{}, said, false).view.slip);
-    d.track.loaded.slip = .{ .under = .{ .frame = 512, .part = 1 << 31 }, .by = .{ .hand = true } };
+    d.track.loaded.slip = .{ .frame = 512, .part = 1 << 31 };
     try testing.expectEqual(@as(?u32, 512), of(&d, .{}, said, false).view.slip);
     try testing.expectEqual(@as(?u32, null), of(&.{}, .{}, said, false).view.slip);
     var counts: Counts = .{};
