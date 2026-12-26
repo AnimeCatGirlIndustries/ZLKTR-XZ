@@ -732,8 +732,12 @@ test "the report says the deck's own SLIP, QUANTIZE and pad mode; a trace's stat
     try testing.expect(r.view.slip_on and r.view.quantize);
     try testing.expectEqual(command.PadMode.hot_cue, r.view.pads);
     try testing.expectEqual(command.PadMode.beat_jump, of(&sent(d, .{ .command = .{ .pad_mode = .beat_jump } }).deck, .{}, said, false).view.pads);
+    // SHIFT is down: SLIP's key turns instant start, and SLIP stands
     d = sent(d, .{ .command = .slip }).deck;
-    try testing.expect(!of(&d, .{}, said, false).view.slip_on and of(&d, .{}, said, false).view.quantize);
+    try testing.expect(of(&d, .{}, said, false).view.instant and of(&d, .{}, said, false).view.slip_on);
+    d = sent(sent(d, .{ .command = .{ .shift = false } }).deck, .{ .command = .slip }).deck;
+    try testing.expect(!of(&d, .{}, said, false).view.slip_on and of(&d, .{}, said, false).view.quantize and of(&d, .{}, said, false).view.instant);
+    d = sent(d, .{ .command = .{ .shift = true } }).deck;
 
     const state: TraceState = .of(7, &d);
     try testing.expect(state.shift and !state.slip and state.quantize);
