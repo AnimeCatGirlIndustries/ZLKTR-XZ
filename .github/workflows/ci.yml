@@ -92,6 +92,9 @@ jobs:
           done < "$RUNNER_TEMP/images"
       - name: Format
         run: zig build fmt
+      # tools/land against generated repositories and stand-ins: nothing is built or published
+      - name: The landing's cases
+        run: python3 tools/test-land-lock && python3 tools/test-land-as-is && python3 tools/test-land-checks
       - name: Build
         run: zig build
       - name: The jog's native tests

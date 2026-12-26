@@ -12,7 +12,8 @@
 # The builds are capped: in an umbrella with a lease store they run in the machine's build
 # place through the umbrella's tools/wide at the figure it gives (ZLKTR_HOLDER names the
 # session; a place held by another wide build ends 75, a refusal of tools/wide 64, nothing
-# landed either way), elsewhere with -j at half the host's processors. docs/landing.md.
+# landed either way), an area's compile with them and its run after, outside the place;
+# elsewhere with -j at half the host's processors. docs/landing.md.
 #
 # ZLKTR_LAND_AS_IS=1 (the umbrella's tools/land sets it: it has read the checks of the very
 # commit) lands the branch only as it is: where main has moved so that the rebase would make
@@ -81,6 +82,22 @@ moved() { echo "land: main moved under this landing and ZLKTR_LAND_AS_IS is set:
 if [ "${ZLKTR_LAND_AS_IS:-}" = 1 ]; then
     git merge-base --is-ancestor main "$as_it_was" || moved
 fi
+# what the landing's checks need is asked before anything is moved. A change to documents
+# alone builds nothing. The builds start as many compilers as the host has processors unless
+# told: in an umbrella with a lease store they run in the machine's build place at the figure
+# the umbrella's tools/wide gives (its DEVELOPMENT.md, row 9), else at half the processors
+builds=
+if git diff --name-only main...HEAD | /usr/bin/grep -qvE '(^docs/|\.md$)'; then builds=1; fi
+umbrella=$(dirname "$main_checkout")
+wide=
+if [ -n "$builds" ] && [ -x "$umbrella/tools/wide" ] && [ -f "$umbrella/tools/wide.py" ] && [ -f "$umbrella/tools/paths.sh" ] &&
+    { [ -n "${XS_STORE:-}" ] || git -C "$umbrella" config --get zlktr.store > /dev/null 2>&1; }; then
+    wide=$umbrella/tools/wide
+    [ -n "${ZLKTR_HOLDER:-}" ] || { echo "land: set ZLKTR_HOLDER to your session: the checks run in the machine's build place (the umbrella's tools/wide); nothing was built or landed" >&2; exit 64; }
+fi
+half=$(( $(getconf _NPROCESSORS_ONLN) / 2 ))
+[ "$half" -ge 1 ] || half=1
+
 git rebase main || { git rebase --abort; echo "land: $branch does not rebase onto main; rebase it by hand" >&2; exit 66; }
 if [ "${ZLKTR_LAND_AS_IS:-}" = 1 ] && [ "$(git rev-parse HEAD)" != "$as_it_was" ]; then
     # a rebase onto a main the branch holds leaves it as it is, unless the branch has a
@@ -90,26 +107,18 @@ if [ "${ZLKTR_LAND_AS_IS:-}" = 1 ] && [ "$(git rev-parse HEAD)" != "$as_it_was" 
     exit 68
 fi
 
-changed=$(git diff --name-only main...HEAD)
-if /usr/bin/grep -qvE '(^docs/|\.md$)' <<< "$changed"; then
-    # the builds start as many compilers as the host has processors unless told: in an
-    # umbrella with a lease store they run in the machine's build place at the figure the
-    # umbrella's tools/wide gives (its DEVELOPMENT.md, row 9), else at half the processors
-    umbrella=$(dirname "$main_checkout")
-    wide=
-    if [ -x "$umbrella/tools/wide" ] && { [ -n "${XS_STORE:-}" ] || git -C "$umbrella" config --get zlktr.store > /dev/null 2>&1; }; then
-        wide=$umbrella/tools/wide
-        [ -n "${ZLKTR_HOLDER:-}" ] || { echo "land: set ZLKTR_HOLDER to your session: the checks run in the machine's build place (the umbrella's tools/wide); nothing was built or landed" >&2; exit 64; }
-    fi
-    half=$(( $(getconf _NPROCESSORS_ONLN) / 2 ))
-    [ "$half" -ge 1 ] || half=1
-    echo "land: checks: zig build fmt, zig build, zig build test${areas[*]:+, test-deck ${areas[*]}}"
+if [ -n "$builds" ]; then
+    area_flags=()
+    [ ${#areas[@]} -eq 0 ] || area_flags=("${areas[@]/#/-Dtest-area=}")
+    echo "land: checks: zig build fmt, zig build, zig build test${areas[*]:+, test-deck ${areas[*]}} ($([ -n "$wide" ] && echo "in the umbrella's build place" || echo "at -j$half"))"
     if [ -n "$wide" ]; then
-        # one hold of the build place for every check. The inner shell reads the figure
-        # (single quotes), and says it began: a status with nothing begun is tools/wide's own
+        # one hold of the build place for every build, the areas' compile too. The inner
+        # shell reads the figure (single quotes), and says it began: a status with nothing
+        # begun is tools/wide's own
         began=$(mktemp)
         status=0
-        "$wide" sh -c 'echo began > "$1" && zig build fmt && zig build -j"$ZLKTR_BUILD_JOBS" && zig build -j"$ZLKTR_BUILD_JOBS" test' sh "$began" || status=$?
+        "$wide" sh -c 'echo began > "$1" && shift && zig build fmt && zig build -j"$ZLKTR_BUILD_JOBS" && zig build -j"$ZLKTR_BUILD_JOBS" test && { [ "$#" -eq 0 ] || zig build -j"$ZLKTR_BUILD_JOBS" test-deck-compile "$@"; }' \
+            sh "$began" ${area_flags[@]+"${area_flags[@]}"} || status=$?
         if [ -s "$began" ]; then begun=1; else begun=; fi
         rm -f "$began"
         if [ "$status" -ne 0 ] && [ -z "$begun" ]; then
@@ -117,6 +126,8 @@ if /usr/bin/grep -qvE '(^docs/|\.md$)' <<< "$changed"; then
                 echo "land: the build place is held by another wide build: nothing was landed; land again" >&2
                 exit 75
             fi
+            # ended by a signal while it waited: no refusal of its own
+            [ "$status" -lt 128 ] || exit "$status"
             echo "land: the umbrella's tools/wide refused to start the checks (its reason is above): nothing was built or landed" >&2
             exit 64
         fi
@@ -128,9 +139,9 @@ if /usr/bin/grep -qvE '(^docs/|\.md$)' <<< "$changed"; then
     fi
     if [ ${#areas[@]} -gt 0 ]; then
         : "${ZLKTR_HOLDER:?land: set ZLKTR_HOLDER to your session for the emulator}"
-        # not in the build place: the run holds the emulator itself, and beside a held place
-        # the cap is 2
-        zig build "-j$([ -n "$wide" ] && echo 2 || echo "$half")" test-deck "${areas[@]/#/-Dtest-area=}"
+        # not in the build place: the run holds the emulator itself. Its compile was done in
+        # the build place, so there the run starts one job at a time
+        zig build "-j$([ -n "$wide" ] && echo 1 || echo "$half")" test-deck "${area_flags[@]}"
     fi
 else
     echo "land: documents only; no check run"

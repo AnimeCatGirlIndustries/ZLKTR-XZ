@@ -2,8 +2,10 @@
 """tools/land's checks and their job cap, against a generated origin with stand-ins for `zig`
 and for the umbrella's `tools/wide`: with no umbrella the builds take -j at half the host's
 processors; in an umbrella with a store they run once through `tools/wide` at the figure it
-gives; a build place held ends 75 and a refusal of `tools/wide` ends 64, each with nothing
-landed; ZLKTR_HOLDER unset is refused by name before anything is built."""
+gives, an area's compile with them and its run after; a build place held ends 75 and a
+refusal of `tools/wide` ends 64, each with nothing landed; a check that fails ends with its
+own status, whatever that is; ZLKTR_HOLDER unset is refused by name before anything is built
+or moved; a change to documents alone asks for none of it."""
 import os
 from pathlib import Path
 import shutil
@@ -24,8 +26,11 @@ echo "wide $*" >> "$CALLS"
 [ -z "${WIDE_ENDS:-}" ] || exit "$WIDE_ENDS"
 ZLKTR_BUILD_JOBS=3 ZLKTR_WIDE=1 exec "$@"
 """
+# the stand-in for zig: ZIG_FAILS="STEP STATUS" makes the build of that step end so
 ZIG = """#!/bin/sh
 echo "zig${ZLKTR_WIDE:+ in wide} $*" >> "$CALLS"
+for word in "$@"; do last=$word; done
+[ "$last" != "${ZIG_FAILS% *}" ] || exit "${ZIG_FAILS#* }"
 """
 
 
@@ -33,9 +38,11 @@ def git(repo, *args):
     return subprocess.run(["git", *args], cwd=repo, env=ENV, check=True, text=True, capture_output=True).stdout.strip()
 
 
-def landing(root, umbrella, **extra):
-    """A branch with a source file landed: the landing's exit status and output, what the
-    stand-ins were called with, whether origin's main moved."""
+def landing(root, umbrella, *args, changed="source.zig", configured=None, tools=("wide", "wide.py", "paths.sh"), **extra):
+    """A branch with one file changed landed, with tools/land's `args`: the landing's exit
+    status and output, what the stand-ins were called with, whether origin's main moved.
+    `umbrella`: the checkout lies in a directory with the umbrella's `tools`; `configured`
+    names its store in its git configuration."""
     origin, work, seed, bin_ = root / "origin.git", root / "work", root / "seed", root / "bin"
     seed.mkdir(parents=True)
     git(seed, "init", "-qb", "main")
@@ -45,8 +52,8 @@ def landing(root, umbrella, **extra):
     git(root, "clone", "-q", "--bare", str(seed), str(origin))
     git(root, "clone", "-q", str(origin), str(work))
     git(work, "switch", "-qc", "topic")
-    (work / "source.zig").write_text("// ours\n")
-    git(work, "add", "source.zig")
+    (work / changed).write_text("ours\n")
+    git(work, "add", changed)
     git(work, "commit", "-qm", "ours")
     own = root / "xz-tools"
     own.mkdir()
@@ -58,12 +65,16 @@ def landing(root, umbrella, **extra):
     calls = root / "calls"
     calls.write_text("")
     env = dict(ENV, PATH=f"{bin_}{os.pathsep}{ENV['PATH']}", CALLS=str(calls), **extra)
-    if umbrella:   # the checkout lies in the umbrella's directory, beside its tools
+    if umbrella:
         (root / "tools").mkdir()
-        (root / "tools" / "wide").write_text(WIDE)
-        (root / "tools" / "wide").chmod(0o755)
+        for name in tools:
+            (root / "tools" / name).write_text(WIDE)
+            (root / "tools" / name).chmod(0o755)
+        if configured:
+            git(root, "init", "-q")
+            git(root, "config", "zlktr.store", configured)
     before = git(origin, "rev-parse", "main")
-    done = subprocess.run(["bash", str(own / "land")], cwd=work, env=env, text=True, timeout=120,
+    done = subprocess.run(["bash", str(own / "land"), *args], cwd=work, env=env, text=True, timeout=120,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     return done.returncode, done.stdout, calls.read_text().splitlines(), git(origin, "rev-parse", "main") != before
 
@@ -74,37 +85,76 @@ with tempfile.TemporaryDirectory(prefix="land checks ") as temp:
     store.mkdir()
     held = {"XS_STORE": str(store), "ZLKTR_HOLDER": "a test"}
 
-    # no umbrella: the format's check, then the builds at half the host's processors
+    plain = ["zig build fmt", f"zig build -j{HALF}", f"zig build -j{HALF} test"]
+    wrapped = ["zig in wide build fmt", "zig in wide build -j3", "zig in wide build -j3 test"]
+    REFUSED = "land: the umbrella's tools/wide refused to start the checks (its reason is above): nothing was built or landed"
+    HELD = "land: the build place is held by another wide build: nothing was landed; land again"
+
+    # no umbrella: the format's check, then the builds at half the host's processors, an
+    # area's run too
     code, out, calls, landed = landing(root / "alone", False)
     assert code == 0 and landed, (code, out)
-    assert calls == ["zig build fmt", f"zig build -j{HALF}", f"zig build -j{HALF} test"], calls
+    assert calls == plain, calls
+    code, out, calls, landed = landing(root / "alone area", False, "--area", "deck", ZLKTR_HOLDER="a test")
+    assert code == 0 and landed, (code, out)
+    assert calls == plain + [f"zig build -j{HALF} test-deck -Dtest-area=deck"], calls
 
-    # an umbrella with no store named is no build place: the same
+    # an umbrella with no store named is no build place, nor is a directory that only has
+    # a program of that name: the same
     code, out, calls, landed = landing(root / "no store", True)
-    assert code == 0 and landed, (code, out)
-    assert calls == ["zig build fmt", f"zig build -j{HALF}", f"zig build -j{HALF} test"], calls
+    assert code == 0 and landed and calls == plain, (code, out, calls)
+    code, out, calls, landed = landing(root / "no umbrella", True, tools=("wide",), **held)
+    assert code == 0 and landed and calls == plain, (code, out, calls)
 
-    # an umbrella with a store: one hold of the build place, every check inside it, -j at
-    # the figure tools/wide gives
-    code, out, calls, landed = landing(root / "wide", True, **held)
+    # an umbrella with a store, named in the environment or in its configuration: one hold
+    # of the build place, every build inside it, -j at the figure tools/wide gives
+    for name, how in (("wide", dict(held)), ("configured", dict(configured=str(store), ZLKTR_HOLDER="a test"))):
+        code, out, calls, landed = landing(root / name, True, **how)
+        assert code == 0 and landed, (name, code, out)
+        assert len(calls) == 4 and calls[0].startswith("wide "), (name, calls)
+        assert calls[1:] == wrapped, (name, calls)
+
+    # areas: their compile in the same hold at the same figure, their run after it, outside
+    code, out, calls, landed = landing(root / "wide areas", True, "--area", "deck", "--area", "links", **held)
     assert code == 0 and landed, (code, out)
-    assert len(calls) == 4 and calls[0].startswith("wide "), calls
-    assert calls[1:] == ["zig in wide build fmt", "zig in wide build -j3", "zig in wide build -j3 test"], calls
+    assert calls[1:] == wrapped + ["zig in wide build -j3 test-deck-compile -Dtest-area=deck -Dtest-area=links",
+                                   "zig build -j1 test-deck -Dtest-area=deck -Dtest-area=links"], calls
 
     # the build place held by another wide build: 75, nothing built or landed
     code, out, calls, landed = landing(root / "held", True, WIDE_ENDS="75", **held)
     assert code == 75 and not landed, (code, out)
-    assert out.strip().splitlines()[-1] == "land: the build place is held by another wide build: nothing was landed; land again", out
-    assert not any(call.startswith("zig") for call in calls), calls
+    assert out.strip().splitlines()[-1] == HELD, out
+    assert len(calls) == 1 and calls[0].startswith("wide "), calls
 
     # tools/wide refusing (no synced Services, no build directory named): 64, nothing landed
     code, out, calls, landed = landing(root / "refused", True, WIDE_ENDS="2", **held)
     assert code == 64 and not landed, (code, out)
-    assert out.strip().splitlines()[-1] == "land: the umbrella's tools/wide refused to start the checks (its reason is above): nothing was built or landed", out
+    assert out.strip().splitlines()[-1] == REFUSED, out
+
+    # tools/wide ended by a signal while it waited: its status, and no refusal said
+    code, out, calls, landed = landing(root / "signalled", True, WIDE_ENDS="130", **held)
+    assert code == 130 and not landed and REFUSED not in out and HELD not in out, (code, out)
+
+    # a check that fails ends the landing with its own status, 75 and 2 among them, and is
+    # neither a held place nor a refusal; with no umbrella too
+    for status in ("1", "75", "2"):
+        code, out, calls, landed = landing(root / f"failed {status}", True, ZIG_FAILS=f"test {status}", **held)
+        assert code == int(status) and not landed, (status, code, out)
+        assert REFUSED not in out and HELD not in out, (status, out)
+        assert calls[1:] == wrapped, (status, calls)
+    code, out, calls, landed = landing(root / "failed alone", False, ZIG_FAILS="test 1")
+    assert code == 1 and not landed and calls == plain, (code, out, calls)
+    code, out, calls, landed = landing(root / "failed compile", True, "--area", "deck", ZIG_FAILS="-Dtest-area=deck 1", **held)
+    assert code == 1 and not landed and not any(call.startswith("zig build") for call in calls), (code, out, calls)
 
     # no holder named: refused by name before the build place is asked for
     code, out, calls, landed = landing(root / "nobody", True, XS_STORE=str(store))
     assert code == 64 and not landed, (code, out)
     assert out.strip().splitlines()[-1] == "land: set ZLKTR_HOLDER to your session: the checks run in the machine's build place (the umbrella's tools/wide); nothing was built or landed", out
     assert calls == [], calls
+
+    # documents alone: no check, no build place, no holder
+    code, out, calls, landed = landing(root / "documents", True, changed="more.md", XS_STORE=str(store))
+    assert code == 0 and landed and calls == [], (code, out, calls)
+    assert "land: documents only; no check run" in out, out
 print("ok")
