@@ -215,7 +215,7 @@ const off_seconds = 30;
 /// How many times a guarded time a counted machine may take of the host's time before it is
 /// called stopped. A counted machine's clock stands while the machine is in standby or
 /// halted, and is not read while its monitor does not answer; the starts read took at most
-/// 2.5 s of the host's time for each of the machine's (docs/unit.md, "The emulator"). A host
+/// 3.5 s of the host's time for each of the machine's (docs/unit.md, "The emulator"). A host
 /// bound on it means stopped, never slow.
 const stopped_factor = 20;
 
@@ -288,7 +288,61 @@ const Clock = struct {
     fn reading(self: *const Clock) ?u64 {
         return if (self.count == 0) null else self.ns;
     }
+
+    /// The machine's clock at the first reading asked after a moment: the moment is marked
+    /// with the readings counted by then, and the first counted after it is kept. Such a
+    /// reading is no earlier than the moment by more than a reading is behind the machine.
+    const Since = struct {
+        before: ?u32 = null,
+        ns: ?u64 = null,
+
+        /// A moment at which `readings` had been counted.
+        fn mark(readings: u32) Since {
+            return .{ .before = readings };
+        }
+
+        /// Keep the clock's last reading if it is the first after the moment.
+        fn take(self: *Since, clock: *const Clock) void {
+            const before = self.before orelse return;
+            if (self.ns == null and clock.count > before) self.ns = clock.ns;
+        }
+
+        /// The machine's time from the kept reading to the clock's last; null until one is
+        /// kept.
+        fn elapsed(self: Since, clock: *const Clock) ?u64 {
+            return clock.ns -| (self.ns orelse return null);
+        }
+    };
 };
+
+test "the reading kept for a moment is the first counted after it, and time is counted from that one" {
+    var clock: Clock = .{};
+    var since: Clock.Since = .{};
+    // no moment marked: nothing is kept
+    clock.count = 3;
+    clock.ns = 50;
+    since.take(&clock);
+    try testing.expectEqual(null, since.ns);
+    try testing.expectEqual(null, since.elapsed(&clock));
+    // the reading already counted at the moment was asked before it
+    since = .mark(clock.count);
+    since.take(&clock);
+    try testing.expectEqual(null, since.ns);
+    clock.count = 4;
+    clock.ns = 100;
+    since.take(&clock);
+    try testing.expectEqual(100, since.ns);
+    try testing.expectEqual(0, since.elapsed(&clock));
+    // a later reading does not replace it
+    clock.count = 5;
+    clock.ns = 250;
+    since.take(&clock);
+    try testing.expectEqual(100, since.ns);
+    try testing.expectEqual(150, since.elapsed(&clock));
+    // a moment marked again starts again
+    since = .mark(clock.count);
+    try testing.expectEqual(null, since.elapsed(&clock));
+}
 
 test "a guarded time is the host's on a machine on the host's clock, and the machine's own on a counted one, where the host's is only a bound for a machine that has stopped" {
     const s = std.time.ns_per_s;
@@ -861,12 +915,10 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // the machine's clock at the first reading asked after the machine was done, which the
     // wait for the power-off is counted from: a base no earlier than the moment, so that
     // wait is not early by more than a reading is behind the machine
-    var done_readings: u32 = 0;
-    var done_machine_ns: ?u64 = null;
+    var done: Clock.Since = .{};
     // the machine's clock at the first reading asked after its first program was seen
     // started: what a counted start's boot costs of its own time, to what a reading is behind
-    var first_readings: ?u32 = null;
-    var first_ns: ?u64 = null;
+    var first: Clock.Since = .{};
     // a counted machine's own clock, what the guarded times are counted on (`Guard`)
     var clock: Clock = .{};
     var machine_ns: ?u64 = null;
@@ -1053,7 +1105,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                     .both => {
                         keys = .stood_by;
                         done_at = null;
-                        done_machine_ns = null;
+                        done = .{};
                     },
                     .stood_by => {
                         try power.reply(&powerKeys(.{}));
@@ -1068,10 +1120,10 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                 };
                 if (done_at == null) {
                     done_at = Io.Timestamp.now(io, .awake);
-                    done_readings = clock.count;
+                    done = .mark(clock.count);
                 }
-                if (done_machine_ns == null and clock.count > done_readings) done_machine_ns = clock.ns;
-                const since_done: ?u64 = if (machine_ns != null and done_machine_ns != null) machine_ns.? -| done_machine_ns.? else null;
+                done.take(&clock);
+                const since_done = done.elapsed(&clock);
                 if (guard.out(off_seconds, @intCast(done_at.?.untilNow(io, .awake).nanoseconds), since_done)) |by| {
                     out_by = by;
                     break .no_end;
@@ -1079,8 +1131,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             }
         }
         if (waiter.gone.load(.acquire)) break .gone;
-        if (first_readings == null and std.mem.indexOf(u8, console, args.first_program) != null) first_readings = readings_before;
-        if (first_ns == null and first_readings != null and clock.count > first_readings.?) first_ns = clock.ns;
+        if (first.before == null and std.mem.indexOf(u8, console, args.first_program) != null) first = .mark(readings_before);
+        first.take(&clock);
         if (guard.out(args.limit, @intCast(started.untilNow(io, .awake).nanoseconds), machine_ns)) |by| {
             out_by = by;
             break .limit;
@@ -1099,7 +1151,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         facts.clock_ms = ns / std.time.ns_per_ms;
         try say.print("machine's clock {d} ms at its last reading\n", .{facts.clock_ms.?});
     }
-    if (first_ns) |ns| {
+    if (first.ns) |ns| {
         facts.first_ms = ns / std.time.ns_per_ms;
         try say.print("first program by {d} ms of the machine's clock\n", .{facts.first_ms.?});
     }
