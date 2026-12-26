@@ -22,10 +22,10 @@ const tones = @import("tones");
 
 const Arena = deck.arena.Deck;
 const Convert = deck.disk.Convert;
-const decode = deck.disk.decode;
+const decode = core.audio.decoding;
 
 /// The loader's decoding, too large for a stack.
-var decoding: decode.Decoding = .{};
+var decoding: deck.disk.Decoding = .{};
 
 /// How far a decoded MP3's sample may be from the tone's, a part of full scale: the 192
 /// kbit/s encoder's error on these sines, with room (what the encoder at that rate leaves
@@ -86,7 +86,7 @@ fn throughLoader(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, 
     decoding.begin(header);
     for (0..pages) |p| {
         const needs = Convert.needs(@intCast(p), header.rate(), frames);
-        const supplied = decoding.frames(header, window, needs, std.math.maxInt(u64));
+        const supplied = decoding.frames(header, window, needs, std.math.maxInt(u32));
         points[p] = decoding.noted;
         switch (supplied) {
             .ready => |got| for (got, needs.first..) |frame, n| {
@@ -119,7 +119,7 @@ fn throughLoader(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, 
         decoding.resumeAt(header, points[p]);
         const from = decoding.keepFrom(header, needs);
         const resumed: decode.Window = .{ .bytes = bytes[@intCast(from)..], .base = from, .file_bytes = bytes.len, .read_end = true };
-        const got = switch (decoding.frames(header, resumed, needs, std.math.maxInt(u64))) {
+        const got = switch (decoding.frames(header, resumed, needs, std.math.maxInt(u32))) {
             .ready => |got| got,
             .wait, .later, .lost => {
                 std.debug.print("codec-encoded: {s}: page {d} resumed from byte {d} is not had\n", .{ name, p, from });

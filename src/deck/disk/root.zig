@@ -19,9 +19,12 @@ pub const lane = @import("lane.zig");
 pub const request = @import("request.zig");
 pub const io = @import("io.zig");
 pub const Loader = @import("Loader.zig");
-pub const decode = @import("decode.zig");
 /// The arena's conversion: a file's frames at its rate, a page at a time (zlktr-core's).
 pub const Convert = @import("zlktr_core").audio.convert.Convert(@import("config").arena.rate, @import("../arena/root.zig").read.pageFrames(@import("../arena/root.zig").Deck));
+/// The loader's decoding: a file's frames for a page from the bytes of it that have arrived
+/// (zlktr-core's), at the most of a file's frames a page needs and with the MP3 decoder
+/// this program links.
+pub const Decoding = @import("zlktr_core").audio.decoding.Decoding(@import("config").load.source_frames, @import("zlktr_mp3").Decoder);
 pub const preferences = @import("preferences.zig");
 pub const browser = @import("browser.zig");
 
@@ -35,7 +38,14 @@ test {
     _ = request;
     _ = io;
     _ = Loader;
-    _ = decode;
     _ = preferences;
     _ = browser;
+}
+
+test "a page of the deepest file at the highest rate that loads needs no more of its frames than the decoding holds for one" {
+    const config = @import("config");
+    for (config.arena.file_rates) |r| {
+        const needs = Convert.needs(1, r, @import("std").math.maxInt(u32));
+        try @import("std").testing.expect(needs.count <= config.load.source_frames);
+    }
 }

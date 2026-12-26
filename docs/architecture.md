@@ -51,7 +51,7 @@ it today:
 | `sinc` | the windowed-sinc resampler, positions and steps | `engine/block.zig`, `engine/deck.zig`, core's `jog` and `deck`; through core's `audio.convert`, `disk/Loader.zig` |
 | `deck` | a deck's model: its state, what it is sent, an event applied, a block's step and what the block leaves of the deck | `engine/deck.zig`, `engine/command.zig`, `jog/reply.zig` |
 | `audio` | the formats: a file's header, where its audio lies, its embedded picture; a WAV's or an AIFF's frames unpacked, a FLAC frame decoded; the waveforms | `disk/Loader.zig`, `disk/decode.zig` |
-| `zlktr_mp3` (a module of its own: it links minimp3) | an MP3's frames decoded | `disk/decode.zig` |
+| `zlktr_mp3` (a module of its own: it links minimp3) | an MP3's frames decoded | `disk.Decoding` (core's `audio.decoding`) |
 | `ninep` | the 9P server machine and protocol, the client, the link, the opening, pairing and the table of pairs | `net/tree.zig`, `net/pairing.zig`, `files/Files.zig` |
 | `discovery`, `mdns` | finding devices on the local network | `threads/Net.zig`, `net/multicast.zig` |
 | `listing` | the form of a directory's entries, the same from a drive and a peer | `files/dir.zig`, `disk/browser.zig`, `disk/Loader.zig` |

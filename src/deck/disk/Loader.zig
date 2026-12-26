@@ -30,7 +30,8 @@ const waveform = @import("../waveform/overview.zig");
 const detail = @import("../waveform/detail.zig");
 const engine = @import("../engine/root.zig");
 const Convert = @import("root.zig").Convert;
-const decode = @import("decode.zig");
+const Decoding = @import("root.zig").Decoding;
+const decode = core.audio.decoding;
 const io = @import("io.zig");
 const lane_module = @import("lane.zig");
 const volume = @import("volume.zig");
@@ -235,6 +236,9 @@ const Making = struct {
 const Spent = struct {
     /// Its pages' frames had: unpacked, or decoded.
     decode_ns: u64 = 0,
+    /// The longest one frame of a compressed file took to decode, the least that cannot be
+    /// divided.
+    decode_frame_most_ns: u64 = 0,
     /// Its pages made of them: stored, or converted.
     convert_ns: u64 = 0,
     /// Its pages read back and taken into the overview and the rows.
@@ -282,7 +286,7 @@ peer_epoch: u32 = 0,
 closes: [2 * lanes]?files.File = @splat(null),
 /// The load's file decoded, or unpacked, into the frames its pages are made of: used by one
 /// load at a time.
-decoding: decode.Decoding = .{},
+decoding: Decoding = .{},
 /// A page's own frames, for its overview and rows. Used within one call.
 pcm: [page_frames][2]f32 = undefined,
 /// The page being made, as the conversion makes it a block at a time across turns, before
@@ -799,7 +803,17 @@ fn makePages(self: *Loader, until: u64) void {
             // the page's plan, worked once
             const named = Convert.needs(p, info.rate(), info.frames());
             const began = os.sys.monotonicNs();
-            const supplied = self.decoding.frames(info, self.window(load), named, until);
+            // a compressed file's frames are decoded one a call, the clock looked at between:
+            // the turn ends at `until` with the page's frames still wanted, to go on at the next
+            var frame_began = began;
+            const supplied = while (true) {
+                const decoded = self.decoding.frames_decoded;
+                const supply = self.decoding.frames(info, self.window(load), named, 1);
+                const now = os.sys.monotonicNs();
+                if (self.decoding.frames_decoded != decoded) load.spent.decode_frame_most_ns = @max(load.spent.decode_frame_most_ns, now - frame_began);
+                if (supply != .later or now >= until) break supply;
+                frame_began = now;
+            };
             load.spent.decode_ns += os.sys.monotonicNs() - began;
             const source = switch (supplied) {
                 .ready => |frames| frames,
@@ -889,7 +903,7 @@ fn makePages(self: *Loader, until: u64) void {
             const ms = @max((now - lane.asked_ns) / std.time.ns_per_ms, 1);
             log.info("lane {d}: the whole track {s} {d} ms after it was asked: {d} bytes read, {d} kB/s", .{ l, if (lane.streamed) "passed, its share resident," else "resident", ms, load.arrived, load.arrived / ms });
             const spent = load.spent;
-            log.info("lane {d}: on the disk thread: decoding {d} ms (its longest frame {d} us), making the pages {d} ms, the waveforms {d} ms, moving the load window {d} ms ({d} times, {d} kB); its longest turn {d} us", .{ l, spent.decode_ns / std.time.ns_per_ms, self.decoding.frame_most_ns / std.time.ns_per_us, spent.convert_ns / std.time.ns_per_ms, spent.waveform_ns / std.time.ns_per_ms, spent.window_ns / std.time.ns_per_ms, spent.window_moves, spent.window_moved / 1000, spent.turn_most_ns / std.time.ns_per_us });
+            log.info("lane {d}: on the disk thread: decoding {d} ms (its longest frame {d} us), making the pages {d} ms, the waveforms {d} ms, moving the load window {d} ms ({d} times, {d} kB); its longest turn {d} us", .{ l, spent.decode_ns / std.time.ns_per_ms, spent.decode_frame_most_ns / std.time.ns_per_us, spent.convert_ns / std.time.ns_per_ms, spent.waveform_ns / std.time.ns_per_ms, spent.window_ns / std.time.ns_per_ms, spent.window_moves, spent.window_moved / 1000, spent.turn_most_ns / std.time.ns_per_us });
             const clipped = load.clipped +| self.decoding.clipped;
             if (clipped != 0) log.info("lane {d}: {d} samples held to full scale", .{ l, clipped });
             if ((load.find == null and load.marks == null) or load.read_end) return self.endLoad();
@@ -1195,7 +1209,7 @@ fn room(self: *Loader, load: *Load) usize {
         std.debug.assert(config.load.window_move_most + config.load.read_bytes <= config.load.window_bytes);
         // a page's frames, or a FLAC frame of the largest block at 24 bits, waiting for its
         // last bytes is less than a move takes, so it never holds a move up
-        std.debug.assert(decode.source_most * core.audio.pcm.Depth.s24.frameBytes() <= config.load.window_move_most);
+        std.debug.assert(config.load.source_frames * core.audio.pcm.Depth.s24.frameBytes() <= config.load.window_move_most);
         std.debug.assert(core.constants.audio.flac_max_block * core.audio.pcm.Depth.s24.frameBytes() + 1024 <= config.load.window_move_most);
     }
     const free = self.region.len - @as(usize, @intCast(load.arrived - load.base));
