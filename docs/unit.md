@@ -74,8 +74,7 @@ With `-Dcounted=true` the runner asks the emulator for a machine on its counted 
 time a binary measures between two of its own steps is on the machine's clock under any
 host load. It is the same from run to run for work that leaves the other processors idle.
 Where they spin waiting for one, the clock is charged their turns, each at most a quarter
-of the emulator's round of 20 us, and a turn can still be ended early by something of the
-host's (a question of the monitor, the runner's included). The start is not a timed run and is never void. What stays on the host's clock: the
+of the emulator's round of 20 us, and a host timer or event can still end a round early. The start is not a timed run and is never void. What stays on the host's clock: the
 far ends, SSH and the boot server, which wake an idle guest by it, and each graphics core's
 work, so how long the guest waits for a core's event still moves with the host's load.
 
@@ -84,7 +83,7 @@ second of host time, between its other questions (the monitor takes one client),
 answer given 5 s of the host's time, and counts three times on it: the start's
 limit, the wait for the power-off and the wait for the SSH server. A reading is never ahead
 of the machine and the power-off's wait is counted from a reading asked after the machine
-was done, so no guard runs out early by more than a reading is behind the machine (100 ms
+was done, so no guard runs out early by more than a reading is behind the machine (a turn of 5 us
 while the guest runs, to its next timer while it idles). A machine whose clock stands (in standby, halted) or whose monitor
 does not answer the clock's question is ended once the host's clock passes 20 times the
 limit; the runner's other questions of the monitor wait for their answers without a limit,
@@ -96,18 +95,29 @@ carries the option.
 
 A counted boot takes 2.0 to 4.7 s of the machine's clock to the first program, about what
 a boot takes of a quiet host's time, so a counted start's limit is the same number as
-another's. The same root's boot read 3.60 to 3.69 s over five starts. Read on the owner's
-workstation on 2026-12-26, XZ 43c8494 with the lock moved, emulator v20261226-2 at its
-shift of 1 and round of 20 us, the utility kernel, other machines on the host for part of
-it: the whole set passed in 1,043 s of the host's time on one lease place, its ten starts
-ending at 6.4 to 213.1 s of the machine's clock, the longest the 20 test binaries' start.
-A start took about 2 s of the host's time for each of the machine's. Without the round's
-bound (emulator v20261226-1) the same boots read 18 to 41 s and differed between runs of
-one start: the kernel's two passes at the end of its boot that set its memory's
-permissions hold the other processors spinning, and their turns were charged whole
-(the umbrella's `DEVELOPMENT.md`, "Emulator time", the paragraph "The counted boot's
-spread, measured"). Not measured: each of the storage areas alone, and a start under a host load
-over the lease's limit.
+another's. Each start's end on the machine's clock against its limit, the whole set counted
+in one run:
+
+| Start | First program by | Ended at | Limit |
+|---|---|---|---|
+| the 20 test binaries | 4.7 s | 214.4 s | 1,127 s |
+| `boot` | 3.7 s | 6.4 s | 60 s |
+| `boot`, a hung program | 3.6 s | 28.0 s | 90 s |
+| `restart` | 3.7 s | 7.4 s | 60 s |
+| `restart`, standby and the key's start | 3.7 s | 18.9 s | 60 s |
+| `restart`, asked by SIGTERM | 3.7 s | 7.5 s | 60 s |
+| `root` | 3.8 s | 33.1 s | 120 s |
+| `recovery` | 2.0 s | 20.8 s | 180 s |
+| `release`, its volumes laid out | 2.0 s | 5.4 s | 180 s |
+| `release` | 2.6 s | 9.5 s | 120 s |
+
+Read on the owner's workstation on 2026-12-26, XZ b9a9f02, emulator v20261226-2 at its
+shift of 1 and round of 20 us, the utility, recovery and release kernels, one lease place,
+other machines on the host for part of it: exit 0 in 779 s of the host's time. A start took
+1.5 to 2.5 s of the host's time for each of the machine's, the hung program's the most.
+Why the round is bounded is in the umbrella's `DEVELOPMENT.md` ("Emulator time", the
+paragraph "The counted boot's spread, measured"). Not measured: each of the storage areas
+alone, and a start under a host load over the lease's limit.
 
 Not run and void are the runner's status 75, with a last line that says nothing was a
 failure. `zig build` reports the step as failed with its own status, so a caller that is to

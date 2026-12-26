@@ -214,8 +214,8 @@ const off_seconds = 30;
 
 /// How many times a guarded time a counted machine may take of the host's time before it is
 /// called stopped. A counted machine's clock stands while the machine is in standby or
-/// halted, and is not read while its monitor does not answer; the starts read took about
-/// 2 s of the host's time for each of the machine's with other machines on the host. A host
+/// halted, and is not read while its monitor does not answer; the starts read took at most
+/// 2.5 s of the host's time for each of the machine's (docs/unit.md, "The emulator"). A host
 /// bound on it means stopped, never slow.
 const stopped_factor = 20;
 
@@ -263,7 +263,7 @@ const Guard = struct {
 /// holds for this question alone: the program's other questions of the monitor (the power's
 /// state once the machine is done, a stick, the sound, the picture) wait for their answers
 /// without a limit. A reading is never ahead of the machine, and is behind it by up to the
-/// emulator's 100 ms while the guest runs and to its next timer while it idles.
+/// emulator's turn of 5 us while the guest runs and to its next timer while it idles.
 const Clock = struct {
     /// How many readings there have been, the last, and when the last was asked for.
     count: u32 = 0,
