@@ -27,6 +27,9 @@ pub const Event = struct {
     devpath: []const u8,
     subsystem: []const u8,
     devname: []const u8,
+    /// A block device's `DISKSEQ`: which disk it is of all the kernel has had, the same
+    /// for a disk and its partitions. 0 when the event names none.
+    diskseq: u64 = 0,
 };
 
 /// One message as an event. Null when it is not the kernel's form.
@@ -43,6 +46,7 @@ fn parse(message: []const u8) ?Event {
     while (parts.next()) |part| {
         if (value(part, "SUBSYSTEM=")) |v| event.subsystem = v;
         if (value(part, "DEVNAME=")) |v| event.devname = v;
+        if (value(part, "DISKSEQ=")) |v| event.diskseq = std.fmt.parseInt(u64, v, 10) catch 0;
     }
     return event;
 }
@@ -53,16 +57,16 @@ fn value(part: []const u8, key: []const u8) ?[]const u8 {
 
 /// The socket the kernel's events arrive on: readable when one waits. Opened before the
 /// devices it tells of, so nothing that happens to them afterwards is missed. `room` is
-/// the bytes asked of the kernel for events that wait (it gives twice what is asked, and
-/// no less than its own least); null leaves its default. Events past the room are dropped
-/// and the next read says `lost`.
-pub fn open(room: ?u32) error{ UeventSocket, UeventBind, UeventRoom }!i32 {
+/// the bytes asked of the kernel for events that wait (it gives twice what is asked,
+/// no less than its own least and no more than the system's most); null leaves its
+/// default. Events past the room are dropped and the next read says `lost`.
+pub fn open(room: ?u31) error{ UeventSocket, UeventBind, UeventRoom }!i32 {
     const rc = linux.socket(linux.AF.NETLINK, linux.SOCK.DGRAM | linux.SOCK.NONBLOCK | linux.SOCK.CLOEXEC, linux.NETLINK.KOBJECT_UEVENT);
     if (sys.failed(rc)) return error.UeventSocket;
     const fd: i32 = @intCast(rc);
     errdefer sys.close(fd);
     if (room) |bytes| {
-        const asked: c_int = @intCast(bytes);
+        const asked: c_int = bytes;
         if (sys.failed(linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.RCVBUF, std.mem.asBytes(&asked), @sizeOf(c_int)))) return error.UeventRoom;
     }
     const address: linux.sockaddr.nl = .{ .pid = 0, .groups = kernel_group };
@@ -117,6 +121,18 @@ pub const Present = struct {
         /// Its place in the kernel's tree as the link gives it, relative to the class's
         /// directory: the same elements as an event's path, after `../..`.
         devpath: []const u8,
+        /// A block device's `DISKSEQ`, as an event's; 0 when it has none or it could not
+        /// be read.
+        diskseq: u64,
+    };
+
+    /// What became of a device asked for by name.
+    pub const Found = union(enum) {
+        there: Device,
+        /// The class has no device of the name.
+        gone,
+        /// The kernel would not say.
+        unread,
     };
 
     pub fn open(class_dir: [*:0]const u8) ?Present {
@@ -127,17 +143,59 @@ pub const Present = struct {
         self.dir.close();
     }
 
-    /// The next device; null at the end. An entry that is no link, or whose link is longer
-    /// than `link_max`, is passed over. Valid until the next call.
+    /// The next device; null at the end, or when the kernel refuses to list more
+    /// (`cutShort`). An entry that is no link, or whose link is longer than `link_max`, is
+    /// passed over. Valid until the next call of this or of `find`.
     pub fn next(self: *Present) ?Device {
         while (self.dir.next()) |name| {
-            const rc = linux.readlinkat(self.dir.fd, name, &self.link, self.link.len);
-            if (sys.failed(rc) or rc == self.link.len) continue;
-            return .{ .name = name, .devpath = self.link[0..rc] };
+            switch (self.find(name)) {
+                .there => |device| return device,
+                .gone, .unread => {},
+            }
         }
         return null;
     }
+
+    /// The list `next` gave was not all of the class: the kernel refused to list more.
+    pub fn cutShort(self: *const Present) bool {
+        return self.dir.cut_short;
+    }
+
+    /// The device of this name, whatever `next` has given. Valid until the next call of
+    /// this or of `next`.
+    pub fn find(self: *Present, name: [:0]const u8) Found {
+        const rc = linux.readlinkat(self.dir.fd, name, &self.link, self.link.len);
+        if (sys.failed(rc)) return if (linux.errno(rc) == .NOENT) .gone else .unread;
+        if (rc == self.link.len) return .unread;
+        return .{ .there = .{ .name = name, .devpath = self.link[0..rc], .diskseq = self.diskseq(name) } };
+    }
+
+    /// The device's own account of itself (its `uevent` file) is a few short lines.
+    const account_max = 256;
+
+    fn diskseq(self: *const Present, name: []const u8) u64 {
+        var path_buf: [Dir.name_max + "/uevent".len + 1]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/uevent", .{name}, 0) catch return 0;
+        const rc = linux.openat(self.dir.fd, path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+        if (sys.failed(rc)) return 0;
+        const fd: i32 = @intCast(rc);
+        defer sys.close(fd);
+        var account: [account_max]u8 = undefined;
+        return switch (sys.readWhole(fd, &account)) {
+            .whole => |text| seqIn(text),
+            .too_long, .err => 0,
+        };
+    }
 };
+
+/// The `DISKSEQ` of a device's own account of itself, a line a key; 0 when it names none.
+fn seqIn(account: []const u8) u64 {
+    var lines = std.mem.splitScalar(u8, account, '\n');
+    while (lines.next()) |line| {
+        if (value(line, "DISKSEQ=")) |v| return std.fmt.parseInt(u64, v, 10) catch 0;
+    }
+    return 0;
+}
 
 /// Have the kernel say again that each device of a class was added: `class_dir` is the
 /// class's directory in /sys (`/sys/class/block`), and each device there is told `add`,
@@ -186,6 +244,15 @@ test "a change, another action, an event with no device name, and what is not an
     try testing.expectEqualStrings("", c.devname);
     try testing.expect(parse("libudev\x00\xfe\xed\xca\xfe") == null);
     try testing.expect(parse("") == null);
+}
+
+test "a block device's disk is read from its event and from its own account" {
+    const add = "add@/devices/platform/soc/usb1/1-1/1-1.1/host0/block/sda/sda1\x00ACTION=add\x00SUBSYSTEM=block\x00DEVNAME=sda1\x00DEVTYPE=partition\x00DISKSEQ=12\x00PARTN=1\x00SEQNUM=1300\x00";
+    try testing.expectEqual(@as(u64, 12), parse(add).?.diskseq);
+    // an event that names none
+    try testing.expectEqual(@as(u64, 0), parse("add@/devices/virtual/misc/x\x00SUBSYSTEM=misc\x00").?.diskseq);
+    try testing.expectEqual(@as(u64, 12), seqIn("MAJOR=8\nMINOR=1\nDEVNAME=sda1\nDEVTYPE=partition\nDISKSEQ=12\nPARTN=1\n"));
+    try testing.expectEqual(@as(u64, 0), seqIn("MAJOR=1\nMINOR=0\nDEVNAME=ram0\n"));
 }
 
 test "a full buffer says events were lost; an empty socket says none waits" {

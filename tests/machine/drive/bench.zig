@@ -154,7 +154,7 @@ pub const Running = struct {
         peers: ?*deck.core.rt.PublishedList(deck.net.Found, deck.config.net.peers) = null,
         ours: ?deck.net.tree.Uid = null,
         /// The room asked for waiting device events: little, for a case that wants them dropped.
-        events_room: ?u32 = null,
+        events_room: ?u31 = null,
     };
 
     pub fn beginWith(self: *Running, with: With) !void {

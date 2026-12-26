@@ -4,7 +4,7 @@ const uevent = os.uevent;
 
 const testing = std.testing;
 
-test "the socket opens, and with no event waiting the next is null" {
+test "the socket opens, and with no event waiting the next says none" {
     const fd = try uevent.open(null);
     defer os.sys.close(fd);
     var buf: [uevent.max_message]u8 = undefined;

@@ -87,10 +87,13 @@ pub const Shared = struct {
     /// How many times the kernel said it dropped device events, each followed by a look
     /// at every socket afresh: read by any thread.
     events_lost: std.atomic.Value(u32) = .init(0),
+    /// How many removals and additions a drive was told from a look afresh, having not
+    /// heard them: read by any thread.
+    events_made_up: std.atomic.Value(u32) = .init(0),
     /// The room asked of the kernel for device events that wait; null for the kernel's
     /// default, which the program uses. A case that wants events dropped asks for little.
     /// Set before the thread starts.
-    events_room: ?u32 = null,
+    events_room: ?u31 = null,
     /// The counter the thread's ring wakes on: added to by whoever wants its attention.
     wake: i32,
 
@@ -162,6 +165,9 @@ swept: bool = false,
 /// Device events for a block device with a name the kernel does not give: passed over,
 /// and counted.
 passed_over: u32 = 0,
+/// Device events were lost and the sockets are still to be looked at afresh: set at the
+/// loss, and kept while the devices there cannot be listed whole.
+look_owed: bool = false,
 /// What each drive was last said to be, so that a state is logged when it is come to.
 said: [sockets]std.meta.Tag(volume.State) = @splat(.absent),
 /// The settings kept on a drive.
@@ -339,6 +345,7 @@ fn run(self: *Disk, thread: *Thread) !void {
                 .give_up => {},
             },
         };
+        if (self.look_owed) try self.lookAfresh(&all);
         try self.taken(&all);
     }
     log.info("stopped", .{});
@@ -664,7 +671,7 @@ fn kept(self: *Disk, ended: ?preferences.Ended) void {
 
 /// Whether anything is owed that no completion will bring.
 fn owes(self: *const Disk) bool {
-    if (self.browser.waiting() or self.lists_owed or self.plays.waiting()) return true;
+    if (self.browser.waiting() or self.lists_owed or self.plays.waiting() or self.look_owed) return true;
     // a peer being reached has a deadline no completion marks
     if (self.peer_is.state == .reaching) return true;
     for (std.enums.values(Socket)) |socket| {
@@ -706,10 +713,10 @@ fn heard(self: *Disk, all: *Files, fd: i32) !void {
         };
         if (!std.mem.eql(u8, event.subsystem, "block")) continue;
         const socket = board.usb.socketOf(event.devpath) orelse continue;
-        const device = volume.Name.of(event.devname) orelse {
+        const device = (volume.Name.of(event.devname) orelse {
             self.passed_over += 1;
             continue;
-        };
+        }).at(event.diskseq);
         const happened: volume.Event = switch (event.action) {
             // a card put into a reader that was already in is a device to ask, as one added
             .add, .change => .{ .added = device },
@@ -718,37 +725,78 @@ fn heard(self: *Disk, all: *Files, fd: i32) !void {
         };
         try self.apply(all, socket, self.drives[@backingInt(socket)].on(happened));
     }
-    if (lost) try self.lookAfresh(all);
+    if (lost) {
+        const times = self.shared.events_lost.fetchAdd(1, .monotonic) + 1;
+        log.warn("device events were lost ({d} times): each socket is looked at afresh", .{times});
+        self.look_owed = true;
+    }
 }
 
 /// Device events were lost: tell each socket's drive what it missed, from the block
-/// devices that are there now (`volume.Drive.afresh`). Events that came after the list was
-/// read are heard as usual at the next turn; an add or a removal told twice changes nothing.
+/// devices that are there now (`volume.Drive.afresh`). Each device a drive knows of is
+/// asked for by its name, so no length of list can leave one out and have it taken for
+/// pulled; the others are taken from the kernel's list as far as a look holds. Events
+/// that came after the list was read are heard as usual at the next turn; an add or a
+/// removal told twice changes nothing. A list the kernel would not give, or cut short, is
+/// read again at the next turn.
 fn lookAfresh(self: *Disk, all: *Files) !void {
-    const times = self.shared.events_lost.fetchAdd(1, .monotonic) + 1;
-    log.warn("device events were lost ({d} times): each socket is looked at afresh", .{times});
-    var there: [sockets][volume.Drive.afresh_most]volume.Name = undefined;
-    var count: [sockets]usize = @splat(0);
     var present = os.uevent.Present.open("/sys/class/block") orelse {
-        log.err("the block devices there could not be listed: a drive pulled unseen stays until its next event", .{});
+        log.err("the block devices there could not be listed: looked at again shortly", .{});
         return;
     };
+    defer present.close();
+    var there: [sockets][volume.Drive.there_most]volume.Name = undefined;
+    var count: [sockets]usize = @splat(0);
+    var known: [sockets]usize = @splat(0);
+    for (std.enums.values(Socket)) |socket| {
+        const s = @backingInt(socket);
+        var names: [volume.Drive.known_most]volume.Name = undefined;
+        for (self.drives[s].known(&names)) |had| {
+            var text: [volume.Name.max:0]u8 = @splat(0);
+            @memcpy(text[0..had.len], had.slice());
+            const now = switch (present.find(text[0..had.len :0])) {
+                // in another socket now, the name is another stick's
+                .there => |device| if (board.usb.socketOf(device.devpath) == socket) had.at(device.diskseq) else continue,
+                .gone => continue,
+                // nothing says it went: it stands as it was
+                .unread => had,
+            };
+            there[s][count[s]] = now;
+            count[s] += 1;
+        }
+        known[s] = count[s];
+    }
+    var left_out: u32 = 0;
     while (present.next()) |device| {
         const socket = board.usb.socketOf(device.devpath) orelse continue;
-        const block = volume.Name.of(device.name) orelse continue;
+        const block = (volume.Name.of(device.name) orelse {
+            self.passed_over += 1;
+            continue;
+        }).at(device.diskseq);
         const s = @backingInt(socket);
-        if (count[s] == there[s].len) continue;
-        there[s][count[s]] = block;
-        count[s] += 1;
+        // one the drive knows of was asked for by name
+        var names: [volume.Drive.known_most]volume.Name = undefined;
+        for (self.drives[s].known(&names)) |had| {
+            if (had.eql(block)) break;
+        } else {
+            if (count[s] == there[s].len) {
+                left_out += 1;
+                continue;
+            }
+            there[s][count[s]] = block;
+            count[s] += 1;
+        }
     }
-    present.close();
+    if (left_out != 0) log.warn("{d} block devices beside those a look afresh holds were not looked at", .{left_out});
+    self.look_owed = present.cutShort();
+    if (self.look_owed) log.err("the block devices there were not all listed: looked at again shortly", .{});
     for (std.enums.values(Socket)) |socket| {
         const s = @backingInt(socket);
         var events: volume.Drive.Afresh = undefined;
         // the list is made before any of it is fed: feeding changes what the drive knows
-        for (self.drives[s].afresh(there[s][0..count[s]], &events)) |event| {
-            try self.apply(all, socket, self.drives[s].on(event));
-        }
+        const missed = self.drives[s].afresh(there[s][0..count[s]], &events);
+        if (missed.len != 0) _ = self.shared.events_made_up.fetchAdd(@intCast(missed.len), .monotonic);
+        for (missed) |event| try self.apply(all, socket, self.drives[s].on(event));
     }
 }
 

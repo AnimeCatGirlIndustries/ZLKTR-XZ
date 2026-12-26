@@ -7,6 +7,9 @@ const linux = std.os.linux;
 
 const Dir = @This();
 
+/// The kernel's limit on one entry's name (NAME_MAX).
+pub const name_max = 255;
+
 /// The bytes of the kernel's records taken at a time: a few dozen entries.
 pub const records_max = 2048;
 
@@ -16,6 +19,8 @@ records: [records_max]u8 align(@alignOf(linux.dirent64)) = undefined,
 /// The records taken, and how far into them the names have been given.
 got: usize = 0,
 at: usize = 0,
+/// The kernel refused to list more: the names given are not all of them.
+cut_short: bool = false,
 
 /// The directory at `path`, open for its entries; null when it cannot be opened.
 pub fn open(path: [*:0]const u8) ?Dir {
@@ -32,6 +37,7 @@ pub fn next(d: *Dir) ?[:0]const u8 {
     while (true) {
         if (d.at == d.got) {
             const got = linux.getdents64(d.fd, &d.records, d.records.len);
+            if (sys.failed(got)) d.cut_short = true;
             if (sys.failed(got) or got == 0) return null;
             d.got = got;
             d.at = 0;

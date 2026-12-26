@@ -61,10 +61,11 @@ test "a stick already in when the thread starts is met as one plugged later; at 
     far.stickClean(.usb_2);
 }
 
-/// Have the kernel say every block device again, over and over, until `stop`: a burst of
-/// events larger than a small room holds.
+/// Have the kernel say every terminal again, over and over, until `stop`: a burst of events
+/// larger than a small room holds, none of them a block device's, so that what the thread
+/// hears of a stick is only what the kernel said of it once.
 fn flood(stop: *std.atomic.Value(bool)) void {
-    while (!stop.load(.monotonic)) _ = os.uevent.replay("/sys/class/block");
+    while (!stop.load(.monotonic)) _ = os.uevent.replay("/sys/class/tty");
 }
 
 /// Wait until the thread has been told at least once more that events were dropped.
@@ -79,13 +80,35 @@ fn awaitLost(shared: *Disk.Shared, from: u32) !u32 {
     return error.TestUnexpectedResult;
 }
 
-test "device events dropped by the kernel: a stick pulled and one plugged during the burst are each as the socket is" {
+/// Wait until the socket's drive is present from another disk than `was`: the stick that
+/// was there has been let go and the one there now mounted.
+fn awaitAnotherDisk(shared: *Disk.Shared, socket: Socket, was: u64) !volume.Name {
+    const until = os.sys.monotonicNs() + 30 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) {
+        if (said(shared, socket)) |state| switch (state) {
+            .present => |name| if (name.seq != was) return name,
+            else => {},
+        };
+        far.sleepMs(5);
+    }
+    std.debug.print("socket {s}: its drive is still of disk {d}, or none is present\n", .{ socket.device(), was });
+    return error.TestUnexpectedResult;
+}
+
+/// The pulls and plugs made during the burst before the case gives up on a removal and an
+/// addition each being told from a look and not heard.
+const rounds_most = 24;
+
+test "device events dropped by the kernel: a stick pulled and one plugged during the burst are each as the socket is, by what a look afresh told" {
     var running: Running = undefined;
-    // the kernel's least room: a dozen events
+    // the kernel's least room
     try running.beginWith(.{ .events_room = 1 });
     defer running.end();
+    const shared = &running.shared;
     far.stickPlug(.usb_1);
-    const before = try awaitState(&running.shared, .usb_1, .present);
+    const before = try awaitState(shared, .usb_1, .present);
+    // the kernel says which disk the drive is of
+    try testing.expect(before.present.seq != 0);
 
     var stop: std.atomic.Value(bool) = .init(false);
     const flooder = try std.Thread.spawn(.{}, flood, .{&stop});
@@ -94,29 +117,52 @@ test "device events dropped by the kernel: a stick pulled and one plugged during
         stop.store(true, .monotonic);
         flooder.join();
     };
-    // events are being dropped while the drive stands: it stays the drive, mounted
-    var lost = try awaitLost(&running.shared, 0);
-    const still = try awaitState(&running.shared, .usb_1, .present);
+    // events are being dropped while the drive stands: it stays the drive, mounted, and a
+    // look tells it nothing
+    _ = try awaitLost(shared, try awaitLost(shared, 0));
+    const still = try awaitState(shared, .usb_1, .present);
     try testing.expectEqualStrings(before.present.slice(), still.present.slice());
+    try testing.expectEqual(before.present.seq, still.present.seq);
     try testing.expect(mountedAt("/run/stick/1"));
+    try testing.expectEqual(@as(u32, 0), shared.events_made_up.load(.monotonic));
 
-    // pulled during the burst: whether its removal was heard or dropped, the socket is empty
+    // pulled and plugged during the burst, until a look has told a removal that was not
+    // heard and an addition that was not heard: after each the socket is as it is
+    var removal_told = false;
+    var addition_told = false;
+    var rounds: u32 = 0;
+    while (!removal_told or !addition_told) : (rounds += 1) {
+        if (rounds == rounds_most) {
+            std.debug.print("in {d} pulls and plugs during the burst: removal told from a look {}, addition {}\n", .{ rounds, removal_told, addition_told });
+            return error.TestUnexpectedResult;
+        }
+        var told = shared.events_made_up.load(.monotonic);
+        far.stickPull(.usb_1);
+        _ = try awaitState(shared, .usb_1, .absent);
+        try testing.expect(!mountedAt("/run/stick/1"));
+        if (shared.events_made_up.load(.monotonic) != told) removal_told = true;
+
+        told = shared.events_made_up.load(.monotonic);
+        far.stickPlug(.usb_1);
+        _ = try awaitState(shared, .usb_1, .present);
+        try testing.expect(mountedAt("/run/stick/1"));
+        if (shared.events_made_up.load(.monotonic) != told) addition_told = true;
+    }
+
+    // pulled and plugged with no wait between: the names are the same and the disk is
+    // another, so the old mount is let go and the stick there now is the drive
+    const old = (try awaitState(shared, .usb_1, .present)).present;
     far.stickPull(.usb_1);
-    lost = try awaitLost(&running.shared, lost);
-    _ = try awaitState(&running.shared, .usb_1, .absent);
-    try testing.expect(!mountedAt("/run/stick/1"));
-
-    // plugged during the burst: found, whether its additions were heard or dropped
     far.stickPlug(.usb_1);
-    lost = try awaitLost(&running.shared, lost);
-    _ = try awaitState(&running.shared, .usb_1, .present);
+    const new = try awaitAnotherDisk(shared, .usb_1, old.seq);
+    try testing.expect(new.seq > old.seq);
     try testing.expect(mountedAt("/run/stick/1"));
 
     stop.store(true, .monotonic);
     flooder.join();
     ended = true;
     far.stickPull(.usb_1);
-    _ = try awaitState(&running.shared, .usb_1, .absent);
+    _ = try awaitState(shared, .usb_1, .absent);
     far.stickClean(.usb_1);
     try testing.expectEqual(deck.Thread.State.in_place, running.disk.thread.current());
 }
