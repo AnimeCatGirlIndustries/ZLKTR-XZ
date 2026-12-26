@@ -263,7 +263,8 @@ const Guard = struct {
 /// holds for this question alone: the program's other questions of the monitor (the power's
 /// state once the machine is done, a stick, the sound, the picture) wait for their answers
 /// without a limit. A reading is never ahead of the machine, and is behind it by up to the
-/// emulator's turn of 5 us while the guest runs and to its next timer while it idles.
+/// emulator's turn while the guest runs and to its next timer while it idles (docs/unit.md,
+/// "The emulator").
 const Clock = struct {
     /// How many readings there have been, the last, and when the last was asked for.
     count: u32 = 0,
