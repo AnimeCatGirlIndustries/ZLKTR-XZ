@@ -125,16 +125,16 @@ The storage areas, each alone as a start of one test binary:
 
 | Area | First program by | Ended at | Limit | Host's time for the machine |
 |---|---|---|---|---|
-| `files` | 3.7 s | 16.7 s | 200 s | 34.0 s |
-| `drive` | 3.8 s | 89.8 s | 200 s | 192.4 s |
-| `stream` | 3.7 s | 57.2 s | 450 s | 202.7 s |
+| `files` | 3.7 s | 16.7 s | 230 s | 34.0 s |
+| `drive` | 3.8 s | 89.8 s | 230 s | 192.4 s |
+| `stream` | 3.7 s | 57.2 s | 480 s | 202.7 s |
 
 Read on the owner's workstation on 2026-12-26, XZ 3976615, the same emulator, the utility
 kernel, counted, one lease place, other machines on the host; the host's load was not
-recorded. The limit is the binary's own (`zbuild/tests.zig`). `stream` took 3.5 s of the
-host's time for each of the machine's, the most read; whether that is the area or the
-host's load at that run is not measured. Not measured: a start under a host load over the
-lease's limit.
+recorded. The limit is the start's: the binary's budget (`zbuild/tests.zig`) and 30 s for
+the boot. `stream` took 3.5 s of the host's time for each of the machine's, the most read;
+whether that is the area or the host's load at that run is not measured. Not measured: a
+start under a host load over the lease's limit.
 
 Not run and void are the runner's status 75, with a last line that says nothing was a
 failure. `zig build` reports the step as failed with its own status, so a caller that is to
