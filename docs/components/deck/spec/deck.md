@@ -382,7 +382,7 @@ within the track (`here`).
 | `reloop` | looping | leaves the loop and plays on; the loop is `set` | |
 | `reloop` | a loop `set` | to its start, looping | `reloop` |
 | `reloop` | nothing set; empty | refused | |
-| LOOP IN or LOOP OUT down (`Keys.adjust`) | looping | that end moved by the jog (below); the platter has nothing of the jog, and the tracker keeps the touch | `reloop` when an end moved back past the deck sends it to the start |
+| LOOP IN or LOOP OUT down (`Holds.adjust`) | looping | that end moved by the jog (below); the platter has nothing of the jog, and the tracker keeps the touch | `reloop` when an end moved back past the deck sends it to the start |
 | both keys up, or the deck no longer loops | an end being moved | the jog the platter's again, as a scrub's end gives it (`platter.resumed`): held where the deck is if touched, else Free and coasting | |
 | `load`, `unload` | | the cue point the track's first frame, no loop, no preview | |
 

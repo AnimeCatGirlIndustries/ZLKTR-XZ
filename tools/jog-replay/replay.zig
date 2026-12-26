@@ -160,7 +160,7 @@ const Replay = struct {
                 if (start_ms != self.deck.settings.start_ms) try self.level(.{ .start_ms = start_ms });
                 if (lift_ms != self.deck.settings.lift_ms) try self.level(.{ .lift_ms = lift_ms });
                 if (shift != self.deck.shift) try self.level(.{ .shift = shift });
-                if (adjust != self.deck.keys.adjust()) self.keyed(adjust);
+                if (adjust != self.deck.holds.adjust()) self.keyed(adjust);
                 if (quantize != self.deck.quantize) try self.level(.{ .quantize_kept = quantize });
                 if (slip != self.deck.slip) try self.level(.slip);
                 if (!std.mem.eql(u8, ppm, "-")) {
@@ -328,8 +328,13 @@ const Replay = struct {
     /// The loop key the deck holds down, as an older trace says it: set, and the deck told
     /// an event that changes nothing else, so that the jog is the loop's or the platter's.
     fn keyed(self: *Replay, adjust: engine.command.Adjust) void {
-        self.deck.keys.loop_in = adjust == .in;
-        self.deck.keys.loop_out = adjust == .out;
+        // a key that is down already keeps what it holds: only a change is made
+        if ((adjust == .in) != self.deck.holds.on(.loop_in)) {
+            if (adjust == .in) self.deck.holds.begin(.loop_in, .down) else self.deck.holds.end(.loop_in);
+        }
+        if ((adjust == .out) != self.deck.holds.on(.loop_out)) {
+            if (adjust == .out) self.deck.holds.begin(.loop_out, .down) else self.deck.holds.end(.loop_out);
+        }
         self.apply(.{ .command = .{ .shift = self.deck.shift } });
     }
 
@@ -488,8 +493,8 @@ test "a history as the program writes it: the loop keys are the deck's from thei
         "c 10 load 100000 0 0",
         "c 20 loop_in 0 0 0",
     }, &out);
-    try testing.expect(r.deck.keys.loop_in and r.deck.keys.waiting());
-    try testing.expectEqual(engine.command.Adjust.in, r.deck.keys.adjust());
+    try testing.expect(r.deck.holds.on(.loop_in) and r.deck.holds.waiting());
+    try testing.expectEqual(engine.command.Adjust.in, r.deck.holds.adjust());
     r.following = false;
     try r.take("h 720 0 1", 3);
     try testing.expect(r.following);
@@ -502,7 +507,7 @@ test "a history as the program writes it: the loop keys are the deck's from thei
     try testing.expect(!r.following);
     try r.take("c 830 pad 0 0 1", 7);
     try testing.expect(r.following);
-    try testing.expectEqual(engine.command.Adjust.none, r.deck.keys.adjust());
+    try testing.expectEqual(engine.command.Adjust.none, r.deck.holds.adjust());
     try testing.expect(std.mem.indexOf(u8, out.buffered(), "h 720 0 1\n") != null);
     try testing.expect(std.mem.indexOf(u8, out.buffered(), "c 800 loop_in_up 0 0 0\n") != null);
 }
@@ -515,14 +520,14 @@ test "a history written while the controls timed the holds: its adjust lines set
         "c 20 loop_in 0 0 0",
         "c 20 adjust 0 0 1",
     }, &out);
-    try testing.expectEqual(engine.command.Adjust.in, r.deck.keys.adjust());
+    try testing.expectEqual(engine.command.Adjust.in, r.deck.holds.adjust());
     r.following = false;
     try r.take("c 720 loop_in_held 0 0 0", 4);
     try testing.expect(r.following);
     try r.take("c 800 adjust 0 0 2", 5);
-    try testing.expectEqual(engine.command.Adjust.out, r.deck.keys.adjust());
+    try testing.expectEqual(engine.command.Adjust.out, r.deck.holds.adjust());
     try r.take("c 900 adjust 0 0 0", 6);
-    try testing.expectEqual(engine.command.Adjust.none, r.deck.keys.adjust());
+    try testing.expectEqual(engine.command.Adjust.none, r.deck.holds.adjust());
     r.following = false;
     try r.take("c 1700 loop_double 0 0 0", 7);
     try testing.expect(r.following);
