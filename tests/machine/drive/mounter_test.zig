@@ -41,7 +41,7 @@ fn mountedAt(dir: []const u8) bool {
 
 test "the helper mounts a stick for its socket and hands over its root; an unmount with a file held is refused to the end of its tries, and made once it is closed; a gone stick's still held is detached" {
     const socket: Socket = .usb_1;
-    const events = try os.uevent.open();
+    const events = try os.uevent.open(null);
     defer os.sys.close(events);
     var mounter: Mounter = undefined;
     try mounter.init();
@@ -106,7 +106,7 @@ test "the helper mounts a stick for its socket and hands over its root; an unmou
 
 test "what a program before left mounted under the sticks' directory is swept; a block device that will not mount is answered with no root" {
     const socket: Socket = .usb_2;
-    const events = try os.uevent.open();
+    const events = try os.uevent.open(null);
     defer os.sys.close(events);
     const name = try bench.plugged(events, socket);
 

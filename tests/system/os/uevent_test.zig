@@ -5,10 +5,10 @@ const uevent = os.uevent;
 const testing = std.testing;
 
 test "the socket opens, and with no event waiting the next is null" {
-    const fd = try uevent.open();
+    const fd = try uevent.open(null);
     defer os.sys.close(fd);
     var buf: [uevent.max_message]u8 = undefined;
-    try testing.expectEqual(@as(?uevent.Event, null), uevent.next(fd, &buf));
+    try testing.expectEqual(uevent.Next.none, uevent.next(fd, &buf));
 }
 
 test "the devices of a class are told to say again that they were added; a class that is not there is null" {

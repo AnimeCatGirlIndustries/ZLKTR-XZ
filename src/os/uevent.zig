@@ -52,27 +52,92 @@ fn value(part: []const u8, key: []const u8) ?[]const u8 {
 }
 
 /// The socket the kernel's events arrive on: readable when one waits. Opened before the
-/// devices it tells of, so nothing that happens to them afterwards is missed.
-pub fn open() error{ UeventSocket, UeventBind }!i32 {
+/// devices it tells of, so nothing that happens to them afterwards is missed. `room` is
+/// the bytes asked of the kernel for events that wait (it gives twice what is asked, and
+/// no less than its own least); null leaves its default. Events past the room are dropped
+/// and the next read says `lost`.
+pub fn open(room: ?u32) error{ UeventSocket, UeventBind, UeventRoom }!i32 {
     const rc = linux.socket(linux.AF.NETLINK, linux.SOCK.DGRAM | linux.SOCK.NONBLOCK | linux.SOCK.CLOEXEC, linux.NETLINK.KOBJECT_UEVENT);
     if (sys.failed(rc)) return error.UeventSocket;
     const fd: i32 = @intCast(rc);
     errdefer sys.close(fd);
+    if (room) |bytes| {
+        const asked: c_int = @intCast(bytes);
+        if (sys.failed(linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.RCVBUF, std.mem.asBytes(&asked), @sizeOf(c_int)))) return error.UeventRoom;
+    }
     const address: linux.sockaddr.nl = .{ .pid = 0, .groups = kernel_group };
     if (sys.failed(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.nl)))) return error.UeventBind;
     return fd;
 }
 
-/// The next waiting event, or null when none waits. Its strings are valid until the next
-/// call with the same buffer. A message that is not the kernel's form is passed over.
-pub fn next(fd: i32, buf: *[max_message]u8) ?Event {
+/// What a read of the socket gave.
+pub const Next = union(enum) {
+    event: Event,
+    /// Nothing waits.
+    none,
+    /// The kernel had no room for an event and dropped it (`ENOBUFS`): something was added
+    /// or removed and will never be told. What still waits is read as usual; the hearer
+    /// then looks at what is there (`Present`).
+    lost,
+};
+
+/// The next waiting event. Its strings are valid until the next call with the same
+/// buffer. A message that is not the kernel's form is passed over.
+pub fn next(fd: i32, buf: *[max_message]u8) Next {
     while (true) {
         switch (sys.read(fd, buf)) {
-            .bytes => |got| if (parse(got)) |event| return event,
-            .err => |e| if (e != .INTR) return null,
+            .bytes => |got| if (parse(got)) |event| return .{ .event = event },
+            .err => |e| if (taken(e)) |end| return end,
         }
     }
 }
+
+/// What a failed read means; null for one to make again.
+fn taken(e: linux.E) ?Next {
+    return switch (e) {
+        .INTR => null,
+        .NOBUFS => .lost,
+        else => .none,
+    };
+}
+
+/// The devices of a class that are there now, one at a time: what a hearer reads after
+/// events were lost. `class_dir` is the class's directory in /sys (`/sys/class/block`),
+/// where each device is a link to its place in the kernel's tree.
+pub const Present = struct {
+    dir: Dir,
+    link: [link_max]u8 = undefined,
+
+    /// A block device behind the hub is about 130 bytes from the class's directory.
+    const link_max = 512;
+
+    pub const Device = struct {
+        /// The device's name, as an event's `DEVNAME`.
+        name: []const u8,
+        /// Its place in the kernel's tree as the link gives it, relative to the class's
+        /// directory: the same elements as an event's path, after `../..`.
+        devpath: []const u8,
+    };
+
+    pub fn open(class_dir: [*:0]const u8) ?Present {
+        return .{ .dir = Dir.open(class_dir) orelse return null };
+    }
+
+    pub fn close(self: *Present) void {
+        self.dir.close();
+    }
+
+    /// The next device; null at the end. An entry that is no link, or whose link is longer
+    /// than `link_max`, is passed over. Valid until the next call.
+    pub fn next(self: *Present) ?Device {
+        while (self.dir.next()) |name| {
+            const rc = linux.readlinkat(self.dir.fd, name, &self.link, self.link.len);
+            if (sys.failed(rc) or rc == self.link.len) continue;
+            return .{ .name = name, .devpath = self.link[0..rc] };
+        }
+        return null;
+    }
+};
 
 /// Have the kernel say again that each device of a class was added: `class_dir` is the
 /// class's directory in /sys (`/sys/class/block`), and each device there is told `add`,
@@ -121,4 +186,13 @@ test "a change, another action, an event with no device name, and what is not an
     try testing.expectEqualStrings("", c.devname);
     try testing.expect(parse("libudev\x00\xfe\xed\xca\xfe") == null);
     try testing.expect(parse("") == null);
+}
+
+test "a full buffer says events were lost; an empty socket says none waits" {
+    try testing.expectEqual(Next.lost, taken(.NOBUFS).?);
+    try testing.expectEqual(Next.none, taken(.AGAIN).?);
+    // an interrupted read is made again
+    try testing.expect(taken(.INTR) == null);
+    // any other error ends the turn's reading as an empty socket does
+    try testing.expectEqual(Next.none, taken(.BADF).?);
 }

@@ -27,9 +27,16 @@ pub fn awaitBlock(events: i32, action: os.uevent.Action, socket: Socket) !Name {
     const until = os.sys.monotonicNs() + found_within_ns;
     var buf: [os.uevent.max_message]u8 = undefined;
     while (os.sys.monotonicNs() < until) {
-        const event = os.uevent.next(events, &buf) orelse {
-            far.sleepMs(5);
-            continue;
+        const event = switch (os.uevent.next(events, &buf)) {
+            .event => |event| event,
+            .none => {
+                far.sleepMs(5);
+                continue;
+            },
+            .lost => {
+                std.debug.print("device events were lost while one was waited for\n", .{});
+                return error.TestUnexpectedResult;
+            },
         };
         if (event.action != action or !std.mem.eql(u8, event.subsystem, "block")) continue;
         if (board.usb.socketOf(event.devpath) != socket) continue;
@@ -146,6 +153,8 @@ pub const Running = struct {
         held: ?*deck.core.rt.Published(deck.disk.preferences.Preferences) = null,
         peers: ?*deck.core.rt.PublishedList(deck.net.Found, deck.config.net.peers) = null,
         ours: ?deck.net.tree.Uid = null,
+        /// The room asked for waiting device events: little, for a case that wants them dropped.
+        events_room: ?u32 = null,
     };
 
     pub fn beginWith(self: *Running, with: With) !void {
@@ -160,6 +169,7 @@ pub const Running = struct {
         self.shared.preferences = with.held;
         self.shared.peers = with.peers;
         self.shared.ours = with.ours;
+        self.shared.events_room = with.events_room;
         self.disk.init(&self.shared, &tracks, region.?);
         try self.disk.start();
         try testing.expectEqual(deck.Thread.Placed.in_place, self.disk.thread.awaitInPlace(5 * std.time.ns_per_s));

@@ -43,7 +43,7 @@ test "a stick plugged while the thread runs is found, mounted and said to be pre
 
 test "a stick already in when the thread starts is met as one plugged later; at the stop it is let go and nothing is left mounted" {
     // in before the thread exists: found by the events the thread has the kernel say again
-    const events = try os.uevent.open();
+    const events = try os.uevent.open(null);
     defer os.sys.close(events);
     const name = try bench.plugged(events, .usb_2);
 
@@ -59,6 +59,66 @@ test "a stick already in when the thread starts is met as one plugged later; at 
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, running.disk.thread.current());
     try bench.pulled(events, .usb_2, &name);
     far.stickClean(.usb_2);
+}
+
+/// Have the kernel say every block device again, over and over, until `stop`: a burst of
+/// events larger than a small room holds.
+fn flood(stop: *std.atomic.Value(bool)) void {
+    while (!stop.load(.monotonic)) _ = os.uevent.replay("/sys/class/block");
+}
+
+/// Wait until the thread has been told at least once more that events were dropped.
+fn awaitLost(shared: *Disk.Shared, from: u32) !u32 {
+    const until = os.sys.monotonicNs() + 30 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) {
+        const now = shared.events_lost.load(.monotonic);
+        if (now > from) return now;
+        far.sleepMs(5);
+    }
+    std.debug.print("no device event was dropped: the room is not small enough for the burst\n", .{});
+    return error.TestUnexpectedResult;
+}
+
+test "device events dropped by the kernel: a stick pulled and one plugged during the burst are each as the socket is" {
+    var running: Running = undefined;
+    // the kernel's least room: a dozen events
+    try running.beginWith(.{ .events_room = 1 });
+    defer running.end();
+    far.stickPlug(.usb_1);
+    const before = try awaitState(&running.shared, .usb_1, .present);
+
+    var stop: std.atomic.Value(bool) = .init(false);
+    const flooder = try std.Thread.spawn(.{}, flood, .{&stop});
+    var ended = false;
+    defer if (!ended) {
+        stop.store(true, .monotonic);
+        flooder.join();
+    };
+    // events are being dropped while the drive stands: it stays the drive, mounted
+    var lost = try awaitLost(&running.shared, 0);
+    const still = try awaitState(&running.shared, .usb_1, .present);
+    try testing.expectEqualStrings(before.present.slice(), still.present.slice());
+    try testing.expect(mountedAt("/run/stick/1"));
+
+    // pulled during the burst: whether its removal was heard or dropped, the socket is empty
+    far.stickPull(.usb_1);
+    lost = try awaitLost(&running.shared, lost);
+    _ = try awaitState(&running.shared, .usb_1, .absent);
+    try testing.expect(!mountedAt("/run/stick/1"));
+
+    // plugged during the burst: found, whether its additions were heard or dropped
+    far.stickPlug(.usb_1);
+    lost = try awaitLost(&running.shared, lost);
+    _ = try awaitState(&running.shared, .usb_1, .present);
+    try testing.expect(mountedAt("/run/stick/1"));
+
+    stop.store(true, .monotonic);
+    flooder.join();
+    ended = true;
+    far.stickPull(.usb_1);
+    _ = try awaitState(&running.shared, .usb_1, .absent);
+    far.stickClean(.usb_1);
+    try testing.expectEqual(deck.Thread.State.in_place, running.disk.thread.current());
 }
 
 test "two sticks, one a socket: each is its own drive, and pulling one leaves the other present" {
@@ -207,7 +267,7 @@ fn leave(comptime name: []const u8, bytes: []const u8) !void {
 test "a pull between the rename over deck.conf's two changes is repaired before the file is read: the part file removed, the staged file given the name and read" {
     // what a pull at that moment leaves, made on the stick mounted here before the thread
     // starts: no deck.conf, a whole staged file, and a part file of a write after it
-    const events = try os.uevent.open();
+    const events = try os.uevent.open(null);
     defer os.sys.close(events);
     const name = try bench.plugged(events, .usb_1);
     var device_buf: [48]u8 = undefined;

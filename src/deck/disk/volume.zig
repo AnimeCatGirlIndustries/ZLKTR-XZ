@@ -294,6 +294,71 @@ pub const Drive = struct {
         };
     }
 
+    /// The most block devices one socket is asked about after events were lost: a disk and
+    /// its partitions, twice over.
+    pub const afresh_most = 8;
+
+    /// What `afresh` tells: a removal for each device known of, an addition for each there.
+    pub const Afresh = [1 + waiting_most + afresh_most]Event;
+
+    /// After device events were lost: what this socket's drive is to be told so that it
+    /// stands as if it had heard them, given the block devices now in its socket, in the
+    /// kernel's order. A device it knows of (in hand, or waiting) that is not there was
+    /// removed; one there that it does not know of was added, where an addition means
+    /// something to the state. A drive that is mounted, being mounted or let go looks at
+    /// nothing beside it, and a stick that would not unmount and is still in has its own
+    /// disk and partitions beside it: told as added they would be taken for a new stick,
+    /// and the old one detached under its files. Of `there`, the first `afresh_most` are
+    /// looked at. Feed each to `on`, in order.
+    pub fn afresh(self: *const Drive, there: []const Name, out: *Afresh) []const Event {
+        const now = there[0..@min(there.len, afresh_most)];
+        var len: usize = 0;
+        if (self.inHand()) |name| {
+            if (!among(now, name)) {
+                out[len] = .{ .removed = name };
+                len += 1;
+            }
+        }
+        for (self.waiting[0..self.waiting_len]) |name| {
+            if (among(now, name)) continue;
+            out[len] = .{ .removed = name };
+            len += 1;
+        }
+        const takes = switch (self.state) {
+            .absent, .refused, .checking, .leaving => true,
+            .mounting, .present, .ejected => false,
+            // pulled unseen, what is there now is another stick's: the unmount is tried again
+            .stuck => |name| !among(now, name),
+        };
+        if (takes) for (now) |name| {
+            if (self.knows(name)) continue;
+            out[len] = .{ .added = name };
+            len += 1;
+        };
+        return out[0..len];
+    }
+
+    /// The device the state names, if it names one.
+    fn inHand(self: *const Drive) ?Name {
+        return switch (self.state) {
+            .absent => null,
+            .checking, .present, .ejected, .stuck => |name| name,
+            .refused => |refused| refused.name,
+            .mounting => |mounting| mounting.name,
+            .leaving => |leaving| leaving.name,
+        };
+    }
+
+    fn knows(self: *const Drive, name: Name) bool {
+        if (self.inHand()) |have| if (have.eql(name)) return true;
+        return among(self.waiting[0..self.waiting_len], name);
+    }
+
+    fn among(names: []const Name, name: Name) bool {
+        for (names) |have| if (have.eql(name)) return true;
+        return false;
+    }
+
     fn wait(self: *Drive, name: Name) void {
         for (self.waiting[0..self.waiting_len]) |have| if (have.eql(name)) return;
         if (self.waiting_len == waiting_most) {
@@ -551,4 +616,77 @@ test "more devices than can wait are counted, never taken for nothing" {
     try testing.expectEqual(@as(u32, 0), d.overlooked);
     _ = d.on(.{ .added = Name.of("sda5").? });
     try testing.expectEqual(@as(u32, 1), d.overlooked);
+}
+
+fn expectEvents(want: []const Event, have: []const Event) !void {
+    try testing.expectEqual(want.len, have.len);
+    for (want, have) |w, h| {
+        try testing.expectEqual(std.meta.activeTag(w), std.meta.activeTag(h));
+        switch (w) {
+            .added => |name| try testing.expectEqualStrings(name.slice(), h.added.slice()),
+            .removed => |name| try testing.expectEqualStrings(name.slice(), h.removed.slice()),
+            else => unreachable,
+        }
+    }
+}
+
+test "events lost: a drive pulled unseen is removed, and leaves as one seen pulled" {
+    var d = try presentDrive();
+    var events: Drive.Afresh = undefined;
+    const told = d.afresh(&.{}, &events);
+    try expectEvents(&.{.{ .removed = sda1 }}, told);
+    try expectEffects(&.{.detach}, d.on(told[0]));
+    try testing.expectEqual(Why.pulled, d.state.leaving.why);
+}
+
+test "events lost: a stick plugged unseen is added, its disk before its partition as listed" {
+    var d: Drive = .{};
+    var events: Drive.Afresh = undefined;
+    const told = d.afresh(&.{ sda, sda1 }, &events);
+    try expectEvents(&.{ .{ .added = sda }, .{ .added = sda1 } }, told);
+    try expectEffects(&.{.{ .check = sda }}, d.on(told[0]));
+    try expectEffects(&.{}, d.on(told[1]));
+}
+
+test "events lost: what the drive knows of and is still there is told nothing" {
+    var d = try presentDrive();
+    var events: Drive.Afresh = undefined;
+    // a mounted drive and its disk beside it: nothing beside the drive is looked at
+    try expectEvents(&.{}, d.afresh(&.{ sda, sda1 }, &events));
+
+    // one in hand and one waiting, both still there
+    var c: Drive = .{};
+    _ = c.on(.{ .added = sda });
+    _ = c.on(.{ .added = sda1 });
+    try expectEvents(&.{}, c.afresh(&.{ sda, sda1 }, &events));
+    // the waiting one gone: forgotten
+    try expectEvents(&.{.{ .removed = sda1 }}, c.afresh(&.{sda}, &events));
+}
+
+test "events lost: a stick that would not unmount and is still in is not taken for a new one" {
+    var d = try presentDrive();
+    _ = d.on(.eject);
+    _ = d.on(.quiet);
+    _ = d.on(.{ .unmounted = false });
+    try testing.expectEqualStrings("sda1", d.state.stuck.slice());
+    var events: Drive.Afresh = undefined;
+    // still in, its disk and another partition beside it: nothing is told, so the unmount
+    // is not tried again as for a pulled stick
+    try expectEvents(&.{}, d.afresh(&.{ sda, sda1, sda2 }, &events));
+    // pulled unseen and another stick in: its devices are added, and the first tries the
+    // unmount again before the socket is used, as at a plug that was heard
+    const sdb = Name.of("sdb").?;
+    const told = d.afresh(&.{sdb}, &events);
+    try expectEvents(&.{ .{ .removed = sda1 }, .{ .added = sdb } }, told);
+    try expectEffects(&.{}, d.on(told[0]));
+    try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, d.on(told[1]));
+}
+
+test "events lost: more devices than a socket's list holds are told as far as the list goes" {
+    var d: Drive = .{};
+    var there: [Drive.afresh_most + 3]Name = undefined;
+    var text: [8]u8 = undefined;
+    for (&there, 0..) |*name, i| name.* = Name.of(std.fmt.bufPrint(&text, "sd{c}", .{@as(u8, @intCast('a' + i))}) catch unreachable).?;
+    var events: Drive.Afresh = undefined;
+    try testing.expectEqual(@as(usize, Drive.afresh_most), d.afresh(&there, &events).len);
 }

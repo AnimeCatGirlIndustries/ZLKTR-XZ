@@ -203,6 +203,7 @@ says effects (`check`, `mount`, `attach`, `detach`, `unmount`).
 | The first that holds exFAT is the drive | every block device added in the socket, a disk and each partition, is checked; once one is the drive nothing beside it is looked at |
 | A device added while another is in hand waits | `Drive.waiting_most` (4), oldest first; one more is counted in `overlooked` |
 | An answer names its device | a sector's answer applies only to the device still in hand |
+| Events the kernel dropped are made up | the events' socket says so (`ENOBUFS`, `os.uevent.Next.lost`). The thread reads what still waits, then lists the block devices there (`os.uevent.Present`, `/sys/class/block`) and tells each socket's drive what it missed (`Drive.afresh`): a device it knows of that is gone was removed, one there that it does not know of was added. A drive mounted, being mounted or let go is told of nothing beside it, and a stick that would not unmount and is still in is not told of its own devices, which would read as a new stick. At most `Drive.afresh_most` (8) devices a socket; counted in `Shared.events_lost` and logged. The room the kernel keeps for waiting events is its default; `Shared.events_room` asks for another, which a case uses to have events dropped |
 
 ## What the thread is asked, and what a lane says
 

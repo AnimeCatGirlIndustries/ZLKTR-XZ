@@ -84,6 +84,13 @@ pub const Shared = struct {
     peer: rt.Published(Outgoing) = .{},
     /// The navigator's page, published only when it changes.
     browser: rt.Published(navigator.View) = .{},
+    /// How many times the kernel said it dropped device events, each followed by a look
+    /// at every socket afresh: read by any thread.
+    events_lost: std.atomic.Value(u32) = .init(0),
+    /// The room asked of the kernel for device events that wait; null for the kernel's
+    /// default, which the program uses. A case that wants events dropped asks for little.
+    /// Set before the thread starts.
+    events_room: ?u32 = null,
     /// The counter the thread's ring wakes on: added to by whoever wants its attention.
     wake: i32,
 
@@ -219,7 +226,7 @@ fn run(self: *Disk, thread: *Thread) !void {
     var all: Files = .init(&io);
 
     // the events' socket first, so that nothing that happens from here is missed
-    const events = try os.uevent.open();
+    const events = try os.uevent.open(self.shared.events_room);
     defer os.sys.close(events);
     const nodes_fd = os.sys.open(nodes_dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse return error.NoDeviceNodes;
     defer os.sys.close(nodes_fd);
@@ -684,10 +691,19 @@ fn settled(self: *const Disk) bool {
 }
 
 /// The kernel's device events, every one that waits: a block device added to, changed in,
-/// or removed from a socket.
+/// or removed from a socket. If the kernel dropped one, each socket is then looked at.
 fn heard(self: *Disk, all: *Files, fd: i32) !void {
     var buf: [os.uevent.max_message]u8 = undefined;
-    while (os.uevent.next(fd, &buf)) |event| {
+    var lost = false;
+    while (true) {
+        const event = switch (os.uevent.next(fd, &buf)) {
+            .event => |event| event,
+            .none => break,
+            .lost => {
+                lost = true;
+                continue;
+            },
+        };
         if (!std.mem.eql(u8, event.subsystem, "block")) continue;
         const socket = board.usb.socketOf(event.devpath) orelse continue;
         const device = volume.Name.of(event.devname) orelse {
@@ -701,6 +717,38 @@ fn heard(self: *Disk, all: *Files, fd: i32) !void {
             .other => continue,
         };
         try self.apply(all, socket, self.drives[@backingInt(socket)].on(happened));
+    }
+    if (lost) try self.lookAfresh(all);
+}
+
+/// Device events were lost: tell each socket's drive what it missed, from the block
+/// devices that are there now (`volume.Drive.afresh`). Events that came after the list was
+/// read are heard as usual at the next turn; an add or a removal told twice changes nothing.
+fn lookAfresh(self: *Disk, all: *Files) !void {
+    const times = self.shared.events_lost.fetchAdd(1, .monotonic) + 1;
+    log.warn("device events were lost ({d} times): each socket is looked at afresh", .{times});
+    var there: [sockets][volume.Drive.afresh_most]volume.Name = undefined;
+    var count: [sockets]usize = @splat(0);
+    var present = os.uevent.Present.open("/sys/class/block") orelse {
+        log.err("the block devices there could not be listed: a drive pulled unseen stays until its next event", .{});
+        return;
+    };
+    while (present.next()) |device| {
+        const socket = board.usb.socketOf(device.devpath) orelse continue;
+        const block = volume.Name.of(device.name) orelse continue;
+        const s = @backingInt(socket);
+        if (count[s] == there[s].len) continue;
+        there[s][count[s]] = block;
+        count[s] += 1;
+    }
+    present.close();
+    for (std.enums.values(Socket)) |socket| {
+        const s = @backingInt(socket);
+        var events: volume.Drive.Afresh = undefined;
+        // the list is made before any of it is fed: feeding changes what the drive knows
+        for (self.drives[s].afresh(there[s][0..count[s]], &events)) |event| {
+            try self.apply(all, socket, self.drives[s].on(event));
+        }
     }
 }
 
