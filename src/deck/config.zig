@@ -608,7 +608,7 @@ pub const waveform = struct {
 /// The loader: a track read from a drive into the arena (src/deck/disk/Loader.zig).
 pub const load = struct {
     /// The most of a file's frames one page needs: a page at the highest rate taken, with
-    /// the conversion's reach either side (a test of the loader's holds it to that).
+    /// the conversion's reach either side (a test in `disk/root.zig` holds it to that).
     pub const source_frames = 9 * 1024;
 
     /// The load region: a window of a file's bytes, read ahead of the decoder, one load at

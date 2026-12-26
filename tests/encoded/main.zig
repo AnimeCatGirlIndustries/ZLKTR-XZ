@@ -1,7 +1,7 @@
 //! The decoders against the reference encoders' own output: each named tone (tools/tones.zig)
 //! as the pinned encoders made it (zbuild/encoded.zig), its frames had as the loader has
-//! them (`disk.decode`, each page's in turn as `disk.Convert` names them, the whole file
-//! held), and every sample of both channels compared with the tone's own. A FLAC is
+//! them (`disk.Decoding`, core's `audio.decoding`, each page's in turn as `disk.Convert`
+//! names them, the whole file held), and every sample of both channels compared with the tone's own. A FLAC is
 //! lossless: every sample is the same, at 24-bit scale. An MP3 is not: its length is the
 //! tone's exactly (the encoder's delay and padding taken off, as the loader takes them),
 //! every sample within `mp3_band` of the tone's, which a start misplaced by one sample would
@@ -22,7 +22,6 @@ const tones = @import("tones");
 
 const Arena = deck.arena.Deck;
 const Convert = deck.disk.Convert;
-const decode = core.audio.decoding;
 
 /// The loader's decoding, too large for a stack.
 var decoding: deck.disk.Decoding = .{};
@@ -81,8 +80,8 @@ fn throughLoader(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, 
     var given = try std.DynamicBitSetUnmanaged.initEmpty(arena, frames);
     const length: u32 = @intCast(core.units.framesAt(header.frames(), header.rate(), deck.config.arena.rate));
     const pages = std.math.divCeil(u32, length, deck.arena.read.pageFrames(Arena)) catch unreachable;
-    const window: decode.Window = .{ .bytes = bytes, .file_bytes = bytes.len, .read_end = true };
-    const points = try arena.alloc(?decode.Point, pages);
+    const window: core.audio.decoding.Window = .{ .bytes = bytes, .file_bytes = bytes.len, .read_end = true };
+    const points = try arena.alloc(?core.audio.decoding.Point, pages);
     decoding.begin(header);
     for (0..pages) |p| {
         const needs = Convert.needs(@intCast(p), header.rate(), frames);
@@ -118,7 +117,7 @@ fn throughLoader(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, 
         }
         decoding.resumeAt(header, points[p]);
         const from = decoding.keepFrom(header, needs);
-        const resumed: decode.Window = .{ .bytes = bytes[@intCast(from)..], .base = from, .file_bytes = bytes.len, .read_end = true };
+        const resumed: core.audio.decoding.Window = .{ .bytes = bytes[@intCast(from)..], .base = from, .file_bytes = bytes.len, .read_end = true };
         const got = switch (decoding.frames(header, resumed, needs, std.math.maxInt(u32))) {
             .ready => |got| got,
             .wait, .later, .lost => {
@@ -137,7 +136,7 @@ fn throughLoader(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, 
 /// A FLAC through the loader's decoding: its header as the tone is, and every sample the
 /// tone's at 24-bit scale. False, with the line that says where, when anything is not.
 fn flac(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, tone: tones.Tone) !bool {
-    const header = core.audio.parse(decode.Window{ .bytes = bytes, .file_bytes = bytes.len, .read_end = true }) catch |e| {
+    const header = core.audio.parse(core.audio.decoding.Window{ .bytes = bytes, .file_bytes = bytes.len, .read_end = true }) catch |e| {
         std.debug.print("codec-encoded: {s}: its header is refused ({t})\n", .{ name, e });
         return false;
     };
@@ -172,7 +171,7 @@ fn flac(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, tone: ton
 /// tone's, every sample within `mp3_band` of the tone's, each channel's pitch within
 /// `pitch_band_hz`.
 fn mp3(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, tone: tones.Tone) !bool {
-    const header = core.audio.parse(decode.Window{ .bytes = bytes, .file_bytes = bytes.len, .read_end = true }) catch |e| {
+    const header = core.audio.parse(core.audio.decoding.Window{ .bytes = bytes, .file_bytes = bytes.len, .read_end = true }) catch |e| {
         std.debug.print("codec-encoded: {s}: its header is refused ({t})\n", .{ name, e });
         return false;
     };

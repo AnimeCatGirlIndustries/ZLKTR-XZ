@@ -31,7 +31,6 @@ const detail = @import("../waveform/detail.zig");
 const engine = @import("../engine/root.zig");
 const Convert = @import("root.zig").Convert;
 const Decoding = @import("root.zig").Decoding;
-const decode = core.audio.decoding;
 const io = @import("io.zig");
 const lane_module = @import("lane.zig");
 const volume = @import("volume.zig");
@@ -160,7 +159,7 @@ comptime {
 }
 
 /// A resume point of none: the page's frames are had from the file's start.
-const from_start: decode.Point = .{ .byte = std.math.maxInt(u32), .frame = 0 };
+const from_start: core.audio.decoding.Point = .{ .byte = std.math.maxInt(u32), .frame = 0 };
 
 /// The load that holds the region.
 const Load = struct {
@@ -299,7 +298,7 @@ rows_out: detail.Detail = .{},
 /// A page a streamed track's first pass makes past the share, not kept.
 scratch: [Arena.page_bytes]u8 = undefined,
 /// Each lane's pages' resume points, noted as its track's first pass makes them.
-points: [lanes][Arena.max_track_pages]decode.Point = undefined,
+points: [lanes][Arena.max_track_pages]core.audio.decoding.Point = undefined,
 
 /// Make the loader's value, in place. Every lane says it is empty.
 pub fn init(self: *Loader, arena: *Arena, all: *io.Files, drives: *const [sockets]volume.Drive, said: *[lanes]rt.Published(Said), overviews: *[lanes]rt.Published(waveform.Overview), details: *[lanes]rt.Published(detail.Detail), artworks: *[lanes]rt.Published(lane_module.Artwork), marks: *[lanes]rt.Published(lane_module.Marks), region: []u8) void {
@@ -684,7 +683,7 @@ fn showArt(self: *Loader, l: u8) void {
 }
 
 /// What has arrived of the load's file: the window's bytes.
-fn window(self: *const Loader, load: *const Load) decode.Window {
+fn window(self: *const Loader, load: *const Load) core.audio.decoding.Window {
     return .{ .bytes = self.region[0..@intCast(load.arrived - load.base)], .base = load.base, .file_bytes = load.file_bytes, .read_end = load.read_end };
 }
 
