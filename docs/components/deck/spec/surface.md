@@ -171,6 +171,19 @@ this tree pins.
 The node's name is the kernel's and the emulator's as well: one landing across the
 projects, with the kernel key that adds the lights' level.
 
+## Which clock
+
+| A time here | is measured on |
+|---|---|
+| An input's time, the timer's deadlines, `motion_ms`, a hold | the program's monotonic clock: the unit's on the unit, the guest's on the emulator. An event node's record carries the kernel's own stamp on that clock, so a key sent over the emulator's monitor needs no stamp of the sender's |
+| A frame | the display's frame events, counted: "no frame with nothing changed" is none painted over a count of frame events, and the rate with a deck playing is frames painted for frame events seen |
+| At most 63 motion steps a second | publications counted against the program's monotonic clock, whatever the rate motion was sent at; with it, the motion summed equals the motion sent |
+| Liveness, `display.lost_ms` | the program's monotonic clock |
+| A control's change within one audio turn | the kernel's stamp of the transfer and the program's monotonic clock at the step: one clock |
+
+No machine case of this surface asserts a time on the host's clock: a host-side wait is for
+an event (a reader's node open, a node gone) and means hung when it runs out, never slow.
+
 ## How it is checked
 
 | Check | Where |
