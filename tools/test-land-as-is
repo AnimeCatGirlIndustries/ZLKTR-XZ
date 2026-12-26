@@ -28,7 +28,7 @@ def commit(repo, name, text):
     return git(repo, "rev-parse", "HEAD")
 
 
-def landing(root, as_is):
+def landing(root, as_is, merged=False):
     """A branch of documents landed while another landing moves origin's main under the lock:
     the landing's exit status and output, the branch's commit before, and the repositories."""
     origin, work, other = root / "origin.git", root / "work", root / "other"
@@ -41,6 +41,12 @@ def landing(root, as_is):
     git(root, "clone", "-q", str(origin), str(other))
     git(work, "switch", "-qc", "topic")
     ours = commit(work, "ours.md", "ours\n")
+    if merged:   # a merge of the branch's own, on a main that does not move
+        git(work, "switch", "-qc", "side", "main")
+        commit(work, "side.md", "side\n")
+        git(work, "switch", "-q", "topic")
+        git(work, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+        ours = git(work, "rev-parse", "HEAD")
     tools = root / "tools"
     tools.mkdir()
     for name in ("land", "land-lock.sh"):
@@ -50,8 +56,10 @@ def landing(root, as_is):
         fcntl.flock(lock, fcntl.LOCK_EX)
         with subprocess.Popen(["bash", str(tools / "land")], cwd=work, env=env, text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as land:
-            theirs = commit(other, "theirs.md", "theirs\n")
-            git(other, "push", "-q", "origin", "main")
+            theirs = git(other, "rev-parse", "HEAD")
+            if not merged:
+                theirs = commit(other, "theirs.md", "theirs\n")
+                git(other, "push", "-q", "origin", "main")
             fcntl.flock(lock, fcntl.LOCK_UN)
             out = land.communicate(timeout=120)[0]
     return land.returncode, out, ours, theirs, origin, work
@@ -67,6 +75,12 @@ with tempfile.TemporaryDirectory(prefix="land as is ") as temp:
     assert git(work, "rev-parse", "HEAD") == ours, out                          # the very commit
     assert git(work, "rev-parse", "--abbrev-ref", "HEAD") == "topic", out
     assert not (work / ".git" / "rebase-merge").exists() and not (work / ".git" / "rebase-apply").exists()
+    assert git(work, "status", "--porcelain") == "", out
+
+    code, out, ours, theirs, origin, work = landing(root / "merged", "1", merged=True)
+    assert code == 68, (code, out)
+    assert "the rebase would rewrite this branch" in out.strip().splitlines()[-1], out
+    assert git(origin, "rev-parse", "main") == theirs and git(work, "rev-parse", "HEAD") == ours, out
     assert git(work, "status", "--porcelain") == "", out
 
     for name, value in (("unset", None), ("other", "yes")):                     # 1 only

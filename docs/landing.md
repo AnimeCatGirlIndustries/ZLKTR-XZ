@@ -47,5 +47,7 @@ branch only as it is. Where main has moved since the branch was based, so that
 the rebase would make commits CI has not read, it rebases nothing, builds
 nothing, pushes nothing, leaves the branch on its commit and ends 68. Whoever
 ran it rebases the branch onto the new main, pushes it, waits for CI on the new
-commit and lands again. Any other value, or none, rebases as before.
+commit and lands again. A branch with a merge of its own, which the rebase
+would flatten, ends 68 the same way and says so. Any other value, or none,
+rebases as before.
 Run `python3 tools/test-land-as-is` to check both locally.

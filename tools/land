@@ -12,7 +12,8 @@
 #
 # ZLKTR_LAND_AS_IS=1 (the umbrella's tools/land sets it: it has read the checks of the very
 # commit) lands the branch only as it is: where main has moved so that the rebase would make
-# other commits, nothing is rebased, built or pushed, and the landing ends 68. Any other
+# other commits (or the branch holds a merge the rebase would flatten), nothing is built or
+# pushed, the branch stays on its commit, and the landing ends 68. Any other
 # value, or none, rebases as above.
 #
 # Run in a worktree, it lands through the main checkout, which holds `main`. Run in a main
@@ -78,9 +79,11 @@ if [ "${ZLKTR_LAND_AS_IS:-}" = 1 ]; then
 fi
 git rebase main || { git rebase --abort; echo "land: $branch does not rebase onto main; rebase it by hand" >&2; exit 66; }
 if [ "${ZLKTR_LAND_AS_IS:-}" = 1 ] && [ "$(git rev-parse HEAD)" != "$as_it_was" ]; then
-    # a rebase onto a main the branch holds leaves it as it is; one that did not is undone
+    # a rebase onto a main the branch holds leaves it as it is, unless the branch has a
+    # merge of its own, which the rebase flattens: that is undone
     git reset -q --hard "$as_it_was"
-    moved
+    echo "land: the rebase would rewrite this branch (a merge of its own?) and ZLKTR_LAND_AS_IS is set: nothing was landed" >&2
+    exit 68
 fi
 
 changed=$(git diff --name-only main...HEAD)
