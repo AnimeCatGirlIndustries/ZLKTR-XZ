@@ -680,8 +680,8 @@ test "every row lies inside its link's checked bytes and no two rows of a link r
             try testing.expect(apart or bits_apart);
         }
     }
-    // the power controller's fifty-five: each deck's slider, SHIFT, JOG MODE, TEMPO RESET,
-    // TEMPO RANGE, LOOP IN, LOOP OUT, RELOOP, SLIP and knob, its four pad mode keys, its eight pads, 4 BEAT,
+    // the power controller's fifty-seven: each deck's slider, SHIFT, JOG MODE, TEMPO RESET,
+    // TEMPO RANGE, LOOP IN, LOOP OUT, RELOOP, SLIP, REV and knob, its four pad mode keys, its eight pads, 4 BEAT,
     // CALL next and previous, MEMORY and DELETE, and the standby key
     try testing.expectEqual(@as(usize, 57), max_changes);
 }

@@ -296,9 +296,13 @@ pub fn step(state: *State, input: Input) Effects {
                 },
                 // REV pressed and let go: the deck's own to read. With SHIFT up, as the deck
                 // holds it from its `shift` level, the press turns its direction over; with
-                // SHIFT down it begins a censor that the let-go ends.
-                .reverse => |deck| if (!change.level) {
-                    effects.add(.{ .deck = .{ .deck = deck, .command = if (change.value != 0) .reverse else .reverse_up } });
+                // SHIFT down it begins a censor that the let-go ends. Found up after a gap is its
+                // let-go too, as a pad's: a censor whose let-go the gap lost ends, and a deck
+                // with none passes over it.
+                .reverse => |deck| if (change.value == 0) {
+                    effects.add(.{ .deck = .{ .deck = deck, .command = .reverse_up } });
+                } else if (!change.level) {
+                    effects.add(.{ .deck = .{ .deck = deck, .command = .reverse } });
                 },
                 // A pad mode key pressed, a pad going down and a pad coming up are each the
                 // deck's event: what a pad does is the deck's mode's, and which pads it
@@ -1514,9 +1518,10 @@ test "a pad mode key pressed is its deck's event, the mode the deck's own: no pa
     try testing.expectEqual(before, state);
 }
 
-test "REV pressed and REV let go are each its deck's event: the deck turns its direction over or, with SHIFT as the deck holds it, begins a censor the let-go ends; found down, nothing" {
+test "REV pressed and REV let go are each its deck's event: the deck turns its direction over or, with SHIFT as the deck holds it, begins a censor the let-go ends; found down, nothing; found up, its let-go, which ends a censor whose let-go a gap lost" {
     var state: State = .{};
     try expectNothing(step(&state, level(.{ .reverse = .right }, 1)));
+    try expectCommand(.right, .reverse_up, step(&state, level(.{ .reverse = .right }, 0)));
     try expectCommand(.right, .reverse, step(&state, changed(.{ .reverse = .right }, 1)));
     try expectCommand(.right, .reverse_up, step(&state, changed(.{ .reverse = .right }, 0)));
     try expectCommand(.left, .reverse, step(&state, changed(.{ .reverse = .left }, 1)));

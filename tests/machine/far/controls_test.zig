@@ -56,10 +56,10 @@ const Levels = struct {
 const Events = struct {
     list: [2 * engine.command.Ring.capacity]engine.Command = undefined,
     len: u32 = 0,
-    /// LOOP IN, LOOP OUT and 4 BEAT as their events left them. A key found up is sent as its
+    /// LOOP IN, LOOP OUT, 4 BEAT and REV as their events left them. A key found up is sent as its
     /// let-go, at a link's first reply too; a deck that holds no such key passes it over,
     /// and so does this.
-    down: [3]bool = @splat(false),
+    down: [4]bool = @splat(false),
     /// The pads as their events left them, a bit a pad: a pad found up is sent as its let-go
     /// the same way.
     pads: u8 = 0,
@@ -86,6 +86,8 @@ const Events = struct {
             .loop_out_up => .{ 1, false },
             .four_beat => .{ 2, true },
             .four_beat_up => .{ 2, false },
+            .reverse => .{ 3, true },
+            .reverse_up => .{ 3, false },
             else => return false,
         };
         const was = self.down[key];
