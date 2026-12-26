@@ -432,6 +432,10 @@ noise alone in USB 1's root, the page cache dropped, the deck program stopped:
 A page of 4,096 frames converted from 48,000 Hz on the audio core: 5,399 us mean, 5,473 us
 worst.
 
+The longest frame in the table is `decodeOne` alone, as it was measured. The loader's log
+line now times the whole call that decodes one frame (`disk.Decoding.frames` handed one
+frame), the letting go of earlier frames with it, and only a call that decoded a frame.
+
 ## Tests
 
 Pure tests sit beside the code and run in the `deck` binary; system tests in
