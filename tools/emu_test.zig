@@ -259,8 +259,11 @@ const Guard = struct {
 /// thread that asks it anything: the monitor takes one client and refuses a second, so the
 /// clock is read between this program's other questions and never beside them. A question
 /// is given `answer_s` of the host's time, so a monitor that takes the connection and never
-/// answers costs that and not the run: the guard's host bound then ends the start. A reading
-/// is never ahead of the machine.
+/// answers costs that and not the run: the guard's host bound then ends the start. That
+/// holds for this question alone: the program's other questions of the monitor (the power's
+/// state once the machine is done, a stick, the sound, the picture) wait for their answers
+/// without a limit. A reading is never ahead of the machine, and is behind it by up to the
+/// emulator's 100 ms while the guest runs.
 const Clock = struct {
     /// How many readings there have been, the last, and when the last was asked for.
     count: u32 = 0,
@@ -276,7 +279,7 @@ const Clock = struct {
     fn look(self: *Clock, arena: std.mem.Allocator, io: Io, monitor: []const u8) void {
         if (self.asked) |at| if (at.untilNow(io, .awake).nanoseconds < every_ms * std.time.ns_per_ms) return;
         self.asked = Io.Timestamp.now(io, .awake);
-        self.ns = Qmp.askWithin(arena, io, monitor, u64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine\",\"property\":\"clock-ns\"}}", answer_s) catch return;
+        self.ns = Qmp.askWithin(arena, monitor, u64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine\",\"property\":\"clock-ns\"}}", answer_s) catch return;
         self.count += 1;
     }
 
@@ -855,11 +858,11 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     var out_by: Guard.By = .host;
     // the machine's clock at the first reading asked after the machine was done, which the
     // wait for the power-off is counted from: a base no earlier than the moment, so that
-    // wait is never early
+    // wait is not early by more than a reading is behind the machine
     var done_readings: u32 = 0;
     var done_machine_ns: ?u64 = null;
     // the machine's clock at the first reading asked after its first program was seen
-    // started: what a counted start's boot costs of its own time, at most
+    // started: what a counted start's boot costs of its own time, to what a reading is behind
     var first_readings: ?u32 = null;
     var first_ns: ?u64 = null;
     // a counted machine's own clock, what the guarded times are counted on (`Guard`)
@@ -1231,8 +1234,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
 ///
 /// SSH is on the host's clock whatever the machine's. On a machine on the host's clock the
 /// server is waited for until the start's limit. On a counted one it is waited for while the
-/// start's limit has not run out on the machine's clock (`Guard`), each connection given what
-/// is left of the host's bound, and a connection that is made is kept through `counted_alive`
+/// start's limit has not run out on the machine's clock (`Guard`), each connection given the
+/// limit in the host's seconds inside what is left of the host's bound, and a connection that is made is kept through `counted_alive`
 /// unanswered probes where another is kept through 3: a guest busy on its own clock answers
 /// the host late.
 fn askOverSsh(arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8, started: Io.Timestamp, guard: Guard, clock: *Clock, monitor: []const u8, wrong: *std.Io.Writer) !void {
@@ -1244,8 +1247,11 @@ fn askOverSsh(arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8,
         const answer = while (true) {
             // the server is waited for as long as the start has left, its greeting too: a
             // machine slow to answer is waited for, and only the start's own limit ends it
+            // (a counted machine's server is given the limit in the host's seconds at each
+            // try, inside what is left of the host's bound: whether there is another try
+            // is the guard's, on the machine's clock)
             const bound_s: i96 = if (guard.counted) @as(i96, args.limit) * stopped_factor else args.limit;
-            const left_s = @max(1, bound_s - @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_s));
+            const left_s = @min(@as(i96, args.limit), @max(1, bound_s - @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_s)));
             const alive = try std.fmt.allocPrint(arena, "ServerAliveCountMax={d}", .{@as(u32, if (guard.counted) counted_alive else 3)});
             const connect = try std.fmt.allocPrint(arena, "ConnectTimeout={d}", .{left_s});
             const got = try ranWithInput(arena, io, &.{
@@ -2326,23 +2332,32 @@ const Qmp = struct {
         return parsed.@"return";
     }
 
-    /// `ask`, with each of the monitor's lines given `seconds` of the host's time: a line
-    /// that has not come by then is `error.NoAnswer`. The lines are read from the socket
-    /// itself, each wait a poll with that limit.
-    fn askWithin(arena: std.mem.Allocator, io: Io, socket: []const u8, comptime Answer: type, command: []const u8, seconds: u31) !Answer {
-        const address = try Io.net.UnixAddress.init(socket);
-        const stream = try address.connect(io);
-        defer stream.close(io);
-        var out: [256]u8 = undefined;
-        var writer = stream.writer(io, &out);
-        var lines: Lines = .{ .fd = stream.socket.handle, .wait_ms = @as(i32, seconds) * std.time.ms_per_s };
+    /// `ask`, with the connection, each write and each of the monitor's lines given `seconds`
+    /// of the host's time: a line that has not come by then is `error.NoAnswer`. The socket
+    /// is this function's own, each wait for a line a poll with that limit.
+    fn askWithin(arena: std.mem.Allocator, socket: []const u8, comptime Answer: type, command: []const u8, seconds: u31) !Answer {
+        const posix = std.posix;
+        var address: posix.sockaddr.un = .{ .family = posix.AF.UNIX, .path = @splat(0) };
+        if (socket.len >= address.path.len) return error.NameTooLong;
+        @memcpy(address.path[0..socket.len], socket);
+        // the system's own calls: the connection has a limit only where it is set on the
+        // socket before it is made
+        const sys = posix.system;
+        const made = sys.socket(posix.AF.UNIX, posix.SOCK.STREAM, 0);
+        if (posix.errno(made) != .SUCCESS) return error.NoSocket;
+        const fd: posix.fd_t = @intCast(made);
+        defer _ = sys.close(fd);
+        // the connection and each write have the same limit as a line: a monitor whose queue
+        // of connections is full holds a connect as one that says nothing holds a read
+        const within: posix.timeval = .{ .sec = seconds, .usec = 0 };
+        try posix.setsockopt(fd, posix.SOL.SOCKET, posix.SO.SNDTIMEO, std.mem.asBytes(&within));
+        if (posix.errno(sys.connect(fd, @ptrCast(&address), @sizeOf(posix.sockaddr.un))) != .SUCCESS) return error.NoConnection;
+        var lines: Lines = .{ .fd = fd, .wait_ms = @as(i32, seconds) * std.time.ms_per_s };
         _ = try lines.next();
-        try writer.interface.writeAll("{\"execute\":\"qmp_capabilities\"}\n");
-        try writer.interface.flush();
+        try lines.say("{\"execute\":\"qmp_capabilities\"}\n");
         _ = try lines.answer();
-        try writer.interface.writeAll(command);
-        try writer.interface.writeAll("\n");
-        try writer.interface.flush();
+        try lines.say(command);
+        try lines.say("\n");
         const line = try arena.dupe(u8, try lines.answer());
         const parsed = try std.json.parseFromSliceLeaky(struct { @"return": Answer }, arena, line, .{ .ignore_unknown_fields = true });
         return parsed.@"return";
@@ -2372,6 +2387,15 @@ const Qmp = struct {
                 const got = try std.posix.read(self.fd, self.held[self.len..]);
                 if (got == 0) return error.EndOfStream;
                 self.len += got;
+            }
+        }
+
+        fn say(self: *Lines, text: []const u8) !void {
+            var sent: usize = 0;
+            while (sent < text.len) {
+                const rc = std.posix.system.write(self.fd, text[sent..].ptr, text.len - sent);
+                if (std.posix.errno(rc) != .SUCCESS) return error.NotSaid;
+                sent += @intCast(rc);
             }
         }
 
@@ -2802,8 +2826,9 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     // the sound far end is a test's to ask: only in a start of tests
     if (args.sound and args.names.len == 0) return error.Usage;
     // and so is the machine's picture
-    if (args.timed and args.counted) return error.Usage;
     if (args.picture and args.names.len == 0) return error.Usage;
+    // a counted start is not a timed run
+    if (args.timed and args.counted) return error.Usage;
     // a restart is a first program's start: told when the switch comes back on, or asked by
     // the first program with the switch never moved, everything said before it
     if (args.ends != .shutdown and args.names.len != 0) return error.Usage;
@@ -3061,10 +3086,14 @@ test "a monitor that takes the connection and never answers costs the clock's qu
     var silent = try address.listen(io, .{});
     defer silent.deinit(io);
     const began = Io.Timestamp.now(io, .awake);
-    try testing.expect(std.meta.isError(Qmp.askWithin(arena, io, socket, u64, "{}", 1)));
-    const took_ns = began.untilNow(io, .awake).nanoseconds;
-    try testing.expect(took_ns >= std.time.ns_per_s);
+    try testing.expectError(error.NoAnswer, Qmp.askWithin(arena, socket, u64, "{}", 1));
+    try testing.expect(began.untilNow(io, .awake).nanoseconds >= std.time.ns_per_s);
+    // asked until the listener's queue of connections is full and past it: every question
+    // comes back, none with a reading
+    var asked: u32 = 0;
+    while (asked < 8) : (asked += 1) try testing.expect(std.meta.isError(Qmp.askWithin(arena, socket, u64, "{}", 1)));
     var clock: Clock = .{};
+    clock.look(arena, io, socket);
     try testing.expectEqual(null, clock.reading());
 }
 

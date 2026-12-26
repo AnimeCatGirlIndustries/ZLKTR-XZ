@@ -81,27 +81,32 @@ second of host time, between its other questions (the monitor takes one client),
 answer given 5 s of the host's time, and counts three times on it: the start's
 limit, the wait for the power-off and the wait for the SSH server. A reading is never ahead
 of the machine and the power-off's wait is counted from a reading asked after the machine
-was done, so no guard runs out early. A machine whose clock stands (in standby, halted) or
-whose monitor no longer answers is ended once the host's clock passes 20 times the limit,
+was done, so no guard runs out early by more than a reading is behind the machine (100 ms
+while the guest runs). A machine whose clock stands (in standby, halted) or whose monitor
+does not answer the clock's question is ended once the host's clock passes 20 times the
+limit; the runner's other questions of the monitor wait for their answers without a limit,
 and the line that says a time ran out names the clock it ran out on. An SSH connection is
-given the host's bound to be made and is kept through 2 minutes of unanswered probes. A
+given the limit in the host's seconds at each try and is kept through 2 minutes of unanswered probes. A
 pass's line carries the machine's clock at its last reading and at the first reading asked
 after its first program was seen started; a failed counted start's line to run it again
 carries the option.
 
 A counted boot costs the machine's clock far more than a boot costs the host's: 18 to 41 s
 to the first program, against about 4 s of a quiet host's time, so a counted start's limit
-holds 80 s for each boot where another holds 30, the recovery's two starts for two. The
+holds 80 s for each boot where another holds 30, the recovery's start, which boots twice, for two. The
 same start's boot differs between runs: of two starts of the tests' machine in one run, one
 reached `/init` at 15.3 s of the kernel's own time and the other at 38.1 s, alike to 9 ms
-until 1.6 s and alike again after `/init`. Read on the owner's workstation on 2026-12-26,
+until 1.6 s and alike again after `/init`. The time goes in the kernel's two passes at the
+end of its boot that set its memory's permissions with the other processors held spinning:
+a counted machine charges its clock every processor's instructions, the spinning ones'
+too, a turn at a time, and how long a turn lasts differs (the kernel project's measurement
+on this emulator; a question of the monitor ends a turn, the runner's included). Read on the owner's workstation on 2026-12-26,
 XZ e7931ee with the counted guards, emulator v20261226-1 at its shift of 1, the utility
 kernel, other machines on the host for part of it: the whole set passed in 1,110 s of the
 host's time on one lease place, its ten starts ending at 27.6 to 234.9 s of the machine's
-clock, the longest the 20 test binaries' start and the recovery's two at 60.0 and 31.1 s.
-A start took at most 2.1 s of the host's time for each of the machine's. Not measured: what
-the kernel waits for in the boot's two windows that differ, each of the storage areas
-alone, and a start under a host load over the lease's limit.
+clock, the longest the 20 test binaries' start and the recovery's at 60.0 s.
+A start took at most 2.1 s of the host's time for each of the machine's. Not measured: each of the
+storage areas alone, and a start under a host load over the lease's limit.
 
 Not run and void are the runner's status 75, with a last line that says nothing was a
 failure. `zig build` reports the step as failed with its own status, so a caller that is to

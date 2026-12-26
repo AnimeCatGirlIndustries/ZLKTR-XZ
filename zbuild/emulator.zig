@@ -698,7 +698,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     if (s.areas.contains(.release)) {
         const volume = system.image(b, root.image(b, root.utility(b, s.supervisor, s.deck), public));
         const layout = root.image(b, recovery.description(b, s.recovery), public);
-        start(b, run, &groups, recovery.kernel_variant, layout, s.wait, recovery_s + countedBoots(b, 1), "the area release, its volumes laid out");
+        start(b, run, &groups, recovery.kernel_variant, layout, s.wait, recovery_s, "the area release, its volumes laid out");
         run.addArgs(&.{ "--area", "release", "--nand", releaseChip(b), "--nand-blank", b.fmt("{d}", .{flash.chip_file_bytes}) });
         for (root_says) |text| run.addArgs(&.{ "--says", text });
         for (recovery_off_says) |text| run.addArgs(&.{ "--off-says", text });
