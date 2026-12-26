@@ -84,7 +84,8 @@ pub const Rendered = struct {
     ended: bool,
     /// A scrub jumped the playhead at the block's start: a cut.
     jumped: bool = false,
-    /// A jump that waited for its beat was taken at the block's start: its cut.
+    /// A cut made at the block's start: a jump that waited for its beat taken, or a scan's
+    /// skip.
     taken: ?Cut = null,
     /// The frames a held platter ran ahead of the deck past the greatest step, given up.
     given_up: u32 = 0,

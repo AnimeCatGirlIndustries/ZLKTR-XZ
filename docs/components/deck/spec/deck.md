@@ -115,7 +115,7 @@ track's marks are held beside it, not in it. Others read the report.
 | `tempo` | `ppm`, the deck's one tempo in parts a million; `range`, its range's place in core's `control.tempo.ranges_ppm`; `locked`; `caught`, whether the slider writes it; `slider`, the last place seen |
 | `settings` | `brake_ms`, `start_ms`, `lift_ms`, each set by its event |
 | `shift` | SHIFT held, set by `shift` |
-| `holds` | what is held down or stands for a time, one slot each (`Holds`): CUE's preview, the hand, a loop or a pad that has the deck away in slip, LOOP IN and LOOP OUT down, the holds of LOOP IN and 4 BEAT that wait their time, a censor, and each SEARCH key down with its time. The deck's own, set by the keys' events going down and coming up, let go by `released` (core's `docs/spec/deck.md`, "Holds") |
+| `holds` | what is held down or stands for a time, one slot each (`Holds`): CUE's preview, the hand, a loop or a pad that has the deck away in slip, LOOP IN and LOOP OUT down, the holds of LOOP IN and 4 BEAT that wait their time, a censor, and each SEARCH key down with its time or, scanning, its count of blocks heard since its last skip. The deck's own, set by the keys' events going down and coming up, let go by `released` (core's `docs/spec/deck.md`, "Holds") |
 | `quantize`, `slip`, `reverse` | QUANTIZE, SLIP and the direction: turned over by `quantize`, `slip` and `reverse`; QUANTIZE set by `quantize_kept`. A load makes the direction forward |
 | `platter` | the platter's state, a union: `free`, `nudge`, `held`, `spin`, `scrub`, each with what it keeps ([controls.md](controls.md), "The states") |
 | `track` | `empty`, or `loaded`: the track's load of its lane (`arena.Loaded`), its length, `at` (where the next block starts), `transport` (`stopped` or `playing`), `motor`, `step` (the step the last block ended at), `slid`, `made_as` (the platter's state the last block was made in) |
@@ -197,7 +197,7 @@ Two calls for every deck, the step and the making (`step`, then `make`).
 | The deck | Its block |
 |---|---|
 | empty | silence; nothing is read; the platter's machine still runs |
-| stopped, its motor at rest, the platter free | a step of 0: silence, the position held |
+| stopped, its motor at rest, the platter free | a step of 0: silence, the position held; while a SEARCH key scans it, the tempo's step |
 | moving | made at its step ([below](#a-blocks-step)); its position after it is the block's answer |
 | run off its track's end | stopped there, its motor and step 0; counted once (`Counts.ended`) |
 | run back off its track's start | rests on its first frame, its transport kept |
