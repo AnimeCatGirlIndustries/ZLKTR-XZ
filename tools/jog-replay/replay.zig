@@ -403,9 +403,11 @@ comptime {
 /// on, LOOP IN, LOOP OUT and RELOOP read the grid too.
 fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
     return switch (kind) {
-        .load, .unload, .tempo_reset, .pad_up, .pad_mode, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slide, .tempo_range, .tempo_range_kept, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released, .reverse, .reverse_up, .search => false,
+        .load, .unload, .tempo_reset, .pad_up, .pad_mode, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slide, .tempo_range, .tempo_range_kept, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released, .reverse, .reverse_up => false,
         .loop_in, .loop_out, .reloop => quantize,
-        .pad, .four_beat, .loop_store, .loop_call, .loop_delete, .search_up => true,
+        // a SEARCH key's tap reads the grid at its let-go; its press goes with it, or the
+        // replay's deck would hold a key that never comes up
+        .pad, .four_beat, .loop_store, .loop_call, .loop_delete, .search, .search_up => true,
     };
 }
 

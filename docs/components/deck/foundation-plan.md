@@ -150,7 +150,7 @@ base runs there at all; it needs no flash write.
 3. Take stock's documented key rules as the defaults: LOOP IN held 700 ms
    makes a four-beat loop; 4 BEAT while looping doubles, with SHIFT halves,
    held 700 ms makes eight beats; LOOP OUT and RELOOP ignore SHIFT; SEARCH
-   repeats after 330 ms; SYNC holds at 1,000 ms.
+   down 330 ms is a hold and no tap; SYNC holds at 1,000 ms.
 
 Check: the step's and the control map's tests move with the code and pass
 in Core. A machine case presses a pad on a deck whose track has marks.

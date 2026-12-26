@@ -1545,6 +1545,8 @@ test "a SEARCH key going down and coming up are each its deck's event with its w
     try expectNothing(step(&state, tickAt(10 + 10_000)));
     try expectCommand(.right, .{ .search_up = .forward }, step(&state, changedAt(.{ .search_forward = .right }, 0, 20)));
     try expectCommand(.left, .{ .search = .back }, step(&state, changed(.{ .search_back = .left }, 1)));
+    try expectCommand(.left, .{ .search = .forward }, step(&state, changed(.{ .search_forward = .left }, 1)));
+    try expectCommand(.right, .{ .search_up = .back }, step(&state, changed(.{ .search_back = .right }, 0)));
     try testing.expectEqual(@as(u32, 0), state.changed);
 }
 
