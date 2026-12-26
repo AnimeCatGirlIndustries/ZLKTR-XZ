@@ -29,15 +29,17 @@ Run `python3 tools/test-land-lock` to check contention and crash recovery locall
 The checks' builds are capped, since `zig build` and `zig build test` each start as
 many compilers as the host has processors (the ARM test roots, seven at once). The
 cap's rule is the umbrella's (`DEVELOPMENT.md`, "Kernel work in a worktree", row 9,
-and `tools/wide`); this project holds no figure of its own beside it.
+and `tools/wide`); this project holds no cap of its own beside it.
 
 In an umbrella with a lease store (`XS_STORE`, or `zlktr.store` in the umbrella's
 configuration), `tools/land` runs the format's check, `zig build`, `zig build test`
 and the compile of any `--area` (`test-deck-compile`) in one hold of the machine's
 build place, through the umbrella's `tools/wide`, each with `-j` at the figure it
 gives (`ZLKTR_BUILD_JOBS`). The area's run comes after, outside the build place,
-since it holds the emulator itself; its compile being done, it starts one job at a
-time. The landing's `checks:` line says which way the builds went. So there:
+since it holds the emulator itself: its compile is done but for the images its
+starts make (the root's, recovery's and release's, a stick's), and it builds those
+one job at a time. The landing's `checks:` line says which way the builds went. So
+there:
 
 - `ZLKTR_HOLDER` names the session for every landing that builds. Unset, the landing
   is refused by name before anything is rebased or built (exit 64).

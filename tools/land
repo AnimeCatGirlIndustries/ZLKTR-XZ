@@ -86,8 +86,10 @@ fi
 # alone builds nothing. The builds start as many compilers as the host has processors unless
 # told: in an umbrella with a lease store they run in the machine's build place at the figure
 # the umbrella's tools/wide gives (its DEVELOPMENT.md, row 9), else at half the processors
+# (the names first, then the test: a diff that fails ends the landing, never reads as documents)
+changed=$(git diff --name-only main...HEAD)
 builds=
-if git diff --name-only main...HEAD | /usr/bin/grep -qvE '(^docs/|\.md$)'; then builds=1; fi
+if /usr/bin/grep -qvE '(^docs/|\.md$)' <<< "$changed"; then builds=1; fi
 umbrella=$(dirname "$main_checkout")
 wide=
 if [ -n "$builds" ] && [ -x "$umbrella/tools/wide" ] && [ -f "$umbrella/tools/wide.py" ] && [ -f "$umbrella/tools/paths.sh" ] &&

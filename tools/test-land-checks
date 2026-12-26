@@ -38,11 +38,19 @@ def git(repo, *args):
     return subprocess.run(["git", *args], cwd=repo, env=ENV, check=True, text=True, capture_output=True).stdout.strip()
 
 
-def landing(root, umbrella, *args, changed="source.zig", configured=None, tools=("wide", "wide.py", "paths.sh"), **extra):
+# a git whose listing of the changed files fails when GIT_FAILS is set, else git itself
+GIT = """#!/bin/sh
+[ -z "${GIT_FAILS:-}" ] || [ "$1 $2" != "diff --name-only" ] || exit 128
+exec "$REAL_GIT" "$@"
+"""
+
+
+def landing(root, umbrella, *args, changed="source.zig", configured=None, tools=("wide", "wide.py", "paths.sh"), moved=False, **extra):
     """A branch with one file changed landed, with tools/land's `args`: the landing's exit
     status and output, what the stand-ins were called with, whether origin's main moved.
     `umbrella`: the checkout lies in a directory with the umbrella's `tools`; `configured`
-    names its store in its git configuration."""
+    names its store in its git configuration; `moved`: origin's main has moved since the
+    branch was made. Also the branch's commit after the landing, and before it."""
     origin, work, seed, bin_ = root / "origin.git", root / "work", root / "seed", root / "bin"
     seed.mkdir(parents=True)
     git(seed, "init", "-qb", "main")
@@ -62,9 +70,16 @@ def landing(root, umbrella, *args, changed="source.zig", configured=None, tools=
     bin_.mkdir()
     (bin_ / "zig").write_text(ZIG)
     (bin_ / "zig").chmod(0o755)
+    (bin_ / "git").write_text(GIT)
+    (bin_ / "git").chmod(0o755)
+    if moved:
+        (seed / "theirs.md").write_text("theirs\n")
+        git(seed, "add", "theirs.md")
+        git(seed, "commit", "-qm", "theirs")
+        git(seed, "push", "-q", str(origin), "main")
     calls = root / "calls"
     calls.write_text("")
-    env = dict(ENV, PATH=f"{bin_}{os.pathsep}{ENV['PATH']}", CALLS=str(calls), **extra)
+    env = dict(ENV, PATH=f"{bin_}{os.pathsep}{ENV['PATH']}", CALLS=str(calls), REAL_GIT=shutil.which("git"), **extra)
     if umbrella:
         (root / "tools").mkdir()
         for name in tools:
@@ -73,9 +88,10 @@ def landing(root, umbrella, *args, changed="source.zig", configured=None, tools=
         if configured:
             git(root, "init", "-q")
             git(root, "config", "zlktr.store", configured)
-    before = git(origin, "rev-parse", "main")
+    before, ours = git(origin, "rev-parse", "main"), git(work, "rev-parse", "HEAD")
     done = subprocess.run(["bash", str(own / "land"), *args], cwd=work, env=env, text=True, timeout=120,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    landing.ours, landing.now = ours, git(work, "rev-parse", "HEAD")
     return done.returncode, done.stdout, calls.read_text().splitlines(), git(origin, "rev-parse", "main") != before
 
 
@@ -95,6 +111,7 @@ with tempfile.TemporaryDirectory(prefix="land checks ") as temp:
     code, out, calls, landed = landing(root / "alone", False)
     assert code == 0 and landed, (code, out)
     assert calls == plain, calls
+    assert f"land: checks: zig build fmt, zig build, zig build test (at -j{HALF})" in out, out
     code, out, calls, landed = landing(root / "alone area", False, "--area", "deck", ZLKTR_HOLDER="a test")
     assert code == 0 and landed, (code, out)
     assert calls == plain + [f"zig build -j{HALF} test-deck -Dtest-area=deck"], calls
@@ -113,6 +130,7 @@ with tempfile.TemporaryDirectory(prefix="land checks ") as temp:
         assert code == 0 and landed, (name, code, out)
         assert len(calls) == 4 and calls[0].startswith("wide "), (name, calls)
         assert calls[1:] == wrapped, (name, calls)
+        assert "land: checks: zig build fmt, zig build, zig build test (in the umbrella's build place)" in out, (name, out)
 
     # areas: their compile in the same hold at the same figure, their run after it, outside
     code, out, calls, landed = landing(root / "wide areas", True, "--area", "deck", "--area", "links", **held)
@@ -152,6 +170,15 @@ with tempfile.TemporaryDirectory(prefix="land checks ") as temp:
     assert code == 64 and not landed, (code, out)
     assert out.strip().splitlines()[-1] == "land: set ZLKTR_HOLDER to your session: the checks run in the machine's build place (the umbrella's tools/wide); nothing was built or landed", out
     assert calls == [], calls
+    # and before the branch is moved: origin's main has moved, and the branch is where it was
+    code, out, calls, landed = landing(root / "nobody moved", True, moved=True, XS_STORE=str(store))
+    assert code == 64 and not landed and calls == [] and landing.now == landing.ours, (code, out, calls)
+    code, out, calls, landed = landing(root / "somebody moved", True, moved=True, **held)
+    assert code == 0 and landed and landing.now != landing.ours, (code, out)
+
+    # the changed files' listing failing is the landing's failure, never "documents only"
+    code, out, calls, landed = landing(root / "no listing", False, GIT_FAILS="1")
+    assert code != 0 and not landed and calls == [] and "documents only" not in out, (code, out, calls)
 
     # documents alone: no check, no build place, no holder
     code, out, calls, landed = landing(root / "documents", True, changed="more.md", XS_STORE=str(store))
