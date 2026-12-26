@@ -715,9 +715,8 @@ pub const preferences = struct {
 /// The deck's own 9P server (src/deck/net/, src/deck/threads/Net.zig;
 /// docs/components/deck/spec/net.md).
 pub const net = struct {
-    /// The port every device serves its tree on (zlktr-core's `constants.ninep.port`,
-    /// 5640): the deck and a desktop alike. What a client connects to is the port
-    /// announced, never this.
+    /// The port the deck serves its tree on: zlktr-core's `constants.ninep.port`. What a
+    /// client connects to is the port announced, never this.
     pub const port = @import("zlktr_core").constants.ninep.port;
 
     /// Where the supervisor records the unit's identity at the start, which the deck's uid

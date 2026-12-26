@@ -41,7 +41,7 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 
 | Entry | Value | Is |
 |---|---|---|
-| `net.port` | 5640 | the TCP port served, on every address: zlktr-core's `constants.ninep.port`, the same for a deck and a desktop |
+| `net.port` | 5640 | the TCP port served, on every address: zlktr-core's `constants.ninep.port` |
 | `net.identity_record` | `/run/deck.identity` | the supervisor's record the uid is made from |
 | `net.connections` | 2 | connections served at once |
 | `net.backlog` | 4 | connections waiting to be accepted |
