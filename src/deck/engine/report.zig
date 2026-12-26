@@ -327,8 +327,8 @@ pub const TraceCommand = struct {
     kind: std.meta.Tag(command.Command),
     /// A load's track length; 0 for any other.
     frames: u32,
-    /// The command's one flag: SHIFT down; QUANTIZE as kept; CALL to the loop before; a jump
-    /// of beats back. False for any other.
+    /// The command's one flag: SHIFT down; QUANTIZE as kept; CALL to the loop before; a
+    /// SEARCH key's way back. False for any other.
     flag: bool,
     /// The command's one number: a hot cue's, pressed or let go; a beat loop's, a slip
     /// loop's (pressed or let go) or a beat jump's power of two; the slider's place, parts
@@ -347,6 +347,7 @@ pub const TraceCommand = struct {
             .flag = switch (sent_) {
                 .shift, .quantize_kept => |on| on,
                 .loop_call => |way| way == .previous,
+                .search, .search_up => |way| way == .back,
                 else => false,
             },
             .value = switch (sent_) {
@@ -836,4 +837,11 @@ test "a time ahead of what is queued is past the playhead; and the track holds i
     var fresh = moving(unit);
     fresh.clock = .{};
     try testing.expectEqual(@as(u32, 10_000), fresh.heardFrame(5 * std.time.ns_per_s));
+}
+
+test "a trace's command says a SEARCH key's way: back is its flag, down and up" {
+    try std.testing.expect(TraceCommand.of(0, .{ .search = .back }).flag);
+    try std.testing.expect(TraceCommand.of(0, .{ .search_up = .back }).flag);
+    try std.testing.expect(!TraceCommand.of(0, .{ .search = .forward }).flag);
+    try std.testing.expect(!TraceCommand.of(0, .{ .search_up = .forward }).flag);
 }

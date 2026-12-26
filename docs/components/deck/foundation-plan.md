@@ -23,7 +23,7 @@ to [the board](../../board.md) and the specs as each stage lands.
 | Block, report, points, counts, trace | This program's `engine/` and `threads/deck.zig`. About 1,900 portable lines here. The turn is composed four times: the deck thread, the jog replay, Core's test render and this program's test render |
 | Transport | PLAY and CUE reach the model only inside a jog reply. A target without a jog has no transport |
 | Tempo | The deck holds its range, one of three, shown by the jog display and kept in settings. No master tempo anywhere |
-| Controls | Eight deck keys have no row in `control_map.zig`: MASTER, BEAT SYNC, MASTER TEMPO, SEARCH and TRACK SEARCH both ways, USB STOP |
+| Controls | Six deck keys have no row in `control_map.zig`: MASTER, BEAT SYNC, MASTER TEMPO, TRACK SEARCH both ways, USB STOP |
 | Lights | Only the jog's four key lights are driven. The power controller's light block is never written, so the pads, pad mode keys and deck keys show stock's last frame whatever the deck does |
 | Desktop | No playback: no audio output, deck, decoder or tempo. It shares Core's network and listing modules only |
 | Unit | Runs deck build `8a878cf`, before Core's deck model, cues, loops and slip |

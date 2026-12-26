@@ -42,6 +42,9 @@ pub const Control = union(enum) {
     slip: board.Deck,
     /// A deck's REV key: 1 while it is down.
     reverse: board.Deck,
+    /// A deck's SEARCH keys, forward and back: 1 while down.
+    search_forward: board.Deck,
+    search_back: board.Deck,
     /// One of a deck's four pad mode keys: 1 while it is down.
     pad_mode: PadKey,
     /// One of a deck's eight pads: 1 while it is down.
@@ -227,7 +230,7 @@ pub const map = [_]Row{
     .{ .link = .power, .offset = 20, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .delete = .right } } },
     // A deck's keys with no function yet, candidates as the keys above, each 1 while it is
     // down, the right deck's the left's byte plus 12: MASTER, BEAT SYNC and MASTER
-    // TEMPO; SEARCH forward and back, TRACK SEARCH forward and back. Each is known and
+    // TEMPO; TRACK SEARCH forward and back. Each is known and
     // bound to nothing, and gets its control in the change that binds it
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x70 }, .reads = .charted },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x70 }, .reads = .charted },
@@ -235,8 +238,14 @@ pub const map = [_]Row{
     // "Reverse", "Censor"). Its bit is from analysis, to be seen on a unit
     .{ .link = .power, .offset = 9, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .reverse = .left } } },
     .{ .link = .power, .offset = 21, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .reverse = .right } } },
-    .{ .link = .power, .offset = 10, .field = .{ .bits = 0x0f }, .reads = .charted },
-    .{ .link = .power, .offset = 22, .field = .{ .bits = 0x0f }, .reads = .charted },
+    .{ .link = .power, .offset = 10, .field = .{ .bits = 0x0c }, .reads = .charted },
+    .{ .link = .power, .offset = 22, .field = .{ .bits = 0x0c }, .reads = .charted },
+    // SEARCH forward and back, of that group, bound: the deck's own to hold and time
+    // (Core's deck spec, "Search")
+    .{ .link = .power, .offset = 10, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .search_forward = .left } } },
+    .{ .link = .power, .offset = 22, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .search_forward = .right } } },
+    .{ .link = .power, .offset = 10, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .search_back = .left } } },
+    .{ .link = .power, .offset = 22, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .search_back = .right } } },
     // USB STOP: published, the stock host's table alone; not pressed at the sitting
     .{ .link = .power, .offset = 10, .field = .{ .bits = 0x10 }, .reads = .charted },
     .{ .link = .power, .offset = 22, .field = .{ .bits = 0x10 }, .reads = .charted },
@@ -408,7 +417,7 @@ test "a reply off the unit passes the check and gives both tempo sliders where t
     try testing.expect(links.checked(&first));
     const levels = d.feed(.power, .{ .t_ns = 5, .seq = 40, .bytes = &first }, &out);
     // the link's first reply: every control on it as it stands, the sliders first
-    try testing.expectEqual(@as(usize, 57), levels.len);
+    try testing.expectEqual(@as(usize, 61), levels.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 8156, .t_ns = 5, .level = true }, levels[0]);
     try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 0, .t_ns = 5, .level = true }, levels[1]);
     // its keys up and its knobs at 0
@@ -445,7 +454,7 @@ test "a reply that repeats tells nothing; a reply after a gap tells levels" {
     try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &same }, &out).len);
     // seq 2 was never read: nothing is known of what happened between
     const after = d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = &same }, &out);
-    try testing.expectEqual(@as(usize, 57), after.len);
+    try testing.expectEqual(@as(usize, 61), after.len);
     for (after) |change| try testing.expect(change.level);
 }
 
@@ -518,7 +527,7 @@ test "TEMPO RANGE is byte 8 bit 3 on the left deck and byte 20 bit 3 on the righ
     }, d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &f }, &out));
 }
 
-test "a deck key with no function yet is known: MASTER, BEAT SYNC, MASTER TEMPO, SEARCH, TRACK SEARCH and USB STOP change nothing and are not uncharted" {
+test "a deck key with no function yet is known: MASTER, BEAT SYNC, MASTER TEMPO, TRACK SEARCH and USB STOP change nothing and are not uncharted" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
     var f = reply(.power, &.{});
@@ -528,7 +537,6 @@ test "a deck key with no function yet is known: MASTER, BEAT SYNC, MASTER TEMPO,
         .{ 9, 0x10 }, // MASTER
         .{ 9, 0x20 }, // BEAT SYNC
         .{ 9, 0x40 }, // MASTER TEMPO
-        .{ 10, 0x01 }, .{ 10, 0x02 }, // SEARCH forward, back
         .{ 10, 0x04 }, .{ 10, 0x08 }, // TRACK SEARCH forward, back
         .{ 10, 0x10 }, // USB STOP
     };
@@ -680,10 +688,24 @@ test "every row lies inside its link's checked bytes and no two rows of a link r
             try testing.expect(apart or bits_apart);
         }
     }
-    // the power controller's fifty-seven: each deck's slider, SHIFT, JOG MODE, TEMPO RESET,
+    // the power controller's sixty-one: each deck's slider, SHIFT, JOG MODE, TEMPO RESET,
     // TEMPO RANGE, LOOP IN, LOOP OUT, RELOOP, SLIP, REV and knob, its four pad mode keys, its eight pads, 4 BEAT,
-    // CALL next and previous, MEMORY and DELETE, and the standby key
-    try testing.expectEqual(@as(usize, 57), max_changes);
+    // CALL next and previous, MEMORY and DELETE, SEARCH forward and back, and the standby key
+    try testing.expectEqual(@as(usize, 61), max_changes);
+}
+
+test "SEARCH forward and back are a deck's keys: each told going down and coming up, the left deck's in bits 0 and 1 of byte 10 and the right's twelve bytes on" {
+    var d: Decoder = .{};
+    var out: [max_changes]Change = undefined;
+    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &reply(.power, &.{}) }, &out);
+    const down = d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &reply(.power, &.{.{ 10, 0x01 }}) }, &out);
+    try testing.expectEqual(@as(usize, 1), down.len);
+    try testing.expectEqual(Change{ .control = .{ .search_forward = .left }, .value = 1, .t_ns = 1, .level = false }, down[0]);
+    const other = d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &reply(.power, &.{.{ 22, 0x02 }}) }, &out);
+    try testing.expectEqual(@as(usize, 2), other.len);
+    try testing.expectEqual(Change{ .control = .{ .search_forward = .left }, .value = 0, .t_ns = 2, .level = false }, other[0]);
+    try testing.expectEqual(Change{ .control = .{ .search_back = .right }, .value = 1, .t_ns = 2, .level = false }, other[1]);
+    try testing.expectEqual(@as(u32, 0), d.uncharted);
 }
 
 test "REV is a deck's key: its press and its let-go are each told, the left deck's in bit 2 of byte 9 and the right's twelve bytes on" {

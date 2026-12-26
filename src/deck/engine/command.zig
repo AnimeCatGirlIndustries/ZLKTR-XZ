@@ -25,6 +25,8 @@ pub const Command = sent.Of(Loaded).Command;
 pub const Adjust = sent.Adjust;
 /// What a deck's pads do, the deck's own (core's `sent.PadMode`).
 pub const PadMode = sent.PadMode;
+/// The way a SEARCH key takes a deck (core's `sent.Search`).
+pub const Search = sent.Search;
 /// A deck's pads.
 pub const pads = sent.pads;
 

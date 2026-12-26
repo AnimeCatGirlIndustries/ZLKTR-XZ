@@ -304,6 +304,15 @@ pub fn step(state: *State, input: Input) Effects {
                 } else if (!change.level) {
                     effects.add(.{ .deck = .{ .deck = deck, .command = .reverse } });
                 },
+                // SEARCH forward and back, going down and coming up: the deck holds the key and
+                // times it, a tap or a hold by when it comes up. Found down is no press; found
+                // up is its let-go, which a deck that does not hold it passes over.
+                inline .search_forward, .search_back => |deck, key| {
+                    const way: engine.command.Search = if (key == .search_forward) .forward else .back;
+                    if (change.value == 0) {
+                        effects.add(.{ .deck = .{ .deck = deck, .command = .{ .search_up = way } } });
+                    } else if (!change.level) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .search = way } } });
+                },
                 // A pad mode key pressed, a pad going down and a pad coming up are each the
                 // deck's event: what a pad does is the deck's mode's, and which pads it
                 // holds the deck's to know. A key or a pad found down is no press; a pad
@@ -1525,6 +1534,17 @@ test "REV pressed and REV let go are each its deck's event: the deck turns its d
     try expectCommand(.right, .reverse, step(&state, changed(.{ .reverse = .right }, 1)));
     try expectCommand(.right, .reverse_up, step(&state, changed(.{ .reverse = .right }, 0)));
     try expectCommand(.left, .reverse, step(&state, changed(.{ .reverse = .left }, 1)));
+    try testing.expectEqual(@as(u32, 0), state.changed);
+}
+
+test "a SEARCH key going down and coming up are each its deck's event with its way, the hold's time the deck's; found down, nothing; found up, its let-go" {
+    var state: State = .{};
+    try expectNothing(step(&state, level(.{ .search_back = .left }, 1)));
+    try expectCommand(.left, .{ .search_up = .back }, step(&state, level(.{ .search_back = .left }, 0)));
+    try expectCommand(.right, .{ .search = .forward }, step(&state, changedAt(.{ .search_forward = .right }, 1, 10)));
+    try expectNothing(step(&state, tickAt(10 + 10_000)));
+    try expectCommand(.right, .{ .search_up = .forward }, step(&state, changedAt(.{ .search_forward = .right }, 0, 20)));
+    try expectCommand(.left, .{ .search = .back }, step(&state, changed(.{ .search_back = .left }, 1)));
     try testing.expectEqual(@as(u32, 0), state.changed);
 }
 

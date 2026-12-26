@@ -56,10 +56,10 @@ const Levels = struct {
 const Events = struct {
     list: [2 * engine.command.Ring.capacity]engine.Command = undefined,
     len: u32 = 0,
-    /// LOOP IN, LOOP OUT, 4 BEAT and REV as their events left them. A key found up is sent as its
+    /// LOOP IN, LOOP OUT, 4 BEAT, REV and the two SEARCH keys as their events left them. A key found up is sent as its
     /// let-go, at a link's first reply too; a deck that holds no such key passes it over,
     /// and so does this.
-    down: [4]bool = @splat(false),
+    down: [6]bool = @splat(false),
     /// The pads as their events left them, a bit a pad: a pad found up is sent as its let-go
     /// the same way.
     pads: u8 = 0,
@@ -88,6 +88,8 @@ const Events = struct {
             .four_beat_up => .{ 2, false },
             .reverse => .{ 3, true },
             .reverse_up => .{ 3, false },
+            .search => |way| .{ 4 + @as(usize, @backingInt(way)), true },
+            .search_up => |way| .{ 4 + @as(usize, @backingInt(way)), false },
             else => return false,
         };
         const was = self.down[key];
@@ -388,7 +390,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
         switch (row.reads.control) {
             .load => bound += 1,
             .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .tempo_range, .loop_in, .loop_out, .reloop, .slip, .vinyl_speed, .standby => {},
-            .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize, .reverse => {},
+            .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize, .reverse, .search_forward, .search_back => {},
         }
     }
     if (bound == 0) {
@@ -420,7 +422,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
         switch (row.reads.control) {
             .load => |of| try press(&running, row, &loadAsked, of),
             .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .tempo_range, .loop_in, .loop_out, .reloop, .slip, .vinyl_speed, .standby => {},
-            .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize, .reverse => {},
+            .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize, .reverse, .search_forward, .search_back => {},
         }
     }
 }
@@ -1062,7 +1064,7 @@ test "at the power controller's far end: a pad going down and coming up are each
     try testing.expectEqual(@as(u32, 0), running.events[@backingInt(board.Deck.left)].len);
 }
 
-test "at the power controller's far end: 4 BEAT, LOOP IN and LOOP OUT are each its event going down and its let-go coming up, and no hold's time sends more; REV its event going down and its let-go coming up; RELOOP/EXIT, CALL, MEMORY and DELETE each its event" {
+test "at the power controller's far end: 4 BEAT, LOOP IN and LOOP OUT are each its event going down and its let-go coming up, and no hold's time sends more; REV and each SEARCH key its event going down and its let-go coming up; RELOOP/EXIT, CALL, MEMORY and DELETE each its event" {
     var running: Running = .{};
     try running.begin();
     defer {
@@ -1081,7 +1083,7 @@ test "at the power controller's far end: 4 BEAT, LOOP IN and LOOP OUT are each i
     try testing.expectEqual(engine.Command.loop_in, try nextEvent(&running, .left));
     try powerKey(&running, null);
     try testing.expectEqual(engine.Command.loop_in_up, try nextEvent(&running, .left));
-    // LOOP OUT, RELOOP/EXIT, CALL next and previous, MEMORY, DELETE and REV, on the right deck:
+    // LOOP OUT, RELOOP/EXIT, CALL next and previous, MEMORY, DELETE, REV and SEARCH, on the right deck:
     // bits of bytes 20 and 21
     const keys = [_]struct { deck.links.control_map.Control, engine.Command }{
         .{ .{ .loop_out = .right }, .loop_out },
@@ -1091,6 +1093,8 @@ test "at the power controller's far end: 4 BEAT, LOOP IN and LOOP OUT are each i
         .{ .{ .memory = .right }, .loop_store },
         .{ .{ .delete = .right }, .loop_delete },
         .{ .{ .reverse = .right }, .reverse },
+        .{ .{ .search_forward = .right }, .{ .search = .forward } },
+        .{ .{ .search_back = .right }, .{ .search = .back } },
     };
     for (keys) |key| {
         try powerKey(&running, key[0]);
@@ -1100,6 +1104,8 @@ test "at the power controller's far end: 4 BEAT, LOOP IN and LOOP OUT are each i
         if (key[1] == .loop_out) try testing.expectEqual(engine.Command.loop_out_up, try nextEvent(&running, .right));
         // REV's let-go ends a censor: the deck's to read, sent whatever the press was
         if (key[1] == .reverse) try testing.expectEqual(engine.Command.reverse_up, try nextEvent(&running, .right));
+        // a SEARCH key's let-go is what makes its tap
+        if (key[1] == .search) try testing.expectEqual(engine.Command{ .search_up = key[1].search }, try nextEvent(&running, .right));
     }
     // nothing else reached either ring
     try testing.expect(running.quiet());

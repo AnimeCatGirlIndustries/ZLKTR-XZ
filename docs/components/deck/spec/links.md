@@ -123,7 +123,7 @@ no stream of bad records holds a turn.
 | 8, `0x08` | `tempo_range` left | TEMPO RANGE, 1 while down | as 6 |
 | 9, `0x04` | `reverse` left, from analysis | REV, 1 while down: the left deck's, and byte 21's the right's. To be seen in a reply off the unit | as 6 |
 | 9, `0x10`, `0x20`, `0x40` | known, bound to nothing | MASTER, BEAT SYNC and MASTER TEMPO, 1 while down | as 6 |
-| 10, `0x01`, `0x02` | known, bound to nothing | SEARCH forward and back, 1 while down | as 6 |
+| 10, `0x01`, `0x02` | `search_forward`, `search_back` left | SEARCH forward and back, 1 while down; the right deck's in byte 22 | as 6 |
 | 10, `0x04`, `0x08` | known, bound to nothing | TRACK SEARCH forward and back, 1 while down | as 6 |
 | 10, `0x10` | known, bound to nothing | USB STOP, 1 while down | published: the stock host's table, not pressed at the sitting |
 | 9, `0x08` | `jog_mode` left | JOG MODE (printed VINYL), 1 while down | candidate |
