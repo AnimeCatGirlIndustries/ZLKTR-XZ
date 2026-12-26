@@ -288,7 +288,7 @@ ring, and a peer's go over a 9P session. The thread also keeps the settings in a
 `deck.conf`, written 5 s after the last adjustment. LOAD uses the navigator selection.
 
 **The network thread** ([net.md](components/deck/spec/net.md)). `deck-net` is started only
-when the unit has a uid. It serves 9P on port 564 to two connections at most. Each is one
+when the unit has a uid. It serves 9P on port 5640 to two connections at most. Each is one
 of the core's server links over the deck's tree, which holds only `device`, the record of
 what this deck is. A client must prove itself: by a six-digit code shown at the deck, or by
 the session key an earlier pairing left. The code is shown only when a person at the deck
